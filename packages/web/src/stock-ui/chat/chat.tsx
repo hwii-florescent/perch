@@ -7,7 +7,7 @@
 //! draft, sends twice or loses an approval. Agent text is drawn only through `Markdown` (Perch's fixed sanitizer).
 //! What is this view's own (the caret, recall, find, the scroll position, the full-access confirmation) starts
 //! over when it is remounted.
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn, ConfirmDialog, CopyButton, Markdown, SlashPopover, useNativeChat, type NativeUiMessage, type NativeUiSubagentGroup, type NativeUiTurnDiff } from "@perch/sdk";
 import { CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look";
 import { sentPrompts, stepRecall, type RecallPosition } from "./recall";
@@ -26,7 +26,7 @@ import { TurnDiffRollup } from "./TurnDiffRollup";
 import { OlderHistoryRow } from "./OlderHistoryRow";
 import { ModelPicker, OptionLabels, type OptionChange } from "./OptionLabels";
 import { SubagentRoster } from "./SubagentRoster";
-import { blocksOf } from "./transcript";
+import { blocksOf, extraFor, RENDERED, windowStart } from "./transcript";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard";
 import { ContextRing } from "./ContextRing";
 import { FolderIcon } from "./icons";
@@ -46,7 +46,7 @@ export const NativeMessage = memo(function NativeMessage({ message, streaming, t
     {message.error && <div className={cn("message__error", MESSAGE_ERROR)} role="alert">{message.error}</div>}
     {message.text && !streaming && <CopyButton text={message.text} className={message.role === "user" ? MESSAGE_COPY_USER : MESSAGE_COPY_ASSISTANT} />}
   </article>;
-}, (before, after) => before.streaming === after.streaming && before.turn === after.turn && before.find === after.find && before.fileLinkScope?.workspaceId === after.fileLinkScope?.workspaceId && before.fileLinkScope?.hostId === after.fileLinkScope?.hostId && JSON.stringify(before.message) === JSON.stringify(after.message));
+}, (before, after) => before.streaming === after.streaming && before.turn === after.turn && before.find === after.find && before.fileLinkScope?.workspaceId === after.fileLinkScope?.workspaceId && before.fileLinkScope?.hostId === after.fileLinkScope?.hostId && (before.message === after.message || JSON.stringify(before.message) === JSON.stringify(after.message)));
 
 const PROVIDER_NAME: Record<string, string> = { omp: "OMP", claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 
@@ -112,10 +112,33 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     const message = block.kind === "message" ? messages.get(block.id) : undefined;
     return message?.role === "user" ? [{ id: message.id, text: block.kind === "message" && block.sender ? senderTitle(block.sender) : message.text }] : [];
   }), [blocks, messages]);
+  // Only the newest blocks are drawn (`RENDERED`); "Show earlier", or scrolling near the top, draws more above them
+  // and keeps the reader's line where it was.
+  const [extra, setExtra] = useState(0);
+  const from = windowStart(blocks.length, extra);
+  const keepPlace = useRef<{ height: number; top: number } | null>(null);
+  const pendingJump = useRef<string | null>(null);
+  const showEarlier = () => {
+    const el = list.current;
+    keepPlace.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
+    setExtra((value) => value + RENDERED);
+  };
   const jump = (id: string) => {
     atBottom.current = false;
+    // A row above the drawn window (an older prompt, a find hit) is drawn first, then scrolled to.
+    const at = blocks.findIndex((block) => block.id === id);
+    if (at >= 0 && at < from) { pendingJump.current = id; setExtra(extraFor(blocks.length, at)); return; }
     list.current?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
   };
+  useLayoutEffect(() => {
+    const before = keepPlace.current;
+    const el = list.current;
+    keepPlace.current = null;
+    if (before && el) el.scrollTop = before.top + el.scrollHeight - before.height;
+    const id = pendingJump.current;
+    pendingJump.current = null;
+    if (id) list.current?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
+  }, [from]);
   useEffect(() => { if (current) jump(current); }, [current, findIndex]);
   const optionChange: OptionChange | undefined = chat.options ? { enabled: controlling && connected && !exited, busy: chat.options.changing, apply: (option, value) => { if (option === "mode" && value === "full-access") setConfirmFull(true); else void chat.options?.change(option, value); } } : undefined;
   const canCompose = connected && controlling && snapshot !== null;
@@ -135,12 +158,15 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
       onStep={(delta) => setFindIndex((value) => value + delta)} onClose={() => { setFind(null); field.current?.focus(); }} />}
     <div className={cn("chat__list-container", CHAT_LIST_CONTAINER)}>
       <MessageRail prompts={prompts} onJump={jump} />
-      <div className={cn("chat__list", CHAT_LIST)} ref={list} onScroll={() => { if (list.current) { atBottom.current = list.current.scrollHeight - list.current.scrollTop - list.current.clientHeight < 64; setShowBottom(!atBottom.current); } }}>
+      <div className={cn("chat__list", CHAT_LIST)} ref={list} onScroll={() => { if (list.current) { atBottom.current = list.current.scrollHeight - list.current.scrollTop - list.current.clientHeight < 64; setShowBottom(!atBottom.current); if (from > 0 && list.current.scrollTop < 200 && !keepPlace.current) showEarlier(); } }}>
         <div className={cn(CHAT_COLUMN, "gap-3")}>
-        {snapshot?.canLoadOlder ? <OlderHistoryRow older={chat.older} />
+        {from > 0 ? <div className="flex min-h-6 items-center justify-center text-[12px] text-subtext-0">
+          <button type="button" onClick={showEarlier} data-testid="native-cli-earlier" className="cursor-pointer rounded-ui bg-transparent px-2 py-0.5 text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg">Show earlier messages</button>
+        </div>
+          : snapshot?.canLoadOlder ? <OlderHistoryRow older={chat.older} />
           : snapshot?.truncated && <p className={HINT}>Showing recent messages. The complete conversation remains in the CLI.</p>}
         {snapshot && !snapshot.messages.length && <p className={HINT}>Start a conversation with {PROVIDER_NAME[providerId] ?? "Pi"}. You can switch to CLI at any time.</p>}
-        {blocks.map((block) => {
+        {blocks.slice(from).map((block) => {
           const row = block.kind === "run" ? <RunRow key={block.id} run={block} find={mark(block.id)} />
             : block.sender && messages.get(block.id) ? <SenderCard key={block.id} envelope={block.sender} blockId={block.id} turn={block.turn} onOpen={chat.openSession} />
             : messages.get(block.id) && <NativeMessage key={block.id} message={messages.get(block.id)!} streaming={!!block.live} turn={block.turn} find={mark(block.id)} fileLinkScope={chat.fileLinks} />;

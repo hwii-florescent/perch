@@ -25,4 +25,4 @@ export const RunRow = memo(function RunRow({ run, find }: { run: Run; find?: Fin
         </details>)}
     </div>
   </details>;
-}, (before, after) => before.find === after.find && JSON.stringify(before.run) === JSON.stringify(after.run));
+}, (before, after) => before.find === after.find && (before.run === after.run || JSON.stringify(before.run) === JSON.stringify(after.run)));
