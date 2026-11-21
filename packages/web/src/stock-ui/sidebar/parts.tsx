@@ -32,9 +32,12 @@ export const RENAME = "mx-[0.3rem] my-1 w-[calc(100%_-_0.6rem)] rounded-ui bg-su
 export const DOT = "shrink-0 text-[0.58rem] text-subtext-0";
 export const ENTRY_BTN = `workspace-entry__button ${ROW_BTN} min-h-8 cursor-pointer gap-[0.45rem] rounded-ui py-[3px] pr-3 pl-1.5 text-fg ${FOCUS}`;
 export const STRONG = "overflow-hidden text-[14px] font-semibold text-ellipsis whitespace-nowrap text-fg min-[701px]:text-[12.5px] min-[701px]:font-medium";
-export const WORKSPACE_TITLE = "min-w-0 overflow-hidden text-[13px] font-medium text-ellipsis whitespace-nowrap min-[701px]:text-[12px]";
+export const WORKSPACE_TITLE = "min-w-0 flex-1 overflow-hidden text-[13px] font-medium text-ellipsis whitespace-nowrap min-[701px]:text-[12px]";
 export const WORKSPACE_TREE = "workspace-tree flex flex-col gap-[2px]";
 export const SPAN = "overflow-hidden text-[12px] text-ellipsis whitespace-nowrap text-subtext-0";
+/** A row's branch, trailing its name: the name flexes up to it, so it keeps its width (up to 40% of the row) and the
+ * dirty mark after it sits in the same place in a project row and a checkout's row. */
+export const TRAILING_BRANCH = `${SPAN} max-w-[40%] shrink-0`;
 export const BODY = "grid min-w-0 flex-1 gap-[0.1rem]";
 export const JOB_ACTION = buttonClass({ size: "xs" });
 export const RESTORE = buttonClass({ size: "xs", tone: "warn", className: "mt-0 mr-[0.3rem] mb-[0.3rem] ml-[0.5rem]" });

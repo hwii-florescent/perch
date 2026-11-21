@@ -14,7 +14,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { beginReorderDrag, buttonClass, cn, ConfirmDialog, Dialog, FolderBrowser, ghostButton, InstructionsDialog, MemoryDialog, nestSessions, NewSessionMenu, pickFolder, rowActionClass, runCommand, segmentClass, Select, SessionDot, SessionMenu, startSession, tip, useAddProject, useAddProjectRequest, useHosts, useNavigation, WorktreeMenu, } from "@perch/sdk";
 import { Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons.js";
-import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, RowMenu, saveFlag, SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, SPAN, StateBadge, STRONG, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
+import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, RowMenu, saveFlag, SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
 // Glyph buttons at the end of a row.
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
 const SESSION_MENU = rowActionClass({ reveal: "session" });
@@ -567,7 +567,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                                                 children: workspace.name
                                             }),
                                             workspace.branch && workspace.branch !== workspace.name && _jsx("span", {
-                                                className: cn(SPAN, "min-w-0 shrink-[3]"),
+                                                className: TRAILING_BRANCH,
                                                 children: workspace.branch
                                             })
                                         ]
@@ -666,14 +666,14 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                                 testId: "project-folder-icon"
                             }),
                             _jsx("span", {
-                                className: "grid min-w-0 gap-[0.1rem]",
+                                className: "grid min-w-0 flex-1 gap-[0.1rem]",
                                 children: _jsx("strong", {
                                     className: STRONG,
                                     children: project.name
                                 })
                             }),
                             single?.branch && single.branch !== project.name && _jsx("span", {
-                                className: cn(SPAN, "min-w-0 shrink-[3]"),
+                                className: TRAILING_BRANCH,
                                 children: single.branch
                             }),
                             single?.dirty && _jsx("span", {

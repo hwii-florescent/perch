@@ -503,6 +503,67 @@ fn main() {
     assert!(rig.record("project-workspaces:p").is_some(), "and unfolds");
     println!("mods_sidebar_window: sidebar behaviour ok");
 
+    // Narrow rows (a 240 px sidebar): a long name takes every pixel up to the marks that trail it, and the
+    // branch and the dirty mark keep their place at the row's end, in a project row and in a checkout's row alike.
+    let long = "repo-with-a-rather-long-project-name-for-sidebar-truncation";
+    let mut narrow = state(&idle(&["alpha"]));
+    let named = json!({"id": "p", "hostId": "local", "name": long, "path": "/work", "favorite": false,
+                       "createdAt": 0, "updatedAt": 0});
+    let one = |checkouts: Vec<Value>| {
+        message(
+            json!({"type": "workspace.snapshot", "requestId": "r", "hostId": "local",
+            "snapshotEpoch": "e", "snapshotRevision": 2, "projects": [named.clone()], "workspaces": checkouts}),
+        )
+    };
+    narrow.apply(&one(vec![checkout(
+        "w1",
+        json!({"branch": "main", "dirty": true}),
+    )]));
+    rig.show(&narrow);
+    let edges = |rig: &mut Rig, name: &str| {
+        let r = rig
+            .record(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        (
+            f32::from(r.bounds.origin.x),
+            f32::from(r.bounds.origin.x + r.bounds.size.width),
+        )
+    };
+    // The name takes what the trailing marks leave (a gap, not a crushed name), the branch keeps its width and the dirty
+    // mark follows it, in a project row and in a checkout's row alike.
+    let trailing = |rig: &mut Rig, name: &str, branch: &str, dirty: &str| {
+        let (n, b, d) = (edges(rig, name), edges(rig, branch), edges(rig, dirty));
+        assert!(n.1 - n.0 >= 80., "{name} is not crushed: {n:?}");
+        assert!(b.0 - n.1 <= 12., "{name} reaches its branch: {n:?} {b:?}");
+        assert!(b.1 - b.0 >= 25., "{branch} keeps its width: {b:?}");
+        assert!(
+            d.0 >= b.1 && d.0 - b.1 <= 12.,
+            "{dirty} follows the branch: {b:?} {d:?}"
+        );
+    };
+    trailing(
+        &mut rig,
+        "project-name:p",
+        "project-branch:p",
+        "project-dirty-mark:p",
+    );
+    let two = vec![
+        checkout("w1", json!({"branch": "main", "dirty": true})),
+        checkout(
+            "w2",
+            json!({"parentWorkspaceId": "w1", "path": "/work-2", "name": long, "branch": "feature", "dirty": true}),
+        ),
+    ];
+    narrow.apply(&one(two));
+    rig.show(&narrow);
+    trailing(
+        &mut rig,
+        "workspace-name:w2",
+        "workspace-branch:w2",
+        "workspace-dirty-mark:w2",
+    );
+    println!("mods_sidebar_window: narrow rows ok");
+
     // The gear opens Settings.
     rig.click("settings-gear");
     assert_eq!(

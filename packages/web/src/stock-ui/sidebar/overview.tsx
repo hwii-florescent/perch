@@ -17,7 +17,7 @@ import {
 import { Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons";
 import {
   BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, RowMenu, saveFlag,
-  SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, SPAN, StateBadge, STRONG, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
+  SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
 } from "./parts";
 
 // Glyph buttons at the end of a row.
@@ -521,7 +521,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
                     {workspace.name}
                   </strong>
                   {/* A branch only when it tells checkouts apart; the path is in the tooltip. */}
-                  {workspace.branch && workspace.branch !== workspace.name && <span className={cn(SPAN, "min-w-0 shrink-[3]")}>{workspace.branch}</span>}
+                  {workspace.branch && workspace.branch !== workspace.name && <span className={TRAILING_BRANCH}>{workspace.branch}</span>}
                 </span>
                 {workspace.dirty && <span className={DOT} title="Uncommitted changes" aria-label="Uncommitted changes">●</span>}
                 {nestHint(workspace)}
@@ -612,10 +612,10 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
             >
               {collapsible && <Chevron open={!projectCollapsed} size={10} className="-ml-1 hidden shrink-0 text-subtext-0 min-[701px]:block" />}
               <FolderMark className="h-3 w-3 shrink-0 text-subtext-0" filled={project.favorite} testId="project-folder-icon" />
-              <span className="grid min-w-0 gap-[0.1rem]">
+              <span className="grid min-w-0 flex-1 gap-[0.1rem]">
                 <strong className={STRONG}>{project.name}</strong>
               </span>
-              {single?.branch && single.branch !== project.name && <span className={cn(SPAN, "min-w-0 shrink-[3]")}>{single.branch}</span>}
+              {single?.branch && single.branch !== project.name && <span className={TRAILING_BRANCH}>{single.branch}</span>}
               {single?.dirty && <span className={DOT} title="Uncommitted changes" aria-label="Uncommitted changes">●</span>}
               {collapsible && <Chevron open={!projectCollapsed} className="shrink-0 text-subtext-0 min-[701px]:hidden" />}
               {shortcutHint}
