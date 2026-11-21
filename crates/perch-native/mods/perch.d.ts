@@ -539,6 +539,8 @@ declare module "perch" {
   /** Goes to agent `sessionId`'s tab; false when it is gone. */
   /** The terminal-suggestions bar's click on card `cardId` of terminal tab `tab`: `click` is `{action, suggestionId?, agent?, model?, effort?, worktree?}`. Answers `{outcome, reason, results}` from the core, put on the terminal's own connection (a refusal when this window does not hold its input). */
   export function suggestionAct(tab: string, cardId: string, click: Record<string, unknown>): Promise<{ outcome: string; reason?: string; results?: unknown[] }>;
+  /** The terminal-suggestions bar's Options for task `itemId` of terminal tab `tab` open, or closed with `null`: the window keeps it, as it reserves the bar's height. */
+  export function suggestionOptions(tab: string, itemId: string | null): void;
   export function contextOpenAgent(sessionId: string): boolean;
   /** Settings' "Empty workspace opens": the pane a new workspace starts with (`""` for none), null until the core
    * has sent its settings. */

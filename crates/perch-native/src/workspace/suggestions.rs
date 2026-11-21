@@ -1,6 +1,8 @@
 //! Suggested tasks in the Terminal view: a lead shown as its terminal has no chat to carry the cards a
-//! `perch suggest` left, so the window draws the same ones in a bar over the top of the terminal (`stock:terminal-suggestions`,
-//! one copy per pane, `terminal-suggestions#<tab id>`, while a task waits there). The core owns what the cards say
+//! `perch suggest` left, so the window draws them in a bar above the terminal (`stock:terminal-suggestions`, one copy
+//! per pane, `terminal-suggestions#<tab id>`, while a task waits there). The bar's height is reserved, never laid over
+//! the terminal: [`LINE`] per row, at most [`VISIBLE`] rows before it scrolls, and [`PANEL`] more while a task's Options
+//! are open, so the terminal's grid shrinks once when the bar comes, again if Options open, and once when it goes. The core owns what the cards say
 //! and what each action does: the window only asks for them (`suggestions.get`, again on `suggestions.changed`) and
 //! puts the person's click to the core on the terminal's own connection, the one that holds the agent's input lease,
 //! as typing in it would (`suggestion.act`; a terminal without the lease refuses, and the bar says to take control).
@@ -14,6 +16,10 @@ const CAPABILITY: &str = "suggestions.v1";
 /// What a click says when the core did not answer in time: the task may have started, so it is never sent again.
 const UNCONFIRMED: &str = "Perch did not confirm it. Check the sub-sessions before starting again.";
 const DROPPED: &str = "The connection was lost. Check the sub-sessions before starting again.";
+/// A row of the bar, the most rows shown before it scrolls, and the Options panel under them (px).
+const LINE: f32 = 32.;
+const VISIBLE: usize = 3;
+const PANEL: f32 = 76.;
 /// The action fields a screen may name, as `suggestion.act` takes them.
 const FIELDS: [&str; 5] = ["action", "suggestionId", "agent", "model", "effort"];
 
@@ -23,6 +29,26 @@ pub(super) struct Suggestions {
     cards: HashMap<String, Vec<Value>>,
     /// Sessions asked and not yet answered.
     asking: HashSet<String>,
+    /// The task whose Options are open in a session's bar.
+    options: HashMap<String, String>,
+}
+
+/// The rows of a bar (`rowsOf` in the screen): each card's waiting tasks, and one more for a card of several.
+fn rows(cards: &[Value]) -> usize {
+    cards
+        .iter()
+        .map(|card| {
+            let waiting = card["items"].as_array().map_or(0, |items| {
+                items.iter().filter(|i| i["state"] == "pending").count()
+            });
+            waiting + usize::from(waiting > 1)
+        })
+        .sum()
+}
+
+/// A bar's height: its rows, up to [`VISIBLE`], and the Options panel while one is open.
+fn bar_height(cards: &[Value], options_open: bool) -> f32 {
+    rows(cards).min(VISIBLE) as f32 * LINE + if options_open { PANEL } else { 0. }
 }
 
 /// Whether a card still has a task for the person to answer.
@@ -84,12 +110,24 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| {
                 ws.suggestions.asking.remove(&session_id);
                 // Nothing known stays nothing shown; a session that cannot have cards is not asked again.
-                let cards = state
+                let cards: Vec<Value> = state
                     .and_then(|s| s["cards"].as_array().cloned())
                     .unwrap_or_default()
                     .into_iter()
                     .filter(waiting)
                     .collect();
+                // Options of a task that is gone close with it.
+                let gone = ws.suggestions.options.get(&session_id).is_some_and(|open| {
+                    !cards.iter().any(|c: &Value| {
+                        c["items"].as_array().is_some_and(|i| {
+                            i.iter()
+                                .any(|i| i["id"] == *open && i["state"] == "pending")
+                        })
+                    })
+                });
+                if gone {
+                    ws.suggestions.options.remove(&session_id);
+                }
                 ws.suggestions.cards.insert(session_id, cards);
                 cx.notify();
             });
@@ -97,10 +135,28 @@ impl Workspace {
         .detach();
     }
 
-    /// The bar over terminal `id`: its cards, and whether this window may answer them (it holds the terminal's input).
+    /// The bar above terminal `id`: its cards, and whether this window may answer them (it holds the terminal's input).
     pub(super) fn suggestions_wanted(&self, id: &str, can_act: bool) -> Option<Value> {
         let cards = self.suggestions.cards.get(id).filter(|c| !c.is_empty())?;
-        Some(json!({ "id": id, "cards": cards, "canAct": can_act }))
+        Some(json!({
+            "id": id, "cards": cards, "canAct": can_act, "options": self.suggestions.options.get(id),
+            "line": LINE, "visible": rows(cards).min(VISIBLE), "panel": PANEL,
+        }))
+    }
+
+    /// The height reserved above terminal `id` for its bar, when it has one.
+    pub(super) fn suggestions_height(&self, id: &str) -> Option<f32> {
+        let cards = self.suggestions.cards.get(id).filter(|c| !c.is_empty())?;
+        Some(bar_height(cards, self.suggestions.options.contains_key(id)))
+    }
+
+    /// The bar's Options for one task of terminal `tab` open, or closed with `None`.
+    pub fn suggestion_options(&mut self, tab: &str, item: Option<String>, cx: &mut Context<Self>) {
+        match item {
+            Some(item) => self.suggestions.options.insert(tab.to_string(), item),
+            None => self.suggestions.options.remove(tab),
+        };
+        cx.notify();
     }
 
     /// The bar's click on card `card_id` of terminal `tab` (`action`, with the task and what Options chose): put to
@@ -143,5 +199,31 @@ impl Workspace {
         })
         .detach();
         rx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(states: &[&str]) -> Value {
+        json!({"id": "c", "items": states.iter().enumerate().map(|(i, s)| json!({"id": format!("s{i}"), "state": s})).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn the_bar_reserves_a_row_per_waiting_task_one_more_for_a_card_of_several_and_a_panel_for_options(
+    ) {
+        let one = card(&["pending"]);
+        assert_eq!(bar_height(std::slice::from_ref(&one), false), LINE);
+        assert_eq!(bar_height(std::slice::from_ref(&one), true), LINE + PANEL);
+        // Two waiting tasks and a started one: two rows and the Start all row; the started one has none.
+        let two = card(&["pending", "pending", "started"]);
+        assert_eq!(rows(std::slice::from_ref(&two)), 3);
+        // More than three rows scroll inside the bar: the height stops at three.
+        assert_eq!(
+            bar_height(&[two.clone(), two, one], false),
+            VISIBLE as f32 * LINE
+        );
+        assert_eq!(rows(&[card(&["started"])]), 0);
     }
 }

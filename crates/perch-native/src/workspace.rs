@@ -4913,6 +4913,19 @@ impl Workspace {
 
     fn pane(&self, id: &str, focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let body = self.pane_body(id, focused, cx);
+        // A lead's suggested tasks have their own height above its terminal, under the pane header: the terminal
+        // is what is left, never covered.
+        let bar = self.screens.inflow(&format!("terminal-suggestions#{id}"));
+        let body = match (bar, self.suggestions_height(id)) {
+            (Some(bar), Some(height)) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_none().h(px(height)).child(bar))
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element(),
+            _ => body,
+        };
         match self.screens.inflow(&format!("pane-header#{id}")) {
             Some(header) => div()
                 .size_full()
@@ -4955,7 +4968,7 @@ impl Workspace {
                 None => frame.child(self.title_of(id, cx)).into_any_element(),
             };
         }
-        let over = ["terminal-suggestions", "agent-control", "terminal-search", "phone-size"]
+        let over = ["agent-control", "terminal-search", "phone-size"]
             .into_iter()
             .filter_map(|screen| self.screens.inflow(&format!("{screen}#{id}")))
             .map(|view| div().absolute().inset_0().child(view));

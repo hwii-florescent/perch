@@ -1,10 +1,12 @@
 // The web app's stock suggested-task cards, unchanged (`terminal-suggestions/` is the app's own export of
-// `packages/web/src/stock-ui/terminal-suggestions`), on the native React runtime: the window draws this mod over the top
-// of a lead's terminal while a task a `perch suggest` left waits on the person, one copy per pane
-// (`terminal-suggestions#<tab id>`). The props are the window's (`perch.props()`: `id`, the tab, `cards`, as the core
-// sent them, and `canAct`, whether this window holds the terminal's input). A click is the window's
-// (`perch.suggestionAct`): the core takes it on the terminal's own connection, as it takes typing, and answers in its own
-// words; a started task's Open goes to its sub-session's tab.
+// `packages/web/src/stock-ui/terminal-suggestions`), on the native React runtime: the window draws this mod in a bar above
+// a lead's terminal while a task a `perch suggest` left waits on the person, one copy per pane
+// (`terminal-suggestions#<tab id>`), and reserves the bar's height so the terminal is never covered. The props are the
+// window's (`perch.props()`: `id`, the tab, `cards`, as the core sent them, `canAct`, whether this window holds the
+// terminal's input, `options`, the task whose Options are open, and the bar's `line`, `visible` rows and `panel`
+// heights). A click is the window's (`perch.suggestionAct`): the core takes it on the terminal's own connection, as it
+// takes typing, and answers in its own words; Options open and close through `perch.suggestionOptions`, which the
+// window keeps because it sizes the bar.
 //
 // The runtime files beside this one are `mods/react-runtime/`, which the mod host writes into this folder;
 // `terminal-suggestions/` is written by `mods-runtime/react/build.mjs`. To change it, copy this folder from
@@ -17,27 +19,30 @@ import Bar from "./terminal-suggestions/main.js";
 
 const { createElement } = React;
 
-/** The pane's box: the screen is the pane, its terminal drawn beneath by the window; the cards sit at the top. */
-const PANE = { display: "flex", flexDirection: "column", width: "100%", height: "100%" };
+/** The bar's box: the window reserves its height above the terminal, and the screen fills it. */
+const BAR = { display: "flex", width: "100%", height: "100%" };
 
 const refused = (error) => ({ outcome: "refused", reason: String(error?.message ?? error) });
 
-function Suggestions({ id, cards, canAct }) {
-  return [
-    createElement(Bar, {
-      key: "bar",
-      cards,
-      canAct,
-      onAct: (cardId, click) => perch.suggestionAct(id, cardId, click).catch(refused),
-      onOpen: (sessionId) => { perch.contextOpenAgent(sessionId); },
-    }),
-    // What is below the cards is the terminal's.
-    createElement("div", { key: "surface", className: "min-h-0 flex-1" }),
-  ];
+function Suggestions({ id, onAct, onOptions, ...rest }) {
+  return createElement(Bar, {
+    ...rest,
+    onAct: (cardId, click) => perch.suggestionAct(id, cardId, click).catch(refused),
+    onOptions: (item) => perch.suggestionOptions(id, item),
+  });
 }
 
 function props(raw) {
-  return { id: String(raw.id ?? ""), cards: Array.isArray(raw.cards) ? raw.cards : [], canAct: raw.canAct === true };
+  const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+  return {
+    id: String(raw.id ?? ""),
+    cards: Array.isArray(raw.cards) ? raw.cards : [],
+    canAct: raw.canAct === true,
+    options: typeof raw.options === "string" ? raw.options : null,
+    line: number(raw.line, 32),
+    visible: number(raw.visible, 1),
+    panel: number(raw.panel, 76),
+  };
 }
 
 /** Names of its elements for the window's tests (the parity table has none for this screen). */
@@ -53,4 +58,4 @@ const NAMES = [
   { name: "terminal-suggestions-note", selector: '[data-testid="native-cli-suggestion-note"]' },
 ];
 
-export default screen("terminal-suggestions", Suggestions, { container: PANE, props, names: NAMES });
+export default screen("terminal-suggestions", Suggestions, { container: BAR, props, names: NAMES });

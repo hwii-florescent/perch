@@ -10,7 +10,7 @@
 //!   dialog) and `worktree` (the sidebar draws its own copy on each git project's row), which the
 //!   window places nowhere yet, and over each terminal on screen `agent-control` (keyed
 //!   `agent-control#<tab id>`, while the agent has a chip, an error or a sleeping banner),
-//!   `terminal-suggestions` (`terminal-suggestions#<tab id>`, over the top of the terminal while a suggested task waits),
+//!   `terminal-suggestions` (`terminal-suggestions#<tab id>`, above the terminal while a suggested task waits),
 //!   `terminal-search` (`terminal-search#<tab id>`, while its find is open) and `phone-size`
 //!   (`phone-size#<tab id>`, while a phone holds its size and this window may take it back), and
 //!   `files`: the explorer in the drawer's Files tab (`files#drawer`) and a file's editor in each
@@ -214,7 +214,7 @@ pub const SCREENS: &[Screen] = &[
         width: 0.,
         height: 43.,
     },
-    // A lead's suggested tasks over the top of its terminal (`terminal-suggestions#<tab id>`, while one waits).
+    // A lead's suggested tasks above its terminal (`terminal-suggestions#<tab id>`, while one waits).
     Screen {
         id: "terminal-suggestions",
         place: Place::InFlow,

@@ -142,6 +142,18 @@ impl Rig {
         self.draw();
     }
 
+    /// Lets the view's resize wait pass, then the sizes it asked the core for since the last call.
+    fn resizes(&mut self, to_core: &mut UnboundedReceiver<ToCore>) -> Vec<(u16, u16)> {
+        self.cx.advance_clock(std::time::Duration::from_millis(200));
+        self.draw();
+        std::iter::from_fn(|| to_core.try_recv().ok())
+            .filter_map(|m| match m {
+                ToCore::Resize(c, r) => Some((c, r)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The question the window put to the core, if any, with where its answer goes.
     fn question(
         &mut self,
@@ -217,6 +229,14 @@ fn main() {
     rig.draw();
     let (mut to_core, core) = rig.link(true);
 
+    // The agent has written its first row; the terminal fills the pane.
+    core.unbounded_send(FromCore::Output("FIRST ROW\r\n".into()))
+        .unwrap();
+    rig.draw();
+    let (cols, full) = rig.view(|v, _| v.fitted_size()).expect("laid out");
+    let cell = rig.view(|v, _| v.cell_size()).expect("a cell").height;
+    rig.resizes(&mut to_core);
+
     // The window asks for the cards of the agent terminal it shows, and draws the bar once a task waits.
     let (frame, reply) = rig.question().expect("the window asks for the suggestions");
     assert_eq!(frame["type"], "suggestions.get");
@@ -235,9 +255,37 @@ fn main() {
         "the bar with the task's buttons: {drawn:?}"
     );
 
+    // The bar has its own height above the terminal, which gives up that much: the first row is still drawn, below the
+    // bar, and the shell was sized once, to the smaller grid.
+    let bar = rig
+        .draw()
+        .into_iter()
+        .find(|r| r.name == "terminal-suggestions-bar")
+        .expect("the bar")
+        .bounds;
+    assert_eq!(f32::from(bar.size.height), 32., "one row high: {bar:?}");
+    let (_, shrunk) = rig.view(|v, _| v.fitted_size()).expect("laid out");
+    assert!(
+        shrunk < full,
+        "the terminal gave up room: {full} rows then {shrunk}"
+    );
+    assert!(
+        f32::from(cell) * f32::from(full - shrunk) >= 32. - f32::from(cell)
+            && f32::from(cell) * f32::from(full - shrunk) < 32. + f32::from(cell),
+        "by the bar's height, not more"
+    );
+    assert_eq!(
+        rig.resizes(&mut to_core),
+        [(cols, shrunk)],
+        "the shell was sized once"
+    );
+    assert!(
+        rig.view(|v, _| (0..v.frame().rows.len()).any(|y| v.frame().row_text(y) == "FIRST ROW")),
+        "the agent's first row is still on screen"
+    );
+
     // Start goes to the core on the terminal's own connection, naming the card and the task, and the cards are
     // asked for again once it answers: a started task leaves the bar.
-    while to_core.try_recv().is_ok() {}
     rig.click("terminal-suggestions-start");
     let sent: Vec<ToCore> = std::iter::from_fn(|| to_core.try_recv().ok()).collect();
     let Some(ToCore::Request { frame, reply }) = sent
@@ -263,6 +311,12 @@ fn main() {
         Vec::<String>::new(),
         "a started task leaves the bar"
     );
+    assert_eq!(
+        rig.view(|v, _| v.fitted_size()),
+        Some((cols, full)),
+        "and the terminal has its room back"
+    );
+    assert_eq!(rig.resizes(&mut to_core), [(cols, full)], "sized once more");
     assert!(rig.ws(|ws, _, _| ws.screen_view("terminal-suggestions#alpha").is_none()));
 
     // Another view types in this agent: the cards show, but Start is disabled and sends nothing.
