@@ -395,11 +395,12 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
       region.hits.add(regionIndex);
       if (region.hits.size < region.count) return;
       region.at = null;
-      // The press is on whatever is under the pointer (a trigger that toggles its overlay must see its own press),
-      // else on the body.
-      const target = handle.targetAt?.(at.clientX, at.clientY) ?? handle.document.body.id;
-      handle.dispatch(target, "pointerdown", { ...at, pointerType: "mouse" });
-      handle.dispatch(target, "mousedown", at);
+      // The press is on whatever is under the pointer (a trigger that toggles its overlay must see its own press as
+      // its own), else on the body.
+      const target = handle.targetAt?.(at.clientX, at.clientY);
+      const press = target ? handle.dispatchOutside : handle.dispatch;
+      press(target ?? handle.document.body.id, "pointerdown", { ...at, pointerType: "mouse" });
+      press(target ?? handle.document.body.id, "mousedown", at);
       cx.notify();
     });
   }

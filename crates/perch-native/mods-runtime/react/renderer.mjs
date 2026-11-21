@@ -313,6 +313,18 @@ export function mount(perch, Component, options = {}) {
       }
       return !event.defaultPrevented;
     },
+    /** A press outside an overlay, as the page's document and window hear it: `id` (else the body) is the event's
+     * target, but only listeners on `document` and `window` run. The element's own handlers wait for its own press,
+     * which follows (GPUI calls an outside listener first), so they run once. */
+    dispatchOutside(id, type, init = {}) {
+      const event = new HostEvent(type, init, (typeof id === "string" ? byId(id) : id) ?? document.body);
+      discrete(() => {
+        fire(window, event, true);
+        if (!event.propagationStopped) fire(document, event, true);
+        if (!event.propagationStopped) fire(document, event, false);
+        if (!event.propagationStopped) fire(window, event, false);
+      });
+    },
     /** Whether the source listens for `type` on `window` or `document` (a page recording a key press does). */
     listensFor: (type) => [document, window].some((target) => target.listeners.some((l) => l.type === type)),
     /** A key pressed while the screen has the keyboard (`init`: the DOM's `key`, modifiers, `repeat`), at the
@@ -356,9 +368,12 @@ export function mount(perch, Component, options = {}) {
     targetAt(x, y) {
       let best = null;
       let area = Infinity;
+      // Boxes already known, read without asking for more: asking marks an element to be measured every frame.
+      const read = document.perch?.bounds;
+      const boxOf = (node) => (node.measured && typeof read === "function" && document.measureKey ? read(document.measureKey(node)) : null) ?? node.bounds;
       const walk = (node) => {
-        const box = node.getBoundingClientRect?.();
-        if (box && box.width > 0 && box.height > 0 && x >= box.left && x < box.right && y >= box.top && y < box.bottom && box.width * box.height <= area) {
+        const box = boxOf(node);
+        if (box && box.width > 0 && box.height > 0 && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height && box.width * box.height <= area) {
           best = node;
           area = box.width * box.height;
         }
