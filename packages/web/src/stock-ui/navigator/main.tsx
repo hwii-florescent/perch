@@ -14,7 +14,7 @@
 //! it (docs/MOD-SDK.md).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { cn, ConfirmDialog, formatPath, SessionDot, shortcutFor, type AgentState, type NavigatorScreenProps, type NavigatorSession } from "@perch/sdk";
+import { cn, ConfirmDialog, formatPath, SessionDot, useHome, shortcutFor, type AgentState, type NavigatorScreenProps, type NavigatorSession } from "@perch/sdk";
 
 const ROW = "flex w-full cursor-pointer items-center gap-2 px-4 py-[0.45rem] text-left [font-family:inherit] text-[0.85rem] text-fg";
 const row = (selected: boolean) => cn(ROW, selected ? "bg-surface-1" : "[background:none]");
@@ -32,12 +32,14 @@ const FILTER_CHIPS: { id: FilterChip; label: string }[] = [
   { id: "idle", label: "Idle" },
 ];
 
-function projectLabel(s: NavigatorSession): string {
-  const host = s.hostId && s.hostId !== "local" ? `${s.hostId}:` : "";
-  return `${host}${formatPath(s.cwd, 40)}`;
+function projectLabel(s: NavigatorSession, localHome?: string): string {
+  const remote = s.hostId && s.hostId !== "local";
+  return `${remote ? `${s.hostId}:` : ""}${formatPath(s.cwd, 40, remote ? undefined : localHome)}`;
 }
 
 export default function Navigator({ open, onClose, sessions, currentSessionId: sessionId, connected, workspace, supportsSearch, supportsRun, search: searchResult, agents, agentCwd: cwd, terminalCwd, actions }: NavigatorScreenProps) {
+  const home = useHome();
+  const localHome = useHome("local");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterChip>("all");
   const [selected, setSelected] = useState(0);
@@ -60,7 +62,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
     if (runMode) {
       const command = query.trimStart().slice(1).trim();
       return command && connected && supportsRun && workspace ? [{
-        id: "run", label: `Run ${command}`, detail: formatPath(workspace.path, 40),
+        id: "run", label: `Run ${command}`, detail: formatPath(workspace.path, 40, home),
         run: () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, command }); },
       }] : [];
     }
@@ -70,8 +72,8 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
       run: () => actions.openFile(file.path),
     })) : [];
     const choices = [
-      ...(connected && terminalCwd ? [{ id: "terminal", label: "New Terminal", detail: formatPath(terminalCwd, 40), run: actions.newTerminal }] : []),
-      ...(connected && cwd ? agents.map((agent) => ({ id: agent.id, label: agent.label, detail: formatPath(cwd, 40), run: () => actions.startAgent(agent.id) })) : []),
+      ...(connected && terminalCwd ? [{ id: "terminal", label: "New Terminal", detail: formatPath(terminalCwd, 40, home), run: actions.newTerminal }] : []),
+      ...(connected && cwd ? agents.map((agent) => ({ id: agent.id, label: agent.label, detail: formatPath(cwd, 40, home), run: () => actions.startAgent(agent.id) })) : []),
       { id: "agents", label: "Manage agents", detail: "Installed and available to install", run: actions.manageAgents },
     ];
     const search = query.trim().toLowerCase();
@@ -232,7 +234,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
             >
               <SessionDot id={s.id} />
               <span className={cn(ROW_TITLE, s.id === sessionId && "font-semibold")}>{s.title || "(untitled)"}</span>
-              <span className={ROW_CWD} title={projectLabel(s) === s.cwd ? undefined : s.cwd}>{projectLabel(s)}</span>
+              <span className={ROW_CWD} title={projectLabel(s, localHome) === s.cwd ? undefined : s.cwd}>{projectLabel(s, localHome)}</span>
             </button>
           ))}
         </div>

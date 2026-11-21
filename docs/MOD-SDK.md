@@ -222,7 +222,7 @@ pin or this device's order changes (`terminal.pin`, `terminal.order`), so a copy
 screens' props, with no export added: the header gets `onOpenTools`, the switcher `chatMode`, `onChatMode` and `onOpenSettings`, the
 panes `session` (`content` is now the drawer's tool), and the files screen is always given its `explorer`; 1.11
 adds `Submenu`, a menu row that opens a list of choices beside the menu (hover, click or keyboard). 1.12 adds
-the review's diff (`DiffView`). 1.13 adds `tip(label, command)`. 1.14 adds `formatPath(path, max?)`.
+the review's diff (`DiffView`). 1.13 adds `tip(label, command)`. 1.14 adds `formatPath(path, max?, home?)` and `useHome(hostId?)`.
 
 ### `useKeybindings(): KeybindEntry[]`
 
@@ -426,9 +426,11 @@ for actions.
 - `CodeEditor`, `FileAsset` (images, media, PDF), `MarkdownPreview`,
   `FileEntryMenu`, `Chevron`, `assetKind`, `shortcutLabel`, `tip`: the editor and
   viewers are Perch's engines; place them, do not rebuild them.
-- `formatPath(path, max = 48)`: a folder as Perch shows it. The home folder
-  (`/Users/<name>`, `/home/<name>`, `/root`) is `~`, and a path longer than `max` characters loses
-  its middle (`~/…/work/repo`), so the end that tells folders apart stays.
+- `formatPath(path, max = 48, home?)`: a folder as Perch shows it. A path equal to or inside
+  `home` is `~` (with no `home`, nothing is abbreviated, so another user's home or a remote path is
+  never shown as yours), and a path longer than `max` characters loses its middle
+  (`~/…/work/repo`), so the end that tells folders apart stays. `useHome(hostId?)` is a host's
+  home (its Quickchat project's folder; undefined while not known) to pass as `home`.
 - `useNativeChat({ sessionId, providerId, terminalProviderId, … })`: one native
   chat as Perch keeps it: the transcript, the draft and its operation id, the
   outbox (a send in flight, or one whose outcome is unknown), requests and their

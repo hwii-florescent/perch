@@ -13,7 +13,7 @@
 //! (docs/MOD-SDK.md).
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, formatPath, NewFilePrompt, useAgentChoices, type LauncherProject, type LauncherProps } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, NewFilePrompt, useAgentChoices, useHome, type LauncherProject, type LauncherProps } from "@perch/sdk";
 
 const ICON = { viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
 const BrowserIcon = () => <svg {...ICON}><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" /></svg>;
@@ -23,6 +23,7 @@ interface Row { id: string; label: string; detail?: string; icon?: ReactNode; mu
 
 export default function Launcher({ hostId, projects, activeProjectId, onClose, actions }: LauncherProps) {
   const { connected, discovery, state: catalogState, error: catalogError, choices, rememberChoice, manage } = useAgentChoices(hostId);
+  const home = useHome(hostId);
   const agentsReady = connected && !(discovery && catalogState !== "ready");
 
   // `stage.target` is the chosen project, or null for "No project" (a quickchat in the home folder).
@@ -126,7 +127,7 @@ export default function Launcher({ hostId, projects, activeProjectId, onClose, a
               onMouseMove={() => setActive(i)} onClick={row.run}>
               {row.icon}
               <span className="max-w-[55%] shrink-0 truncate">{row.label}</span>
-              {row.detail && <span className="ml-auto min-w-0 truncate text-[0.72rem] text-subtext-0">{formatPath(row.detail, 58 - Math.min(row.label.length, 30))}</span>}
+              {row.detail && <span className="ml-auto min-w-0 truncate text-[0.72rem] text-subtext-0">{formatPath(row.detail, 58 - Math.min(row.label.length, 30), home)}</span>}
               {!filter && i < 9 && <kbd className={cn("text-[0.7rem] text-subtext-0 [font-family:inherit]", !row.detail && "ml-auto")}>{i + 1}</kbd>}
             </button>
           ))}

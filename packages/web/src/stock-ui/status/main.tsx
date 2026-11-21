@@ -7,13 +7,14 @@
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS
 //! the app runs and `perch mod clone stock:status` copies. It may import only `react`, `react-dom`,
 //! `@perch/sdk` and files beside it (docs/MOD-SDK.md).
-import { cn, formatPath, ghostButton, resetZoom, Slot, tip, usePlanUsage, useStatusLine, useZoom } from "@perch/sdk";
+import { cn, formatPath, ghostButton, useHome, resetZoom, Slot, tip, usePlanUsage, useStatusLine, useZoom } from "@perch/sdk";
 import { formatTokens, UsageSummary } from "./usage";
 
 export default function StatusBar() {
   const line = useStatusLine();
   const { usage, updatedAt } = usePlanUsage({ keepFresh: true });
   const zoom = useZoom();
+  const home = useHome(line.hostId);
   const { hostId, hostName, sessionId, cwd, branch, contextTokens, costUsd } = line;
   const online = line.connected && (hostId === "local" || line.hostState === "connected");
   const connectionLabel = online ? "Connected" : "Reconnecting…";
@@ -28,7 +29,7 @@ export default function StatusBar() {
       <div className="status-bar__location flex min-w-0 flex-1 items-center gap-[13px] overflow-hidden">
         <span className={cn("size-1 shrink-0 rounded-full", online ? "bg-green" : "bg-yellow")} title={connectionLabel} />
         <span className="max-w-24 shrink-0 truncate" title={`${hostName ?? hostId} · ${connectionLabel}`} data-testid="status-host">{host}</span>
-        <span className="status-item--cwd min-w-0 truncate" title={cwd}>{formatPath(cwd, 64)}</span>
+        <span className="status-item--cwd min-w-0 truncate" title={cwd}>{formatPath(cwd, 64, home)}</span>
         {branch && <span className="status-bar__branch flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5" title={branch}>
           <svg width="12" height="12" className="shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true"><circle cx="6" cy="4" r="2" /><circle cx="14" cy="5" r="2" /><circle cx="6" cy="16" r="2" /><path d="M6 6v8m0-3c8 0 8-2 8-4" /></svg>
           <span className="min-w-0 truncate">{branch}</span>

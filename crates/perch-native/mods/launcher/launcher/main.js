@@ -15,7 +15,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, formatPath, NewFilePrompt, useAgentChoices } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, NewFilePrompt, useAgentChoices, useHome } from "@perch/sdk";
 const ICON = { viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
 const BrowserIcon = () => _jsxs("svg", {
     ...ICON,
@@ -34,6 +34,7 @@ const FileIcon = () => _jsx("svg", {
 });
 export default function Launcher({ hostId, projects, activeProjectId, onClose, actions }) {
     const { connected, discovery, state: catalogState, error: catalogError, choices, rememberChoice, manage } = useAgentChoices(hostId);
+    const home = useHome(hostId);
     const agentsReady = connected && !(discovery && catalogState !== "ready");
     // `stage.target` is the chosen project, or null for "No project" (a quickchat in the home folder).
     const [stage, setStage] = useState(null);
@@ -173,7 +174,7 @@ export default function Launcher({ hostId, projects, activeProjectId, onClose, a
                                 }),
                                 row.detail && _jsx("span", {
                                     className: "ml-auto min-w-0 truncate text-[0.72rem] text-subtext-0",
-                                    children: formatPath(row.detail, 58 - Math.min(row.label.length, 30))
+                                    children: formatPath(row.detail, 58 - Math.min(row.label.length, 30), home)
                                 }),
                                 !filter && i < 9 && _jsx("kbd", {
                                     className: cn("text-[0.7rem] text-subtext-0 [font-family:inherit]", !row.detail && "ml-auto"),

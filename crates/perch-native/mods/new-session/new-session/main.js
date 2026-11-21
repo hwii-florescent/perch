@@ -15,7 +15,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! it (docs/MOD-SDK.md).
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, formatPath, menuItemClass as menuItem, menuPanel, useAgentChoices } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, menuItemClass as menuItem, useHome, menuPanel, useAgentChoices } from "@perch/sdk";
 import { AgentPicker } from "./agent-picker.js";
 /** Extract the last path segment as a project display name. */
 function basename(cwd) {
@@ -26,6 +26,7 @@ const POPOVER_PICK = "flex w-full cursor-pointer flex-col bg-transparent px-[0.9
 const POPOVER_PICK_CWD = "mt-[0.1rem] overflow-hidden text-[11px] font-normal text-ellipsis whitespace-nowrap text-subtext-0";
 export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRect, onClose, onSelect, extras }) {
     const popoverRef = useRef(null);
+    const home = useHome(hostId);
     const { connected, discovery, state: catalogState, error: catalogError, choices, lastChoice, rememberChoice, manage } = useAgentChoices(hostId);
     const [selectedAgent, setSelectedAgent] = useState(lastChoice);
     // Keyboard launcher (scoped branch): a filterable list the user drives without the mouse.
@@ -195,7 +196,7 @@ export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRe
                             basename(cwd),
                             _jsx("span", {
                                 className: POPOVER_PICK_CWD,
-                                children: formatPath(cwd, 34)
+                                children: formatPath(cwd, 34, home)
                             })
                         ]
                     }, cwd)))

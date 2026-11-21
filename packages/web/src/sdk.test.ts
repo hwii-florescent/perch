@@ -19,7 +19,7 @@ describe("@perch/sdk", () => {
       "openBrowserTab", "openFileTab", "pickFolder", "readTerminal", "redeemUsageReset", "refreshUsage", "resetZoom",
       "rowActionClass", "runCommand", "segmentClass", "sendToTerminal", "settingsClass", "shortcutFor",
       "shortcutLabel", "startSession", "tabStateClass", "tapButtonClass", "terminals", "tip", "useAddProject", "useAddProjectRequest",
-      "useAgentChoices", "useBrowserPages", "useDismissOnOutsideClick", "useGitReview", "useHosts", "useInstance",
+      "useAgentChoices", "useBrowserPages", "useDismissOnOutsideClick", "useGitReview", "useHome", "useHosts", "useInstance",
       "useInstanceState", "useKeybindings", "useModData", "useNativeChat", "useNavigation", "useNewTabRequest",
       "useNotifications", "usePaneLook", "usePlanUsage", "useResourceState", "useSessionFolders", "useSettingsQuery",
       "useStatusLine", "useTerminals", "useWorkspaceFiles", "useWorkspaceTabs", "useZoom", "version",

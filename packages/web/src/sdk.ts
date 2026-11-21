@@ -470,6 +470,10 @@ export const tip = (label: string, command: string) => {
   return key ? `${label} (${key})` : label;
 };
 export { assetKind, Chevron, formatPath };
+/** The home folder of `hostId` (default: the active host) as its Quickchat project says; undefined until it is listed. */
+export function useHome(hostId?: string): string | undefined {
+  return usePerchStore((s) => s.workspaceProjects.find((p) => p.quickchat && p.hostId === (hostId ?? s.activeHostId))?.path);
+}
 
 // 1.5: the native chat (`stock:chat`). Its state and actions are `chatSession.ts`'s; agent text goes only through
 // the fixed `Markdown` (DOMPurify, `perch-ui` as data, links that never navigate Perch).
@@ -624,7 +628,7 @@ export { computeAnchoredPopoverStyle as anchoredPopoverStyle } from "./component
 export function sdkSurface(): typeof Sdk {
   return {
   version: SDK_VERSION, useKeybindings, CloseIcon, assetUrl, useInstance, useInstanceState,
-  useStatusLine, formatPath, usePlanUsage, refreshUsage, redeemUsageReset, useZoom, resetZoom: zoomReset, keyLabel,
+  useStatusLine, formatPath, useHome, usePlanUsage, refreshUsage, redeemUsageReset, useZoom, resetZoom: zoomReset, keyLabel,
   isMac: IS_MAC, cn, ghostButton: GHOST_BUTTON, menuPanel, anchoredPopoverStyle: computeAnchoredPopoverStyle, useDismissOnOutsideClick, Slot,
   useWorkspaceTabs, runCommand, beginTabDrag, useNewTabRequest, startSession, openBrowserTab, openFileTab, TabMenu, NewSessionMenu, NewFilePrompt,
   usePaneLook, agentStateColor, tabStateClass: TAB_PANE_CLASS, segmentClass, AgentIcon, PageIcon, TabDragLayer,

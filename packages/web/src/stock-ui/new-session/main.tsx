@@ -13,7 +13,7 @@
 //! it (docs/MOD-SDK.md).
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, formatPath, menuItemClass as menuItem, menuPanel, useAgentChoices, type NewSessionScreenProps } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, menuItemClass as menuItem, useHome, menuPanel, useAgentChoices, type NewSessionScreenProps } from "@perch/sdk";
 import { AgentPicker } from "./agent-picker";
 
 /** Extract the last path segment as a project display name. */
@@ -29,6 +29,7 @@ interface LauncherItem { id: string; label: string; icon?: ReactNode; testId: st
 
 export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRect, onClose, onSelect, extras }: NewSessionScreenProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
+  const home = useHome(hostId);
   const { connected, discovery, state: catalogState, error: catalogError, choices, lastChoice, rememberChoice, manage } = useAgentChoices(hostId);
   const [selectedAgent, setSelectedAgent] = useState<string>(lastChoice);
 
@@ -167,7 +168,7 @@ export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRe
               title={cwd}
             >
               {basename(cwd)}
-              <span className={POPOVER_PICK_CWD}>{formatPath(cwd, 34)}</span>
+              <span className={POPOVER_PICK_CWD}>{formatPath(cwd, 34, home)}</span>
             </button>
           ))}
         </div>

@@ -94,6 +94,13 @@ export const tip = (label, command) => {
 
 /** A folder as a person reads it (`~` for home, the middle of a long path cut), the web's own `formatPath`. */
 export { formatPath } from "../../../../packages/web/src/lib/formatPath.ts";
+/** The home folder of `hostId` (default: the active host): its Quickchat project's folder once the core has made it
+ * (until then the project's path is the placeholder `~`, and nothing is known). This window lists one host's projects. */
+export function useHome(hostId) {
+  const navigation = useNavigation();
+  const path = navigation?.quickchat?.path;
+  return path?.startsWith("/") && (hostId === undefined || hostId === navigation.hostId) ? path : undefined;
+}
 
 /** A typed command (`session.open`, `project.move`, ...) for the host to run; false when it refused it. */
 export const runCommand = (command, args) => host().command(command, args ?? {}) !== false;

@@ -24,7 +24,7 @@ declare module "@perch/sdk" {
    * session and the phone-size notice (their props types); 1.10 the phone's own screens (`stock:mobile-*`), the shell
    * toolbar, the agent terminal's controls, the dock's tab and group actions and the browser toolbar (their props
    * types), and `glassClass`, `tapButtonClass`, `GearIcon`, `PlusIcon`, `EllipsisIcon`; 1.11 `Submenu`; 1.12 the
-   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath`.
+   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath` and `useHome`.
    */
   export const version: string;
 
@@ -1205,9 +1205,13 @@ declare module "@perch/sdk" {
   export function shortcutLabel(command: string): string | null;
   /** `label` with the key bound to `command` after it (`"Save (⌘S)"`), for a button's `title`; `label` alone when none is. */
   export function tip(label: string, command: string): string;
-  /** A folder as a person reads it: the home folder (`/Users/<name>`, `/home/<name>`, `/root`) as `~`, and a path longer than
-   * `max` characters (default 48) with its middle cut (`~/…/work/repo`), so the end that tells folders apart stays. */
-  export function formatPath(path: string, max?: number): string;
+  /** A folder as a person reads it: `home` (that host's home folder, `useHome`) as `~`, and a path longer than `max`
+   * characters (default 48) with its middle cut (`~/…/work/repo`), so the end that tells folders apart stays. Only a path
+   * equal to or inside `home` becomes `~`; with no `home` nothing is abbreviated. */
+  export function formatPath(path: string, max?: number, home?: string): string;
+  /** A React hook: the home folder of `hostId` (default: the active host), from its Quickchat project; undefined while
+   * it is not known (the host is not listed yet, or another computer's is not shown by this window). */
+  export function useHome(hostId?: string): string | undefined;
 
   // -------------------------------------------------------------------------------------------------------------
   // 1.5: the native chat. The transcript is the core's projection of the CLI's own history (Rust `native_ui`); the
