@@ -253,6 +253,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             generation,
             agent,
             model,
+            effort,
             worktree,
         } => super::suggestions::handle_act(
             state,
@@ -264,6 +265,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             generation,
             agent,
             model,
+            effort,
             worktree,
         ),
         ClientMessage::CrewAct {

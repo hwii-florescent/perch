@@ -126,12 +126,28 @@ pub(super) fn suggest(
             ),
             None => None,
         };
+        let effort = match entry["effort"].as_str().filter(|effort| !effort.is_empty()) {
+            Some(effort) => Some(
+                crate::sub_sessions::check_effort(agent, effort)
+                    .map_err(bad)?
+                    .to_string(),
+            ),
+            None => None,
+        };
+        let quiet_after = match entry.get("quietAfter").filter(|value| !value.is_null()) {
+            Some(value) => Some(
+                crate::sub_sessions::check_quiet_after(value.as_u64().unwrap_or(0)).map_err(bad)?,
+            ),
+            None => None,
+        };
         items.push(Suggested {
             task,
             name: entry["name"].as_str().map(str::to_string),
             agent: agent.to_string(),
             model,
+            effort,
             worktree: entry["worktree"].as_bool().unwrap_or(false),
+            quiet_after,
         });
     }
     suggestions::check_batch(items.len(), 0, app.db.limits().waiting_cards as usize)
@@ -161,7 +177,9 @@ pub(super) fn suggest_spawn(
         name: request.name,
         agent: request.agent,
         model: request.model,
+        effort: request.effort,
         worktree: request.worktree,
+        quiet_after: request.quiet_after,
     };
     let added = app
         .db
@@ -206,6 +224,7 @@ pub(super) fn waiting(app: &AppState, caller: &AgentIdentity) -> Result<Value, F
                 "card": row.card_id,
                 "agent": row.agent,
                 "model": row.model,
+                "effort": row.effort,
                 "worktree": row.worktree,
                 "task": clip(&row.task, LIST_TASK_CHARS),
             }))
@@ -282,6 +301,7 @@ pub(super) async fn answer_typed(
     let chosen = || Chosen {
         agent: None,
         model: None,
+        effort: None,
         worktree: None,
     };
     let mut results = Vec::new();
@@ -351,6 +371,7 @@ pub(super) fn listed(app: &AppState, lead_session_id: &str) -> Vec<Value> {
                 "id": row.id,
                 "agent": row.agent,
                 "model": row.model,
+                "effort": row.effort,
                 "task": clip(&row.task, LIST_TASK_CHARS),
                 "state": row.state.as_str(),
                 "session": row.child_session_id,
@@ -369,6 +390,7 @@ pub(super) fn cards(app: &AppState, lead_session_id: &str) -> Vec<SuggestionCard
             task: row.task.clone(),
             agent: row.agent.clone(),
             model: row.model.clone(),
+            effort: row.effort.clone(),
             worktree: row.worktree,
             state: row.state.as_str().to_string(),
             child_session_id: row.child_session_id.clone(),
@@ -397,6 +419,16 @@ pub(super) fn cards(app: &AppState, lead_session_id: &str) -> Vec<SuggestionCard
         .map(|(id, items)| SuggestionCard {
             id,
             items: items.into_iter().map(|(item, _)| item).collect(),
+            efforts: sub_sessions::AGENTS
+                .iter()
+                .filter_map(|agent| {
+                    let levels = crate::sub_sessions::effort_levels(agent)?;
+                    Some((
+                        agent.to_string(),
+                        levels.iter().map(|l| l.to_string()).collect(),
+                    ))
+                })
+                .collect(),
         })
         .collect()
 }
@@ -442,6 +474,8 @@ fn live_identity(app: &AppState, session_id: &str) -> Option<AgentIdentity> {
 struct Chosen {
     agent: Option<String>,
     model: Option<String>,
+    /// An empty effort means the agent's own default.
+    effort: Option<String>,
     worktree: Option<bool>,
 }
 
@@ -485,8 +519,21 @@ async fn start_one(
             Some(model) => Some(model.clone()),
             None => row.model.clone(),
         },
+        effort: match &chosen.effort {
+            Some(effort) if effort.is_empty() => None,
+            Some(effort) => Some(effort.clone()),
+            None => row.effort.clone(),
+        },
         worktree: chosen.worktree.unwrap_or(row.worktree),
+        quiet_after: row.quiet_after,
     };
+    // The effort must be one the chosen agent takes: a card that switched agents may not carry the
+    // first agent's level over, and nothing is silently dropped.
+    if let Some(effort) = &picked.effort {
+        if let Err(reason) = crate::sub_sessions::check_effort(&picked.agent, effort) {
+            return refused(reason);
+        }
+    }
     let Some(identity) = live_identity(app, lead_session_id) else {
         return refused(
             "this session is not running, so it cannot have a sub-session; start it again first"
@@ -505,8 +552,9 @@ async fn start_one(
         task: picked.task.clone(),
         name: picked.name.clone(),
         key: key.clone(),
+        effort: picked.effort.clone(),
         worktree: picked.worktree,
-        quiet_after: None,
+        quiet_after: picked.quiet_after,
     };
     let settle = |state: SuggestionState, child: Option<&str>, reason: &str| {
         if let Err(error) =
@@ -585,6 +633,7 @@ pub(super) fn handle_act(
     generation: u64,
     agent: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     worktree: Option<bool>,
 ) {
     let state = state.clone();
@@ -625,6 +674,7 @@ pub(super) fn handle_act(
             Chosen {
                 agent,
                 model,
+                effort,
                 worktree,
             },
         )
@@ -699,6 +749,7 @@ async fn act(
                 let nothing = Chosen {
                     agent: None,
                     model: None,
+                    effort: None,
                     worktree: None,
                 };
                 results.push(start_one(app, session_id, row, &nothing).await);
@@ -941,7 +992,9 @@ mod tests {
             name: None,
             agent: "codex".into(),
             model: None,
+            effort: None,
             worktree: false,
+            quiet_after: None,
         }
     }
 
@@ -949,6 +1002,7 @@ mod tests {
         Chosen {
             agent: None,
             model: None,
+            effort: None,
             worktree: None,
         }
     }
@@ -1192,11 +1246,13 @@ mod tests {
             Chosen {
                 agent: Some("gemini".into()),
                 model: None,
+                effort: None,
                 worktree: None,
             },
             Chosen {
                 agent: None,
                 model: Some("--help".into()),
+                effort: None,
                 worktree: None,
             },
         ] {
@@ -1212,6 +1268,30 @@ mod tests {
             assert_eq!(bad.outcome, "refused");
             assert!(bad.results.is_empty());
         }
+        // An effort the chosen agent does not take is refused with what it does take, and the
+        // task keeps waiting.
+        let wrong_effort = act(
+            &app,
+            "lead",
+            "start",
+            &rows[0].card_id,
+            Some(&rows[0].id),
+            Chosen {
+                agent: None,
+                model: None,
+                effort: Some("max".into()),
+                worktree: None,
+            },
+        )
+        .await;
+        assert_eq!(wrong_effort.outcome, "refused");
+        assert!(
+            wrong_effort.results[0]
+                .reason
+                .contains("codex takes --effort minimal|low|medium|high|xhigh"),
+            "{:?}",
+            wrong_effort.results
+        );
         // A lead that is not running cannot have a sub-session started under it.
         use crate::agent_identity::IdentityStore;
         app.db

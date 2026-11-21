@@ -28,6 +28,14 @@ fn lifecycle_word(state: Option<AgentState>) -> String {
     }
 }
 
+fn crew_launch(launch: crew::Launch) -> crate::protocol::CrewLaunch {
+    crate::protocol::CrewLaunch {
+        agent: launch.agent,
+        model: launch.model,
+        effort: launch.effort,
+    }
+}
+
 /// One member as Perch's records have it. `child` carries the dispatch record of a sub-session.
 pub(super) fn member_of(
     app: &AppState,
@@ -86,6 +94,8 @@ pub(super) fn member_of(
         && key
             .as_ref()
             .is_some_and(|key| app.agent_runtime.runtime_alive(key));
+    let (requested, effective) =
+        super::sub_sessions::launch_facts(app, session_id, provider, child.map(|(row, _)| row));
     Member {
         session_id: session_id.to_string(),
         title,
@@ -110,6 +120,8 @@ pub(super) fn member_of(
             outcome: report.outcome,
             files: report.files,
         }),
+        requested,
+        effective,
         can_message,
         previous_run: child.is_some_and(|(row, _)| row.parent_run_id != current_run),
     }
@@ -238,6 +250,8 @@ pub(super) fn crew_row(app: &AppState, row: crew::Row) -> CrewRow {
             handoff: latest.handoff,
             kind: latest.kind.as_str().into(),
         }),
+        requested: row.member.requested.map(crew_launch),
+        effective: row.member.effective.map(crew_launch),
         can_message: row.member.can_message,
         previous_run: row.member.previous_run.then_some(true),
         branch,

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CrewRow } from "@perch/shared";
-import { FamilyStrip, actionReceipt, ago, headline, receiptNote, stateOf, type OnAct } from "./FamilyStrip";
+import { FamilyStrip, actionReceipt, ago, headline, launchWords, receiptNote, stateOf, type OnAct } from "./FamilyStrip";
 import { familySignature } from "../../crew";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -90,6 +90,16 @@ it("shows the outcome and files a report names, as the agent's claim", () => {
   expect(host.querySelector('[data-testid="native-cli-family-report"]')!.textContent).toBe("Reported failed: tests red");
   act(() => (host.querySelector("button") as HTMLButtonElement).click());
   expect(host.querySelector('[data-testid="native-cli-family-files"]')!.textContent).toBe("a.rs, b.rs");
+});
+
+it("shows what a sub-session was asked to start as and what its provider reports", () => {
+  const asked = row({ lifecycle: "working", requested: { agent: "codex", effort: "high" }, effective: { agent: "codex", model: "gpt-5.6-luna" } });
+  expect(launchWords(asked)).toBe("codex default model, effort high; reports gpt-5.6-luna, effort not reported");
+  expect(launchWords(row({ requested: { agent: "claude", model: "claude-haiku-4-5" } }))).toBe("claude claude-haiku-4-5, effort default");
+  expect(launchWords(row({ lifecycle: "idle" }))).toBeUndefined();
+  act(() => root.render(<FamilyStrip now={NOW} onOpen={() => {}} rows={[asked]} />));
+  act(() => (host.querySelector("button") as HTMLButtonElement).click());
+  expect(host.querySelector('[data-testid="native-cli-family-launch"]')!.textContent).toBe("codex default model, effort high; reports gpt-5.6-luna, effort not reported");
 });
 
 it("names the model that wrote a summary and counts it with the reports", () => {

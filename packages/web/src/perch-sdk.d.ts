@@ -1490,6 +1490,16 @@ declare module "@perch/sdk" {
     source: string;
     at: number;
     model?: string;
+    /** What `perch report --outcome` said: `succeeded`, `failed` or `blocked`. The agent's claim. */
+    outcome?: string;
+    /** The files `perch report --files` named. */
+    files?: string[];
+  }
+  /** A sub-session's harness, model and reasoning effort; a field left out is unknown or the agent's own default. */
+  export interface CrewLaunch {
+    agent?: string;
+    model?: string;
+    effort?: string;
   }
   /** One member of a session's run for the family strip. What it is doing is four records, never one
    * status word: `lifecycle` (Perch's runtime), `needsYou` (a pending approval or question),
@@ -1509,6 +1519,10 @@ declare module "@perch/sdk" {
     needsYou?: CrewNeedsYou;
     report?: CrewReport;
     latest?: CrewLatest;
+    /** What a child was asked to start as (harness, model, effort), so a lead can check what began. */
+    requested?: CrewLaunch;
+    /** What the provider reports the child runs as now; a field it does not report is absent. */
+    effective?: CrewLaunch;
     /** A message to it would be accepted now. */
     canMessage: boolean;
     /** A child of an earlier conversation of the lead's tab: still running, not the current lead's. */
@@ -1570,6 +1584,8 @@ declare module "@perch/sdk" {
     task: string;
     agent: string;
     model?: string;
+    /** The reasoning effort asked for; absent means the agent's own default. */
+    effort?: string;
     worktree: boolean;
     state: string;
     childSessionId?: string;
@@ -1580,6 +1596,8 @@ declare module "@perch/sdk" {
   export interface SuggestionCard {
     id: string;
     items: SuggestionItem[];
+    /** The effort levels each agent takes at launch; an agent not listed has no effort setting. */
+    efforts?: Record<string, string[]>;
   }
   /** What a `suggestion.act` did to one task: `started`, `refused`, `handed` or `dismissed`. */
   export interface SuggestionResult {
@@ -1604,7 +1622,7 @@ declare module "@perch/sdk" {
   export interface InboundState { mode: InboundModeName; held: HeldMessage[] }
   export interface InboundOutcome { outcome: string; reason?: string; count?: number }
   export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" };
-  export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation: number; agent?: string; model?: string; worktree?: boolean }
+  export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
   export interface SuggestionOutcome { outcome: string; reason?: string; results?: SuggestionResult[] }
 
   /** One chat as Perch runs it. Actions that type into the CLI need this view to hold its input (`controlling`). */

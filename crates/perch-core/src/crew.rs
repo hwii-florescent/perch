@@ -47,6 +47,16 @@ impl Role {
     }
 }
 
+/// The harness, model and reasoning effort of a sub-session: what it was asked to start as
+/// (`requested`) or what the provider reports it is running as (`effective`). A field that is
+/// `None` is unknown or the agent's own default, never a guess.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Launch {
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 /// A member of the run, as Perch's records have it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -64,6 +74,9 @@ pub struct Member {
     /// A pending approval or question: its text and when it was raised.
     pub needs_you: Option<(String, i64)>,
     pub report: Option<MemberReport>,
+    /// What a child was asked to start as, and what the provider says it runs as now.
+    pub requested: Option<Launch>,
+    pub effective: Option<Launch>,
     /// A message to it would be accepted (a live agent Perch started).
     pub can_message: bool,
     /// A child of an earlier conversation of the lead's tab: still shown, and still the person's
@@ -207,6 +220,8 @@ mod tests {
             task: None,
             needs_you: None,
             report: None,
+            requested: None,
+            effective: None,
             can_message: true,
             previous_run: false,
         }

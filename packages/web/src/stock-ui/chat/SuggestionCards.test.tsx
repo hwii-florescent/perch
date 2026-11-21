@@ -13,6 +13,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 const card = (items: Partial<SuggestionCard["items"][number]>[], id = "c1"): SuggestionCard => ({
   id,
   items: items.map((item, index) => ({ id: `s${index}`, task: `task ${index}`, agent: "codex", worktree: false, state: "pending", ...item })),
+  efforts: { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["minimal", "low", "medium", "high", "xhigh"] },
 });
 const q = (selector: string) => host.querySelector<HTMLElement>(`[data-testid="${selector}"]`)!;
 const click = async (element: HTMLElement) => { await act(async () => element.click()); };
@@ -60,7 +61,40 @@ it("Options sends the agent, model and worktree the person chose with Start", as
   });
   await click(q("native-cli-suggestion-worktree"));
   await click(q("native-cli-suggestion-start-options"));
-  expect(onAct).toHaveBeenCalledWith("c1", { action: "start", suggestionId: "s0", agent: "claude", model: "claude-haiku-4-5", worktree: true });
+  expect(onAct).toHaveBeenCalledWith("c1", { action: "start", suggestionId: "s0", agent: "claude", model: "claude-haiku-4-5", effort: "", worktree: true });
+});
+
+it("Options offers the chosen agent's own effort levels and sends none for an agent that has no setting", async () => {
+  expect(optionsLine({ agent: "claude", effort: "high", worktree: false })).toBe("claude · effort high");
+  const onAct = vi.fn().mockReturnValue(outcome());
+  act(() => root.render(<SuggestionCards cards={[card([{ agent: "codex", effort: "high" }])]} canAct onOpen={() => {}} onAct={onAct} />));
+  await click(q("native-cli-suggestion-options-toggle"));
+  const choose = async (testid: string, value: string) => act(async () => {
+    const select = q(testid) as HTMLSelectElement;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, value);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // The card's asked-for level is the one shown, and the list is codex's.
+  const effort = q("native-cli-suggestion-effort") as HTMLSelectElement;
+  expect(effort.value).toBe("high");
+  expect(Array.from(effort.options).map((option) => option.value)).toEqual(["", "minimal", "low", "medium", "high", "xhigh"]);
+  await choose("native-cli-suggestion-effort", "minimal");
+  await click(q("native-cli-suggestion-start-options"));
+  expect(onAct).toHaveBeenLastCalledWith("c1", expect.objectContaining({ agent: "codex", effort: "minimal" }));
+  // Another agent: its own list, and a level it does not take is not carried over.
+  await choose("native-cli-suggestion-agent", "claude");
+  expect(Array.from((q("native-cli-suggestion-effort") as HTMLSelectElement).options).map((o) => o.value)).toContain("max");
+  expect((q("native-cli-suggestion-effort") as HTMLSelectElement).value).toBe("");
+  await click(q("native-cli-suggestion-start-options"));
+  expect(onAct).toHaveBeenLastCalledWith("c1", expect.objectContaining({ agent: "claude", effort: "" }));
+});
+
+it("says an agent has no effort setting when the card lists none for it", async () => {
+  const bare = { ...card([{ agent: "pi" }]), efforts: { claude: ["low"] } };
+  act(() => root.render(<SuggestionCards cards={[bare]} canAct onOpen={() => {}} onAct={vi.fn()} />));
+  await click(q("native-cli-suggestion-options-toggle"));
+  expect(host.querySelector('[data-testid="native-cli-suggestion-effort"]')).toBeNull();
+  expect(q("native-cli-suggestion-no-effort").textContent).toBe("pi has no effort setting");
 });
 
 it("Do it here sends the task to the lead and only then records it; a task that was not sent stays", async () => {

@@ -61,7 +61,11 @@ pub struct Suggested {
     pub name: Option<String>,
     pub agent: String,
     pub model: Option<String>,
+    /// The reasoning effort to launch with (`sub_sessions::check_effort`); none: the agent's own.
+    pub effort: Option<String>,
     pub worktree: bool,
+    /// Minutes of silence before `perch list` marks the started child quiet; none: the default.
+    pub quiet_after: Option<u32>,
 }
 
 /// A suggested task is a spawn task that cannot be read as a command when the person sends it to

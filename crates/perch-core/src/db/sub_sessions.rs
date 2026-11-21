@@ -79,6 +79,34 @@ impl HistoryDb {
         Ok(())
     }
 
+    /// Record the reasoning effort a child was launched with (`perch spawn --effort`).
+    pub fn set_sub_session_effort(
+        &self,
+        child_session_id: &str,
+        effort: &str,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE sub_sessions SET effort = ?2 WHERE child_session_id = ?1",
+            params![child_session_id, effort],
+        )?;
+        Ok(())
+    }
+
+    /// The effort a child was launched with, when its lead or the person chose one.
+    pub fn sub_session_effort(&self, child_session_id: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT effort FROM sub_sessions WHERE child_session_id = ?1",
+                params![child_session_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// A child's quiet threshold in minutes, when its lead chose one.
     pub fn quiet_after(&self, child_session_id: &str) -> anyhow::Result<Option<u32>> {
         Ok(self

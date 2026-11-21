@@ -136,6 +136,8 @@ pub(super) fn close_stopped_children(app: &AppState) {
 pub(super) struct SpawnRequest {
     pub agent: String,
     pub model: Option<String>,
+    /// `--effort`, checked against the agent's own levels; none: the agent's default.
+    pub effort: Option<String>,
     pub task: String,
     /// `--name`; without one the child is named from its task (`sub_sessions::session_name`).
     pub name: Option<String>,
@@ -162,6 +164,14 @@ impl SpawnRequest {
             Some(model) => Some(sub_sessions::check_model(model).map_err(bad)?.to_string()),
             None => None,
         };
+        let effort = match body["effort"].as_str() {
+            Some(effort) => Some(
+                sub_sessions::check_effort(agent, effort)
+                    .map_err(bad)?
+                    .to_string(),
+            ),
+            None => None,
+        };
         let key = sub_sessions::check_key(body["key"].as_str().unwrap_or_default())
             .map_err(bad)?
             .to_string();
@@ -174,6 +184,7 @@ impl SpawnRequest {
         Ok(Self {
             agent: agent.to_string(),
             model,
+            effort,
             task,
             name: body["name"].as_str().map(str::to_string),
             key,
@@ -191,11 +202,17 @@ fn name_child(db: &HistoryDb, child: &str, name: Option<&str>, task: &str) {
     }
 }
 
-fn child_json(row: &SubSessionRow, state: SubState, duplicate: bool) -> Value {
+fn child_json(
+    row: &SubSessionRow,
+    state: SubState,
+    duplicate: bool,
+    effort: Option<String>,
+) -> Value {
     json!({
         "session": row.child_session_id,
         "agent": row.provider_id,
         "model": row.model,
+        "effort": effort,
         "dispatch": state.as_str(),
         "duplicate": duplicate,
     })
@@ -278,7 +295,12 @@ pub(super) async fn start(
         }
         Reserved::Existing(row) => {
             let state = reconcile(app, &row);
-            return Ok(child_json(&row, state, true));
+            let effort = app
+                .db
+                .sub_session_effort(&row.child_session_id)
+                .ok()
+                .flatten();
+            return Ok(child_json(&row, state, true, effort));
         }
         Reserved::New(row) => row,
     };
@@ -288,6 +310,11 @@ pub(super) async fn start(
         request.name.as_deref(),
         &request.task,
     );
+    if let Some(effort) = &request.effort {
+        if let Err(error) = app.db.set_sub_session_effort(&row.child_session_id, effort) {
+            tracing::warn!(%error, "could not keep a sub-session's effort");
+        }
+    }
     if let Some(minutes) = request.quiet_after {
         if let Err(error) = app.db.set_quiet_after(&row.child_session_id, minutes) {
             tracing::warn!(%error, "could not keep a sub-session's quiet threshold");
@@ -311,7 +338,12 @@ pub(super) async fn start(
             let _ = app
                 .db
                 .move_sub_session(&child_id, &[SubState::Starting], SubState::Running);
-            Ok(child_json(&row, SubState::Running, false))
+            Ok(child_json(
+                &row,
+                SubState::Running,
+                false,
+                request.effort.clone(),
+            ))
         }
         Err(launch_error) => {
             if launch_error.confirmed_absent {
@@ -525,6 +557,12 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
     if let Some(model) = &row.model {
         extra.extend(["--model".into(), model.clone()]);
     }
+    if let Ok(Some(effort)) = app.db.sub_session_effort(&row.child_session_id) {
+        // Checked against the harness's own levels when it was asked for; checked again here.
+        if sub_sessions::check_effort(provider, &effort).is_ok() {
+            extra.extend(sub_sessions::effort_args(provider, &effort));
+        }
+    }
     let provider_session_id = if provider == "claude" {
         let id = Uuid::new_v4().to_string();
         app.db
@@ -658,6 +696,39 @@ pub(super) fn resolve_child_report(app: &AppState, child_session_id: &str) -> Op
     .map(|report| with_details(app, child_session_id, report))
 }
 
+/// What a sub-session was asked to start as and what its provider says it runs as (`None` for a
+/// lead, and for `effective` while the provider has reported nothing).
+pub(super) fn launch_facts(
+    app: &AppState,
+    session_id: &str,
+    provider: &str,
+    child: Option<&SubSessionRow>,
+) -> (Option<crate::crew::Launch>, Option<crate::crew::Launch>) {
+    use crate::crew::Launch;
+    let requested = child.map(|row| Launch {
+        agent: Some(row.provider_id.clone()),
+        model: row.model.clone(),
+        effort: app.db.sub_session_effort(session_id).ok().flatten(),
+    });
+    let effective = key_of(app, session_id, provider)
+        .ok()
+        .and_then(|key| app.native_bridge(&key))
+        .and_then(|bridge| bridge.latest())
+        .map(|snapshot| Launch {
+            agent: Some(provider.to_string()),
+            model: snapshot.model,
+            effort: snapshot.effort,
+        });
+    (requested, effective)
+}
+
+fn launch_json(launch: &Option<crate::crew::Launch>) -> Value {
+    launch.as_ref().map_or(
+        Value::Null,
+        |launch| json!({ "agent": launch.agent, "model": launch.model, "effort": launch.effort }),
+    )
+}
+
 /// What one member of the run looks like, from Perch's own records. `needsYou` is a pending
 /// approval or question, never something the agent said.
 fn member_json(
@@ -691,12 +762,15 @@ fn member_json(
         )
     });
     let report = member_report(app, session_id, child.is_some());
+    let (requested, effective) = launch_facts(app, session_id, provider, child.map(|(row, _)| row));
     json!({
         "session": session_id,
         "role": if child.is_some() { "child" } else { "lead" },
         "you": session_id == caller.session_id,
         "agent": provider,
         "model": child.and_then(|(row, _)| row.model.clone()),
+        "requested": launch_json(&requested),
+        "effective": launch_json(&effective),
         "title": title,
         "dispatch": child.map(|(_, state)| state.as_str()),
         // A confirmed stop is an exit, whatever a record restored after a restart still says.
@@ -1136,6 +1210,11 @@ pub(super) mod tests {
             (json!({"task": "  "}), "needs a task"),
             (json!({"task": "x".repeat(3001)}), "limited to 3000"),
             (json!({"model": "--help"}), "not a model"),
+            (
+                json!({"effort": "max"}),
+                "codex takes --effort minimal|low|medium|high|xhigh",
+            ),
+            (json!({"effort": "--help"}), "codex takes --effort"),
             (json!({"key": "a b"}), "spawn key"),
         ] {
             let mut body = spawn_body("k0", "lead");
@@ -1174,6 +1253,7 @@ pub(super) mod tests {
         )
         .unwrap();
         db.set_cli_provider("child", "codex").unwrap();
+        db.set_sub_session_effort("child", "high").unwrap();
         let child_token = db
             .issue(&AgentKey::new(&workspace.id, "child", "codex").unwrap())
             .unwrap();
@@ -1236,6 +1316,14 @@ pub(super) mod tests {
                 "Perch has no lifecycle record of it"
             );
             assert_eq!(members[1]["needsYou"], false);
+            // What it was asked to start as is on record; what it runs as is unknown until its
+            // provider reports, never guessed. A lead was not started by a request.
+            assert_eq!(
+                members[1]["requested"],
+                json!({"agent": "codex", "model": "gpt-5.6-luna", "effort": "high"})
+            );
+            assert_eq!(members[1]["effective"], Value::Null);
+            assert_eq!(members[0]["requested"], Value::Null);
             assert_eq!(
                 members[1]["report"],
                 Value::Null,

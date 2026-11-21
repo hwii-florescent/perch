@@ -14,6 +14,8 @@ pub struct SuggestionRow {
     pub name: Option<String>,
     pub agent: String,
     pub model: Option<String>,
+    pub effort: Option<String>,
+    pub quiet_after: Option<u32>,
     pub worktree: bool,
     pub state: SuggestionState,
     /// The sub-session the person started from it.
@@ -33,7 +35,7 @@ pub enum Added {
 }
 
 const COLUMNS: &str = "id, lead_session_id, card_id, position, task, agent, model, worktree,
-    state, child_session_id, reason, created_at, name";
+    state, child_session_id, reason, created_at, name, effort, quiet_after";
 
 fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
     let state: String = row.get(8)?;
@@ -52,6 +54,8 @@ fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
         reason: row.get(10)?,
         created_at: row.get(11)?,
         name: row.get(12)?,
+        effort: row.get(13)?,
+        quiet_after: row.get(14)?,
     })
 }
 
@@ -97,8 +101,10 @@ impl HistoryDb {
             tx.execute(
                 "INSERT INTO suggestions
                     (id, lead_session_id, card_id, card_key, position, task, agent, model,
-                     worktree, state, reason, created_at, updated_at, run_id, name)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', '', ?10, ?10, ?11, ?12)",
+                     worktree, state, reason, created_at, updated_at, run_id, name, effort,
+                     quiet_after)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', '', ?10, ?10, ?11, ?12,
+                         ?13, ?14)",
                 params![
                     uuid::Uuid::new_v4().to_string(),
                     lead_session_id,
@@ -111,7 +117,9 @@ impl HistoryDb {
                     item.worktree as i64,
                     now,
                     run,
-                    item.name
+                    item.name,
+                    item.effort,
+                    item.quiet_after
                 ],
             )?;
         }
@@ -193,20 +201,22 @@ impl HistoryDb {
     }
 
     /// The person chose Start: take the step `pending` to `starting`, recording the options they
-    /// chose in the card (agent, model, worktree). `false` when it was not waiting, so a second
+    /// chose in the card (agent, model, effort, worktree). `false` when it was not waiting, so a second
     /// click starts nothing.
     pub fn begin_suggestion(&self, id: &str, chosen: &Suggested) -> anyhow::Result<bool> {
         Ok(self.conn.lock().unwrap().execute(
             "UPDATE suggestions
              SET state = 'starting', agent = ?2, model = ?3, worktree = ?4, reason = '',
-                 updated_at = ?5
+                 updated_at = ?5, effort = ?6, quiet_after = ?7
              WHERE id = ?1 AND state = 'pending'",
             params![
                 id,
                 chosen.agent,
                 chosen.model,
                 chosen.worktree as i64,
-                now_millis()
+                now_millis(),
+                chosen.effort,
+                chosen.quiet_after
             ],
         )? > 0)
     }
@@ -256,7 +266,9 @@ mod tests {
             name: None,
             agent: "codex".into(),
             model: None,
+            effort: None,
             worktree: false,
+            quiet_after: None,
         }
     }
 

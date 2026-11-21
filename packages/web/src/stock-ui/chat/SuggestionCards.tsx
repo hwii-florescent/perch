@@ -28,12 +28,14 @@ export function startedWords(dispatch?: string): string {
 }
 
 /** What the task will run with, as the person would read it. */
-export function optionsLine(item: Pick<SuggestionItem, "agent" | "model" | "worktree">): string {
-  return [item.agent, item.model, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
+export function optionsLine(item: Pick<SuggestionItem, "agent" | "model" | "effort" | "worktree">): string {
+  return [item.agent, item.model, item.effort ? `effort ${item.effort}` : undefined, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
 }
 
 interface ItemProps {
   item: SuggestionItem;
+  /** The effort levels each agent takes; an agent not listed has none. */
+  efforts: Record<string, string[]>;
   busy: boolean;
   canAct: boolean;
   act: (click: SuggestionClick) => Promise<SuggestionOutcome>;
@@ -42,10 +44,11 @@ interface ItemProps {
   note: (text: string) => void;
 }
 
-function Item({ item, busy, canAct, act, sendHere, onOpen, note }: ItemProps) {
+function Item({ item, efforts, busy, canAct, act, sendHere, onOpen, note }: ItemProps) {
   const [options, setOptions] = useState(false);
   const [agent, setAgent] = useState(item.agent);
   const [model, setModel] = useState(item.model ?? "");
+  const [effort, setEffort] = useState(item.effort ?? "");
   const [worktree, setWorktree] = useState(item.worktree);
   const waiting = item.state === "pending";
   const answer = async (click: SuggestionClick) => {
@@ -81,8 +84,13 @@ function Item({ item, busy, canAct, act, sendHere, onOpen, note }: ItemProps) {
         </select></label>
       <label className="flex items-center gap-1">Model
         <input type="text" value={model} placeholder="the agent's default" aria-label="Model" data-testid="native-cli-suggestion-model" onChange={(event) => setModel(event.target.value)} className={cn(FIELD, "w-40")} /></label>
+      {efforts[agent] ? <label className="flex items-center gap-1">Effort
+        <select value={efforts[agent].includes(effort) ? effort : ""} aria-label="Effort" data-testid="native-cli-suggestion-effort" onChange={(event) => setEffort(event.target.value)} className={FIELD}>
+          <option value="">the agent's default</option>
+          {efforts[agent].map((level) => <option key={level} value={level}>{level}</option>)}
+        </select></label> : <span className="text-subtext-0" data-testid="native-cli-suggestion-no-effort">{agent} has no effort setting</span>}
       <label className="flex items-center gap-1"><input type="checkbox" checked={worktree} aria-label="Own git worktree" data-testid="native-cli-suggestion-worktree" onChange={(event) => setWorktree(event.target.checked)} />Own worktree</label>
-      <button type="button" disabled={!canAct || busy} data-testid="native-cli-suggestion-start-options" onClick={() => void answer({ action: "start", agent, model: model.trim(), worktree })} className={button({ size: "sm", variant: "soft" })}>Start with these</button>
+      <button type="button" disabled={!canAct || busy} data-testid="native-cli-suggestion-start-options" onClick={() => void answer({ action: "start", agent, model: model.trim(), effort: efforts[agent]?.includes(effort) ? effort : "", worktree })} className={button({ size: "sm", variant: "soft" })}>Start with these</button>
     </div>}
   </li>;
 }
@@ -111,7 +119,7 @@ export function SuggestionCards({ cards, canAct, onAct, onSendHere, onOpen }: { 
         className={cn(CHAT_COLUMN, "mb-1 gap-2 rounded-soft bg-surface-0 px-3 py-2 text-[0.85rem] outline-1 outline-solid outline-accent")}>
         <strong className="font-semibold">{card.items.length > 1 ? "Suggested tasks" : "Suggested task"}</strong>
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
-          {card.items.map((item) => <Item key={item.id} item={item} busy={busy} canAct={canAct} act={act} sendHere={onSendHere} onOpen={onOpen} note={say} />)}
+          {card.items.map((item) => <Item key={item.id} item={item} efforts={card.efforts ?? {}} busy={busy} canAct={canAct} act={act} sendHere={onSendHere} onOpen={onOpen} note={say} />)}
         </ul>
         {waiting.length > 1 && <div className="flex items-center gap-1">
           <button type="button" disabled={!canAct || busy} data-testid="native-cli-suggestion-start-all" onClick={() => void startAll()} className={button({ size: "sm", variant: "soft" })}>Start all ({waiting.length})</button>

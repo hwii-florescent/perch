@@ -57,6 +57,7 @@ export interface SuggestionAction {
   generation: number;
   agent?: string;
   model?: string;
+  effort?: string;
   worktree?: boolean;
 }
 

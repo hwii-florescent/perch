@@ -346,6 +346,7 @@ fn fresh_key() -> Result<String, String> {
 struct SpawnArgs {
     agent: String,
     model: Option<String>,
+    effort: Option<String>,
     task: String,
     name: Option<String>,
     key: Option<String>,
@@ -353,7 +354,13 @@ struct SpawnArgs {
     quiet_after: Option<u64>,
 }
 
-const SPAWN_USAGE: &str = "usage: perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>";
+const SPAWN_USAGE: &str = "usage: perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>";
+
+/// `--quiet-after`'s minutes, as the text of a number.
+fn quiet_minutes(text: &str, usage: &str) -> Result<u64, String> {
+    text.parse()
+        .map_err(|_| format!("--quiet-after is a whole number of minutes. {usage}"))
+}
 
 /// The words of a `--name`, up to the next option: a name of several words needs no quoting.
 fn name_words<'a>(
@@ -374,6 +381,7 @@ fn parse_spawn(args: &[String]) -> Result<SpawnArgs, String> {
     let mut parsed = SpawnArgs {
         agent: String::new(),
         model: None,
+        effort: None,
         task: String::new(),
         name: None,
         key: None,
@@ -391,14 +399,12 @@ fn parse_spawn(args: &[String]) -> Result<SpawnArgs, String> {
         match word.as_str() {
             "--agent" => parsed.agent = value("--agent")?,
             "--model" => parsed.model = Some(value("--model")?),
+            "--effort" => parsed.effort = Some(value("--effort")?),
             "--key" => parsed.key = Some(value("--key")?),
             "--name" => parsed.name = Some(name_words(&mut words, SPAWN_USAGE)?),
             "--worktree" => parsed.worktree = true,
             "--quiet-after" => {
-                let text = value("--quiet-after")?;
-                parsed.quiet_after = Some(text.parse().map_err(|_| {
-                    format!("--quiet-after is a whole number of minutes. {SPAWN_USAGE}")
-                })?);
+                parsed.quiet_after = Some(quiet_minutes(&value("--quiet-after")?, SPAWN_USAGE)?);
             }
             // The task is the rest of the line, so it needs no quoting.
             "--task" => {
@@ -428,6 +434,7 @@ fn spawn(args: &[String]) -> Result<(), String> {
         json!({
             "agent": parsed.agent,
             "model": parsed.model,
+            "effort": parsed.effort,
             "task": parsed.task,
             "name": parsed.name,
             "key": key,
@@ -461,20 +468,30 @@ struct SuggestedTask {
     name: Option<String>,
     agent: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     worktree: bool,
+    quiet_after: Option<u64>,
     task: String,
 }
 
 const SUGGEST_USAGE: &str =
-    "usage: perch suggest [--agent <claude|codex|pi|omp>] [--model <name>] \
-     [--name <text>] [--worktree] --task <text> [more options and --task <text> for each further task]";
+    "usage: perch suggest [--agent <claude|codex|pi|omp>] [--model <name>] [--effort <level>] \
+     [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text> \
+     [more options and --task <text> for each further task]";
 
 /// The option words that end a task's text on a suggest line. A task that has to contain one of them
 /// as a word of its own is passed as one quoted argument.
 fn is_suggest_word(word: &str) -> bool {
     matches!(
         word,
-        "--task" | "--agent" | "--model" | "--name" | "--worktree" | "--key"
+        "--task"
+            | "--agent"
+            | "--model"
+            | "--effort"
+            | "--name"
+            | "--worktree"
+            | "--quiet-after"
+            | "--key"
     )
 }
 
@@ -483,11 +500,12 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
         suggestions: Vec::new(),
         key: None,
     };
-    let (mut agent, mut model, mut name, mut worktree) = (None, None, None, false);
+    let (mut agent, mut model, mut effort, mut name, mut worktree, mut quiet_after) =
+        (None, None, None, None, false, None);
     let mut words = args.iter().peekable();
     while let Some(word) = words.next() {
         match word.as_str() {
-            "--agent" | "--model" | "--key" => {
+            "--agent" | "--model" | "--effort" | "--quiet-after" | "--key" => {
                 let name = word.as_str();
                 let value = words
                     .next()
@@ -496,6 +514,8 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
                 match name {
                     "--agent" => agent = Some(value),
                     "--model" => model = Some(value),
+                    "--effort" => effort = Some(value),
+                    "--quiet-after" => quiet_after = Some(quiet_minutes(&value, SUGGEST_USAGE)?),
                     _ => parsed.key = Some(value),
                 }
             }
@@ -516,16 +536,24 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
                     name: name.take(),
                     agent: agent.take(),
                     model: model.take(),
+                    effort: effort.take(),
                     worktree: std::mem::take(&mut worktree),
+                    quiet_after: quiet_after.take(),
                     task,
                 });
             }
             other => return Err(format!("unknown option {other}. {SUGGEST_USAGE}")),
         }
     }
-    if agent.is_some() || model.is_some() || name.is_some() || worktree {
+    if agent.is_some()
+        || model.is_some()
+        || effort.is_some()
+        || name.is_some()
+        || worktree
+        || quiet_after.is_some()
+    {
         return Err(format!(
-            "put --agent, --model, --name and --worktree before the --task they belong to. {SUGGEST_USAGE}"
+            "put --agent, --model, --effort, --name, --worktree and --quiet-after before the --task they belong to. {SUGGEST_USAGE}"
         ));
     }
     if parsed.suggestions.is_empty() {
@@ -565,13 +593,42 @@ fn suggest(args: &[String]) -> Result<(), String> {
                 "name": task.name,
                 "agent": task.agent,
                 "model": task.model,
+                "effort": task.effort,
                 "worktree": task.worktree,
+                "quietAfter": task.quiet_after,
             })
         })
         .collect();
     let answer = ask("suggest", json!({ "suggestions": suggestions, "key": key }))?;
     println!("{}", render_suggested(&answer));
     Ok(())
+}
+
+/// How a sub-session was asked to start and what its provider says it runs as: a field nobody set
+/// reads "default", one the provider did not report reads "not reported".
+fn launch_line(member: &Value) -> Option<String> {
+    let asked = &member["requested"];
+    if !asked.is_object() {
+        return None;
+    }
+    let word = |launch: &Value, field: &str, missing: &str| {
+        launch[field].as_str().unwrap_or(missing).to_string()
+    };
+    let mut line = format!(
+        "started as {} {}, effort {}",
+        word(asked, "agent", "?"),
+        word(asked, "model", "default model"),
+        word(asked, "effort", "default"),
+    );
+    let running = &member["effective"];
+    if running.is_object() {
+        line += &format!(
+            "; reports {}, effort {}",
+            word(running, "model", "no model yet"),
+            word(running, "effort", "not reported"),
+        );
+    }
+    Some(line)
 }
 
 /// The run as lines of text: one per member, then its report, labelled for what it is.
@@ -602,6 +659,9 @@ fn render_list(answer: &Value) -> String {
         }
         text += &line;
         text.push('\n');
+        if let Some(launch) = launch_line(member) {
+            text += &format!("       {launch}\n");
+        }
         let report = &member["report"];
         if let Some(body) = report["text"].as_str() {
             let label = match report["source"].as_str() {
@@ -2194,6 +2254,7 @@ mod tests {
             SpawnArgs {
                 agent: "codex".into(),
                 model: Some("gpt-5.6-luna".into()),
+                effort: None,
                 task: "fix the parser, then run tests".into(),
                 name: None,
                 key: None,
@@ -2233,6 +2294,54 @@ mod tests {
             .unwrap_err()
             .contains("before the --task"));
         assert!(crate::guide::full().contains("--name"));
+    }
+
+    #[test]
+    fn effort_and_quiet_after_go_to_spawn_and_to_each_suggested_task() {
+        let spawn = parse_spawn(&words("--agent claude --effort high --task go")).unwrap();
+        assert_eq!(spawn.effort.as_deref(), Some("high"));
+        assert!(parse_spawn(&words("--agent claude --effort"))
+            .unwrap_err()
+            .contains("needs a value"));
+        let suggested = parse_suggest(&words(
+            "--agent codex --effort xhigh --quiet-after 30 --task a --agent pi --task b --effort low --task c",
+        ))
+        .unwrap();
+        let seen: Vec<_> = suggested
+            .suggestions
+            .iter()
+            .map(|t| (t.agent.as_deref(), t.effort.as_deref(), t.quiet_after))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (Some("codex"), Some("xhigh"), Some(30)),
+                (Some("pi"), None, None),
+                (None, Some("low"), None)
+            ]
+        );
+        assert!(parse_suggest(&words("--task a --effort high"))
+            .unwrap_err()
+            .contains("before the --task"));
+        assert!(parse_suggest(&words("--quiet-after soon --task a"))
+            .unwrap_err()
+            .contains("whole number"));
+        // `perch list` says what was asked and what the provider reports, and no more.
+        let shown = render_list(&json!({"members": [{
+            "role": "child", "session": "c1", "agent": "codex", "state": "working",
+            "requested": {"agent": "codex", "model": null, "effort": "high"},
+            "effective": {"agent": "codex", "model": "gpt-5.6-luna", "effort": null},
+        }, {"role": "lead", "session": "s1", "agent": "claude", "state": "idle",
+            "requested": null, "effective": {"agent": "claude", "model": "m", "effort": "high"}}]}));
+        assert!(
+            shown.contains("started as codex default model, effort high; reports gpt-5.6-luna, effort not reported"),
+            "{shown}"
+        );
+        assert_eq!(
+            shown.matches("started as").count(),
+            1,
+            "a lead was not started by anyone: {shown}"
+        );
     }
 
     #[test]

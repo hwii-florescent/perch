@@ -226,6 +226,47 @@ pub fn check_task(task: &str) -> Result<&str, String> {
 }
 
 /// A model is whatever the agent's own `--model` takes: a name or id, never an option.
+/// The reasoning-effort levels each harness's own CLI takes at launch, read from its `--help` (Claude
+/// Code 2.1.330 `--effort`; codex-cli 0.166.0 `-c model_reasoning_effort`; Pi 1.5.0 and OMP 19.1.0
+/// `--thinking`). `None`: the harness has no such setting, and a request for one is refused.
+pub fn effort_levels(agent: &str) -> Option<&'static [&'static str]> {
+    match agent {
+        "claude" => Some(&["low", "medium", "high", "xhigh", "max"]),
+        "codex" => Some(&["minimal", "low", "medium", "high", "xhigh"]),
+        "pi" => Some(&["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
+        "omp" => Some(&[
+            "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto",
+        ]),
+        _ => None,
+    }
+}
+
+/// `effort` if `agent` takes it, else why not. Only a listed level ever reaches an argument vector.
+pub fn check_effort<'a>(agent: &str, effort: &'a str) -> Result<&'a str, String> {
+    let Some(levels) = effort_levels(agent) else {
+        return Err(format!("{agent} has no effort setting; leave --effort out"));
+    };
+    if levels.contains(&effort) {
+        Ok(effort)
+    } else {
+        Err(format!(
+            "{agent} takes --effort {}, not {effort:?}",
+            levels.join("|")
+        ))
+    }
+}
+
+/// The launch arguments that set `effort` (already checked by [`check_effort`]) for `agent`.
+pub fn effort_args(agent: &str, effort: &str) -> Vec<String> {
+    match agent {
+        "claude" => vec!["--effort".into(), effort.into()],
+        "codex" => vec!["-c".into(), format!("model_reasoning_effort=\"{effort}\"")],
+        "pi" => vec!["--thinking".into(), effort.into()],
+        "omp" => vec![format!("--thinking={effort}")],
+        _ => Vec::new(),
+    }
+}
+
 pub fn check_model(model: &str) -> Result<&str, String> {
     let valid = !model.is_empty()
         && model.len() <= 100
@@ -880,5 +921,38 @@ mod tests {
     #[test]
     fn with_the_reporter_off_an_old_model_summary_is_no_longer_shown() {
         assert_eq!(choose_report(None, Some(stored("summary", 5)), false), None);
+    }
+
+    #[test]
+    fn each_harness_takes_its_own_effort_levels_and_nothing_else_reaches_argv() {
+        for (agent, level, argv) in [
+            ("claude", "xhigh", vec!["--effort", "xhigh"]),
+            (
+                "codex",
+                "minimal",
+                vec!["-c", "model_reasoning_effort=\"minimal\""],
+            ),
+            ("pi", "off", vec!["--thinking", "off"]),
+            ("omp", "auto", vec!["--thinking=auto"]),
+        ] {
+            assert_eq!(check_effort(agent, level), Ok(level));
+            assert_eq!(effort_args(agent, level), argv, "{agent}");
+        }
+        // Every listed level of every harness passes its own check.
+        for agent in ["claude", "codex", "pi", "omp"] {
+            for level in effort_levels(agent).unwrap() {
+                assert!(check_effort(agent, level).is_ok(), "{agent} {level}");
+            }
+        }
+        // A level another harness takes, free text and flags are refused, naming what is allowed.
+        assert!(check_effort("claude", "minimal")
+            .unwrap_err()
+            .contains("low|medium|high|xhigh|max"));
+        for bad in ["", "--help", "high; rm", "HIGH", "high\"", "ultra"] {
+            assert!(check_effort("codex", bad).is_err(), "{bad:?}");
+        }
+        assert!(check_effort("opencode", "high")
+            .unwrap_err()
+            .contains("no effort setting"));
     }
 }

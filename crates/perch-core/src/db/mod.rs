@@ -655,6 +655,11 @@ impl HistoryDb {
             ("suggestions", "run_id", "TEXT NOT NULL DEFAULT ''"),
             // The name a started sub-session gets (`perch suggest --name`).
             ("suggestions", "name", "TEXT"),
+            // The reasoning effort and quiet threshold a lead asked for (`perch suggest --effort`).
+            ("suggestions", "effort", "TEXT"),
+            ("suggestions", "quiet_after", "INTEGER"),
+            // The reasoning effort a sub-session was launched with; NULL = the agent's default.
+            ("sub_sessions", "effort", "TEXT"),
         ] {
             if !Self::has_column(&conn, table, column)? {
                 conn.execute(

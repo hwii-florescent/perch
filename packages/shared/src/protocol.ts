@@ -1515,6 +1515,8 @@ export interface SuggestionActMessage {
   generation: number;
   agent?: string;
   model?: string;
+  /** The reasoning effort chosen in Options; empty means the agent's own default. */
+  effort?: string;
   worktree?: boolean;
 }
 
@@ -1525,6 +1527,8 @@ export interface SuggestionItem {
   task: string;
   agent: string;
   model?: string;
+  /** The reasoning effort asked for; absent means the agent's own default. */
+  effort?: string;
   worktree: boolean;
   state: string;
   childSessionId?: string;
@@ -1536,6 +1540,8 @@ export interface SuggestionItem {
 export interface SuggestionCard {
   id: string;
   items: SuggestionItem[];
+  /** The effort levels each agent takes at launch; an agent not listed has no effort setting. */
+  efforts?: Record<string, string[]>;
 }
 
 /** What a `suggestion.act` did to one task: `started`, `refused`, `handed` or `dismissed`. */
@@ -1653,6 +1659,10 @@ export interface CrewRow {
   needsYou?: CrewNeedsYou;
   report?: CrewReport;
   latest?: CrewLatest;
+  /** What a child was asked to start as (harness, model, effort), so a lead can check what began. */
+  requested?: CrewLaunch;
+  /** What the provider reports the child runs as now; a field it does not report is absent. */
+  effective?: CrewLaunch;
   /** A message to it would be accepted now. */
   canMessage: boolean;
   /** A child of an earlier conversation of the lead's tab: still running, not the current lead's. */
@@ -1692,6 +1702,14 @@ export interface CrewActionState {
 export interface CrewNeedsYou {
   preview: string;
   at: number;
+}
+
+/** A sub-session's harness, model and reasoning effort; a field left out is unknown or the agent's own
+ * default. */
+export interface CrewLaunch {
+  agent?: string;
+  model?: string;
+  effort?: string;
 }
 
 /** An agent's own claim, never proof. `source` is `report` (its `perch report`) or `last-message`

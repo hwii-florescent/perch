@@ -13,7 +13,7 @@ pub const COMMANDS: &str = "
                           characters; for more, write a file and report its path. --outcome
                           and --files say how it went and which files it touched; they are
                           still your claim. Reading from standard input also works.
-  perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>
+  perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>
                           Start a sub-session in this Workspace: an ordinary Perch session of its
                           own, with its own agent. The task is its first message, so make it
                           complete (up to 3000 characters; for more, write a file and name
@@ -25,8 +25,13 @@ pub const COMMANDS: &str = "
                           the line after --task is the task; it needs no quoting. Unless
                           the person has allowed leads to start without asking, this only
                           puts the task in front of them as a card (see `perch suggest`)
-                          and says so: nothing has started.
-  perch suggest [--agent <a>] [--model <m>] [--name <text>] [--worktree] --task <text> [more --task ...]
+                          and says so: nothing has started. --effort sets the reasoning level at
+                          launch, from the list of that agent's own: claude low|medium|high|xhigh|max;
+                          codex minimal|low|medium|high|xhigh; pi off|minimal|low|medium|high|xhigh|max;
+                          omp those and auto. An agent without a level, or a level it does not take,
+                          is refused, never ignored; with none, the agent's own default applies.
+                          `perch list` shows what each sub-session started as and what it reports.
+  perch suggest [--agent <a>] [--model <m>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text> [more --task ...]
                           Put one or more tasks in front of the person as a card in your
                           chat. They press Start (or Start all), choose Options, or have
                           you do it here; nothing starts until they do, and a Start goes

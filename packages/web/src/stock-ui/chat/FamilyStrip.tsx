@@ -92,6 +92,15 @@ function reportWords(report?: CrewRow["report"]): string {
   return "Last message, not a report";
 }
 
+/** What a sub-session was asked to start as and what its provider says it runs as: a setting nobody made reads
+ * "default", one the provider did not report reads "not reported". */
+export function launchWords(row: Pick<CrewRow, "requested" | "effective">): string | undefined {
+  const { requested, effective } = row;
+  if (!requested) return undefined;
+  const asked = `${requested.agent ?? "?"} ${requested.model ?? "default model"}, effort ${requested.effort ?? "default"}`;
+  return effective ? `${asked}; reports ${effective.model ?? "no model yet"}, effort ${effective.effort ?? "not reported"}` : asked;
+}
+
 const DOT = { working: "bg-fg animate-pulse motion-reduce:animate-none", needs: "bg-yellow", quiet: "bg-subtext-0 opacity-60", alert: "bg-red" };
 const ROLE: Record<string, string> = { manager: "Lead", worker: "", peer: "Peer" };
 
@@ -205,6 +214,7 @@ function Row({ row, now, onOpen, onAct, unavailable, onRefresh }: { row: CrewRow
       {row.previousRun && <><dt className="text-subtext-0">Run</dt><dd className="m-0">Started in an earlier conversation of this tab. It keeps running; the agent in this conversation cannot message, read or stop it. You can.</dd></>}
       {row.branch && <><dt className="text-subtext-0">Branch</dt><dd className="m-0">{row.branch}</dd></>}
       {row.pr && <><dt className="text-subtext-0">Pull request</dt><dd className="m-0"><a href={row.pr.url} target="_blank" rel="noreferrer noopener" className="text-fg underline" data-testid="native-cli-family-pr-link">#{row.pr.number} ({row.pr.state})</a><span className="text-subtext-0"> from your GitHub login, not verified by Perch</span></dd></>}
+      {launchWords(row) && <><dt className="text-subtext-0">Started as</dt><dd className="m-0" data-testid="native-cli-family-launch">{launchWords(row)}</dd></>}
       {row.task && <><dt className="text-subtext-0">Task</dt><dd className="m-0 whitespace-pre-wrap">{row.task}</dd></>}
       {row.needsYou && <><dt className="text-yellow">Asks you</dt><dd className="m-0 whitespace-pre-wrap">{row.needsYou.preview}</dd></>}
       {latest && <><dt className="text-subtext-0">{latest.direction === "to" ? "You wrote" : "It wrote"}</dt><dd className="m-0 whitespace-pre-wrap">{latest.preview}{note && <span className="text-subtext-0"> ({note})</span>}</dd></>}

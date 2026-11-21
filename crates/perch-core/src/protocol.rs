@@ -486,6 +486,9 @@ pub struct SuggestionItem {
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The reasoning effort asked for; absent means the agent's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub worktree: bool,
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,6 +505,9 @@ pub struct SuggestionItem {
 pub struct SuggestionCard {
     pub id: String,
     pub items: Vec<SuggestionItem>,
+    /// The effort levels each agent takes at launch; an agent not listed has no effort setting.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub efforts: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// What a `suggestion.act` did to one task.
@@ -558,6 +564,12 @@ pub struct CrewRow {
     pub report: Option<CrewReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<CrewLatest>,
+    /// What a child was asked to start as (harness, model, effort), so a lead can check what began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested: Option<CrewLaunch>,
+    /// What the provider reports the child runs as now; a field it does not report is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective: Option<CrewLaunch>,
     /// A message to it would be accepted now.
     pub can_message: bool,
     /// A child of an earlier conversation of the lead's tab (still running, still the person's to
@@ -629,6 +641,19 @@ pub struct CrewActionState {
 pub struct CrewNeedsYou {
     pub preview: String,
     pub at: i64,
+}
+
+/// A sub-session's harness, model and reasoning effort; a field left out is unknown or the agent's
+/// own default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewLaunch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// An agent's own claim, never proof. `source` is `report` (its `perch report`) or
@@ -1596,6 +1621,9 @@ pub enum ClientMessage {
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// The reasoning effort chosen in Options; empty means the agent's own default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worktree: Option<bool>,
     },
