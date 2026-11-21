@@ -106,7 +106,7 @@ impl Rig {
 
     fn exchanged(&mut self) -> Vec<Value> {
         let mut out = vec![];
-        while let Ok(Some(command)) = self.asked.try_next() {
+        while let Ok(command) = self.asked.try_recv() {
             if let Command::Exchange { frame, .. } = command {
                 out.push(frame);
             }
@@ -154,17 +154,16 @@ fn main() {
         "both messages are drawn, each with its Copy"
     );
     assert_eq!(rig.count("native-cli-composer"), 1, "with its composer");
-    let asked = rig.exchanged();
-    println!("exchanged: {asked:?}");
+    assert_eq!(
+        rig.exchanged(),
+        Vec::<serde_json::Value>::new(),
+        "drawing the transcript asks the core nothing"
+    );
 
     // The view goes to Terminal and back: the transcript is the window's, drawn again at once.
     rig.show(state("cli"));
     assert_eq!(rig.count("copy-message"), 0, "the terminal is shown");
     rig.show(state("ui"));
-    let names = |rig: &mut Rig| rig.draw().into_iter().map(|r| r.name.to_string()).filter(|n| n.starts_with('~')).collect::<Vec<_>>();
-    println!("remount: {:?}", names(&mut rig));
-    rig.cx.advance_clock(std::time::Duration::from_secs(2));
-    println!("remount later: {:?}", names(&mut rig));
     assert_eq!(
         rig.count("copy-message"),
         2,

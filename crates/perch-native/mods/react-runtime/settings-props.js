@@ -3,7 +3,7 @@
 // of the web's store: one hook per page, each returning the props its stock screen takes. Saving is `send("settings.update")`
 // and the core's own answer then arrives as the settings again, as in the web. What only the desktop app can do (the
 // system notification permission, macOS permissions, a terminal tab for an ssh login) is the web's own wording where
-// the page has it, or a hand-off ("Open in Perch"), and never a control that does nothing.
+// the page has it, or a line saying where this app keeps it, and never a control that does nothing.
 //
 // Written by hand and shared by the Settings screen (`mods/react-runtime/`); `build.mjs` leaves it alone.
 import { useCallback, useEffect, useRef, useState } from "react";

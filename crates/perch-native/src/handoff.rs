@@ -1,18 +1,11 @@
-//! "Open in Perch": hand what this client cannot do yet (files, changes, the browser, chat,
-//! settings) to the Perch desktop app, on the session being looked at.
+//! Links in and out of the window. `perch://open?place=…&session=…` (the scheme the app registers,
+//! `scripts/reinstall-desktop-native.sh`) is read with [`parse_link`], in the grammar of
+//! `crates/perch-desktop/src/open_url.rs` and `packages/web/src/openRequest.ts`, and the window acts on
+//! it in `workspace/links.rs`. [`open_link`] and [`open_path`] hand an https link or a file to the
+//! system, and only a click calls them.
 //!
-//! The desktop app is not reachable through any core: its own core keeps its credential in
-//! memory, and this client usually follows another core. What the system does reach is the app
-//! itself, by the `perch://` scheme it registers. Opening `perch://open?place=files&session=<id>`
-//! brings the running app forward (macOS starts it if it is not running) and the app shows that
-//! place (`crates/perch-desktop/src/open_url.rs` receives it, `packages/web/src/openRequest.ts`
-//! acts on it). The link names a place and a session id and nothing else: no credential, no path,
-//! nothing to run.
-//!
-//! The native app registers the scheme itself (`scripts/reinstall-desktop-native.sh`) and reads
-//! the same grammar with [`parse_link`]; the window acts on it in `workspace/links.rs`.
-//!
-//! Only a click calls [`open_in_perch`]; nothing here runs on its own.
+//! The window sends no `perch://` link of its own: it receives them itself, so an "Open in Perch"
+//! hand-off would only reach this window. What it cannot show yet says so where it would be.
 
 use std::io;
 use std::process::Command;
@@ -56,17 +49,6 @@ fn is_session_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
-/// The link that opens `place` in Perch, on `session_id` when the place belongs to one. An id
-/// the receiving side would refuse is left out rather than sent.
-pub fn perch_url(session_id: Option<&str>, place: Place) -> String {
-    let mut url = format!("perch://open?place={}", place.name());
-    if let Some(id) = session_id.filter(|id| is_session_id(id)) {
-        url.push_str("&session=");
-        url.push_str(id);
-    }
-    url
-}
-
 /// A `perch://open` link read: where to go, and on which session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -95,26 +77,6 @@ pub fn parse_link(url: &str) -> Option<Link> {
         place: place?,
         session: session.map(str::to_string),
     })
-}
-
-/// Hand `url` to the system. Call it only from a click: it brings another app forward.
-pub fn open_in_perch(url: &str) -> io::Result<()> {
-    if !is_perch_link(url) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "only a Perch link can be opened",
-        ));
-    }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let status = Command::new(opener).arg(url).status()?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| io::Error::other(format!("{opener} failed: {status}")))
 }
 
 /// Open an https link in the system's browser, as the web's `openExternal` does. Call it only from a
@@ -178,44 +140,19 @@ fn is_web_link(url: &str) -> bool {
         && url.bytes().all(|b| b.is_ascii_graphic())
 }
 
-/// Only a link this module makes is opened, never a file or an option for the opener.
-fn is_perch_link(url: &str) -> bool {
-    url.starts_with("perch://open?place=")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn links_name_the_place_and_the_session() {
-        assert_eq!(
-            perch_url(None, Place::Browser),
-            "perch://open?place=browser"
-        );
-        assert_eq!(
-            perch_url(Some("host:3f2a-b.9_x"), Place::Files),
-            "perch://open?place=files&session=host:3f2a-b.9_x"
-        );
-        assert_eq!(
-            perch_url(Some("3f2a"), Place::Settings),
-            "perch://open?place=settings&session=3f2a"
-        );
-        for (place, name) in [
-            (Place::Changes, "changes"),
-            (Place::Chat, "chat"),
-            (Place::Files, "files"),
-        ] {
-            assert!(perch_url(None, place).ends_with(name));
-        }
-    }
 
     #[test]
     fn a_link_made_here_reads_back() {
         for place in Place::ALL {
             for session in [None, Some("host:3f2a-b.9_x")] {
                 assert_eq!(
-                    parse_link(&perch_url(session, place)),
+                    parse_link(&match session {
+                        Some(id) => format!("perch://open?place={}&session={id}", place.name()),
+                        None => format!("perch://open?place={}", place.name()),
+                    }),
                     Some(Link {
                         place,
                         session: session.map(str::to_string)
@@ -263,19 +200,12 @@ mod tests {
     }
 
     #[test]
-    fn an_id_the_app_would_refuse_is_never_sent() {
-        for id in [
-            "a&place=settings",
-            "a#b",
-            "a b",
-            "../x",
-            "",
-            &"x".repeat(129),
-        ] {
-            assert_eq!(
-                perch_url(Some(id), Place::Chat),
-                "perch://open?place=chat",
-                "{id:?}"
+    fn no_stock_screen_offers_a_hand_off_to_this_window() {
+        // A `perch://` link from here comes back to this window, so "Open in Perch" did nothing.
+        for (name, source) in crate::mods::STOCK {
+            assert!(
+                !source.contains("handoff.open") && !source.contains("Open in Perch"),
+                "{name}"
             );
         }
     }
@@ -295,19 +225,6 @@ mod tests {
         }
         assert_eq!(
             open_link("file:///etc/passwd").unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
-    }
-
-    #[test]
-    fn only_a_perch_link_opens() {
-        assert!(is_perch_link(&perch_url(Some("s1"), Place::Files)));
-        assert!(!is_perch_link("http://127.0.0.1:7788/"));
-        assert!(!is_perch_link("file:///etc/passwd"));
-        assert!(!is_perch_link("-a Calculator"));
-        // Refused before anything is launched.
-        assert_eq!(
-            open_in_perch("file:///etc/passwd").unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
     }

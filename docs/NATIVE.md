@@ -92,13 +92,10 @@ through [scripts/deploy-relay.sh](../scripts/deploy-relay.sh).
 
 ## Not yet the same as the Tauri app
 
-- No agent Chat view (agents show as terminals) and no Project home page (`project.home` shows the
-  project's start screen).
-- Settings > Mods and Settings > Permissions only say they are the desktop app's, and Settings > Hosts
-  cannot open a log-in terminal. Each offers "Open in Perch" (`handoff.rs`, the `handoff.open` command),
-  which opens a `perch://` link; since the native app registers the scheme itself, the link comes back to
-  this window and nothing happens. Fix or hide them before the
-  macOS release (`plans/261121-1519-macos-release-readiness/cleanup-report.md`).
+- Settings > Mods and Settings > Permissions are not the web's pages: they say what the section is and
+  where this app keeps it (the `native-mods` folder; System Settings). There is no "Open in Perch": a
+  `perch://` link from here comes back to this window.
+- The chat cannot attach images yet (it says so and points to the CLI view).
 - No closed-tab history or Reopen.
 - `perch://open?place=<files|changes|browser|chat|settings>[&session=<id>]` is handled here: `Info.plist` declares the
   scheme, the app queues links from the system, and `Workspace::open_link` (`workspace/links.rs`) shows the place

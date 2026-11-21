@@ -2607,7 +2607,7 @@ const OWN: [(&str, &str, &str); 10] = [
 
 /// Window commands beyond the keymap's: the web's ids the window can perform (some under the
 /// name its keys use), and the native ones screens need.
-const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
+const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
     (
         "browser.open",
         "Open a browser tab in a workspace (the one shown when none is named), at an address or empty",
@@ -2637,11 +2637,6 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
         "review.open",
         "Open a workspace's Git review as a tab, or show the one already open",
         "{workspaceId}",
-    ),
-    (
-        "handoff.open",
-        "Open a place in the Perch desktop app (a click's choice)",
-        "{place: files | changes | browser | chat | settings}",
     ),
     (
         "link.open",

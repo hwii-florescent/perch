@@ -607,14 +607,17 @@ browser panes are enforced by `scripts/measure-native-memory.sh`.
   Markdown, images, Quick Look for PDF, audio and video, a native diff with inline comments (`src/diff`)
   and the Git store (`src/git`). Files and Git follow the tab's folder.
 - **Browser:** WebKit panes and drawer pages (`src/browser`), created on first use.
+- **Chat:** an agent tab in UI mode (Settings > General) shows `stock-ui/chat` in its pane (`mods/chat`,
+  `workspace/chat.rs`) over the tab's own terminal connection, so Chat and Terminal share one PTY and input lease.
+  The transcript stays in Rust (`mods/chat_feed.rs`): the screen reads only the entries that changed, and the list
+  draws the newest 60 blocks, more on Show earlier. Budget: `PERCH_MEASURE=chat` in `tests/screen_engine_measure.rs`.
+- **Project home:** `stock-ui/project-home` from the sidebar's Project menu and `project.home`.
 - **Settings:** General, Appearance, Agents, Keyboard, Terminal, Notifications, Hosts and Devices (phone
   pairing) are the web's own sections. Memory and instructions screens run too.
 
-**Still Tauri-only:** the agent Chat (UI) view, Project home, Settings > Mods and Settings > Permissions,
-and logging in to a remote host from Hosts. The last three offer "Open in Perch", which opens `perch://`;
-the native app now receives that link itself, so it goes nowhere. Fix or hide them before the release
-([cleanup report](../plans/261121-1519-macos-release-readiness/cleanup-report.md)). The Tauri app has no
-auto-update either, so neither app has updates.
+**Still Tauri-only:** Settings > Mods and Settings > Permissions as pages (natively they say where the
+app keeps them), and attaching images in the chat. The Tauri app has no auto-update either, so neither app
+has updates.
 
 **Before the macOS release** ([plan](../plans/261121-1519-macos-release-readiness/plan.md)): the UX ledger
 and its fixes, the narrow Git view and dropdown toggling, a real cloud remote, a README, and a signed and

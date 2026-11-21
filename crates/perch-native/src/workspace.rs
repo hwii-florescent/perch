@@ -36,7 +36,6 @@
 //! With no screen mods, every Rust view is drawn as before.
 
 use crate::client::{Command, Core};
-use crate::handoff::{open_in_perch, perch_url, Place};
 use crate::keymap::{Context as KeyContext, Hit, Keymap};
 use crate::mods::screens::{self, OnResult, Screens, PANE_HEADER_HEIGHT};
 use crate::mods::theme;
@@ -2979,12 +2978,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Only a person's choice calls this: it brings the Perch app forward.
-    fn hand_off(&self, place: Place) -> Result<(), String> {
-        let session = self.tabs.active();
-        open_in_perch(&perch_url(session, place)).map_err(|e| e.to_string())
-    }
-
     /// A tab's name: the session's title now (a plain terminal is not listed), else the title its
     /// program set, else what it was opened as.
     fn title_of(&self, id: &str, cx: &App) -> String {
@@ -3515,21 +3508,6 @@ impl Workspace {
                 self.explorer_workspace = Some(id);
                 self.chrome.set_tools(Some(shell::Tools::Git));
                 cx.notify();
-            }
-            // What this client cannot do is the desktop app's, or the browser's, on a click.
-            "handoff.open" => {
-                let place = match text("place") {
-                    Some("files") => Place::Files,
-                    Some("changes") => Place::Changes,
-                    Some("browser") => Place::Browser,
-                    Some("chat") => Place::Chat,
-                    Some("settings") => Place::Settings,
-                    _ => return Err(
-                        "This command needs {place: files, changes, browser, chat or settings}."
-                            .into(),
-                    ),
-                };
-                self.hand_off(place)?;
             }
             // New browser is `browsing`'s.
             "file.open" => {

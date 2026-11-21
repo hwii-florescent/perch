@@ -5,7 +5,7 @@
 //! waiting one.
 
 use super::*;
-use crate::handoff::{parse_link, Link};
+use crate::handoff::{parse_link, Link, Place};
 
 /// How long a link waits for its session to be listed.
 const HOLD: Duration = Duration::from_secs(30);

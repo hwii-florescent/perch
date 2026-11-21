@@ -3,8 +3,8 @@
 // `settings` screen from the sidebar's gear and Cmd+, (`global.settings`), with `page: "agents"` to land on that
 // section. Each section is the app's own stock source (`settings-<page>/`, written by `mods-runtime/react/build.mjs`) with
 // the props the web builds for it (`settings-props.js`: the core's settings, computers, devices and agents, saved through
-// the core as the web saves them). Mods and Permissions are the desktop app's: they say so in the web's own words and
-// offer Open in Perch.
+// the core as the web saves them). Mods and Permissions are not the web's pages here: they say, in the web's words,
+// what the section is, and where this app keeps it.
 //
 // The runtime files beside this one are `mods/react-runtime/`, which the mod host writes into this folder. To change
 // it, copy this folder from `<native-mods>/.stock/settings/` to `<native-mods>/settings/` and edit the plain JS there;
@@ -14,7 +14,7 @@
 import { closeWith, screen } from "./screen.js";
 import { runningHost } from "./host.js";
 import { Component, createElement as h, useEffect, useState } from "react";
-import { cn, ghostButton, SettingsQuery, settingsClass } from "@perch/sdk";
+import { cn, ghostButton, SettingsQuery } from "@perch/sdk";
 import { useAgentsProps, useAppearanceProps, useDevicesProps, useGeneralProps, useHostsProps, keyboardPages, useKeyboardProps, useNotificationsProps, useTerminalProps } from "./settings-props.js";
 import General from "./settings-general/main.js";
 import Appearance from "./settings-appearance/main.js";
@@ -29,19 +29,18 @@ import Devices from "./settings-devices/main.js";
 const CARD = "flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[12px] bg-[var(--card-bg)]";
 const SEARCH_FIELD = "box-border h-8 w-full min-w-0 rounded-ui bg-surface-0 px-[0.65rem] text-[0.82rem] text-fg [border:none] [font:inherit] placeholder:text-subtext-0 focus-visible:[outline:2px_solid_var(--accent)] focus-visible:[outline-offset:-1px]";
 
-/** What the desktop app holds and this window does not: the web's words, and a way there. */
-function HandOff({ testId, lines }) {
+/** A section this window keeps elsewhere: the web's words, then where it is here. No control that does nothing. */
+function Notice({ testId, lines }) {
   return h("div", { "data-testid": testId },
-    ...lines.map((line) => h("p", { key: line, className: "m-0 mb-4 text-[0.85rem] text-fg" }, line)),
-    h("button", { type: "button", className: settingsClass.primary, "data-testid": "settings-open-in-perch", onClick: () => runningHost().command("handoff.open", { place: "settings" }) }, "Open in Perch"));
+    ...lines.map((line) => h("p", { key: line, className: "m-0 mb-4 text-[0.85rem] text-fg" }, line)));
 }
-const Mods = () => h(HandOff, { testId: "mods-handoff", lines: [
+const Mods = () => h(Notice, { testId: "mods-handoff", lines: [
   "Perch's own screens are packages you can copy and edit. Choose your copy to show it wherever Perch shows that screen; if it cannot run, Perch's own comes back and says why.",
-  "Mods are managed in the Perch desktop app.",
+  "Here a copy is a folder: copy a screen from native-mods/.stock/ to native-mods/ in Perch's data folder and edit it. It reloads on save.",
 ] });
-const Permissions = () => h(HandOff, { testId: "mac-permissions", lines: [
-  "Choose what perch and the tools you run may access. Allow opens macOS System Settings; you still decide there. All permissions are optional.",
-  "These permissions belong to the Perch desktop app, which holds them for its terminals.",
+const Permissions = () => h(Notice, { testId: "mac-permissions", lines: [
+  "Choose what perch and the tools you run may access. All permissions are optional.",
+  "macOS asks the first time a terminal's tool needs one. Change them in System Settings > Privacy & Security.",
 ] });
 
 /** A section that cannot be drawn says why where it would be, so the rest of Settings stays usable. */

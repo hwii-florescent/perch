@@ -463,7 +463,7 @@ Settings (`mods/settings`) is the web's page on the React runtime, saving throug
 `e2e/native-parity/fixtures/settings.json` (web side: `PARITY_SCREENS=settings npm run parity:web` in `e2e`). Known
 differences the gate reports: Keyboard draws one group of bindings at a time (the engine cuts a script that runs over its
 per-frame budget, and 113 rows do), and the long Notifications page drifts up to 3 px below the window's edge (the engine
-sets line heights in half pixels). Permissions and Mods are "Open in Perch" hand-offs.
+sets line heights in half pixels). Permissions and Mods are a line each on where the app keeps them.
 
 The gate (`node e2e/native-parity/compare.mjs --web-dir e2e/artifacts-native-parity/web --native-dir
 e2e/artifacts-native-parity/native`) exits 1 on any failing state that `e2e/native-parity/accepted-failures.json` does not
@@ -522,11 +522,11 @@ three failures for the same reason.
 - A shell that was used stays Working in the core for good (only an agent's turn ends), so a test cannot wait for
   Idle after typing. GPUI's test clock is simulated: a timer in the window fires as soon as the test runs the
   executor, so anything that must wait for a real process uses real time.
-- "Open in Perch" sends `perch://open?place=…&session=…`. `crates/perch-desktop/src/open_url.rs` (link parsing,
+- `perch://open?place=…&session=…` links: `crates/perch-desktop/src/open_url.rs` (link parsing,
   and holding a link that launches the app until the page claims it) and `packages/web/src/openRequest.ts`
   (acting on it, once the session is listed) have their own tests; neither opens the system opener.
   `cargo test -p perch-desktop` needs the web bundle to exist, as every build of that crate does.
-  The native app reads the same grammar (`handoff::parse_link`, unit tests beside `perch_url`) and
+  The native app reads the same grammar (`handoff::parse_link`, with its unit tests) and
   `tests/perch_links_window.rs` feeds links to `Workspace::open_link` against a real core child (a link before the
   core answers, files, changes, chat, malformed and unknown-session links); the browser place is in
   `tests/browser_tabs_window.rs`. Neither runs `open perch://…`: that needs the installed bundle and takes focus.
