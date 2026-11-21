@@ -1355,6 +1355,8 @@ pub enum Update {
     Health(crate::sidebar::Health),
     /// A message for the window's file store (`files::store`): an `fs.*` reply or `fs.changed`.
     Files(Box<ServerMessage>),
+    /// An agent's `perch open`: show a file or the changes (`open.request`), without taking focus.
+    Open(Box<ServerMessage>),
     /// A review delivery for the window's Git store (`git::store`), broadcast with no request.
     Review(Box<ServerMessage>),
 }
@@ -1595,6 +1597,11 @@ async fn live(
                 let message = message?;
                 if for_files(&message)
                     && updates.unbounded_send(Update::Files(Box::new(message.clone()))).is_err()
+                {
+                    return Ok(());
+                }
+                if matches!(message, ServerMessage::OpenRequest { .. })
+                    && updates.unbounded_send(Update::Open(Box::new(message.clone()))).is_err()
                 {
                     return Ok(());
                 }

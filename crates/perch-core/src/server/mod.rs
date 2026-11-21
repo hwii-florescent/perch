@@ -80,6 +80,7 @@ use workspace::effective_focus;
 mod agent;
 mod agent_history;
 mod agent_mail;
+mod agent_open;
 mod agents;
 mod attention;
 mod browser_history;
@@ -965,6 +966,10 @@ pub async fn run(
         .route(
             &format!("{base_path}agent/exec"),
             post(agent::exec).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/open"),
+            post(agent_open::open).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             &format!("{base_path}agent/mod/do"),
@@ -2814,6 +2819,7 @@ fn foundation_capabilities() -> Vec<String> {
         "mods.snapshot.v1",
         "mods.package.v1",
         "mods.report.v2",
+        "open.v1",
         "crew.v1",
         "crew.actions.v1",
         "crew.pr.v1",

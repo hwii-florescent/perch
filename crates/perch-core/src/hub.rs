@@ -1608,6 +1608,7 @@ impl HubManager {
             | ServerMessage::ModsState { .. }
             | ServerMessage::ModsChanged { .. }
             | ServerMessage::ModsOpen { .. }
+            | ServerMessage::OpenRequest { .. }
             | ServerMessage::ModsSnapshotRequest { .. }
             | ServerMessage::MemoryFileState { .. }
             | ServerMessage::CrewState { .. }

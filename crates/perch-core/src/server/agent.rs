@@ -26,7 +26,7 @@ pub(super) fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-fn authorize(
+pub(super) fn authorize(
     state: &AppState,
     peer: &SocketAddr,
     headers: &HeaderMap,

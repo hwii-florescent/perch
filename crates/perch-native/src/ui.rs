@@ -118,7 +118,11 @@ impl Sidebar {
                 ));
             }
             // Heard, not seen: the app plays it. Files are the window's, not the sidebar's.
-            Update::Alert(_) | Update::Health(_) | Update::Files(_) | Update::Review(_) => {}
+            Update::Alert(_)
+            | Update::Health(_)
+            | Update::Files(_)
+            | Update::Review(_)
+            | Update::Open(_) => {}
         }
         cx.notify();
     }

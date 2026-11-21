@@ -3225,6 +3225,19 @@ export interface ModsSnapshotMessage {
   instance?: string;
 }
 
+/** Broadcast when an agent's `perch open` asks the window to show a file of its Workspace (`path`, at
+ * `line` when given) or, with `diff`, its changes (narrowed to `path`). Capability `open.v1`. A
+ * client that does not know the message ignores it. */
+export interface OpenRequestMessage {
+  type: "open.request";
+  workspaceId: string;
+  sessionId: string;
+  /** Relative to the Workspace's folder. */
+  path?: string;
+  line?: number;
+  diff?: boolean;
+}
+
 /** Broadcast when `perch mod open` asks this screen to show a mod. */
 export interface ModsOpenMessage {
   type: "mods.open";
@@ -3850,6 +3863,7 @@ export type ServerMessage =
   | ModsStateMessage
   | ModsChangedMessage
   | ModsOpenMessage
+  | OpenRequestMessage
   | ModsSnapshotRequestMessage
   | MemoryFileMessage
   | CrewStateMessage

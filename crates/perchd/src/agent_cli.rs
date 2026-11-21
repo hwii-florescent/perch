@@ -810,6 +810,45 @@ fn read(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+const OPEN_USAGE: &str = "usage: perch open <path>[:line] | perch open --diff [path]";
+
+/// What `perch open` was asked: the path (with its `:line`, which the core splits) and whether to
+/// show the changes instead of the file.
+fn parse_open(args: &[String]) -> Result<(Option<String>, bool), String> {
+    let (mut path, mut diff) = (None, false);
+    for word in args {
+        if word == "--diff" {
+            diff = true;
+        } else if word.starts_with("--") || path.is_some() {
+            return Err(OPEN_USAGE.into());
+        } else {
+            path = Some(word.clone());
+        }
+    }
+    if path.is_none() && !diff {
+        return Err(OPEN_USAGE.into());
+    }
+    Ok((path, diff))
+}
+
+fn open(args: &[String]) -> Result<(), String> {
+    let (path, diff) = parse_open(args)?;
+    let answer = ask("open", json!({ "path": path, "diff": diff }))?;
+    let what = match (answer["path"].as_str(), diff) {
+        (Some(path), false) => match answer["line"].as_u64() {
+            Some(line) => format!("{path}:{line}"),
+            None => path.to_string(),
+        },
+        (Some(path), true) => format!("the changes to {path}"),
+        (None, _) => "the changes".to_string(),
+    };
+    match answer["windows"].as_u64().unwrap_or(0) {
+        0 => println!("no Perch window is open to show {what}"),
+        _ => println!("asked the window to show {what}"),
+    }
+    Ok(())
+}
+
 const SEARCH_USAGE: &str =
     "usage: perch search <text> [--limit N] [--json]  (N is 1 to 10, default 5)";
 
@@ -1858,6 +1897,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
         "start" | "dismiss" => answer_suggestion(command, args),
         "read" => read(args),
         "search" => search(args),
+        "open" => open(args),
         "list" => list(args.iter().any(|arg| arg == "--json")),
         "stop" => stop(args),
         "send" => send(args),
@@ -2004,6 +2044,7 @@ mod tests {
             "cancel",
             "steer",
             "interrupt",
+            "open",
             "exec",
             "memory",
             "mod",

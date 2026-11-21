@@ -158,10 +158,14 @@ fn report_sends_its_text_and_refuses_empty_or_oversized_ones_locally() {
     .unwrap();
     let output = perch(&dir, &["report", "done", "with", "it"], true);
     assert!(output.status.success(), "{}", text(&output));
-    assert!(request
-        .join()
-        .unwrap()
-        .ends_with(r#"{"session":"s1","text":"done with it"}"#));
+    let sent = request.join().unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["text"], "done with it");
+    assert_eq!(
+        (&body["outcome"], &body["files"]),
+        (&serde_json::Value::Null, &serde_json::json!([]))
+    );
     let empty = perch(&dir, &["report"], true);
     assert_eq!(empty.status.code(), Some(1));
     assert!(text(&empty).contains("needs text"));
@@ -451,6 +455,62 @@ fn every_read_command_prints_the_core_s_answer_with_json() {
                 .unwrap()
                 .starts_with(&format!("POST {route} HTTP/1.0")),
             "{args:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `perch open` sends its path and the diff flag as the agent, and says whether a window heard it.
+#[test]
+fn open_sends_the_path_and_reports_whether_a_window_was_there() {
+    let dir = temp("open");
+    let serve = |body: &'static str| {
+        let (port, request) = answer_once(body);
+        write_core_file(
+            &dir,
+            &CoreAddress {
+                pid: std::process::id(),
+                port,
+                base_path: "/".into(),
+                local_token: None,
+            },
+        )
+        .unwrap();
+        request
+    };
+    let request = serve(r#"{"path":"src/a.rs","line":12,"diff":false,"windows":1}"#);
+    let shown = perch(&dir, &["open", "src/a.rs:12"], true);
+    assert!(
+        text(&shown).contains("asked the window to show src/a.rs:12"),
+        "{}",
+        text(&shown)
+    );
+    let request = request.join().unwrap();
+    assert!(request.starts_with("POST /agent/open HTTP/1.0\r\n"));
+    let body: serde_json::Value =
+        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        (body["path"].as_str(), body["diff"].as_bool()),
+        (Some("src/a.rs:12"), Some(false))
+    );
+
+    let request = serve(r#"{"path":null,"diff":true,"windows":0}"#);
+    let none = perch(&dir, &["open", "--diff"], true);
+    assert!(
+        text(&none).contains("no Perch window is open to show the changes"),
+        "{}",
+        text(&none)
+    );
+    request.join().unwrap();
+
+    // Nothing to show, or too much, is refused before the core is asked.
+    for args in [&["open"][..], &["open", "a", "b"], &["open", "--nope"]] {
+        let refused = perch(&dir, args, true);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}");
+        assert!(
+            text(&refused).contains("usage: perch open"),
+            "{}",
+            text(&refused)
         );
     }
     let _ = std::fs::remove_dir_all(dir);

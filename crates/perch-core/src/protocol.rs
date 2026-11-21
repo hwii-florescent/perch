@@ -2764,6 +2764,23 @@ pub enum ServerMessage {
     #[serde(rename = "mods.changed")]
     ModsChanged {},
 
+    /// Broadcast when an agent's `perch open` asks the person's window to show a file of its
+    /// Workspace (`path`, at `line` when given) or, with `diff`, its changes (narrowed to `path`).
+    /// Capability `open.v1`. The window shows it without taking focus; a client that does not know
+    /// the message ignores it.
+    #[serde(rename = "open.request", rename_all = "camelCase")]
+    OpenRequest {
+        workspace_id: String,
+        session_id: String,
+        /// Relative to the Workspace's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff: Option<bool>,
+    },
+
     /// Broadcast when `perch mod open` asks the person's screen to show a mod.
     #[serde(rename = "mods.open", rename_all = "camelCase")]
     ModsOpen { mod_id: String },
