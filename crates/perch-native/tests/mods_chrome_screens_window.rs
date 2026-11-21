@@ -42,7 +42,7 @@
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{
     point, px, size, AppContext as _, Focusable as _, HeadlessAppContext, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Window, WindowHandle,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Window, WindowHandle,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
@@ -152,6 +152,25 @@ impl Rig {
     /// A left press and release at `(x, y)`, through the window's dispatch.
     fn mouse(&mut self, x: f32, y: f32) {
         self.mouse_with(MouseButton::Left, x, y);
+    }
+
+    /// The pointer moves to `(x, y)` with no button down: what reveals a row's hover actions.
+    fn hover(&mut self, x: f32, y: f32) {
+        let position = point(px(x), px(y));
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: None,
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.draw();
     }
 
     fn mouse_with(&mut self, button: MouseButton, x: f32, y: f32) {
@@ -1263,13 +1282,21 @@ fn list_worktrees(rig: &mut Rig) {
     rig.draw();
 }
 
-/// Project `p`'s + (shown while the pointer is over its row, and only then named).
+/// Project `p`'s +, the last glyph of its header row. Like the web's, it is transparent until the
+/// pointer is over the row (`rowAction` reveal `project`); a node built transparent is never named
+/// in the probe (the hover only changes how GPUI paints it), so it is pressed where it is laid out:
+/// a 24 px box 2 px in from the row's right edge.
 fn click_worktree_plus(rig: &mut Rig) {
-    let plus = match rig.record("worktree-plus") {
-        Some(_) => "worktree-plus".to_string(),
-        None => by_test_id(rig, "worktree-menu-local-/work"),
-    };
-    rig.click(&plus);
+    let row = rig
+        .record("project-header:p")
+        .expect("the project row")
+        .bounds;
+    let (right, middle) = (f32::from(row.right()), f32::from(row.center().y));
+    rig.hover(right - 40., middle);
+    let before = rig.image();
+    rig.hover(right - 14., middle);
+    assert_ne!(before, rig.image(), "the pointer over the + lights it");
+    rig.mouse(right - 14., middle);
 }
 
 /// The window's question in its confirmation, then yes.
