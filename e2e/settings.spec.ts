@@ -13,14 +13,12 @@
  *   are deterministic while preserving real host entries.
  *
  * D3 "settings persist across reload":
- *   Add custom claude model {id:"claude-test-custom", label:"Test Custom"},
- *   reload page, reopen modal, assert present; then remove and assert gone.
- *   Cleans up test entries from ~/.perch/settings.json at start AND end.
+ *   In Settings > Agents, turn an installed non-default agent off, reload,
+ *   reopen, assert it is still off; then turn it back on.
  */
 
 import { test, expect, type Page } from "@playwright/test";
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 
 // ---------------------------------------------------------------------------
@@ -30,7 +28,6 @@ import * as path from "path";
 const BASE_URL = "http://127.0.0.1:7799";
 // The e2e core's own hosts file (playwright.config.ts), never the user's ~/.perch/hosts.json.
 const HOSTS_FILE = process.env.PERCH_HOSTS ?? "/tmp/perch-e2e-hub-hosts.json";
-const SETTINGS_FILE = process.env.PERCH_SETTINGS ?? path.join(os.homedir(), ".perch", "settings.json");
 
 // ---------------------------------------------------------------------------
 // Filesystem helpers — conservative: only touch test-* entries
@@ -55,29 +52,6 @@ function cleanTestHosts(): void {
     // If the file is malformed just reset it to empty
     fs.mkdirSync(path.dirname(HOSTS_FILE), { recursive: true });
     fs.writeFileSync(HOSTS_FILE, JSON.stringify({ hosts: [] }, null, 2));
-  }
-}
-
-/** Remove custom claude models whose id starts with "claude-test-" from
- * ~/.perch/settings.json.  Other settings are left intact. */
-function cleanTestModels(): void {
-  try {
-    if (!fs.existsSync(SETTINGS_FILE)) return;
-    const raw = fs.readFileSync(SETTINGS_FILE, "utf8");
-    const data = JSON.parse(raw) as {
-      customModels?: {
-        claude?: Array<{ id?: string }>;
-        codex?: Array<{ id?: string }>;
-      };
-    };
-    if (data.customModels?.claude) {
-      data.customModels.claude = data.customModels.claude.filter(
-        (m) => !String(m.id ?? "").startsWith("claude-test-"),
-      );
-    }
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(data, null, 2));
-  } catch {
-    // If malformed, leave it alone — don't destroy real settings
   }
 }
 
@@ -231,52 +205,49 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // D3 — Custom model persists across reload
+  // D3 — An agent's availability persists across reload
   // ---------------------------------------------------------------------------
   test("D3. settings persist across reload", async ({ page }) => {
-    // Remove test model entries before starting so reruns are clean.
-    cleanTestModels();
-
     await freshSession(page);
     await openSettings(page);
     await page.locator('[data-testid="settings-nav-agents"]').click();
 
     const modal = page.locator('[data-testid="settings-modal"]');
 
-    // Find the claude custom-models add row — locate inputs within the
-    // agent block labelled "claude"
-    const claudeBlock = modal.locator('.settings-modal__agent-block', { hasText: "claude" });
-    await claudeBlock.locator('input[placeholder="Model ID"]').fill("claude-test-custom");
-    await claudeBlock.locator('input[placeholder="Label (optional)"]').fill("Test Custom");
-    await claudeBlock.locator('button', { hasText: "Add" }).click();
+    // An installed, enabled agent that is not the default (only those offer Set default), so turning it off and on
+    // again leaves the default alone.
+    const candidate = modal
+      .locator('section[aria-label="Installed agents"] [data-testid^="agent-catalog-"]')
+      .filter({ has: page.locator('button', { hasText: "Set default" }) })
+      .first();
+    await expect(candidate).toBeVisible({ timeout: 10000 });
+    const testId = await candidate.getAttribute("data-testid");
+    const row = () => modal.locator(`[data-testid="${testId}"]`);
+    const toggle = (label: "Enabled" | "Disabled") => row().locator("button", { hasText: label });
 
-    // Entry appears in the list
-    await expect(modal.locator('text="claude-test-custom"')).toBeVisible({ timeout: 5000 });
+    await toggle("Disabled").click();
+    await expect(toggle("Disabled")).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
 
-    await page.screenshot({ path: "artifacts/D3-model-added.png" });
+    await page.screenshot({ path: "artifacts/D3-agent-disabled.png" });
 
-    // Close modal and reload the page
+    // Close Settings and reload the page
     await closeSettingsEsc(page);
     await page.reload({ waitUntil: "networkidle" });
     await expect(page.locator(".sidebar")).toBeVisible({ timeout: 15000 });
 
-    // Reopen modal — entry should still be there
+    // Reopen Settings: the agent is still disabled
     await openSettings(page);
     await page.locator('[data-testid="settings-nav-agents"]').click();
-    await expect(modal.locator('text="claude-test-custom"')).toBeVisible({ timeout: 8000 });
+    await expect(toggle("Disabled")).toHaveAttribute("aria-pressed", "true", { timeout: 8000 });
 
-    await page.screenshot({ path: "artifacts/D3-model-persisted.png" });
+    await page.screenshot({ path: "artifacts/D3-agent-persisted.png" });
 
-    // Remove the entry and verify it disappears
-    const claudeBlockAfter = modal.locator('.settings-modal__agent-block', { hasText: "claude" });
-    const testRow = claudeBlockAfter.locator('.settings-modal__model-row', { hasText: "claude-test-custom" });
-    await testRow.locator('button', { hasText: "Remove" }).click();
-    await expect(modal.locator('text="claude-test-custom"')).not.toBeVisible({ timeout: 5000 });
+    // Turn it back on (installed, so no install prompt) and verify
+    await toggle("Enabled").click();
+    await expect(toggle("Enabled")).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
 
-    await page.screenshot({ path: "artifacts/D3-model-removed.png" });
+    await page.screenshot({ path: "artifacts/D3-agent-restored.png" });
 
-    // Cleanup: remove any remaining test models from disk
     await closeSettingsEsc(page);
-    cleanTestModels();
   });
 });
