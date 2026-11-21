@@ -865,7 +865,8 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   opens the same `SuggestionCards` (Start, Start all, Dismiss, Options) and acts under the terminal's input
   lease through the same `suggestion.act`. The count is `waitingCount` in `suggestions.ts`; no domain logic is new.
 - *In the native window* the cards are `stock:terminal-suggestions` (`stock-ui/terminal-suggestions`), one copy per agent
-  terminal on screen, in a bar above the terminal (`terminal-suggestions#<tab id>`) while a task waits. Its height is
+  terminal on screen, in a bar under the terminal at the bottom of its pane (`terminal-suggestions#<tab id>`) while a task
+  waits, and only in the pane of the lead whose cards they are. Its height is
   reserved, never laid over the terminal: a fixed row per waiting task (one more for a card of several, with Start all
   and Dismiss all), at most three rows before it scrolls, and a fixed panel for one task's Options (agent, model,
   effort, worktree), which the window keeps open so it can size the bar. The terminal's grid shrinks once when the bar

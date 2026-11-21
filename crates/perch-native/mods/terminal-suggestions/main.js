@@ -1,5 +1,5 @@
 // The web app's stock suggested-task cards, unchanged (`terminal-suggestions/` is the app's own export of
-// `packages/web/src/stock-ui/terminal-suggestions`), on the native React runtime: the window draws this mod in a bar above
+// `packages/web/src/stock-ui/terminal-suggestions`), on the native React runtime: the window draws this mod in a bar under
 // a lead's terminal while a task a `perch suggest` left waits on the person, one copy per pane
 // (`terminal-suggestions#<tab id>`), and reserves the bar's height so the terminal is never covered. The props are the
 // window's (`perch.props()`: `id`, the tab, `cards`, as the core sent them, `canAct`, whether this window holds the
@@ -19,7 +19,7 @@ import Bar from "./terminal-suggestions/main.js";
 
 const { createElement } = React;
 
-/** The bar's box: the window reserves its height above the terminal, and the screen fills it. */
+/** The bar's box: the window reserves its height under the terminal, and the screen fills it. */
 const BAR = { display: "flex", width: "100%", height: "100%" };
 
 const refused = (error) => ({ outcome: "refused", reason: String(error?.message ?? error) });

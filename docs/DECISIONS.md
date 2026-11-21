@@ -7,6 +7,15 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-21 — A lead's suggested tasks sit under its terminal, in its pane only (owner)
+
+- In the native Terminal view the suggestion bar (`stock:terminal-suggestions`) is at the bottom of the lead's pane,
+  under the terminal, as the web's cards sit above the chat composer; it was at the top (`e21f67b5`, `340558fa`).
+- It shows only in the pane of the lead session that made the suggestions: never in another tab, a split pane showing
+  a different session, or the drawer.
+- It keeps its reserved height: the terminal gives up that much and its last row stays visible above the bar, never
+  covered (`tests/mods_terminal_suggestions_window.rs`).
+
 ## 2026-11-21 — Native GPUI is the macOS product; a hosted relay is wanted but unfunded; bots come later (owner)
 
 - **The native app is the macOS product.** `/Applications/perch.app` is `crates/perch-native`

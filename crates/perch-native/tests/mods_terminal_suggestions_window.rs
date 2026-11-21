@@ -1,19 +1,21 @@
-//! The suggested tasks a lead left, in a bar over the top of its terminal (`stock:terminal-suggestions`, the web's cards
-//! unchanged, on the native React runtime), in a real window:
+//! The suggested tasks a lead left, in a bar at the bottom of its pane, under its terminal (`stock:terminal-suggestions`,
+//! the web's cards unchanged, on the native React runtime), in a real window:
 //!
 //! - the window asks the core for the cards of the agent terminal it shows (`suggestions.get`, once the core says
 //!   it keeps them) and draws the bar only while a task waits;
 //! - Start is put to the core on the terminal's own connection (the one that holds the agent's input lease), with
 //!   the card and task, and the cards are asked for again once the core answers: a started task leaves the bar;
-//! - a terminal this window does not hold the input of cannot answer: Start is disabled and nothing is sent.
+//! - a terminal this window does not hold the input of cannot answer: Start is disabled and nothing is sent;
+//! - the bar is the lead's own: another session's tab, a split pane showing another session and the drawer never
+//!   draw it.
 //!
 //! Offscreen, as the other render tests: no window is shown or focused, and no core runs. The window's questions
 //! and the terminal's connection are channels this test answers on.
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use gpui::{
-    px, size, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, PlatformInput, Window, WindowHandle,
+    px, size, AppContext as _, Bounds, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, PlatformInput, Window, WindowHandle,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::agent_fleet::AgentState;
@@ -35,7 +37,7 @@ fn message(value: Value) -> ServerMessage {
     serde_json::from_value(value).unwrap()
 }
 
-/// `alpha`, a Claude session on a computer whose core keeps suggested tasks.
+/// `alpha`, a Claude lead, and `bravo`, another Claude session, on a computer whose core keeps suggested tasks.
 fn state() -> State {
     let mut state = State::default();
     state.connect();
@@ -44,6 +46,8 @@ fn state() -> State {
         "capabilities": ["suggestions.v1"]})));
     state.apply(&message(json!({"type": "session.list", "sessions": [{
         "id": "alpha", "title": "alpha", "cwd": "/work", "createdAt": 0, "status": "idle",
+        "hostId": "local", "cliProviderId": "claude"}, {
+        "id": "bravo", "title": "bravo", "cwd": "/work", "createdAt": 1, "status": "idle",
         "hostId": "local", "cliProviderId": "claude"}]})));
     state
 }
@@ -109,26 +113,42 @@ impl Rig {
         names
     }
 
-    fn click(&mut self, name: &str) {
-        let at = self
-            .draw()
+    fn bounds(&mut self, name: &str) -> Bounds<Pixels> {
+        self.draw()
             .into_iter()
             .find(|r| r.name == name)
             .unwrap_or_else(|| panic!("{name} is drawn"))
             .bounds
-            .center();
+    }
+
+    /// The window as drawn, at the screen's scale.
+    fn image(&mut self) -> image::RgbaImage {
+        self.draw();
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, _| {
+                window.render_to_image().expect("offscreen render")
+            })
+            .unwrap()
+    }
+
+    fn click(&mut self, name: &str) {
+        let at = self.bounds(name).center();
+        self.press(MouseButton::Left, at);
+    }
+
+    fn press(&mut self, button: MouseButton, at: gpui::Point<Pixels>) {
         self.cx
             .update_window(self.window.into(), |_, window: &mut Window, cx| {
                 for input in [
                     PlatformInput::MouseDown(MouseDownEvent {
-                        button: MouseButton::Left,
+                        button,
                         position: at,
                         modifiers: Modifiers::default(),
                         click_count: 1,
                         first_mouse: false,
                     }),
                     PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
+                        button,
                         position: at,
                         modifiers: Modifiers::default(),
                         click_count: 1,
@@ -152,6 +172,22 @@ impl Rig {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Answers every `suggestions.get` the window asked for `session` with no cards, as the core does for a session
+    /// that left none; true when it asked at least once.
+    fn no_cards_for(&mut self, session: &str) -> bool {
+        self.draw();
+        let mut asked = false;
+        while let Ok(command) = self.asked.try_recv() {
+            if let Command::Ask { frame, reply } = command {
+                if frame["type"] == "suggestions.get" && frame["sessionId"] == session {
+                    asked = true;
+                    let _ = reply.send(Ok(json!({"sessionId": session, "cards": []})));
+                }
+            }
+        }
+        asked
     }
 
     /// The question the window put to the core, if any, with where its answer goes.
@@ -255,8 +291,8 @@ fn main() {
         "the bar with the task's buttons: {drawn:?}"
     );
 
-    // The bar has its own height above the terminal, which gives up that much: the first row is still drawn, below the
-    // bar, and the shell was sized once, to the smaller grid.
+    // The bar has its own height under the terminal, which gives up that much: the first row is still drawn at the top,
+    // and the shell was sized once, to the smaller grid.
     let bar = rig
         .draw()
         .into_iter()
@@ -282,6 +318,30 @@ fn main() {
     assert!(
         rig.view(|v, _| (0..v.frame().rows.len()).any(|y| v.frame().row_text(y) == "FIRST ROW")),
         "the agent's first row is still on screen"
+    );
+    // The bar is at the bottom of the pane, and the terminal's last row is drawn above it, not under it: the pixels that
+    // text on the last row changes all lie above the bar's top.
+    assert!(
+        f32::from(bar.origin.y) > HEIGHT / 2.,
+        "at the bottom of the pane: {bar:?}"
+    );
+    core.unbounded_send(FromCore::Output(format!("\x1b[{shrunk};1HLAST ROW")))
+        .unwrap();
+    let with = rig.image();
+    core.unbounded_send(FromCore::Output(format!("\x1b[{shrunk};1H\x1b[2K")))
+        .unwrap();
+    let without = rig.image();
+    let scale = with.height() as f32 / HEIGHT;
+    let changed: Vec<u32> = (0..with.height())
+        .filter(|&y| (0..with.width()).any(|x| with.get_pixel(x, y) != without.get_pixel(x, y)))
+        .collect();
+    let (top, bottom) = (
+        *changed.first().expect("the last row is drawn") as f32 / scale,
+        *changed.last().unwrap() as f32 / scale,
+    );
+    assert!(
+        bottom <= f32::from(bar.origin.y) && top >= f32::from(bar.origin.y) - 2. * f32::from(cell),
+        "the last row ({top}..{bottom}) sits just above the bar ({bar:?})"
     );
 
     // Start goes to the core on the terminal's own connection, naming the card and the task, and the cards are
@@ -347,4 +407,57 @@ fn main() {
         !std::iter::from_fn(|| other.try_recv().ok()).any(|m| matches!(m, ToCore::Request { .. })),
         "without the input lease nothing is sent"
     );
+
+    // The bar is the lead's own. Another session's tab asks for that session's cards (it left none) and draws no bar.
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "bravo".into(), Some("claude".into()), cx)
+        })
+    });
+    assert!(rig.no_cards_for("bravo"), "bravo's own cards are asked for");
+    assert_eq!(rig.drawn(), Vec::<String>::new(), "no bar on another tab");
+    assert!(rig.ws(|ws, _, _| ws.screen_view("terminal-suggestions#bravo").is_none()));
+
+    // A split of the lead and another session: one bar, in the lead's pane only.
+    rig.ws(|ws, window, cx| {
+        ws.run_command("tab.select", Some(&json!({"id": "alpha"})), window, cx)
+    })
+    .unwrap();
+    rig.press(
+        MouseButton::Right,
+        gpui::point(px(WIDTH / 2.), px(HEIGHT / 3.)),
+    );
+    rig.click("pane-menu-item:split-session");
+    rig.click("session-split-option:bravo");
+    rig.no_cards_for("bravo");
+    assert_eq!(
+        rig.ws(|ws, _, _| ws.tabs().shown()),
+        ["alpha", "bravo"],
+        "the lead and bravo side by side"
+    );
+    let bars = |rig: &mut Rig| -> Vec<Bounds<Pixels>> {
+        rig.draw()
+            .into_iter()
+            .filter(|r| r.name == "terminal-suggestions-bar")
+            .map(|r| r.bounds)
+            .collect()
+    };
+    let split = bars(&mut rig);
+    assert_eq!(split.len(), 1, "one bar: {split:?}");
+    assert!(
+        f32::from(split[0].right()) <= WIDTH / 2. + 140.,
+        "in the lead's (left) pane, not bravo's: {:?}",
+        split[0]
+    );
+    assert!(rig.ws(|ws, _, _| ws.screen_view("terminal-suggestions#bravo").is_none()));
+
+    // The drawer holds no terminal: opening it adds no bar.
+    rig.ws(|ws, window, cx| ws.run_command("global.drawer", None, window, cx))
+        .unwrap();
+    rig.no_cards_for("bravo");
+    assert!(
+        rig.ws(|ws, _, _| ws.drawer().is_some()),
+        "the drawer is open"
+    );
+    assert_eq!(bars(&mut rig).len(), 1, "still one bar, the lead's");
 }

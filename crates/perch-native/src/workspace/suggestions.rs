@@ -1,5 +1,5 @@
 //! Suggested tasks in the Terminal view: a lead shown as its terminal has no chat to carry the cards a
-//! `perch suggest` left, so the window draws them in a bar above the terminal (`stock:terminal-suggestions`, one copy
+//! `perch suggest` left, so the window draws them in a bar under the terminal, at the bottom of its pane (`stock:terminal-suggestions`, one copy
 //! per pane, `terminal-suggestions#<tab id>`, while a task waits there). The bar's height is reserved, never laid over
 //! the terminal: [`LINE`] per row, at most [`VISIBLE`] rows before it scrolls, and [`PANEL`] more while a task's Options
 //! are open, so the terminal's grid shrinks once when the bar comes, again if Options open, and once when it goes. The core owns what the cards say
@@ -135,7 +135,7 @@ impl Workspace {
         .detach();
     }
 
-    /// The bar above terminal `id`: its cards, and whether this window may answer them (it holds the terminal's input).
+    /// The bar under terminal `id`: its cards, and whether this window may answer them (it holds the terminal's input).
     pub(super) fn suggestions_wanted(&self, id: &str, can_act: bool) -> Option<Value> {
         let cards = self.suggestions.cards.get(id).filter(|c| !c.is_empty())?;
         Some(json!({
@@ -144,7 +144,7 @@ impl Workspace {
         }))
     }
 
-    /// The height reserved above terminal `id` for its bar, when it has one.
+    /// The height reserved under terminal `id` for its bar, when it has one.
     pub(super) fn suggestions_height(&self, id: &str) -> Option<f32> {
         let cards = self.suggestions.cards.get(id).filter(|c| !c.is_empty())?;
         Some(bar_height(cards, self.suggestions.options.contains_key(id)))

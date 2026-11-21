@@ -1,5 +1,5 @@
 //! Terminal suggestions, the stock screen `stock:terminal-suggestions`: the suggested tasks a lead left for a person
-//! (`perch suggest`), in a bar above the lead's terminal, where a lead shown as its terminal has no chat to carry them.
+//! (`perch suggest`), in a bar under the lead's terminal (at the bottom of its pane, as the chat's cards sit above its composer), where a lead shown as its terminal has no chat to carry them.
 //! The window reserves the bar's height (the terminal shrinks by it, so nothing of the agent's output is covered): a
 //! fixed `line` per row, at most `visible` rows before the bar scrolls, and a fixed `panel` under them while Options
 //! is open. A row is one waiting task (its text, what it will run with, Start, Options and Dismiss); a card of
@@ -81,7 +81,7 @@ export default function TerminalSuggestions({ cards, canAct, options, line, visi
     } finally { setBusy(false); }
   };
   const off = !canAct || busy;
-  return <div className="flex h-full flex-col overflow-hidden border-b border-solid border-surface-1 bg-panel-bg text-[0.8rem]" data-testid="terminal-suggestions">
+  return <div className="flex h-full flex-col overflow-hidden border-t border-solid border-surface-1 bg-panel-bg text-[0.8rem]" data-testid="terminal-suggestions">
     <ul className="m-0 min-h-0 list-none overflow-y-auto p-0" style={{ height: Math.min(rows.length, visible) * line }} aria-label="Suggested tasks">
       {rows.map(({ card, item, all }) => {
         const key = item ? item.id : `${card.id}:all`;
