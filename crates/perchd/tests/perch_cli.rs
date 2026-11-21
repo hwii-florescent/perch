@@ -202,6 +202,36 @@ fn daemon_verbs_work_under_daemon_and_as_the_old_aliases() {
     assert_eq!(unknown.status.code(), Some(2));
 }
 
+/// `perch daemon service install --dry-run` prints what it would write and run for this platform and touches
+/// nothing: the home directory stays empty. A verb it does not know, and a `--core` that is not a file, fail
+/// before anything is written.
+#[test]
+fn service_dry_run_prints_the_plan_and_writes_nothing() {
+    let home = temp("service-home");
+    let core = home.join("perch-core");
+    std::fs::write(&core, "").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_perch"))
+            .args(["daemon", "service"])
+            .args(args)
+            .env("HOME", &home)
+            .output()
+            .unwrap()
+    };
+    let core_path = core.to_string_lossy().into_owned();
+    let output = run(&["install", "--dry-run", "--port", "9001", "--core", &core_path]);
+    let said = text(&output);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("9001") && said.contains("perch-core"), "{said}");
+    assert!(said.contains(if cfg!(target_os = "macos") { "launchctl bootstrap" } else { "systemctl --user enable --now" }), "{said}");
+    let left: Vec<_> = std::fs::read_dir(&home).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["perch-core"], "a dry run writes nothing");
+    assert_eq!(run(&["frobnicate"]).status.code(), Some(1));
+    let none = run(&["install", "--dry-run", "--core", "/no/such/perch-core"]);
+    assert!(text(&none).contains("is not a file"), "{}", text(&none));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The bare `list` is the agent's own run, and bare `serve` and `connect` are gone: the first
 /// asks the core as an agent, the others are unknown commands that start nothing.
 #[test]

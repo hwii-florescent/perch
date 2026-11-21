@@ -111,6 +111,9 @@ pub const COMMANDS: &str = "
                           session (it waits for its next message). Same conditions as steer;
                           at most 3 per sub-session in a run (a person's setting; past it
                           the interrupt is refused, with the reason).
+  perch daemon service install|status|uninstall [--port N] [--core PATH] [--dry-run]
+                          The person's setup, not yours: keep a headless Perch core running on this
+                          computer (a systemd user unit, or a macOS LaunchAgent). --dry-run only prints.
   perch guide [topic] [--json]
                           The core of this text, or one topic of it (listed at the end).
 ";

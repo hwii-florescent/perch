@@ -393,6 +393,11 @@ workspace ownership remains the target; nothing remote may fall back locally.
 `perchd connect` exists, but alone is not a remote workspace service.
 `machine.rs` (Settings > Hosts "Check machine" / "Install perch-core") probes a computer over the same ssh path and installs the
 headless core at `~/.local/bin/perch-core`; the hub's auto-start runs it. See DECISIONS "Add machine".
+`perch daemon service install|status|uninstall [--port N] [--core PATH] [--dry-run]` (`perchd/src/service.rs`) instead keeps
+that core running without the hub: a systemd user unit on Linux (it needs `loginctl enable-linger` to outlive a
+logout, which the verb says and does not run) or a LaunchAgent on macOS, restarted when it exits. Each verb is a plan
+of steps (write, run, remove) that `--dry-run` prints and a real run performs, stopping at the first failure; the core
+is the one beside `perch`, else `~/.local/bin/perch-core`, and a `--core` that is not a file is refused.
 
 Desktop serves loopback by default. Enabling Phone access opens a second
 network listener and enables paired tokens; disabling it closes remote access

@@ -8,6 +8,7 @@ pub mod permissions;
 pub mod proto;
 pub mod screen;
 pub mod server;
+mod service;
 mod terminal_cli;
 
 use std::path::Path;
@@ -45,6 +46,15 @@ pub fn cli_main(args: &[String], exe_prefix: Vec<String>) -> i32 {
         Some("run" | "read" | "send" | "wait" | "kill")
     ) {
         return match terminal_cli::run(&args[0], &args[1..]) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("perch: {error}");
+                1
+            }
+        };
+    }
+    if args.first().map(String::as_str) == Some("service") {
+        return match service::run(&args[1..]) {
             Ok(()) => 0,
             Err(error) => {
                 eprintln!("perch: {error}");
@@ -113,7 +123,7 @@ pub fn cli_main(args: &[String], exe_prefix: Vec<String>) -> i32 {
         }
         _ => {
             eprintln!(
-                "usage: perchd serve|connect|version [--dir DIR] [--idle-exit SECS|--no-idle-exit]\n       perch daemon ps [--dir DIR] [--json]\n       perch daemon cleanup [--dir DIR] [--dry-run|--yes] [--json]\n       perch whoami|report|guide  (inside a Perch agent session)"
+                "usage: perchd serve|connect|version [--dir DIR] [--idle-exit SECS|--no-idle-exit]\n       perch daemon ps [--dir DIR] [--json]\n       perch daemon cleanup [--dir DIR] [--dry-run|--yes] [--json]\n       perch daemon service install|status|uninstall [--port N] [--core PATH] [--dry-run]\n       perch whoami|report|guide  (inside a Perch agent session)"
             );
             2
         }
