@@ -54,6 +54,8 @@ fn drawn(h: &mut Harness) -> (Vec<(String, f32, f32)>, Vec<String>) {
         for part in ["tab", "tab-label", "tab-close"] {
             match span(format!("{part}:{id}")) {
                 Some((pl, pr)) if pl >= l - 0.5 && pr <= r + 0.5 => {}
+                // An unfocused tab's × waits for the pointer: not drawn, so not recorded.
+                None if part == "tab-close" => {}
                 found => astray.push(format!("{part}:{id} at {found:?}, slot {l}..{r}")),
             }
         }

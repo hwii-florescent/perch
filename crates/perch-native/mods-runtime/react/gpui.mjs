@@ -315,6 +315,9 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   // ponytail: at the end of the inner area the step does not pass on to the outer one, as a browser's does; reading
   // the inner area's extent would allow that.
   const scroller = node.style.overflow_x === "scroll" || node.style.overflow_y === "scroll";
+  // `data-edge-fades`: at each edge a horizontal scroll area hides content past, the engine fades into the area's own
+  // background and draws a chevron that scrolls that way, from the area's own position (no script per scroll).
+  if (node.style.overflow_x === "scroll" && node.meta.attrs["data-edge-fades"] !== undefined) el = el.edge_fades();
   // A box over the page takes the wheel as it takes the pointer: nothing behind a dialog's backdrop or a toast card
   // scrolls (GPUI hands a step to every scroll area under the pointer, covered or not).
   const covers = (overlay && !node.pointer_none) || node.blocks_pointer;

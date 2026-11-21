@@ -182,6 +182,10 @@ pub(crate) struct PlainScrollHandle {
     pub(crate) pending: Rc<Cell<Option<usize>>>,
     /// PERCH: the request has waited a frame for the area's first layout (`track_scroll_position`).
     pub(crate) waited: Rc<Cell<bool>>,
+    /// PERCH: where the element last shown in the area was (its place in the content, its size and
+    /// the area's), so a reveal runs once per place and a person's own scroll is not undone.
+    #[allow(clippy::type_complexity)]
+    pub(crate) revealed: Rc<Cell<Option<(gpui::Point<gpui::Pixels>, gpui::Size<gpui::Pixels>, gpui::Size<gpui::Pixels>)>>>,
 }
 
 // HERDR: script editor construction options, decoded before retaining any state.

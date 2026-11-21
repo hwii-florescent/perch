@@ -7,17 +7,25 @@
 //! scrolled out of the strip keeps its laid-out box, which is fine as long as nothing of it is
 //! drawn there.
 //!
+//! Then the strip as a browser's, at 3, 10 and 30 tabs (`browser_like`): tabs share its width
+//! evenly; with room a tab shows its name, below about 7rem its icon alone; only tabs at their
+//! least width that still do not fit scroll, with a fade and a chevron at each edge they hide tabs
+//! past, and a chevron or the wheel scrolls with no script render. The focused tab's × stays shown,
+//! the others' wait for the pointer, and a tab's tooltip has its whole title and folder.
+//!
 //! Offscreen, no core: no window is shown or focused, every event goes through the window's own
 //! dispatch.
 
 use futures::channel::mpsc::unbounded;
 use gpui::{
     point, px, size, AppContext as _, Bounds, HeadlessAppContext, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Window, WindowHandle,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent,
+    ScrollSource, TouchPhase, Window, WindowHandle,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
-use perch_native::mods::{self, POLL};
+use perch_native::client::Update;
+use perch_native::mods::{self, WindowMods, POLL};
 use perch_native::sidebar::State;
 use perch_native::ui::Workspace;
 use serde_json::{json, Value};
@@ -33,6 +41,11 @@ fn message(value: Value) -> ServerMessage {
 
 /// `lead` with sub-sessions `sub1`, `sub2`, then `s0`.. (every third a plain terminal).
 fn state() -> State {
+    state_of(&ids())
+}
+
+/// These sessions in one checkout of `/work` (every third a plain terminal; `sub…` are `lead`'s).
+fn state_of(ids: &[String]) -> State {
     let project = json!({"id": "p", "hostId": "local", "name": "Work", "path": "/work",
         "favorite": false, "createdAt": 0, "updatedAt": 0});
     let checkout = json!({"id": "w1", "projectId": "p", "hostId": "local", "path": "/work",
@@ -49,7 +62,6 @@ fn state() -> State {
     state.apply(&message(json!({
         "type": "workspace.snapshot", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": [project], "workspaces": [checkout]})));
-    let ids = ids();
     let sessions: Vec<Value> = ids
         .iter()
         .enumerate()
@@ -198,6 +210,16 @@ impl Rig {
         );
     }
 
+    /// The core's sessions are now these.
+    fn core_says(&mut self, state: State) {
+        let model = state.model();
+        self.ws(|ws, _, cx| {
+            ws.sidebar()
+                .update(cx, |s, cx| s.apply(Update::Model(model), cx))
+        });
+        self.draw();
+    }
+
     fn show(&mut self, id: &str) {
         let id = id.to_string();
         self.ws(|ws, _, cx| {
@@ -258,7 +280,7 @@ fn main() {
         gpui_platform::current_headless_renderer,
     );
     let (tx, _asked) = unbounded();
-    let model = state().model();
+    let model = state_of(&numbered(3)).model();
     let window = cx
         .open_window(size(px(1100.), px(HEIGHT)), |_, cx| {
             cx.new(|cx| {
@@ -270,6 +292,8 @@ fn main() {
     let workspace = window.entity(&cx).unwrap();
     cx.update(|cx| mods::start_in(scratch.join("native-mods"), &workspace, window.into(), cx));
     let mut rig = Rig { cx, window };
+    browser_like(&mut rig);
+    rig.core_says(state());
     for id in ids() {
         rig.show(&id);
     }
@@ -311,4 +335,224 @@ fn main() {
     rig.check("after dragging a stack member");
 
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// What of `r` shows: its box cut by its clip, as (width, height).
+fn shown(r: &ProbeRecord) -> (f32, f32) {
+    let (b, m) = (r.bounds, r.mask);
+    let w = f32::from(b.right().min(m.right())) - f32::from(b.left().max(m.left()));
+    let h = f32::from(b.bottom().min(m.bottom())) - f32::from(b.top().max(m.top()));
+    (w, h)
+}
+
+/// `t0`, `t1`, … (every third a plain terminal).
+fn numbered(n: usize) -> Vec<String> {
+    (0..n).map(|k| format!("t{k}")).collect()
+}
+
+fn browser_like(rig: &mut Rig) {
+    // A name shows while its tab is at least this wide (REST in `stock-ui/tabs`); 3.5rem is the least.
+    const NAMED: f32 = 110.;
+    const LEAST: f32 = 56.;
+    for n in [3usize, 10, 30] {
+        let ids = numbered(n);
+        rig.core_says(state_of(&ids));
+        for id in ids.iter().rev() {
+            rig.show(id);
+        }
+        let records = rig.draw();
+        if let Ok(dir) = std::env::var("SHOT") {
+            rig.cx
+                .update_window(rig.window.into(), |_, window: &mut Window, _| {
+                    let image = window.render_to_image().unwrap();
+                    image
+                        .save(std::path::Path::new(&dir).join(format!("browser-{n}.png")))
+                        .unwrap();
+                })
+                .unwrap();
+        }
+        let get = |records: &[ProbeRecord], name: String| {
+            records
+                .iter()
+                .find(|r| r.name == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("{n} tabs: {name} is drawn"))
+        };
+        let has = |records: &[ProbeRecord], name: &str| records.iter().any(|r| r.name == name);
+        let (sl, sr) = x(&get(&records, "tab-strip".into()).bounds);
+        let widths: Vec<f32> = ids
+            .iter()
+            .map(|id| {
+                let (l, r) = x(&get(&records, format!("tab-slot:{id}")).bounds);
+                r - l
+            })
+            .collect();
+        let (lo, hi) = widths
+            .iter()
+            .fold((f32::MAX, 0f32), |(lo, hi), w| (lo.min(*w), hi.max(*w)));
+        assert!(
+            hi - lo <= 1.5,
+            "{n} tabs share the strip evenly: {widths:?}"
+        );
+        let named = ids
+            .iter()
+            .filter(|id| shown(&get(&records, format!("tab-label:{id}"))).1 > 1.)
+            .count();
+        let iconed = ids
+            .iter()
+            .filter(|id| shown(&get(&records, format!("tab-icon:{id}"))).0 > 1.)
+            .count();
+        let edges = |records: &[ProbeRecord]| {
+            (
+                has(records, "tab-strip:edge-left"),
+                has(records, "tab-strip:edge-right"),
+            )
+        };
+        println!("tab_strip_overflow_window: {n} tabs in {:.0} px: {lo:.1}..{hi:.1} px each, {named} named", sr - sl);
+        // The focused tab's × shows and is in the strip; the others' wait for the pointer.
+        let close = get(&records, "tab-close:t0".into());
+        assert!(
+            close.opacity.is_none_or(|o| o > 0.9),
+            "{n} tabs: the focused tab's × shows"
+        );
+        let (cl, cr) = x(&close.bounds);
+        assert!(
+            cl >= sl && cr <= sr && shown(&close).0 > 10.,
+            "{n} tabs: the focused tab's × is reachable ({cl}..{cr} in {sl}..{sr})"
+        );
+        // (A fully transparent element is left out of the probe: not shown.)
+        assert!(
+            !has(&records, "tab-close:t1"),
+            "{n} tabs: another tab's × waits for the pointer"
+        );
+        match n {
+            3 => {
+                assert!(lo >= NAMED, "3 tabs have room for their names: {lo}");
+                assert_eq!(named, n, "3 tabs show their names");
+                assert_eq!(edges(&records), (false, false), "3 tabs fit: no fades");
+                // The tooltip: the whole title and its folder, with no script per pointer move.
+                let at = rig.center("tab:t1");
+                rig.input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(at.0), px(at.1)),
+                    pressed_button: None,
+                    modifiers: Modifiers::default(),
+                }));
+                rig.cx.advance_clock(std::time::Duration::from_secs(1));
+                let tip = rig
+                    .draw()
+                    .into_iter()
+                    .find_map(|r| r.name.strip_prefix("tooltip:").map(str::to_string))
+                    .expect("hovering a tab shows its tooltip");
+                println!("tab_strip_overflow_window: tooltip {tip:?}");
+                assert!(
+                    tip.starts_with("t1 a longer title\n/work"),
+                    "the tooltip has the whole title, then the folder: {tip:?}"
+                );
+                assert!(
+                    tip.lines().count() >= 3,
+                    "and the host and agent state: {tip:?}"
+                );
+            }
+            10 => {
+                assert!(
+                    lo < NAMED && lo >= LEAST - 0.5,
+                    "10 tabs shrink below a name's room, not past the least: {lo}"
+                );
+                assert_eq!(named, 0, "10 narrow tabs show their icons alone");
+                assert_eq!(iconed, n, "every narrow tab shows its icon");
+                assert_eq!(
+                    edges(&records),
+                    (false, false),
+                    "10 tabs at {lo} px fit: no fades, no scroll"
+                );
+            }
+            _ => {
+                assert!(
+                    (lo - LEAST).abs() < 0.6,
+                    "30 tabs stop at the least width: {lo}"
+                );
+                assert_eq!(named, 0, "30 tabs show their icons alone");
+                assert_eq!(
+                    edges(&records),
+                    (false, true),
+                    "at the start only the end fades"
+                );
+                let host = rig.cx.update(|cx| cx.global::<WindowMods>().host.clone());
+                // A chevron scrolls the strip, with no script and without picking the tab under it.
+                let before = host.metrics();
+                let first = x(&get(&records, "tab-slot:t0".into()).bounds).0;
+                let chevron = get(&records, "tab-strip:edge-right".into()).bounds.center();
+                for input in [
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: chevron,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: chevron,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                ] {
+                    rig.input(input);
+                }
+                let records = rig.draw();
+                let moved = first - x(&get(&records, "tab-slot:t0".into()).bounds).0;
+                assert!(
+                    moved > 200.,
+                    "the end chevron scrolls about a strip's width: {moved}"
+                );
+                assert_eq!(
+                    edges(&records),
+                    (true, true),
+                    "scrolled into the middle, both ends fade"
+                );
+                assert_eq!(
+                    rig.ws(|ws, _, _| ws.tabs().active().map(str::to_string))
+                        .as_deref(),
+                    Some("t0"),
+                    "the chevron picks no tab"
+                );
+                // The wheel scrolls it too, still with no script.
+                rig.input(PlatformInput::Scroll(ScrollEvent {
+                    source: ScrollSource::Pointer,
+                    position: chevron,
+                    delta: ScrollDelta::Pixels(point(px(-5000.), px(0.))),
+                    modifiers: Modifiers::default(),
+                    touch_phase: TouchPhase::Moved,
+                }));
+                let records = rig.draw();
+                assert_eq!(
+                    edges(&records),
+                    (true, false),
+                    "scrolled to the end only the start fades"
+                );
+                let spent = host.metrics().since(&before);
+                assert_eq!(
+                    spent.script_renders(),
+                    0,
+                    "scrolling the strip runs no script render"
+                );
+                // The active tab is shown clear of the fades.
+                rig.show("t15");
+                let records = rig.draw();
+                assert_eq!(
+                    edges(&records),
+                    (true, true),
+                    "in the middle both ends fade"
+                );
+                let (al, ar) = x(&get(&records, "tab-slot:t15".into()).bounds);
+                for side in ["left", "right"] {
+                    let (fl, fr) = x(&get(&records, format!("tab-strip:edge-{side}")).bounds);
+                    assert!(
+                        ar <= fl + 0.5 || al >= fr - 0.5,
+                        "the active tab {al}..{ar} is clear of the {side} fade {fl}..{fr}"
+                    );
+                }
+            }
+        }
+    }
 }

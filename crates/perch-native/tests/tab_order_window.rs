@@ -533,7 +533,8 @@ fn stacks_among_other_tabs(rig: &mut Rig) {
     agrees(rig, false, "opened from the sidebar");
     let lead = rig.center("tab:leader");
     let perf = rig.center("tab:perf");
-    rig.drag(lead, &[(lead.0 - 10., lead.1)], (perf.0 - 60., perf.1));
+    // Into perf's first half (tabs share the strip, so 60 px left of its middle can be past the strip).
+    rig.drag(lead, &[(lead.0 - 10., lead.1)], (perf.0 - 40., perf.1));
     let strip = agrees(rig, false, "the open stack dragged");
     assert_eq!(&strip[..3], strings(&["leader", "p4", "p7"]));
 
@@ -593,11 +594,21 @@ fn drag_cost_with_twenty_tabs(rig: &mut Rig, perch: &perch_native::mods::perch::
             modifiers: Modifiers::default(),
         })
     };
-    // The strip scrolls to its active (last opened) tab: drag that one to the leftmost tab shown.
-    let mut shown: Vec<(f32, f32)> = rig
-        .draw()
+    // The strip scrolls to its active (last opened) tab: drag that one to the leftmost tab shown
+    // (in the strip, clear of the fades at its ends).
+    let records = rig.draw();
+    let strip = records
+        .iter()
+        .find(|r| r.name == "tab-strip")
+        .expect("the strip is drawn")
+        .bounds;
+    let inside = |b: &gpui::Bounds<gpui::Pixels>| {
+        f32::from(b.left()) >= f32::from(strip.left()) + 28.
+            && f32::from(b.right()) <= f32::from(strip.right()) - 28.
+    };
+    let mut shown: Vec<(f32, f32)> = records
         .into_iter()
-        .filter(|r| r.name.starts_with("tab:") && f32::from(r.bounds.origin.x) >= 0.)
+        .filter(|r| r.name.starts_with("tab:") && inside(&r.bounds))
         .map(|r| {
             (
                 f32::from(r.bounds.center().x),

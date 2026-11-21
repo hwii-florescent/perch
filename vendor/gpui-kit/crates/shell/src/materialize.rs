@@ -488,6 +488,9 @@ struct Behavior {
     virtual_scroll: Option<crate::entities::EntityHandle>,
     /// PERCH: the scroll area that shows this element once it is laid out (`reveal_in`).
     reveal: Option<crate::entities::EntityHandle>,
+    /// PERCH: a horizontal scroll area that fades and offers a chevron at each edge it hides
+    /// content past (`edge_fades`).
+    edge_fades: bool,
     /// This item's one-based position in its collection, and the collection's
     /// size — "tab 2 of 5". Announced, never drawn.
     position_in_set: Option<(usize, usize)>,
@@ -2310,7 +2313,14 @@ fn flex_element(
     // ponytail: the box is reported by a canvas child, which comes before the script's children; a
     // revealed element that is itself a tracked scroll area would see its item indices shift by one.
     if let Some(area) = behavior.reveal.and_then(|handle| runtime.entities().scroll(handle)) {
-        stateful = stateful.on_prepaint(move |bounds, window, _| reveal(&area.handle, bounds, window));
+        stateful = stateful.on_prepaint(move |bounds, window, _| {
+            // Once per place: a target that moved in the content or an area that resized is shown
+            // again, the same target where it was is not (a chevron or the wheel scrolled away).
+            let place = (bounds.origin - area.handle.offset(), bounds.size, area.handle.bounds().size);
+            if area.revealed.get() != Some(place) && reveal(&area.handle, bounds, window) {
+                area.revealed.set(Some(place));
+            }
+        });
     }
     if let Some(callback) = behavior.on_mouse_move {
         let bounds = Rc::clone(&seen);
@@ -2329,6 +2339,8 @@ fn flex_element(
     }
     let stateful = components::tooltip::with_tooltip(stateful, &behavior, window);
     let scroll_handle = behavior.virtual_scroll.and_then(|handle| runtime.entities().scroll(handle));
+    // PERCH: the fades fade into the area's own background (`edge_fades`).
+    let fade_into = refinement.background.as_ref().and_then(|fill| fill.color()).and_then(|fill| fill.as_solid());
     if behavior.scrollbar {
         let mut stateful = stateful;
         stateful.style().refine(&refinement);
@@ -2373,6 +2385,15 @@ fn flex_element(
         }
         (false, false) => stateful,
     };
+    // PERCH: drawn after the script's children, so their indices (`item_bounds`) stay theirs.
+    let mut children = children;
+    if behavior.edge_fades
+        && scroll_x
+        && let Some(color) = fade_into
+        && let Some(fades) = components::scrollbar::edge_fades(&identity, behavior.key.clone(), color, window, cx)
+    {
+        children.push(fades);
+    }
     let element = observe_size(finish(stateful, refinement, children), identity, behavior.on_size_change, runtime, window, cx);
     if observed {
         crate::measure::observe(seen, element)
@@ -2589,10 +2610,10 @@ fn warn_ignored_key(behavior: &Behavior, component: &str) {
 /// all when it is in view, its start to the area's start when it is before the view or larger than
 /// it, else its end to the end. The area laid this frame's children out already, so the new
 /// position is drawn by the next frame.
-fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, window: &mut Window) {
+fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, window: &mut Window) -> bool {
     let view = area.bounds();
     if view.size.width <= gpui::px(0.) || view.size.height <= gpui::px(0.) {
-        return;
+        return false;
     }
     let nearest = |start: Pixels, end: Pixels, from: Pixels, to: Pixels| {
         if start < from || end - start > to - from {
@@ -2603,12 +2624,16 @@ fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, window: &mut Window
             gpui::px(0.)
         }
     };
+    // PERCH: across a horizontal area, a revealed element clears the edge fades (`edge_fades`) when the area is
+    // wide enough to leave room for them.
+    let fade = components::scrollbar::EDGE_FADE;
+    let inset = if area.max_offset().x > gpui::px(0.) && view.size.width > fade * 4. { fade } else { gpui::px(0.) };
     let shift = gpui::point(
-        nearest(target.left(), target.right(), view.left(), view.right()),
+        nearest(target.left(), target.right(), view.left() + inset, view.right() - inset),
         nearest(target.top(), target.bottom(), view.top(), view.bottom()),
     );
     if shift == gpui::Point::default() {
-        return;
+        return true;
     }
     let (offset, most) = (area.offset(), area.max_offset());
     area.set_offset(gpui::point(
@@ -2616,6 +2641,7 @@ fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, window: &mut Window
         (offset.y + shift.y).clamp(-most.y, gpui::px(0.)),
     ));
     window.refresh();
+    true
 }
 
 /// The script's name for an element, or its address in the description.
@@ -3603,6 +3629,8 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         }
         // PERCH: not recorded by the probe (`unprobed`).
         "unprobed" => behavior.unprobed = flag.unwrap_or(true),
+        // PERCH: fades and chevrons at the edges a horizontal scroll area hides (`edge_fades`).
+        "edge_fades" => behavior.edge_fades = flag.unwrap_or(true),
         // PERCH: one more name for the element's box in tests (`probe`).
         "also_named" => behavior.also_named.extend(
             args.first()

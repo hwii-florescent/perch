@@ -70,7 +70,8 @@ impl Render for TooltipLabel {
         let tokens = Theme::global(cx).tokens;
         let (colors, radius, spacing) = (tokens.colors, tokens.radius, tokens.spacing);
 
-        Tooltip::new("shell-tooltip")
+        // PERCH: a test reads a shown tooltip's text by name (`tooltip:<text>` in the probe).
+        let label = Tooltip::new("shell-tooltip")
             // The positioner puts the box against the trigger; this is the gap
             // between the two, and it belongs to the content because the
             // positioner has no spacing of its own.
@@ -86,7 +87,8 @@ impl Render for TooltipLabel {
             .rounded(radius.sm)
             .text_xs()
             .max_w(gpui::px(420.))
-            .child(self.text.clone())
+            .child(self.text.clone());
+        crate::probe_wrap(format!("tooltip:{}", self.text).into(), Default::default(), label.into_any_element())
     }
 }
 

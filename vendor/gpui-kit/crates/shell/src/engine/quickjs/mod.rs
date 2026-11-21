@@ -7448,6 +7448,7 @@ impl ShellRuntime {
                 "group",        // PERCH: names the element for a descendant's `group_hover`.
                 "also_named",   // PERCH: one more name a test reads the box by (`probe`).
                 "unprobed",     // PERCH: kept out of the probe (`probe`).
+                "edge_fades",   // PERCH: a scroll area's edge fades and chevrons.
                 "on_item_click",
                 "on_item_secondary_click",
                 "on_change",
@@ -8540,6 +8541,7 @@ impl ShellRuntime {
             | "group" // PERCH: a hover group.
             | "also_named" // PERCH: one more test name.
             | "unprobed" // PERCH: kept out of the probe.
+            | "edge_fades" // PERCH: a scroll area's edge fades and chevrons.
             | "tab_index"
             | "tab_stop"
             | "href"
@@ -8602,6 +8604,7 @@ impl ShellRuntime {
                     "group" => "group", // PERCH: a hover group.
                     "also_named" => "also_named", // PERCH: one more test name.
                     "unprobed" => "unprobed", // PERCH: kept out of the probe.
+                    "edge_fades" => "edge_fades", // PERCH: a scroll area's edge fades and chevrons.
                     "tab_index" => "tab_index",
                     "tab_stop" => "tab_stop",
                     "id" => "id",

@@ -13,6 +13,13 @@
 //! the active tab scrolls into view, also when the strip narrows. A legacy mod can redraw a session's
 //! tab through the `tab` slot.
 //!
+//! Like a browser's tab strip: tabs share its width and shrink evenly; a name too long for its tab is cut short, and
+//! below about 7rem a tab shows its icon alone (the focused tab keeps its ×, the others show it on hover). The tooltip
+//! has the whole name and, for a session, its folder, host and agent state. Only when tabs at their least width
+//! (3.5rem) still do not fit does the strip scroll, with a fade and a chevron at each edge it hides tabs past. All of it
+//! is layout: the strip never measures itself, so natively no script runs on a resize or a scroll (the name wraps
+//! onto a line the tab clips; the fades are the engine's `data-edge-fades`).
+//!
 //! A lead and its sub-sessions are a stack, in the sidebar's order: folded, one tab (the lead, or the member on
 //! screen) with a count of the others; open, its members side by side. The stack's only mark is a hairline bracket
 //! under its members (muted, the accent while one has the keyboard): no fill of its own, the strip's separators.
@@ -24,21 +31,28 @@
 //! app runs and `perch mod clone stock:tabs` copies. It may import only `react`, `react-dom`,
 //! `@perch/sdk` and files beside it (docs/MOD-SDK.md). The strip's markers (`data-testid="tab-bar"`,
 //! `data-tab-entry`, `.tab-bar__tab--active`) are what the tab drag and focus code look for.
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import {
-  AgentIcon, beginTabDrag, cn, NewFilePrompt, NewSessionMenu, PageIcon, runCommand, segmentClass, Slot, startSession, TabDragLayer, TabMenu,
-  tabStateClass, tip, openBrowserTab, openFileTab, useNewTabRequest, useWorkspaceTabs, type TabInfo, type TabState,
+  AgentIcon, beginTabDrag, cn, formatPath, NewFilePrompt, NewSessionMenu, PageIcon, runCommand, segmentClass, Slot, startSession, TabDragLayer, TabMenu,
+  tabStateClass, tip, openBrowserTab, openFileTab, useHosts, useNewTabRequest, useWorkspaceTabs, type AgentState, type TabInfo, type TabState,
 } from "@perch/sdk";
 import { BrowserIcon, FileIcon, ReviewIcon, TabCloseIcon } from "./icons";
 
-// Every tab sits in a wrapper that reserves room for its x (pr-[1.6rem]).
 // Operational text uses subtext-0: on surface-0 and panel-bg it contrasts at least as much as
 // overlay-1 in every theme (themes.test.ts). The palettes set the absolute level.
 // The strip scrolls (overflow-x-auto), which clips outlines, so focus rings sit inside (-2px).
 const FOCUS = "focus-visible:[outline:2px_solid_var(--accent)] focus-visible:[outline-offset:-2px]";
-const TAB = `min-w-0 flex-1 gap-2 text-left px-3 pr-[1.6rem] text-[0.8rem] leading-[1.2] whitespace-nowrap ${FOCUS}`;
-// Small gutters inset each tab from its neighbors and the strip edge, like a browser tab bar.
-const TAB_SLOT = "relative flex min-w-[7rem] max-w-[16rem] flex-1 basis-0 items-stretch";
+// A tab's face wraps: its icon, then its name with a quiet × (REST). When REST no longer fits beside the icon it wraps
+// onto a second line, which the tab clips, so the tab shows its icon alone (no script measures anything).
+const TAB = `min-w-0 flex-1 flex-wrap overflow-hidden gap-x-2 text-left px-2 text-[0.8rem] leading-[1.2] whitespace-nowrap ${FOCUS}`;
+// Tabs share the strip and shrink evenly, from 16rem down to 3.5rem (an icon, room for a × on hover and a middle that
+// is neither, where a press picks or drags the tab); past that the
+// strip scrolls. Small gutters inset each tab from its neighbors and the strip edge, like a browser tab bar.
+const TAB_SLOT = "group/tab relative flex min-w-[3.5rem] max-w-[16rem] flex-1 basis-0 items-stretch";
+// The name and the × beside it: below 4.5rem for them (a tab of about 7rem) they wrap away together.
+const REST = "flex h-full min-w-[4.5rem] flex-1 basis-0 items-center gap-1";
+// The × drawn in the name's line: shown while the name is, hidden under the real × (CLOSE) when that shows.
+const PEEK = "-mr-1 flex h-full w-[1.25rem] shrink-0 items-center justify-center text-subtext-0";
 // A hairline in the gap between two unfocused tabs (no fill to tell them apart).
 const SEPARATOR = "pointer-events-none absolute top-1/2 -left-[2px] h-4 w-px -translate-y-1/2 bg-overlay-0";
 // "square" is the shell's soft corner (--radius-pane), not a literal square.
@@ -46,13 +60,34 @@ const TAB_SHAPE = (shape: "square" | "round") => shape === "round" ? "rounded-fu
 const CLOSE = `absolute top-1/2 right-[0.25rem] grid h-[1.25rem] w-[1.25rem] cursor-pointer place-items-center rounded-ui bg-transparent p-0 text-[0.9rem] leading-none text-subtext-0 [border:0] [font-family:inherit] [transform:translateY(-50%)] hover:text-fg ${FOCUS}`;
 // The focused tab is filled, so its x hovers on panel-bg: fg is drawn against it in every theme
 // (overlay-0 is fg-coloured in the terminal theme and hid the x).
-const closeButton = (state: TabState) => cn(CLOSE, state === "focused" ? "text-fg hover:bg-panel-bg" : "hover:bg-surface-1");
+// The focused tab's × always shows; another tab's shows on hover, over the × its name line draws (PEEK), so an
+// icon-only tab shows its × on hover alone.
+const closeButton = (state: TabState) => cn(CLOSE, state === "focused" ? "text-fg hover:bg-panel-bg" : "opacity-0 hover:bg-surface-1 focus-visible:opacity-100 group-hover/tab:opacity-100");
 // The stack's fold control: quiet text like the x, no fill at rest.
 const COUNT = "absolute top-1/2 right-[1.6rem] grid h-[1.25rem] min-w-[1.25rem] cursor-pointer place-items-center rounded-ui bg-transparent px-1 text-[0.7rem] tabular-nums leading-none text-subtext-0 [border:0] [font-family:inherit] [transform:translateY(-50%)] hover:text-fg";
 // A stack's mark: one hairline under its members, turning up at both ends. Between members it spans the strip's gap.
 const BRACKET = "pointer-events-none absolute -bottom-[4px] h-[5px] border-0 border-b border-solid";
 // Icons sit centred on the label's line, whatever box an icon's own SVG draws in.
-const ICON = "flex shrink-0 items-center opacity-80";
+const ICON = "flex h-full shrink-0 items-center opacity-80";
+
+const STATE_WORD: Partial<Record<AgentState, string>> = { blocked: "Waiting for you", working: "Working", done: "Done", idle: "Idle" };
+/** A session tab's tooltip: its whole name, then its folder, host and agent state, one a line. */
+const sessionTip = (tab: TabInfo, host: string | undefined) =>
+  [tab.title || "New session", tab.path && formatPath(tab.path), host, tab.activity && STATE_WORD[tab.activity]].filter(Boolean).join("\n");
+
+/** What a tab's button shows: the icon, then its name with the line's quiet × (`room`: space for a stack's count). */
+function TabFace({ icon, state, room, children }: { icon: ReactNode; state: TabState; room?: boolean; children: ReactNode }) {
+  return (
+    <>
+      <span className={ICON} aria-hidden="true">{icon}</span>
+      <span className={REST}>
+        {children}
+        {room && <span className="w-[1.5rem] shrink-0" aria-hidden="true" />}
+        <span className={cn(PEEK, state === "focused" ? "opacity-0" : "group-hover/tab:opacity-0")} aria-hidden="true" data-testid="tab-peek"><TabCloseIcon /></span>
+      </span>
+    </>
+  );
+}
 
 const openMenu = (id: string, x: number, y: number) => runCommand("tab.menu", { id, x, y });
 
@@ -90,6 +125,7 @@ function stackMark(stack: { open: boolean; first?: boolean; last?: boolean; acti
 
 export default function TabBar() {
   const { tabs, activeId, hostId, cwd, workspace: ws, tabShape, draggingId } = useWorkspaceTabs();
+  const hostName = useHosts().list.find((host) => host.id === hostId)?.name;
   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
   // The "+" menu's New file: the explorer's name prompt, creating in the workspace root.
   const [newFile, setNewFile] = useState(false);
@@ -152,7 +188,7 @@ export default function TabBar() {
     return (
         <span
           key={tab.id}
-          className={cn(TAB_SLOT, stack && "tab-bar__stack-member")}
+          className={cn(TAB_SLOT, stack && "tab-bar__stack-member", stack && (!stack.open || stack.first) && "min-w-[4.75rem]", renamingId === tab.id && "min-w-[9rem]")}
           data-tab-entry={entry}
           data-stack={stack?.lead}
         >
@@ -181,7 +217,7 @@ export default function TabBar() {
           )}
           data-pane-state={state}
           data-testid={`tab-${tab.id}`}
-          title={tab.title || "New session"}
+          title={sessionTip(tab, hostName)}
           onPointerDown={(e) => beginTabDrag(e, entry, tab.label)}
           onClick={() => runCommand("tab.select", { id: tab.id })}
           onContextMenu={(e) => {
@@ -193,9 +229,7 @@ export default function TabBar() {
             setRenameValue(tab.title || "");
           }}
         >
-          <span className={ICON} aria-hidden="true">
-            <AgentIcon provider={tab.provider} size={14} />
-          </span>
+          <TabFace icon={<AgentIcon provider={tab.provider} size={14} />} state={state} room={!!stack && (!stack.open || stack.first)}>
           {renamingId === tab.id ? (
             <input
               ref={renameInputRef}
@@ -215,8 +249,9 @@ export default function TabBar() {
               }}
             />
           ) : (
-            <span className="truncate">{tab.label}</span>
+            <span className="min-w-0 flex-1 truncate">{tab.label}</span>
           )}
+          </TabFace>
         </TabBody>
         </Slot>
         {stack && (!stack.open || stack.first) && (
@@ -249,7 +284,7 @@ export default function TabBar() {
   }
 
   return (
-    <div ref={stripRef} className="tab-bar flex min-w-0 flex-1 items-stretch gap-[3px] self-stretch overflow-x-auto px-2 py-[6px] max-[700px]:hidden" data-testid="tab-bar" data-tauri-drag-region>
+    <div ref={stripRef} className="tab-bar flex min-w-0 flex-1 items-stretch gap-[3px] self-stretch overflow-x-auto bg-[var(--card-bg)] px-2 py-[6px] max-[700px]:hidden" data-testid="tab-bar" data-tauri-drag-region data-edge-fades>
       {stacked(tabs).map((item, i, items) => {
         const prev = items[i - 1];
         const lastOf = (it: Item) => ("tab" in it ? it.tab : it.members[it.members.length - 1]!);
@@ -355,9 +390,10 @@ function ResourceTab({ tab, tabShape, dragging, separated }: {
           openMenu(id, e.clientX, e.clientY);
         }}
       >
-        <span className={ICON} aria-hidden="true">{browser ? <PageIcon icon={tab.icon} fallback={<BrowserIcon />} /> : review ? <ReviewIcon /> : <FileIcon />}</span>
-        <span className={cn("block truncate", tab.preview && "italic")}>{tab.label}</span>
-        {tab.dirty && <span className="text-subtext-0" aria-label="unsaved changes"> ●</span>}
+        <TabFace icon={browser ? <PageIcon icon={tab.icon} fallback={<BrowserIcon />} /> : review ? <ReviewIcon /> : <FileIcon />} state={state}>
+          <span className={cn("min-w-0 flex-1 truncate", tab.preview && "italic")}>{tab.label}</span>
+          {tab.dirty && <span className="shrink-0 text-subtext-0" aria-label="unsaved changes">●</span>}
+        </TabFace>
       </button>
       <button
         type="button"

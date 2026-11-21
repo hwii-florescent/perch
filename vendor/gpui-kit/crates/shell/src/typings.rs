@@ -1518,6 +1518,13 @@ const ELEMENT_METHODS: &str = r#"    /**
      */
     unprobed<Self extends Element>(this: Self, value?: boolean): Self;
     /**
+     * PERCH: on a horizontal scroll area with a solid background: at each edge
+     * it hides content past, a fade into that background and a chevron that
+     * scrolls about a viewport that way. Drawn by the engine from the area's
+     * own position, with no script call when it scrolls.
+     */
+    edge_fades<Self extends Element>(this: Self, value?: boolean): Self;
+    /**
      * PERCH: names this element as a hover group: a descendant's
      * `group_hover(name, ...)` styles apply while the pointer is over it.
      */
@@ -4056,6 +4063,7 @@ mod tests {
         "group",        // PERCH: a hover group (`group_hover`).
         "also_named",   // PERCH: one more name a test reads the box by (`probe`).
         "unprobed",     // PERCH: kept out of the probe (`probe`).
+        "edge_fades",   // PERCH: a scroll area's edge fades and chevrons.
         "on_item_click",
         "on_item_secondary_click",
         "on_change",

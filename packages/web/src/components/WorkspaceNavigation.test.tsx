@@ -455,7 +455,8 @@ it("double-click renames a session tab in place: the tab keeps its box, icon and
   const box = tab.className;
   act(() => tab.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
   const input = get("rename-input") as HTMLInputElement;
-  const body = input.parentElement!;
+  const body = get("tab-session");
+  expect(body.contains(input)).toBe(true);
   expect(body.tagName).toBe("DIV");
   expect(body.className).toBe(box);
   expect(body.querySelector("svg")).not.toBeNull();

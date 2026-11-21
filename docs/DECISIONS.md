@@ -7,6 +7,19 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-21 — The tab strip behaves like a browser's (owner)
+
+- Tabs share the strip's width and shrink evenly (at most 16rem each). A name too long for its tab is cut short;
+  below about 7rem a tab shows its icon alone. The focused tab keeps its ×; another tab shows its × on hover.
+- A tab's tooltip has its whole name and, for a session, its folder, host and agent state.
+- Only when tabs at their least width (3.5rem) still do not fit does the strip scroll. Each edge it hides tabs past
+  fades into the strip's background and has a chevron; a press on the chevron scrolls about a strip's width that
+  way. The active tab is revealed clear of the fades, and scrolling away from it (chevron or wheel) is not undone.
+- All of it is layout and engine work, with no script per pointer move, resize or scroll (the tab drag budget of
+  4 ms a move with 20 tabs still holds). The fades and chevrons are a `PERCH:` patch to the vendored gpui-kit
+  scroll area (`edge_fades`, listed in `THIRD_PARTY_NOTICES.md`); the web strip has the same layout without them.
+- Tests: `crates/perch-native/tests/tab_strip_overflow_window.rs` (3, 10 and 30 tabs).
+
 ## 2026-11-21 — A sub-session's state is a dot, not a pill (owner)
 
 - In the stock sidebar (both apps) a sub-session row shows its state as a dot in the state pill's colour, with the word

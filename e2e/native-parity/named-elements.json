@@ -766,7 +766,7 @@
         },
         {
           "name": "tab-label",
-          "selector": "button.tab-bar__tab > span.truncate",
+          "selector": "button.tab-bar__tab span.truncate",
           "description": "The tab's name, cut with an ellipsis when the tab is narrower (italic for a previewed file).",
           "key": {
             "closest": "[data-tab-entry]",
@@ -776,7 +776,7 @@
         },
         {
           "name": "tab-dirty",
-          "selector": "button.tab-bar__tab > span[aria-label=\"unsaved changes\"]",
+          "selector": "button.tab-bar__tab span[aria-label=\"unsaved changes\"]",
           "description": "The dot after a file's name while it has unsaved changes.",
           "key": {
             "closest": "[data-tab-entry]",

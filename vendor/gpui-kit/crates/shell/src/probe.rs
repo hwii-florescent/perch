@@ -89,6 +89,29 @@ pub fn record(name: &str) -> Option<ProbeRecord> {
     RECORDS.with(|records| records.borrow().get(name).cloned())
 }
 
+/// PERCH: records a box the engine draws itself (no script node: a scroll area's edge fade) under
+/// `name`, with no style of its own.
+pub(crate) fn note(name: SharedString, bounds: Bounds<Pixels>, mask: Bounds<Pixels>) {
+    let record = ProbeRecord {
+        name: name.clone(),
+        bounds,
+        mask,
+        background: None,
+        border_color: None,
+        border_widths: [Pixels::ZERO; 4],
+        corner_radii: [Pixels::ZERO; 4],
+        text_color: Hsla::default(),
+        font_family: SharedString::default(),
+        font_size: Pixels::ZERO,
+        font_weight: FontWeight::default(),
+        font_style: FontStyle::default(),
+        line_height: Pixels::ZERO,
+        line_height_requested: Pixels::ZERO,
+        opacity: None,
+    };
+    RECORDS.with(|records| records.borrow_mut().insert(name, record));
+}
+
 /// Wraps a named node so its layout is recorded. PERCH: public, so a host's native element (an editor drawn in a
 /// script's slot) is recorded under a name too, with the text style it sets on itself.
 pub fn wrap(name: SharedString, style: StyleRefinement, element: AnyElement) -> AnyElement {

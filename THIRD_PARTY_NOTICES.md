@@ -325,6 +325,16 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
     `vendor/gpui-kit/crates/shell/src/typings.rs`: hover groups, `group(name)` on an element and
     `group_hover(name, ...)` styles on a descendant, drawn while the pointer is over the group
     without calling the script.
+  - `vendor/gpui-kit/crates/shell/src/materialize.rs`,
+    `vendor/gpui-kit/crates/shell/src/materialize/components/scrollbar.rs`,
+    `vendor/gpui-kit/crates/shell/src/entities.rs`, `vendor/gpui-kit/crates/shell/src/probe.rs`,
+    `vendor/gpui-kit/crates/shell/src/materialize/components/tooltip.rs`,
+    `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs` and
+    `vendor/gpui-kit/crates/shell/src/typings.rs`: `edge_fades`, a horizontal scroll area that
+    fades into its own background and draws a chevron (a press scrolls about a viewport) at each
+    edge it hides content past, from its position as laid out, with no script call; a revealed
+    element clears those fades and is revealed once per place, so a scroll is not undone; test
+    builds record each edge and a shown tooltip's text in the probe.
   - `vendor/gpui-kit/crates/shell/src/engine/quickjs/sandbox.rs`,
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs` and
     `vendor/gpui-kit/crates/shell/src/view.rs`: an event, timer, task or render that the time

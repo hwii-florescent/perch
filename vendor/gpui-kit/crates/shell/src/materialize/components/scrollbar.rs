@@ -153,6 +153,91 @@ pub(in crate::materialize) fn track_scroll_position<E: StatefulInteractiveElemen
     element.track_scroll(&handle)
 }
 
+/// PERCH: the width of an edge fade (`edge_fades`), which a revealed element clears (`reveal`).
+pub(in crate::materialize) const EDGE_FADE: Pixels = px(28.);
+
+/// PERCH: what a horizontal scroll area that hides content past an edge shows there: a fade into
+/// `color` (the area's own background) and a chevron that scrolls about a viewport that way
+/// (`edge_fades`). Read from the area's position as GPUI lays it out, in this frame's prepaint, so
+/// no script runs when the area scrolls or resizes. A test reads each edge shown as
+/// `<name>:edge-left` / `<name>:edge-right` in the probe.
+pub(in crate::materialize) fn edge_fades(
+    identity: &ElementId,
+    name: Option<SharedString>,
+    color: gpui::Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if crate::materialize::checking() {
+        return None;
+    }
+    let handle = match shared_scroll_position(identity, window, cx).read(cx) {
+        SharedScroll::Handle(handle) => handle.clone(),
+        _ => return None,
+    };
+    let scroller = handle.clone();
+    let prepaint = move |_: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        let area = handle.bounds();
+        let (at, max) = (-handle.offset().x, handle.max_offset().x);
+        let width = EDGE_FADE.min(area.size.width / 2.);
+        let mut edges = Vec::new();
+        // Layout rounds, so an area that fits can scroll by a pixel or so: that hides nothing.
+        for (left, hidden) in [(true, at > px(2.)), (false, at < max - px(2.))] {
+            if !hidden {
+                continue;
+            }
+            let x = if left { area.left() } else { area.right() - width };
+            let bounds = Bounds::new(gpui::point(x, area.top()), gpui::size(width, area.size.height));
+            edges.push((left, window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouseExceptScroll)));
+        }
+        edges
+    };
+    let paint = move |_: Bounds<Pixels>, edges: Vec<(bool, gpui::Hitbox)>, window: &mut Window, _: &mut App| {
+        #[cfg(not(feature = "render-test-support"))]
+        let _ = &name;
+        let ink = window.text_style().color.opacity(0.8);
+        let clear = color.opacity(0.);
+        for (left, hitbox) in edges {
+            let b = hitbox.bounds;
+            #[cfg(feature = "render-test-support")]
+            if let Some(name) = &name {
+                let side = if left { "left" } else { "right" };
+                crate::probe::note(format!("{name}:edge-{side}").into(), b, window.content_mask().bounds);
+            }
+            let (from, to) = if left { ((color, 0.45), (clear, 1.)) } else { ((clear, 0.), (color, 0.55)) };
+            window.paint_quad(gpui::fill(
+                b,
+                gpui::linear_gradient(90., gpui::linear_color_stop(from.0, from.1), gpui::linear_color_stop(to.0, to.1)),
+            ));
+            let (cx_, cy) = (if left { b.left() + px(9.) } else { b.right() - px(9.) }, b.center().y);
+            let (tip, back) = if left { (cx_ - px(2.), cx_ + px(2.)) } else { (cx_ + px(2.), cx_ - px(2.)) };
+            let mut chevron = gpui::PathBuilder::stroke(px(1.3));
+            chevron.move_to(gpui::point(back, cy - px(4.)));
+            chevron.line_to(gpui::point(tip, cy));
+            chevron.line_to(gpui::point(back, cy + px(4.)));
+            if let Ok(path) = chevron.build() {
+                window.paint_path(path, ink);
+            }
+            window.set_cursor_style(gpui::CursorStyle::PointingHand, &hitbox);
+            let scroller = scroller.clone();
+            window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Bubble || event.button != gpui::MouseButton::Left || !hitbox.is_hovered(window) {
+                    return;
+                }
+                let step = (scroller.bounds().size.width - EDGE_FADE * 2.).max(EDGE_FADE);
+                let (offset, max) = (scroller.offset(), scroller.max_offset().x);
+                let at = if left { (-offset.x - step).max(px(0.)) } else { (-offset.x + step).min(max) };
+                scroller.set_offset(gpui::point(-at, offset.y));
+                cx.stop_propagation();
+                window.refresh();
+            });
+        }
+    };
+    // Absolute with no insets: at the start of the content box, where it widens the content GPUI
+    // scrolls by nothing (at the padding box's corner it would, by the padding).
+    Some(gpui::canvas(prepaint, paint).absolute().size_0().into_any_element())
+}
+
 /// The scroll position shared by a scroll area and the bars driving it.
 ///
 /// Keyed by the element's own identity rather than by anything the description
