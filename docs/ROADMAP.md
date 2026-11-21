@@ -1,7 +1,7 @@
 # What remains
 
 Current planning entry point, audited 2026-11-07 at `3aa0afb` (source and doc
-inspection, not a fresh acceptance run). Update this file when a gap closes; do
+inspection, not a fresh acceptance run); the native client section was refreshed 2026-11-21. Update this file when a gap closes; do
 not keep another build order in architecture, research or the parity inventory.
 Done slices are described by the code (module `//!` headers) and ARCHITECTURE, not here.
 
@@ -588,35 +588,44 @@ there changed the plan.
 
 ## Native desktop client (GPUI)
 
-Decided 2026-11-12 ([decision](DECISIONS.md)); not the "native UI mode" above, which is the chat view.
-`crates/perch-native` is built and tested headlessly but has not been used by a person yet, and is not
-packaged. Measured 2026-11-12 with one terminal shown: 44 MB (58 MB with its headless core) against an
-estimated 231 MB for the Tauri app, whose idle figure of 146 MB was the only one measured directly.
+The macOS product ([decided 2026-11-21](DECISIONS.md)); not the "native UI mode" above, which is the chat
+view. Since 2026-11-18 `scripts/reinstall-desktop-native.sh` installs `crates/perch-native` as
+`/Applications/perch.app` with the bundled core, the `perch` CLI and the web build, and the owner uses it
+daily ([NATIVE](NATIVE.md#the-installed-app)). Measured 2026-11-12 with one terminal shown: 44 MB (58 MB with
+its headless core) against an estimated 231 MB for the Tauri app. Memory budgets for files, review and
+browser panes are enforced by `scripts/measure-native-memory.sh`.
 
-- **Phone pairing is built:** Settings > Devices turns on phone access, pairs a phone and revokes it, against a headless core
-  (`tests/phone_pairing_window.rs`); a phone reaches that core on the LAN, Tailscale or the relay as before.
-- **Built:** sidebar by project and by status, tabs, splits, agent launch (local; a launch on another
-  computer is not opened automatically), attention states, terminal settings, remote computers, command
-  palette, `keys.json`, and a terminal on Ghostty's engine with the person's profile, selection, search,
-  links, IME, OSC 52, kitty keyboard and graphics, input ownership and shared typing.
-- **Built:** `perch://open` links are received by the native app itself (see [NATIVE](NATIVE.md)); a real
-  `open perch://…` through LaunchServices on the installed bundle is not yet recorded.
-- **Still Tauri-only** (reached with "Open in Perch"): files and the editor, changes and review, browser
-  panes, the chat view, Projects home, memory and instructions, usage, mods and stock screens, every
-  setting that is not a terminal setting, notifications, updates.
-- **Before it can replace Tauri on macOS:** a pass by a person on a lit screen (drawing cost, IME, focus,
-  the hand-off end to end); packaging, signing and the release workflow with Zig; layout restore; tab
-  drag, tab menu and closed-tab history; the terminal rows still open in the [parity checklist](../plans/261113-0037-native-terminal-fixes-and-mod-engine/terminal-parity-checklist.md); then the
-  Tauri-only list above, starting with the editor (a spike showed `gpui-component` can draw and edit a
-  highlighted file).
-- **End goal for files and Git:** at least what VS Code does, in the native window. Until that is built
-  they stay in the Tauri app and the native client hands off to it.
+- **Shell:** sidebar by project and by status, tabs shared through the core with splits, tab drag, tab menu
+  and rename, the window's layout kept across relaunches (`.window.json`), command palette, `keys.json`,
+  agent launch, attention states, sub-sessions beside their lead, system notifications and sounds, plan usage
+  in the status bar, remote computers, `perch://open` links.
+- **Terminal:** Ghostty's engine with the person's profile, selection, search, links, IME, OSC 52, kitty
+  keyboard and graphics, input ownership and shared typing. The [parity checklist](../plans/261113-0037-native-terminal-fixes-and-mod-engine/terminal-parity-checklist.md)
+  has only proposed deferrals left.
+- **Files, Git and review:** the web's `files` and `review` stock screens over native engines: file store
+  with drafts and conflicts (`src/files`), a native editor with Perch's highlighter (`src/editor`), rendered
+  Markdown, images, Quick Look for PDF, audio and video, a native diff with inline comments (`src/diff`)
+  and the Git store (`src/git`). Files and Git follow the tab's folder.
+- **Browser:** WebKit panes and drawer pages (`src/browser`), created on first use.
+- **Settings:** General, Appearance, Agents, Keyboard, Terminal, Notifications, Hosts and Devices (phone
+  pairing) are the web's own sections. Memory and instructions screens run too.
+
+**Still Tauri-only:** the agent Chat (UI) view, Project home, Settings > Mods and Settings > Permissions,
+and logging in to a remote host from Hosts. The last three offer "Open in Perch", which opens `perch://`;
+the native app now receives that link itself, so it goes nowhere. Fix or hide them before the release
+([cleanup report](../plans/261121-1519-macos-release-readiness/cleanup-report.md)). The Tauri app has no
+auto-update either, so neither app has updates.
+
+**Before the macOS release** ([plan](../plans/261121-1519-macos-release-readiness/plan.md)): the UX ledger
+and its fixes, the narrow Git view and dropdown toggling, a real cloud remote, a README, and a signed and
+notarized build installed on a clean account. Not in it: closed-tab history and Reopen, Linux and Windows
+builds of the native client (untried), highlighting in Git review diffs.
+
 - **Decided 2026-11-12:** graphemes cluster from the start (the phone's browser view, on xterm.js, can
   differ on emoji sequences until the phone has its own app); closing a tab ends its session, asking
   first for an agent when the warning is on; copy on select is a setting, on by default; the grid is
   centred vertically; Command with Left, Right and Backspace edit the line; Option as Alt honours Left
   and Right (not yet tried on a real keyboard); the size is taken back from a phone for one tab or all.
-- Linux and Windows builds of the native client are untried.
 
 ## Later, bounded additions
 

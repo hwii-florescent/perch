@@ -7,6 +7,20 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-21 — Native GPUI is the macOS product; a hosted relay is wanted but unfunded; bots come later (owner)
+
+- **The native app is the macOS product.** `/Applications/perch.app` is `crates/perch-native`
+  (`scripts/reinstall-desktop-native.sh`), and the macOS release ships it
+  (`plans/261121-1519-macos-release-readiness/plan.md`). This replaces "the native client replaces Tauri on
+  macOS only once it is at parity" (2026-11-12). The Tauri app is not removed: it still holds what the native
+  app lacks ([ROADMAP](ROADMAP.md#native-desktop-client-gpui)), and the web and phone UIs stay. Code only the
+  Tauri app uses is listed in the phase 4 cleanup report and removed only with the owner's approval.
+- **A hosted relay is wanted, but unfunded.** Until there is money to run one, relays stay the person's own
+  (2026-11-02: a Cloudflare Worker they deploy), beside the LAN and Tailscale. "No vendor cloud" is not a
+  selling point; do not design against a future hosted relay.
+- **Bots are a later feature.** Not in the macOS release, and not a reason to adopt Orca's run, task and gate
+  orchestration.
+
 ## 2026-11-20 — Exiting ends the tab; a tab's state follows what runs in it at once (owner)
 
 - **An exit closes the tab.** When a terminal or agent session's process ends (`exit`, Ctrl-D, an agent's `/exit`

@@ -78,7 +78,27 @@ No best-model/harness race, comprehensive code intelligence, full debugger platf
 
 ## 3. Competitive analysis
 
-The following are documented capabilities, not comparative performance or reliability scores. Sources E1–E18 are linked in section 25. Do not infer a missing feature from a brief comparison.
+The following are documented capabilities, not comparative performance or reliability scores. Do not infer a missing feature from a brief comparison.
+
+### 2026-11 update
+
+**FACT** (READMEs, release notes and blog posts, read 2026-11-21; sources in `plans/reports/research-261121-1454-perch-gaps-and-differentiation.md`):
+
+| Product | What it owns (Nov 2026) | Interpretation for Perch |
+|---|---|---|
+| Orca (MIT) | Worktree per agent, about 35 CLI agents, Chat or Terminal with lossless switching, a coordinator that starts worker agents, bots triggered from Slack, Linear and GitHub, schedules and webhooks, iOS and Android apps, SSH, remote server and cloud VMs, computer use, design mode, plugin catalog, account switching, `SOUL.md`/`MEMORY.md` memory. | Covers almost every Perch feature; feature parity is lost, so do not measure against it. Its weak spots are weight (Electron) and surface complexity. |
+| Zed | Native editor; parallel agents (Apr 2026) in a threads sidebar grouped by project, optional worktree per thread, terminal threads for `claude`/`codex`/`amp` (May 2026), the ACP registry. | Already the fast native app with agents beside the code. Perch should not become an editor; treat Zed as the companion editor. |
+| MausBot / OpenMausBot (Apache-2.0) | Agent CLIs as chat-contact bots: channels, team playbooks, a chief-of-staff agent, routines and schedules, webhooks, Composio's apps, voice, VM computer use, approval cards, an MCP control plane. | The "AI team" and automation lane for a different user. Perch's bots, when they come, stay later and smaller (DECISIONS 2026-11-21). |
+| cmux | Swift/AppKit with libghostty: a native terminal and browser for supervising CLI agents, notifications. Mac only. | Owns "native terminal for agents" on macOS. Perch's native app adds the project model, files, review and phone, and must ship to count. |
+| Superset, Conductor, T3 Code, Emdash | Worktree, agent, review and PR loops. | Commodity. |
+
+**INTERPRETATION:** Practitioners (Addy Osmani, Pragmatic Engineer, Simon Willison) report that review, not generation, is now the bottleneck, and that each extra agent adds context-switch cost. The products above are built to start more agents, not to reduce that cost. This is where Perch's honest state, receipts-versus-claims and small attention queue point.
+
+**RECOMMENDATION:** Native GPUI is the macOS product (DECISIONS 2026-11-21); compete on spending less of the person's attention and never misleading it, not on feature count. The 2026-10 table below is kept as the earlier snapshot.
+
+### 2026-10 snapshot
+
+Sources E1–E18 are linked in section 25.
 
 | Product | Evidence / overlap | Interpretation for Perch |
 |---|---|---|

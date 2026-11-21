@@ -1,7 +1,7 @@
 # Native client (`crates/perch-native`)
 
-The macOS GPUI client: another view of the same `perch-core` as the Tauri app, aiming to look and
-behave the same. Agents: start with [`crates/perch-native/AGENTS.md`](../crates/perch-native/AGENTS.md)
+The macOS GPUI client and, since 2026-11-21, the macOS product: another view of the same `perch-core`
+as the Tauri app, aiming to look and behave the same. Agents: start with [`crates/perch-native/AGENTS.md`](../crates/perch-native/AGENTS.md)
 (module map, hard rules, test commands). This file holds the behaviour contracts that cross modules.
 
 ## How a screen is drawn
@@ -92,7 +92,14 @@ through [scripts/deploy-relay.sh](../scripts/deploy-relay.sh).
 
 ## Not yet the same as the Tauri app
 
-- No agent Chat view (agents show as terminals), no permissions page.
+- No agent Chat view (agents show as terminals) and no Project home page (`project.home` shows the
+  project's start screen).
+- Settings > Mods and Settings > Permissions only say they are the desktop app's, and Settings > Hosts
+  cannot open a log-in terminal. Each offers "Open in Perch" (`handoff.rs`, the `handoff.open` command),
+  which opens a `perch://` link; since the native app registers the scheme itself, the link comes back to
+  this window and nothing happens. Fix or hide them before the
+  macOS release (`plans/261121-1519-macos-release-readiness/cleanup-report.md`).
+- No closed-tab history or Reopen.
 - `perch://open?place=<files|changes|browser|chat|settings>[&session=<id>]` is handled here: `Info.plist` declares the
   scheme, the app queues links from the system, and `Workspace::open_link` (`workspace/links.rs`) shows the place
   (session tab; files = the drawer's Files; changes = the review tab; browser = a blank browser tab; settings). The

@@ -5,31 +5,38 @@ a completeness exercise. [ROADMAP](ROADMAP.md) owns priorities;
 [PUBLIC-ALPHA](PUBLIC-ALPHA.md) owns release gates.
 
 This selected inventory replaces the old tiered grep survey, whose missing
-markers had become stale. Implementation summary refreshed against `8dae768`;
-not a fresh runtime comparison. Orca reference revision: `564f1352`.
+markers had become stale. Refreshed 2026-11-21 against `56a0fe69` and Orca's
+public README and CLI docs (`plans/reports/research-261121-1454-perch-gaps-and-differentiation.md`);
+not a fresh runtime comparison. Orca now ships a Chat or Terminal view, a
+coordinator that starts worker agents, bots, schedules and webhooks, iOS and
+Android apps and cloud VMs, so most rows below are shared ground.
 
 | Area | Perch implementation | Relevant gap / deliberate limit |
 |---|---|---|
-| Real CLI agents/shells | Provider manifests, native observations and OSC-title fallback; exited agents leave a shell. | Provider-specific evidence differs; not a second harness/chat product. |
+| Real CLI agents/shells | Provider manifests, native observations and OSC-title fallback; an agent's exit ends its tab. | Provider-specific evidence differs; not a second harness/chat product. |
+| Chat or terminal view | UI/CLI per device: a chat view over the same real CLI (web, Tauri, phone). | The native macOS app shows agents as terminals only; no stream-json mode, queue cards or Rewind (ROADMAP). |
 | Worktrees | Background local create/cancel/retry, start-from, include/shared paths, external discovery, rename/pin/nesting and guarded deletion. | Remote workspace inventory/jobs incomplete; per-user shared paths and squash-merge detection are not implemented. |
-| Tabs and splits | Mixed terminal/file/review order, splits and per-viewer local restoration. | Remote canonical surfaces not routed; not arbitrary grouping/tear-off. |
+| Tabs and splits | Mixed terminal/file/review/browser order and splits, shared through the core by every device. | Remote canonical surfaces not routed; not arbitrary grouping/tear-off. |
 | Continuity | Local perchd, retained history, screen repaint, tri-state liveness and bounded queues. | Bounded history, not infinite transcript; app/core survival is not reboot/daemon survival. |
-| Attention | Local Needs You / Welcome Back, toasts/sound and desktop notifications. | Remote event relay, per-user read state and notification deep links deferred. |
-| Terminal extras | Search, OSC 52, kitty keyboard, link-to-browser tabs, bounded context copy. | No need to treat these as missing because an old inventory did. |
+| Attention | Local Needs You / Welcome Back, toasts/sound and desktop notifications on both desktop apps. | Remote event relay, per-user read state and notification deep links deferred. |
+| Terminal extras | Ghostty's engine (native) and xterm.js (web): search, OSC 52, kitty keyboard and graphics, links, IME, bounded context copy. | No need to treat these as missing because an old inventory did. |
 | Navigation | Navigator for sessions/agent launch; drawer file search. | Workspace file Quick Open and broader shared actions remain. |
-| Files | CodeMirror/drafts/conflicts, images/PDF/media, archive extraction/download, desktop default-app open. | Markdown rendered file preview, image controls and richer Open With remain. |
-| Git/review | Status/diffs, commit/push, anchored comments and agent packets. | Thin PR/status/checks integration later. |
+| Files | Drafts/conflicts, a native editor on macOS (CodeMirror on the web), Markdown, images, Quick Look or in-app media, archive extraction/download, default-app open. | Image controls and richer Open With remain. |
+| Git/review | Status/diffs, commit/push, inline anchored comments and agent packets; a native diff on macOS. | Thin PR/status/checks integration later. |
 | Context handoff | Local bounded Context Bridge; Claude explicit send, other harnesses Copy. | No arbitrary PTY injection; remote and further safe provider transports later. |
 | Usage/profiles | Plan usage windows, API-equivalent spend estimates and threshold alerts; iTerm/Ghostty profiles. | Not an account manager; Warp import not implemented. |
-| Remote/phone | Perch federation, reduced direct SSH/tmux, paired browser/PWA and shared CLI input. | Full managed remote workspace and phone refinements remain. |
-| Browser | Browser tabs/drawer; desktop native child webviews. | Remote service forwarding/security verification are distinct from merely having a viewer. |
-| Agent-facing CLI | `perch` with a per-session token: spawn, suggest, list, read, stop, send, inbox, steer, interrupt, report. | Depth 1, 4 live children, idle-only messages; no tasks, gates or coordinator loop (see ROADMAP). |
+| Remote/phone | Perch federation, reduced direct SSH/tmux, a paired browser/PWA through LAN, Tailscale or a relay the person deploys, shared CLI input. | Full managed remote workspace remains; no native phone app (an iOS spike only); no hosted relay or cloud VMs (DECISIONS 2026-11-21). |
+| Browser | Browser tabs/drawer; native WebKit panes on macOS, child webviews in Tauri. | Remote service forwarding/security verification are distinct from merely having a viewer. |
+| Agent-facing CLI and coordination | `perch` with a per-session token: guide, spawn, suggest, list, read, stop, send, inbox, steer, interrupt, report, exec, memory, mod. A lead session coordinates its sub-sessions through it. | Depth 1, a live-children cap the owner sets; no tasks, gates or coordinator loop that plans on its own (ROADMAP). |
+| Bots and automations | None. | A later feature (DECISIONS 2026-11-21). No schedules or webhooks. |
+| Desktop weight | Native GPUI app on macOS, 44 MB with one terminal (ROADMAP). | macOS only; Linux and Windows native builds untried. |
 
 ## Not parity tasks
 
-Orca features such as floating terminals, kanban, orchestration/automations,
-account hot-swap, issue-system suites, browser design mode and computer use do
-not become Perch requirements by appearing in a comparison.
+Orca features such as floating terminals, kanban, its run/task/gate orchestration,
+schedules and webhooks, account hot-swap, issue-system suites, browser design mode
+and computer use do not become Perch requirements by appearing in a comparison.
+Bots are wanted later on Perch's own terms, not as Orca parity.
 
 For current Perch contracts read [ARCHITECTURE](ARCHITECTURE.md); for dated
 competitive research see [PRODUCT-STRATEGY](PRODUCT-STRATEGY.md). Consult Orca
