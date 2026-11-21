@@ -146,8 +146,10 @@ fn post(
     // answer and 25 s more for a Claude steer to show in its transcript): wait past that, and if the
     // core still says nothing, say it may have taken effect rather than call it a failure.
     let acting = matches!(route, "steer" | "interrupt");
+    // `mod/do` waits up to 10 s for a screen (a picture takes a moment): the same as `TIMEOUT`, so the
+    // core must be allowed to give its own answer.
     // `exec` waits for the program it runs (its own `--timeout`, at most `EXEC_MAX_SECS`).
-    let _ = stream.set_read_timeout(Some(if acting || route == "exec" {
+    let _ = stream.set_read_timeout(Some(if acting || route == "exec" || route == "mod/do" {
         ACTION_TIMEOUT
     } else {
         TIMEOUT

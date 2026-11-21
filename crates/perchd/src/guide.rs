@@ -282,6 +282,9 @@ Project memory
 /// Mods and layouts (topic `mods`).
 pub const MODS: &str = "\
 Mods
+  - `perch mod dom`, `status`, `shot`, `check` and `do` read the person's window page, and only the
+    Tauri app's page answers them: the native window does not yet, so they end with 'not loaded'
+    after a few seconds. Then judge a mod by its files, and ask the person what the screen shows.
   - A mod changes Perch itself, as in herdr's desktop app. It is a folder in the mods folder (the
     path is in `perch mod`) holding main.js. Write it there with the shell: it loads within a
     couple of seconds, with no approval and no restart, and each edit reloads it. A version that

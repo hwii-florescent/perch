@@ -541,12 +541,20 @@ async fn ask_screens(
     None
 }
 
-/// Why nobody answered: no window, or not the one named.
-fn unanswered(target: &(Option<String>, Option<String>)) -> Value {
+/// Said with every refusal to look at a screen: only the Tauri app's page answers `perch mod dom`,
+/// `status`, `shot`, `do` and `check` (it sends `mods.snapshot` and `mods.report`). The native window
+/// draws with GPUI, has no page to read and answers none of them yet (ledger V14).
+const NATIVE_HINT: &str =
+    "The native Perch window does not answer these yet; only the Tauri app's page does";
+
+/// Why nobody answered after `seconds`: no window, or not the one named.
+fn unanswered(target: &(Option<String>, Option<String>), seconds: u32) -> Value {
     let error = match target {
-        (None, None) => "no Perch window answered within 5 seconds (is one open?)".to_string(),
+        (None, None) => {
+            format!("no Perch window answered within {seconds} seconds (is one open? {NATIVE_HINT})")
+        }
         (viewer, instance) => format!(
-            "the window{} showing{} did not answer within 5 seconds (perch mod check lists them)",
+            "the window{} showing{} did not answer within {seconds} seconds (perch mod check lists them)",
             viewer.as_ref().map(|v| format!(" {v}")).unwrap_or_default(),
             instance
                 .as_ref()
@@ -579,7 +587,7 @@ pub(super) async fn agent_dom(app: &AppState, body: &Value) -> Result<Value, Fai
         match ask_screens(app, id, None, None, target.clone(), 20).await {
             Some((_, _, Some(error))) => json!({ "status": "error", "error": error }),
             Some((html, text, None)) => json!({ "status": "ok", "html": html, "text": text }),
-            None => unanswered(&target),
+            None => unanswered(&target, 5),
         },
     )
 }
@@ -609,7 +617,7 @@ pub(super) async fn agent_do(app: &AppState, body: &Value) -> Result<Value, Fail
             Some((_, text, None)) => {
                 json!({ "status": "ok", "result": serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)) })
             }
-            None => unanswered(&target),
+            None => unanswered(&target, 10),
         },
     )
 }
@@ -658,7 +666,7 @@ pub(super) async fn agent_check(app: &AppState, body: &Value) -> Result<Value, F
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
     Ok(
-        json!({ "status": "not loaded", "error": "no Perch window loaded it within 7 seconds (is one open?)" }),
+        json!({ "status": "not loaded", "error": format!("no Perch window loaded it within 7 seconds (is one open? {NATIVE_HINT})") }),
     )
 }
 
@@ -2362,5 +2370,26 @@ mod program_path_tests {
         );
         assert_eq!(program_path_with("git", cli), PathBuf::from("git"));
         assert_eq!(program_path_with("perch", None), PathBuf::from("perch"));
+    }
+}
+
+#[cfg(test)]
+mod unanswered_tests {
+    use super::unanswered;
+
+    #[test]
+    fn nobody_answering_says_how_long_it_waited_and_that_native_does_not_answer() {
+        let any = unanswered(&(None, None), 10);
+        let text = any["error"].as_str().unwrap();
+        assert!(
+            text.contains("within 10 seconds") && text.contains("native Perch window"),
+            "{text}"
+        );
+        let named = unanswered(&(Some("v1".into()), None), 5);
+        assert!(named["error"]
+            .as_str()
+            .unwrap()
+            .contains("within 5 seconds"));
+        assert_eq!(named["status"], "not loaded");
     }
 }
