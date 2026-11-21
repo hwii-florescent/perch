@@ -10,6 +10,7 @@ import { createElement, lazy, Suspense, useCallback, useContext, useEffect, useI
 import { NEW_TAB_EVENT } from "./appEvents";
 import { useBrowserPages as useBrowserPageMeta } from "./browserPages";
 import { AgentIcon } from "./components/AgentIcon";
+import { formatPath } from "./lib/formatPath";
 import { FileEntryMenu as HostFileEntryMenu } from "./components/FileEntryMenu";
 import { PageIcon } from "./components/PageIcon";
 import { TabDragLayer } from "./components/TabDragLayer";
@@ -468,7 +469,7 @@ export const tip = (label: string, command: string) => {
   const key = shortcutLabel(command);
   return key ? `${label} (${key})` : label;
 };
-export { assetKind, Chevron };
+export { assetKind, Chevron, formatPath };
 
 // 1.5: the native chat (`stock:chat`). Its state and actions are `chatSession.ts`'s; agent text goes only through
 // the fixed `Markdown` (DOMPurify, `perch-ui` as data, links that never navigate Perch).
@@ -623,7 +624,7 @@ export { computeAnchoredPopoverStyle as anchoredPopoverStyle } from "./component
 export function sdkSurface(): typeof Sdk {
   return {
   version: SDK_VERSION, useKeybindings, CloseIcon, assetUrl, useInstance, useInstanceState,
-  useStatusLine, usePlanUsage, refreshUsage, redeemUsageReset, useZoom, resetZoom: zoomReset, keyLabel,
+  useStatusLine, formatPath, usePlanUsage, refreshUsage, redeemUsageReset, useZoom, resetZoom: zoomReset, keyLabel,
   isMac: IS_MAC, cn, ghostButton: GHOST_BUTTON, menuPanel, anchoredPopoverStyle: computeAnchoredPopoverStyle, useDismissOnOutsideClick, Slot,
   useWorkspaceTabs, runCommand, beginTabDrag, useNewTabRequest, startSession, openBrowserTab, openFileTab, TabMenu, NewSessionMenu, NewFilePrompt,
   usePaneLook, agentStateColor, tabStateClass: TAB_PANE_CLASS, segmentClass, AgentIcon, PageIcon, TabDragLayer,

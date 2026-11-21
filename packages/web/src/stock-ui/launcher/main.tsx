@@ -13,7 +13,7 @@
 //! (docs/MOD-SDK.md).
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, NewFilePrompt, useAgentChoices, type LauncherProject, type LauncherProps } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, NewFilePrompt, useAgentChoices, type LauncherProject, type LauncherProps } from "@perch/sdk";
 
 const ICON = { viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
 const BrowserIcon = () => <svg {...ICON}><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" /></svg>;
@@ -125,8 +125,8 @@ export default function Launcher({ hostId, projects, activeProjectId, onClose, a
               className={cn("flex w-full cursor-pointer items-center gap-2 px-4 py-[0.45rem] text-left [font-family:inherit] text-[0.85rem] text-fg disabled:cursor-not-allowed disabled:opacity-40", row.muted && "text-subtext-0", i === active ? "bg-surface-1" : "[background:none]")}
               onMouseMove={() => setActive(i)} onClick={row.run}>
               {row.icon}
-              <span className="shrink-0">{row.label}</span>
-              {row.detail && <span className="ml-auto min-w-0 truncate text-[0.72rem] text-subtext-0">{row.detail}</span>}
+              <span className="max-w-[55%] shrink-0 truncate">{row.label}</span>
+              {row.detail && <span className="ml-auto min-w-0 truncate text-[0.72rem] text-subtext-0">{formatPath(row.detail, 58 - Math.min(row.label.length, 30))}</span>}
               {!filter && i < 9 && <kbd className={cn("text-[0.7rem] text-subtext-0 [font-family:inherit]", !row.detail && "ml-auto")}>{i + 1}</kbd>}
             </button>
           ))}

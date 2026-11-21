@@ -13,7 +13,7 @@
 //! it (docs/MOD-SDK.md).
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, menuItemClass as menuItem, menuPanel, useAgentChoices, type NewSessionScreenProps } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, menuItemClass as menuItem, menuPanel, useAgentChoices, type NewSessionScreenProps } from "@perch/sdk";
 import { AgentPicker } from "./agent-picker";
 
 /** Extract the last path segment as a project display name. */
@@ -167,7 +167,7 @@ export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRe
               title={cwd}
             >
               {basename(cwd)}
-              <span className={POPOVER_PICK_CWD}>{cwd}</span>
+              <span className={POPOVER_PICK_CWD}>{formatPath(cwd, 34)}</span>
             </button>
           ))}
         </div>

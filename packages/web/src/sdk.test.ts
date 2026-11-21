@@ -6,15 +6,15 @@ import { sdkSurface } from "./sdk";
 describe("@perch/sdk", () => {
   // The public surface is versioned: adding or removing an export means changing this list and SDK_VERSION together
   // (a removal or an incompatible change is a new major), and docs/MOD-SDK.md with them.
-  it("exports exactly the 1.13 surface", async () => {
-    expect(SDK_VERSION).toBe("1.13.0");
+  it("exports exactly the 1.14 surface", async () => {
+    expect(SDK_VERSION).toBe("1.14.0");
     expect(Object.keys(sdkSurface()).sort()).toEqual([
       "AgentIcon", "BrowserPage", "Chevron", "CloseIcon", "CodeEditor", "ConfirmDialog", "CopyButton", "Dialog", "DiffView",
       "EllipsisIcon", "FileAsset", "FileEntryMenu", "FileIcon", "FolderBrowser", "GearIcon", "GitMarker", "HostStateDot", "InstructionsDialog",
       "Layout", "Markdown", "MarkdownPreview", "MemoryDialog", "ModeSwitch", "NewFilePrompt", "NewSessionMenu",
       "PageIcon", "PlusIcon", "QrCode", "Select", "SessionDot", "SessionMenu", "SettingRow", "SettingsGroup", "SlashPopover", "Slot", "Submenu", "Switch",
       "TabDragLayer", "TabMenu", "WorktreeMenu", "agentStateColor", "anchoredPopoverStyle", "assetKind", "assetUrl",
-      "beginReorderDrag", "beginTabDrag", "buttonClass", "cn", "fetchTerminal", "focus", "ghostButton", "glassClass", "iconButton",
+      "beginReorderDrag", "beginTabDrag", "buttonClass", "cn", "fetchTerminal", "focus", "formatPath", "ghostButton", "glassClass", "iconButton",
       "isMac", "keyLabel", "layoutTree", "menuDividerClass", "menuItemClass", "menuPanel", "nestSessions", "newId",
       "openBrowserTab", "openFileTab", "pickFolder", "readTerminal", "redeemUsageReset", "refreshUsage", "resetZoom",
       "rowActionClass", "runCommand", "segmentClass", "sendToTerminal", "settingsClass", "shortcutFor",

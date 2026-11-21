@@ -92,6 +92,9 @@ export const tip = (label, command) => {
   return key ? `${label} (${key})` : label;
 };
 
+/** A folder as a person reads it (`~` for home, the middle of a long path cut), the web's own `formatPath`. */
+export { formatPath } from "../../../../packages/web/src/lib/formatPath.ts";
+
 /** A typed command (`session.open`, `project.move`, ...) for the host to run; false when it refused it. */
 export const runCommand = (command, args) => host().command(command, args ?? {}) !== false;
 export const startSession = (hostId, cwd, agent) => host().startSession?.(hostId, cwd, agent);

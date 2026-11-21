@@ -15,7 +15,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, NewFilePrompt, useAgentChoices } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, NewFilePrompt, useAgentChoices } from "@perch/sdk";
 const ICON = { viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
 const BrowserIcon = () => _jsxs("svg", {
     ...ICON,
@@ -168,12 +168,12 @@ export default function Launcher({ hostId, projects, activeProjectId, onClose, a
                             children: [
                                 row.icon,
                                 _jsx("span", {
-                                    className: "shrink-0",
+                                    className: "max-w-[55%] shrink-0 truncate",
                                     children: row.label
                                 }),
                                 row.detail && _jsx("span", {
                                     className: "ml-auto min-w-0 truncate text-[0.72rem] text-subtext-0",
-                                    children: row.detail
+                                    children: formatPath(row.detail, 58 - Math.min(row.label.length, 30))
                                 }),
                                 !filter && i < 9 && _jsx("kbd", {
                                     className: cn("text-[0.7rem] text-subtext-0 [font-family:inherit]", !row.detail && "ml-auto"),

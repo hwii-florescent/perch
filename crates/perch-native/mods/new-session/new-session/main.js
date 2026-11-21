@@ -15,7 +15,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! it (docs/MOD-SDK.md).
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon, cn, menuItemClass as menuItem, menuPanel, useAgentChoices } from "@perch/sdk";
+import { AgentIcon, cn, formatPath, menuItemClass as menuItem, menuPanel, useAgentChoices } from "@perch/sdk";
 import { AgentPicker } from "./agent-picker.js";
 /** Extract the last path segment as a project display name. */
 function basename(cwd) {
@@ -195,7 +195,7 @@ export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRe
                             basename(cwd),
                             _jsx("span", {
                                 className: POPOVER_PICK_CWD,
-                                children: cwd
+                                children: formatPath(cwd, 34)
                             })
                         ]
                     }, cwd)))

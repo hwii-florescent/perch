@@ -9,7 +9,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS
 //! the app runs and `perch mod clone stock:status` copies. It may import only `react`, `react-dom`,
 //! `@perch/sdk` and files beside it (docs/MOD-SDK.md).
-import { cn, ghostButton, resetZoom, Slot, tip, usePlanUsage, useStatusLine, useZoom } from "@perch/sdk";
+import { cn, formatPath, ghostButton, resetZoom, Slot, tip, usePlanUsage, useStatusLine, useZoom } from "@perch/sdk";
 import { formatTokens, UsageSummary } from "./usage.js";
 export default function StatusBar() {
     const line = useStatusLine();
@@ -43,7 +43,7 @@ export default function StatusBar() {
                         _jsx("span", {
                             className: "status-item--cwd min-w-0 truncate",
                             title: cwd,
-                            children: cwd
+                            children: formatPath(cwd, 64)
                         }),
                         branch && _jsxs("span", {
                             className: "status-bar__branch flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5",

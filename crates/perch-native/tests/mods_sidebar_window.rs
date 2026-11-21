@@ -507,7 +507,8 @@ fn main() {
     // branch and the dirty mark keep their place at the row's end, in a project row and in a checkout's row alike.
     let long = "repo-with-a-rather-long-project-name-for-sidebar-truncation";
     let mut narrow = state(&idle(&["alpha"]));
-    let named = json!({"id": "p", "hostId": "local", "name": long, "path": "/work", "favorite": false,
+    let deep = format!("/Users/someone/code/clients/acme/services/billing/{long}");
+    let named = json!({"id": "p", "hostId": "local", "name": long, "path": deep, "favorite": false,
                        "createdAt": 0, "updatedAt": 0});
     let one = |checkouts: Vec<Value>| {
         message(
@@ -515,6 +516,9 @@ fn main() {
             "snapshotEpoch": "e", "snapshotRevision": 2, "projects": [named.clone()], "workspaces": checkouts}),
         )
     };
+    narrow.apply(&message(json!({
+        "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
+        "snapshotRevision": 2, "projects": [named.clone()]})));
     narrow.apply(&one(vec![checkout(
         "w1",
         json!({"branch": "main", "dirty": true}),
@@ -579,6 +583,28 @@ fn main() {
         .unwrap();
     rig.draw();
     assert_eq!(rig.ws(|ws, _, _| ws.screens_open()), ["launcher"]);
+    rig.ws(|ws, window, cx| ws.run_command("overlay.close", None, window, cx))
+        .unwrap();
+    // A long project's row: its name wins the width up to 65% of the row, and its folder is the short form.
+    rig.show(&narrow);
+    rig.ws(|ws, window, cx| ws.run_command("sessions.new", None, window, cx))
+        .unwrap();
+    rig.draw();
+    let (label, detail) = (
+        edges(&mut rig, "launcher-row-label:p"),
+        edges(&mut rig, "launcher-row-detail:p"),
+    );
+    let row = edges(&mut rig, "launcher-row:p");
+    let key = edges(&mut rig, "launcher-row-key:p");
+    let width = |e: (f32, f32)| e.1 - e.0;
+    assert!(
+        width(label) >= 200. && width(label) <= 0.55 * width(row) + 1.,
+        "the name keeps its width, up to 55% of the row: {label:?}"
+    );
+    assert!(
+        width(detail) >= 100. && detail.1 < key.0,
+        "the folder keeps room: {detail:?} {key:?}"
+    );
     rig.ws(|ws, window, cx| ws.run_command("overlay.close", None, window, cx))
         .unwrap();
 

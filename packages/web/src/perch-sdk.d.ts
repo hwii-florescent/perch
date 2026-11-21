@@ -24,7 +24,7 @@ declare module "@perch/sdk" {
    * session and the phone-size notice (their props types); 1.10 the phone's own screens (`stock:mobile-*`), the shell
    * toolbar, the agent terminal's controls, the dock's tab and group actions and the browser toolbar (their props
    * types), and `glassClass`, `tapButtonClass`, `GearIcon`, `PlusIcon`, `EllipsisIcon`; 1.11 `Submenu`; 1.12 the
-   * review's diff (`DiffView`); 1.13 `tip`.
+   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath`.
    */
   export const version: string;
 
@@ -1203,6 +1203,9 @@ declare module "@perch/sdk" {
   export function shortcutLabel(command: string): string | null;
   /** `label` with the key bound to `command` after it (`"Save (⌘S)"`), for a button's `title`; `label` alone when none is. */
   export function tip(label: string, command: string): string;
+  /** A folder as a person reads it: the home folder (`/Users/<name>`, `/home/<name>`, `/root`) as `~`, and a path longer than
+   * `max` characters (default 48) with its middle cut (`~/…/work/repo`), so the end that tells folders apart stays. */
+  export function formatPath(path: string, max?: number): string;
 
   // -------------------------------------------------------------------------------------------------------------
   // 1.5: the native chat. The transcript is the core's projection of the CLI's own history (Rust `native_ui`); the
