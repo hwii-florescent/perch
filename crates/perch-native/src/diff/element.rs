@@ -46,6 +46,10 @@ const MONO: &str = ".AppleSystemUIFontMonospaced";
 const SPLIT_WIDTH: f32 = 1000.;
 /// The change bar on a line's edge.
 const BAR: f32 = 3.;
+/// The room at the left of a line number for the hover `＋` (the add-comment button), so it never covers a number.
+const PLUS_SLOT: f32 = 1.2 * REM;
+/// The `＋` button's own size, centred in that room and the line's height.
+const PLUS_SIZE: f32 = 1. * REM;
 /// A file's sideways scrollbar: its height, and the room left at the right for the vertical one.
 const HBAR: f32 = 8.;
 const HBAR_RIGHT: f32 = 14.;
@@ -897,7 +901,7 @@ impl DiffView {
     /// The number column's width, for the largest number the diff shows, and the change bar's.
     fn gutters(&self) -> (f32, f32) {
         let digits = self.rows.max_number.to_string().len().max(2) as f32;
-        (digits * CODE_SIZE * 0.6 + 0.9 * REM, BAR)
+        (PLUS_SLOT + digits * CODE_SIZE * 0.6 + 0.9 * REM, BAR)
     }
 
     /// The width a line's cell shows: the view's, or half of it for each side of a split change.
@@ -1440,27 +1444,40 @@ impl Frame {
         let file_ix = self.rows.rows[ix].file();
         let offset_x = self.offsets.get(file_path(file)).copied().unwrap_or(0.);
         let content_width = self.content_width(file_ix);
-        let code = div().flex_1().min_w_0().child(text);
-        let code = if wrap { code } else { code.whitespace_nowrap() };
+        // Unwrapped, the code slides under a clip that starts at the gutter's edge: the bar, the number and the `＋`
+        // stay where they are while the file scrolls sideways.
+        let code = if wrap {
+            div().flex_1().min_w_0().child(text)
+        } else {
+            div().flex_1().min_w_0().overflow_hidden().child(
+                div()
+                    .w(px(content_width - number_w - bar_w))
+                    .ml(px(-offset_x))
+                    .whitespace_nowrap()
+                    .child(text),
+            )
+        };
         let view = self.view.clone();
+        // The `＋` lives in the gutter, which does not scroll sideways: a quiet ghost button (the icon-button tokens:
+        // dim until the row is hovered, then the hover fill) in the room left of the number.
         let plus = number.map(|n| {
             let (view, path) = (self.view.clone(), path.clone());
             div()
                 .id(("git-comment-add", ix * 2 + usize::from(half == Some(true))))
                 .absolute()
-                .top(px(0.1 * REM))
-                .left(px(0.1 * REM + if wrap { 0. } else { offset_x }))
-                .size(px(1.2 * REM))
-                .rounded_full()
-                .bg(c.panel)
+                .top(px((LINE_HEIGHT - PLUS_SIZE) / 2.))
+                .left(px(bar_w + (PLUS_SLOT - PLUS_SIZE) / 2.))
+                .size(px(PLUS_SIZE))
+                .rounded(px(6.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px(0.8 * REM))
-                .text_color(c.accent)
+                .line_height(px(PLUS_SIZE))
+                .text_color(c.subtext)
                 .opacity(0.)
-                .group_hover("git-line", |s| s.opacity(0.9))
-                .hover(|s| s.opacity(1.))
+                .group_hover("git-line", |s| s.opacity(1.))
+                .hover(|s| s.bg(c.surface1).text_color(c.accent))
                 .child("＋")
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     cx.stop_propagation();
@@ -1484,8 +1501,7 @@ impl Frame {
             .text_size(px(CODE_SIZE))
             .line_height(px(LINE_HEIGHT))
             .text_color(c.text)
-            .when(!wrap, |d| d.w(px(content_width)).ml(px(-offset_x)))
-            .when(wrap, |d| d.w_full())
+            .w_full()
             .child(
                 div()
                     .w(px(bar_w))

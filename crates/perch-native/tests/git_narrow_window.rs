@@ -276,6 +276,92 @@ fn scenario(rig: &mut Rig) {
         "{diff:?}"
     );
 
+    // Scrolled sideways, the gutter (change bar, line number and the room for the hover `＋`) stays where it is and
+    // only the code moves: the pixels of the long line's gutter are the same, those of its code are not.
+    let frame = |h: &mut Harness| {
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+            let _ = window.draw(cx);
+            window.render_to_image().expect("offscreen render")
+        })
+        .unwrap()
+    };
+    let long_line = records(&mut h)
+        .into_iter()
+        .find(|r| r.name == "git-diff-line@1")
+        .unwrap()
+        .bounds;
+    let scale = 2.;
+    let strip = |image: &image::RgbaImage, from: f32, to: f32| {
+        let (top, bottom) = (
+            f32::from(long_line.top()) * scale,
+            f32::from(long_line.bottom()) * scale,
+        );
+        let mut pixels = Vec::new();
+        for y in top as u32 + 2..bottom as u32 - 2 {
+            for x in (from * scale) as u32..(to * scale) as u32 {
+                pixels.push(*image.get_pixel(x, y));
+            }
+        }
+        pixels
+    };
+    let left = f32::from(long_line.left());
+    let (gutter, code) = ((left, left + 44.), (left + 80., left + 280.));
+    let before = frame(&mut h);
+    let over = records(&mut h)
+        .into_iter()
+        .find(|r| r.name == "git-diff")
+        .unwrap()
+        .bounds
+        .center();
+    dispatch(
+        &mut h,
+        PlatformInput::Scroll(ScrollEvent {
+            source: ScrollSource::Pointer,
+            position: over,
+            delta: ScrollDelta::Pixels(point(px(-100.), px(0.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        }),
+    );
+    h.settle();
+    let after = frame(&mut h);
+    assert!(
+        strip(&before, gutter.0, gutter.1) == strip(&after, gutter.0, gutter.1),
+        "the gutter stays put while the code scrolls sideways"
+    );
+    assert!(
+        strip(&before, code.0, code.1) != strip(&after, code.0, code.1),
+        "the code scrolled sideways"
+    );
+    dispatch(
+        &mut h,
+        PlatformInput::Scroll(ScrollEvent {
+            source: ScrollSource::Pointer,
+            position: over,
+            delta: ScrollDelta::Pixels(point(px(100.), px(0.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        }),
+    );
+    h.settle();
+
+    // Hovering a line shows its `＋` in the gutter (saved with PERCH_GIT_SHOTS).
+    let hovered = records(&mut h)
+        .into_iter()
+        .find(|r| r.name == "git-diff-line@3")
+        .unwrap()
+        .bounds;
+    dispatch(
+        &mut h,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(hovered.left() + px(20.), hovered.center().y),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }),
+    );
+    h.settle();
+    shot(&mut h, "hover");
+
     // A comment's field and its saved card are rows of the diff's own list: they stay under their line while the
     // diff scrolls, down the list with it and not sideways with the lines.
     let rect = |h: &mut Harness, name: &str| {
