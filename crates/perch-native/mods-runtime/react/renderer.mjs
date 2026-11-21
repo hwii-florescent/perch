@@ -350,6 +350,23 @@ export function mount(perch, Component, options = {}) {
       render();
       return true;
     },
+    /** The id of the innermost element whose last known box (measured, or recorded at a press) holds the window
+     * point (`x`, `y`), or null. A press outside an overlay reaches the document before the element beneath it is
+     * pressed (GPUI calls an outside listener first), so this is how the document's press names its target. */
+    targetAt(x, y) {
+      let best = null;
+      let area = Infinity;
+      const walk = (node) => {
+        const box = node.getBoundingClientRect?.();
+        if (box && box.width > 0 && box.height > 0 && x >= box.left && x < box.right && y >= box.top && y < box.bottom && box.width * box.height <= area) {
+          best = node;
+          area = box.width * box.height;
+        }
+        for (const child of node.children ?? []) walk(child);
+      };
+      walk(document.documentElement);
+      return best?.id ?? null;
+    },
     /** The engine's box for node `id` (window coordinates, logical px), for `getBoundingClientRect`. */
     setBounds(id, box) {
       const node = byId(id);

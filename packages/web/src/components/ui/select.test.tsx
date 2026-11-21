@@ -98,21 +98,6 @@ it("a press inside the list is not an outside press for a menu around the select
   } finally { document.removeEventListener("mousedown", outside); }
 });
 
-it("pressing the trigger again closes the list, even when the press reaches the document as a press on the body", async () => {
-  act(() => root.render(<Harness />));
-  const trigger = host.querySelector<HTMLElement>('[data-testid="pick"]')!;
-  trigger.getBoundingClientRect = () => ({ left: 10, right: 110, top: 10, bottom: 40, width: 100, height: 30, x: 10, y: 10, toJSON() {} });
-  await openDropdown(trigger);
-  const press = (x: number) => act(async () => { document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x, clientY: 20 })); });
-  await press(50); // the native runtime's press on the trigger: the body is its target
-  expect(listbox()).not.toBeNull(); // the trigger's own click closes it
-  await act(async () => trigger.click());
-  expect(listbox()).toBeNull();
-  await openDropdown(trigger);
-  await press(300); // a press elsewhere still closes it
-  expect(listbox()).toBeNull();
-});
-
 it("a click on an option does not reach the select's React ancestors through the portal", async () => {
   const ancestor = vi.fn();
   act(() => root.render(<div onClick={ancestor}><Harness /></div>));

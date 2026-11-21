@@ -123,7 +123,11 @@ impl Rig {
     }
 
     fn record(&mut self, name: &str) -> Option<ProbeRecord> {
-        self.draw().into_iter().find(|r| r.name == name)
+        // A node with a test id the parity names do not list is named `~n<id>:<test id>`.
+        let suffixed = format!(":{name}");
+        self.draw()
+            .into_iter()
+            .find(|r| r.name == name || (r.name.starts_with('~') && r.name.ends_with(&suffixed)))
     }
 
     /// The keys of the records named `name:<key>`, top to bottom.
@@ -891,8 +895,55 @@ export default screen("select", Demo, {{ container: {{ width: "100%", height: "1
         "a second press on the trigger closes the list"
     );
     rig.press("escape");
+    menu_toggle(rig, &slot);
     let _ = std::fs::remove_dir_all(&slot);
     println!("readback: ok");
+}
+
+/// A menu that listens for a press outside itself on the document, as the stock menus do (not through the SDK's
+/// dismiss hook): a second press on its trigger closes it, as in a browser, where that press is the trigger's.
+fn menu_toggle(rig: &mut Rig, slot: &std::path::Path) {
+    std::fs::write(
+        slot.join("main.js"),
+        r#"import { screen } from "./screen.js";
+import { jsx, jsxs } from "react/jsx-runtime";
+import { useEffect, useRef, useState } from "react";
+function Demo() {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
+  const panel = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event) => {
+      if (panel.current?.contains(event.target) || trigger.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+  return jsxs("div", { children: [
+    jsx("button", { ref: trigger, "data-testid": "menu-trigger", style: { position: "absolute", left: 40, top: 200, width: 90, height: 28 }, onClick: () => setOpen(!open), children: "Menu" }),
+    open && jsx("div", { ref: panel, "data-testid": "menu-panel", onClick: () => {}, style: { position: "absolute", left: 40, top: 232, width: 140, height: 60 }, children: "Items" }),
+  ] });
+}
+export default screen("select", Demo, { container: { width: "100%", height: "100%" } });
+"#,
+    )
+    .unwrap();
+    rig.cx.advance_clock(POLL * 2);
+    rig.ws(|ws, window, cx| ws.run_command("global.help", None, window, cx))
+        .unwrap();
+    rig.draw();
+    rig.click("menu-trigger");
+    rig.draw();
+    assert!(rig.record("menu-panel").is_some(), "the menu opens");
+    rig.click("menu-trigger");
+    rig.draw();
+    assert!(
+        rig.record("menu-panel").is_none(),
+        "a second press on its trigger closes it"
+    );
+    rig.press("escape");
 }
 
 fn link(
@@ -1120,6 +1171,14 @@ fn new_session(rig: &mut Rig) {
     assert!(rig.open_screens().is_empty(), "Escape closed it");
     assert!(rig.terminal_focused());
 
+    // The "+" again closes it: the press is the trigger's, not a press outside that the click then undoes.
+    rig.press(cmd_t);
+    rig.click("tab-new");
+    assert!(
+        rig.open_screens().is_empty(),
+        "a second press on the + closes the menu: {:?}",
+        rig.open_screens()
+    );
     // A press outside closes it, and nothing beneath takes that press.
     rig.press(cmd_t);
     let before = rig.opened.borrow().len();
