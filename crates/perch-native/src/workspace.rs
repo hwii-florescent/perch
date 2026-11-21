@@ -52,7 +52,7 @@ use crate::terminal::clipboard::{Clipboard, SystemClipboard};
 use crate::terminal::links::{open_in_system, Target};
 use crate::terminal::{Status, TerminalEvent, TerminalView};
 use crate::ui::{
-    hint, LaunchFailed, OpenSession, Sidebar, DIM_COLOR, MAIN_BG, SIDEBAR_BG, TITLE_COLOR,
+    hint, LaunchFailed, OpenSession, Sidebar, DIM_COLOR, SIDEBAR_BG, TITLE_COLOR,
 };
 use crate::zoom::Zoom;
 use futures::channel::mpsc::UnboundedSender;
@@ -125,7 +125,6 @@ fn reattach_delay(attempt: u32) -> Duration {
 const SPLIT_WAIT: Duration = Duration::from_secs(20);
 pub const TAB_BAR_HEIGHT: f32 = 30.;
 const OVERLAY_BORDER: u32 = 0x3a3a42;
-const PANE_FOCUS: u32 = 0x4a4a55;
 const PANE_GAP: f32 = 6.;
 
 /// Finds the core to attach a terminal to, each time one is opened: the core may have
@@ -4937,7 +4936,7 @@ impl Workspace {
             .overflow_hidden()
             .rounded_md()
             .border_1()
-            .border_color(rgb(if focused { PANE_FOCUS } else { MAIN_BG }))
+            .border_color(self.tokens(cx).pane_frame(focused))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),

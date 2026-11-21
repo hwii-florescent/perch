@@ -224,6 +224,7 @@ pub struct Tokens {
     pub card: Rgba,
     pub surface_0: Rgba,
     pub surface_1: Rgba,
+    pub overlay_0: Rgba,
     pub overlay_1: Rgba,
     pub text: Rgba,
     pub subtext: Rgba,
@@ -243,12 +244,25 @@ impl Tokens {
             card: token("card-bg"),
             surface_0: token("surface-0"),
             surface_1: token("surface-1"),
+            overlay_0: token("overlay-0"),
             overlay_1: token("overlay-1"),
             text: token("text"),
             subtext: token("subtext-0"),
             panel: token("panel-bg"),
             accent: token("accent"),
             yellow: token("yellow"),
+        }
+    }
+}
+
+impl Tokens {
+    /// The colour of a pane's 1 px frame: the palette's border colour while it holds the focus, the card's own
+    /// otherwise (so it does not show). A colour fixed for the dark theme read as a black outline on a light one.
+    pub fn pane_frame(&self, focused: bool) -> Rgba {
+        if focused {
+            self.overlay_0
+        } else {
+            self.card
         }
     }
 }
@@ -492,6 +506,23 @@ pub fn resize_handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A focused pane's frame is the palette's border colour in every theme, not one colour for the dark theme:
+    /// on the light theme a fixed dark frame was a black outline no other border there is.
+    #[test]
+    fn a_panes_frame_follows_the_theme() {
+        use crate::mods::theme;
+        for name in theme::names() {
+            let theme = theme::resolve(name);
+            let tokens = Tokens::of(&theme);
+            let hex = |c: Rgba| format!("#{:02x}{:02x}{:02x}", (c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8);
+            assert_eq!(hex(tokens.pane_frame(true)), theme.token("overlay-0").unwrap(), "{name}");
+            assert_eq!(tokens.pane_frame(false), tokens.card, "{name}");
+        }
+        let (dark, light) = (Tokens::of(&theme::resolve("perch")), Tokens::of(&theme::resolve("catppuccin-latte")));
+        assert_ne!(dark.pane_frame(true), light.pane_frame(true));
+        assert!(light.pane_frame(true).r > 0.4, "a light theme's frame is not near black");
+    }
 
     #[test]
     fn the_drawer_opens_on_the_tab_it_last_showed() {

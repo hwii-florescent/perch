@@ -480,7 +480,7 @@ impl Workspace {
                 .overflow_hidden()
                 .rounded_md()
                 .border_1()
-                .border_color(rgb(if focused { PANE_FOCUS } else { MAIN_BG }))
+                .border_color(self.tokens(cx).pane_frame(focused))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),

@@ -21,7 +21,6 @@ pub use crate::workspace::Workspace;
 pub const TITLE_COLOR: u32 = 0xeeeeee;
 pub(crate) const DIM_COLOR: u32 = 0x8a8a90;
 pub(crate) const SIDEBAR_BG: u32 = 0x1c1c1f;
-pub(crate) const MAIN_BG: u32 = 0x131315;
 pub(crate) const SELECTED_BG: u32 = 0x2a2a30;
 pub const SIDEBAR_WIDTH: f32 = 240.;
 
