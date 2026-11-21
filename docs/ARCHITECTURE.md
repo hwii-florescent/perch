@@ -677,6 +677,20 @@ contract the tests hold it to.
   task's first sentence cut to about 40 characters (`sub_sessions::session_name`). It is written as the
   session's auto-title (`cli_title`), so the sidebar, tabs, `perch list` and the notes show it and a
   person's rename (`title_override`) still wins. A suggestion keeps its name until Start.
+- *Effort and what started.* `perch spawn|suggest --effort` (and the Start card's Options) set the
+  reasoning effort at launch from each harness's own list (`sub_sessions::effort_levels`: Claude Code
+  2.1.330 `--effort`, codex-cli 0.166.0 `-c model_reasoning_effort`, Pi 1.5.0 and OMP 19.1.0
+  `--thinking`); a level the harness does not take, or a harness with none, is refused, never dropped,
+  and only a listed level reaches argv. The request is kept (`sub_sessions.effort`, `suggestions.effort`);
+  `perch list` and the family strip show `requested` beside `effective` (the provider's own report;
+  unreported fields stay empty).
+- *`perch report --outcome|--files`* are kept with the report and shown as the agent's claim.
+  *`perch open <path>[:line]|--diff`* is scoped to the agent's Workspace (`server/agent_open.rs`) and
+  broadcast as `open.request` (`open.v1`); the native window opens a preview or review tab without
+  raising the app (the line is carried, the editor cannot take it yet).
+- *The guide* (`perchd/src/guide.rs`) is a core under 120 lines plus `perch guide <topic>`
+  (`commands`, `memory`, `mods`, `showing`). `perch mod dom|status|shot|check|do` are answered only by the
+  Tauri app's page, not by the native window.
 - *No wake cap* (owner decision 2026-11-09). Reports and quiet-child notes keep reaching the lead
   throughout a run, subject to the existing process and input checks. The legacy
   `runLimits.wakes` / `maxLeadWakesPerRun` setting and historical delivery counts no longer gate
