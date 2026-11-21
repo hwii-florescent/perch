@@ -1,7 +1,7 @@
 /**
  * Live check of messages between sessions of a run (`perch send`, `inbox`, status notes): a Claude
  * lead (haiku) that a person has just spoken to starts a child (Codex luna by default) whose task
- * is to report and message the lead; the message and the child's status note reach the lead only
+ * is to message the lead and then `perch report`; the message and the note of that report reach the lead only
  * once it is idle (the Claude path: input lease and a verified empty prompt, confirmed by its own
  * hook); then the lead messages the idle child (the Codex path: a bridge turn, never into a busy
  * turn) and the child acts on it. What the core recorded is read from its SQLite file, not from what
@@ -54,6 +54,7 @@ test("a child's message and status reach an idle lead, and the lead's message re
   const stamp = Date.now().toString(36).toUpperCase();
   const upMarker = `UP${stamp}`;
   const downMarker = `DOWN${stamp}`;
+  const reportMarker = `DONE${stamp}`;
   const port = await freePort();
   let core: ChildProcess | undefined;
   let log: number | undefined;
@@ -99,7 +100,7 @@ test("a child's message and status reach an idle lead, and the lead's message re
     // The person speaks. The lead starts a child whose whole task is two commands, then goes idle.
     await send(
       "Use the shell and no other tools. Run exactly: " +
-      `perch spawn --agent ${CHILD_AGENT} --model ${CHILD_MODEL} --task Run the shell command perch send ${lead} ${upMarker} and then stop. Use no other tools. ` +
+      `perch spawn --agent ${CHILD_AGENT} --model ${CHILD_MODEL} --task Run the shell command perch send ${lead} ${upMarker}, then the shell command perch report ${reportMarker}, and then stop. Use no other tools. ` +
       "Then reply with the one word spawned and nothing else. Later, if a message headed Perch message or Sub-session reports arrives, reply with the one word noted and run no tools.",
     );
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(1, { timeout: 60_000 });
@@ -116,9 +117,10 @@ test("a child's message and status reach an idle lead, and the lead's message re
     expect(sql(fixture, `select body from agent_mail where kind = 'message' and sender_session_id = '${child}'`)).toContain(upMarker);
     // A delivery to a lead spends one automatic wake; no person spoke in between.
     expect(Number(sql(fixture, `select wakes from agent_mail_wakes where lead_session_id = '${lead}'`))).toBeGreaterThanOrEqual(1);
-    // The child finished its turn: the lead is told so in Perch's words, once the lead is idle and no child works.
+    // The child's own `perch report` reaches the lead as Perch's note, quoting the report. A finished turn alone queues no
+    // note (ARCHITECTURE, "A finished turn wakes no lead"), so the child's task ends with a report.
     await expect.poll(() => sql(fixture, `select state from agent_mail where kind = 'note' and sender_session_id = '${child}' order by created_at desc limit 1`), { timeout: 240_000, intervals: [2_000] }).toBe("delivered");
-    expect(sql(fixture, `select body from agent_mail where kind = 'note' and sender_session_id = '${child}' order by created_at desc limit 1`)).toContain("finished its turn");
+    expect(sql(fixture, `select body from agent_mail where kind = 'note' and sender_session_id = '${child}' order by created_at desc limit 1`)).toContain(`reported: ${reportMarker}`);
     // The lead saw both as Perch's quoted text, not as something a person typed, and its view still holds control.
     await expect(box).toBeEnabled();
     // (Slice 9b: each is a card titled with its sender, not the envelope's text.)
@@ -140,7 +142,10 @@ test("a child's message and status reach an idle lead, and the lead's message re
     await expect(family).toBeVisible({ timeout: 30_000 });
     await expect(family.getByTestId("native-cli-family-state")).toHaveText(/^(Idle|Finished its turn)$/, { timeout: 30_000 });
     await expect(family.getByTestId("native-cli-family-report")).toContainText(`Reported: ${downMarker}`);
-    await expect(family.getByTestId("native-cli-family-latest")).toContainText("You wrote");
+    // The latest line is the newest message between the two, whoever sent it (a child may answer with a message of its
+    // own after the lead's); notes are Perch's words and never the latest line.
+    const newest = sql(fixture, `select sender_session_id from agent_mail where kind = 'message' and ((sender_session_id = '${lead}' and target_session_id = '${child}') or (sender_session_id = '${child}' and target_session_id = '${lead}')) order by created_at desc limit 1`);
+    await expect(family.getByTestId("native-cli-family-latest")).toContainText(newest === lead ? "You wrote" : "It wrote");
     // No message was written twice and none was left half-handled.
     expect(sql(fixture, "select count(*) from agent_mail where state in ('delivering', 'unconfirmed')")).toBe("0");
     const everywhere = [await ui.innerText(), execFileSync("ps", ["-axo", "command"], { encoding: "utf8" }), fs.readFileSync(path.join(fixture, "core.log"), "utf8")].join("\n");

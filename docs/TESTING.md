@@ -223,14 +223,15 @@ Useful existing coverage (not a claim of a fresh passing run):
   session file/id and `--session` keeps it. Codex and OMP resets are not probed.
 - `agent-mail.spec.ts` (same config; needs `perch` beside the core; `PERCH_E2E_CHILD=claude` for a haiku
   child, the default is a luna Codex one): a haiku lead starts a child whose task is `perch send` to the
-  lead; the window stays open on the lead (its view holds the input lease; delivery rides it unchanged);
-  the child's message and its status note reach the lead (delivered, confirmed by Claude's own
-  hook, one wake spent) and the chat shows both as `Perch message from` and `Perch status
+  lead, then `perch report`; the window stays open on the lead (its view holds the input lease; delivery rides it unchanged);
+  the child's message and the note of its report reach the lead (delivered, confirmed by Claude's own
+  hook, one wake spent; a finished turn alone queues no note) and the chat shows both as `Perch message from` and `Perch status
   from` user rows, then the lead messages the idle child, which acts on it (its `perch report` carries
   the marker). Assertions read the core's SQLite file; nothing may be left `delivering` or `unconfirmed`.
   The same run checks slice 6: the sidebar row of the child is nested under its lead's (`data-sub-session`)
   and the family strip above the composer shows the child's state, `Reported: <marker>` (its own report)
-  and `You wrote` for the lead's message. Verified (haiku child, ~30 s each run); Codex, Pi and OMP receivers
+  and `You wrote` or `It wrote` for the newest message between them. Verified (haiku child, ~30 s each run; re-run
+  2026-11-21 after the note step moved to the child's `perch report`); Codex, Pi and OMP receivers
   were not run live, nor a child waiting on a person (jsdom and a booted-core WebSocket test cover it).
 - `family-actions.spec.ts` (same config; needs `perch` beside the core): a haiku lead starts a haiku child with a
   slow four-`sleep` task; from the lead's open chat the person steers it mid-turn (`Steer confirmed` needs
@@ -283,7 +284,7 @@ Useful existing coverage (not a claim of a fresh passing run):
   first message reads); **found live:** Claude records a delivered banner between `<pasted_content id="N">` lines, which
   the first card parser did not look through. Not covered live: Do it here, Options, Start all, Codex/Pi/OMP receivers
   for sender cards, and inbound control (slice 9d: unit, HTTP/socket and jsdom tests only). `agent-mail.spec.ts` now
-  looks for sender cards instead of envelope text and was **not re-run** after that change.
+  looks for sender cards instead of envelope text; re-run and passing 2026-11-21.
 - `memory-live.spec.ts` (same config; needs `perch` beside the core; run outside a Perch shell, e.g. `env -u
   PERCH_SESSION -u PERCH_SHELL -u PERCH_TOKEN -u PERCH_USER_ZDOTDIR npx playwright test -c native-composer.config.ts
   memory-live.spec.ts`; haiku only, two short turns): a lead runs `perch memory write live-check.md`; the file is under
