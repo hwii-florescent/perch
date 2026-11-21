@@ -1100,6 +1100,31 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             })
         ]
     }));
+    // Where this review's comments go. Narrow, it takes a row of its own under the header's buttons (DOM order: the native
+    // layout has no `order`).
+    const sessionPicker = sessions.length > 0 && (
+    /* The packet is sent to this agent session, only on an explicit Send. */
+    _jsxs("label", {
+        className: `${TB_FIELD} min-w-[7rem] shrink`,
+        style: narrow ? { flex: "1 1 100%" } : undefined,
+        title: "Send review comments to this agent session",
+        children: [
+            _jsx("span", {
+                className: "shrink-0",
+                children: "To"
+            }),
+            _jsx(Select, {
+                ariaLabel: "Send to agent session",
+                testId: "git-review-session",
+                className: `${TB_INPUT} min-w-0 max-w-[12rem]`,
+                value: selectedSessionId ?? "",
+                onChange: (value) => setSelectedSessionId(value || undefined),
+                options: [
+                    { value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: `${session.title}${session.agent ? ` · ${session.agent}` : ""}` }))
+                ]
+            })
+        ]
+    }));
     return (_jsxs("section", {
         ref: rootRef,
         className: "workspace-git",
@@ -1107,11 +1132,11 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
         "aria-label": "Git and review",
         children: [
             _jsxs("header", {
-                className: "flex shrink-0 items-center gap-2 px-[0.7rem] py-[0.4rem]",
+                className: "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-[0.3rem] px-[0.7rem] py-[0.4rem]",
                 title: `${workspaceName || "Workspace"} · ${workspaceId}`,
                 children: [
                     _jsxs("div", {
-                        className: "flex min-w-0 flex-1 items-center gap-2",
+                        className: "flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden",
                         title: status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined,
                         children: [
                             _jsx("strong", {
@@ -1140,28 +1165,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                             })
                         ]
                     }),
-                    sessions.length > 0 && (
-                    /* Where this review's comments go: the packet is sent to this agent session, only on an explicit Send. */
-                    _jsxs("label", {
-                        className: `${TB_FIELD} min-w-[7rem] shrink`,
-                        title: "Send review comments to this agent session",
-                        children: [
-                            _jsx("span", {
-                                className: "shrink-0",
-                                children: "To"
-                            }),
-                            _jsx(Select, {
-                                ariaLabel: "Send to agent session",
-                                testId: "git-review-session",
-                                className: `${TB_INPUT} min-w-0 max-w-[12rem]`,
-                                value: selectedSessionId ?? "",
-                                onChange: (value) => setSelectedSessionId(value || undefined),
-                                options: [
-                                    { value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: `${session.title}${session.agent ? ` · ${session.agent}` : ""}` }))
-                                ]
-                            })
-                        ]
-                    })),
+                    !narrow && sessionPicker,
                     _jsx("span", {
                         className: cn(CONNECTION, statusState === "ready" ? CONNECTION_READY : statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE),
                         role: "status",
@@ -1187,7 +1191,8 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         label: "Refresh",
                         testId: "git-refresh",
                         onClick: () => { actions.refreshStatus(); actions.listComments(); }
-                    })
+                    }),
+                    narrow && sessionPicker
                 ]
             }),
             _jsxs("div", {
@@ -1220,7 +1225,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                             ]
                                         })
                                     }),
-                                    _jsx("label", {
+                                    (!narrow || preset === "lastAgentTurn") && _jsx("label", {
                                         className: TB_FIELD,
                                         title: "Whose last agent turn the comparison uses",
                                         children: _jsx(Select, {
@@ -1315,7 +1320,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                                 pressed: ignoreWhitespace,
                                                 onClick: () => setIgnoreWhitespace(!ignoreWhitespace)
                                             }),
-                                            canChooseLayout && _jsx("label", {
+                                            canChooseLayout && !narrow && _jsx("label", {
                                                 className: TB_FIELD,
                                                 title: "Diff layout",
                                                 children: _jsx(Select, {

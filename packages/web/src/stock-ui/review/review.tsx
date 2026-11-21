@@ -988,22 +988,26 @@ export function WorkspaceGitReview({
     </aside>
   );
 
+  // Where this review's comments go. Narrow, it takes a row of its own under the header's buttons (DOM order: the native
+  // layout has no `order`).
+  const sessionPicker = sessions.length > 0 && (
+    /* The packet is sent to this agent session, only on an explicit Send. */
+    <label className={`${TB_FIELD} min-w-[7rem] shrink`} style={narrow ? { flex: "1 1 100%" } : undefined} title="Send review comments to this agent session">
+      <span className="shrink-0">To</span>
+      <Select ariaLabel="Send to agent session" testId="git-review-session" className={`${TB_INPUT} min-w-0 max-w-[12rem]`} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: `${session.title}${session.agent ? ` · ${session.agent}` : ""}` }))]} />
+    </label>
+  );
+
   return (
     <section ref={rootRef} className="workspace-git" data-testid="workspace-git-review" aria-label="Git and review">
-      <header className="flex shrink-0 items-center gap-2 px-[0.7rem] py-[0.4rem]" title={`${workspaceName || "Workspace"} · ${workspaceId}`}>
-        <div className="flex min-w-0 flex-1 items-center gap-2" title={status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined}>
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-[0.3rem] px-[0.7rem] py-[0.4rem]" title={`${workspaceName || "Workspace"} · ${workspaceId}`}>
+        <div className="flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden" title={status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined}>
           <strong className="min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap">{status ? status.branch || "Detached HEAD" : workspaceName || "Changes"}</strong>
           {status && <span className="shrink-0 text-yellow [font-family:var(--font-mono)] text-[0.66rem]">{shortHash(status.head)}</span>}
           {(status?.ahead ?? 0) > 0 && <span className="shrink-0 text-[0.68rem] text-green" title={`${status?.ahead} ahead`}>↑{status?.ahead}</span>}
           {(status?.behind ?? 0) > 0 && <span className="shrink-0 text-[0.68rem] text-yellow" title={`${status?.behind} behind`}>↓{status?.behind}</span>}
         </div>
-        {sessions.length > 0 && (
-          /* Where this review's comments go: the packet is sent to this agent session, only on an explicit Send. */
-          <label className={`${TB_FIELD} min-w-[7rem] shrink`} title="Send review comments to this agent session">
-            <span className="shrink-0">To</span>
-            <Select ariaLabel="Send to agent session" testId="git-review-session" className={`${TB_INPUT} min-w-0 max-w-[12rem]`} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: `${session.title}${session.agent ? ` · ${session.agent}` : ""}` }))]} />
-          </label>
-        )}
+        {!narrow && sessionPicker}
         <span className={cn(CONNECTION, statusState === "ready" ? CONNECTION_READY : statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE)} role="status">
           {statusState === "loading" ? "Updating…" : statusState === "error" ? "Status unavailable" : status?.dirty ? "Dirty" : "Clean"}
         </span>
@@ -1011,6 +1015,7 @@ export function WorkspaceGitReview({
           ? <IconButton icon="files" label={showRail ? "Show diff" : "Show files"} testId="git-rail-toggle" pressed={showRail} onClick={() => setNarrowView(showRail ? "diff" : "files")} />
           : <IconButton icon="files" label={railOpen ? "Hide files" : "Show files"} testId="git-rail-toggle" pressed={railOpen} onClick={() => setRailOpen(!railOpen)} />}
         <IconButton icon="refresh" label="Refresh" testId="git-refresh" onClick={() => { actions.refreshStatus(); actions.listComments(); }} />
+        {narrow && sessionPicker}
       </header>
 
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden" style={narrow ? { flexDirection: "column" } : undefined}>
@@ -1029,13 +1034,13 @@ export function WorkspaceGitReview({
                   { value: "compare", label: "Another ref…" },
                 ]} />
             </label>
-            <label className={TB_FIELD} title="Whose last agent turn the comparison uses">
+            {(!narrow || preset === "lastAgentTurn") && <label className={TB_FIELD} title="Whose last agent turn the comparison uses">
               <Select className={TB_INPUT} testId="git-turn-session" ariaLabel="Turn session" value={agentSessionId ?? ""} onChange={(value) => {
                 chooseTarget("workingTree");
                 actions.selectAgentSession(value || undefined);
               }}
                 options={[{ value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: `${session.title} · ${session.agent ?? "agent"}` }))]} />
-            </label>
+            </label>}
             <label className={`${TB_FIELD} min-w-[8rem] flex-1`} title="File">
               <Select
                 className={`${TB_INPUT} min-w-0 flex-1`}
@@ -1061,7 +1066,7 @@ export function WorkspaceGitReview({
               <IconButton icon="untracked" label="Untracked files" pressed={includeUntracked} onClick={() => setIncludeUntracked(!includeUntracked)} />
               <IconButton icon="wrap" label="Wrap lines" pressed={wrapLines} onClick={() => setWrapLines(!wrapLines)} />
               <IconButton icon="whitespace" label="Ignore whitespace" pressed={ignoreWhitespace} onClick={() => setIgnoreWhitespace(!ignoreWhitespace)} />
-              {canChooseLayout && <label className={TB_FIELD} title="Diff layout"><Select className={`${TB_INPUT} w-[5.2rem]`} testId="git-diff-layout" ariaLabel="Diff layout" value={diffLayout} onChange={(value) => setDiffLayout(value as "auto" | "unified" | "split")} options={[{ value: "auto", label: "Auto" }, { value: "unified", label: "Unified" }, { value: "split", label: "Split" }]} /></label>}
+              {canChooseLayout && !narrow && <label className={TB_FIELD} title="Diff layout"><Select className={`${TB_INPUT} w-[5.2rem]`} testId="git-diff-layout" ariaLabel="Diff layout" value={diffLayout} onChange={(value) => setDiffLayout(value as "auto" | "unified" | "split")} options={[{ value: "auto", label: "Auto" }, { value: "unified", label: "Unified" }, { value: "split", label: "Split" }]} /></label>}
               <label className={TB_FIELD} title="Context lines"><Select className={`${TB_INPUT} w-[3.6rem]`} ariaLabel="Context" value={String(contextLines)} onChange={(value) => setContextLines(Number(value))} options={[{ value: "0", label: "±0" }, { value: "3", label: "±3" }, { value: "8", label: "±8" }]} /></label>
             </div>
           </div>

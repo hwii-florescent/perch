@@ -1,0 +1,247 @@
+//! The Git screen in a narrow drawer (about 300 px), against a real perch-core and a scratch Git repository.
+//! Nothing in the header or the toolbar overlaps or runs past the screen's edge: the commit hash sits beside the
+//! branch (it was drawn under the session picker), and the session picker takes a row of its own.
+//!
+//! `PERCH_GIT_SHOTS=dir` saves the window's frame.
+
+mod common;
+
+use common::{Harness, Rig};
+use gpui::{
+    point, px, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    Window,
+};
+use gpui_shell::probe::{self, ProbeRecord};
+use perch_native::client::follow;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+fn git(repo: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(repo)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?}");
+}
+
+fn records(h: &mut Harness) -> Vec<ProbeRecord> {
+    h.cx.run_until_parked();
+    h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+        probe::clear();
+        window.refresh();
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    probe::records().into_values().collect()
+}
+
+fn dispatch(h: &mut Harness, input: PlatformInput) {
+    h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+        window.dispatch_event(input, cx);
+    })
+    .unwrap();
+}
+
+/// A press at `from`, the pointer dragged to `to` and let go there.
+fn drag(h: &mut Harness, from: (f32, f32), to: (f32, f32)) {
+    let at = |(x, y): (f32, f32)| point(px(x), px(y));
+    dispatch(
+        h,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at(from),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+    for step in 1..=10 {
+        let x = from.0 + (to.0 - from.0) * step as f32 / 10.;
+        dispatch(
+            h,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: at((x, from.1)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }),
+        );
+    }
+    dispatch(
+        h,
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at(to),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+    );
+    h.settle();
+}
+
+fn shot(h: &mut Harness, name: &str) {
+    let Some(dir) = std::env::var_os("PERCH_GIT_SHOTS") else {
+        return;
+    };
+    let image =
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+            let _ = window.draw(cx);
+            window.render_to_image().expect("offscreen render")
+        })
+        .unwrap();
+    image
+        .save(Path::new(&dir).join(format!("{name}.png")))
+        .unwrap();
+}
+
+fn main() {
+    common::run("git_narrow_window", scenario);
+}
+
+fn scenario(rig: &mut Rig) {
+    let repo = rig.scratch.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("long.txt"), "short\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let long = "a very long line that goes on well past the edge of a narrow drawer ".repeat(6);
+    std::fs::write(repo.join("long.txt"), format!("short\n{long}\n")).unwrap();
+    let folder = repo.to_string_lossy().into_owned();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_, core) = rig.start_core(&runtime);
+    runtime.block_on(async {
+        let mut connection = core.connect().await.expect("connect");
+        connection.create_project(&folder).await.expect("project");
+        let session_id = connection
+            .create_session(Some(&folder), None)
+            .await
+            .expect("session");
+        let terminal = connection
+            .open_terminal(&session_id, 80, 24)
+            .await
+            .expect("terminal");
+        connection.release_terminal(&terminal).await.unwrap();
+    });
+    let (commands, command_rx) = futures::channel::mpsc::unbounded();
+    let (update_tx, updates) = futures::channel::mpsc::unbounded();
+    let followed = core.clone();
+    let follower = runtime.spawn(follow(
+        move || Ok(followed.clone()),
+        command_rx,
+        update_tx,
+        Duration::from_millis(100),
+    ));
+    let mut h = Harness::new(core, commands, updates);
+    let workspace = h.window.entity(&h.cx).unwrap();
+    let window = h.window;
+    let mods_dir = rig.scratch.join("native-mods");
+    h.cx.update(|cx| perch_native::mods::start_in(mods_dir, &workspace, window.into(), cx));
+
+    let mut id = String::new();
+    h.wait("the workspace, with Git offered", |h| {
+        let found = h.ws(|ws, cx| {
+            let model = ws.sidebar().read(cx).model();
+            let w = model.store.workspaces.iter().find(|w| w.path == folder)?;
+            perch_native::git::can_take(model.connected, &model.store, &w.id).then(|| w.id.clone())
+        });
+        found.map(|found| id = found).is_some()
+    });
+    h.window
+        .update(&mut h.cx, |ws, window, cx| {
+            ws.run_command(
+                "workspace.git",
+                Some(&serde_json::json!({ "id": id })),
+                window,
+                cx,
+            )
+        })
+        .unwrap()
+        .expect("workspace.git runs");
+    h.wait("the Git screen", |h| {
+        records(h).iter().any(|r| r.name == "review-root")
+    });
+    h.wait("its diff", |h| {
+        records(h).iter().any(|r| r.name == "git-diff-line")
+    });
+    // The drawer's edge dragged until the screen is about 300 px wide.
+    let root = records(&mut h)
+        .into_iter()
+        .find(|r| r.name == "review-root")
+        .unwrap()
+        .bounds;
+    let edge = (f32::from(root.left()) - 4., f32::from(root.center().y));
+    drag(
+        &mut h,
+        edge,
+        (edge.0 + f32::from(root.size.width) - 300., edge.1),
+    );
+    h.wait("the narrow screen", |h| {
+        records(h)
+            .iter()
+            .any(|r| r.name == "review-root" && r.bounds.size.width < px(320.))
+    });
+    shot(&mut h, "narrow");
+
+    // The header's and the toolbar's controls: each inside the screen, none on another.
+    let all = records(&mut h);
+    let root = all.iter().find(|r| r.name == "review-root").unwrap().bounds;
+    let control = |suffix: &str| {
+        all.iter()
+            .find(|r| r.name == suffix || r.name.ends_with(&format!(":{suffix}")))
+            .unwrap_or_else(|| panic!("{suffix} is drawn"))
+            .bounds
+    };
+    let names = [
+        "git-rail-toggle",
+        "git-refresh",
+        "git-review-session",
+        "git-diff-target",
+        "git-diff-file-select",
+    ];
+    for name in names {
+        let b = control(name);
+        assert!(
+            b.left() >= root.left() && b.right() <= root.right(),
+            "{name} inside the screen: {b:?} in {root:?}"
+        );
+    }
+    for (i, a) in names.iter().enumerate() {
+        for b in &names[i + 1..] {
+            let (a_box, b_box) = (control(a), control(b));
+            assert!(
+                !a_box.intersects(&b_box),
+                "{a} {a_box:?} and {b} {b_box:?} overlap"
+            );
+        }
+    }
+    // The commit hash and the branch sit in the header's first row, above the session picker.
+    assert!(control("git-refresh").bottom() <= control("git-review-session").top());
+
+    // The diff keeps to the screen's width: its long line is reached by the diff's own sideways scroll
+    // (`diff_element.rs`), not by the screen growing past the drawer.
+    let diff = control("git-diff");
+    assert!(
+        diff.left() >= root.left() && diff.right() <= root.right(),
+        "{diff:?}"
+    );
+
+    h.close();
+    follower.abort();
+}
