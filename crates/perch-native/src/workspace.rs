@@ -2225,7 +2225,7 @@ impl Workspace {
                 control["id"] = json!(id);
                 want("agent-control", format!("agent-control#{id}"), control);
             }
-            if let Some(props) = self.suggestions_wanted(&id, view.can_stop()) {
+            if let Some(props) = self.suggestions_wanted(&id) {
                 want("terminal-suggestions", format!("terminal-suggestions#{id}"), props);
             }
             if view.find_open() {
@@ -4932,7 +4932,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(div().flex_1().min_h_0().child(body))
-                .child(div().flex_none().h(px(height)).child(bar))
+                .child(div().flex_none().w_full().h(px(height)).child(bar))
                 .into_any_element(),
             _ => body,
         };
@@ -5272,6 +5272,7 @@ impl gpui::Render for Workspace {
         }
         self.screens.realize(&self.screen_focus, window, cx);
         self.ask_for_suggestions(cx);
+        self.refresh_suggestions_dialog(cx);
         let wanted = self.inflow_wanted(cx);
         self.let_go_of_stale_hold(&wanted, cx);
         self.screens.place(wanted.clone(), window, cx);

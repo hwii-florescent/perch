@@ -1,0 +1,5 @@
+{
+  "name": "Terminal decisions",
+  "description": "The web app's stock dialog listing the tasks a lead suggested, to approve or cancel, unchanged, drawn natively through the React runtime.",
+  "runtime": "react"
+}

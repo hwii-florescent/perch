@@ -64,6 +64,7 @@ export const SCREENS = [
   "phone-size",
   "agent-control",
   "terminal-suggestions",
+  "terminal-decisions",
   "files",
   "browser",
   "browser-toolbar",

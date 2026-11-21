@@ -26,14 +26,25 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   as its tooltip and accessible label, so its name keeps the width (about twice as wide at 240 px). Needs you is a
   larger dot with a "!". A lead row keeps its word pill, and the reserved "…" slot stays.
 
-## 2026-11-21 — A lead's suggested tasks sit under its terminal, in its pane only (owner)
+## 2026-11-21 — A lead's suggested tasks are one chip and a dialog (owner)
 
-- In the native Terminal view the suggestion bar (`stock:terminal-suggestions`) is at the bottom of the lead's pane,
-  under the terminal, as the web's cards sit above the chat composer; it was at the top (`e21f67b5`, `340558fa`).
-- It shows only in the pane of the lead session that made the suggestions: never in another tab, a split pane showing
-  a different session, or the drawer.
-- It keeps its reserved height: the terminal gives up that much and its last row stays visible above the bar, never
-  covered (`tests/mods_terminal_suggestions_window.rs`).
+Replaces the earlier bar entries (`e21f67b5`, `340558fa`, `392dd8f3`: a bar of one row per task, with Options, at the
+bottom of the pane), which the owner found confusing, hard to use and too tall.
+
+- In the native Terminal view a lead with tasks waiting for the person shows one compact line at the bottom of its pane,
+  under the terminal: a small chip "Pending decisions (N)" (N = the tasks it suggested that wait), right-aligned, one row
+  high. Its height is reserved, so the terminal's last row is never covered; at 0 nothing is drawn and nothing is
+  reserved. It shows only in the pane of the lead that made the suggestions: never in another tab, a split pane showing a
+  different session, or the drawer. The chat view's cards are unchanged.
+- The chip opens a dialog (the `Dialog` shell, Perch's Select and button tokens) with one row per waiting task: its name
+  (the first line of the task), agent, model and effort, with Approve (Start) and Cancel (Dismiss), which keep the same
+  `suggestion.act` records and limits. A press on a row shows its details: the full task and the agent, model, effort and
+  worktree choices that apply when Approved. The footer has Approve all and Cancel all.
+- Enter approves the focused row, Escape closes and the keyboard goes back to the terminal. Without the input lease
+  Approve is disabled and the dialog says to take control; an unconfirmed or dropped answer is shown as before. The dialog
+  closes by itself when nothing waits.
+- Tests: `tests/mods_terminal_suggestions_window.rs`, and the jsdom tests of `stock-ui/terminal-suggestions` and
+  `stock-ui/terminal-decisions`.
 
 ## 2026-11-21 — Native GPUI is the macOS product; a hosted relay is wanted but unfunded; bots come later (owner)
 

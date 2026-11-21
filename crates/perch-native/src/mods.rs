@@ -260,6 +260,18 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/terminal-suggestions/terminal-suggestions/main.js"),
     ),
     (
+        "terminal-decisions/main.js",
+        include_str!("../mods/terminal-decisions/main.js"),
+    ),
+    (
+        "terminal-decisions/mod.json",
+        include_str!("../mods/terminal-decisions/mod.json"),
+    ),
+    (
+        "terminal-decisions/terminal-decisions/main.js",
+        include_str!("../mods/terminal-decisions/terminal-decisions/main.js"),
+    ),
+    (
         "agent-control/main.js",
         include_str!("../mods/agent-control/main.js"),
     ),

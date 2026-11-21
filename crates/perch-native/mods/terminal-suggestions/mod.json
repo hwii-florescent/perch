@@ -1,5 +1,5 @@
 {
   "name": "Terminal suggestions",
-  "description": "The web app's stock bar of suggested tasks over a lead's terminal, unchanged, drawn natively through the React runtime.",
+  "description": "The web app's stock Pending decisions chip under a lead's terminal, unchanged, drawn natively through the React runtime.",
   "runtime": "react"
 }

@@ -1,11 +1,13 @@
 //! Suggested tasks in the Terminal view: a lead shown as its terminal has no chat to carry the cards a
-//! `perch suggest` left, so the window draws them in a bar under the terminal, at the bottom of its pane (`stock:terminal-suggestions`, one copy
-//! per pane, `terminal-suggestions#<tab id>`, while a task waits there). The bar's height is reserved, never laid over
-//! the terminal: [`LINE`] per row, at most [`VISIBLE`] rows before it scrolls, and [`PANEL`] more while a task's Options
-//! are open, so the terminal's grid shrinks once when the bar comes, again if Options open, and once when it goes. The core owns what the cards say
-//! and what each action does: the window only asks for them (`suggestions.get`, again on `suggestions.changed`) and
-//! puts the person's click to the core on the terminal's own connection, the one that holds the agent's input lease,
-//! as typing in it would (`suggestion.act`; a terminal without the lease refuses, and the bar says to take control).
+//! `perch suggest` left, so the window draws one compact line at the bottom of its pane, under the terminal, while a task
+//! waits: the chip "Pending decisions (N)" (`stock:terminal-suggestions`, one copy per pane,
+//! `terminal-suggestions#<tab id>`). Its height is reserved, never laid over the terminal: [`LINE`] while anything
+//! waits, so the terminal's grid shrinks once when the chip comes and once when it goes. The chip opens the decisions
+//! dialog (`stock:terminal-decisions`, a modal screen: Escape closes it and the keyboard goes back to the terminal),
+//! which lists every waiting task and answers them. The core owns what the cards say and what each action does: the
+//! window only asks for them (`suggestions.get`, again on `suggestions.changed`) and puts the person's click to the
+//! core on the terminal's own connection, the one that holds the agent's input lease, as typing in it would
+//! (`suggestion.act`; a terminal without the lease refuses, and the dialog says to take control).
 
 use super::context_bridge::{settled, within, Answer};
 use super::*;
@@ -16,10 +18,10 @@ const CAPABILITY: &str = "suggestions.v1";
 /// What a click says when the core did not answer in time: the task may have started, so it is never sent again.
 const UNCONFIRMED: &str = "Perch did not confirm it. Check the sub-sessions before starting again.";
 const DROPPED: &str = "The connection was lost. Check the sub-sessions before starting again.";
-/// A row of the bar, the most rows shown before it scrolls, and the Options panel under them (px).
-const LINE: f32 = 32.;
-const VISIBLE: usize = 3;
-const PANEL: f32 = 76.;
+/// The height of the chip's line (px).
+const LINE: f32 = 28.;
+/// The decisions dialog's screen id.
+const DIALOG: &str = "terminal-decisions";
 /// The action fields a screen may name, as `suggestion.act` takes them.
 const FIELDS: [&str; 5] = ["action", "suggestionId", "agent", "model", "effort"];
 
@@ -29,26 +31,20 @@ pub(super) struct Suggestions {
     cards: HashMap<String, Vec<Value>>,
     /// Sessions asked and not yet answered.
     asking: HashSet<String>,
-    /// The task whose Options are open in a session's bar.
-    options: HashMap<String, String>,
+    /// The terminal whose decisions dialog is open.
+    dialog: Option<String>,
 }
 
-/// The rows of a bar (`rowsOf` in the screen): each card's waiting tasks, and one more for a card of several.
-fn rows(cards: &[Value]) -> usize {
+/// The tasks of these cards that wait for the person.
+fn pending(cards: &[Value]) -> usize {
     cards
         .iter()
         .map(|card| {
-            let waiting = card["items"].as_array().map_or(0, |items| {
+            card["items"].as_array().map_or(0, |items| {
                 items.iter().filter(|i| i["state"] == "pending").count()
-            });
-            waiting + usize::from(waiting > 1)
+            })
         })
         .sum()
-}
-
-/// A bar's height: its rows, up to [`VISIBLE`], and the Options panel while one is open.
-fn bar_height(cards: &[Value], options_open: bool) -> f32 {
-    rows(cards).min(VISIBLE) as f32 * LINE + if options_open { PANEL } else { 0. }
 }
 
 /// Whether a card still has a task for the person to answer.
@@ -116,18 +112,6 @@ impl Workspace {
                     .into_iter()
                     .filter(waiting)
                     .collect();
-                // Options of a task that is gone close with it.
-                let gone = ws.suggestions.options.get(&session_id).is_some_and(|open| {
-                    !cards.iter().any(|c: &Value| {
-                        c["items"].as_array().is_some_and(|i| {
-                            i.iter()
-                                .any(|i| i["id"] == *open && i["state"] == "pending")
-                        })
-                    })
-                });
-                if gone {
-                    ws.suggestions.options.remove(&session_id);
-                }
                 ws.suggestions.cards.insert(session_id, cards);
                 cx.notify();
             });
@@ -135,31 +119,74 @@ impl Workspace {
         .detach();
     }
 
-    /// The bar under terminal `id`: its cards, and whether this window may answer them (it holds the terminal's input).
-    pub(super) fn suggestions_wanted(&self, id: &str, can_act: bool) -> Option<Value> {
-        let cards = self.suggestions.cards.get(id).filter(|c| !c.is_empty())?;
-        Some(json!({
-            "id": id, "cards": cards, "canAct": can_act, "options": self.suggestions.options.get(id),
-            "line": LINE, "visible": rows(cards).min(VISIBLE), "panel": PANEL,
-        }))
+    /// The chip under terminal `id`: how many tasks wait, when any does.
+    pub(super) fn suggestions_wanted(&self, id: &str) -> Option<Value> {
+        let count = self.suggestions.cards.get(id).map_or(0, |c| pending(c));
+        (count > 0).then(|| json!({ "id": id, "count": count }))
     }
 
-    /// The height reserved under terminal `id` for its bar, when it has one.
+    /// The height reserved under terminal `id` for its chip, when it has one.
     pub(super) fn suggestions_height(&self, id: &str) -> Option<f32> {
-        let cards = self.suggestions.cards.get(id).filter(|c| !c.is_empty())?;
-        Some(bar_height(cards, self.suggestions.options.contains_key(id)))
+        let cards = self.suggestions.cards.get(id)?;
+        (pending(cards) > 0).then_some(LINE)
     }
 
-    /// The bar's Options for one task of terminal `tab` open, or closed with `None`.
-    pub fn suggestion_options(&mut self, tab: &str, item: Option<String>, cx: &mut Context<Self>) {
-        match item {
-            Some(item) => self.suggestions.options.insert(tab.to_string(), item),
-            None => self.suggestions.options.remove(tab),
+    /// What the decisions dialog of terminal `id` is given: its cards, and whether this window may answer them (it
+    /// holds the terminal's input).
+    fn decisions_props(&self, id: &str, cx: &App) -> Value {
+        let can_act = self
+            .panes
+            .get(id)
+            .and_then(|p| p.view.as_ref())
+            .is_some_and(|view| view.read(cx).can_stop());
+        json!({
+            "id": id, "canAct": can_act,
+            "cards": self.suggestions.cards.get(id).cloned().unwrap_or_default(),
+        })
+    }
+
+    /// The chip's press: opens the decisions dialog of terminal `tab`, while a task waits.
+    pub fn open_suggestions(&mut self, tab: &str, cx: &mut Context<Self>) {
+        if self.suggestions_wanted(tab).is_none() {
+            return;
+        }
+        let props = self.decisions_props(tab, cx);
+        self.suggestions.dialog = Some(tab.to_string());
+        let opened = self.open_screen(
+            DIALOG,
+            props,
+            None,
+            Some(Box::new(|this, _, _, cx| {
+                this.suggestions.dialog = None;
+                cx.notify();
+            })),
+            cx,
+        );
+        if !opened {
+            self.suggestions.dialog = None;
+        }
+    }
+
+    /// The open dialog follows the cards and the input lease.
+    pub(super) fn refresh_suggestions_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.suggestions.dialog.clone() else {
+            return;
         };
-        cx.notify();
+        if !self.screens.is_open(DIALOG) {
+            self.suggestions.dialog = None;
+            return;
+        }
+        let props = self.decisions_props(&tab, cx);
+        if self.screens.props(DIALOG).is_none_or(|old| {
+            ["id", "canAct", "cards"]
+                .iter()
+                .any(|k| old.get(*k) != props.get(*k))
+        }) {
+            self.update_screen(DIALOG, props, cx);
+        }
     }
 
-    /// The bar's click on card `card_id` of terminal `tab` (`action`, with the task and what Options chose): put to
+    /// The dialog's click on card `card_id` of terminal `tab` (`action`, with the task and what Options chose): put to
     /// the core on the terminal's connection. Answers `{outcome, reason, results}`, a refusal when the window does not
     /// hold the terminal's input.
     pub fn suggestion_act(
@@ -211,19 +238,13 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_reserves_a_row_per_waiting_task_one_more_for_a_card_of_several_and_a_panel_for_options(
-    ) {
-        let one = card(&["pending"]);
-        assert_eq!(bar_height(std::slice::from_ref(&one), false), LINE);
-        assert_eq!(bar_height(std::slice::from_ref(&one), true), LINE + PANEL);
-        // Two waiting tasks and a started one: two rows and the Start all row; the started one has none.
-        let two = card(&["pending", "pending", "started"]);
-        assert_eq!(rows(std::slice::from_ref(&two)), 3);
-        // More than three rows scroll inside the bar: the height stops at three.
+    fn the_chip_counts_the_waiting_tasks_across_cards_and_ignores_answered_ones() {
+        assert_eq!(pending(&[card(&["pending"])]), 1);
         assert_eq!(
-            bar_height(&[two.clone(), two, one], false),
-            VISIBLE as f32 * LINE
+            pending(&[card(&["pending", "pending", "started"]), card(&["pending"])]),
+            3
         );
-        assert_eq!(rows(&[card(&["started"])]), 0);
+        assert_eq!(pending(&[card(&["started", "dismissed"])]), 0);
+        assert_eq!(pending(&[]), 0);
     }
 }

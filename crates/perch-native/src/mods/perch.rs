@@ -1599,12 +1599,11 @@ impl Perch {
                     Ok(answered(answer))
                 }
             })
-            .function("suggestionOptions", {
+            .function("suggestionsOpen", {
                 let perch = self.clone();
                 move |args| {
                     let tab = args.string(0)?.to_string();
-                    let item = args.get(1).and_then(HostValue::as_str).map(str::to_string);
-                    perch.in_workspace(move |ws, cx| ws.suggestion_options(&tab, item, cx))?;
+                    perch.in_workspace(move |ws, cx| ws.open_suggestions(&tab, cx))?;
                     Ok(HostValue::Null)
                 }
             })

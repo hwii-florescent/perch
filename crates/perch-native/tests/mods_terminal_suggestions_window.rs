@@ -1,12 +1,18 @@
-//! The suggested tasks a lead left, in a bar at the bottom of its pane, under its terminal (`stock:terminal-suggestions`,
-//! the web's cards unchanged, on the native React runtime), in a real window:
+//! The suggested tasks a lead left, as one compact line at the bottom of its pane, under its terminal, and the dialog it
+//! opens (`stock:terminal-suggestions` and `stock:terminal-decisions`, the web's screens unchanged, on the native React
+//! runtime), in a real window:
 //!
 //! - the window asks the core for the cards of the agent terminal it shows (`suggestions.get`, once the core says
-//!   it keeps them) and draws the bar only while a task waits;
-//! - Start is put to the core on the terminal's own connection (the one that holds the agent's input lease), with
-//!   the card and task, and the cards are asked for again once the core answers: a started task leaves the bar;
-//! - a terminal this window does not hold the input of cannot answer: Start is disabled and nothing is sent;
-//! - the bar is the lead's own: another session's tab, a split pane showing another session and the drawer never
+//!   it keeps them) and draws the chip "Pending decisions (N)" only while a task waits: nothing at 0, one row high,
+//!   right-aligned, with its height reserved so the terminal's last row is never covered;
+//! - the chip opens a dialog listing each waiting task; a row opens its details (the full task); Approve is put to the
+//!   core on the terminal's own connection (the one that holds the agent's input lease), with the card and task, and
+//!   the cards are asked for again once the core answers: an approved task leaves, and the dialog closes with the
+//!   last one; Cancel dismisses one task;
+//! - Escape closes the dialog and the keyboard goes back to the terminal;
+//! - a terminal this window does not hold the input of cannot answer: the dialog says why, Approve is disabled and
+//!   nothing is sent;
+//! - the chip is the lead's own: another session's tab, a split pane showing another session and the drawer never
 //!   draw it.
 //!
 //! Offscreen, as the other render tests: no window is shown or focused, and no core runs. The window's questions
@@ -32,6 +38,8 @@ use std::sync::Arc;
 
 const WIDTH: f32 = 1000.;
 const HEIGHT: f32 = 700.;
+/// The chip's row, as `workspace/suggestions.rs` reserves it.
+const LINE: f32 = 28.;
 
 fn message(value: Value) -> ServerMessage {
     serde_json::from_value(value).unwrap()
@@ -52,11 +60,18 @@ fn state() -> State {
     state
 }
 
-/// One card with one waiting task, as the core sends it.
+/// One card with one task in each of `states` (`s0`, `s1`, ...), as the core sends it.
+fn cards_of(states: &[&str]) -> Value {
+    let items: Vec<Value> = states.iter().enumerate().map(|(i, state)| {
+        json!({"id": format!("s{i}"), "task": format!("Add the tests {i}\nand run them"), "agent": "claude",
+               "worktree": false, "state": state})
+    }).collect();
+    json!({"sessionId": "alpha", "cards": [{"id": "c1", "efforts": {"claude": ["low", "high"]}, "items": items}]})
+}
+
+/// One card with one task, as the core sends it.
 fn cards(state: &str) -> Value {
-    json!({"sessionId": "alpha", "cards": [{
-        "id": "c1", "efforts": {"claude": ["low", "high"]},
-        "items": [{"id": "s0", "task": "Add the tests", "agent": "claude", "worktree": false, "state": state}]}]})
+    cards_of(&[state])
 }
 
 struct Rig {
@@ -160,6 +175,54 @@ impl Rig {
             .unwrap();
         self.cx.run_until_parked();
         self.draw();
+    }
+
+    /// Escape, as the person's key: the window hands it to the modal screen on top.
+    fn escape(&mut self) {
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx)
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.draw();
+    }
+
+    /// Gives the terminal on screen the keyboard, as a press on it does.
+    fn focus_terminal(&mut self) {
+        self.ws(|ws, window, cx| {
+            let view = ws.terminal().expect("a terminal").clone();
+            let focus = gpui::Focusable::focus_handle(view.read(cx), cx);
+            focus.focus(window, cx);
+        });
+        self.draw();
+    }
+
+    /// Whether the terminal on screen has the keyboard.
+    fn terminal_focused(&mut self) -> bool {
+        self.ws(|ws, window, cx| {
+            let view = ws.terminal().expect("a terminal").clone();
+            gpui::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
+        })
+    }
+
+    /// The floating screens open.
+    fn open(&mut self) -> Vec<&'static str> {
+        self.ws(|ws, _, _| ws.screens_open())
+    }
+
+    /// The request the click put to the terminal's connection, with where its answer goes.
+    fn request(
+        to_core: &mut UnboundedReceiver<ToCore>,
+    ) -> (Value, perch_native::terminal::attach::Reply) {
+        let sent: Vec<ToCore> = std::iter::from_fn(|| to_core.try_recv().ok()).collect();
+        let Some(ToCore::Request { frame, reply }) = sent
+            .into_iter()
+            .find(|m| matches!(m, ToCore::Request { .. }))
+        else {
+            panic!("a click asks the core on the terminal's connection");
+        };
+        (frame, reply)
     }
 
     /// Lets the view's resize wait pass, then the sizes it asked the core for since the last call.
@@ -273,42 +336,57 @@ fn main() {
     let cell = rig.view(|v, _| v.cell_size()).expect("a cell").height;
     rig.resizes(&mut to_core);
 
-    // The window asks for the cards of the agent terminal it shows, and draws the bar once a task waits.
+    // The window asks for the cards of the agent terminal it shows, and draws the chip once a task waits.
     let (frame, reply) = rig.question().expect("the window asks for the suggestions");
     assert_eq!(frame["type"], "suggestions.get");
     assert_eq!(frame["sessionId"], "alpha");
     assert_eq!(
         rig.drawn(),
         Vec::<String>::new(),
-        "nothing waits yet: no bar"
+        "nothing waits yet: no chip"
     );
     reply.send(Ok(cards("pending"))).unwrap();
-    let drawn = rig.drawn();
-    assert!(
-        ["bar", "start", "options", "dismiss"].iter().all(|n| drawn
-            .iter()
-            .any(|d| d == &format!("terminal-suggestions-{n}"))),
-        "the bar with the task's buttons: {drawn:?}"
+    assert_eq!(
+        rig.drawn(),
+        ["terminal-suggestions-bar", "terminal-suggestions-chip"],
+        "one chip, and none of the old bar's buttons"
     );
 
-    // The bar has its own height under the terminal, which gives up that much: the first row is still drawn at the top,
-    // and the shell was sized once, to the smaller grid.
-    let bar = rig
-        .draw()
-        .into_iter()
-        .find(|r| r.name == "terminal-suggestions-bar")
-        .expect("the bar")
-        .bounds;
-    assert_eq!(f32::from(bar.size.height), 32., "one row high: {bar:?}");
+    // One row high, with its own height under the terminal, which gives up that much: the first row is still drawn at
+    // the top, and the shell was sized once, to the smaller grid.
+    let drawn = rig.draw();
+    let bound = |name: &str| {
+        drawn
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .bounds
+    };
+    let (bar, chip) = (
+        bound("terminal-suggestions-bar"),
+        bound("terminal-suggestions-chip"),
+    );
+    assert_eq!(f32::from(bar.size.height), LINE, "one row high: {bar:?}");
+    assert!(
+        f32::from(chip.size.height) <= LINE
+            && chip.origin.y >= bar.origin.y
+            && chip.bottom() <= bar.bottom(),
+        "the chip is inside its row: {chip:?} in {bar:?}"
+    );
+    assert!(
+        f32::from(bar.right() - chip.right()) < 24.
+            && f32::from(chip.origin.x - bar.origin.x) > f32::from(bar.size.width) / 2.,
+        "right-aligned: {chip:?} in {bar:?}"
+    );
     let (_, shrunk) = rig.view(|v, _| v.fitted_size()).expect("laid out");
     assert!(
         shrunk < full,
         "the terminal gave up room: {full} rows then {shrunk}"
     );
     assert!(
-        f32::from(cell) * f32::from(full - shrunk) >= 32. - f32::from(cell)
-            && f32::from(cell) * f32::from(full - shrunk) < 32. + f32::from(cell),
-        "by the bar's height, not more"
+        f32::from(cell) * f32::from(full - shrunk) >= LINE - f32::from(cell)
+            && f32::from(cell) * f32::from(full - shrunk) < LINE + f32::from(cell),
+        "by the chip's height, not more"
     );
     assert_eq!(
         rig.resizes(&mut to_core),
@@ -319,8 +397,8 @@ fn main() {
         rig.view(|v, _| (0..v.frame().rows.len()).any(|y| v.frame().row_text(y) == "FIRST ROW")),
         "the agent's first row is still on screen"
     );
-    // The bar is at the bottom of the pane, and the terminal's last row is drawn above it, not under it: the pixels that
-    // text on the last row changes all lie above the bar's top.
+    // The chip is at the bottom of the pane, and the terminal's last row is drawn above it, not under it: the pixels that
+    // text on the last row changes all lie above the chip's row.
     assert!(
         f32::from(bar.origin.y) > HEIGHT / 2.,
         "at the bottom of the pane: {bar:?}"
@@ -341,19 +419,85 @@ fn main() {
     );
     assert!(
         bottom <= f32::from(bar.origin.y) && top >= f32::from(bar.origin.y) - 2. * f32::from(cell),
-        "the last row ({top}..{bottom}) sits just above the bar ({bar:?})"
+        "the last row ({top}..{bottom}) sits just above the chip ({bar:?})"
     );
 
-    // Start goes to the core on the terminal's own connection, naming the card and the task, and the cards are
-    // asked for again once it answers: a started task leaves the bar.
-    rig.click("terminal-suggestions-start");
-    let sent: Vec<ToCore> = std::iter::from_fn(|| to_core.try_recv().ok()).collect();
-    let Some(ToCore::Request { frame, reply }) = sent
-        .into_iter()
-        .find(|m| matches!(m, ToCore::Request { .. }))
-    else {
-        panic!("Start asks the core on the terminal's connection");
+    // The chip opens the dialog, over the whole window; the terminal had the keyboard and gets it back.
+    rig.focus_terminal();
+    assert!(rig.terminal_focused());
+    assert!(rig.open().is_empty(), "no dialog yet");
+    rig.click("terminal-suggestions-chip");
+    assert_eq!(
+        rig.open(),
+        ["terminal-decisions"],
+        "the chip opens the dialog"
+    );
+    let drawn = rig.draw();
+    let names = |drawn: &[ProbeRecord]| -> Vec<String> {
+        let mut names: Vec<String> = drawn
+            .iter()
+            .map(|r| r.name.to_string())
+            .filter(|n| n.starts_with("terminal-decisions"))
+            .collect();
+        names.sort();
+        names
     };
+    assert_eq!(
+        names(&drawn),
+        [
+            "terminal-decisions-approve",
+            "terminal-decisions-approve-all",
+            "terminal-decisions-cancel",
+            "terminal-decisions-cancel-all",
+            "terminal-decisions-dialog",
+            "terminal-decisions-open",
+            "terminal-decisions-row"
+        ],
+        "the dialog: a row with Approve and Cancel, Approve all and Cancel all"
+    );
+    assert!(
+        drawn
+            .iter()
+            .any(|r| r.name == "terminal-decisions-dialog" && r.bounds.size.width > px(300.)),
+        "the dialog has room"
+    );
+
+    // A row opens its details, which show the whole task; Back returns to the list.
+    rig.click("terminal-decisions-open");
+    let after = names(&rig.draw());
+    assert!(
+        after.contains(&"terminal-decisions-task".to_string()),
+        "the task is shown: {after:?}"
+    );
+    assert!(
+        !after.contains(&"terminal-decisions-row".to_string()),
+        "in place of the list: {after:?}"
+    );
+    rig.click("terminal-decisions-back");
+    assert!(
+        names(&rig.draw()).contains(&"terminal-decisions-row".to_string()),
+        "back to the list"
+    );
+
+    // Escape closes it, and the keyboard is the terminal's again.
+    rig.escape();
+    assert!(rig.open().is_empty(), "Escape closes the dialog");
+    assert!(
+        rig.terminal_focused(),
+        "and the terminal has the keyboard back"
+    );
+    assert_eq!(
+        rig.drawn(),
+        ["terminal-suggestions-bar", "terminal-suggestions-chip"],
+        "the chip stays: the task still waits"
+    );
+
+    // Approve goes to the core on the terminal's own connection, naming the card and the task, and the cards are
+    // asked for again once it answers: an approved task leaves, the dialog closes with the last, and the terminal
+    // has its room back.
+    rig.click("terminal-suggestions-chip");
+    rig.click("terminal-decisions-approve");
+    let (frame, reply) = Rig::request(&mut to_core);
     assert_eq!(
         frame,
         json!({"type": "suggestion.act", "sessionId": "alpha", "cardId": "c1", "action": "start",
@@ -366,10 +510,19 @@ fn main() {
     let (again, reply) = rig.question().expect("the cards are asked for again");
     assert_eq!(again["type"], "suggestions.get");
     reply.send(Ok(cards("started"))).unwrap();
+    rig.draw();
+    assert!(
+        rig.open().is_empty(),
+        "the last task answered: the dialog closes"
+    );
+    assert!(
+        rig.terminal_focused(),
+        "with the keyboard back on the terminal"
+    );
     assert_eq!(
         rig.drawn(),
         Vec::<String>::new(),
-        "a started task leaves the bar"
+        "an approved task leaves: no chip"
     );
     assert_eq!(
         rig.view(|v, _| v.fitted_size()),
@@ -379,7 +532,49 @@ fn main() {
     assert_eq!(rig.resizes(&mut to_core), [(cols, full)], "sized once more");
     assert!(rig.ws(|ws, _, _| ws.screen_view("terminal-suggestions#alpha").is_none()));
 
-    // Another view types in this agent: the cards show, but Start is disabled and sends nothing.
+    // Two tasks wait: Approve answers one and the dialog stays for the other, whose Cancel dismisses it.
+    rig.ws(|ws, _, cx| ws.on_suggestions_changed("alpha", cx));
+    let (_, reply) = rig.question().expect("a change is asked for again");
+    reply.send(Ok(cards_of(&["pending", "pending"]))).unwrap();
+    assert_eq!(
+        rig.drawn(),
+        ["terminal-suggestions-bar", "terminal-suggestions-chip"]
+    );
+    rig.click("terminal-suggestions-chip");
+    rig.click("terminal-decisions-approve");
+    let (frame, reply) = Rig::request(&mut to_core);
+    assert_eq!(
+        (&frame["action"], &frame["suggestionId"]),
+        (&json!("start"), &json!("s0"))
+    );
+    reply.answer(Ok(
+        json!({"sessionId": "alpha", "action": "start", "outcome": "started"}),
+    ));
+    let (_, reply) = rig.question().expect("the cards are asked for again");
+    reply.send(Ok(cards_of(&["started", "pending"]))).unwrap();
+    rig.draw();
+    assert_eq!(
+        rig.open(),
+        ["terminal-decisions"],
+        "one task still waits: the dialog stays"
+    );
+    rig.click("terminal-decisions-cancel");
+    let (frame, reply) = Rig::request(&mut to_core);
+    assert_eq!(
+        (&frame["action"], &frame["suggestionId"]),
+        (&json!("dismiss"), &json!("s1"))
+    );
+    reply.answer(Ok(
+        json!({"sessionId": "alpha", "action": "dismiss", "outcome": "dismissed"}),
+    ));
+    let (_, reply) = rig.question().expect("the cards are asked for again");
+    reply.send(Ok(cards_of(&["started", "dismissed"]))).unwrap();
+    rig.draw();
+    assert!(rig.open().is_empty(), "nothing waits: the dialog closes");
+    assert_eq!(rig.drawn(), Vec::<String>::new(), "and the chip goes");
+    rig.resizes(&mut to_core);
+
+    // Another view types in this agent: the dialog says so, Approve is disabled and sends nothing.
     let (mut other, core_other) = rig.link(false);
     core_other
         .unbounded_send(FromCore::Agent(AgentInfo {
@@ -398,15 +593,20 @@ fn main() {
         rig.question().expect("a change is asked for again")
     };
     reply.send(Ok(cards("pending"))).unwrap();
-    assert!(rig
-        .drawn()
-        .iter()
-        .any(|n| n == "terminal-suggestions-start"));
-    rig.click("terminal-suggestions-start");
+    assert!(rig.drawn().iter().any(|n| n == "terminal-suggestions-chip"));
+    rig.click("terminal-suggestions-chip");
+    let shown = names(&rig.draw());
+    assert!(
+        shown.contains(&"terminal-decisions-lease".to_string()),
+        "the dialog says why: {shown:?}"
+    );
+    rig.click("terminal-decisions-approve");
     assert!(
         !std::iter::from_fn(|| other.try_recv().ok()).any(|m| matches!(m, ToCore::Request { .. })),
         "without the input lease nothing is sent"
     );
+    rig.escape();
+    assert!(rig.open().is_empty());
 
     // The bar is the lead's own. Another session's tab asks for that session's cards (it left none) and draws no bar.
     rig.ws(|ws, _, cx| {
@@ -415,7 +615,7 @@ fn main() {
         })
     });
     assert!(rig.no_cards_for("bravo"), "bravo's own cards are asked for");
-    assert_eq!(rig.drawn(), Vec::<String>::new(), "no bar on another tab");
+    assert_eq!(rig.drawn(), Vec::<String>::new(), "no chip on another tab");
     assert!(rig.ws(|ws, _, _| ws.screen_view("terminal-suggestions#bravo").is_none()));
 
     // A split of the lead and another session: one bar, in the lead's pane only.

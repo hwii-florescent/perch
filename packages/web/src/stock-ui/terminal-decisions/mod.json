@@ -1,0 +1,6 @@
+{
+  "name": "Terminal decisions",
+  "description": "the dialog listing the tasks a lead suggested: Approve or Cancel each, see one's details and choices, Approve all and Cancel all",
+  "version": "1.0.0",
+  "api": "^1.7"
+}

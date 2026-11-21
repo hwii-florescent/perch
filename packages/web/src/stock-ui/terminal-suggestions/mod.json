@@ -1,6 +1,6 @@
 {
   "name": "Terminal suggestions",
-  "description": "the suggested tasks a lead left for a person, in a bar over the top of the lead's terminal: Start, Start all, Dismiss and Options (agent, model, effort)",
-  "version": "1.0.0",
+  "description": "the one-line chip under a lead's terminal, Pending decisions (N), that opens the dialog answering the tasks it suggested",
+  "version": "2.0.0",
   "api": "^1.7"
 }

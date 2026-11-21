@@ -10,14 +10,14 @@
 //!   dialog) and `worktree` (the sidebar draws its own copy on each git project's row), which the
 //!   window places nowhere yet, and over each terminal on screen `agent-control` (keyed
 //!   `agent-control#<tab id>`, while the agent has a chip, an error or a sleeping banner),
-//!   `terminal-suggestions` (`terminal-suggestions#<tab id>`, above the terminal while a suggested task waits),
+//!   `terminal-suggestions` (`terminal-suggestions#<tab id>`, the Pending decisions chip under the terminal while a suggested task waits),
 //!   `terminal-search` (`terminal-search#<tab id>`, while its find is open) and `phone-size`
 //!   (`phone-size#<tab id>`, while a phone holds its size and this window may take it back), and
 //!   `files`: the explorer in the drawer's Files tab (`files#drawer`) and a file's editor in each
 //!   file tab's pane (`files#<tab id>`);
 //! - floating, opened by the window over the whole of it, as the web's take the whole page:
 //!   `navigator`, `pane-menu`, `tab-menu`, `confirm`, `dialog`, `new-session`, `session-split`,
-//!   `keybind-help`, `launcher`, `instructions`, `memory`, `context-bridge` (modal), `toast` and `tab-drag`
+//!   `keybind-help`, `launcher`, `instructions`, `memory`, `context-bridge` and `terminal-decisions` (modal), `toast` and `tab-drag`
 //!   (not modal: shown while there are notifications).
 //!
 //! A screen gets its arguments from `perch.props()` (the web's prop names, with each callback
@@ -221,7 +221,7 @@ pub const SCREENS: &[Screen] = &[
         width: 0.,
         height: 43.,
     },
-    // A lead's suggested tasks above its terminal (`terminal-suggestions#<tab id>`, while one waits).
+    // A lead's Pending decisions chip under its terminal (`terminal-suggestions#<tab id>`, while a task waits).
     Screen {
         id: "terminal-suggestions",
         place: Place::InFlow,
@@ -258,6 +258,13 @@ pub const SCREENS: &[Screen] = &[
     },
     Screen {
         id: "memory",
+        place: MODAL,
+        width: 0.,
+        height: 0.,
+    },
+    // The dialog that chip opens: every task a lead suggested, to approve or cancel.
+    Screen {
+        id: "terminal-decisions",
         place: MODAL,
         width: 0.,
         height: 0.,

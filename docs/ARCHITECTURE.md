@@ -864,16 +864,15 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   `nativeChat/TerminalSuggestions.tsx`: nothing when no task waits, else a small count over the terminal that
   opens the same `SuggestionCards` (Start, Start all, Dismiss, Options) and acts under the terminal's input
   lease through the same `suggestion.act`. The count is `waitingCount` in `suggestions.ts`; no domain logic is new.
-- *In the native window* the cards are `stock:terminal-suggestions` (`stock-ui/terminal-suggestions`), one copy per agent
-  terminal on screen, in a bar under the terminal at the bottom of its pane (`terminal-suggestions#<tab id>`) while a task
-  waits, and only in the pane of the lead whose cards they are. Its height is
-  reserved, never laid over the terminal: a fixed row per waiting task (one more for a card of several, with Start all
-  and Dismiss all), at most three rows before it scrolls, and a fixed panel for one task's Options (agent, model,
-  effort, worktree), which the window keeps open so it can size the bar. The terminal's grid shrinks once when the bar
-  comes and once when it goes. `workspace/suggestions.rs` asks `suggestions.get` on the window's connection (again on
-  `suggestions.changed`) and puts a click, as `suggestion.act`, on the terminal's own connection, the one holding the
-  input lease (the attach task fills in its generation); a terminal without the lease refuses and the buttons are
-  disabled.
+- *In the native window* a lead shown as its terminal carries one chip, "Pending decisions (N)" (`stock:terminal-suggestions`,
+  `stock-ui/terminal-suggestions`, one copy per agent terminal on screen, `terminal-suggestions#<tab id>`), right-aligned
+  in one reserved row under the terminal at the bottom of its pane while a task waits, and only in the pane of the lead
+  whose cards they are. The terminal's grid shrinks once when the chip comes and once when it goes. Pressing it opens
+  `stock:terminal-decisions`, a modal screen over the window listing each waiting task with Approve and Cancel, its
+  details, and Approve all / Cancel all; Escape returns the keyboard to the terminal. `workspace/suggestions.rs` asks
+  `suggestions.get` on the window's connection (again on `suggestions.changed`), keeps the open dialog's props current, and
+  puts a click, as `suggestion.act`, on the terminal's own connection, the one holding the input lease (the attach task
+  fills in its generation); a terminal without the lease refuses, and the dialog's buttons are disabled with the reason.
 - *`perch suggestions`, `perch start <id|all>`, `perch dismiss <id>`* (routes `/agent/suggestions`, `/agent/answer`).
   The list is read-only. The two answers run with the agent's token, so they are **person-only by proof, not by
   trust**: the core does one only if a client typed that exact line (with or without Claude's and Pi's leading `!`)
