@@ -8,8 +8,8 @@ mod common;
 
 use common::{Harness, Rig};
 use gpui::{
-    point, px, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
-    Window,
+    point, px, Bounds, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_native::client::follow;
@@ -90,6 +90,31 @@ fn drag(h: &mut Harness, from: (f32, f32), to: (f32, f32)) {
     h.settle();
 }
 
+fn click_at(h: &mut Harness, (x, y): (f32, f32)) {
+    let position = point(px(x), px(y));
+    dispatch(
+        h,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+    h.settle();
+    dispatch(
+        h,
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+    );
+    h.settle();
+}
+
 fn shot(h: &mut Harness, name: &str) {
     let Some(dir) = std::env::var_os("PERCH_GIT_SHOTS") else {
         return;
@@ -113,11 +138,20 @@ fn scenario(rig: &mut Rig) {
     let repo = rig.scratch.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
-    std::fs::write(repo.join("long.txt"), "short\n").unwrap();
+    let body = |tag: &str| {
+        (1..=80)
+            .map(|i| format!("line {i} {tag}\n"))
+            .collect::<String>()
+    };
+    std::fs::write(repo.join("long.txt"), format!("short\n{}", body("old"))).unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "first"]);
     let long = "a very long line that goes on well past the edge of a narrow drawer ".repeat(6);
-    std::fs::write(repo.join("long.txt"), format!("short\n{long}\n")).unwrap();
+    std::fs::write(
+        repo.join("long.txt"),
+        format!("short\n{long}\n{}", body("new")),
+    )
+    .unwrap();
     let folder = repo.to_string_lossy().into_owned();
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -242,6 +276,78 @@ fn scenario(rig: &mut Rig) {
         "{diff:?}"
     );
 
+    // A comment's field and its saved card are rows of the diff's own list: they stay under their line while the
+    // diff scrolls, down the list with it and not sideways with the lines.
+    let rect = |h: &mut Harness, name: &str| {
+        records(h)
+            .into_iter()
+            .find(|r| r.name == name)
+            .map(|r| r.bounds)
+    };
+    let c = rect(&mut h, "git-diff-line@10").unwrap().center();
+    click_at(&mut h, (f32::from(c.x), f32::from(c.y)));
+    h.wait("the comment's field", |h| {
+        rect(h, "git-comment-composer").is_some()
+    });
+    let (line, field) = (
+        rect(&mut h, "git-diff-line@10").unwrap(),
+        rect(&mut h, "git-comment-composer").unwrap(),
+    );
+    assert!(
+        field.top() >= line.bottom() - px(1.),
+        "the field opens under its line"
+    );
+    shot(&mut h, "composer");
+    let gap = field.top() - line.bottom();
+    let scrolled = |h: &mut Harness, dx: f32, dy: f32| {
+        let over = rect(h, "git-diff").unwrap().center();
+        dispatch(
+            h,
+            PlatformInput::Scroll(ScrollEvent {
+                source: ScrollSource::Pointer,
+                position: over,
+                delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+            }),
+        );
+        h.settle();
+    };
+    let attached = |h: &mut Harness, name: &str, then: Bounds<Pixels>, moved: Pixels| {
+        let (line, now) = (rect(h, "git-diff-line@10").unwrap(), rect(h, name).unwrap());
+        assert!(
+            (now.top() - line.bottom() - gap).abs() < px(1.) || name == "git-line-comments",
+            "{name} stays under its line: {line:?} {now:?}"
+        );
+        assert!(
+            (now.top() - then.top() + moved).abs() < px(1.) && now.left() == then.left(),
+            "{name} moves {moved:?} down the list and not sideways: {then:?} then {now:?}"
+        );
+    };
+    let before = rect(&mut h, "git-comment-composer").unwrap();
+    scrolled(&mut h, 0., -90.);
+    attached(&mut h, "git-comment-composer", before, px(90.));
+    let before = rect(&mut h, "git-comment-composer").unwrap();
+    scrolled(&mut h, -120., 0.);
+    attached(&mut h, "git-comment-composer", before, px(0.));
+    scrolled(&mut h, 120., 90.);
+
+    // Saved, the same goes for its card.
+    let field = rect(&mut h, "git-comment-composer").unwrap();
+    let field_click = |h: &mut Harness, x: f32, y: f32| {
+        click_at(h, (f32::from(field.left()) + x, f32::from(field.top()) + y))
+    };
+    field_click(&mut h, 20., 40.);
+    h.type_text("a note");
+    let (width, height) = (f32::from(field.size.width), f32::from(field.size.height));
+    field_click(&mut h, width - 110., height - 14.);
+    h.wait("the saved card", |h| rect(h, "git-line-comments").is_some());
+    let before = rect(&mut h, "git-line-comments").unwrap();
+    scrolled(&mut h, 0., -90.);
+    attached(&mut h, "git-line-comments", before, px(90.));
+    let before = rect(&mut h, "git-line-comments").unwrap();
+    scrolled(&mut h, -120., 0.);
+    attached(&mut h, "git-line-comments", before, px(0.));
     h.close();
     follower.abort();
 }
