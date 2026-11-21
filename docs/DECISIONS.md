@@ -7,6 +7,12 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-21 — A sub-session's state is a dot, not a pill (owner)
+
+- In the stock sidebar (both apps) a sub-session row shows its state as a dot in the state pill's colour, with the word
+  as its tooltip and accessible label, so its name keeps the width (about twice as wide at 240 px). Needs you is a
+  larger dot with a "!". A lead row keeps its word pill, and the reserved "…" slot stays.
+
 ## 2026-11-21 — A lead's suggested tasks sit under its terminal, in its pane only (owner)
 
 - In the native Terminal view the suggestion bar (`stock:terminal-suggestions`) is at the bottom of the lead's pane,
