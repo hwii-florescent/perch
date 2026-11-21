@@ -131,6 +131,7 @@ export class HostElement extends Target {
     if (name === "class") return this.className || null;
     if (name === "id") return props.id != null ? String(props.id) : null;
     if (name === "style") return null;
+    if (name === "open" && this.tagName === "details") return this.open ? "" : null;
     const key = name === "for" ? "htmlFor" : name === "tabindex" ? "tabIndex" : name;
     const value = props[key];
     if (value === undefined || value === null || typeof value === "function") return null;
@@ -198,6 +199,9 @@ export class HostElement extends Target {
   set value(text) { this.edit = String(text); }
   /** A box's tick: what a click just made it (`ticked`, during the change event it causes), else its props'. */
   get checked() { return this.ticked ?? !!(this.props.checked ?? this.props.defaultChecked); }
+  /** A `<details>`'s state: what a click on its summary last made it (`opened`, until its `open` prop changes), else its
+   * props'. */
+  get open() { return this.opened ?? !!this.props.open; }
   set checked(on) { this.ticked = !!on; }
   /** Selection in a field: the caret stays at the end of its text, and the one selection kept is all of it
    * (`selectedAll`: the next character typed replaces the text). `select()` focuses the field first, as WebKit and

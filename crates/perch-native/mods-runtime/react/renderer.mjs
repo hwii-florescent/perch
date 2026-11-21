@@ -93,6 +93,8 @@ const hostConfig = {
       for (const child of [...instance.childNodes]) instance.removeChild(child);
       withMarkup(instance, newProps);
     }
+    // A `<details>` whose `open` prop changed shows that, as React DOM writes the attribute again.
+    if (oldProps.open !== newProps.open) delete instance.opened;
     if (styleRelevantChange(oldProps, newProps)) instance.touch();
   },
   commitTextUpdate: (text, oldText, newText) => { text.data = String(newText); },
@@ -302,6 +304,16 @@ export function mount(perch, Component, options = {}) {
       // A browser's default action: a click on a form's submit button submits the form.
       const form = type === "click" && !event.defaultPrevented ? submits(target) : null;
       if (form) handle.dispatch(form, "submit", {});
+      // ... and a click on a `<details>`'s summary (or in it) opens or closes it.
+      if (type === "click" && !event.defaultPrevented) {
+        const summary = target.closest?.("summary");
+        const details = summary?.parentElement;
+        if (details?.tagName === "details" && details.children.find((c) => c.tagName === "summary") === summary) {
+          details.opened = !details.open;
+          details.touch();
+          render();
+        }
+      }
       // ... and a click on a link (or in one) to an https address opens it outside, as the web's `_blank` does.
       if (type === "click" && !event.defaultPrevented) {
         for (let node = target; node; node = node.parentNode) {

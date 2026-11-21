@@ -842,7 +842,10 @@ function describeNode(element, entry, ctx, anc, flags) {
   let inline = false, blockKids = false;
   const elements = element.childNodes.reduce((n, child) => n + (child instanceof HostElement ? 1 : 0), 0);
   let at = 0;
+  // A closed `<details>` shows only its summary.
+  const shut = tag === "details" && !element.open ? element.children.find((c) => c.tagName === "summary") ?? null : undefined;
   for (const child of element.childNodes) {
+    if (shut !== undefined && child !== shut) continue;
     if (child instanceof HostText) {
       if (child.hidden || child.data === "") continue;
       inline = true;
