@@ -530,13 +530,10 @@ mod tests {
     ) {
         let hub = HubManager::new(1);
         let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
-        hub.connections.lock().unwrap().insert(
-            "a".into(),
-            Arc::new(HubConnection {
-                host_id: "a".into(),
-                ws_tx,
-            }),
-        );
+        hub.connections
+            .lock()
+            .unwrap()
+            .insert("a".into(), Arc::new(HubConnection { ws_tx }));
         hub.set_host_state(
             "a",
             "remote",

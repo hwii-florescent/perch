@@ -142,8 +142,6 @@ impl HostState {
 /// One outgoing WS sender to a connected remote, shared by the connection task
 /// and `forward()`.
 struct HubConnection {
-    #[allow(dead_code)] // retained for logging / future diagnostics
-    host_id: String,
     /// Sends raw JSON strings to the remote's WS.
     ws_tx: UnboundedSender<String>,
 }
@@ -566,7 +564,6 @@ impl HubManager {
             // Channel for forward() → WS sink.
             let (ws_tx, mut ws_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
             let conn = Arc::new(HubConnection {
-                host_id: host_id.clone(),
                 ws_tx: ws_tx.clone(),
             });
             self.connections
