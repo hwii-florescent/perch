@@ -883,7 +883,13 @@ export default screen("select", Demo, {{ container: {{ width: "100%", height: "1
         "slid back inside the window: {:?}",
         list.bounds
     );
-    rig.press("escape");
+    // Pressing the field again closes the list: the press outside the list is not a reopening click.
+    rig.click("select-field");
+    rig.draw();
+    assert!(
+        rig.record("select-list").is_none(),
+        "a second press on the trigger closes the list"
+    );
     rig.press("escape");
     let _ = std::fs::remove_dir_all(&slot);
     println!("readback: ok");

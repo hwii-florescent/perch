@@ -81,7 +81,11 @@ export function useDismissOnOutsideClick(
     if (!open) return;
     function handleClick(e: MouseEvent) {
       const target = e.target as Node;
-      const inPill = pillRef.current?.contains(target) ?? false;
+      // The native runtime delivers an outside press (one beside every open overlay) as a press on the body, before
+      // the trigger's own press, so a press inside the trigger's box is the trigger's even when the target is not.
+      const box = pillRef.current?.getBoundingClientRect();
+      const inPill = (pillRef.current?.contains(target) ?? false)
+        || (!!box && box.width > 0 && e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom);
       const inPopover = popoverRef.current?.contains(target) ?? false;
       if (!inPill && !inPopover) setOpen(false);
     }

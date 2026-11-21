@@ -14132,8 +14132,8 @@ function Pm(n, a, i, o) {
   Lt(() => {
     if (!n) return;
     function s(m) {
-      const f = m.target, p = i.current?.contains(f) ?? !1, v = o.current?.contains(f) ?? !1;
-      !p && !v && a(!1);
+      const f = m.target, p = i.current?.getBoundingClientRect(), v = (i.current?.contains(f) ?? !1) || !!p && p.width > 0 && m.clientX >= p.left && m.clientX <= p.right && m.clientY >= p.top && m.clientY <= p.bottom, x = o.current?.contains(f) ?? !1;
+      !v && !x && a(!1);
     }
     function u(m) {
       m.key === "Escape" && a(!1);
