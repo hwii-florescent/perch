@@ -18,7 +18,7 @@ import { cn, NewSessionMenu, type StartScreenProps } from "@perch/sdk";
 import { FolderPicker, START_HINT, START_LINK, START_NAME, START_PANEL, StartCard, startAction } from "./card";
 
 const FONT = "[font-family:inherit] [font-weight:inherit] [line-height:inherit]";
-const KBD = `min-w-6 rounded-ui bg-surface-0 px-[0.35rem] py-[0.1rem] text-center text-[0.75rem] text-fg ${FONT}`;
+const KBD = `min-w-6 shrink-0 whitespace-nowrap rounded-ui bg-surface-0 px-[0.35rem] py-[0.1rem] text-center text-[0.75rem] text-fg ${FONT}`;
 const STATUS = "flex items-baseline gap-[0.45rem] text-[0.78rem] text-subtext-0";
 const STATUS_BUTTON = "cursor-pointer bg-transparent p-0 text-accent underline [border:0] [font:inherit]";
 
@@ -108,7 +108,7 @@ function Home({ hostId, logo, projectCwds, actions }: StartScreenProps) {
           {SHORTCUTS.map(([label, keys]) => (
             <div key={label} className="flex items-center justify-between gap-4 text-[0.8rem] text-subtext-0">
               <dt>{label}</dt>
-              <dd className="m-0 flex gap-1">{keys.map((key) => <kbd key={key} className={KBD}>{key}</kbd>)}</dd>
+              <dd className="m-0 flex shrink-0 gap-1">{keys.map((key) => <kbd key={key} className={KBD}>{key}</kbd>)}</dd>
             </div>
           ))}
         </dl>

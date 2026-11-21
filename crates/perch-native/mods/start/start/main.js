@@ -19,7 +19,7 @@ import { useState } from "react";
 import { cn, NewSessionMenu } from "@perch/sdk";
 import { FolderPicker, START_HINT, START_LINK, START_NAME, START_PANEL, StartCard, startAction } from "./card.js";
 const FONT = "[font-family:inherit] [font-weight:inherit] [line-height:inherit]";
-const KBD = `min-w-6 rounded-ui bg-surface-0 px-[0.35rem] py-[0.1rem] text-center text-[0.75rem] text-fg ${FONT}`;
+const KBD = `min-w-6 shrink-0 whitespace-nowrap rounded-ui bg-surface-0 px-[0.35rem] py-[0.1rem] text-center text-[0.75rem] text-fg ${FONT}`;
 const STATUS = "flex items-baseline gap-[0.45rem] text-[0.78rem] text-subtext-0";
 const STATUS_BUTTON = "cursor-pointer bg-transparent p-0 text-accent underline [border:0] [font:inherit]";
 const SHORTCUTS = [
@@ -166,7 +166,7 @@ function Home({ hostId, logo, projectCwds, actions }) {
                             children: [
                                 _jsx("dt", { children: label }),
                                 _jsx("dd", {
-                                    className: "m-0 flex gap-1",
+                                    className: "m-0 flex shrink-0 gap-1",
                                     children: keys.map((key) => _jsx("kbd", {
                                         className: KBD,
                                         children: key
