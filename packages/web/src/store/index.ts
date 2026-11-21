@@ -61,8 +61,6 @@ export interface StatusInfo {
  * request-correlated helpers below. */
 export type WorkspaceProject = ProjectSummary;
 
-export type WorkspaceLifecycle = WorkspaceSummary["state"];
-
 /** A visible checkout/folder belonging to one stable project. */
 export type WorkspaceRecord = WorkspaceSummary;
 

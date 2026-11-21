@@ -35,9 +35,6 @@ export interface CommandMarks {
 
 const registry = new WeakMap<Terminal, CommandMarks>();
 
-/** The marks of `term`, if `attachCommandMarks` ran for it. */
-export const commandMarksOf = (term: Terminal): CommandMarks | undefined => registry.get(term);
-
 export function jumpToCommand(term: Terminal, dir: -1 | 1): boolean {
   return registry.get(term)?.jump(dir) ?? false;
 }

@@ -154,8 +154,7 @@ const defaultFetcher: PackageFetcher = (id, revision, path) => {
   const url = packageFileUrl(id, revision, path);
   return isRelayMode() ? oneOfFew(() => relayRequest(url)) : fetch(url, { credentials: "same-origin" });
 };
-let fetchPackageFile = defaultFetcher;
-export const setPackageFetcher = (fetcher: PackageFetcher | null) => { fetchPackageFile = fetcher ?? defaultFetcher; };
+const fetchPackageFile = defaultFetcher;
 
 /** What a file's content type must say for its extension: the browser's `nosniff`, which a module loaded through
  * a source hook would otherwise skip. */
