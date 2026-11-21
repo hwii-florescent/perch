@@ -874,7 +874,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
   const siblings = siblingIds ? siblingIds.split("\n") : [];
   const flip = group === "chats" || group.startsWith("status:"); // groups shown newest first
   const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
-  const badge = reachable && session.provider !== "terminal" && variant !== "status" && <StateBadge section={session.section} testId={`session-state-${session.id}`} />;
+  const badge = reachable && session.provider !== "terminal" && variant !== "status" && <StateBadge section={session.section} dot={nested} testId={`session-state-${session.id}`} />;
   const pick = () => actions.current.pick(session.id);
   const openMenu = (x: number, y: number) => actions.current.menu(session, x, y, siblings, flip);
   const press = longPress(openMenu);

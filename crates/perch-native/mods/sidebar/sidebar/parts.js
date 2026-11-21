@@ -151,11 +151,27 @@ export function SectionHeading({ section, title, count, note, countLabel, testId
         ]
     }));
 }
-/** The state at the end of a chat row, in words. Idle says nothing; the harness mark stays plain. `count` is for
- * a folded project. */
-export function StateBadge({ section, count = 1, testId }) {
+/** The state at the end of a chat row, in words (`dot`: as a dot, for a sub-session). Idle says nothing; the harness
+ * mark stays plain. `count` is for a folded project. */
+export function StateBadge({ section, count = 1, testId, dot }) {
     if (section === "idle")
         return null;
+    // A sub-session's state is a dot in the pill's colour (the word is its tooltip and label), so its name keeps the
+    // width. Needs you stays a mark of its own: a larger dot with a "!".
+    if (dot) {
+        const words = SECTION_WORDS[section];
+        const needs = section === "needs";
+        return (_jsx("span", {
+            className: cn("grid shrink-0 place-items-center rounded-full", needs ? "size-3 text-[9px] leading-none font-bold text-panel-bg" : "size-2"),
+            style: { backgroundColor: sectionColor(section) },
+            role: "img",
+            "aria-label": words,
+            title: words,
+            "data-state": section,
+            "data-testid": testId,
+            children: needs ? "!" : null
+        }));
+    }
     const n = count > 1 ? _jsx("span", {
         className: "ml-1 tabular-nums",
         children: count

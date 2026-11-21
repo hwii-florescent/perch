@@ -2,8 +2,27 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { longPress, RowMenu } from "./parts";
+import { longPress, RowMenu, StateBadge } from "./parts";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+it("a sub-session's state is a dot in the pill's colour with the word as its label, and needs you is a mark of its own", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() => root.render(<><StateBadge dot section="working" testId="w" /><StateBadge dot section="needs" testId="n" /><StateBadge dot section="idle" testId="i" /><StateBadge section="working" testId="p" /></>));
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid=${id}]`);
+  expect(q("w")).toMatchObject({ textContent: "" });
+  expect(q("w")!.getAttribute("aria-label")).toBe("Working");
+  expect(q("w")!.title).toBe("Working");
+  expect(q("n")!.getAttribute("aria-label")).toBe("Needs you");
+  expect(q("n")!.textContent).toBe("!");
+  expect(q("n")!.className).not.toBe(q("w")!.className);
+  expect(q("i")).toBeNull();
+  // The lead's pill still has the word.
+  expect(q("p")!.textContent).toBe("Working");
+  act(() => root.unmount());
+  host.remove();
+});
 
 it("a hold opens the menu, the click that ends it chooses nothing wherever it lands, and the next tap is the person's", () => {
   vi.useFakeTimers();

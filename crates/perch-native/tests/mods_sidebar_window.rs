@@ -566,6 +566,46 @@ fn main() {
         "workspace-branch:w2",
         "workspace-dirty-mark:w2",
     );
+    // A sub-session's state is a dot, so its name keeps the width (60 px beside the "Working" pill in a 240 px sidebar):
+    // the dot is there for working and for needs you (larger), and its word is its label.
+    rig.show(&state(&[
+        ("lead", json!({})),
+        (
+            "a-sub-session-with-a-rather-long-name",
+            json!({"parentSessionId": "lead", "status": "running"}),
+        ),
+        (
+            "another-sub-session-that-waits",
+            json!({"parentSessionId": "lead", "blocked": true}),
+        ),
+    ]));
+    let width = |e: (f32, f32)| e.1 - e.0;
+    let (title, dot) = (
+        edges(
+            &mut rig,
+            "session-title:a-sub-session-with-a-rather-long-name",
+        ),
+        edges(
+            &mut rig,
+            "session-state-badge:a-sub-session-with-a-rather-long-name",
+        ),
+    );
+    assert!(
+        width(title) >= 100.,
+        "the sub-session's name keeps the width: {title:?}"
+    );
+    assert!(
+        width(dot) <= 10. && dot.0 >= title.1,
+        "its state is a small dot after the name: {title:?} {dot:?}"
+    );
+    let waits = edges(
+        &mut rig,
+        "session-state-badge:another-sub-session-that-waits",
+    );
+    assert!(
+        width(waits) > width(dot) && width(waits) <= 16.,
+        "needs you is a mark of its own: {waits:?} {dot:?}"
+    );
     println!("mods_sidebar_window: narrow rows ok");
 
     // The gear opens Settings.

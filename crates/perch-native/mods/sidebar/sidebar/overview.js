@@ -980,6 +980,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
     const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
     const badge = reachable && session.provider !== "terminal" && variant !== "status" && _jsx(StateBadge, {
         section: session.section,
+        dot: nested,
         testId: `session-state-${session.id}`
     });
     const pick = () => actions.current.pick(session.id);
