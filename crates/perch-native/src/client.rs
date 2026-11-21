@@ -513,6 +513,11 @@ impl Terminal {
         self.input.is_some()
     }
 
+    /// The generation of the input lease this connection holds.
+    pub fn input_generation(&self) -> Option<u64> {
+        self.input
+    }
+
     /// This connection holds the lease that lets it size the shell; the core drops a resize
     /// from any other.
     pub fn owns_resize(&self) -> bool {
@@ -1251,6 +1256,8 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
         )),
         // The state the core answers with, as the web's clients keep it (without its kind and id).
         ServerMessage::InstructionsState { request_id, .. }
+        | ServerMessage::SuggestionsState { request_id, .. }
+        | ServerMessage::SuggestionActResult { request_id, .. }
         | ServerMessage::MemoryState { request_id, .. }
         | ServerMessage::MemoryFileState { request_id, .. } => {
             let mut state = serde_json::to_value(message).unwrap_or(Value::Null);
@@ -1357,6 +1364,9 @@ pub enum Update {
     Files(Box<ServerMessage>),
     /// An agent's `perch open`: show a file or the changes (`open.request`), without taking focus.
     Open(Box<ServerMessage>),
+    /// A lead's suggested-task cards changed (`suggestions.changed`): the window asks again for the
+    /// ones it shows.
+    Suggestions(String),
     /// A review delivery for the window's Git store (`git::store`), broadcast with no request.
     Review(Box<ServerMessage>),
 }
@@ -1604,6 +1614,11 @@ async fn live(
                     && updates.unbounded_send(Update::Open(Box::new(message.clone()))).is_err()
                 {
                     return Ok(());
+                }
+                if let ServerMessage::SuggestionsChanged { session_id } = &message {
+                    if updates.unbounded_send(Update::Suggestions(session_id.clone())).is_err() {
+                        return Ok(());
+                    }
                 }
                 if matches!(message, ServerMessage::ReviewBatchDelivery { .. })
                     && updates.unbounded_send(Update::Review(Box::new(message.clone()))).is_err()

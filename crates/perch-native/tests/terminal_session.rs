@@ -335,6 +335,7 @@ impl Watch {
             | Update::Files(_)
             | Update::Review(_)
             | Update::Open(_)
+            | Update::Suggestions(_)
             | Update::Health(_) => {}
         }
     }

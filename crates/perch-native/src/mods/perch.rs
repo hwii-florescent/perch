@@ -1551,6 +1551,18 @@ impl Perch {
                     Ok(answered(answer))
                 }
             })
+            // The terminal-suggestions bar's click on a card: put to the core on the terminal's own connection.
+            .async_function("suggestionAct", {
+                let perch = self.clone();
+                move |args| {
+                    let tab = args.string(0)?.to_string();
+                    let card = args.string(1)?.to_string();
+                    let click = args.get(2).map(from_host).unwrap_or(Value::Null);
+                    let answer =
+                        perch.bridge(move |ws, cx| ws.suggestion_act(tab, card, click, cx))?;
+                    Ok(answered(answer))
+                }
+            })
             .function("contextOpenAgent", {
                 let perch = self.clone();
                 move |args| {

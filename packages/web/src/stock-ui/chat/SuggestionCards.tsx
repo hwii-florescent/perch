@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { buttonClass as button, cn, type SuggestionAction, type SuggestionCard, type SuggestionItem, type SuggestionOutcome } from "@perch/sdk";
-import { CHAT_COLUMN } from "./look";
+import { buttonClass as button, cn, Select, type SuggestionAction, type SuggestionCard, type SuggestionItem, type SuggestionOutcome } from "@perch/sdk";
 
 /** What a click asks of the core for one card; the chat adds its session and input lease. */
 export type SuggestionClick = Omit<SuggestionAction, "sessionId" | "generation" | "cardId">;
@@ -9,7 +8,9 @@ export type OnSuggestionAct = (cardId: string, click: SuggestionClick) => Promis
 /** Sends the task to the lead as the person's own message through the chat's composer path. */
 export type OnSendHere = (task: string) => Promise<{ ok: boolean; reason?: string }>;
 
-const AGENTS = ["claude", "codex", "pi", "omp"];
+/** One centred reading column, as the chat's (`look.ts` `CHAT_COLUMN`; a screen may import only its own files). */
+const CHAT_COLUMN = "mx-auto flex w-full max-w-[46rem] flex-col";
+const AGENTS = ["claude", "codex", "pi", "omp"].map((name) => ({ value: name, label: name }));
 const FIELD = "rounded-ui bg-surface-1 px-2 py-1 text-inherit [border:0] [font:inherit]";
 
 /** Where a started task's sub-session is, in Perch's words from its dispatch record. */
@@ -79,16 +80,12 @@ function Item({ item, efforts, busy, canAct, act, sendHere, onOpen, note }: Item
     </div>}
     {waiting && options && <div className="flex flex-wrap items-center gap-2 text-[0.8rem]" data-testid="native-cli-suggestion-options-form">
       <label className="flex items-center gap-1">Agent
-        <select value={agent} aria-label="Agent" data-testid="native-cli-suggestion-agent" onChange={(event) => setAgent(event.target.value)} className={FIELD}>
-          {AGENTS.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select></label>
+        <Select value={agent} ariaLabel="Agent" testId="native-cli-suggestion-agent" onChange={setAgent} options={AGENTS} /></label>
       <label className="flex items-center gap-1">Model
         <input type="text" value={model} placeholder="the agent's default" aria-label="Model" data-testid="native-cli-suggestion-model" onChange={(event) => setModel(event.target.value)} className={cn(FIELD, "w-40")} /></label>
       {efforts[agent] ? <label className="flex items-center gap-1">Effort
-        <select value={efforts[agent].includes(effort) ? effort : ""} aria-label="Effort" data-testid="native-cli-suggestion-effort" onChange={(event) => setEffort(event.target.value)} className={FIELD}>
-          <option value="">the agent's default</option>
-          {efforts[agent].map((level) => <option key={level} value={level}>{level}</option>)}
-        </select></label> : <span className="text-subtext-0" data-testid="native-cli-suggestion-no-effort">{agent} has no effort setting</span>}
+        <Select value={efforts[agent].includes(effort) ? effort : ""} ariaLabel="Effort" testId="native-cli-suggestion-effort" onChange={setEffort}
+          options={[{ value: "", label: "the agent's default" }, ...efforts[agent].map((level) => ({ value: level, label: level }))]} /></label> : <span className="text-subtext-0" data-testid="native-cli-suggestion-no-effort">{agent} has no effort setting</span>}
       <label className="flex items-center gap-1"><input type="checkbox" checked={worktree} aria-label="Own git worktree" data-testid="native-cli-suggestion-worktree" onChange={(event) => setWorktree(event.target.checked)} />Own worktree</label>
       <button type="button" disabled={!canAct || busy} data-testid="native-cli-suggestion-start-options" onClick={() => void answer({ action: "start", agent, model: model.trim(), effort: efforts[agent]?.includes(effort) ? effort : "", worktree })} className={button({ size: "sm", variant: "soft" })}>Start with these</button>
     </div>}

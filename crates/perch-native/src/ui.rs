@@ -122,7 +122,8 @@ impl Sidebar {
             | Update::Health(_)
             | Update::Files(_)
             | Update::Review(_)
-            | Update::Open(_) => {}
+            | Update::Open(_)
+            | Update::Suggestions(_) => {}
         }
         cx.notify();
     }

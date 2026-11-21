@@ -71,6 +71,7 @@ mod browsing;
 mod context_bridge;
 mod links;
 mod review;
+mod suggestions;
 pub use browsing::is_browser_tab;
 pub use context_bridge::bridge_available;
 pub use review::{review_tab, review_tab_id};
@@ -331,6 +332,7 @@ pub struct Workspace {
     explorer_workspace: Option<String>,
     /// Context Bridge: the terminal's Ask agent menu, the capture being asked about and its send.
     bridge: context_bridge::Bridge,
+    suggestions: suggestions::Suggestions,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -455,6 +457,7 @@ impl Workspace {
             files: crate::files::Files::new(files_live),
             explorer_workspace: None,
             bridge: Default::default(),
+            suggestions: Default::default(),
             _subscriptions: vec![opened, failed, observed],
         }
     }
@@ -2215,6 +2218,9 @@ impl Workspace {
             {
                 control["id"] = json!(id);
                 want("agent-control", format!("agent-control#{id}"), control);
+            }
+            if let Some(props) = self.suggestions_wanted(&id, view.can_stop()) {
+                want("terminal-suggestions", format!("terminal-suggestions#{id}"), props);
             }
             if view.find_open() {
                 want(
@@ -4950,7 +4956,7 @@ impl Workspace {
                 None => frame.child(self.title_of(id, cx)).into_any_element(),
             };
         }
-        let over = ["agent-control", "terminal-search", "phone-size"]
+        let over = ["terminal-suggestions", "agent-control", "terminal-search", "phone-size"]
             .into_iter()
             .filter_map(|screen| self.screens.inflow(&format!("{screen}#{id}")))
             .map(|view| div().absolute().inset_0().child(view));
@@ -5243,6 +5249,7 @@ impl gpui::Render for Workspace {
             self.screens.open("toast", json!({}), None, None, cx);
         }
         self.screens.realize(&self.screen_focus, window, cx);
+        self.ask_for_suggestions(cx);
         let wanted = self.inflow_wanted(cx);
         self.let_go_of_stale_hold(&wanted, cx);
         self.screens.place(wanted.clone(), window, cx);

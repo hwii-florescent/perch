@@ -1,0 +1,296 @@
+//! The suggested tasks a lead left, in a bar over the top of its terminal (`stock:terminal-suggestions`, the web's cards
+//! unchanged, on the native React runtime), in a real window:
+//!
+//! - the window asks the core for the cards of the agent terminal it shows (`suggestions.get`, once the core says
+//!   it keeps them) and draws the bar only while a task waits;
+//! - Start is put to the core on the terminal's own connection (the one that holds the agent's input lease), with
+//!   the card and task, and the cards are asked for again once the core answers: a started task leaves the bar;
+//! - a terminal this window does not hold the input of cannot answer: Start is disabled and nothing is sent.
+//!
+//! Offscreen, as the other render tests: no window is shown or focused, and no core runs. The window's questions
+//! and the terminal's connection are channels this test answers on.
+
+use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
+use gpui::{
+    px, size, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, PlatformInput, Window, WindowHandle,
+};
+use gpui_shell::probe::{self, ProbeRecord};
+use perch_core::agent_fleet::AgentState;
+use perch_core::protocol::ServerMessage;
+use perch_native::client::{Command, Core};
+use perch_native::mods::{self, POLL};
+use perch_native::sidebar::State;
+use perch_native::terminal::attach::{AgentInfo, FromCore, ToCore};
+use perch_native::terminal::view::TerminalView;
+use perch_native::ui::Workspace;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const WIDTH: f32 = 1000.;
+const HEIGHT: f32 = 700.;
+
+fn message(value: Value) -> ServerMessage {
+    serde_json::from_value(value).unwrap()
+}
+
+/// `alpha`, a Claude session on a computer whose core keeps suggested tasks.
+fn state() -> State {
+    let mut state = State::default();
+    state.connect();
+    state.apply(&message(json!({
+        "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
+        "capabilities": ["suggestions.v1"]})));
+    state.apply(&message(json!({"type": "session.list", "sessions": [{
+        "id": "alpha", "title": "alpha", "cwd": "/work", "createdAt": 0, "status": "idle",
+        "hostId": "local", "cliProviderId": "claude"}]})));
+    state
+}
+
+/// One card with one waiting task, as the core sends it.
+fn cards(state: &str) -> Value {
+    json!({"sessionId": "alpha", "cards": [{
+        "id": "c1", "efforts": {"claude": ["low", "high"]},
+        "items": [{"id": "s0", "task": "Add the tests", "agent": "claude", "worktree": false, "state": state}]}]})
+}
+
+struct Rig {
+    cx: HeadlessAppContext,
+    window: WindowHandle<Workspace>,
+    asked: UnboundedReceiver<Command>,
+}
+
+impl Rig {
+    fn ws<R>(
+        &mut self,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) -> R,
+    ) -> R {
+        self.window
+            .update(&mut self.cx, |ws, window, cx| f(ws, window, cx))
+            .unwrap()
+    }
+
+    fn view<R>(
+        &mut self,
+        f: impl FnOnce(&mut TerminalView, &mut gpui::Context<TerminalView>) -> R,
+    ) -> R {
+        self.ws(|ws, _, cx| {
+            let view = ws.terminal().expect("a terminal on screen").clone();
+            view.update(cx, f)
+        })
+    }
+
+    /// Draws the window afresh, letting the mod's loads, React's commits and deferred calls settle first, and
+    /// returns what the mods named.
+    fn draw(&mut self) -> Vec<ProbeRecord> {
+        for _ in 0..4 {
+            self.cx.advance_clock(POLL);
+            self.cx.run_until_parked();
+            self.cx
+                .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                    probe::clear();
+                    window.refresh();
+                    let _ = window.draw(cx);
+                })
+                .unwrap();
+        }
+        probe::records().into_values().collect()
+    }
+
+    fn drawn(&mut self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .draw()
+            .into_iter()
+            .map(|r| r.name.to_string())
+            .filter(|n| n.starts_with("terminal-suggestions"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn click(&mut self, name: &str) {
+        let at = self
+            .draw()
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+            .bounds
+            .center();
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                for input in [
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                ] {
+                    window.dispatch_event(input, cx);
+                }
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.draw();
+    }
+
+    /// The question the window put to the core, if any, with where its answer goes.
+    fn question(
+        &mut self,
+    ) -> Option<(
+        Value,
+        futures::channel::oneshot::Sender<Result<Value, String>>,
+    )> {
+        self.draw();
+        std::iter::from_fn(|| self.asked.try_recv().ok()).find_map(|command| match command {
+            Command::Ask { frame, reply } => Some((frame, reply)),
+            _ => None,
+        })
+    }
+
+    /// Joins the terminal on screen to channels this test answers on.
+    fn link(&mut self, input: bool) -> (UnboundedReceiver<ToCore>, UnboundedSender<FromCore>) {
+        let agent = AgentInfo {
+            state: AgentState::Idle,
+            input,
+            resize: input,
+            input_elsewhere: !input,
+            resize_on_device: false,
+        };
+        let (to_core, sent) = unbounded();
+        let (core, from_core) = unbounded();
+        self.view(|view, cx| view.link(to_core, from_core, cx));
+        core.unbounded_send(FromCore::Attached {
+            replay: String::new(),
+            input,
+            resize: input,
+            agent: Some(agent),
+        })
+        .unwrap();
+        self.cx.run_until_parked();
+        (sent, core)
+    }
+}
+
+fn main() {
+    let scratch: PathBuf = std::env::temp_dir().join(format!(
+        "perch-terminal-suggestions-window-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(scratch.join("home")).unwrap();
+    std::env::set_var("HOME", scratch.join("home"));
+    let user = scratch.join("native-mods");
+
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    let (tx, asked) = unbounded();
+    let model = state().model();
+    let window = cx
+        .open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
+            cx.new(|cx| {
+                // A core that refuses connections: the terminal's own connection is the test's channels.
+                Workspace::new(model, Some(tx), cx)
+                    .with_core(|| Core::with_token("http://127.0.0.1:9/", "test"))
+            })
+        })
+        .unwrap();
+    let workspace = window.entity(&cx).unwrap();
+    cx.update(|cx| mods::start_in(user, &workspace, window.into(), cx));
+    let mut rig = Rig { cx, window, asked };
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "alpha".into(), Some("claude".into()), cx)
+        })
+    });
+    rig.draw();
+    let (mut to_core, core) = rig.link(true);
+
+    // The window asks for the cards of the agent terminal it shows, and draws the bar once a task waits.
+    let (frame, reply) = rig.question().expect("the window asks for the suggestions");
+    assert_eq!(frame["type"], "suggestions.get");
+    assert_eq!(frame["sessionId"], "alpha");
+    assert_eq!(
+        rig.drawn(),
+        Vec::<String>::new(),
+        "nothing waits yet: no bar"
+    );
+    reply.send(Ok(cards("pending"))).unwrap();
+    let drawn = rig.drawn();
+    assert!(
+        ["bar", "start", "options", "dismiss"].iter().all(|n| drawn
+            .iter()
+            .any(|d| d == &format!("terminal-suggestions-{n}"))),
+        "the bar with the task's buttons: {drawn:?}"
+    );
+
+    // Start goes to the core on the terminal's own connection, naming the card and the task, and the cards are
+    // asked for again once it answers: a started task leaves the bar.
+    while to_core.try_recv().is_ok() {}
+    rig.click("terminal-suggestions-start");
+    let sent: Vec<ToCore> = std::iter::from_fn(|| to_core.try_recv().ok()).collect();
+    let Some(ToCore::Request { frame, reply }) = sent
+        .into_iter()
+        .find(|m| matches!(m, ToCore::Request { .. }))
+    else {
+        panic!("Start asks the core on the terminal's connection");
+    };
+    assert_eq!(
+        frame,
+        json!({"type": "suggestion.act", "sessionId": "alpha", "cardId": "c1", "action": "start",
+               "suggestionId": "s0", "generation": null}),
+        "the lease generation is filled in on the terminal's own connection"
+    );
+    reply.answer(Ok(
+        json!({"sessionId": "alpha", "action": "start", "outcome": "started"}),
+    ));
+    let (again, reply) = rig.question().expect("the cards are asked for again");
+    assert_eq!(again["type"], "suggestions.get");
+    reply.send(Ok(cards("started"))).unwrap();
+    assert_eq!(
+        rig.drawn(),
+        Vec::<String>::new(),
+        "a started task leaves the bar"
+    );
+    assert!(rig.ws(|ws, _, _| ws.screen_view("terminal-suggestions#alpha").is_none()));
+
+    // Another view types in this agent: the cards show, but Start is disabled and sends nothing.
+    let (mut other, core_other) = rig.link(false);
+    core_other
+        .unbounded_send(FromCore::Agent(AgentInfo {
+            state: AgentState::Idle,
+            input: false,
+            resize: false,
+            input_elsewhere: true,
+            resize_on_device: false,
+        }))
+        .unwrap();
+    while other.try_recv().is_ok() {}
+    drop(core);
+    let (_, reply) = {
+        // A change the core announces: the window asks again.
+        rig.ws(|ws, _, cx| ws.on_suggestions_changed("alpha", cx));
+        rig.question().expect("a change is asked for again")
+    };
+    reply.send(Ok(cards("pending"))).unwrap();
+    assert!(rig
+        .drawn()
+        .iter()
+        .any(|n| n == "terminal-suggestions-start"));
+    rig.click("terminal-suggestions-start");
+    assert!(
+        !std::iter::from_fn(|| other.try_recv().ok()).any(|m| matches!(m, ToCore::Request { .. })),
+        "without the input lease nothing is sent"
+    );
+}

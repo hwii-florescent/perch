@@ -859,6 +859,13 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   `nativeChat/TerminalSuggestions.tsx`: nothing when no task waits, else a small count over the terminal that
   opens the same `SuggestionCards` (Start, Start all, Dismiss, Options) and acts under the terminal's input
   lease through the same `suggestion.act`. The count is `waitingCount` in `suggestions.ts`; no domain logic is new.
+- *In the native window* the same cards are `stock:terminal-suggestions` (`stock-ui/terminal-suggestions`, whose
+  `cards.tsx` is the chat's `SuggestionCards.tsx` kept equal by a test), one copy per agent terminal on screen,
+  drawn over the top of the pane (`terminal-suggestions#<tab id>`) while a task waits. `workspace/suggestions.rs`
+  asks `suggestions.get` on the window's connection (again on `suggestions.changed`) and puts a click, as
+  `suggestion.act`, on the terminal's own connection, the one holding the input lease (the attach task fills in its
+  generation); a terminal without the lease refuses and the bar's buttons are disabled. Start, Start all, Dismiss and
+  Options (agent, model, effort) are the chat's; the window asks the cards again once the core answers.
 - *`perch suggestions`, `perch start <id|all>`, `perch dismiss <id>`* (routes `/agent/suggestions`, `/agent/answer`).
   The list is read-only. The two answers run with the agent's token, so they are **person-only by proof, not by
   trust**: the core does one only if a client typed that exact line (with or without Claude's and Pi's leading `!`)

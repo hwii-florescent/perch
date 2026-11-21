@@ -1,0 +1,6 @@
+{
+  "name": "Terminal suggestions",
+  "description": "the suggested tasks a lead left for a person, in a bar over the top of the lead's terminal: Start, Start all, Dismiss and Options (agent, model, effort)",
+  "version": "1.0.0",
+  "api": "^1.7"
+}

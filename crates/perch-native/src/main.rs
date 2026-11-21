@@ -200,6 +200,10 @@ fn main() {
                     workspace.update(cx, |workspace, cx| workspace.on_open_request(&message, cx));
                     continue;
                 }
+                if let Update::Suggestions(session_id) = update {
+                    workspace.update(cx, |workspace, cx| workspace.on_suggestions_changed(&session_id, cx));
+                    continue;
+                }
                 if let Update::Files(message) = update {
                     workspace.update(cx, |workspace, cx| workspace.on_files_message(&message, cx));
                     continue;

@@ -537,6 +537,8 @@ declare module "perch" {
    * retried; resolves when the core confirms delivery. `preview` is what the screen showed. */
   export function contextSend(instruction: string, digest: string, targetSessionId: string, preview: unknown): Promise<null>;
   /** Goes to agent `sessionId`'s tab; false when it is gone. */
+  /** The terminal-suggestions bar's click on card `cardId` of terminal tab `tab`: `click` is `{action, suggestionId?, agent?, model?, effort?, worktree?}`. Answers `{outcome, reason, results}` from the core, put on the terminal's own connection (a refusal when this window does not hold its input). */
+  export function suggestionAct(tab: string, cardId: string, click: Record<string, unknown>): Promise<{ outcome: string; reason?: string; results?: unknown[] }>;
   export function contextOpenAgent(sessionId: string): boolean;
   /** Settings' "Empty workspace opens": the pane a new workspace starts with (`""` for none), null until the core
    * has sent its settings. */

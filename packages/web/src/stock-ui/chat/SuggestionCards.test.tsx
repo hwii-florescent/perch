@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SuggestionCard } from "@perch/shared";
 import { SuggestionCards, optionsLine, startedWords } from "./SuggestionCards";
+import { chooseDropdown, openDropdown } from "../../components/ui/selectTesting";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement, root: Root;
@@ -51,11 +52,9 @@ it("Options sends the agent, model and worktree the person chose with Start", as
   act(() => root.render(<SuggestionCards cards={[card([{ agent: "codex" }])]} canAct onOpen={() => {}} onAct={onAct} />));
   expect(host.querySelector('[data-testid="native-cli-suggestion-options-form"]')).toBeNull();
   await click(q("native-cli-suggestion-options-toggle"));
-  const agent = q("native-cli-suggestion-agent") as HTMLSelectElement;
   const model = q("native-cli-suggestion-model") as HTMLInputElement;
+  await chooseDropdown(q("native-cli-suggestion-agent"), "claude");
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(agent, "claude");
-    agent.dispatchEvent(new Event("change", { bubbles: true }));
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(model, " claude-haiku-4-5 ");
     model.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -69,22 +68,19 @@ it("Options offers the chosen agent's own effort levels and sends none for an ag
   const onAct = vi.fn().mockReturnValue(outcome());
   act(() => root.render(<SuggestionCards cards={[card([{ agent: "codex", effort: "high" }])]} canAct onOpen={() => {}} onAct={onAct} />));
   await click(q("native-cli-suggestion-options-toggle"));
-  const choose = async (testid: string, value: string) => act(async () => {
-    const select = q(testid) as HTMLSelectElement;
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, value);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  const choose = (testid: string, value: string) => chooseDropdown(q(testid), value);
   // The card's asked-for level is the one shown, and the list is codex's.
-  const effort = q("native-cli-suggestion-effort") as HTMLSelectElement;
-  expect(effort.value).toBe("high");
-  expect(Array.from(effort.options).map((option) => option.value)).toEqual(["", "minimal", "low", "medium", "high", "xhigh"]);
+  expect(q("native-cli-suggestion-effort").textContent).toContain("high");
+  expect((await openDropdown(q("native-cli-suggestion-effort"))).map((option) => option.dataset.value)).toEqual(["", "minimal", "low", "medium", "high", "xhigh"]);
+  await act(async () => { q("native-cli-suggestion-effort").click(); });
   await choose("native-cli-suggestion-effort", "minimal");
   await click(q("native-cli-suggestion-start-options"));
   expect(onAct).toHaveBeenLastCalledWith("c1", expect.objectContaining({ agent: "codex", effort: "minimal" }));
   // Another agent: its own list, and a level it does not take is not carried over.
   await choose("native-cli-suggestion-agent", "claude");
-  expect(Array.from((q("native-cli-suggestion-effort") as HTMLSelectElement).options).map((o) => o.value)).toContain("max");
-  expect((q("native-cli-suggestion-effort") as HTMLSelectElement).value).toBe("");
+  expect((await openDropdown(q("native-cli-suggestion-effort"))).map((option) => option.dataset.value)).toContain("max");
+  await act(async () => { q("native-cli-suggestion-effort").click(); });
+  expect(q("native-cli-suggestion-effort").textContent).toContain("the agent's default");
   await click(q("native-cli-suggestion-start-options"));
   expect(onAct).toHaveBeenLastCalledWith("c1", expect.objectContaining({ agent: "claude", effort: "" }));
 });

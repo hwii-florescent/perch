@@ -15,7 +15,7 @@ use crate::terminal::context::{CAPABILITY, DROPPED, UNCONFIRMED, WAIT};
 use futures::channel::oneshot;
 use perch_core::context_bridge::ContextSource;
 
-type Answer = oneshot::Receiver<Result<Value, String>>;
+pub(super) type Answer = oneshot::Receiver<Result<Value, String>>;
 
 /// The screen's id.
 const SCREEN: &str = "context-bridge";
@@ -103,7 +103,7 @@ fn operation_id(count: u64) -> String {
 }
 
 /// `answer`, or `late` once [`WAIT`] has passed, or `gone` when no answer can come (the connection went).
-async fn within(
+pub(super) async fn within(
     answer: Answer,
     timer: gpui::Task<()>,
     late: &str,
@@ -117,7 +117,7 @@ async fn within(
 }
 
 /// An answer already settled.
-fn settled(outcome: Result<Value, String>) -> Answer {
+pub(super) fn settled(outcome: Result<Value, String>) -> Answer {
     let (tx, rx) = oneshot::channel();
     let _ = tx.send(outcome);
     rx

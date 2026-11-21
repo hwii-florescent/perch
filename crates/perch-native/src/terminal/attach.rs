@@ -83,7 +83,7 @@ impl Reply {
         )
     }
 
-    fn answer(&self, outcome: Result<serde_json::Value, String>) {
+    pub fn answer(&self, outcome: Result<serde_json::Value, String>) {
         if let Some(tx) = self.0.lock().unwrap().take() {
             let _ = tx.send(outcome);
         }
@@ -388,6 +388,7 @@ async fn run(
                     Some(ToCore::Request { mut frame, reply }) => {
                         let id = connection.request_id();
                         frame["requestId"] = serde_json::Value::from(id.clone());
+                        with_lease(&mut frame, terminal.input_generation());
                         asked.insert(id, reply);
                         connection.send(frame).await
                     }
@@ -413,6 +414,15 @@ async fn run(
         None => {
             let _ = connection.release_terminal(&terminal).await;
         }
+    }
+}
+
+/// A request that names the input lease as `"generation": null` (a suggestion's answer, which the core takes
+/// only from the connection holding it) gets this connection's generation; with none held it stays null and the
+/// core refuses it.
+fn with_lease(frame: &mut serde_json::Value, input: Option<u64>) {
+    if let (Some(generation), true) = (input, frame.get("generation").is_some_and(|g| g.is_null())) {
+        frame["generation"] = generation.into();
     }
 }
 
@@ -539,6 +549,19 @@ fn number(text: &str) -> Option<(u16, &str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_request_naming_the_lease_gets_this_connections_generation() {
+        let mut frame = serde_json::json!({"type": "suggestion.act", "generation": null, "cardId": "c"});
+        with_lease(&mut frame, Some(7));
+        assert_eq!(frame["generation"], 7);
+        let mut other = serde_json::json!({"type": "context.send", "operationId": "o"});
+        with_lease(&mut other, Some(7));
+        assert!(other.get("generation").is_none(), "a request that names none is left alone");
+        let mut none = serde_json::json!({"generation": null});
+        with_lease(&mut none, None);
+        assert!(none["generation"].is_null(), "no lease held: the core refuses it");
+    }
+
     use super::*;
 
     fn error(code: Option<&str>) -> ServerMessage {
