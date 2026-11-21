@@ -420,6 +420,23 @@ fn parent_pid(pid: u32) -> Option<u32> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
+/// Is `pid` the process `ancestor` or under it, within a few levels? A dead `pid` (an event
+/// left by an exited Claude, a post-exit shell in the pane) is not, and neither is a process
+/// under some other parent. PID 1 never matches, since every process descends from it.
+fn descends_from(pid: u32, ancestor: u32) -> bool {
+    let mut current = pid;
+    for _ in 0..4 {
+        if current == ancestor {
+            return true;
+        }
+        match parent_pid(current) {
+            Some(parent) if parent > 1 && parent != current => current = parent,
+            _ => return false,
+        }
+    }
+    current == ancestor
+}
+
 fn read_event(path: &Path) -> anyhow::Result<(u32, Value)> {
     let mut bytes = Vec::new();
     let file = fs::File::open(path)?;
@@ -872,12 +889,14 @@ pub fn prepare_input(key: &AgentKey, prompt: Option<&str>) -> anyhow::Result<Opt
         .filter(|s| s.alive)
         .context("CLI prompt is unavailable")?;
     let native_pid = read_event(&event_path(&paths(key)?.extension, "SessionStart"))?.0;
-    // The pane's process is the shell Claude runs under
-    // (`agent_runtime::in_shell`), so Claude is that process's child.
+    // The pane's process is the shell Claude runs under (`agent_runtime::in_shell`). Claude is
+    // under it but not always its child: Claude 2.1.330 was seen live running as a child of a
+    // first `claude` process with the same argv, whose hooks then report the inner PID (shell,
+    // claude, claude), and a launcher script adds a level too.
     ensure!(
         session
             .pid
-            .is_some_and(|pane| pane == native_pid || parent_pid(native_pid) == Some(pane)),
+            .is_some_and(|pane| descends_from(native_pid, pane)),
         "The active terminal pane is not this Claude process"
     );
     let Some(prompt) = prompt else {
@@ -1356,6 +1375,44 @@ mod tests {
             .unwrap();
         assert_eq!(super::parent_pid(child.id()), Some(std::process::id()));
         let _ = { child }.kill();
+    }
+
+    /// Claude may run a level or two below the pane's shell (it was seen live as the child of a
+    /// first `claude` with the same argv); the PID its hooks report must still count as the pane's.
+    #[test]
+    fn a_claude_below_a_wrapper_still_belongs_to_the_pane() {
+        use std::io::BufRead;
+        // This test process is the pane; sh is the wrapper; sleep is the Claude the hooks report.
+        let mut wrapper = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 30 & echo $!; wait"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(wrapper.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let inner: u32 = line.trim().parse().unwrap();
+        let me = std::process::id();
+        assert_eq!(super::parent_pid(inner), Some(wrapper.id()));
+        assert!(super::descends_from(inner, me), "grandchild of the pane");
+        assert!(super::descends_from(wrapper.id(), me) && super::descends_from(me, me));
+        // Not the other way round, not a sibling, and not a dead PID.
+        assert!(!super::descends_from(me, inner));
+        let other = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        assert!(!super::descends_from(inner, other.id()));
+        let _ = std::process::Command::new("kill")
+            .arg(inner.to_string())
+            .status();
+        let _ = wrapper.wait();
+        assert!(
+            !super::descends_from(inner, me),
+            "an exited Claude is not the pane's"
+        );
+        let _ = { other }.kill();
     }
 
     use super::*;
