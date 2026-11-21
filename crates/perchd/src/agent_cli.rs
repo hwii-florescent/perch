@@ -641,7 +641,8 @@ fn stop(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-const READ_USAGE: &str = "usage: perch read <session> [--turns N]  (N is 1 to 5, default 2)";
+const READ_USAGE: &str =
+    "usage: perch read <session> [--turns N] [--json]  (N is 1 to 5, default 2)";
 
 /// What `perch read` was asked: the sub-session and how many turns, if said.
 fn parse_read(args: &[String]) -> Result<(String, Option<u64>), String> {
@@ -695,14 +696,30 @@ fn render_read(answer: &Value) -> String {
     out
 }
 
+/// `args` without `--json`, and whether it was there.
+fn take_json(args: &[String]) -> (bool, Vec<String>) {
+    let rest: Vec<String> = args
+        .iter()
+        .filter(|arg| *arg != "--json")
+        .cloned()
+        .collect();
+    (rest.len() != args.len(), rest)
+}
+
 fn read(args: &[String]) -> Result<(), String> {
-    let (target, turns) = parse_read(args)?;
+    let (json_output, args) = take_json(args);
+    let (target, turns) = parse_read(&args)?;
     let answer = ask("read", json!({ "target": target, "turns": turns }))?;
-    println!("{}", render_read(&answer));
+    if json_output {
+        println!("{answer}");
+    } else {
+        println!("{}", render_read(&answer));
+    }
     Ok(())
 }
 
-const SEARCH_USAGE: &str = "usage: perch search <text> [--limit N]  (N is 1 to 10, default 5)";
+const SEARCH_USAGE: &str =
+    "usage: perch search <text> [--limit N] [--json]  (N is 1 to 10, default 5)";
 
 /// What `perch search` was asked: the text and how many matches, if said.
 fn parse_search(args: &[String]) -> Result<(String, Option<u64>), String> {
@@ -765,9 +782,14 @@ fn render_search(answer: &Value) -> String {
 }
 
 fn search(args: &[String]) -> Result<(), String> {
-    let (text, limit) = parse_search(args)?;
+    let (json_output, args) = take_json(args);
+    let (text, limit) = parse_search(&args)?;
     let answer = ask("search", json!({ "query": text, "limit": limit }))?;
-    print!("{}", render_search(&answer));
+    if json_output {
+        println!("{answer}");
+    } else {
+        print!("{}", render_search(&answer));
+    }
     Ok(())
 }
 
@@ -2351,8 +2373,8 @@ mod tests {
             "perch start <id|all>",
             "perch dismiss <id>",
             "run by an\n                          agent it is refused",
-            "perch read <session> [--turns N]",
-            "perch search <text> [--limit N]",
+            "perch read <session> [--turns N] [--json]",
+            "perch search <text> [--limit N] [--json]",
             "Never tool output or file contents",
             "through the same limits as `perch spawn`",
             "suggest the work",

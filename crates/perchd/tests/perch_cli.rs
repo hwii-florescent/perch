@@ -386,3 +386,72 @@ fn spawn_list_and_stop_send_their_requests_and_show_the_core_s_answer() {
     assert!(text(&perch(&dir, &["spawn", "--task", "x"], true)).contains("--agent is required"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Every read command takes `--json` and prints the core's answer unchanged, so the field names are
+/// the core's own and stay stable.
+#[test]
+fn every_read_command_prints_the_core_s_answer_with_json() {
+    let dir = temp("json");
+    let cases: [(&[&str], &str, &str); 8] = [
+        (
+            &["whoami"],
+            r#"{"session":"s1","provider":"claude"}"#,
+            "/agent/whoami",
+        ),
+        (&["list"], r#"{"lead":"s1","members":[]}"#, "/agent/list"),
+        (&["inbox"], r#"{"inbox":[],"sent":[]}"#, "/agent/inbox"),
+        (
+            &["suggestions"],
+            r#"{"suggestions":[]}"#,
+            "/agent/suggestions",
+        ),
+        (
+            &["memory"],
+            r#"{"files":[],"folder":"/m"}"#,
+            "/agent/memory/list",
+        ),
+        (&["mod"], r#"{"mods":[],"dir":"/d"}"#, "/agent/mod/list"),
+        (
+            &["read", "c1", "--turns", "1"],
+            r#"{"session":"c1","text":"hi","turns":1}"#,
+            "/agent/read",
+        ),
+        (
+            &["search", "needle"],
+            r#"{"query":"needle","hits":[],"searched":0}"#,
+            "/agent/search",
+        ),
+    ];
+    for (args, body, route) in cases {
+        let (port, request) = answer_once(body);
+        write_core_file(
+            &dir,
+            &CoreAddress {
+                pid: std::process::id(),
+                port,
+                base_path: "/".into(),
+                local_token: None,
+            },
+        )
+        .unwrap();
+        let mut full = args.to_vec();
+        full.push("--json");
+        let output = perch(&dir, &full, true);
+        assert!(output.status.success(), "{args:?}: {}", text(&output));
+        let printed: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{args:?} printed no JSON: {error}: {}", text(&output)));
+        assert_eq!(
+            printed,
+            serde_json::from_str::<serde_json::Value>(body).unwrap(),
+            "{args:?}"
+        );
+        assert!(
+            request
+                .join()
+                .unwrap()
+                .starts_with(&format!("POST {route} HTTP/1.0")),
+            "{args:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

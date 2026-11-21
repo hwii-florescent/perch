@@ -1,4 +1,4 @@
-//! The user-facing `perch` command. Agent verbs (`whoami`, `report`, `guide`, `spawn`, `suggest`, `suggestions`, `start`, `dismiss`, `read`, `list`,
+//! The user-facing `perch` command. Agent verbs (`whoami`, `report`, `guide`, `spawn`, `suggest`, `suggestions`, `start`, `dismiss`, `read`, `search`, `list`,
 //! `stop`, `send`, `inbox`, `cancel`, `steer`, `interrupt`, `memory`, `exec`) talk to the running core as the calling agent (`perchd::agent_cli`); daemon verbs
 //! inspect and clean up terminal runtimes without booting a core. `perch daemon <verb>` is the
 //! home of the daemon verbs (`list`, `ps`, `cleanup`, `release`, ...); only `ps`, `cleanup` and
@@ -9,7 +9,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some(
             command @ ("whoami" | "report" | "guide" | "spawn" | "suggest" | "suggestions"
-            | "start" | "dismiss" | "read" | "list" | "stop" | "send" | "inbox"
+            | "start" | "dismiss" | "read" | "search" | "list" | "stop" | "send" | "inbox"
             | "cancel" | "steer" | "interrupt" | "memory" | "mod" | "exec"
             // Not for people: what a Perch shell's agent shim runs in place of the agent.
             | "__launch"),
@@ -41,7 +41,7 @@ fn main() {
         },
         _ => {
             eprintln!(
-                "usage: perch whoami|report|guide|spawn|suggest|suggestions|start|dismiss|read|list|stop|send|inbox|cancel|steer|interrupt|memory|mod|exec  (inside a Perch agent session)\n       perch ps|cleanup|release|daemon <verb>  (terminal runtimes)"
+                "usage: perch whoami|report|guide|spawn|suggest|suggestions|start|dismiss|read|search|list|stop|send|inbox|cancel|steer|interrupt|memory|mod|exec  (inside a Perch agent session)\n       perch ps|cleanup|release|daemon <verb>  (terminal runtimes)"
             );
             std::process::exit(2);
         }

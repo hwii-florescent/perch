@@ -47,14 +47,14 @@ pub const COMMANDS: &str = "
                           had no output for longer than its --quiet-after (default 10 minutes):
                           look with `perch read`, then steer or stop it. The lead is also told
                           once when that happens. Read-only.
-  perch read <session> [--turns N]
+  perch read <session> [--turns N] [--json]
                           Read the tail of one of your own sub-sessions' conversation: its
                           last N turns (1 to 5, default 2) as what opened each, a sentence
                           per run of tool calls, the files it changed and the last thing it
                           said. Never tool output or file contents; about 8,000 characters at
                           most. Only a lead, only its own sub-sessions. Use it when the
                           report is not enough; it is the child's own account, not proof.
-  perch search <text> [--limit N]
+  perch search <text> [--limit N] [--json]
                           Find where another session of your Project said or was asked
                           something: up to N matches (1 to 10, default 5), newest first, as
                           the session, who spoke and a short snippet. Literal text, not a
