@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import type { GitDiffFile, GitDiffLine } from "@perch/sdk";
-import { allFilesLabel, fileSignature, isAgentSession, sessionLabel, treeWindow } from "./review";
+import { allFilesLabel, fileSignature, headerTitle, isAgentSession, sessionLabel, treeWindow } from "./review";
 
 /** A 50,000-line file whose lines count every read of their text. */
 function bigFile(): { file: GitDiffFile; reads: () => number } {
@@ -62,4 +62,10 @@ it("offers only agents as review targets and names each once", () => {
   expect(isAgentSession({ id: "b", title: "Fix the build", agent: "claude" })).toBe(true);
   expect(sessionLabel({ id: "b", title: "Fix the build", agent: "claude" })).toBe("Fix the build · claude");
   expect(sessionLabel({ id: "c", title: "Claude", agent: "claude" })).toBe("Claude");
+});
+
+it("the header's tooltip names the workspace and the chosen session, never an id", () => {
+  expect(headerTitle("perch", { id: "1dfaaee1-a03c", title: "Fix the build", agent: "claude" })).toBe("perch · Fix the build · claude");
+  expect(headerTitle("perch")).toBe("perch");
+  expect(headerTitle(undefined)).toBe("Workspace");
 });

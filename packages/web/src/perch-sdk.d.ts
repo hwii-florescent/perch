@@ -804,7 +804,9 @@ declare module "@perch/sdk" {
   export type GitDiffTarget = { kind: "workingTree" } | { kind: "staged" } | { kind: "head" } | { kind: "compare"; base: string; head?: string };
   export interface GitDiffLine { kind: "context" | "addition" | "deletion"; content: string; oldLine?: number; newLine?: number }
   export interface GitDiffHunk { oldStart: number; oldCount: number; newStart: number; newCount: number; header: string; lines: GitDiffLine[] }
-  export interface GitDiffFile { oldPath?: string; newPath?: string; status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "binary"; hunks: GitDiffHunk[]; isBinary: boolean }
+  /** `additions` and `deletions`: the native client's counts of the file's added and removed lines, given so a screen
+   * need not read every file's `hunks` (which the native client loads per file, when first read). */
+  export interface GitDiffFile { oldPath?: string; newPath?: string; status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "binary"; hunks: GitDiffHunk[]; isBinary: boolean; additions?: number; deletions?: number }
   export interface GitDiffSnapshot {
     workspaceId: string;
     target: GitDiffTarget;

@@ -254,6 +254,11 @@ export function isAgentSession(session: ReviewTargetSession): boolean {
 }
 
 /** A session's name in a picker: its title, and its agent unless the title already says it. */
+/** The header's tooltip: the workspace's name and the session review comments go to, never a raw id. */
+export function headerTitle(workspaceName: string | undefined, session?: ReviewTargetSession): string {
+  return [workspaceName || "Workspace", session && sessionLabel(session)].filter(Boolean).join(" · ");
+}
+
 export function sessionLabel(session: ReviewTargetSession): string {
   const agent = session.agent ?? "";
   return !agent || session.title.toLowerCase().includes(agent.toLowerCase()) ? session.title : `${session.title} · ${agent}`;
@@ -714,9 +719,10 @@ export function WorkspaceGitReview({
     const key = diff ? targetKey(diff.target) : "";
     if (diff && countCache.current.key !== key) countCache.current = { key, counts: new Map() };
     for (const file of diff?.files ?? []) {
-      let added = 0;
-      let removed = 0;
-      for (const hunk of file.hunks) for (const line of hunk.lines) { if (line.kind === "addition") added += 1; else if (line.kind === "deletion") removed += 1; }
+      // The native client counts in Rust and reads a file's lines only when asked (`additions`, `deletions`).
+      let added = file.additions ?? 0;
+      let removed = file.deletions ?? 0;
+      if (file.additions === undefined) for (const hunk of file.hunks) for (const line of hunk.lines) { if (line.kind === "addition") added += 1; else if (line.kind === "deletion") removed += 1; }
       countCache.current.counts.set(filePath(file), { added, removed });
     }
     return new Map(countCache.current.counts);
@@ -1032,7 +1038,7 @@ export function WorkspaceGitReview({
 
   return (
     <section ref={rootRef} className="workspace-git" data-testid="workspace-git-review" aria-label="Git and review">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-[0.3rem] px-[0.7rem] py-[0.4rem]" title={`${workspaceName || "Workspace"} · ${workspaceId}`}>
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-[0.3rem] px-[0.7rem] py-[0.4rem]" title={headerTitle(workspaceName, sessions.find((session) => session.id === selectedSessionId))}>
         <div className="flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden" title={status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined}>
           <strong className="min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap">{status ? status.branch || "Detached HEAD" : workspaceName || "Changes"}</strong>
           {status && <span className="shrink-0 text-yellow [font-family:var(--font-mono)] text-[0.66rem]">{shortHash(status.head)}</span>}

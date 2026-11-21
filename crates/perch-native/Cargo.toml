@@ -193,6 +193,11 @@ path = "tests/git_narrow_window.rs"
 harness = false
 
 [[test]]
+name = "git_many_files_window"
+path = "tests/git_many_files_window.rs"
+harness = false
+
+[[test]]
 name = "mods_chrome_capture"
 path = "tests/mods_chrome_capture.rs"
 harness = false

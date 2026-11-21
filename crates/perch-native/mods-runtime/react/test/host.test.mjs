@@ -24,3 +24,17 @@ test("a snapshot read again keeps the objects of the parts that did not change, 
   assert.deepEqual(shared, next, "and the value is the new read's");
   assert.deepEqual(share({ a: 1 }, { a: 1, b: undefined }), { a: 1, b: undefined }, "a key that appears is a change");
 });
+
+test("a review's diff files load their lines once, when read, and a snapshot never walks into them", async () => {
+  const { share, LazyDiffFile } = await import(pathToFileURL(path.join(repo, "crates/perch-native/mods/react-runtime/host.js")).href);
+  let loads = 0;
+  const file = new LazyDiffFile({ newPath: "a.ts", status: "modified", additions: 1, deletions: 0 }, () => { loads += 1; return [{ header: "@@", lines: [] }]; });
+  const old = { diff: { files: [file] } };
+  assert.equal(share(old, { diff: { files: [file] } }), old, "the same file is no change");
+  assert.equal(loads, 0, "comparing snapshots reads no lines");
+  const other = new LazyDiffFile({ newPath: "a.ts", status: "modified", additions: 1, deletions: 0 }, () => null);
+  assert.equal(share(old, { diff: { files: [other] } }).diff.files[0], other, "another file object is a change, not compared part by part");
+  assert.equal(file.hunks, file.hunks);
+  assert.equal(loads, 1, "lines are read once");
+  assert.deepEqual(other.hunks, [], "a diff that moved on reads as no lines");
+});

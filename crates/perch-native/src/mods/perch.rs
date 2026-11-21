@@ -230,8 +230,10 @@ struct Data {
     props: HashMap<String, Value>,
     /// Each workspace's files as the window's store last published them (`FileStore::snapshot`).
     files: HashMap<String, Value>,
-    /// Each workspace's review as the window's Git store last published it.
+    /// Each workspace's review as the window's Git store last published it, without its diff.
     git: HashMap<String, Value>,
+    /// Each workspace's diff, kept here: a screen reads its summary and one file's hunks at a time.
+    git_diffs: HashMap<String, Rc<crate::git::store::DiffSnapshot>>,
 }
 
 /// The connection, and each workspace's id, name, folder, computer and Git presence.
@@ -677,23 +679,23 @@ impl Perch {
             })
     }
 
-    /// Publishes workspace `workspace_id`'s review (`useGitReview`'s state fields, the diff and comments
-    /// included). Call [`Self::flush`] after.
+    /// Publishes workspace `workspace_id`'s review (`useGitReview`'s state fields and comments; the diff is kept
+    /// as it is, for `gitReviewDiff` and `gitReviewHunks`). Call [`Self::flush`] after.
     pub fn set_git_review(&self, workspace_id: &str, review: &crate::git::store::WorkspaceReview) {
-        // ponytail: the whole diff becomes JSON on every change of the review (a status refresh too); if a
-        // 20,000-line diff costs too much here, keep the diff's JSON by `diff_revision`.
         let mut value = serde_json::to_value(review).unwrap_or_else(|_| json!({}));
-        value["diff"] = review
-            .diff
-            .as_deref()
-            .and_then(|d| serde_json::to_value(d).ok())
-            .unwrap_or(Value::Null);
         value["comments"] = serde_json::to_value(&*review.comments).unwrap_or_else(|_| json!([]));
-        self.0
-            .data
-            .borrow_mut()
-            .git
-            .insert(workspace_id.to_string(), value);
+        value["diffRevision"] = json!(review.diff_revision);
+        value["currentRevision"] =
+            json!(review.diff.as_ref().and_then(|d| d.source_revision.clone()));
+        let mut data = self.0.data.borrow_mut();
+        match &review.diff {
+            Some(diff) => data
+                .git_diffs
+                .insert(workspace_id.to_string(), diff.clone()),
+            None => data.git_diffs.remove(workspace_id),
+        };
+        data.git.insert(workspace_id.to_string(), value);
+        drop(data);
         self.bump(&format!("git:{workspace_id}"));
     }
 
@@ -715,7 +717,7 @@ impl Perch {
         let store = self.store();
         let data = self.0.data.borrow();
         let mut review = data.git.get(workspace_id).cloned().unwrap_or_else(|| {
-            json!({ "statusState": "idle", "diffState": "idle", "actionState": "idle", "diff": null,
+            json!({ "statusState": "idle", "diffState": "idle", "actionState": "idle", "diffRevision": 0,
                     "comments": [], "refs": [], "batchDelivery": null, "lastAgentTurn": null })
         });
         let record = crate::sidebar::navigation::workspace_record(&store, workspace_id);
@@ -754,7 +756,6 @@ impl Perch {
         review["workspaceName"] = json!(workspace.map(|w| w.name.clone()).or(remote_name));
         review["startSnapshot"] = json!(workspace.and_then(|w| w.start_snapshot.clone()));
         review["sessions"] = json!(targets);
-        review["currentRevision"] = review["diff"]["sourceRevision"].clone();
         review["revision"] = json!(self.git_review_revision(workspace_id));
         review
     }
@@ -773,6 +774,41 @@ impl Perch {
                 reader.read(&reader_id, STORE);
                 reader.read(&reader_id, &format!("git:{workspace_id}"));
                 Ok(to_host(&reader.git_review(&workspace_id)))
+            })
+            .function("gitReviewDiff", {
+                let (reader, reader_id) = (self.clone(), id.clone());
+                move |args| {
+                    let workspace_id = args.string(0)?.to_string();
+                    reader.read(&reader_id, &format!("git:{workspace_id}"));
+                    let data = reader.0.data.borrow();
+                    Ok(to_host(
+                        &data
+                            .git_diffs
+                            .get(&workspace_id)
+                            .map_or(Value::Null, |d| diff_summary(d)),
+                    ))
+                }
+            })
+            .function("gitReviewHunks", {
+                let reader = self.clone();
+                move |args| {
+                    let workspace_id = args.string(0)?.to_string();
+                    let (revision, index) = (args.number(1)?, args.number(2)? as usize);
+                    let data = reader.0.data.borrow();
+                    let current = data
+                        .git
+                        .get(&workspace_id)
+                        .and_then(|r| r["diffRevision"].as_f64());
+                    let hunks = data
+                        .git_diffs
+                        .get(&workspace_id)
+                        .filter(|_| current == Some(revision))
+                        .and_then(|d| d.files.get(index))
+                        .map_or(Value::Null, |f| {
+                            serde_json::to_value(&f.hunks).unwrap_or(Value::Null)
+                        });
+                    Ok(to_host(&hunks))
+                }
             })
             .function("gitReviewRevision", move |args| {
                 let workspace_id = args.string(0)?.to_string();
@@ -3013,6 +3049,38 @@ fn module_body(file: &str) -> String {
     let start = file.find('{').map_or(0, |at| at + 1);
     let end = file.rfind('}').unwrap_or(file.len());
     file[start..end].to_string()
+}
+
+/// A diff as the review screen reads it: each file's paths, status and counts of added and removed lines, without
+/// its hunks (`gitReviewHunks` reads one file's). A 300-file diff is a few kilobytes, not megabytes of lines.
+fn diff_summary(diff: &crate::git::store::DiffSnapshot) -> Value {
+    use perch_core::source_control::DiffLineKind;
+    let files: Vec<Value> = diff
+        .files
+        .iter()
+        .map(|file| {
+            let lines = file.hunks.iter().flat_map(|h| &h.lines);
+            let count = |kind: DiffLineKind| lines.clone().filter(|l| l.kind == kind).count();
+            let mut value = json!({ "status": file.status, "isBinary": file.is_binary,
+                "additions": count(DiffLineKind::Addition), "deletions": count(DiffLineKind::Deletion) });
+            if let Some(path) = &file.old_path {
+                value["oldPath"] = json!(path);
+            }
+            if let Some(path) = &file.new_path {
+                value["newPath"] = json!(path);
+            }
+            value
+        })
+        .collect();
+    let mut value = json!({ "workspaceId": diff.workspace_id, "target": diff.target, "files": files,
+        "hunkCount": diff.hunk_count, "truncated": diff.truncated });
+    if let Some(revision) = &diff.source_revision {
+        value["sourceRevision"] = json!(revision);
+    }
+    if let Some(revisions) = &diff.source_revisions {
+        value["sourceRevisions"] = json!(revisions);
+    }
+    value
 }
 
 /// `useWorkspaceFiles`' `git`: whether the workspace is a repository and its computer takes Git requests, the

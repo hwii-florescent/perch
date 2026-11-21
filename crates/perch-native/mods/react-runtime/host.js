@@ -466,10 +466,17 @@ export function copyFor(cx, screen) {
     filesDo: (action, workspaceId, ...args) => perch.filesDo(action, workspaceId, ...args),
     // `useGitReview`: one workspace's review from the window's Git store, read again only when it moved (a diff
     // can be 20,000 lines), and its actions run there. `diff` drives the review's diff engine by key.
+    // The diff stays in Rust: the screen gets each file's paths and counts once per diff (`diffRevision`), and a
+    // file's lines only when it reads them (`LazyDiffFile`), so a 300-file diff is no deep copy per change.
     gitReview: (id) => snapshot(`gitReview:${id}`, () => {
       const revision = perch.gitReviewRevision(id);
       let entry = reviews.get(id);
-      if (!entry || entry.revision !== revision) reviews.set(id, (entry = { revision, value: perch.gitReview(id) }));
+      if (!entry || entry.revision !== revision) {
+        const value = perch.gitReview(id);
+        const diffRevision = value.diffRevision ?? 0;
+        const diff = entry && entry.diffRevision === diffRevision ? entry.diff : lazyDiff(id, diffRevision, perch.gitReviewDiff(id));
+        reviews.set(id, (entry = { revision, diffRevision, diff, value: { ...value, diff } }));
+      }
       return entry.value;
     }),
     gitDo: (action, workspaceId, ...args) => perch.gitDo(action, workspaceId, ...args),
@@ -845,9 +852,12 @@ export function copyFor(cx, screen) {
 /** Icons: `perch-react` draws an icon's markup (gpui-kit's `svg()` reads files this window does not serve), and
  * measures text. */
 /** `next`, with every part equal to `old`'s being `old`'s own object (list items matched by `id`): a memoised row
- * of the source sees a session that did not change as the same object. `old` itself when nothing changed. */
+ * of the source sees a session that did not change as the same object. `old` itself when nothing changed. Only plain
+ * objects and arrays are compared part by part; anything else (a `LazyDiffFile`, a Map) is the same only when it is
+ * the same object. */
 export function share(old, next) {
   if (old === next || typeof old !== "object" || typeof next !== "object" || old === null || next === null) return old === next ? old : next;
+  if (!plain(next) || !plain(old)) return next;
   if (Array.isArray(old) !== Array.isArray(next)) return next;
   if (Array.isArray(next)) {
     const byId = new Map();
@@ -862,6 +872,33 @@ export function share(old, next) {
     if (out[key] !== old[key] || !(key in old)) same = false;
   }
   return same ? old : out;
+}
+
+function plain(value) {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === Array.prototype || proto === null;
+}
+
+/** One file of a review's diff (`GitDiffFile`): its paths, status and line counts, and its `hunks` read from the
+ * window's Git store the first time something asks (an empty list once the diff has moved on). */
+export class LazyDiffFile {
+  #hunks;
+  #load;
+  constructor(summary, load) {
+    Object.assign(this, summary);
+    this.#load = load;
+  }
+  get hunks() {
+    if (this.#hunks === undefined) this.#hunks = this.#load() ?? [];
+    return this.#hunks;
+  }
+}
+
+/** A review's diff as `gitReviewDiff` summarises it, its files' hunks read on demand; null without one. */
+function lazyDiff(id, diffRevision, summary) {
+  if (!summary) return null;
+  const files = summary.files.map((file, index) => new LazyDiffFile(file, () => perch.gitReviewHunks(id, diffRevision, index)));
+  return { ...summary, files };
 }
 
 /** Whether tests read the elements' parity names (`perch-react`'s `probing`): working them out takes a selector pass

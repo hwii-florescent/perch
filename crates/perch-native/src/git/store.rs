@@ -664,10 +664,14 @@ impl GitReviewStore {
             }
             Kind::Diff => match serde_json::from_value::<DiffSnapshot>(reply) {
                 Ok(diff) => self.update(id, |s| {
-                    s.diff = Some(Rc::new(diff));
+                    // The same diff read again (a refresh, a status change elsewhere) is no change: the screen and
+                    // the diff view keep what they have.
+                    if s.diff.as_deref() != Some(&diff) {
+                        s.diff = Some(Rc::new(diff));
+                        s.diff_revision += 1;
+                    }
                     s.diff_state = LoadState::Ready;
                     s.diff_error = None;
-                    s.diff_revision += 1;
                 }),
                 Err(error) => self.mark_error(
                     id,
