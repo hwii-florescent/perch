@@ -68,6 +68,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod browsing;
+mod chat;
 mod context_bridge;
 mod links;
 mod review;
@@ -2212,6 +2213,11 @@ impl Workspace {
         // has one, its find bar while find is open, and the phone-size notice while a phone
         // holds its size and this window may take it back.
         for id in shown {
+            // A tab showing its chat keeps its terminal attached beneath, with no controls over it: the chat has its own.
+            if let Some(props) = self.chat_props(&id, cx) {
+                want("chat", format!("chat#{id}"), props);
+                continue;
+            }
             let Some(view) = self.panes.get(&id).and_then(|p| p.view.as_ref()) else {
                 continue;
             };
@@ -2397,6 +2403,7 @@ impl Workspace {
 
     /// What a terminal tells the window.
     fn on_terminal(&mut self, id: &str, event: &TerminalEvent, cx: &mut Context<Self>) {
+        self.chat_heard(id, event, cx);
         match event {
             // A click on a link is a person's: the window runs the system's handler for it.
             TerminalEvent::OpenLink(target) => (self.opener)(target),
@@ -4977,6 +4984,9 @@ impl Workspace {
                 Some(view) => frame.relative().child(view).into_any_element(),
                 None => frame.child(self.title_of(id, cx)).into_any_element(),
             };
+        }
+        if let Some(chat) = self.screens.inflow(&format!("chat#{id}")) {
+            return frame.relative().child(chat).into_any_element();
         }
         let over = ["agent-control", "terminal-search", "phone-size"]
             .into_iter()

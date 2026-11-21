@@ -906,6 +906,10 @@ pub enum Command {
     /// A question for the core (`frame`, from [`ask_frame`], given a request id here), answered
     /// with what the core says to it or why not. A dropped connection drops `reply`.
     Ask { frame: Value, reply: Answer },
+    /// A chat's message for the core (`frame`, from [`exchange_frame`], given a request id here),
+    /// answered with the core's whole reply (its `type` and `requestId` kept, an `error` too): the
+    /// web's own chat modules read it as their socket would have.
+    Exchange { frame: Value, reply: Answer },
     /// Register `path` on `host_id` as a project (`project.create`), named `name` or by its
     /// folder. Answered once the core sends this connection the project's snapshot, or refuses.
     AddProject {
@@ -982,13 +986,19 @@ impl Command {
             | Command::RefreshHost(_)
             | Command::UsageGet { .. } => false,
             Command::Ask { frame, .. } => !READS.contains(&frame["type"].as_str().unwrap_or("")),
+            Command::Exchange { frame, .. } => {
+                !EXCHANGE_READS.contains(&frame["type"].as_str().unwrap_or(""))
+            }
             _ => true,
         }
     }
 
     /// Refused with `why`: a question gets it as its answer; anything else is dropped.
     pub fn refuse(self, why: &str) {
-        if let Command::Ask { reply, .. } | Command::AddProject { reply, .. } = self {
+        if let Command::Ask { reply, .. }
+        | Command::Exchange { reply, .. }
+        | Command::AddProject { reply, .. } = self
+        {
             let _ = reply.send(Err(why.into()));
         }
     }
@@ -1139,6 +1149,94 @@ enum Field {
 
 /// The frame for question `kind` with `args`' fields, checked against [`ASKS`] (its request
 /// id is added when it is sent), or why it cannot be asked.
+/// The messages a chat sends on the window's own connection (`Command::Exchange`): its family,
+/// suggestions and held messages, the last turn's Git status and diff, file search for `@`, and
+/// the CLI's commands for `/`. What needs the agent's input lease goes on its terminal's connection
+/// instead ([`TERMINAL_EXCHANGES`]).
+const EXCHANGES: [&str; 8] = [
+    "crew.get",
+    "suggestions.get",
+    "inbound.get",
+    "inbound.act",
+    "git.status",
+    "git.diff",
+    "fs.search",
+    "commands.list",
+];
+
+/// Those of [`EXCHANGES`] that change nothing in the core.
+const EXCHANGE_READS: [&str; 7] = [
+    "crew.get",
+    "suggestions.get",
+    "inbound.get",
+    "git.status",
+    "git.diff",
+    "fs.search",
+    "commands.list",
+];
+
+/// The messages a chat sends on its agent's terminal connection, the one that holds the input
+/// lease: the transcript's requests (`agent.ui.*`) and the actions taken under that lease (a
+/// family-strip action, a suggestion's answer, a held message delivered or discarded).
+pub const TERMINAL_EXCHANGES: [&str; 11] = [
+    "agent.ui.get",
+    "agent.ui.find",
+    "agent.ui.draft",
+    "agent.ui.older",
+    "agent.ui.prompt",
+    "agent.ui.answer",
+    "agent.ui.option",
+    "agent.ui.cancel",
+    "crew.act",
+    "suggestion.act",
+    "inbound.act",
+];
+
+/// `frame` (a chat's message: an object with a `type`) as it may go to the core: on the window's
+/// connection, or with `terminal` on its agent's terminal connection. Its request id is the
+/// connection's to give. The core checks every field.
+pub fn exchange_frame(frame: &Value, terminal: bool) -> Result<Value, String> {
+    let kind = frame["type"].as_str().unwrap_or("");
+    let allowed: &[&str] = if terminal {
+        &TERMINAL_EXCHANGES
+    } else {
+        &EXCHANGES
+    };
+    if !frame.is_object() || !allowed.contains(&kind) {
+        return Err(format!(
+            "A chat does not send {kind:?} to the core this way."
+        ));
+    }
+    let mut frame = frame.clone();
+    if let Some(fields) = frame.as_object_mut() {
+        fields.remove("requestId");
+    }
+    Ok(frame)
+}
+
+/// The key [`Command::Exchange`] waits on for `frame` (sent with request id `id`): the id, except
+/// for `commands.list`, which the core answers by its session.
+pub(crate) fn exchange_key(frame: &Value, id: &str) -> String {
+    match frame["type"].as_str() {
+        Some("commands.list") => format!(
+            "commands.list:{}",
+            frame["sessionId"].as_str().unwrap_or("")
+        ),
+        _ => id.to_string(),
+    }
+}
+
+/// `message` whole, and the key an exchange waiting on it is under ([`exchange_key`]), when it
+/// answers one: a reply carries its request id.
+pub(crate) fn exchanged(message: &ServerMessage) -> Option<(String, Value)> {
+    let value = serde_json::to_value(message).ok()?;
+    let key = match value["type"].as_str() {
+        Some("commands.list") => format!("commands.list:{}", value["sessionId"].as_str()?),
+        _ => value["requestId"].as_str()?.to_string(),
+    };
+    Some((key, value))
+}
+
 pub fn ask_frame(kind: &str, args: &Value) -> Result<Value, String> {
     let (_, fields) = ASKS
         .iter()
@@ -1587,6 +1685,8 @@ async fn live(
     }
     // The requests waiting on an answer, by id; they go with the connection.
     let mut pending: HashMap<String, Answer> = HashMap::new();
+    // Chats' exchanges, by [`exchange_key`], until the core answers.
+    let mut exchanges: HashMap<String, Answer> = HashMap::new();
     connection.send(json!({"type": "session.list"})).await?;
     connection.request(&Request::Projects(LOCAL.into())).await?;
     let providers = Request::Providers(LOCAL.into());
@@ -1632,6 +1732,13 @@ async fn live(
                 if let Some((id, outcome)) = answer_of(&message) {
                     if let Some(reply) = pending.remove(id) {
                         let _ = reply.send(outcome);
+                    }
+                }
+                if !exchanges.is_empty() {
+                    if let Some((key, whole)) = exchanged(&message) {
+                        if let Some(reply) = exchanges.remove(&key) {
+                            let _ = reply.send(Ok(whole));
+                        }
                     }
                 }
                 if let Some(step) = launch.as_mut().map(|l| l.on_message(&message)) {
@@ -1736,6 +1843,15 @@ async fn live(
                     frame["requestId"] = json!(id);
                     connection.send(frame).await?;
                     pending.insert(id, reply);
+                }
+                Some(Command::Exchange { mut frame, reply }) => {
+                    let id = connection.request_id();
+                    let key = exchange_key(&frame, &id);
+                    if frame["type"] != "commands.list" {
+                        frame["requestId"] = json!(id);
+                    }
+                    connection.send(frame).await?;
+                    exchanges.insert(key, reply);
                 }
                 Some(Command::AddProject { host_id, path, name, reply }) => {
                     let id = connection.request_id();

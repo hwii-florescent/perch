@@ -234,6 +234,15 @@ struct Data {
     git: HashMap<String, Value>,
     /// Each workspace's diff, kept here: a screen reads its summary and one file's hunks at a time.
     git_diffs: HashMap<String, Rc<crate::git::store::DiffSnapshot>>,
+    /// Each chat's transcript (by session and provider, `chat_key`), kept here: its screen reads what changed.
+    chats: HashMap<String, super::chat_feed::ChatFeed>,
+    /// Each session's terminal as its chat sees it (`TerminalView::chat_view`).
+    chat_views: HashMap<String, Value>,
+}
+
+/// The key of one chat: a session's transcript of one provider.
+fn chat_key(session_id: &str, provider_id: &str) -> String {
+    format!("chat:{session_id}:{provider_id}")
 }
 
 /// The connection, and each workspace's id, name, folder, computer and Git presence.
@@ -758,6 +767,111 @@ impl Perch {
         review["sessions"] = json!(targets);
         review["revision"] = json!(self.git_review_revision(workspace_id));
         review
+    }
+
+    /// Takes the transcript the core sent for `session_id`'s chat of `provider_id` (`agent.ui.snapshot`). Call
+    /// [`Self::flush`] after.
+    pub fn set_chat(&self, session_id: &str, provider_id: &str, snapshot: Value) {
+        let key = chat_key(session_id, provider_id);
+        let changed = self
+            .0
+            .data
+            .borrow_mut()
+            .chats
+            .entry(key.clone())
+            .or_default()
+            .apply(snapshot);
+        if changed {
+            self.bump(&key);
+        }
+    }
+
+    /// How `session_id`'s terminal stands for its chat (`TerminalView::chat_view`); null once it is gone. Call
+    /// [`Self::flush`] after.
+    pub fn set_chat_view(&self, session_id: &str, view: Value) {
+        let mut data = self.0.data.borrow_mut();
+        let changed = match view {
+            Value::Null => data.chat_views.remove(session_id).is_some(),
+            view => data.chat_views.insert(session_id.to_string(), view.clone()) != Some(view),
+        };
+        drop(data);
+        if changed {
+            self.bump(&format!("chat-view:{session_id}"));
+        }
+    }
+
+    /// The `perch` functions of the chat screen (`useNativeChat`): `chatFeed(sessionId, providerId)` (the transcript's
+    /// summary, `ChatFeed::summary`, or null before the core sent one), `chatParts(sessionId, providerId, list, keys)`
+    /// (the entries the screen does not hold yet), `chatStore()` (the sessions, projects and capabilities the web's
+    /// chat reads from its store), `chatView(sessionId)` (its terminal: attached, who types),
+    /// `chatTakeControl(sessionId)` and `chatExchange(sessionId, frame, terminal)`, which sends one of the chat's
+    /// messages (`client::exchange_frame`) on the window's connection or, with `terminal`, on the session's
+    /// terminal connection, and settles with the core's whole reply.
+    fn chat_functions(&self, id: &Rc<str>, module: HostModule) -> HostModule {
+        let (reader, reader_id) = (self.clone(), id.clone());
+        let (viewer, viewer_id) = (self.clone(), id.clone());
+        let parts = self.clone();
+        let (taker, exchanger) = (self.clone(), self.clone());
+        module
+            .function("chatFeed", move |args| {
+                let key = chat_key(args.string(0)?, args.string(1)?);
+                reader.read(&reader_id, &key);
+                let data = reader.0.data.borrow();
+                Ok(to_host(&data.chats.get(&key).map_or(Value::Null, |feed| feed.summary())))
+            })
+            .function("chatParts", move |args| {
+                let key = chat_key(args.string(0)?, args.string(1)?);
+                let list = args.string(2)?.to_string();
+                let keys: Vec<String> = match args.get(3).map(from_host) {
+                    Some(Value::Array(keys)) => keys.into_iter().filter_map(|k| k.as_str().map(str::to_string)).collect(),
+                    _ => vec![],
+                };
+                let data = parts.0.data.borrow();
+                Ok(to_host(&data.chats.get(&key).map_or(Value::Array(vec![]), |feed| feed.parts(&list, &keys))))
+            })
+            .function("chatStore", {
+                let (reader, reader_id) = (self.clone(), id.clone());
+                move |_| {
+                    reader.read(&reader_id, STORE);
+                    let store = reader.store();
+                    Ok(to_host(&json!({
+                        "connected": store.connected,
+                        "sessions": store.sessions,
+                        "workspaceProjects": store.projects,
+                        "capabilities": store.local_capabilities,
+                        "hostCapabilities": store.host_capabilities,
+                    })))
+                }
+            })
+            .function("chatView", move |args| {
+                let session_id = args.string(0)?.to_string();
+                viewer.read(&viewer_id, &format!("chat-view:{session_id}"));
+                let data = viewer.0.data.borrow();
+                Ok(to_host(&data.chat_views.get(&session_id).cloned().unwrap_or_else(|| {
+                    json!({ "live": false, "controlling": false, "inputElsewhere": false, "canTakeControl": false,
+                            "taking": false, "exited": false, "lifecycle": null })
+                })))
+            })
+            .function("chatTakeControl", move |args| {
+                let session_id = args.string(0)?.to_string();
+                taker.in_workspace(move |ws, cx| ws.chat_take_control(&session_id, cx))?;
+                Ok(HostValue::Null)
+            })
+            .async_function("chatExchange", move |args| {
+                let session_id = args.string(0)?.to_string();
+                let frame = args.get(1).map(from_host).unwrap_or(Value::Null);
+                let terminal = matches!(args.get(2), Some(HostValue::Bool(true)));
+                let frame = crate::client::exchange_frame(&frame, terminal).map_err(HostError::new)?;
+                let answer = exchanger.bridge(move |ws, cx| ws.chat_exchange(&session_id, frame, terminal, cx))?;
+                Ok(async move {
+                    match answer.await {
+                        Ok(Ok(reply)) => Ok(to_host(&reply)),
+                        Ok(Err(error)) => Err(HostError::new(error)),
+                        // The connection went before the core answered.
+                        Err(_) => Err(HostError::new("Connection lost. Reconnect to inspect the CLI's conversation.")),
+                    }
+                })
+            })
     }
 
     /// The `perch` functions of the review screen: `gitReview(workspaceId)`, `gitReviewRevision(workspaceId)`
@@ -1326,552 +1440,554 @@ impl Perch {
         let (close, close_id) = (self.clone(), id.clone());
         let opener = self.clone();
         let (notifier, notify_id) = (self.clone(), id.clone());
-        self.git_functions(&id, self.files_functions(&id, HostModule::new("perch")))
-            .function("props", move |_| {
-                props.read(&props_id, &format!("props:{props_id}"));
-                let value = props.0.data.borrow().props.get(&*props_id).cloned();
-                Ok(to_host(&value.unwrap_or_else(|| json!({}))))
+        self.chat_functions(
+            &id,
+            self.git_functions(&id, self.files_functions(&id, HostModule::new("perch"))),
+        )
+        .function("props", move |_| {
+            props.read(&props_id, &format!("props:{props_id}"));
+            let value = props.0.data.borrow().props.get(&*props_id).cloned();
+            Ok(to_host(&value.unwrap_or_else(|| json!({}))))
+        })
+        .function("close", move |args| {
+            let result = args.get(0).map(from_host).unwrap_or(Value::Null);
+            close.close_screen(&close_id, result)
+        })
+        .async_function("openScreen", move |args| {
+            let screen = args.string(0)?.to_string();
+            let props = args.get(1).map(from_host).unwrap_or_else(|| json!({}));
+            let rx = opener.open_screen(&screen, props)?;
+            Ok(async move {
+                match rx.await {
+                    Ok(Ok(result)) => Ok(to_host(&result)),
+                    Ok(Err(error)) => Err(HostError::new(error)),
+                    Err(_) => Err(HostError::new("The window went before the screen closed.")),
+                }
             })
-            .function("close", move |args| {
-                let result = args.get(0).map(from_host).unwrap_or(Value::Null);
-                close.close_screen(&close_id, result)
-            })
-            .async_function("openScreen", move |args| {
-                let screen = args.string(0)?.to_string();
-                let props = args.get(1).map(from_host).unwrap_or_else(|| json!({}));
-                let rx = opener.open_screen(&screen, props)?;
+        })
+        .function(
+            "notifications",
+            reader(
+                WINDOW,
+                |perch, _| json!({ "items": perch.0.data.borrow().window.notifications }),
+            ),
+        )
+        // A notification from this mod, as the web's `notify`: `{title, body?, level?, icon?,
+        // action?: {command, args?}, timeout?}`.
+        .function("notify", move |args| {
+            notifier.notify(&notify_id, &from_host(args.value(0)?))
+        })
+        .function(
+            "zoom",
+            reader(WINDOW, |perch, _| json!(perch.0.data.borrow().window.zoom)),
+        )
+        // A workspace's drawer pages, the one shown and how many browser tabs it has.
+        .function(
+            "browserPages",
+            reader(WINDOW, |perch, args| {
+                let workspace = args.get(0).and_then(HostValue::as_str).unwrap_or("");
+                let pages = &perch.0.data.borrow().window.browser_pages;
+                pages
+                    .get(workspace)
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "pages": [], "shownId": null, "tabCount": 0 }))
+            }),
+        )
+        // The window's requests to a screen, as counts that grow by one per request.
+        .function(
+            "requests",
+            reader(WINDOW, |perch, _| {
+                let data = perch.0.data.borrow();
+                json!({ "new-tab": data.window.new_tab,
+                                "add-project": data.window.add_project_asks })
+            }),
+        )
+        // The scale factor of the window this mod is drawn in (physical pixels per logical
+        // pixel), read where the script runs, so it is the window's own and a mod can lay out
+        // on whole device pixels.
+        .function("scale", |_| {
+            gpui_shell::with_current(|window, _| to_host(&json!(window.scale_factor())))
+                .ok_or_else(|| HostError::new("scale() is read while a mod draws."))
+        })
+        .function("paneLook", |_| {
+            Ok(to_host(&json!({
+                "headerAt": "top",
+                "headerReveal": "always",
+                "headerHeight": super::screens::PANE_HEADER_HEIGHT,
+            })))
+        })
+        .function(
+            "providers",
+            reader(STORE, |perch, args| {
+                let host = args.get(0).and_then(HostValue::as_str).unwrap_or(LOCAL);
+                perch.providers(host)
+            }),
+        )
+        .async_function("startSession", move |args| {
+            let host = args.string(0)?.to_string();
+            let cwd = args.get(1).and_then(HostValue::as_str).map(str::to_string);
+            let agent = args.string(2)?.to_string();
+            let rx = start.in_window(
+                "session.start",
+                Some(json!({ "hostId": host, "cwd": cwd, "agent": agent })),
+            )?;
+            Ok(settled(rx))
+        })
+        .declarations(module_body(DECLARATIONS))
+        .function(
+            "navigation",
+            both(|perch, args| {
+                let options = args.get(0).map(from_host);
+                let view = perch.view(options.as_ref());
+                serde_json::to_value(navigation::navigation(&perch.store(), &view))
+                    .unwrap_or(Value::Null)
+            }),
+        )
+        .function(
+            "hosts",
+            both(|perch, _| {
+                serde_json::to_value(navigation::hosts(&perch.store(), &perch.host_id()))
+                    .unwrap_or(Value::Null)
+            }),
+        )
+        .function("statusLine", both(|perch, _| perch.status_line()))
+        // `usePlanUsage`'s value: the web's empty one until the core answers `usage.get`.
+        .function(
+            "planUsage",
+            reader(STORE, |perch, _| {
+                let usage = perch.0.data.borrow().model.store.plan_usage.clone();
+                if usage.is_null() {
+                    json!({"usage": [], "updatedAt": 0, "spend": null, "redeemResult": null})
+                } else {
+                    usage
+                }
+            }),
+        )
+        // The window's logical size (`window.innerWidth`/`innerHeight`, media rules).
+        .function(
+            "viewport",
+            reader(WINDOW, |perch, _| {
+                // Null before a window has drawn the mod.
+                let (width, height) = perch.0.data.borrow().viewport;
+                if width > 0. && height > 0. {
+                    json!({"width": width, "height": height})
+                } else {
+                    Value::Null
+                }
+            }),
+        )
+        .function(
+            "tabSlide",
+            reader(DRAG, |perch, _| perch.0.data.borrow().slide.clone()),
+        )
+        .function(
+            "pointerFollow",
+            reader(DRAG, |perch, _| perch.0.data.borrow().pointer.clone()),
+        )
+        .function("workspaceTabs", both(|perch, _| perch.workspace_tabs()))
+        .function("focus", both(|perch, _| perch.focus()))
+        // `useSessionFolders`: the shown computer's sessions by folder.
+        .function(
+            "sessionFolders",
+            both(|perch, _| {
+                let view = perch.view(None);
+                serde_json::to_value(navigation::session_folders(&perch.store(), &view))
+                    .unwrap_or(Value::Null)
+            }),
+        )
+        // `useAddProject`'s state: `{status, error?, hostId?}`.
+        .function(
+            "addProject",
+            reader(WINDOW, |perch, _| {
+                match &perch.0.data.borrow().window.add_project {
+                    Value::Null => json!({ "status": "idle" }),
+                    state => state.clone(),
+                }
+            }),
+        )
+        // Whether a request of `kind` the window made a moment ago is still for a screen that
+        // mounts now (the sidebar the Add project request showed).
+        .function("requestFresh", {
+            let perch = self.clone();
+            move |args| {
+                let kind = args.string(0)?;
+                let at = perch.0.data.borrow().window.add_project_at;
+                let fresh = kind == "add-project"
+                    && at.is_some_and(|at| at.elapsed().as_millis() < ADD_PROJECT_LATE_MS);
+                Ok(HostValue::Bool(fresh))
+            }
+        })
+        .function("addProjectFolder", {
+            let perch = self.clone();
+            move |args| {
+                let path = args.string(0)?.to_string();
+                let name = args.get(1).and_then(HostValue::as_str).map(str::to_string);
+                let host = args
+                    .get(2)
+                    .and_then(HostValue::as_str)
+                    .map_or_else(|| perch.host_id(), str::to_string);
+                perch.in_workspace(move |ws, cx| ws.add_project(&host, &path, name, cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        .function("clearAddProject", {
+            let perch = self.clone();
+            move |_| {
+                perch.in_workspace(|ws, cx| ws.clear_add_project(cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        // A question for the core, `ask(kind, args)` (`client::ask_frame`'s list): the
+        // folder browser's listing (`fs.browse`, which the core routes to a remote host),
+        // Instructions and Project memory. Resolves with the core's answer, or null when no
+        // core answers; rejects with its refusal.
+        // Context Bridge (`docs/CONTEXT-BRIDGE.md`): whether it is offered for a workspace, and asking an
+        // agent about a source or a file (the dialog opens on it).
+        .function(
+            "contextBridgeAvailable",
+            reader(STORE, |perch, args| {
+                let workspace = args.get(0).and_then(HostValue::as_str).unwrap_or("");
+                json!(crate::workspace::bridge_available(
+                    &perch.store(),
+                    workspace
+                ))
+            }),
+        )
+        .function("askAgent", {
+            let perch = self.clone();
+            move |args| {
+                let workspace = args.string(0)?.to_string();
+                let source = serde_json::from_value(from_host(args.value(1)?))
+                    .map_err(|e| HostError::new(format!("Not a context source: {e}")))?;
+                perch.in_workspace(move |ws, cx| drop(ws.ask_agent(&workspace, source, cx)))?;
+                Ok(HostValue::Null)
+            }
+        })
+        .function("askAgentAboutFile", {
+            let perch = self.clone();
+            move |args| {
+                let workspace = args.string(0)?.to_string();
+                let path = args.string(1)?.to_string();
+                perch.in_workspace(move |ws, cx| {
+                    drop(ws.ask_agent_about_file(&workspace, &path, cx))
+                })?;
+                Ok(HostValue::Null)
+            }
+        })
+        // The context-bridge screen's actions on the window's capture: the menu's Ask agent, Preview, the one
+        // Send (the window keeps its operation id and refuses a second) and Open agent.
+        .function("contextAsk", {
+            let perch = self.clone();
+            move |_| {
+                perch.in_workspace(|ws, cx| ws.bridge_ask_from_menu(cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        .async_function("contextPreview", {
+            let perch = self.clone();
+            move |args| {
+                let instruction = args.string(0)?.to_string();
+                let answer = perch.bridge(move |ws, cx| ws.bridge_preview(instruction, cx))?;
+                Ok(answered(answer))
+            }
+        })
+        .async_function("contextSend", {
+            let perch = self.clone();
+            move |args| {
+                let instruction = args.string(0)?.to_string();
+                let digest = args.string(1)?.to_string();
+                let target = args.string(2)?.to_string();
+                let preview = args.get(3).map(from_host).unwrap_or(Value::Null);
+                let answer = perch.bridge(move |ws, cx| {
+                    ws.bridge_send(instruction, digest, target, preview, cx)
+                })?;
+                Ok(answered(answer))
+            }
+        })
+        // The terminal-suggestions bar's click on a card: put to the core on the terminal's own connection.
+        .async_function("suggestionAct", {
+            let perch = self.clone();
+            move |args| {
+                let tab = args.string(0)?.to_string();
+                let card = args.string(1)?.to_string();
+                let click = args.get(2).map(from_host).unwrap_or(Value::Null);
+                let answer = perch.bridge(move |ws, cx| ws.suggestion_act(tab, card, click, cx))?;
+                Ok(answered(answer))
+            }
+        })
+        .function("suggestionsOpen", {
+            let perch = self.clone();
+            move |args| {
+                let tab = args.string(0)?.to_string();
+                perch.in_workspace(move |ws, cx| ws.open_suggestions(&tab, cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        .function("contextOpenAgent", {
+            let perch = self.clone();
+            move |args| {
+                let session = args.string(0)?.to_string();
+                if !perch.store().sessions.iter().any(|s| s.id == session) {
+                    return Ok(HostValue::Bool(false));
+                }
+                perch.in_workspace(move |ws, cx| {
+                    ws.bridge_open_agent(&session, cx);
+                })?;
+                Ok(HostValue::Bool(true))
+            }
+        })
+        .async_function("ask", {
+            let perch = self.clone();
+            move |args| {
+                let kind = args.string(0)?.to_string();
+                let fields = args.get(1).map(from_host).unwrap_or(Value::Null);
+                let answer = perch.ask(&kind, fields)?;
                 Ok(async move {
-                    match rx.await {
-                        Ok(Ok(result)) => Ok(to_host(&result)),
+                    match answer.await {
+                        Ok(Ok(answer)) => Ok(to_host(&answer)),
                         Ok(Err(error)) => Err(HostError::new(error)),
-                        Err(_) => Err(HostError::new("The window went before the screen closed.")),
+                        Err(_) => Ok(HostValue::Null),
                     }
                 })
-            })
-            .function(
-                "notifications",
-                reader(
-                    WINDOW,
-                    |perch, _| json!({ "items": perch.0.data.borrow().window.notifications }),
-                ),
-            )
-            // A notification from this mod, as the web's `notify`: `{title, body?, level?, icon?,
-            // action?: {command, args?}, timeout?}`.
-            .function("notify", move |args| {
-                notifier.notify(&notify_id, &from_host(args.value(0)?))
-            })
-            .function(
-                "zoom",
-                reader(WINDOW, |perch, _| json!(perch.0.data.borrow().window.zoom)),
-            )
-            // A workspace's drawer pages, the one shown and how many browser tabs it has.
-            .function(
-                "browserPages",
-                reader(WINDOW, |perch, args| {
-                    let workspace = args.get(0).and_then(HostValue::as_str).unwrap_or("");
-                    let pages = &perch.0.data.borrow().window.browser_pages;
-                    pages
-                        .get(workspace)
-                        .cloned()
-                        .unwrap_or_else(|| json!({ "pages": [], "shownId": null, "tabCount": 0 }))
-                }),
-            )
-            // The window's requests to a screen, as counts that grow by one per request.
-            .function(
-                "requests",
-                reader(WINDOW, |perch, _| {
-                    let data = perch.0.data.borrow();
-                    json!({ "new-tab": data.window.new_tab,
-                                "add-project": data.window.add_project_asks })
-                }),
-            )
-            // The scale factor of the window this mod is drawn in (physical pixels per logical
-            // pixel), read where the script runs, so it is the window's own and a mod can lay out
-            // on whole device pixels.
-            .function("scale", |_| {
-                gpui_shell::with_current(|window, _| to_host(&json!(window.scale_factor())))
-                    .ok_or_else(|| HostError::new("scale() is read while a mod draws."))
-            })
-            .function("paneLook", |_| {
-                Ok(to_host(&json!({
-                    "headerAt": "top",
-                    "headerReveal": "always",
-                    "headerHeight": super::screens::PANE_HEADER_HEIGHT,
-                })))
-            })
-            .function(
-                "providers",
-                reader(STORE, |perch, args| {
-                    let host = args.get(0).and_then(HostValue::as_str).unwrap_or(LOCAL);
-                    perch.providers(host)
-                }),
-            )
-            .async_function("startSession", move |args| {
-                let host = args.string(0)?.to_string();
-                let cwd = args.get(1).and_then(HostValue::as_str).map(str::to_string);
-                let agent = args.string(2)?.to_string();
-                let rx = start.in_window(
-                    "session.start",
-                    Some(json!({ "hostId": host, "cwd": cwd, "agent": agent })),
-                )?;
-                Ok(settled(rx))
-            })
-            .declarations(module_body(DECLARATIONS))
-            .function(
-                "navigation",
-                both(|perch, args| {
-                    let options = args.get(0).map(from_host);
-                    let view = perch.view(options.as_ref());
-                    serde_json::to_value(navigation::navigation(&perch.store(), &view))
-                        .unwrap_or(Value::Null)
-                }),
-            )
-            .function(
-                "hosts",
-                both(|perch, _| {
-                    serde_json::to_value(navigation::hosts(&perch.store(), &perch.host_id()))
-                        .unwrap_or(Value::Null)
-                }),
-            )
-            .function("statusLine", both(|perch, _| perch.status_line()))
-            // `usePlanUsage`'s value: the web's empty one until the core answers `usage.get`.
-            .function(
-                "planUsage",
-                reader(STORE, |perch, _| {
-                    let usage = perch.0.data.borrow().model.store.plan_usage.clone();
-                    if usage.is_null() {
-                        json!({"usage": [], "updatedAt": 0, "spend": null, "redeemResult": null})
-                    } else {
-                        usage
-                    }
-                }),
-            )
-            // The window's logical size (`window.innerWidth`/`innerHeight`, media rules).
-            .function(
-                "viewport",
-                reader(WINDOW, |perch, _| {
-                    // Null before a window has drawn the mod.
-                    let (width, height) = perch.0.data.borrow().viewport;
-                    if width > 0. && height > 0. {
-                        json!({"width": width, "height": height})
-                    } else {
-                        Value::Null
-                    }
-                }),
-            )
-            .function(
-                "tabSlide",
-                reader(DRAG, |perch, _| perch.0.data.borrow().slide.clone()),
-            )
-            .function(
-                "pointerFollow",
-                reader(DRAG, |perch, _| perch.0.data.borrow().pointer.clone()),
-            )
-            .function("workspaceTabs", both(|perch, _| perch.workspace_tabs()))
-            .function("focus", both(|perch, _| perch.focus()))
-            // `useSessionFolders`: the shown computer's sessions by folder.
-            .function(
-                "sessionFolders",
-                both(|perch, _| {
-                    let view = perch.view(None);
-                    serde_json::to_value(navigation::session_folders(&perch.store(), &view))
-                        .unwrap_or(Value::Null)
-                }),
-            )
-            // `useAddProject`'s state: `{status, error?, hostId?}`.
-            .function(
-                "addProject",
-                reader(WINDOW, |perch, _| {
-                    match &perch.0.data.borrow().window.add_project {
-                        Value::Null => json!({ "status": "idle" }),
-                        state => state.clone(),
-                    }
-                }),
-            )
-            // Whether a request of `kind` the window made a moment ago is still for a screen that
-            // mounts now (the sidebar the Add project request showed).
-            .function("requestFresh", {
-                let perch = self.clone();
-                move |args| {
-                    let kind = args.string(0)?;
-                    let at = perch.0.data.borrow().window.add_project_at;
-                    let fresh = kind == "add-project"
-                        && at.is_some_and(|at| at.elapsed().as_millis() < ADD_PROJECT_LATE_MS);
-                    Ok(HostValue::Bool(fresh))
+            }
+        })
+        // A screen's own key (`shortcutFor(event, scope)`), for the scopes the window leaves
+        // to a screen: `{id, scope}` or null.
+        .function(
+            "shortcutFor",
+            reader(KEYS, |perch, args| {
+                let event = args.get(0).map(from_host).unwrap_or(Value::Null);
+                let scope = args.get(1).and_then(HostValue::as_str).unwrap_or("");
+                match perch.keymap().screen_shortcut(&event, scope) {
+                    Some(id) => json!({ "id": id, "scope": scope }),
+                    None => Value::Null,
                 }
-            })
-            .function("addProjectFolder", {
-                let perch = self.clone();
-                move |args| {
-                    let path = args.string(0)?.to_string();
-                    let name = args.get(1).and_then(HostValue::as_str).map(str::to_string);
-                    let host = args
-                        .get(2)
-                        .and_then(HostValue::as_str)
-                        .map_or_else(|| perch.host_id(), str::to_string);
-                    perch.in_workspace(move |ws, cx| ws.add_project(&host, &path, name, cx))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            .function("clearAddProject", {
-                let perch = self.clone();
-                move |_| {
-                    perch.in_workspace(|ws, cx| ws.clear_add_project(cx))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            // A question for the core, `ask(kind, args)` (`client::ask_frame`'s list): the
-            // folder browser's listing (`fs.browse`, which the core routes to a remote host),
-            // Instructions and Project memory. Resolves with the core's answer, or null when no
-            // core answers; rejects with its refusal.
-            // Context Bridge (`docs/CONTEXT-BRIDGE.md`): whether it is offered for a workspace, and asking an
-            // agent about a source or a file (the dialog opens on it).
-            .function(
-                "contextBridgeAvailable",
-                reader(STORE, |perch, args| {
-                    let workspace = args.get(0).and_then(HostValue::as_str).unwrap_or("");
-                    json!(crate::workspace::bridge_available(
-                        &perch.store(),
-                        workspace
-                    ))
-                }),
-            )
-            .function("askAgent", {
-                let perch = self.clone();
-                move |args| {
-                    let workspace = args.string(0)?.to_string();
-                    let source = serde_json::from_value(from_host(args.value(1)?))
-                        .map_err(|e| HostError::new(format!("Not a context source: {e}")))?;
-                    perch.in_workspace(move |ws, cx| drop(ws.ask_agent(&workspace, source, cx)))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            .function("askAgentAboutFile", {
-                let perch = self.clone();
-                move |args| {
-                    let workspace = args.string(0)?.to_string();
-                    let path = args.string(1)?.to_string();
-                    perch.in_workspace(move |ws, cx| {
-                        drop(ws.ask_agent_about_file(&workspace, &path, cx))
-                    })?;
-                    Ok(HostValue::Null)
-                }
-            })
-            // The context-bridge screen's actions on the window's capture: the menu's Ask agent, Preview, the one
-            // Send (the window keeps its operation id and refuses a second) and Open agent.
-            .function("contextAsk", {
-                let perch = self.clone();
-                move |_| {
-                    perch.in_workspace(|ws, cx| ws.bridge_ask_from_menu(cx))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            .async_function("contextPreview", {
-                let perch = self.clone();
-                move |args| {
-                    let instruction = args.string(0)?.to_string();
-                    let answer = perch.bridge(move |ws, cx| ws.bridge_preview(instruction, cx))?;
-                    Ok(answered(answer))
-                }
-            })
-            .async_function("contextSend", {
-                let perch = self.clone();
-                move |args| {
-                    let instruction = args.string(0)?.to_string();
-                    let digest = args.string(1)?.to_string();
-                    let target = args.string(2)?.to_string();
-                    let preview = args.get(3).map(from_host).unwrap_or(Value::Null);
-                    let answer = perch.bridge(move |ws, cx| {
-                        ws.bridge_send(instruction, digest, target, preview, cx)
-                    })?;
-                    Ok(answered(answer))
-                }
-            })
-            // The terminal-suggestions bar's click on a card: put to the core on the terminal's own connection.
-            .async_function("suggestionAct", {
-                let perch = self.clone();
-                move |args| {
-                    let tab = args.string(0)?.to_string();
-                    let card = args.string(1)?.to_string();
-                    let click = args.get(2).map(from_host).unwrap_or(Value::Null);
-                    let answer =
-                        perch.bridge(move |ws, cx| ws.suggestion_act(tab, card, click, cx))?;
-                    Ok(answered(answer))
-                }
-            })
-            .function("suggestionsOpen", {
-                let perch = self.clone();
-                move |args| {
-                    let tab = args.string(0)?.to_string();
-                    perch.in_workspace(move |ws, cx| ws.open_suggestions(&tab, cx))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            .function("contextOpenAgent", {
-                let perch = self.clone();
-                move |args| {
-                    let session = args.string(0)?.to_string();
-                    if !perch.store().sessions.iter().any(|s| s.id == session) {
-                        return Ok(HostValue::Bool(false));
-                    }
-                    perch.in_workspace(move |ws, cx| {
-                        ws.bridge_open_agent(&session, cx);
-                    })?;
-                    Ok(HostValue::Bool(true))
-                }
-            })
-            .async_function("ask", {
-                let perch = self.clone();
-                move |args| {
-                    let kind = args.string(0)?.to_string();
-                    let fields = args.get(1).map(from_host).unwrap_or(Value::Null);
-                    let answer = perch.ask(&kind, fields)?;
-                    Ok(async move {
-                        match answer.await {
-                            Ok(Ok(answer)) => Ok(to_host(&answer)),
-                            Ok(Err(error)) => Err(HostError::new(error)),
-                            Err(_) => Ok(HostValue::Null),
+            }),
+        )
+        // A modal screen keeps Escape for itself (true) or gives it back to the window (false).
+        .function("holdEscape", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args| {
+                let held = matches!(args.get(0), Some(HostValue::Bool(true)));
+                let id = id.to_string();
+                perch.in_workspace(move |ws, _| ws.hold_escape(&id, held))?;
+                Ok(HostValue::Null)
+            }
+        })
+        // An in-flow screen's own field has the keyboard (true) or let it go (false).
+        .function("holdKeyboard", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args| {
+                let held = matches!(args.get(0), Some(HostValue::Bool(true)));
+                let id = id.to_string();
+                perch.in_workspace(move |ws, cx| ws.hold_keyboard(&id, load, held, cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        // The instant a test holds the screens' clock at (`Self::hold_clock`), else null.
+        .function("heldClock", {
+            let perch = self.clone();
+            move |_| {
+                Ok(perch
+                    .0
+                    .held_clock
+                    .get()
+                    .map_or(HostValue::Null, HostValue::Number))
+            }
+        })
+        // Whether a computer's core has a capability (`server.info`; another computer's as the
+        // core relays it), as the web's clients check before offering what needs it.
+        .function(
+            "coreCan",
+            reader(STORE, |perch, args| {
+                let capability = args.get(0).and_then(HostValue::as_str).unwrap_or("");
+                let host = args.get(1).and_then(HostValue::as_str).unwrap_or(LOCAL);
+                let store = perch.store();
+                let capabilities = if host == LOCAL {
+                    Some(&store.local_capabilities)
+                } else {
+                    store.host_capabilities.get(host)
+                };
+                json!(capabilities.is_some_and(|c| c.iter().any(|c| c == capability)))
+            }),
+        )
+        // Settings' "Empty workspace opens": the pane a new workspace starts with ("" for
+        // none), null until the core has sent its settings.
+        .function(
+            "emptyWorkspaceAgent",
+            reader(STORE, |perch, _| json!(perch.store().empty_agent)),
+        )
+        // The window's last request for a project's worktree menu (leader W, New workspace,
+        // `worktree.remove`): `{projectKey, nonce, remove?, create?}`, null once taken.
+        .function(
+            "worktreeMenuRequest",
+            reader(WINDOW, |perch, _| {
+                perch.0.data.borrow().window.worktree_request.clone()
+            }),
+        )
+        .function("takeWorktreeRequest", {
+            let perch = self.clone();
+            move |_| {
+                perch.in_workspace(|ws, cx| ws.take_worktree_request(cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        // Whether a screen sits in a region of the window (a sidebar) rather than over all of it.
+        .function("inRegion", |args| {
+            let id = args.get(0).and_then(HostValue::as_str).unwrap_or("");
+            let place = super::screens::screen(id).map(|screen| screen.place);
+            Ok(HostValue::Bool(
+                place == Some(super::screens::Place::InFlow),
+            ))
+        })
+        .function("terminals", both(|perch, _| perch.terminals()))
+        .function(
+            "agentChoices",
+            reader(STORE, |perch, args| {
+                let host = args.get(0).and_then(HostValue::as_str).unwrap_or(LOCAL);
+                perch.agent_choices(host)
+            }),
+        )
+        .function(
+            "sidebarSettings",
+            reader(SIDEBAR, |perch, _| perch.sidebar().to_json()),
+        )
+        .function("setSidebarSettings", move |args| {
+            let patch = from_host(args.value(0)?);
+            let mut settings = sidebar_set.sidebar();
+            settings.patch(&patch).map_err(HostError::new)?;
+            let json = settings.to_json();
+            sidebar_set.set_sidebar(settings);
+            sidebar_set.flush_later();
+            Ok(to_host(&json))
+        })
+        .function("theme", reader(THEME, |perch, _| perch.theme_tokens()))
+        .function("revision", {
+            let perch = self.clone();
+            move |_| Ok(HostValue::Number(perch.0.revision.get() as f64))
+        })
+        // Every part's revision, and the parts this mod's calls read since it last asked: a
+        // screen reads a snapshot again only when a part that snapshot read has moved.
+        .function("revisions", {
+            let perch = self.clone();
+            move |_| Ok(to_host(&json!(*perch.0.revisions.borrow())))
+        })
+        .function("takeReads", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |_| {
+                let parts = perch
+                    .0
+                    .touched
+                    .borrow_mut()
+                    .remove(&*id)
+                    .unwrap_or_default();
+                Ok(to_host(&json!(parts)))
+            }
+        })
+        .function(
+            "themeName",
+            reader(THEME, |perch, _| json!(perch.theme().name)),
+        )
+        .function("themes", |_| Ok(to_host(&json!(theme::names()))))
+        .function("commands", reader(KEYS, |perch, _| json!(perch.commands())))
+        .function("keys", reader(KEYS, |perch, _| perch.keys()))
+        .function("keybindings", reader(KEYS, |perch, _| perch.keybindings()))
+        // Settings' pages. The core's settings as it last sent them (the web's `settings`), null
+        // until it has.
+        .function(
+            "settings",
+            reader(STORE, |perch, _| {
+                perch.store().settings.clone().unwrap_or(Value::Null)
+            }),
+        )
+        // A change to the core's settings or computers: `send("settings.update", {patch})`,
+        // `send("hosts.upsert", {host})`, `send("hosts.delete", {id})`. The core answers with
+        // `settings.current` / `hosts.updated`, which the readers above and below follow.
+        .function("send", {
+            let perch = self.clone();
+            move |args| {
+                let kind = args.string(0)?.to_string();
+                perch.send(&kind, args.get(1).map(from_host).unwrap_or(Value::Null))?;
+                Ok(HostValue::Null)
+            }
+        })
+        // The computers Settings > SSH hosts lists and each one's connection.
+        .function(
+            "hostEntries",
+            reader(STORE, |perch, _| {
+                let store = perch.store();
+                let states: serde_json::Map<String, Value> = store
+                    .host_states
+                    .iter()
+                    .map(|(id, f)| {
+                        let mut state = json!({ "state": f.state });
+                        if let Some(error) = &f.error {
+                            state["error"] = json!(error);
                         }
+                        (id.clone(), state)
                     })
-                }
-            })
-            // A screen's own key (`shortcutFor(event, scope)`), for the scopes the window leaves
-            // to a screen: `{id, scope}` or null.
-            .function(
-                "shortcutFor",
-                reader(KEYS, |perch, args| {
-                    let event = args.get(0).map(from_host).unwrap_or(Value::Null);
-                    let scope = args.get(1).and_then(HostValue::as_str).unwrap_or("");
-                    match perch.keymap().screen_shortcut(&event, scope) {
-                        Some(id) => json!({ "id": id, "scope": scope }),
-                        None => Value::Null,
-                    }
-                }),
-            )
-            // A modal screen keeps Escape for itself (true) or gives it back to the window (false).
-            .function("holdEscape", {
-                let (perch, id) = (self.clone(), id.clone());
-                move |args| {
-                    let held = matches!(args.get(0), Some(HostValue::Bool(true)));
-                    let id = id.to_string();
-                    perch.in_workspace(move |ws, _| ws.hold_escape(&id, held))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            // An in-flow screen's own field has the keyboard (true) or let it go (false).
-            .function("holdKeyboard", {
-                let (perch, id) = (self.clone(), id.clone());
-                move |args| {
-                    let held = matches!(args.get(0), Some(HostValue::Bool(true)));
-                    let id = id.to_string();
-                    perch.in_workspace(move |ws, cx| ws.hold_keyboard(&id, load, held, cx))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            // The instant a test holds the screens' clock at (`Self::hold_clock`), else null.
-            .function("heldClock", {
-                let perch = self.clone();
-                move |_| {
-                    Ok(perch
-                        .0
-                        .held_clock
-                        .get()
-                        .map_or(HostValue::Null, HostValue::Number))
-                }
-            })
-            // Whether a computer's core has a capability (`server.info`; another computer's as the
-            // core relays it), as the web's clients check before offering what needs it.
-            .function(
-                "coreCan",
-                reader(STORE, |perch, args| {
-                    let capability = args.get(0).and_then(HostValue::as_str).unwrap_or("");
-                    let host = args.get(1).and_then(HostValue::as_str).unwrap_or(LOCAL);
-                    let store = perch.store();
-                    let capabilities = if host == LOCAL {
-                        Some(&store.local_capabilities)
-                    } else {
-                        store.host_capabilities.get(host)
-                    };
-                    json!(capabilities.is_some_and(|c| c.iter().any(|c| c == capability)))
-                }),
-            )
-            // Settings' "Empty workspace opens": the pane a new workspace starts with ("" for
-            // none), null until the core has sent its settings.
-            .function(
-                "emptyWorkspaceAgent",
-                reader(STORE, |perch, _| json!(perch.store().empty_agent)),
-            )
-            // The window's last request for a project's worktree menu (leader W, New workspace,
-            // `worktree.remove`): `{projectKey, nonce, remove?, create?}`, null once taken.
-            .function(
-                "worktreeMenuRequest",
-                reader(WINDOW, |perch, _| {
-                    perch.0.data.borrow().window.worktree_request.clone()
-                }),
-            )
-            .function("takeWorktreeRequest", {
-                let perch = self.clone();
-                move |_| {
-                    perch.in_workspace(|ws, cx| ws.take_worktree_request(cx))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            // Whether a screen sits in a region of the window (a sidebar) rather than over all of it.
-            .function("inRegion", |args| {
+                    .collect();
+                json!({ "hosts": store.host_entries, "hostStates": states })
+            }),
+        )
+        // Settings > Keyboard: the commands' groups with their keys, and what recording a key
+        // gives a command (`Keymap::record`).
+        .function(
+            "keyboard",
+            reader(KEYS, |perch, _| {
+                let data = perch.0.data.borrow();
+                json!({
+                    "groups": perch.keymap().settings_groups(),
+                    "hasOverrides": !data.model.keybindings.is_empty(),
+                })
+            }),
+        )
+        .function(
+            "recordKey",
+            reader(KEYS, |perch, args| {
                 let id = args.get(0).and_then(HostValue::as_str).unwrap_or("");
-                let place = super::screens::screen(id).map(|screen| screen.place);
-                Ok(HostValue::Bool(
-                    place == Some(super::screens::Place::InFlow),
-                ))
-            })
-            .function("terminals", both(|perch, _| perch.terminals()))
-            .function(
-                "agentChoices",
-                reader(STORE, |perch, args| {
-                    let host = args.get(0).and_then(HostValue::as_str).unwrap_or(LOCAL);
-                    perch.agent_choices(host)
-                }),
-            )
-            .function(
-                "sidebarSettings",
-                reader(SIDEBAR, |perch, _| perch.sidebar().to_json()),
-            )
-            .function("setSidebarSettings", move |args| {
-                let patch = from_host(args.value(0)?);
-                let mut settings = sidebar_set.sidebar();
-                settings.patch(&patch).map_err(HostError::new)?;
-                let json = settings.to_json();
-                sidebar_set.set_sidebar(settings);
-                sidebar_set.flush_later();
-                Ok(to_host(&json))
-            })
-            .function("theme", reader(THEME, |perch, _| perch.theme_tokens()))
-            .function("revision", {
-                let perch = self.clone();
-                move |_| Ok(HostValue::Number(perch.0.revision.get() as f64))
-            })
-            // Every part's revision, and the parts this mod's calls read since it last asked: a
-            // screen reads a snapshot again only when a part that snapshot read has moved.
-            .function("revisions", {
-                let perch = self.clone();
-                move |_| Ok(to_host(&json!(*perch.0.revisions.borrow())))
-            })
-            .function("takeReads", {
-                let (perch, id) = (self.clone(), id.clone());
-                move |_| {
-                    let parts = perch
-                        .0
-                        .touched
-                        .borrow_mut()
-                        .remove(&*id)
-                        .unwrap_or_default();
-                    Ok(to_host(&json!(parts)))
-                }
-            })
-            .function(
-                "themeName",
-                reader(THEME, |perch, _| json!(perch.theme().name)),
-            )
-            .function("themes", |_| Ok(to_host(&json!(theme::names()))))
-            .function("commands", reader(KEYS, |perch, _| json!(perch.commands())))
-            .function("keys", reader(KEYS, |perch, _| perch.keys()))
-            .function("keybindings", reader(KEYS, |perch, _| perch.keybindings()))
-            // Settings' pages. The core's settings as it last sent them (the web's `settings`), null
-            // until it has.
-            .function(
-                "settings",
-                reader(STORE, |perch, _| {
-                    perch.store().settings.clone().unwrap_or(Value::Null)
-                }),
-            )
-            // A change to the core's settings or computers: `send("settings.update", {patch})`,
-            // `send("hosts.upsert", {host})`, `send("hosts.delete", {id})`. The core answers with
-            // `settings.current` / `hosts.updated`, which the readers above and below follow.
-            .function("send", {
-                let perch = self.clone();
-                move |args| {
-                    let kind = args.string(0)?.to_string();
-                    perch.send(&kind, args.get(1).map(from_host).unwrap_or(Value::Null))?;
-                    Ok(HostValue::Null)
-                }
-            })
-            // The computers Settings > SSH hosts lists and each one's connection.
-            .function(
-                "hostEntries",
-                reader(STORE, |perch, _| {
-                    let store = perch.store();
-                    let states: serde_json::Map<String, Value> = store
-                        .host_states
-                        .iter()
-                        .map(|(id, f)| {
-                            let mut state = json!({ "state": f.state });
-                            if let Some(error) = &f.error {
-                                state["error"] = json!(error);
-                            }
-                            (id.clone(), state)
-                        })
-                        .collect();
-                    json!({ "hosts": store.host_entries, "hostStates": states })
-                }),
-            )
-            // Settings > Keyboard: the commands' groups with their keys, and what recording a key
-            // gives a command (`Keymap::record`).
-            .function(
-                "keyboard",
-                reader(KEYS, |perch, _| {
-                    let data = perch.0.data.borrow();
-                    json!({
-                        "groups": perch.keymap().settings_groups(),
-                        "hasOverrides": !data.model.keybindings.is_empty(),
-                    })
-                }),
-            )
-            .function(
-                "recordKey",
-                reader(KEYS, |perch, args| {
-                    let id = args.get(0).and_then(HostValue::as_str).unwrap_or("");
-                    let event = args.get(1).map(from_host).unwrap_or(Value::Null);
-                    perch.keymap().record(id, &event).unwrap_or(Value::Null)
-                }),
-            )
-            .function(
-                "shortcutLabel",
-                reader(KEYS, |perch, args| {
-                    json!(args
-                        .get(0)
-                        .and_then(HostValue::as_str)
-                        .and_then(|id| perch.keymap().label(id)))
-                }),
-            )
-            .async_function("run", move |args| {
-                let id = args.string(0)?.to_string();
-                let options = args.get(1).map(from_host).filter(|v| !v.is_null());
-                if !run.known(&id) {
-                    return Err(HostError::new(format!("No command {id}.")));
-                }
-                let (tx, rx) = futures::channel::oneshot::channel();
-                let empty = json!({});
-                match run.run_own(&id, options.as_ref().unwrap_or(&empty)) {
-                    Some(result) => {
-                        result.map_err(HostError::new)?;
-                        run.flush_later();
-                        // `app.theme` is also the core's to keep, and `workspace.open` also shows
-                        // the workspace's session in the window.
-                        let window_too = matches!(id.as_str(), "app.theme" | "workspace.open");
-                        if window_too && run.0.attached.borrow().is_some() {
-                            let perch = run.clone();
-                            gpui_shell::with_current_app(|cx| {
-                                cx.defer(move |cx| {
-                                    let _ = perch.run_in_window(&id, options.as_ref(), cx);
-                                })
-                            });
-                        }
-                        let _ = tx.send(Ok(()));
+                let event = args.get(1).map(from_host).unwrap_or(Value::Null);
+                perch.keymap().record(id, &event).unwrap_or(Value::Null)
+            }),
+        )
+        .function(
+            "shortcutLabel",
+            reader(KEYS, |perch, args| {
+                json!(args
+                    .get(0)
+                    .and_then(HostValue::as_str)
+                    .and_then(|id| perch.keymap().label(id)))
+            }),
+        )
+        .async_function("run", move |args| {
+            let id = args.string(0)?.to_string();
+            let options = args.get(1).map(from_host).filter(|v| !v.is_null());
+            if !run.known(&id) {
+                return Err(HostError::new(format!("No command {id}.")));
+            }
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let empty = json!({});
+            match run.run_own(&id, options.as_ref().unwrap_or(&empty)) {
+                Some(result) => {
+                    result.map_err(HostError::new)?;
+                    run.flush_later();
+                    // `app.theme` is also the core's to keep, and `workspace.open` also shows
+                    // the workspace's session in the window.
+                    let window_too = matches!(id.as_str(), "app.theme" | "workspace.open");
+                    if window_too && run.0.attached.borrow().is_some() {
+                        let perch = run.clone();
+                        gpui_shell::with_current_app(|cx| {
+                            cx.defer(move |cx| {
+                                let _ = perch.run_in_window(&id, options.as_ref(), cx);
+                            })
+                        });
                     }
-                    None => return Ok(settled(run.in_window(&id, options)?)),
+                    let _ = tx.send(Ok(()));
                 }
-                Ok(settled(rx))
-            })
+                None => return Ok(settled(run.in_window(&id, options)?)),
+            }
+            Ok(settled(rx))
+        })
     }
 
     /// Holds the clock screens read (`Date.now`) at `ms` since the epoch, as a test's reference

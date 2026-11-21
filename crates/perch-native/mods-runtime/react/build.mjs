@@ -33,6 +33,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../../..");
 const web = path.join(repo, "packages/web");
+/** The web modules the native chat replaces (by path under `packages/web/src`), and their native files. */
+const NATIVE_CHAT = Object.fromEntries([
+  ["ws.ts", "ws.mjs"], ["store/index.ts", "store.mjs"], ["nativeUi.ts", "native-ui.mjs"], ["agentTerminals.ts", "agent-terminals.mjs"],
+  ["attachments.ts", "attachments.mjs"], ["gitReviewStore.ts", "git-review-store.mjs"],
+].map(([from, to]) => [from, path.join(here, "chat", to)]));
 /** The stock mods folder. */
 export const OUT = path.join(repo, "crates/perch-native/mods");
 /** The shared runtime's folder under it. */
@@ -70,7 +75,7 @@ export const SCREENS = [
   "browser-toolbar",
   "review",
   "context-bridge",
-  "project-home",
+  "project-home", "chat",
 ];
 /** Screens with no stock source of their own, drawn by hand from other stock screens (`ALSO`): the Settings page's frame
  * is Perch's own component in the web (`SettingsPage.tsx`), not a stock screen, so its folder holds only what is written
@@ -195,6 +200,16 @@ async function bundleRuntime(table) {
     },
     plugins: [
       // `react` is the runtime's own (`react.mjs`, React with measured effects), except inside that file.
+      // The web's chat modules run on the native ones (`chat/`): the web's own files elsewhere stay as they are.
+      {
+        name: "perch-native-chat",
+        enforce: "pre",
+        async resolveId(source, importer, options) {
+          if (!importer?.startsWith(path.join(web, "src")) || !source.startsWith(".")) return null;
+          const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+          return resolved && NATIVE_CHAT[path.relative(path.join(web, "src"), resolved.id)] || null;
+        },
+      },
       { name: "perch-react", enforce: "pre", resolveId: (source, importer) => (source === "react" && importer !== path.join(here, "react.mjs") ? path.join(here, "react.mjs") : null) },
       // React's scheduler keeps its loop's state in flags its `finally` blocks reset, and a call the engine cuts past
       // its time budget runs no `finally`: one cut inside its loop left it believing it was still running, so it never

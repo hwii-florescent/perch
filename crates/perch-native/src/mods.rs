@@ -31,6 +31,7 @@
 //! `gpui_base::Theme` global, which the host may set at any time. [`perch::Perch`] is that
 //! module; [`ModHost::refresh`] re-renders the mods whose data changed.
 
+pub mod chat_feed;
 pub mod engines;
 pub mod perch;
 pub mod react_host;
@@ -155,6 +156,108 @@ pub const STOCK: &[(&str, &str)] = &[
     (
         "instructions/instructions/main.js",
         include_str!("../mods/instructions/instructions/main.js"),
+    ),
+    ("chat/main.js", include_str!("../mods/chat/main.js")),
+    ("chat/mod.json", include_str!("../mods/chat/mod.json")),
+    (
+        "chat/chat/AddMenu.js",
+        include_str!("../mods/chat/chat/AddMenu.js"),
+    ),
+    (
+        "chat/chat/Attachments.js",
+        include_str!("../mods/chat/chat/Attachments.js"),
+    ),
+    (
+        "chat/chat/ChangedFiles.js",
+        include_str!("../mods/chat/chat/ChangedFiles.js"),
+    ),
+    (
+        "chat/chat/chat.js",
+        include_str!("../mods/chat/chat/chat.js"),
+    ),
+    (
+        "chat/chat/ContextRing.js",
+        include_str!("../mods/chat/chat/ContextRing.js"),
+    ),
+    (
+        "chat/chat/DiffCard.js",
+        include_str!("../mods/chat/chat/DiffCard.js"),
+    ),
+    (
+        "chat/chat/DockedTasks.js",
+        include_str!("../mods/chat/chat/DockedTasks.js"),
+    ),
+    (
+        "chat/chat/editRows.js",
+        include_str!("../mods/chat/chat/editRows.js"),
+    ),
+    (
+        "chat/chat/FamilyStrip.js",
+        include_str!("../mods/chat/chat/FamilyStrip.js"),
+    ),
+    (
+        "chat/chat/FindBar.js",
+        include_str!("../mods/chat/chat/FindBar.js"),
+    ),
+    (
+        "chat/chat/HeldMessages.js",
+        include_str!("../mods/chat/chat/HeldMessages.js"),
+    ),
+    (
+        "chat/chat/icons.js",
+        include_str!("../mods/chat/chat/icons.js"),
+    ),
+    (
+        "chat/chat/look.js",
+        include_str!("../mods/chat/chat/look.js"),
+    ),
+    (
+        "chat/chat/main.js",
+        include_str!("../mods/chat/chat/main.js"),
+    ),
+    (
+        "chat/chat/OlderHistoryRow.js",
+        include_str!("../mods/chat/chat/OlderHistoryRow.js"),
+    ),
+    (
+        "chat/chat/OptionLabels.js",
+        include_str!("../mods/chat/chat/OptionLabels.js"),
+    ),
+    (
+        "chat/chat/recall.js",
+        include_str!("../mods/chat/chat/recall.js"),
+    ),
+    (
+        "chat/chat/RequestCard.js",
+        include_str!("../mods/chat/chat/RequestCard.js"),
+    ),
+    (
+        "chat/chat/RunRow.js",
+        include_str!("../mods/chat/chat/RunRow.js"),
+    ),
+    (
+        "chat/chat/SenderCard.js",
+        include_str!("../mods/chat/chat/SenderCard.js"),
+    ),
+    (
+        "chat/chat/sendState.js",
+        include_str!("../mods/chat/chat/sendState.js"),
+    ),
+    (
+        "chat/chat/SubagentRoster.js",
+        include_str!("../mods/chat/chat/SubagentRoster.js"),
+    ),
+    (
+        "chat/chat/SuggestionCards.js",
+        include_str!("../mods/chat/chat/SuggestionCards.js"),
+    ),
+    (
+        "chat/chat/transcript.js",
+        include_str!("../mods/chat/chat/transcript.js"),
+    ),
+    (
+        "chat/chat/TurnDiffRollup.js",
+        include_str!("../mods/chat/chat/TurnDiffRollup.js"),
     ),
     (
         "project-home/main.js",

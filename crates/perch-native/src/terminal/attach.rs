@@ -63,6 +63,14 @@ pub enum ToCore {
         frame: serde_json::Value,
         reply: Reply,
     },
+    /// Put a chat's message to the core on this connection (`client::exchange_frame` with
+    /// `terminal`), its `"generation": null` filled with this connection's input lease as a
+    /// [`ToCore::Request`]'s is. `reply` gets the core's whole answer, `type` included; an
+    /// `agent.ui.get`'s snapshot goes to [`FromCore::NativeUi`] instead, as every snapshot does.
+    Exchange {
+        frame: serde_json::Value,
+        reply: Reply,
+    },
 }
 
 type Answer = futures::channel::oneshot::Sender<Result<serde_json::Value, String>>;
@@ -131,6 +139,12 @@ pub enum FromCore {
     Agent(AgentInfo),
     /// Live output, in order after the replay.
     Output(String),
+    /// The agent's transcript as the core projects it now (`agent.ui.snapshot`, the
+    /// `NativeUiSnapshot` as JSON), for provider `provider_id` of this session.
+    NativeUi {
+        provider_id: String,
+        snapshot: Box<serde_json::Value>,
+    },
     /// The shell ended; the core said so.
     Exited(i32),
     /// The core confirmed that the session ended.
@@ -299,6 +313,8 @@ async fn run(
     let mut ending = false;
     // Requests put on this connection, by request id, until the core answers.
     let mut asked: std::collections::HashMap<String, Reply> = Default::default();
+    // Chats' exchanges on this connection, by request id, until the core answers.
+    let mut exchanges: std::collections::HashMap<String, Reply> = Default::default();
     let dropped = loop {
         tokio::select! {
             message = connection.next() => match message {
@@ -329,6 +345,27 @@ async fn run(
                     terminal.follow_owners(&status);
                     if events.unbounded_send(FromCore::Agent(AgentInfo::of(&terminal))).is_err() {
                         break None;
+                    }
+                }
+                Ok(ServerMessage::AgentUiSnapshot { request_id, session_id: of, provider_id, snapshot }) if of == session_id => {
+                    if let Some(reply) = request_id.as_ref().and_then(|id| exchanges.remove(id)) {
+                        reply.answer(Ok(serde_json::json!({
+                            "type": "agent.ui.snapshot", "requestId": request_id,
+                            "sessionId": of, "providerId": provider_id,
+                        })));
+                    }
+                    let snapshot = Box::new(serde_json::to_value(snapshot).unwrap_or_default());
+                    if events.unbounded_send(FromCore::NativeUi { provider_id, snapshot }).is_err() {
+                        break None;
+                    }
+                }
+                Ok(message) if !exchanges.is_empty()
+                    && crate::client::exchanged(&message).is_some_and(|(id, _)| exchanges.contains_key(&id)) =>
+                {
+                    if let Some((id, whole)) = crate::client::exchanged(&message) {
+                        if let Some(reply) = exchanges.remove(&id) {
+                            reply.answer(Ok(whole));
+                        }
                     }
                 }
                 Ok(message) if crate::client::answer_of(&message)
@@ -390,6 +427,13 @@ async fn run(
                         frame["requestId"] = serde_json::Value::from(id.clone());
                         with_lease(&mut frame, terminal.input_generation());
                         asked.insert(id, reply);
+                        connection.send(frame).await
+                    }
+                    Some(ToCore::Exchange { mut frame, reply }) => {
+                        let id = connection.request_id();
+                        frame["requestId"] = serde_json::Value::from(id.clone());
+                        with_lease(&mut frame, terminal.input_generation());
+                        exchanges.insert(id, reply);
                         connection.send(frame).await
                     }
                     Some(ToCore::End { stop_sub_sessions }) => {

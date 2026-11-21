@@ -18,6 +18,7 @@ import { CloseIcon, EllipsisIcon, GearIcon, PlusIcon } from "../../../../package
 import { HostStateDot } from "../../../../packages/web/src/components/HostStateDot.tsx";
 import StockDialog from "../../../../packages/web/src/stock-ui/dialog/main.tsx";
 import { FILE_PREVIEW_MAX_CHARS, previewSource } from "./markdown.mjs";
+import { host } from "./bound.mjs";
 import StockSelect from "../../../../packages/web/src/stock-ui/select/main.tsx";
 import StockEditorMenu from "../../../../packages/web/src/stock-ui/editor-menu/main.tsx";
 import { SELECT } from "../../../../packages/web/src/components/ui/settings.ts";
@@ -34,20 +35,7 @@ import { assetKind } from "../../../../packages/web/src/components/workspaceFile
 /** The SDK version this surface implements (`perch-sdk.d.ts`'s navigation part). */
 export const version = "1.3.0";
 
-// The host this copy of the runtime serves (`bindHost`, from the screen's `screen.js`). Each screen's folder has its own
-// runtime, and each copy of the screen (each pane's header, each time a floating screen opens) its own host, but the
-// mods share one script context: `globalThis.perch` is not this folder's.
-let bound = null;
-/** Binds this runtime's `@perch/sdk` to `perch`, its screen's own host, or a function that returns the host of the
- * copy of the screen running now. */
-export const bindHost = (perch) => { bound = perch; };
-
-/** The host object; a clear error when a screen runs without one. */
-function host() {
-  const perch = (typeof bound === "function" ? bound() : bound) ?? globalThis.perch;
-  if (!perch) throw new Error("@perch/sdk: no perch host (globalThis.perch) is set");
-  return perch;
-}
+export { bindHost } from "./bound.mjs";
 const subscribe = (listener) => host().subscribe?.(listener) ?? (() => {});
 
 export { Chevron, cn, menuPanel, Submenu, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
@@ -416,6 +404,22 @@ export const useWorkspaceTabs = () => useHostSnapshot((perch) => perch.workspace
 // ---- files ----------------------------------------------------------------------------------------------------
 
 export { FileIcon, GitMarker, assetKind };
+
+// The native chat (`stock:chat`): the web's own `useNativeChat`, on the native `chat/` modules (`build.mjs` maps the
+// web's `ws`, `store`, `nativeUi`, `agentTerminals`, `attachments` and `gitReviewStore` to them).
+export { useNativeChat } from "../../../../packages/web/src/chatSession.ts";
+export { CopyButton } from "../../../../packages/web/src/views/nativeChat/CopyButton.tsx";
+export { default as SlashPopover } from "../../../../packages/web/src/stock-ui/slash-popover/main.tsx";
+let chatMarkdownKeys = 0;
+/** An assistant message, drawn by the window's Markdown engine (`chat-markdown`: `perch-markdown`'s, as tall as its
+ * text), which wraps inline code, links and emphasis the runtime's elements cannot, and parses off the script. */
+export function Markdown({ text }) {
+  const markdown = host().markdown;
+  const key = useMemo(() => `chat-markdown-${++chatMarkdownKeys}`, []);
+  useLayoutEffect(() => { markdown?.show(key, text ?? ""); }, [key, text]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => markdown?.release(key), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return createElement("div", { className: "message__markdown min-w-0", "data-perch-engine": "chat-markdown", "data-perch-key": key });
+}
 let markdownKeys = 0;
 /** The rendered preview of the live draft, in the web's box: the window's Markdown engine (`perch-markdown`, the
  * `markdown` engine slot) draws the document, as `CodeEditor` places the editor. It parses off the script and wraps

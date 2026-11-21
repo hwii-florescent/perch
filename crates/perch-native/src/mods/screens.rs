@@ -185,6 +185,13 @@ pub const SCREENS: &[Screen] = &[
         width: 0.,
         height: 0.,
     },
+    // An agent tab's chat (`chat#<tab id>`), in its pane instead of the terminal when the view is Chat.
+    Screen {
+        id: "chat",
+        place: Place::InFlow,
+        width: 0.,
+        height: 0.,
+    },
     Screen {
         id: "folder-browser",
         place: Place::InFlow,

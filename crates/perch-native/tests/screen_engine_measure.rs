@@ -7,6 +7,9 @@
 //! this shape. Asserted: the sidebar loads within the shipped budgets and draws every row, status
 //! changes stay within them, a frame that changes nothing runs no script, and the times stay under
 //! ceilings that catch a regression. The owner's targets are printed as met or missed.
+//!
+//! Then the chat's (`chat_budget`): 500 turns and a 2,000-line tool output in a tab whose view is Chat, first draw and
+//! a streamed update, each script render under 50 ms. `PERCH_MEASURE=chat` measures only that.
 
 use futures::channel::mpsc::unbounded;
 use gpui::{px, size, AppContext as _, HeadlessAppContext, Window, WindowHandle};
@@ -137,6 +140,127 @@ impl Rig {
     }
 }
 
+/// A Claude transcript of `turns` turns as the core projects it (`NativeUiSnapshot`): each turn a question, a run of
+/// two tool calls and an answer in Markdown; the last run's call printed `output_lines` lines. `tick` streams the
+/// last answer on; `stamp` gives every message and block a new field, so each is a new entry (the screen copying
+/// the whole transcript on every update, as before the feed).
+fn transcript(turns: usize, output_lines: usize, tick: usize, stamp: Option<usize>) -> Value {
+    let mut messages = vec![];
+    let mut blocks = vec![];
+    for n in 0..turns {
+        let last = n + 1 == turns;
+        let answer = format!(
+            "Turn {n}: the change is in `src/lib.rs`, **two** functions moved and [the docs](https://example.com) say why.{}",
+            if last { " more".repeat(tick) } else { String::new() }
+        );
+        messages.push(json!({"id": format!("u{n}"), "role": "user", "text": format!("Please look at part {n} of the code"), "thinking": "", "tools": []}));
+        messages.push(json!({"id": format!("a{n}"), "role": "assistant", "text": answer, "thinking": "", "tools": []}));
+        let output = if last {
+            (0..output_lines)
+                .map(|l| format!("line {l}: some tool output here"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            "ok".into()
+        };
+        blocks.push(json!({"kind": "message", "id": format!("u{n}"), "turn": format!("u{n}")}));
+        blocks.push(json!({"kind": "run", "id": format!("r{n}"), "turn": format!("u{n}"), "summary": "Read 2 files", "calls": 2, "failed": 0,
+            "steps": [{"id": format!("r{n}-1"), "kind": "tool", "label": "Read src/lib.rs", "tool": {"state": "done"}},
+                      {"id": format!("r{n}-2"), "kind": "tool", "label": "Ran cargo test", "tool": {"state": "done", "output": output}}]}));
+        blocks.push(json!({"kind": "message", "id": format!("a{n}"), "turn": format!("u{n}")}));
+    }
+    if let Some(stamp) = stamp {
+        for entry in messages.iter_mut().chain(blocks.iter_mut()) {
+            entry["stamp"] = json!(stamp);
+        }
+    }
+    json!({"version": 1, "revision": tick, "pid": 1, "providerSessionId": "p", "cwd": "/code/project-2",
+           "model": "claude-haiku-4-5", "running": false, "messages": messages, "truncated": false,
+           "transcript": {"blocks": blocks}})
+}
+
+/// The chat's budget with a long transcript: 500 turns and a 2,000-line tool output, in a tab whose view is Chat.
+/// Prints the first draw and a streamed update, both as the feed sends it (only the entry that changed) and with
+/// every entry new (the whole transcript re-sent, as before), and asserts each script render stays under 50 ms.
+fn chat_budget(rig: &mut Rig, sessions: usize) {
+    const TURNS: usize = 500;
+    const LINES: usize = 2_000;
+    let mut state = state(sessions, 0);
+    state.apply(&message(json!({
+        "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
+        "capabilities": ["workspace.snapshot", "agent.ui.get"]})));
+    state.apply(&message(
+        json!({"type": "settings.current", "settings": {"defaultCwd": null, "chatMode": "ui"}}),
+    ));
+    let model = state.model();
+    rig.ws(|ws, _, cx| {
+        ws.sidebar()
+            .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
+    });
+    rig.ws(|ws, _, cx| ws.show_session("s2", cx)).unwrap();
+    rig.settle();
+    let feed = |rig: &mut Rig, snapshot: Value| {
+        rig.cx.update(|cx| {
+            let perch = cx.global::<WindowMods>().perch.clone();
+            perch.set_chat("s2", "claude", snapshot);
+            perch.flush(cx);
+        })
+    };
+    let step = |rig: &mut Rig, snapshot: Value| {
+        let before = rig.metrics();
+        let t = Instant::now();
+        feed(rig, snapshot);
+        rig.settle();
+        let spent = rig.metrics().since(&before);
+        (
+            t.elapsed(),
+            spent.slowest_script_render(),
+            spent.script_render_time(),
+        )
+    };
+    let (first, first_slowest, _) = step(rig, transcript(TURNS, LINES, 0, None));
+    let copies = probe::records()
+        .keys()
+        .filter(|k| k.contains("copy-message"))
+        .count();
+    let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
+    println!(
+        "chat {TURNS} turns, {LINES}-line output: first draw {} (slowest script render {}); {copies} messages drawn; error {error:?}",
+        ms(first),
+        ms(first_slowest)
+    );
+    let mut after = vec![];
+    let mut whole = vec![];
+    for tick in 1..=6 {
+        after.push(step(rig, transcript(TURNS, LINES, tick, None)));
+        whole.push(step(rig, transcript(TURNS, LINES, tick, Some(tick))));
+    }
+    let report = |name: &str, rows: &mut Vec<(Duration, Duration, Duration)>| {
+        rows.sort();
+        let (took, slowest, script) = rows[rows.len() / 2];
+        println!(
+            "chat update, {name} (median of {}): {} (script render {}, slowest {})",
+            rows.len(),
+            ms(took),
+            ms(script),
+            ms(slowest)
+        );
+        slowest
+    };
+    let after_slowest = report("changed entry only", &mut after);
+    let whole_slowest = report("every entry new (before)", &mut whole);
+    let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
+    assert_eq!(error, None, "the chat stays within the shipped budgets");
+    for (what, slowest) in [("first draw", first_slowest), ("update", after_slowest)] {
+        assert!(
+            slowest <= Duration::from_millis(50),
+            "a chat {what} script render took {} (budget 50 ms)",
+            ms(slowest)
+        );
+    }
+    let _ = whole_slowest;
+}
+
 fn rss_mb() -> f64 {
     let out = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
@@ -221,10 +345,16 @@ fn main() {
         }
     }
     let first = started.elapsed();
+    // `PERCH_MEASURE=chat`: only the chat's budget, in this window with its sidebar loaded.
+    if std::env::var("PERCH_MEASURE").as_deref() == Ok("chat") {
+        chat_budget(&mut rig, sessions);
+        let _ = std::fs::remove_dir_all(&scratch);
+        return;
+    }
     let spent = rig.metrics().since(&before);
-    assert_eq!(rig.rows(), sessions, "every session has a row");
     let error = rig.ws(|ws, _, cx| ws.screen_error("sidebar", cx));
     assert_eq!(error, None, "the sidebar loads within the shipped budgets");
+    assert_eq!(rig.rows(), sessions, "every session has a row");
     let rss_sidebar = rss_mb();
     println!(
         "sessions {sessions}: first draw {} in {rounds} rounds (mods start {}, timers/tasks {}, frames {}); \
@@ -328,6 +458,7 @@ fn main() {
         "settings open {}; RSS MB: window {rss_window:.1}, + sidebar {rss_sidebar:.1}, + settings {rss_settings:.1}",
         ms(settings)
     );
+    chat_budget(&mut rig, sessions);
     let _ = std::fs::remove_dir_all(&scratch);
 
     let update = med(|r| r.0);

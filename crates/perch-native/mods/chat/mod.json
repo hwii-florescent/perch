@@ -1,0 +1,5 @@
+{
+  "name": "Chat",
+  "description": "The web app's stock chat (an agent's conversation over its real CLI: transcript, folded runs, composer, question and approval cards), unchanged, drawn natively through the React runtime in an agent tab when the view is Chat.",
+  "runtime": "react"
+}

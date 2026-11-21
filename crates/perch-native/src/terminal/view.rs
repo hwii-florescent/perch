@@ -138,6 +138,15 @@ pub enum TerminalEvent {
     /// What the window draws over the pane changed: find opened or closed, or a phone began or
     /// stopped holding the size ([`TerminalView::find_open`], [`TerminalView::offers_take_back`]).
     Chrome,
+    /// The core sent the agent's transcript (`agent.ui.snapshot` on this terminal's connection):
+    /// the session's chat shows it.
+    NativeUi {
+        session_id: String,
+        provider_id: String,
+        snapshot: Box<serde_json::Value>,
+    },
+    /// Who holds this terminal's input changed, or whether it is attached ([`TerminalView::chat_view`]).
+    Lease,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -852,8 +861,17 @@ impl TerminalView {
                 self.flush(cx);
                 self.set_status(Status::Live, cx);
                 self.holds_changed(offered, cx);
+                cx.emit(TerminalEvent::Lease);
             }
             FromCore::Output(data) => self.output(&data, cx),
+            FromCore::NativeUi {
+                provider_id,
+                snapshot,
+            } => cx.emit(TerminalEvent::NativeUi {
+                session_id: self.session_id.clone(),
+                provider_id,
+                snapshot,
+            }),
             FromCore::Profile(profile) => self.apply_core(Some(profile), None, cx),
             FromCore::Capabilities(capabilities) => self.place.capabilities = capabilities,
             FromCore::Place {
@@ -887,6 +905,7 @@ impl TerminalView {
                 self.agent = Some(agent);
                 self.holds_changed(offered, cx);
                 self.settle_finished(cx);
+                cx.emit(TerminalEvent::Lease);
                 cx.notify();
             }
             FromCore::Exited(code) => {
@@ -1265,6 +1284,37 @@ impl TerminalView {
         let (reply, answer) = attach::Reply::new();
         self.send(ToCore::Request { frame, reply });
         Some(answer)
+    }
+
+    /// Puts a chat's message (`client::exchange_frame` with `terminal`) to the core on this
+    /// terminal's connection, whose input lease fills its `"generation": null`; the answer is the
+    /// core's whole reply. None while not attached: nothing was sent.
+    pub fn exchange(
+        &self,
+        frame: serde_json::Value,
+    ) -> Option<futures::channel::oneshot::Receiver<Result<serde_json::Value, String>>> {
+        if self.to_core.is_none() || self.status != Status::Live {
+            return None;
+        }
+        let (reply, answer) = attach::Reply::new();
+        self.send(ToCore::Exchange { frame, reply });
+        Some(answer)
+    }
+
+    /// What the session's chat needs of this terminal (the web's `openAgentTerminal` binding):
+    /// whether it is attached, holds the input (`controlling`), another view does, a take is
+    /// under way or offered, and whether the shell exited.
+    pub fn chat_view(&self) -> serde_json::Value {
+        let live = self.status == Status::Live;
+        serde_json::json!({
+            "live": live,
+            "controlling": live && self.input_lease,
+            "inputElsewhere": self.agent.is_some_and(|a| a.input_elsewhere) && !self.input_lease,
+            "canTakeControl": self.can_take_control(),
+            "taking": self.taking,
+            "exited": matches!(self.status, Status::Exited(_)),
+            "lifecycle": self.agent.map(|a| a.state),
+        })
     }
 
     /// The core this terminal is attached to, for preparing and sending a context packet.

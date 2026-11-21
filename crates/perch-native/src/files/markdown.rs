@@ -273,18 +273,24 @@ fn open_link(url: &SharedString) {
 /// The preview of `key`: its document in the web's text size (0.8rem, by the window's zoom), filling its box. A key
 /// with no document draws an empty box.
 pub fn element(key: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    drawn(key, 0.8, true, window, cx)
+}
+
+/// Document `key` at `rems` (by the window's zoom): `scrolls` fills its box and scrolls inside it (a file's preview);
+/// else it is as tall as its text (a chat message, in the transcript that scrolls).
+fn drawn(key: &str, rems: f32, scrolls: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(text) = DOCUMENTS.with(|d| d.borrow().get(key).cloned()) else {
         return div().size_full().into_any_element();
     };
     let zoom = cx
         .try_global::<crate::mods::WindowMods>()
         .map_or(1., |mods| mods.editors.zoom());
-    let size = 0.8 * window.rem_size().to_f64() as f32 * zoom;
+    let size = rems * window.rem_size().to_f64() as f32 * zoom;
     let view = TextView::markdown(SharedString::from(format!("perch-markdown-{key}")), text)
         .style(style(size, zoom, cx))
         .selectable(true)
-        // It scrolls itself and lays out only the blocks in view: a long document is never laid out whole.
-        .scrollable(true)
+        // A preview scrolls itself and lays out only the blocks in view: a long document is never laid out whole.
+        .scrollable(scrolls)
         .image_source(|_| {
             ImageSource::Custom(Arc::new(|_, _| {
                 Some(Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!(
@@ -295,12 +301,15 @@ pub fn element(key: &str, window: &mut Window, cx: &mut App) -> AnyElement {
         .on_link_click(|url, _, _, _| open_link(url))
         // No language label in a code block's corner: the web's preview draws a plain `pre`.
         .code_block_actions(|_, _, _| gpui::Empty);
-    div()
-        .size_full()
-        .text_size(px(size))
-        .line_height(gpui::relative(LINE_HEIGHT))
-        .child(view)
-        .into_any_element()
+    if scrolls {
+        div().size_full()
+    } else {
+        div().w_full()
+    }
+    .text_size(px(size))
+    .line_height(gpui::relative(LINE_HEIGHT))
+    .child(view)
+    .into_any_element()
 }
 
 /// The `markdown` engine kind: `data-perch-engine="markdown"` draws [`element`] for its key.
@@ -316,9 +325,25 @@ impl crate::mods::engines::EngineKind for MarkdownEngine {
     }
 }
 
-/// Lends `perch-markdown` to every mod `host` loads, and places its documents as the `markdown` engine.
+/// The `chat-markdown` engine kind: an assistant message of the chat (`Markdown` in `@perch/sdk`), in the chat's
+/// text size (`messageClass`, 0.95rem) and as tall as its text.
+pub struct ChatMarkdownEngine;
+
+impl crate::mods::engines::EngineKind for ChatMarkdownEngine {
+    fn draw(&self, key: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+        drawn(key, 0.95, false, window, cx)
+    }
+
+    fn release(&self, key: &str, _: &mut App) {
+        DOCUMENTS.with(|d| d.borrow_mut().remove(key));
+    }
+}
+
+/// Lends `perch-markdown` to every mod `host` loads, and places its documents as the `markdown` and
+/// `chat-markdown` engines.
 pub fn register(host: &ModHost) {
     host.engines().register("markdown", MarkdownEngine);
+    host.engines().register("chat-markdown", ChatMarkdownEngine);
     host.register_module(|_| module());
 }
 

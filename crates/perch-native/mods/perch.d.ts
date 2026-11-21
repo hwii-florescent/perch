@@ -436,6 +436,22 @@ declare module "perch" {
    * `createComment`, `previewBatch`, `sendBatch`, ...) on the window's Git store; settles with its preview,
    * packet or delivery, null for the rest. */
   export function gitDo(action: string, workspaceId: string, ...args: unknown[]): Promise<unknown>;
+  /** A chat's transcript (`agent.ui.snapshot` of `sessionId` and `providerId`) as the window keeps it: `head` is the
+   * snapshot without `messages` and `transcript.blocks`, which are listed as `[key, version]` (a version moves only when
+   * that entry changed); null before the core sent one. */
+  export function chatFeed(sessionId: string, providerId: string): { revision: number; head: Record<string, unknown>; messages: [string, number][]; blocks: [string, number][] } | null;
+  /** The entries of `list` (`messages` or `blocks`) under `keys`, as `[key, version, value]`; a key no longer held is left out. */
+  export function chatParts(sessionId: string, providerId: string, list: string, keys: string[]): [string, number, unknown][];
+  /** What the web's chat reads of its store: `connected`, `sessions`, `workspaceProjects`, `capabilities`, `hostCapabilities`. */
+  export function chatStore(): Record<string, unknown>;
+  /** The terminal of session `sessionId`'s tab as its chat sees it: `live`, `controlling`, `inputElsewhere`, `canTakeControl`,
+   * `taking`, `exited` and `lifecycle`. */
+  export function chatView(sessionId: string): Record<string, unknown>;
+  /** Takes the input of session `sessionId`'s terminal, as its Take control does. */
+  export function chatTakeControl(sessionId: string): void;
+  /** Sends one of the chat's messages (`agent.ui.*`, `crew.*`, `suggestion*`, `inbound.*`, `git.*`, `fs.search`,
+   * `commands.list`): with `terminal`, on the session's terminal connection (its input lease); settles with the core's reply. */
+  export function chatExchange(sessionId: string, frame: Record<string, unknown>, terminal: boolean): Promise<Record<string, unknown>>;
   /** `FileAsset`'s view of a file: the workspace's folder on this computer (`root`, null when the workspace is on
    * another computer or gone) and the file's archive extraction (null before one). */
   export function mediaFile(workspaceId: string, path: string): {

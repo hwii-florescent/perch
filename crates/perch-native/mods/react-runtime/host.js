@@ -463,6 +463,14 @@ export function copyFor(cx, screen) {
     workspaceTabs: () => snapshot("workspaceTabs", () => perch.workspaceTabs()),
     // `useWorkspaceFiles`: one workspace's files from the window's store, and its actions run there.
     workspaceFiles: (id) => snapshot(`workspaceFiles:${id}`, () => perch.workspaceFiles(id)),
+    // `useNativeChat` (the web's `chatSession.ts` on the native `chat/` modules): a transcript's summary, read again
+    // only when it moved, and its changed entries by key; the store parts it reads; its tab's terminal; its messages.
+    chatFeed: (session, provider) => snapshot(`chatFeed:${session}:${provider}`, () => perch.chatFeed(session, provider)),
+    chatParts: (session, provider, list, keys) => perch.chatParts(session, provider, list, keys),
+    chatStore: () => snapshot("chatStore", () => perch.chatStore()),
+    chatView: (session) => snapshot(`chatView:${session}`, () => perch.chatView(session)),
+    chatTakeControl: (session) => perch.chatTakeControl(session),
+    chatExchange: (session, frame, terminal) => perch.chatExchange(session, frame, terminal),
     filesDo: (action, workspaceId, ...args) => perch.filesDo(action, workspaceId, ...args),
     // `useGitReview`: one workspace's review from the window's Git store, read again only when it moved (a diff
     // can be 20,000 lines), and its actions run there. `diff` drives the review's diff engine by key.
