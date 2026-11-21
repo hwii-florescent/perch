@@ -1129,6 +1129,77 @@ fn project_menu_item(rig: &mut Rig, test_id: &str) {
     rig.click(&item);
 }
 
+/// The records drawn whose id ends in `:test_id` (elements by their `data-testid`).
+fn all_by_test_id(rig: &mut Rig, test_id: &str) -> usize {
+    let suffix = format!(":{test_id}");
+    rig.draw()
+        .into_iter()
+        .filter(|r| r.name.ends_with(&suffix))
+        .count()
+}
+
+/// A crew row as the core's `project.overview` carries it.
+fn thread(session: &str, title: &str, lifecycle: &str) -> Value {
+    json!({"leadSessionId": "lead", "row": {"sessionId": session, "role": "worker", "title": title,
+        "provider": "claude", "lifecycle": lifecycle, "canMessage": true}})
+}
+
+fn project_home(rig: &mut Rig) {
+    rig.asked();
+    // The project's menu opens its home where the start page would be, which asks the core for
+    // the Project's threads once the sidebar's data settles.
+    project_menu_item(rig, "workspace-project-home-p");
+    assert!(
+        rig.open_screens().is_empty(),
+        "the home is in the main area, not over it"
+    );
+    let mut asks = vec![];
+    for _ in 0..10 {
+        asks.extend(rig.asked().into_iter().filter_map(|command| match command {
+            Command::Ask { frame, reply } => Some((frame, reply)),
+            _ => None,
+        }));
+        if !asks.is_empty() {
+            break;
+        }
+    }
+    let (frame, reply) = asks.pop().expect("the home asks for its threads");
+    assert_eq!(
+        (&frame["type"], &frame["projectId"]),
+        (&json!("project.overview.get"), &json!("p"))
+    );
+    let mut waiting = thread("alpha", "Fix the build", "blocked");
+    waiting["row"]["needsYou"] = json!({"preview": "Allow edit?", "at": 0});
+    reply
+        .send(Ok(json!({"projectId": "p", "groups": [
+            {"key": "needs_you", "label": "Needs you", "threads": [waiting]},
+            {"key": "working", "label": "Working", "threads": [thread("bravo", "Write docs", "working")]},
+        ]})))
+        .unwrap();
+    // Only what reacts to the pointer is probed: each thread row (hover) and its Open, and the
+    // header's Instructions and Memory.
+    assert_eq!(
+        all_by_test_id(rig, "project-home-thread"),
+        2,
+        "one row a thread"
+    );
+    assert_eq!(all_by_test_id(rig, "project-home-open"), 2);
+    assert_eq!(all_by_test_id(rig, "project-home-instructions"), 1);
+    // Memory… opens the Project's memory over it, listed through the core.
+    let memory = by_test_id(rig, "project-home-memory");
+    rig.click(&memory);
+    assert_eq!(rig.open_screens(), ["memory"]);
+    let (frame, _reply) = one_ask(rig, "memory.list");
+    assert_eq!(frame["projectId"], "p");
+    rig.press("escape");
+    assert!(rig.open_screens().is_empty());
+    // Open shows the thread's session, and the home gives the main area back.
+    let open = by_test_id(rig, "project-home-open");
+    rig.click(&open);
+    assert_eq!(all_by_test_id(rig, "project-home"), 0, "a tab is shown");
+    println!("project home: ok");
+}
+
 fn instructions(rig: &mut Rig) {
     rig.asked();
     // The project's menu opens Instructions, which loads them through the core.
@@ -1636,6 +1707,7 @@ fn main() {
     worktree_jobs(&mut rig);
     terminal_find(&mut rig);
     settings(&mut rig);
+    project_home(&mut rig);
     rig.cx
         .update_window(rig.window.into(), |_, window, _| window.remove_window())
         .unwrap();

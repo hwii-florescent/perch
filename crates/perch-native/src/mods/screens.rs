@@ -6,7 +6,7 @@
 //!
 //! - in flow, a region of the layout: `sidebar`, `tabs`, `status`, `pane-header` (one copy per
 //!   pane, keyed `pane-header#<tab id>`, while the area is split), `start` (the main area while
-//!   nothing is open in it), `folder-browser` (the sidebar draws its own copy in its Add project
+//!   nothing is open in it), `project-home` (there instead, once `project.home` asked), `folder-browser` (the sidebar draws its own copy in its Add project
 //!   dialog) and `worktree` (the sidebar draws its own copy on each git project's row), which the
 //!   window places nowhere yet, and over each terminal on screen `agent-control` (keyed
 //!   `agent-control#<tab id>`, while the agent has a chip, an error or a sleeping banner),
@@ -174,6 +174,13 @@ pub const SCREENS: &[Screen] = &[
     },
     Screen {
         id: "start",
+        place: Place::InFlow,
+        width: 0.,
+        height: 0.,
+    },
+    // A Project's home (`project.home`), where the start page would be.
+    Screen {
+        id: "project-home",
         place: Place::InFlow,
         width: 0.,
         height: 0.,

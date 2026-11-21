@@ -156,6 +156,18 @@ pub const STOCK: &[(&str, &str)] = &[
         "instructions/instructions/main.js",
         include_str!("../mods/instructions/instructions/main.js"),
     ),
+    (
+        "project-home/main.js",
+        include_str!("../mods/project-home/main.js"),
+    ),
+    (
+        "project-home/mod.json",
+        include_str!("../mods/project-home/mod.json"),
+    ),
+    (
+        "project-home/project-home/main.js",
+        include_str!("../mods/project-home/project-home/main.js"),
+    ),
     ("review/main.js", include_str!("../mods/review/main.js")),
     ("review/mod.json", include_str!("../mods/review/mod.json")),
     (

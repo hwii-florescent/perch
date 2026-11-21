@@ -1,0 +1,5 @@
+{
+  "name": "Project home",
+  "description": "The web app's stock Project home (a Project's threads grouped by what needs you, with its Instructions and memory), unchanged, drawn natively through the React runtime where the start page would be.",
+  "runtime": "react"
+}

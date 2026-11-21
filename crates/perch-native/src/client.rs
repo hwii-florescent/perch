@@ -955,8 +955,9 @@ pub const NOT_CONNECTED: &str =
     "Perch is not connected to its core, so nothing was changed. Try again once it is back.";
 
 /// The questions a screen puts to the core that change nothing there.
-const READS: [&str; 11] = [
+const READS: [&str; 12] = [
     "fs.browse",
+    "project.overview.get",
     "context.preview",
     "instructions.get",
     "memory.list",
@@ -1017,6 +1018,8 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
         ],
     ),
     ("memory.list", &[("projectId", Field::Text)]),
+    // Project home: the Project's threads grouped by state (`project.overview`).
+    ("project.overview.get", &[("projectId", Field::Text)]),
     // A browser page's address bar: remembered pages and the engine's suggestions for what is typed.
     ("browser.history.search", &[("query", Field::Text)]),
     ("browser.suggest", &[("query", Field::Text)]),
@@ -1259,7 +1262,8 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
         | ServerMessage::SuggestionsState { request_id, .. }
         | ServerMessage::SuggestionActResult { request_id, .. }
         | ServerMessage::MemoryState { request_id, .. }
-        | ServerMessage::MemoryFileState { request_id, .. } => {
+        | ServerMessage::MemoryFileState { request_id, .. }
+        | ServerMessage::ProjectOverview { request_id, .. } => {
             let mut state = serde_json::to_value(message).unwrap_or(Value::Null);
             if let Some(state) = state.as_object_mut() {
                 state.remove("type");
@@ -1958,6 +1962,7 @@ mod tests {
                 json!({"scope": "workspace", "id": "w", "text": "t", "folders": ["/a"]}),
             ),
             ("memory.list", json!({"projectId": "p"})),
+            ("project.overview.get", json!({"projectId": "p"})),
             ("device.list", json!({})),
             ("device.pair.start", json!({})),
             ("device.pair.cancel", json!({})),

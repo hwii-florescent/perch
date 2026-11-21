@@ -228,8 +228,8 @@ export function useHostsProps() {
       deleteHost: (id) => { host().send("hosts.delete", { id }); },
       checkMachine: (sshHost, onCore) => look(false, sshHost, onCore),
       installCore: (sshHost, onCore) => look(true, sshHost, onCore),
-      // The web opens a terminal tab running ssh so the person can log in; that tab is the desktop app's to open.
-      logIn: () => { host().command("handoff.open", { place: "settings" }); },
+      // As the web's: a terminal tab running ssh, so the person can log in.
+      logIn: (argv) => { void host().command("tab.new", { argv }); },
     },
   };
 }

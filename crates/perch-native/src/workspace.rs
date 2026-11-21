@@ -293,6 +293,9 @@ pub struct Workspace {
     /// Quickchat's, starting in the home folder (which makes the project), until anything else is
     /// shown.
     quickchat_start: bool,
+    /// `project.home` showed this project's home (`project-home`, with `{projectId, name}`) where the start page
+    /// would be, until anything else is shown.
+    project_home: Option<Value>,
     /// The last Add project request (`useAddProject`): `{status, error?, hostId?}`.
     add_project: Value,
     /// How many times the sidebar was asked to open its Add project form, and when last.
@@ -438,6 +441,7 @@ impl Workspace {
             new_tab_asks: 0,
             start_place: None,
             quickchat_start: false,
+            project_home: None,
             add_project: json!({ "status": "idle" }),
             add_project_asks: (0, None),
             worktree_request: Value::Null,
@@ -2187,7 +2191,10 @@ impl Workspace {
         want("tabs", "tabs".into(), json!({}));
         want("status", "status".into(), json!({}));
         if self.tabs.visible().is_none() {
-            want("start", "start".into(), self.start_props(cx));
+            match &self.project_home {
+                Some(home) => want("project-home", "project-home".into(), home.clone()),
+                None => want("start", "start".into(), self.start_props(cx)),
+            }
         }
         self.files_wanted(&mut want, cx);
         self.review_wanted(&mut want, cx);
@@ -2663,6 +2670,7 @@ impl Workspace {
     /// Tell the sidebar which tab is shown, so it is marked read and highlighted.
     fn after_change(&mut self, cx: &mut Context<Self>) {
         self.quickchat_start = false;
+        self.project_home = None;
         self.keep_in_bounds(cx);
         self.note_shown();
         let target = self.tabs.active().and_then(|id| {
@@ -3461,8 +3469,8 @@ impl Workspace {
                 self.root_focus.focus(window, cx);
                 self.after_change(cx);
             }
-            // The project's start page (its home): the project is shown and no tab stays on
-            // screen, as `workspace.open` does for a workspace without a session.
+            // The project's home: the project is shown, no tab stays on screen, and the main area
+            // draws `project-home` (its threads by state) instead of the start page.
             "project.home" => {
                 let project = text("projectId").ok_or("This command needs {projectId, name}.")?;
                 let focused = screens::mods(cx)
@@ -3476,6 +3484,8 @@ impl Workspace {
                 self.tabs.hide();
                 self.root_focus.focus(window, cx);
                 self.after_change(cx);
+                let name = text("name").unwrap_or(project);
+                self.project_home = Some(json!({ "projectId": project, "name": name }));
             }
             // As the web's: a previewed file's tab is kept (a tab that is not a preview stays as
             // it is), whichever tab is named.
@@ -5579,7 +5589,11 @@ impl gpui::Render for Workspace {
             // The stock `start` mod draws what the main area shows with nothing open; without it
             // its place says why.
             None => {
-                let start = match self.screens.inflow("start") {
+                let home = self
+                    .project_home
+                    .as_ref()
+                    .and(self.screens.inflow("project-home"));
+                let start = match home.or_else(|| self.screens.inflow("start")) {
                     Some(view) => div()
                         .flex_1()
                         .min_h_0()
