@@ -69,7 +69,10 @@ async function freshSession(page: Page): Promise<void> {
 
 /** Open the settings modal via the gear button and wait for it to appear. */
 async function openSettings(page: Page): Promise<void> {
-  await page.locator('[data-testid="settings-gear"]').click();
+  // The phone layout (700px and below) keeps Settings in the workspace switcher, not in a header.
+  const gear = page.locator('[data-testid="settings-gear"]');
+  if (!(await gear.isVisible())) await page.getByTestId("mobile-switch").click();
+  await gear.click();
   await expect(page.locator('[data-testid="settings-modal"]')).toBeVisible({ timeout: 8000 });
 }
 
