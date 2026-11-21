@@ -996,6 +996,22 @@ fn inline_composer(cx: HeadlessAppContext) -> HeadlessAppContext {
     rig.close()
 }
 
+/// A file's sideways scrollbar is drawn at the bottom of its part of the view: the file's last row makes room for it
+/// instead of being covered (its changed line was half hidden).
+fn hbar_has_its_own_room(cx: HeadlessAppContext) -> HeadlessAppContext {
+    let (mut rig, _) = Rig::open_sized(cx, synthetic(40), vec![], DiffProps::default(), 320.);
+    let rows = rig.rows();
+    let last = rows.len() - 1;
+    let plain = rig.row_bounds(last - 1).size.height;
+    let end = rig.row_bounds(last).size.height;
+    assert_eq!(
+        end,
+        plain + px(8.),
+        "the last row holds the bar's {end:?} vs {plain:?}"
+    );
+    rig.close()
+}
+
 /// A folded file keeps only its header; pressing a header's path asks to fold it, its Viewed box to mark it.
 fn folds_and_viewed(cx: HeadlessAppContext) -> HeadlessAppContext {
     let diff = synthetic(1_000);
@@ -1075,6 +1091,7 @@ fn main() {
     let cx = split_layout(cx);
     let cx = keeps_place(cx);
     let cx = one_axis_and_hbars(cx);
+    let cx = hbar_has_its_own_room(cx);
     let cx = vertical_bar(cx);
     let cx = reveals_a_file(cx);
     let cx = inline_composer(cx);

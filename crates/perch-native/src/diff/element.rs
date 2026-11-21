@@ -1059,8 +1059,21 @@ impl Frame {
     fn named_row(&self, ix: usize) -> AnyElement {
         let file = self.rows.rows[ix].file();
         let view = self.view.clone();
+        // The file's sideways scrollbar is drawn over the bottom of its last row: that row makes room for it.
+        let last = self
+            .rows
+            .rows
+            .get(ix + 1)
+            .map_or(true, |next| next.file() != file);
+        let visible = if self.rows.split {
+            self.view_width / 2.
+        } else {
+            self.view_width
+        };
+        let reserve = last && !self.props.wrap && self.content_width(file) > visible;
         div()
             .w_full()
+            .when(reserve, |d| d.pb(px(HBAR)))
             .on_scroll(move |event, window, cx| {
                 let _ = window;
                 view.update(cx, |view, cx| view.on_wheel(file, event, cx))
