@@ -229,14 +229,39 @@ function treeRows(entries: GitStatusEntry[], collapsed: Set<string>, query: stri
 
 /** A long changes tree draws the rows in view and a chunk of this many more on each side (`treeWindow`). */
 const TREE_CHUNK = 8;
+/** A tree of at most this many rows is drawn whole, measured or not. */
+const WHOLE_TREE = 48;
 
 /** The rows a tree of `count` rows draws when the view shows `shown` rows from row `top`: the chunks the view is in,
  * with one more chunk before and after it. A move inside a chunk keeps the same rows. (The Files tree's rule.) */
 export function treeWindow(count: number, top: number, shown: number, chunk: number): { start: number; end: number } {
+  // A short list is drawn whole: a measure that came back empty (the native client reports no box until the first
+  // layout) must not leave part of it undrawn until the next scroll, and a few dozen rows are well inside the render
+  // budget.
+  if (count <= WHOLE_TREE) return { start: 0, end: count };
   const first = Math.floor(Math.max(0, top) / chunk) - 1;
   const last = Math.floor((Math.max(0, top) + shown) / chunk) + 1;
   const start = Math.min(Math.max(0, first * chunk), Math.max(0, count - chunk));
   return { start: Math.max(0, start), end: Math.min(count, Math.max(start + chunk, (last + 1) * chunk)) };
+}
+
+/** Whether a session is an agent (a plain shell has the provider "terminal", or none). */
+export function isAgentSession(session: ReviewTargetSession): boolean {
+  return !!session.agent && session.agent !== "terminal";
+}
+
+/** A session's name in a picker: its title, and its agent unless the title already says it. */
+export function sessionLabel(session: ReviewTargetSession): string {
+  const agent = session.agent ?? "";
+  return !agent || session.title.toLowerCase().includes(agent.toLowerCase()) ? session.title : `${session.title} · ${agent}`;
+}
+
+/** The file filter's "all" entry. The rail lists every changed path, but the working tree's diff leaves out a path
+ * changed only in the index and the staged diff one changed only in the working tree, so their counts say how many of
+ * the changed paths the comparison shows. */
+export function allFilesLabel(shown: number, changed: number, kind: string): string {
+  const partial = (kind === "workingTree" || kind === "staged") && shown < changed;
+  return `All files · ${shown}${partial ? ` of ${changed}` : ""}`;
 }
 
 type TreeAct = { toggleDir: (key: string) => void; selectPath: (path: string) => void; revealFile: (path: string) => void };
@@ -290,7 +315,8 @@ function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, a
     const remeasured = measure();
     const area = scroller.current?.getBoundingClientRect();
     const list = listRef.current?.getBoundingClientRect();
-    if (!area || !list) return;
+    // No box yet (the native client has not laid the rail out): keep the first draw.
+    if (!area || !list || area.height <= 0) return;
     const height = heights.current.file || rowHeight.file;
     const now = { top: Math.max(0, (area.top - list.top) / height), shown: Math.ceil(area.height / height) };
     const next = treeWindow(rows.length, now.top, now.shown, TREE_CHUNK);
@@ -497,7 +523,7 @@ export function WorkspaceGitReview({
   comments,
   refs = [],
   batchDelivery,
-  sessions = [],
+  sessions: offered = [],
   currentRevision,
   actions,
   onAskAgent,
@@ -557,6 +583,8 @@ export function WorkspaceGitReview({
   }, []);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [localActionError, setLocalActionError] = useState<string | null>(null);
+  // Only an agent takes a review packet: a plain shell is no target (the core refuses it).
+  const sessions = useMemo(() => offered.filter(isAgentSession), [offered]);
   const [selectedSessionId, setSelectedSessionId] = useResourceState<string | undefined>(`review:${workspaceId}:selectedSessionId`, sessions[0]?.id);
   const [reviewInstruction, setReviewInstruction] = useResourceState(`review:${workspaceId}:reviewInstruction`, "Please address these review notes.");
   const [batchPreview, setBatchPreview] = useResourceState<ReviewBatchPreview | null>(`review:${workspaceId}:batchPreview`, null);
@@ -994,7 +1022,7 @@ export function WorkspaceGitReview({
     /* The packet is sent to this agent session, only on an explicit Send. */
     <label className={`${TB_FIELD} min-w-[7rem] shrink`} style={narrow ? { flex: "1 1 100%" } : undefined} title="Send review comments to this agent session">
       <span className="shrink-0">To</span>
-      <Select ariaLabel="Send to agent session" testId="git-review-session" className={`${TB_INPUT} min-w-0 max-w-[12rem]`} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: `${session.title}${session.agent ? ` · ${session.agent}` : ""}` }))]} />
+      <Select ariaLabel="Send to agent session" testId="git-review-session" className={`${TB_INPUT} min-w-0 max-w-[12rem]`} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
     </label>
   );
 
@@ -1039,7 +1067,7 @@ export function WorkspaceGitReview({
                 chooseTarget("workingTree");
                 actions.selectAgentSession(value || undefined);
               }}
-                options={[{ value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: `${session.title} · ${session.agent ?? "agent"}` }))]} />
+                options={[{ value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
             </label>}
             <label className={`${TB_FIELD} min-w-[8rem] flex-1`} title="File">
               <Select
@@ -1048,7 +1076,7 @@ export function WorkspaceGitReview({
                 testId="git-diff-file-select"
                 value={selectedFile ?? ""}
                 onChange={(value) => { setActiveFile(value || undefined); setSelection(null); }}
-                options={[{ value: "", label: `All files · ${diffFiles.length}` }, ...diffFiles.map((file) => { const path = filePath(file); return { value: path, label: `${file.status} · ${path}` }; })]}
+                options={[{ value: "", label: allFilesLabel(diffFiles.length, changedFiles.length, target.kind) }, ...diffFiles.map((file) => { const path = filePath(file); return { value: path, label: `${file.status} · ${path}` }; })]}
               />
             </label>
             {compareOpen && (

@@ -144,8 +144,15 @@ fn scenario(rig: &mut Rig) {
             .collect::<String>()
     };
     std::fs::write(repo.join("long.txt"), format!("short\n{}", body("old"))).unwrap();
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    for i in 0..32 {
+        std::fs::write(repo.join(format!("src/module_{i:02}.ts")), "export {};\n").unwrap();
+    }
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "first"]);
+    for i in 0..32 {
+        std::fs::write(repo.join(format!("src/module_{i:02}.ts")), "export const a = 1;\n").unwrap();
+    }
     let long = "a very long line that goes on well past the edge of a narrow drawer ".repeat(6);
     std::fs::write(
         repo.join("long.txt"),
@@ -214,6 +221,12 @@ fn scenario(rig: &mut Rig) {
     h.wait("its diff", |h| {
         records(h).iter().any(|r| r.name == "git-diff-line")
     });
+    // The changed-paths rail draws a row for every one of the 33 changed paths (it stopped after 16 until it was
+    // scrolled), though the drawer shows fewer at once.
+    let rail = records(&mut h);
+    let drawn = rail.iter().filter(|r| r.name.starts_with("git-change:")).count();
+    assert_eq!(drawn, 33, "every changed path has its row in the rail");
+
     // The drawer's edge dragged until the screen is about 300 px wide.
     let root = records(&mut h)
         .into_iter()
@@ -245,7 +258,6 @@ fn scenario(rig: &mut Rig) {
     let names = [
         "git-rail-toggle",
         "git-refresh",
-        "git-review-session",
         "git-diff-target",
         "git-diff-file-select",
     ];
@@ -265,8 +277,11 @@ fn scenario(rig: &mut Rig) {
             );
         }
     }
-    // The commit hash and the branch sit in the header's first row, above the session picker.
-    assert!(control("git-refresh").bottom() <= control("git-review-session").top());
+    // The workspace's only session is a plain shell: it is no target for a review packet, so no picker is offered.
+    assert!(
+        !all.iter().any(|r| r.name.ends_with(":git-review-session")),
+        "a shell is not offered as a review target"
+    );
 
     // The diff keeps to the screen's width: its long line is reached by the diff's own sideways scroll
     // (`diff_element.rs`), not by the screen growing past the drawer.

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import type { GitDiffFile, GitDiffLine } from "@perch/sdk";
-import { fileSignature, treeWindow } from "./review";
+import { allFilesLabel, fileSignature, isAgentSession, sessionLabel, treeWindow } from "./review";
 
 /** A 50,000-line file whose lines count every read of their text. */
 function bigFile(): { file: GitDiffFile; reads: () => number } {
@@ -45,6 +45,21 @@ it("draws a long changes tree only around the view, so a first draw stays inside
   expect(start).toBeLessThanOrEqual(500);
   expect(end).toBeGreaterThanOrEqual(540);
   expect(end - start).toBeLessThanOrEqual(64);
-  // A short list is drawn whole.
+  // A short list is drawn whole, even when the view could not be measured (a view of no rows).
   expect(treeWindow(5, 0, 24, 8)).toEqual({ start: 0, end: 5 });
+  expect(treeWindow(34, 0, 0, 8)).toEqual({ start: 0, end: 34 });
+});
+
+it("says how many of the changed paths a working tree or staged comparison shows, so the counts agree", () => {
+  expect(allFilesLabel(32, 33, "workingTree")).toBe("All files · 32 of 33");
+  expect(allFilesLabel(33, 33, "workingTree")).toBe("All files · 33");
+  // Another comparison is not the rail's set of paths: no claim about it.
+  expect(allFilesLabel(7, 33, "head")).toBe("All files · 7");
+});
+
+it("offers only agents as review targets and names each once", () => {
+  expect(isAgentSession({ id: "a", title: "Terminal", agent: "terminal" })).toBe(false);
+  expect(isAgentSession({ id: "b", title: "Fix the build", agent: "claude" })).toBe(true);
+  expect(sessionLabel({ id: "b", title: "Fix the build", agent: "claude" })).toBe("Fix the build · claude");
+  expect(sessionLabel({ id: "c", title: "Claude", agent: "claude" })).toBe("Claude");
 });
