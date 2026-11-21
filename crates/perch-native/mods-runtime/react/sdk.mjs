@@ -28,7 +28,7 @@ import { isNestedIn, nestUnderLeads } from "../../../../packages/web/src/sidebar
 import { computeAnchoredPopoverStyle, useDismissOnOutsideClick } from "../../../../packages/web/src/components/popoverPosition.ts";
 import { PageIcon } from "../../../../packages/web/src/components/PageIcon.tsx";
 import { FileAsset as NativeFileAsset } from "./fileAsset.mjs";
-import { FileIcon, GitMarker } from "../../../../packages/web/src/components/fileDecorations.tsx";
+import { FileIcon, GitMarker, indexGitDecorations } from "../../../../packages/web/src/components/fileDecorations.tsx";
 import { assetKind } from "../../../../packages/web/src/components/workspaceFileKind.ts";
 
 /** The SDK version this surface implements (`perch-sdk.d.ts`'s navigation part). */
@@ -435,8 +435,14 @@ const FILE_ACTIONS = ["requestTree", "searchFiles", "openFile", "reloadFile", "r
 export function useWorkspaceFiles(workspaceId, options = {}) {
   const data = useHostSnapshot((perch) => perch.workspaceFiles(workspaceId));
   const withGit = !!options.git;
-  const marks = data.git?.decorations;
-  const decorations = useMemo(() => (withGit && marks?.length ? new Map(marks) : NO_MARKS), [marks, withGit]);
+  const entries = data.git?.entries;
+  const decorations = useMemo(() => (withGit && entries?.length ? indexGitDecorations(entries) : NO_MARKS), [entries, withGit]);
+  // As the web's hook: the Git status is asked for when the root listing arrives (and again when it is listed anew).
+  const rootReady = data.trees?.[""]?.state === "ready";
+  const { isGit, ready: gitReady } = data.git ?? {};
+  useEffect(() => {
+    if (withGit && isGit && gitReady && rootReady && host().gitReview?.(workspaceId)?.statusState !== "loading") host().gitDo("refreshStatus", workspaceId).catch(() => {});
+  }, [withGit, isGit, gitReady, rootReady, workspaceId]);
   const actions = useMemo(() => Object.fromEntries(FILE_ACTIONS.map((action) => [action, (...args) => {
     host().filesDo(action, workspaceId, ...args);
     return null;

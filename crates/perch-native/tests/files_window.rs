@@ -31,12 +31,12 @@ fn state() -> State {
     state.connect();
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
-        "capabilities": ["workspace.snapshot"]})));
+        "capabilities": ["workspace.snapshot", "git.status"]})));
     let project = json!({"id": "p", "hostId": "local", "name": "Work", "path": "/work",
         "favorite": false, "createdAt": 0, "updatedAt": 0});
     let checkout = json!({"id": "w1", "projectId": "p", "hostId": "local", "path": "/work",
         "name": "w1", "dirty": false, "state": "active", "createdAt": 0, "updatedAt": 0,
-        "pinned": false});
+        "pinned": false, "branch": "main"});
     state.apply(&message(json!({
         "type": "workspace.snapshot", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": [project], "workspaces": [checkout]})));
@@ -51,6 +51,8 @@ struct Rig {
     cx: HeadlessAppContext,
     window: WindowHandle<Workspace>,
     asked: UnboundedReceiver<Command>,
+    /// The Git questions the window asked the core, with where their answers go.
+    git_asks: Vec<(Value, perch_native::client::Answer)>,
 }
 
 impl Rig {
@@ -84,10 +86,16 @@ impl Rig {
     fn sent(&mut self) -> Vec<Value> {
         let mut frames = Vec::new();
         while let Ok(command) = self.asked.try_recv() {
-            if let Command::Send(frame) = command {
-                if frame["type"].as_str().is_some_and(|t| t.starts_with("fs.")) {
-                    frames.push(frame);
+            match command {
+                Command::Send(frame)
+                    if frame["type"].as_str().is_some_and(|t| t.starts_with("fs.")) =>
+                {
+                    frames.push(frame)
                 }
+                Command::Ask { frame, reply } if frame["type"] == "git.status" => {
+                    self.git_asks.push((frame, reply))
+                }
+                _ => {}
             }
         }
         frames
@@ -163,6 +171,18 @@ impl Rig {
     }
 }
 
+/// What the files screen in the drawer draws, as its render tree prints it.
+fn explorer_text(rig: &mut Rig) -> String {
+    let view = rig
+        .ws(|ws, _, _| ws.screen_view("files#drawer"))
+        .expect("the drawer's files screen");
+    rig.cx.update(|cx| {
+        let script = view.read(cx).script_view(cx).expect("a script view");
+        let tree = script.read(cx).snapshot().map(|s| s.debug_tree());
+        tree.expect("a render snapshot")
+    })
+}
+
 fn named<'a>(records: &'a [ProbeRecord], suffix: &str) -> Option<&'a ProbeRecord> {
     records.iter().find(|r| r.name.ends_with(suffix))
 }
@@ -194,7 +214,7 @@ fn main() {
         .unwrap();
     let workspace = window.entity(&cx).unwrap();
     cx.update(|cx| mods::start_in(user.clone(), &workspace, window.into(), cx));
-    let mut rig = Rig { cx, window, asked };
+    let mut rig = Rig { cx, window, asked, git_asks: Vec::new() };
     rig.settle();
     rig.sent();
 
@@ -213,6 +233,24 @@ fn main() {
             {"path": "README.md", "name": "README.md", "kind": "file", "size": 6, "readonly": false, "executable": false},
         ], "truncated": false}));
     let records = rig.settle();
+
+    // A repository's explorer asks the core for its Git status once the root is listed, says it is
+    // updating until the answer comes, and shows the Git snapshot then, with the file's mark.
+    rig.settle();
+    rig.sent();
+    let (ask, reply) = rig.git_asks.pop().expect("the explorer asks for the Git status");
+    assert_eq!(ask["workspaceId"], "w1");
+    assert!(explorer_text(&mut rig).contains("Updating Git"), "before the answer");
+    reply
+        .send(Ok(json!({"status": {"workspaceId": "w1", "root": "/work", "branch": "main",
+            "entries": [{"path": "README.md", "index": "unmodified", "worktree": "modified",
+                "staged": false, "unstaged": true}]}})))
+        .unwrap();
+    rig.settle();
+    let text = explorer_text(&mut rig);
+    assert!(text.contains("Git snapshot"), "the explorer shows its Git state: {text}");
+    assert!(!text.contains("Git unavailable"), "{text}");
+    assert!(text.contains("\"M\""), "README.md is marked modified: {text}");
     let row = named(&records, "files-entry:README.md").unwrap_or_else(|| {
         let mut names: Vec<_> = records.iter().map(|r| r.name.to_string()).collect();
         names.sort();

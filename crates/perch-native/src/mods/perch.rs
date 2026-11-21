@@ -571,12 +571,11 @@ impl Perch {
             ("connected", json!(data.model.connected)),
             (
                 "git",
-                json!({
-                    "isGit": workspace.is_some_and(|w| w.branch.is_some()),
-                    "ready": false,
-                    "statusState": "idle",
-                    "decorations": [],
-                }),
+                files_git(
+                    data.git.get(workspace_id),
+                    workspace.is_some_and(|w| w.branch.is_some()),
+                    crate::git::can_take(data.model.connected, &store, workspace_id),
+                ),
             ),
         ];
         files.retain(|(key, _)| !added.iter().any(|(name, _)| key == name));
@@ -622,6 +621,7 @@ impl Perch {
                 let workspace_id = args.string(0)?.to_string();
                 reader.read(&id, WORKSPACES);
                 reader.read(&id, &format!("files:{workspace_id}"));
+                reader.read(&id, &format!("git:{workspace_id}"));
                 Ok(reader.workspace_files(&workspace_id))
             })
             .function("filesDo", move |args| {
@@ -2999,6 +2999,24 @@ fn module_body(file: &str) -> String {
     let start = file.find('{').map_or(0, |at| at + 1);
     let end = file.rfind('}').unwrap_or(file.len());
     file[start..end].to_string()
+}
+
+/// `useWorkspaceFiles`' `git`: whether the workspace is a repository and its computer takes Git requests, the
+/// state of the last status and its entries (the screen builds the marks, as the web's `indexGitDecorations`).
+/// No marks while the status is not ready, as the web's hook.
+fn files_git(review: Option<&Value>, is_git: bool, ready: bool) -> Value {
+    let state = review.map_or("idle", |r| r["statusState"].as_str().unwrap_or("idle"));
+    let entries = match review {
+        Some(r) if ready && is_git && state != "error" => r["status"]["entries"].clone(),
+        _ => json!([]),
+    };
+    json!({
+        "isGit": is_git,
+        "ready": ready,
+        "statusState": state,
+        "statusError": review.and_then(|r| r.get("statusError")).cloned().unwrap_or(Value::Null),
+        "entries": entries,
+    })
 }
 
 /// Runs `useGitReview` action `action` on `store` for workspace `id` with the script's `args`: the ticket a
