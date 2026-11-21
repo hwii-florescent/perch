@@ -642,6 +642,12 @@ pub struct CrewReport {
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// What `perch report --outcome` said: `succeeded`, `failed` or `blocked`. The agent's claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    /// The files `perch report --files` named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
 }
 
 /// The newest message between the two, with its receipt (`queued`, `delivering`, `delivered`,

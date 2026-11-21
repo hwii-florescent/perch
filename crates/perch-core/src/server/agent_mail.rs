@@ -250,12 +250,20 @@ pub(super) fn tell_leads_of_quiet_children(
 /// A child ran `perch report`: tell its lead, with the report quoted as the child's own claim.
 /// This is the only note a lead gets; Perch queues none when a turn ends. A newer note from the
 /// same child replaces one still waiting.
-pub(super) fn note_report(app: &AppState, child: &AgentKey, text: &str) {
+pub(super) fn note_report(
+    app: &AppState,
+    child: &AgentKey,
+    text: &str,
+    outcome: Option<&str>,
+    files: &[String],
+) {
     let report = Report {
         text: text.to_string(),
         source: ReportSource::Reported,
         at: wall_clock_millis(),
         model: None,
+        outcome: outcome.map(str::to_string),
+        files: files.to_vec(),
     };
     note_lead(app, child, ChildStatus::Reported, Some(&report));
 }

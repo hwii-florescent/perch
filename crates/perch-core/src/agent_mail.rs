@@ -425,8 +425,18 @@ pub fn note_line(
         Some(Report {
             text,
             source: ReportSource::Reported,
+            outcome,
+            files,
             ..
-        }) => line += &format!(": {text}"),
+        }) => {
+            if let Some(outcome) = outcome {
+                line += &format!(" ({outcome})");
+            }
+            line += &format!(": {text}");
+            if !files.is_empty() {
+                line += &format!(" [files: {}]", files.join(", "));
+            }
+        }
         Some(Report {
             text,
             source: ReportSource::Summary,
@@ -1358,6 +1368,8 @@ mod tests {
             source,
             at: 0,
             model: model.map(str::to_string),
+            outcome: None,
+            files: Vec::new(),
         }
     }
 

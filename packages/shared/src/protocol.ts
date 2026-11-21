@@ -1702,6 +1702,10 @@ export interface CrewReport {
   source: string;
   at: number;
   model?: string;
+  /** What `perch report --outcome` said: `succeeded`, `failed` or `blocked`. The agent's claim. */
+  outcome?: string;
+  /** The files `perch report --files` named. */
+  files?: string[];
 }
 
 /** The newest message between the two, with its receipt (`queued`, `delivering`, `delivered`,

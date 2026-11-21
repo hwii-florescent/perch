@@ -5,12 +5,14 @@
 /// Every verb of the core, described in full (`perch guide commands`).
 pub const COMMANDS: &str = "
   perch whoami [--json]   Which session you are. Read-only.
-  perch report <text>     Say something specific to the session that started you: a result to
+  perch report [--outcome succeeded|failed|blocked] [--files a,b] <text>
+                          Say something specific to the session that started you: a result to
                           hand over, or what blocks you. A sub-session's lead is woken
                           only by this. Perch also keeps a one-line summary of each finished
                           turn for `perch list`, and wakes no one with it. Up to 4000
-                          characters; for more, write a file and report its path. Reading
-                          from standard input also works.
+                          characters; for more, write a file and report its path. --outcome
+                          and --files say how it went and which files it touched; they are
+                          still your claim. Reading from standard input also works.
   perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>
                           Start a sub-session in this Workspace: an ordinary Perch session of its
                           own, with its own agent. The task is its first message, so make it

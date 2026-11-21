@@ -87,7 +87,7 @@ export function headline(rows: readonly CrewRow[]): string {
 
 /** What a report is called: its own words, a cheap model's summary of the turn, or the fallback. */
 function reportWords(report?: CrewRow["report"]): string {
-  if (report?.source === "report") return "Reported";
+  if (report?.source === "report") return report.outcome ? `Reported ${report.outcome}` : "Reported";
   if (report?.source === "summary") return `Summary by ${report.model ?? "a model"}`;
   return "Last message, not a report";
 }
@@ -209,6 +209,7 @@ function Row({ row, now, onOpen, onAct, unavailable, onRefresh }: { row: CrewRow
       {row.needsYou && <><dt className="text-yellow">Asks you</dt><dd className="m-0 whitespace-pre-wrap">{row.needsYou.preview}</dd></>}
       {latest && <><dt className="text-subtext-0">{latest.direction === "to" ? "You wrote" : "It wrote"}</dt><dd className="m-0 whitespace-pre-wrap">{latest.preview}{note && <span className="text-subtext-0"> ({note})</span>}</dd></>}
       {row.report && <><dt className="text-subtext-0">{reportLabel}</dt><dd className="m-0 whitespace-pre-wrap">{row.report.text}<span className="text-subtext-0"> ({row.report.source === "summary" ? "written from what it did, not verified" : "its own claim, not verified"})</span></dd></>}
+      {row.report?.files?.length ? <><dt className="text-subtext-0">Files it names</dt><dd className="m-0 break-all" data-testid="native-cli-family-files">{row.report.files.join(", ")}</dd></> : null}
       {!row.canMessage && <><dt className="text-subtext-0">Messages</dt><dd className="m-0">It cannot receive messages now</dd></>}
     </dl>}
   </li>;

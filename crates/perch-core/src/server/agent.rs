@@ -200,16 +200,35 @@ pub(super) async fn report(
             ),
         );
     }
-    match state.db.record_agent_report(&identity.incarnation, text) {
+    let outcome = body["outcome"].as_str();
+    let files: Vec<String> = match body["files"].as_array() {
+        None => Vec::new(),
+        Some(list) => match list
+            .iter()
+            .map(|file| file.as_str().map(str::to_string))
+            .collect()
+        {
+            Some(files) => files,
+            None => return refuse(StatusCode::BAD_REQUEST, "files must be a list of paths"),
+        },
+    };
+    if let Some(problem) = perchd::agent_cli::report_details_problem(outcome, &files) {
+        return refuse(StatusCode::BAD_REQUEST, &problem);
+    }
+    match state
+        .db
+        .record_agent_report_with(&identity.incarnation, text, outcome, &files)
+    {
         Ok(true) => {
             if let Ok(child) = crate::agent_fleet::AgentKey::new(
                 &identity.workspace_id,
                 &identity.session_id,
                 &identity.provider_id,
             ) {
-                let (app, text) = (state.clone(), text.to_string());
+                let (app, text, outcome) =
+                    (state.clone(), text.to_string(), outcome.map(str::to_string));
                 let _ = tokio::task::spawn_blocking(move || {
-                    super::agent_mail::note_report(&app, &child, &text)
+                    super::agent_mail::note_report(&app, &child, &text, outcome.as_deref(), &files)
                 })
                 .await;
             }
@@ -1020,6 +1039,43 @@ pub(super) mod tests {
         assert_eq!(
             db.agent_report(&alpha.incarnation).unwrap().unwrap().0,
             "finished the parser"
+        );
+        // An outcome and files are kept with the report; a bad one is refused and changes nothing.
+        let detailed = |outcome: serde_json::Value, files: serde_json::Value| {
+            let body = json!({
+                "session": "alpha", "text": "parser done", "outcome": outcome, "files": files
+            })
+            .to_string();
+            let token = auth(&alpha.token);
+            async move {
+                request(
+                    address,
+                    "POST",
+                    "/agent/report",
+                    &[("Authorization", &token)],
+                    &body,
+                )
+                .await
+                .0
+            }
+        };
+        assert_eq!(
+            detailed(json!("blocked"), json!(["a.rs", "b/c.rs"])).await,
+            200
+        );
+        assert_eq!(
+            db.latest_report_details("alpha").unwrap(),
+            (
+                Some("blocked".into()),
+                vec!["a.rs".to_string(), "b/c.rs".to_string()]
+            )
+        );
+        assert_eq!(detailed(json!("great"), json!([])).await, 400);
+        assert_eq!(detailed(json!("failed"), json!([1])).await, 400);
+        assert_eq!(detailed(json!("failed"), json!(["x\ny"])).await, 400);
+        assert_eq!(
+            db.latest_report_details("alpha").unwrap().0.as_deref(),
+            Some("blocked")
         );
         assert_eq!(report(auth(&alpha.token), "  ".into()).await.0, 400);
         let too_long = "x".repeat(perchd::agent_cli::REPORT_MAX_CHARS + 1);

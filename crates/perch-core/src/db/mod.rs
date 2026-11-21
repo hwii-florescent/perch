@@ -649,6 +649,9 @@ impl HistoryDb {
             ("agent_identities", "launch_pid", "INTEGER"),
             ("agent_identities", "owner_provider_id", "TEXT"),
             ("agent_identities", "report_conversation", "INTEGER"),
+            // What `perch report --outcome/--files` said: still the agent's claim.
+            ("agent_identities", "report_outcome", "TEXT"),
+            ("agent_identities", "report_files", "TEXT"),
             ("suggestions", "run_id", "TEXT NOT NULL DEFAULT ''"),
             // The name a started sub-session gets (`perch suggest --name`).
             ("suggestions", "name", "TEXT"),

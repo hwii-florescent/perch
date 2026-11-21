@@ -84,6 +84,14 @@ it("marks a child of an earlier conversation and says what the current agent can
   expect(rows[0]!.querySelector('[data-testid="native-cli-family-details"]')!.textContent).toContain("cannot message, read or stop it. You can.");
 });
 
+it("shows the outcome and files a report names, as the agent's claim", () => {
+  const failed = row({ lifecycle: "idle", report: { text: "tests red", source: "report", outcome: "failed", files: ["a.rs", "b.rs"], at: NOW } });
+  act(() => root.render(<FamilyStrip now={NOW} onOpen={() => {}} rows={[failed]} />));
+  expect(host.querySelector('[data-testid="native-cli-family-report"]')!.textContent).toBe("Reported failed: tests red");
+  act(() => (host.querySelector("button") as HTMLButtonElement).click());
+  expect(host.querySelector('[data-testid="native-cli-family-files"]')!.textContent).toBe("a.rs, b.rs");
+});
+
 it("names the model that wrote a summary and counts it with the reports", () => {
   const summary = row({ lifecycle: "idle", report: { text: "Fixed the parser; tests pass.", source: "summary", model: "claude-haiku-4-5", at: NOW } });
   act(() => root.render(<FamilyStrip now={NOW} onOpen={() => {}} rows={[summary]} />));

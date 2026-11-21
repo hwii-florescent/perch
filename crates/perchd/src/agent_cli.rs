@@ -26,6 +26,32 @@ pub const LAUNCH_ENV: &str = "PERCH_LAUNCH";
 pub const CORE_FILE: &str = "core.json";
 /// The longest report the core accepts, in characters.
 pub const REPORT_MAX_CHARS: usize = 4_000;
+/// What a report may say of how the work went, and how many files it may name.
+pub const REPORT_OUTCOMES: [&str; 3] = ["succeeded", "failed", "blocked"];
+pub const REPORT_MAX_FILES: usize = 20;
+const REPORT_FILE_MAX_CHARS: usize = 300;
+
+/// The refusal for an outcome or file list a report may not carry, `None` when both are fine.
+/// The CLI and the core both ask, so neither trusts the other.
+pub fn report_details_problem(outcome: Option<&str>, files: &[String]) -> Option<String> {
+    if let Some(outcome) = outcome.filter(|outcome| !REPORT_OUTCOMES.contains(outcome)) {
+        return Some(format!(
+            "--outcome is one of {}, not {outcome:?}",
+            REPORT_OUTCOMES.join(", ")
+        ));
+    }
+    if files.len() > REPORT_MAX_FILES {
+        return Some(format!("a report names at most {REPORT_MAX_FILES} files"));
+    }
+    files
+        .iter()
+        .any(|file| {
+            file.is_empty()
+                || file.chars().count() > REPORT_FILE_MAX_CHARS
+                || file.chars().any(char::is_control)
+        })
+        .then(|| format!("each file is 1 to {REPORT_FILE_MAX_CHARS} characters on one line"))
+}
 const RESPONSE_LIMIT: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// For `steer` and `interrupt`, whose answer waits for the receiver's confirmation.
@@ -227,9 +253,45 @@ fn whoami(json_output: bool) -> Result<(), String> {
     Ok(())
 }
 
+const REPORT_USAGE: &str =
+    "usage: perch report [--outcome succeeded|failed|blocked] [--files a,b] <text>";
+
+/// What `perch report` was given: the outcome and files it names, and the words of the text.
+fn parse_report(args: &[String]) -> Result<(Option<String>, Vec<String>, Vec<String>), String> {
+    let (mut outcome, mut files, mut text) = (None, Vec::new(), Vec::new());
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--outcome" => {
+                let value = words
+                    .next()
+                    .ok_or_else(|| format!("--outcome needs a value. {REPORT_USAGE}"))?;
+                outcome = Some(value.clone());
+            }
+            "--files" => {
+                let value = words
+                    .next()
+                    .ok_or_else(|| format!("--files needs a list. {REPORT_USAGE}"))?;
+                files = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|file| !file.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+            _ => text.push(word.clone()),
+        }
+    }
+    match report_details_problem(outcome.as_deref(), &files) {
+        Some(problem) => Err(format!("{problem}. {REPORT_USAGE}")),
+        None => Ok((outcome, files, text)),
+    }
+}
+
 fn report(args: &[String]) -> Result<(), String> {
-    let mut text = args.join(" ");
-    if args.is_empty() && !std::io::stdin().is_terminal() {
+    let (outcome, files, words) = parse_report(args)?;
+    let mut text = words.join(" ");
+    if words.is_empty() && !std::io::stdin().is_terminal() {
         let mut limited = String::new();
         std::io::stdin()
             .take(REPORT_MAX_CHARS as u64 * 4 + 1)
@@ -246,7 +308,10 @@ fn report(args: &[String]) -> Result<(), String> {
             "a report is limited to {REPORT_MAX_CHARS} characters; put the detail in a file and report its path"
         ));
     }
-    ask("report", json!({ "text": text }))?;
+    ask(
+        "report",
+        json!({ "text": text, "outcome": outcome, "files": files }),
+    )?;
     println!("reported");
     Ok(())
 }
@@ -525,7 +590,10 @@ fn render_list(answer: &Value) -> String {
         let report = &member["report"];
         if let Some(body) = report["text"].as_str() {
             let label = match report["source"].as_str() {
-                Some("report") => "report (the agent's claim)".to_string(),
+                Some("report") => match report["outcome"].as_str() {
+                    Some(outcome) => format!("report, {outcome} (the agent's claim)"),
+                    None => "report (the agent's claim)".to_string(),
+                },
                 Some("summary") => format!(
                     "summary by {} (written from what it did, not checked)",
                     report["model"].as_str().unwrap_or("a model")
@@ -533,6 +601,15 @@ fn render_list(answer: &Value) -> String {
                 _ => "last message (fallback, not a report)".to_string(),
             };
             text += &format!("       {label}: {body}\n");
+            let files: Vec<&str> = report["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !files.is_empty() {
+                text += &format!("       files it names: {}\n", files.join(", "));
+            }
         }
     }
     for item in answer["suggested"].as_array().into_iter().flatten() {
@@ -2100,6 +2177,42 @@ mod tests {
             .unwrap_err()
             .contains("before the --task"));
         assert!(crate::guide::full().contains("--name"));
+    }
+
+    #[test]
+    fn report_takes_an_outcome_and_files_and_refuses_the_rest() {
+        let (outcome, files, text) =
+            parse_report(&words("--outcome failed --files a.rs,b.rs,,c tests red")).unwrap();
+        assert_eq!(outcome.as_deref(), Some("failed"));
+        assert_eq!(files, ["a.rs", "b.rs", "c"]);
+        assert_eq!(text, ["tests", "red"]);
+        assert_eq!(
+            parse_report(&words("done")).unwrap(),
+            (None, vec![], words("done"))
+        );
+        assert!(parse_report(&words("--outcome great x"))
+            .unwrap_err()
+            .contains("succeeded"));
+        assert!(parse_report(&words("--outcome"))
+            .unwrap_err()
+            .contains("needs a value"));
+        assert!(parse_report(&words("--files"))
+            .unwrap_err()
+            .contains("needs a list"));
+        let many = (0..=REPORT_MAX_FILES)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(parse_report(&["--files".into(), many, "x".into()]).is_err());
+        let shown = render_list(&json!({"members": [{
+            "role": "child", "session": "c1", "agent": "claude", "state": "idle",
+            "report": {"text": "done", "source": "report", "outcome": "blocked", "files": ["a.rs"]}
+        }]}));
+        assert!(
+            shown.contains("report, blocked (the agent's claim): done"),
+            "{shown}"
+        );
+        assert!(shown.contains("files it names: a.rs"), "{shown}");
     }
 
     #[test]

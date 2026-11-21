@@ -107,6 +107,8 @@ pub(super) fn member_of(
             source: report.source,
             at: report.at,
             model: report.model,
+            outcome: report.outcome,
+            files: report.files,
         }),
         can_message,
         previous_run: child.is_some_and(|(row, _)| row.parent_run_id != current_run),
@@ -224,6 +226,8 @@ pub(super) fn crew_row(app: &AppState, row: crew::Row) -> CrewRow {
             source: report.source.as_str().into(),
             at: report.at,
             model: report.model,
+            outcome: report.outcome,
+            files: (!report.files.is_empty()).then_some(report.files),
         }),
         latest: row.latest.map(|latest| CrewLatest {
             direction: if latest.to_peer { "to" } else { "from" }.into(),

@@ -78,6 +78,8 @@ pub struct MemberReport {
     pub at: i64,
     /// The model that wrote a `Summary`.
     pub model: Option<String>,
+    pub outcome: Option<String>,
+    pub files: Vec<String>,
 }
 
 /// One message between the viewer and a peer.
@@ -337,6 +339,8 @@ mod tests {
             source: ReportSource::Reported,
             at: 3,
             model: None,
+            outcome: None,
+            files: vec![],
         });
         let rows = build("lead", &[member("lead"), child], &[]);
         let row = &rows[0];

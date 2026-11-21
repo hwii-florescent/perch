@@ -29,7 +29,7 @@ export function stateWord({ row }: OverviewThread): string {
 function Thread({ thread, onOpen }: { thread: OverviewThread; onOpen: (sessionId: string) => void }) {
   const { row } = thread;
   const name = row.task || row.title || row.provider;
-  const note = row.needsYou ? `Waiting for you · ${row.needsYou.preview}` : row.report ? `${row.report.source === "report" ? "Its report" : "Its last words"}: ${row.report.text}` : "";
+  const note = row.needsYou ? `Waiting for you · ${row.needsYou.preview}` : row.report ? `${row.report.source === "report" ? `Its report${row.report.outcome ? `, ${row.report.outcome}` : ""}` : "Its last words"}: ${row.report.text}` : "";
   return <li className="flex min-w-0 flex-col gap-0.5 rounded-ui px-2 py-1 hover:bg-surface-1" data-testid="project-home-thread" data-session={row.sessionId}>
     <div className="flex min-w-0 items-center gap-2">
       <span className="min-w-0 truncate text-fg">{name}</span>

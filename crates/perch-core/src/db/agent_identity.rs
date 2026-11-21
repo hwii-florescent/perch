@@ -31,13 +31,57 @@ impl HistoryDb {
 
     /// Keep an agent's report on its run. `false` when the run has ended.
     pub fn record_agent_report(&self, incarnation: &str, text: &str) -> anyhow::Result<bool> {
+        self.record_agent_report_with(incarnation, text, None, &[])
+    }
+
+    /// [`Self::record_agent_report`] with the outcome (`succeeded`, `failed`, `blocked`) and the
+    /// files the agent named. Both are its claim, checked by the caller's route, not here.
+    pub fn record_agent_report_with(
+        &self,
+        incarnation: &str,
+        text: &str,
+        outcome: Option<&str>,
+        files: &[String],
+    ) -> anyhow::Result<bool> {
+        let files = (!files.is_empty())
+            .then(|| serde_json::to_string(files))
+            .transpose()?;
         Ok(self.conn.lock().unwrap().execute(
             "UPDATE agent_identities SET report = ?2, reported_at = ?3,
+                    report_outcome = ?4, report_files = ?5,
                     report_conversation = (SELECT conversation_ordinal FROM sessions
                                            WHERE id = agent_identities.session_id)
              WHERE incarnation = ?1 AND revoked_at IS NULL",
-            params![incarnation, text, now_millis()],
+            params![incarnation, text, now_millis(), outcome, files],
         )? > 0)
+    }
+
+    /// The outcome and files of a session's newest report (none: it named neither).
+    pub fn latest_report_details(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<(Option<String>, Vec<String>)> {
+        let row = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT report_outcome, report_files FROM agent_identities
+                 WHERE session_id = ?1 AND report IS NOT NULL
+                 ORDER BY reported_at DESC LIMIT 1",
+                params![session_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(row.map_or((None, Vec::new()), |(outcome, files)| {
+            let files = files.and_then(|json| serde_json::from_str(&json).ok());
+            (outcome, files.unwrap_or_default())
+        }))
     }
 
     /// The ordinal of the conversation a session's newest report was left in (0: unknown).
@@ -453,6 +497,18 @@ mod tests {
             db.agent_report(&issued.incarnation).unwrap().unwrap().0,
             "done again"
         );
+        // A plain report names no outcome or files; a detailed one is read back, and a newer plain
+        // one replaces it.
+        assert_eq!(db.latest_report_details("a").unwrap(), (None, vec![]));
+        db.record_agent_report_with(&issued.incarnation, "x", Some("failed"), &["a.rs".into()])
+            .unwrap();
+        assert_eq!(
+            db.latest_report_details("a").unwrap(),
+            (Some("failed".into()), vec!["a.rs".to_string()])
+        );
+        db.record_agent_report(&issued.incarnation, "again")
+            .unwrap();
+        assert_eq!(db.latest_report_details("a").unwrap(), (None, vec![]));
         assert_eq!(db.active_agent_identities().unwrap().len(), 1);
         db.revoke_session(&key("a")).unwrap();
         db.revoke_session(&key("a")).unwrap();

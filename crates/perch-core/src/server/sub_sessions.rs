@@ -621,14 +621,28 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
 pub(super) fn member_report(app: &AppState, session_id: &str, is_child: bool) -> Option<Report> {
     let own = app.db.latest_session_report(session_id).ok().flatten();
     if !is_child {
-        return own.map(|(text, at)| Report {
-            text,
-            source: ReportSource::Reported,
-            at,
-            model: None,
-        });
+        return own
+            .map(|(text, at)| Report {
+                text,
+                source: ReportSource::Reported,
+                at,
+                model: None,
+                outcome: None,
+                files: Vec::new(),
+            })
+            .map(|report| with_details(app, session_id, report));
     }
     resolve_child_report(app, session_id)
+}
+
+/// The outcome and files an agent's own report named, added to a report that is its own words.
+fn with_details(app: &AppState, session_id: &str, mut report: Report) -> Report {
+    if report.source == ReportSource::Reported {
+        if let Ok((outcome, files)) = app.db.latest_report_details(session_id) {
+            (report.outcome, report.files) = (outcome, files);
+        }
+    }
+    report
 }
 
 /// A child's report from what is recorded: its own, else the running summary.
@@ -641,6 +655,7 @@ pub(super) fn resolve_child_report(app: &AppState, child_session_id: &str) -> Op
         app.db.session_summary(child_session_id).ok().flatten(),
         app.settings.get().reporter_enabled,
     )
+    .map(|report| with_details(app, child_session_id, report))
 }
 
 /// What one member of the run looks like, from Perch's own records. `needsYou` is a pending
@@ -702,6 +717,8 @@ fn member_json(
             "source": report.source.as_str(),
             "model": report.model,
             "at": report.at,
+            "outcome": report.outcome,
+            "files": report.files,
         })),
     })
 }

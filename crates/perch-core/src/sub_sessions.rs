@@ -419,6 +419,10 @@ pub struct Report {
     pub at: i64,
     /// The model that wrote a `Summary`.
     pub model: Option<String>,
+    /// What `perch report --outcome` said (`succeeded`, `failed`, `blocked`); the agent's claim.
+    pub outcome: Option<String>,
+    /// What `perch report --files` named.
+    pub files: Vec<String>,
 }
 
 /// The child's own `perch report` of the turn that just ended, else the running summary, else
@@ -440,6 +444,8 @@ pub fn choose_report(
                 source: ReportSource::Reported,
                 at,
                 model: None,
+                outcome: None,
+                files: Vec::new(),
             });
         }
     }
@@ -453,6 +459,8 @@ pub fn choose_report(
             source,
             at: row.as_of,
             model: row.model.filter(|_| source == ReportSource::Summary),
+            outcome: None,
+            files: Vec::new(),
         }
     })
 }
