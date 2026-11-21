@@ -3,6 +3,7 @@
 pub mod agent_cli;
 mod cleanup_cli;
 pub mod client;
+pub mod guide;
 pub mod permissions;
 pub mod proto;
 pub mod screen;
