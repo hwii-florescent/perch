@@ -257,7 +257,14 @@ const REPORT_USAGE: &str =
     "usage: perch report [--outcome succeeded|failed|blocked] [--files a,b] <text>";
 
 /// What `perch report` was given: the outcome and files it names, and the words of the text.
-fn parse_report(args: &[String]) -> Result<(Option<String>, Vec<String>, Vec<String>), String> {
+#[derive(Debug, PartialEq)]
+struct ReportArgs {
+    outcome: Option<String>,
+    files: Vec<String>,
+    text: Vec<String>,
+}
+
+fn parse_report(args: &[String]) -> Result<ReportArgs, String> {
     let (mut outcome, mut files, mut text) = (None, Vec::new(), Vec::new());
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -284,12 +291,20 @@ fn parse_report(args: &[String]) -> Result<(Option<String>, Vec<String>, Vec<Str
     }
     match report_details_problem(outcome.as_deref(), &files) {
         Some(problem) => Err(format!("{problem}. {REPORT_USAGE}")),
-        None => Ok((outcome, files, text)),
+        None => Ok(ReportArgs {
+            outcome,
+            files,
+            text,
+        }),
     }
 }
 
 fn report(args: &[String]) -> Result<(), String> {
-    let (outcome, files, words) = parse_report(args)?;
+    let ReportArgs {
+        outcome,
+        files,
+        text: words,
+    } = parse_report(args)?;
     let mut text = words.join(" ");
     if words.is_empty() && !std::io::stdin().is_terminal() {
         let mut limited = String::new();
@@ -2181,15 +2196,17 @@ mod tests {
 
     #[test]
     fn report_takes_an_outcome_and_files_and_refuses_the_rest() {
-        let (outcome, files, text) =
+        let parsed =
             parse_report(&words("--outcome failed --files a.rs,b.rs,,c tests red")).unwrap();
-        assert_eq!(outcome.as_deref(), Some("failed"));
-        assert_eq!(files, ["a.rs", "b.rs", "c"]);
-        assert_eq!(text, ["tests", "red"]);
-        assert_eq!(
-            parse_report(&words("done")).unwrap(),
-            (None, vec![], words("done"))
-        );
+        assert_eq!(parsed.outcome.as_deref(), Some("failed"));
+        assert_eq!(parsed.files, ["a.rs", "b.rs", "c"]);
+        assert_eq!(parsed.text, ["tests", "red"]);
+        let plain = ReportArgs {
+            outcome: None,
+            files: vec![],
+            text: words("done"),
+        };
+        assert_eq!(parse_report(&words("done")).unwrap(), plain);
         assert!(parse_report(&words("--outcome great x"))
             .unwrap_err()
             .contains("succeeded"));
