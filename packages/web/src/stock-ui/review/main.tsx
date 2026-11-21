@@ -9,10 +9,11 @@
 //! and `perch mod clone stock:review` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect } from "react";
-import { useGitReview } from "@perch/sdk";
+import { runCommand, useGitReview } from "@perch/sdk";
 import { WorkspaceGitReview } from "./review";
 
-export default function Review({ workspaceId }: { workspaceId: string }) {
+/** `canOpenAsTab`: the host shows this copy in the side panel, which offers its review as a tab of its own. */
+export default function Review({ workspaceId, canOpenAsTab }: { workspaceId: string; canOpenAsTab?: boolean }) {
   const review = useGitReview(workspaceId);
   const { ready, actions } = review;
   // A review restored before its host offers Git (a reload) asks once the offer arrives; asked earlier, every
@@ -43,6 +44,7 @@ export default function Review({ workspaceId }: { workspaceId: string }) {
       currentRevision={review.currentRevision}
       actions={actions}
       onAskAgent={review.askAgent}
+      onOpenAsTab={canOpenAsTab ? () => runCommand("review.open", { workspaceId }) : undefined}
     />
   );
 }

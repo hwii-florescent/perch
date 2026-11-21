@@ -36,6 +36,7 @@ const ICONS = {
     discard: "M9 14L4 9l5-5|M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
     commit: "M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0|M3 12h6|M15 12h6",
     clear: "M18 6L6 18|M6 6l12 12",
+    openTab: "M15 3h6v6|M10 14L21 3|M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
 };
 const ICON_BTN = "inline-flex shrink-0 items-center justify-center rounded-ui p-[0.35rem] disabled:cursor-not-allowed! disabled:opacity-[0.45] [&:hover:not(:disabled)]:bg-surface-1";
 const ICON_TONE = {
@@ -509,7 +510,7 @@ function EmptyDiffState({ state, error }) {
         ]
     }));
 }
-export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, lastAgentTurn, agentSessionId, status, statusState, statusError, actionError, diff, diffState, diffError, comments, refs = [], batchDelivery, sessions: offered = [], currentRevision, actions, onAskAgent, }) {
+export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, lastAgentTurn, agentSessionId, status, statusState, statusError, actionError, diff, diffState, diffError, comments, refs = [], batchDelivery, sessions: offered = [], currentRevision, actions, onAskAgent, onOpenAsTab, }) {
     const [target, setTarget] = useResourceState(`review:${workspaceId}:target`, { kind: "workingTree" });
     // Which named preset produced a `compare` target, so the selector can tell
     // "Workspace start" from "Last agent turn" — both are compare targets.
@@ -1212,6 +1213,12 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                             pressed: railOpen,
                             onClick: () => setRailOpen(!railOpen)
                         }),
+                    onOpenAsTab && _jsx(IconButton, {
+                        icon: "openTab",
+                        label: "Open as tab",
+                        testId: "git-open-tab",
+                        onClick: onOpenAsTab
+                    }),
                     _jsx(IconButton, {
                         icon: "refresh",
                         label: "Refresh",

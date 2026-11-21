@@ -20,6 +20,9 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   selling point; do not design against a future hosted relay.
 - **Bots are a later feature.** Not in the macOS release, and not a reason to adopt Orca's run, task and gate
   orchestration.
+- **The Git side panel and a Changes tab may show the same review.** The panel keeps drawing a workspace's review
+  while its Changes tab is focused, with no placeholder; its header has an Open as tab button (`review.open`) that
+  shows the workspace's review tab, or the one already open.
 
 ## 2026-11-20 — Exiting ends the tab; a tab's state follows what runs in it at once (owner)
 

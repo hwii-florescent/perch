@@ -92,7 +92,8 @@ impl Workspace {
                 want(
                     "review",
                     "review#drawer".into(),
-                    json!({ "workspaceId": workspace_id }),
+                    // Only the drawer offers Open as tab: a review tab is one already.
+                    json!({ "workspaceId": workspace_id, "canOpenAsTab": true }),
                 );
             }
         }

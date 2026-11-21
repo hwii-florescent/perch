@@ -58,6 +58,7 @@ const ICONS = {
   discard: "M9 14L4 9l5-5|M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
   commit: "M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0|M3 12h6|M15 12h6",
   clear: "M18 6L6 18|M6 6l12 12",
+  openTab: "M15 3h6v6|M10 14L21 3|M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
 };
 const ICON_BTN = "inline-flex shrink-0 items-center justify-center rounded-ui p-[0.35rem] disabled:cursor-not-allowed! disabled:opacity-[0.45] [&:hover:not(:disabled)]:bg-surface-1";
 const ICON_TONE = {
@@ -127,6 +128,8 @@ export interface WorkspaceGitReviewProps {
   currentRevision?: string;
   actions: WorkspaceGitReviewActions;
   onAskAgent?: (source: ContextSource) => void;
+  /** Offered in the header by the side panel: shows this workspace's review as a tab (or the one already open). */
+  onOpenAsTab?: () => void;
 }
 
 type ConfirmAction =
@@ -527,6 +530,7 @@ export function WorkspaceGitReview({
   currentRevision,
   actions,
   onAskAgent,
+  onOpenAsTab,
 }: WorkspaceGitReviewProps) {
   const [target, setTarget] = useResourceState<GitDiffTarget>(`review:${workspaceId}:target`, { kind: "workingTree" });
   // Which named preset produced a `compare` target, so the selector can tell
@@ -1042,6 +1046,7 @@ export function WorkspaceGitReview({
         {narrow
           ? <IconButton icon="files" label={showRail ? "Show diff" : "Show files"} testId="git-rail-toggle" pressed={showRail} onClick={() => setNarrowView(showRail ? "diff" : "files")} />
           : <IconButton icon="files" label={railOpen ? "Hide files" : "Show files"} testId="git-rail-toggle" pressed={railOpen} onClick={() => setRailOpen(!railOpen)} />}
+        {onOpenAsTab && <IconButton icon="openTab" label="Open as tab" testId="git-open-tab" onClick={onOpenAsTab} />}
         <IconButton icon="refresh" label="Refresh" testId="git-refresh" onClick={() => { actions.refreshStatus(); actions.listComments(); }} />
         {narrow && sessionPicker}
       </header>

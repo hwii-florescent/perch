@@ -151,7 +151,11 @@ fn scenario(rig: &mut Rig) {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "first"]);
     for i in 0..32 {
-        std::fs::write(repo.join(format!("src/module_{i:02}.ts")), "export const a = 1;\n").unwrap();
+        std::fs::write(
+            repo.join(format!("src/module_{i:02}.ts")),
+            "export const a = 1;\n",
+        )
+        .unwrap();
     }
     let long = "a very long line that goes on well past the edge of a narrow drawer ".repeat(6);
     std::fs::write(
@@ -224,7 +228,10 @@ fn scenario(rig: &mut Rig) {
     // The changed-paths rail draws a row for every one of the 33 changed paths (it stopped after 16 until it was
     // scrolled), though the drawer shows fewer at once.
     let rail = records(&mut h);
-    let drawn = rail.iter().filter(|r| r.name.starts_with("git-change:")).count();
+    let drawn = rail
+        .iter()
+        .filter(|r| r.name.starts_with("git-change:"))
+        .count();
     assert_eq!(drawn, 33, "every changed path has its row in the rail");
 
     // The drawer's edge dragged until the screen is about 300 px wide.
@@ -257,6 +264,7 @@ fn scenario(rig: &mut Rig) {
     };
     let names = [
         "git-rail-toggle",
+        "git-open-tab",
         "git-refresh",
         "git-diff-target",
         "git-diff-file-select",
@@ -277,6 +285,33 @@ fn scenario(rig: &mut Rig) {
             );
         }
     }
+    // Open as tab (the side panel's header button) shows the workspace's review as a tab, and again focuses it
+    // instead of opening a second one.
+    assert!(
+        h.active().is_none_or(|tab| !tab.contains("\0review")),
+        "no review tab yet"
+    );
+    let open = control("git-open-tab").center();
+    click_at(&mut h, (f32::from(open.x), f32::from(open.y)));
+    // The command goes to the window as the mods' jobs do: on the mod host's next poll.
+    h.wait("the review tab", |h| {
+        h.cx.advance_clock(perch_native::mods::POLL);
+        records(h);
+        h.active().is_some_and(|tab| tab.contains("\0review"))
+    });
+    let review_tab = h.active().unwrap();
+    click_at(&mut h, (f32::from(open.x), f32::from(open.y)));
+    h.settle();
+    assert_eq!(h.active(), Some(review_tab.clone()), "the same tab again");
+    assert_eq!(
+        h.shown()
+            .iter()
+            .filter(|tab| tab.contains("\0review"))
+            .count(),
+        1,
+        "one review tab"
+    );
+
     // The workspace's only session is a plain shell: it is no target for a review packet, so no picker is offered.
     assert!(
         !all.iter().any(|r| r.name.ends_with(":git-review-session")),
