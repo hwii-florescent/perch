@@ -38,6 +38,14 @@ on the owner. It is still not Orca's run, task and gate model. Plan: [Perch bots
   the last seen point, schedules by a local timer that runs a missed job once on wake. Webhooks through the person's
   own relay are a later option, not a first slice.
 - **Out:** a hosted queue, an integrations catalog, bot-to-bot group channels, voice, computer use, agent-held tokens.
+- **Known limit, accepted (owner, 2026-11-22):** on a Linux core the 0600 token file is private from other accounts,
+  not from the bot's agent, which runs as the same account and could read it if a message misled it. A same-account
+  agent can already read the person's other credentials there (SSH keys, the `gh` login). On macOS the Keychain item
+  is not readable by another program without a prompt. Running bots as a separate account is the upgrade path.
+- **Wording (owner, 2026-11-22):** an outside sender is "<Source> · <name>"; the outbox section is "Replies waiting to
+  be posted" with rows "Reply to <Source> · <name>" and Post, Edit, Discard; the chat's rows say "Reply posted to …",
+  "Report not posted to …", "Reply to … not confirmed: it may have been posted", "Refused …: not on this bot's list;
+  told to ask you" and "No reply to …: the turn ended without one".
 
 ## 2026-11-21 — Subagent and sub-session are two words for two things (owner)
 
