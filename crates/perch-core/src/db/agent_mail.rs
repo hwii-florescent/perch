@@ -164,17 +164,24 @@ impl HistoryDb {
         self.admit_mail(&person, kind, state)
     }
 
-    /// Record a message someone outside Perch sent a bot (`MailKind::External`), queued for the bot's
-    /// lead. Admitted as a person's text is (its run is the receiver's, it counts toward no run limit
-    /// and passes the inbound mode: the bot's allowlist already decided), under `new.key` as it is,
-    /// so the same event offered twice queues once. `new.sender_session_id` names the bot's sources
-    /// (`crate::bots::EXTERNAL_SENDER`), never a session.
-    pub fn record_external_mail(&self, new: &NewMail<'_>) -> anyhow::Result<Enqueued> {
-        self.admit_mail(new, MailKind::External, MailState::Queued)
-    }
-
     fn admit_mail(
         &self,
+        new: &NewMail<'_>,
+        kind: MailKind,
+        state: MailState,
+    ) -> anyhow::Result<Enqueued> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let admitted = self.admit_mail_in(&tx, new, kind, state)?;
+        tx.commit()?;
+        Ok(admitted)
+    }
+
+    /// `admit_mail` inside a transaction the caller commits, so a bot's event and its mail are kept
+    /// together (`HistoryDb::queue_bot_event_mail`).
+    pub(super) fn admit_mail_in(
+        &self,
+        tx: &Connection,
         new: &NewMail<'_>,
         kind: MailKind,
         state: MailState,
@@ -182,8 +189,6 @@ impl HistoryDb {
         // Text from outside the run (the person's, or a bot's message from outside Perch).
         let from_person =
             new.sender_session_id == crate::crew_actions::PERSON || kind == MailKind::External;
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
         let target_run = run_of(&tx, new.target_session_id)?;
         let sender_run = if from_person {
             target_run.clone()
@@ -285,7 +290,6 @@ impl HistoryDb {
             params![id],
             row_from,
         )?;
-        tx.commit()?;
         Ok(Enqueued::New(row))
     }
 

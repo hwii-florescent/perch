@@ -467,3 +467,58 @@ fn a_post_that_times_out_shows_retry_and_is_not_sent_again_alone() {
     let db = HistoryDb::open(&path).unwrap();
     assert_eq!(db.mark_posting_bot_posts_unconfirmed().unwrap(), 1);
 }
+
+/// The two steps a decision crosses fail halfway: the refusal note's insert, then the mail's link to
+/// its event, then the reply's insert at the turn's end. Each failure leaves the event as it was with
+/// nothing behind it (no decided event without its note, no mail the event does not name), and the
+/// next attempt decides it once.
+#[test]
+fn a_decision_that_fails_halfway_leaves_the_event_as_it_was() {
+    let bot = bot("now");
+    bot.source.push(event("s", "dm", "666", "stranger"));
+    bot.db.execute_batch_for_test(
+        "CREATE TRIGGER fail_post BEFORE INSERT ON bot_posts BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+    assert!(poll(&bot.db, &bot.bot, "fake", &bot.source).is_err());
+    assert_eq!(
+        bot.db
+            .bot_events_in_state(&bot.bot.id, "new")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(bot.source.posts().is_empty());
+    bot.db.execute_batch_for_test("DROP TRIGGER fail_post;");
+    assert_eq!(bot.poll().refused.len(), 1);
+    assert_eq!(bot.source.posts().len(), 1, "the note goes once");
+
+    bot.source.push(event("a", "t", "42", "question"));
+    bot.db.execute_batch_for_test(
+        "CREATE TRIGGER fail_link BEFORE UPDATE OF mail_id ON bot_events WHEN NEW.mail_id IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+    assert!(poll(&bot.db, &bot.bot, "fake", &bot.source).is_err());
+    assert!(
+        bot.db.queued_mail_for("lead").unwrap().is_empty(),
+        "no mail without its event"
+    );
+    assert_eq!(bot.deliver(), 0);
+    bot.db.execute_batch_for_test("DROP TRIGGER fail_link;");
+    assert_eq!(bot.poll().queued, 1);
+    assert_eq!(bot.deliver(), 1);
+
+    bot.db.execute_batch_for_test(
+        "CREATE TRIGGER fail_post BEFORE INSERT ON bot_posts BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+    assert!(turn_ended(&bot.db, &bot.bot, Some(&bot.answered("answer")), false).is_err());
+    assert_eq!(
+        bot.db
+            .bot_events_in_state(&bot.bot.id, "queued")
+            .unwrap()
+            .len(),
+        1
+    );
+    bot.db.execute_batch_for_test("DROP TRIGGER fail_post;");
+    answered_post(bot.end_turn("answer"));
+    assert_eq!(bot.source.posts().len(), 2);
+}

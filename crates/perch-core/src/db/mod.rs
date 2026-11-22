@@ -27,7 +27,7 @@ mod agent_mail;
 mod bots;
 mod instructions;
 pub use agent_mail::{Cancelled, Enqueued, MailRow, NewMail};
-pub use bots::{BotEventRow, BotPostRow, BotRow, NewBotPost};
+pub use bots::{BotEventRow, BotPostRow, BotRow, EventQueued, NewBotPost};
 mod reporter;
 pub use reporter::{ReporterRun, StoredSummary};
 mod sub_sessions;

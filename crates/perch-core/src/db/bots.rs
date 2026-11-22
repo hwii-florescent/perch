@@ -57,6 +57,41 @@ pub struct NewBotPost<'a> {
     pub reason: &'a str,
 }
 
+/// What became of queueing an event's message (`HistoryDb::queue_bot_event_mail`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventQueued {
+    Queued,
+    /// The lead cannot take it yet (no run, a full queue): the event stays undecided.
+    Waiting,
+    /// Another poll queued it first.
+    Taken,
+}
+
+fn insert_bot_post(conn: &Connection, new: &NewBotPost<'_>) -> rusqlite::Result<String> {
+    let id = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO bot_posts (id, bot_id, source, thread_id, sender_id, sender_name, event_row,
+            kind, text, file, state, reason, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+        params![
+            id,
+            new.bot_id,
+            new.event.source,
+            new.event.event.thread_id,
+            new.event.event.sender_id,
+            new.event.event.sender_name,
+            new.event.id,
+            new.kind,
+            new.text,
+            new.file,
+            new.state,
+            new.reason,
+            now_millis()
+        ],
+    )?;
+    Ok(id)
+}
+
 const EVENT_COLUMNS: &str = "id, bot_id, source, event_id, thread_id, sender_id, sender_name, text,
      state, mail_id, attempt, created_at";
 
@@ -628,30 +663,74 @@ impl HistoryDb {
     }
 
     pub fn add_bot_post(&self, new: &NewBotPost<'_>) -> anyhow::Result<BotPostRow> {
-        let id = Uuid::new_v4().to_string();
-        let now = now_millis();
-        self.conn.lock().unwrap().execute(
-            "INSERT INTO bot_posts (id, bot_id, source, thread_id, sender_id, sender_name, event_row,
-                kind, text, file, state, reason, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
-            params![
-                id,
-                new.bot_id,
-                new.event.source,
-                new.event.event.thread_id,
-                new.event.event.sender_id,
-                new.event.event.sender_name,
-                new.event.id,
-                new.kind,
-                new.text,
-                new.file,
-                new.state,
-                new.reason,
-                now
-            ],
-        )?;
+        let id = insert_bot_post(&self.conn.lock().unwrap(), new)?;
         self.bot_post(&id)?
             .ok_or_else(|| anyhow::anyhow!("the post just kept is gone"))
+    }
+
+    /// Move an event from one of `from` to `to` and keep `post` for it, in one transaction: a
+    /// decided event always has its post (the refusal note, the reply, the receipt that there was
+    /// none), and a crash between the two leaves the event undecided. `None`: it was in none of
+    /// `from` (another poll or worker decided it), and nothing was kept.
+    pub fn settle_bot_event(
+        &self,
+        from: &[&str],
+        to: &str,
+        post: &NewBotPost<'_>,
+    ) -> anyhow::Result<Option<BotPostRow>> {
+        let id = {
+            let mut conn = self.conn.lock().unwrap();
+            let tx = conn.transaction()?;
+            let moved = tx.execute(
+                "UPDATE bot_events SET state = ?3, updated_at = ?4
+                 WHERE id = ?1 AND state IN (SELECT value FROM json_each(?2))",
+                params![
+                    post.event.id,
+                    serde_json::to_string(from)?,
+                    to,
+                    now_millis()
+                ],
+            )?;
+            if moved == 0 {
+                return Ok(None);
+            }
+            let id = insert_bot_post(&tx, post)?;
+            tx.commit()?;
+            id
+        };
+        self.bot_post(&id)
+    }
+
+    /// Queue an undecided event's message for the lead and link the two, in one transaction: the
+    /// delivery loop never sees external mail whose event does not name it, and an event is never
+    /// `queued` without its mail.
+    pub fn queue_bot_event_mail(
+        &self,
+        event_id: &str,
+        new: &NewMail<'_>,
+    ) -> anyhow::Result<EventQueued> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mail = match self.admit_mail_in(
+            &tx,
+            new,
+            crate::agent_mail::MailKind::External,
+            crate::agent_mail::MailState::Queued,
+        )? {
+            Enqueued::New(mail) | Enqueued::Existing(mail) => mail,
+            Enqueued::Refused(_) => return Ok(EventQueued::Waiting),
+        };
+        let linked = tx.execute(
+            "UPDATE bot_events SET state = 'queued', mail_id = ?2, updated_at = ?3
+             WHERE id = ?1 AND state = 'new'",
+            params![event_id, mail.id, now_millis()],
+        )?;
+        if linked == 0 {
+            // Another poll decided it first: its mail stands, this one is not kept.
+            return Ok(EventQueued::Taken);
+        }
+        tx.commit()?;
+        Ok(EventQueued::Queued)
     }
 
     fn bot_posts_where(
@@ -700,6 +779,12 @@ impl HistoryDb {
              WHERE id = ?1 AND state IN (SELECT value FROM json_each(?2))",
             params![id, from, to, reason, text, now_millis()],
         )? == 1)
+    }
+
+    /// Run `sql` as it is: the engine's tests inject faults with triggers.
+    #[cfg(test)]
+    pub(crate) fn execute_batch_for_test(&self, sql: &str) {
+        self.conn.lock().unwrap().execute_batch(sql).unwrap();
     }
 
     /// A post claimed when the core stopped may have gone out: it is unconfirmed, for a person's Retry.

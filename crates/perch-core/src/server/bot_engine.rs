@@ -23,7 +23,7 @@
 use super::*;
 use crate::agent_mail;
 use crate::bots::source::{FakeSource, Posted, Source, FAKE};
-use crate::db::{BotEventRow, BotPostRow, BotRow, Enqueued, NewBotPost, NewMail};
+use crate::db::{BotEventRow, BotPostRow, BotRow, EventQueued, NewBotPost, NewMail};
 use crate::native_ui::transcript::{self, NativeUiBlock};
 use crate::protocol::{BotPost, NativeUiSnapshot};
 use std::path::Path;
@@ -108,22 +108,21 @@ fn decide(
     let undecided = db.bot_events_in_state(&bot.id, "new").map_err(failed)?;
     for event in undecided.iter().filter(|event| event.source == kind) {
         if !crate::bots::allowed(&bot.bot, kind, &event.event.sender_id) {
-            // Moved first: a second poll racing this one finds it decided and sends nothing.
-            if db
-                .move_bot_event(&event.id, "new", "refused", None)
+            // Decided with its note in one step: a second poll racing this one finds it decided and
+            // sends nothing, and a crash between the two leaves it undecided, never noteless.
+            let refusal = NewBotPost {
+                bot_id: &bot.id,
+                event,
+                kind: "refusal",
+                text: crate::bots::REFUSAL_NOTE,
+                file: None,
+                state: "queued",
+                reason: "",
+            };
+            if let Some(post) = db
+                .settle_bot_event(&["new"], "refused", &refusal)
                 .map_err(failed)?
             {
-                let post = db
-                    .add_bot_post(&NewBotPost {
-                        bot_id: &bot.id,
-                        event,
-                        kind: "refusal",
-                        text: crate::bots::REFUSAL_NOTE,
-                        file: None,
-                        state: "queued",
-                        reason: "",
-                    })
-                    .map_err(failed)?;
                 send(db, source, &post.id);
                 polled.refused.push(post.id);
             }
@@ -141,28 +140,20 @@ fn decide(
         let label = agent_mail::clean_label(&event.event.sender_name, &event.event.sender_id);
         let body = clean_text(&event.event.text);
         let key = format!("bot-event-{}-{}", event.id, event.attempt);
-        let queued = db
-            .record_external_mail(&NewMail {
-                sender_session_id: crate::bots::EXTERNAL_SENDER,
-                sender_provider: kind,
-                sender_label: &label,
-                target_session_id: lead,
-                target_provider: &provider,
-                target_is_agent: true,
-                body: &body,
-                key: &key,
-            })
-            .map_err(failed)?;
-        match queued {
-            Enqueued::New(mail) | Enqueued::Existing(mail) => {
-                if db
-                    .move_bot_event(&event.id, "new", "queued", Some(&mail.id))
-                    .map_err(failed)?
-                {
-                    polled.queued += 1;
-                }
-            }
-            Enqueued::Refused(_) => polled.waiting += 1,
+        let mail = NewMail {
+            sender_session_id: crate::bots::EXTERNAL_SENDER,
+            sender_provider: kind,
+            sender_label: &label,
+            target_session_id: lead,
+            target_provider: &provider,
+            target_is_agent: true,
+            body: &body,
+            key: &key,
+        };
+        match db.queue_bot_event_mail(&event.id, &mail).map_err(failed)? {
+            EventQueued::Queued => polled.queued += 1,
+            EventQueued::Waiting => polled.waiting += 1,
+            EventQueued::Taken => {}
         }
     }
     Ok(())
@@ -200,6 +191,30 @@ pub(super) fn send(db: &HistoryDb, source: &dyn Source, post_id: &str) -> Option
 }
 
 /// A post as the bot's setting has it: held in the outbox, or queued to go now.
+fn new_post<'a>(
+    bot: &'a BotRow,
+    event: &'a BotEventRow,
+    kind: &'a str,
+    text: &'a str,
+    file: Option<&'a str>,
+) -> NewBotPost<'a> {
+    let state = if bot.bot.posting.as_deref() == Some("outbox") {
+        "held"
+    } else {
+        "queued"
+    };
+    NewBotPost {
+        bot_id: &bot.id,
+        event,
+        kind,
+        text,
+        file,
+        state,
+        reason: "",
+    }
+}
+
+/// `new_post`, kept.
 fn keep_post(
     db: &HistoryDb,
     bot: &BotRow,
@@ -208,21 +223,8 @@ fn keep_post(
     text: &str,
     file: Option<&str>,
 ) -> Result<BotPostRow, String> {
-    let state = if bot.bot.posting.as_deref() == Some("outbox") {
-        "held"
-    } else {
-        "queued"
-    };
-    db.add_bot_post(&NewBotPost {
-        bot_id: &bot.id,
-        event,
-        kind,
-        text,
-        file,
-        state,
-        reason: "",
-    })
-    .map_err(failed)
+    db.add_bot_post(&new_post(bot, event, kind, text, file))
+        .map_err(failed)
 }
 
 /// What a turn's end came to.
@@ -303,14 +305,8 @@ pub(super) fn turn_ended(
         _ if !last_try => return Ok(TurnEnd::NotYet),
         _ => String::new(),
     };
-    if !db
-        .move_bot_event(&event.id, "queued", "answered", None)
-        .map_err(failed)?
-    {
-        return Ok(TurnEnd::Nothing);
-    }
     let post = if reply.is_empty() {
-        db.add_bot_post(&NewBotPost {
+        NewBotPost {
             bot_id: &bot.id,
             event: &event,
             kind: "reply",
@@ -318,12 +314,17 @@ pub(super) fn turn_ended(
             file: None,
             state: "empty",
             reason: "The turn ended without a reply, so nothing was posted.",
-        })
-        .map_err(failed)?
+        }
     } else {
-        keep_post(db, bot, &event, "reply", &reply, None)?
+        new_post(bot, &event, "reply", &reply, None)
     };
-    Ok(TurnEnd::Answered(Box::new(post)))
+    match db
+        .settle_bot_event(&["queued"], "answered", &post)
+        .map_err(failed)?
+    {
+        Some(post) => Ok(TurnEnd::Answered(Box::new(post))),
+        None => Ok(TurnEnd::Nothing),
+    }
 }
 
 /// A person's answer to one of a bot's posts: `post` (from the outbox, with `text` when they edited
