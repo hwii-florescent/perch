@@ -7,7 +7,7 @@
 //! here starts a bot on its own: a lead that exited, or whose state perchd cannot give, is listed
 //! `stopped` or `unknown` and waits for a person's Start. A secret goes in and never comes out:
 //! replies say only whether a slot is set, and errors never repeat a value.
-use super::sub_sessions::{key_of, launch_agent, stop_lead, LaunchFailure};
+use super::sub_sessions::{key_of, launch_agent, LaunchFailure};
 use super::*;
 use crate::db::BotRow;
 use crate::protocol::{BotDraft, BotInfo, BotSecretSlot};
@@ -457,35 +457,59 @@ pub(super) fn handle_stop(
     });
 }
 
-/// Stop the bot's lead, confirmed; the caller holds the bot's lock. Its live sub-sessions stop too with `stop_sub_sessions`, else
-/// they stay as ordinary sessions. A bot already stopped is left as it is.
-fn stop(app: &AppState, bot: &BotRow, stop_sub_sessions: bool) -> Result<(), String> {
+/// Stop the bot's lead, confirmed; the caller holds the bot's lock. This is the close guard of a
+/// lead (`session::delete_session`): with `close_children` its live sub-sessions are stopped too,
+/// even when the lead had already stopped, and `Ok` means every stop was confirmed. One that is not
+/// (a stop Perch cannot confirm, a launch still in flight) is an error: the children stay the lead's,
+/// with their records, for a retry. Without `close_children` (the person's explicit keep) they become
+/// ordinary sessions in the lead's place once it has stopped.
+fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result<(), String> {
     let Some(lead) = &bot.lead_session_id else {
         return Ok(());
     };
-    if state_of(app, bot) == "stopped" {
-        return Ok(());
+    let closing = || app.leads_closing_children.lock().unwrap();
+    if close_children {
+        // The lead's exit must not promote its children while they are being stopped.
+        closing().insert(lead.clone());
+    } else {
+        closing().remove(lead);
     }
+    let stopped = if state_of(app, bot) == "stopped" {
+        Ok(())
+    } else {
+        stop_agent(app, bot, lead)
+    };
+    let outcome = stopped.and_then(|()| {
+        if !close_children {
+            super::sub_sessions::promote_children_of(app, lead);
+            return Ok(());
+        }
+        super::sub_sessions::stop_children_of(app, lead).map_err(|error| {
+            format!("The bot stopped, but {error}; they may still be running. Try again.")
+        })
+    });
+    if close_children && outcome.is_ok() {
+        closing().remove(lead);
+    }
+    notify_session_updated(app, lead);
+    announce(app);
+    outcome
+}
+
+/// Stop the agent of the bot's lead, confirmed.
+fn stop_agent(app: &AppState, bot: &BotRow, lead: &str) -> Result<(), String> {
     let row = app
         .db
         .get_session(lead)
         .map_err(|error| error.to_string())?
         .ok_or("The bot's session no longer exists.")?;
     let key = key_of(app, lead, &lead_agent(&row, bot)).map_err(|(_, message)| message)?;
-    let mut confirmed = false;
-    stop_lead(app, &key, stop_sub_sessions, || {
-        let _operation = app.agent_operation_lock.lock().unwrap();
-        let outcome = app.agent_runtime.stop_confirmed(&key);
-        confirmed = outcome.is_ok();
-        outcome
-    });
-    notify_session_updated(app, lead);
-    announce(app);
-    if confirmed {
-        Ok(())
-    } else {
-        Err("Perch could not confirm that the bot stopped; it may still be running. Try Stop again.".into())
-    }
+    let _operation = app.agent_operation_lock.lock().unwrap();
+    app.agent_runtime.stop_confirmed(&key).map_err(|error| {
+        tracing::warn!(%error, "a bot's stop was not confirmed");
+        "Perch could not confirm that the bot stopped; it may still be running. Try Stop again."
+            .to_string()
+    })
 }
 
 pub(super) fn handle_delete(
@@ -1019,6 +1043,110 @@ mod tests {
         assert!(
             !kept().contains(&id),
             "no token of a deleted bot is left (write: {written:?})"
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A bot whose lead has already stopped, with one recorded child of `child_agent` in `state`.
+    async fn bot_with_child(
+        core: &mut Core,
+        state: crate::sub_sessions::SubState,
+        child_agent: &str,
+    ) -> String {
+        let nest = core.root.join("crew");
+        std::fs::create_dir_all(&nest).unwrap();
+        let (workspace, _) = super::super::sub_sessions::tests::lead_with_child_of(
+            &core.db,
+            &nest,
+            state,
+            child_agent,
+        );
+        let saved = core
+            .save(json!({"name": "Crew", "projectId": workspace.project_id, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        core.db.set_bot_lead(&id, Some("lead")).unwrap();
+        id
+    }
+
+    /// Delete with "Close all sub-sessions" handles the children although the lead has already
+    /// stopped: a child still starting cannot be shown stopped, so the Delete fails, and the bot and
+    /// the child's record stay, the child still the lead's. A running child is stopped, confirmed by
+    /// perchd, and only then does the bot go.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn closing_sub_sessions_waits_for_a_child_still_starting() {
+        use crate::sub_sessions::SubState;
+        let mut core = core().await;
+        let id = bot_with_child(&mut core, SubState::Starting, "codex").await;
+        let app = super::super::booted_state(core.address);
+        let refused = delete(&app, &id, true).unwrap_err();
+        assert!(refused.contains("not deleted"), "{refused}");
+        assert!(core.db.bot(&id).unwrap().is_some());
+        assert_eq!(
+            core.db.sub_session("child").unwrap().unwrap().state,
+            SubState::Starting
+        );
+        assert_eq!(core.db.parent_of("child").unwrap().as_deref(), Some("lead"));
+
+        core.db
+            .move_sub_session("child", &[SubState::Starting], SubState::Running)
+            .unwrap();
+        let child = core.db.get_session("child").unwrap().unwrap();
+        let key = crate::agent_fleet::AgentKey::new(
+            child.workspace_id.as_deref().unwrap(),
+            "child",
+            "codex",
+        )
+        .unwrap();
+        let terminal = crate::agent_runtime::terminal_key(&key);
+        crate::daemon::client()
+            .unwrap()
+            .create(
+                &terminal,
+                vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        delete(&app, &id, true).unwrap();
+        assert_eq!(
+            crate::daemon::session_state(&terminal),
+            crate::daemon::RuntimeState::Exited
+        );
+        assert!(core.db.bot(&id).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A child whose stop Perch cannot confirm fails Stop and Delete alike with "Close all
+    /// sub-sessions": it is not promoted, its record stays, and so does the bot. Keeping the
+    /// sub-sessions instead is the person's explicit choice, and promotes them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unconfirmed_child_stop_fails_the_close_and_keeps_every_record() {
+        use crate::sub_sessions::SubState;
+        let mut core = core().await;
+        // An agent id Perch cannot name a runtime for: its stop can never be confirmed.
+        let id = bot_with_child(&mut core, SubState::Running, "bad\u{7}agent").await;
+        let app = super::super::booted_state(core.address);
+        let failed = stop(&app, &core.db.bot(&id).unwrap().unwrap(), true).unwrap_err();
+        assert!(
+            failed.contains("could not be confirmed stopped"),
+            "{failed}"
+        );
+        assert!(delete(&app, &id, true).unwrap_err().contains("not deleted"));
+        assert!(core.db.bot(&id).unwrap().is_some());
+        assert_eq!(core.db.parent_of("child").unwrap().as_deref(), Some("lead"));
+        assert!(core.db.sub_session("child").unwrap().is_some());
+        // An exit of the lead meanwhile does not promote them either.
+        assert!(super::super::sub_sessions::promote_children_of(&app, "lead").is_empty());
+
+        delete(&app, &id, false).unwrap();
+        assert!(core.db.bot(&id).unwrap().is_none());
+        assert_eq!(
+            core.db.parent_of("child").unwrap(),
+            None,
+            "kept as an ordinary session"
         );
         let _ = std::fs::remove_dir_all(&core.root);
     }
