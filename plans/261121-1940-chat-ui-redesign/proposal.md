@@ -109,6 +109,17 @@ uses it.
   full body.
 - **D6.** Approve where queue (Send now / Edit / Remove) and Rewind will live, without building them now.
 
+## Owner answers (2026-11-21)
+
+- **D1: same as Terminal mode.** The Chat view draws no sub-session block, chip or popover. Sub-sessions live in the
+  sidebar, nested under their lead with a state dot, and anything that needs the person shows in Pending decisions. To
+  message, steer or stop a sub-session, open it from the sidebar (its own tab). The FamilyStrip leaves the chat.
+- **D2 and D3: approved.** Suggested tasks and held messages both go into the Pending decisions chip and dialog;
+  the inbound mode moves to the session menu.
+- **D4, D5, D6 and the Tasks chip: approved.**
+- **Timing:** build after the native parity session finishes, once, in the web stock screen that both clients run; the
+  parity references are then recaptured for the new design.
+
 ## After approval
 
 A plan in this folder with phases per component (chip row + popovers; Pending decisions in chat; sender and receipt rows;
