@@ -67,11 +67,29 @@ impl HistoryDb {
         key: &str,
         items: &[Suggested],
     ) -> anyhow::Result<Added> {
+        self.add_suggestions_in(lead_session_id, key, items, None)
+    }
+
+    /// `add_suggestions` for the request the lead made in `asked_in`, the run it was authorised in: refused when
+    /// the lead is in another run by now (its conversation reset while the request waited), so a card never
+    /// lands in a run that did not ask for it.
+    pub fn add_suggestions_in(
+        &self,
+        lead_session_id: &str,
+        key: &str,
+        items: &[Suggested],
+        asked_in: Option<&str>,
+    ) -> anyhow::Result<Added> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         // A card belongs to the run that made it, and its key is unique within that run.
         let run = super::agent_runs::run_of(&tx, lead_session_id)?
             .unwrap_or_else(|| lead_session_id.to_string());
+        if asked_in.is_some_and(|asked| asked != run) {
+            return Ok(Added::Refused(
+                "This session's conversation was reset while Perch read it, so the card was not kept.".into(),
+            ));
+        }
         let key = &super::scoped_key(&run, lead_session_id, key);
         let earlier = {
             let mut stmt = tx.prepare(&format!(

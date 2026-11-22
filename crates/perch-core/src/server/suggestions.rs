@@ -72,6 +72,15 @@ fn check_lead(app: &AppState, caller: &AgentIdentity) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The run `caller` asks in, read before anything waits (the transcript read back): its card is kept only in it.
+fn asked_in(app: &AppState, caller: &AgentIdentity) -> Result<String, Failure> {
+    Ok(app
+        .db
+        .run_of(&caller.session_id)
+        .map_err(|error| sub_sessions::internal("read the session's run", error))?
+        .unwrap_or_else(|| caller.session_id.clone()))
+}
+
 fn added_json(added: Added) -> Result<Value, Failure> {
     let (rows, duplicate) = match added {
         Added::New(rows) => (rows, false),
@@ -105,9 +114,12 @@ pub(super) async fn suggest(
     let entries = body["suggestions"].as_array().cloned().unwrap_or_default();
     // A bot's jobs run in their own worktree: its cards say so from the start.
     let bot = sub_sessions::leads_a_bot(app, &caller.session_id);
+    let run = asked_in(app, caller)?;
     // The message the lead's turn answers, read back to its start once: every card's task link and its
     // binding come from this one answer.
-    let origin = super::bot_engine::origin_now(app, &caller.session_id).await;
+    let origin = super::bot_engine::origin_now(app, &caller.session_id)
+        .await
+        .filter(|origin| origin.run == run);
     let mut items = Vec::new();
     for entry in &entries {
         let agent = match entry["agent"].as_str().filter(|agent| !agent.is_empty()) {
@@ -159,7 +171,7 @@ pub(super) async fn suggest(
         .map_err(bad)?;
     let added = app
         .db
-        .add_suggestions(&caller.session_id, &key, &items)
+        .add_suggestions_in(&caller.session_id, &key, &items, Some(&run))
         .map_err(|error| sub_sessions::internal("keep the suggestions", error))?;
     let fresh = matches!(added, Added::New(_));
     if let Added::New(rows) = &added {
@@ -182,7 +194,10 @@ pub(super) async fn suggest_spawn(
     request: SpawnRequest,
 ) -> Result<Value, Failure> {
     check_lead(app, caller)?;
-    let origin = super::bot_engine::origin_now(app, &caller.session_id).await;
+    let run = asked_in(app, caller)?;
+    let origin = super::bot_engine::origin_now(app, &caller.session_id)
+        .await
+        .filter(|origin| origin.run == run);
     let item = Suggested {
         task: super::bot_engine::job_task(origin.as_ref(), &request.task),
         name: request.name,
@@ -194,7 +209,7 @@ pub(super) async fn suggest_spawn(
     };
     let added = app
         .db
-        .add_suggestions(&caller.session_id, &request.key, &[item])
+        .add_suggestions_in(&caller.session_id, &request.key, &[item], Some(&run))
         .map_err(|error| sub_sessions::internal("keep the suggestion", error))?;
     let fresh = matches!(added, Added::New(_));
     if let Added::New(rows) = &added {

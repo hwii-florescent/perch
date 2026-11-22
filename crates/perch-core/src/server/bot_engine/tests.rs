@@ -30,6 +30,26 @@ fn plant_transcript(key: AgentKey, pages: Vec<NativeUiSnapshot>) {
     TRANSCRIPTS.lock().unwrap().push((key, pages));
 }
 
+/// A test's planted transcript whose every read back waits: it says it arrived (`.0`), then waits to go on (`.1`).
+pub(super) type Park = std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>;
+
+static PARKED: std::sync::Mutex<Vec<(AgentKey, Park)>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn parked_transcript(key: &AgentKey) -> Option<Park> {
+    PARKED
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(parked, _)| parked == key)
+        .map(|(_, park)| park.clone())
+}
+
+fn park_transcript(key: AgentKey) -> Park {
+    let park = Park::default();
+    PARKED.lock().unwrap().push((key, park.clone()));
+    park
+}
+
 /// A lead whose state the test sets, and every prompt written to it.
 struct Lead {
     live: Live,
@@ -1538,4 +1558,33 @@ fn a_refusal_whose_connector_is_retired_after_the_commit_is_never_left_queued() 
         [("refusal", "posted")]
     );
     assert_eq!(bot.source.posts().len(), 1, "the note goes once");
+}
+
+/// A transcript read back across a conversation reset (another provider session on the next page) answers
+/// nothing: neither page is a turn of the other's transcript.
+#[tokio::test]
+async fn a_read_back_across_a_conversation_reset_answers_nothing() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let pages = [
+        NativeUiSnapshot {
+            provider_session_id: "conversation-1".into(),
+            truncated: true,
+            ..Default::default()
+        },
+        NativeUiSnapshot {
+            provider_session_id: "conversation-2".into(),
+            ..Default::default()
+        },
+    ];
+    let shown = AtomicUsize::new(0);
+    let read = read_back(
+        || pages.get(shown.load(SeqCst)).cloned(),
+        || {
+            shown.store(1, SeqCst);
+            async { crate::protocol::OlderPageOutcome::Applied }
+        },
+        |_| true,
+    )
+    .await;
+    assert!(read.0.is_none() && !read.1, "{read:?}");
 }

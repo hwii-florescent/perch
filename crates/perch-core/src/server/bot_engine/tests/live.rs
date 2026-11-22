@@ -713,3 +713,115 @@ async fn a_post_left_queued_is_sent_by_a_later_round_once() {
         "posted"
     );
 }
+
+/// A lead's conversation reset while a card request waits on its transcript read back: the card is not kept in
+/// the run that came after, nor bound to that run's message, by either card entry point.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_card_asked_for_across_a_reset_is_not_kept_in_the_next_run() {
+    let core = core().await;
+    let db = core.app.db.clone();
+    let lead = format!("lead-{}", Uuid::new_v4());
+    db.create_session_in_workspace(&lead, &core.workspace, &core.nest)
+        .unwrap();
+    db.set_cli_provider(&lead, "claude").unwrap();
+    let key = AgentKey::new(&core.workspace.id, &lead, "claude").unwrap();
+    db.issue_in_current_run(&key).unwrap();
+    db.observe_conversation(&lead, "claude", "conversation-1")
+        .unwrap();
+    let id = core.save(None, &["fake"]).await;
+    db.set_bot_lead(&id, Some(&lead)).unwrap();
+    let bot = db.bot(&id).unwrap().unwrap();
+    let source = FakeSource::new();
+    source.push(super::event("e1", "i-7", "42", "fix the build"));
+    assert_eq!(poll(&db, &bot, "fake", &source).unwrap().queued, 1);
+    let world = super::Lead::new(Live::Known(db.live_incarnation(&lead).unwrap()));
+    let Pass::Sent { ids, .. } = pass(&db, &world, &lead, 0) else {
+        panic!("the message was not handed over");
+    };
+    db.settle_mail(&ids, MailState::Delivered, "").unwrap();
+    let banner = world.written.borrow()[0].clone();
+    let work = NativeUiMessage {
+        id: "a1".into(),
+        role: "assistant".into(),
+        text: "Looking at the build.".into(),
+        ..Default::default()
+    };
+    let opened = NativeUiMessage {
+        id: "u1".into(),
+        role: "user".into(),
+        text: banner,
+        ..Default::default()
+    };
+    plant_transcript(
+        key.clone(),
+        vec![
+            NativeUiSnapshot {
+                messages: vec![work.clone()],
+                running: true,
+                truncated: true,
+                ..Default::default()
+            },
+            NativeUiSnapshot {
+                messages: vec![opened, work],
+                running: true,
+                ..Default::default()
+            },
+        ],
+    );
+    let park = park_transcript(key);
+    let identity = crate::agent_identity::AgentIdentity {
+        workspace_id: core.workspace.id.clone(),
+        session_id: lead.clone(),
+        provider_id: "claude".into(),
+        incarnation: String::new(),
+    };
+
+    for (n, spawn) in [false, true].into_iter().enumerate() {
+        let before = db.run_of(&lead).unwrap();
+        let (app, caller) = (core.app.clone(), identity.clone());
+        let asking = tokio::spawn(async move {
+            if spawn {
+                let request = super::super::super::sub_sessions::SpawnRequest {
+                    agent: "codex".into(),
+                    model: None,
+                    task: "fix the build".into(),
+                    name: None,
+                    key: "asked".into(),
+                    effort: None,
+                    worktree: false,
+                    quiet_after: None,
+                    card: None,
+                };
+                super::super::super::suggestions::suggest_spawn(&app, &caller, request).await
+            } else {
+                super::super::super::suggestions::suggest(
+                    &app,
+                    &caller,
+                    &serde_json::json!({"key": "cards", "suggestions": [{"task": "fix the build"}]}),
+                )
+                .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(20), park.0.notified())
+            .await
+            .expect("the read back never parked");
+        db.observe_conversation(&lead, "claude", &format!("conversation-{}", n + 2))
+            .unwrap();
+        assert_ne!(
+            db.run_of(&lead).unwrap(),
+            before,
+            "the reset began a new run"
+        );
+        park.1.notify_one();
+        let asked = asking.await.unwrap();
+        assert!(asked.is_err(), "{asked:?}");
+        assert!(
+            db.suggestions_of(&lead).unwrap().is_empty(),
+            "no card in the new run"
+        );
+        assert!(
+            db.bot_jobs_for_test(&id).is_empty(),
+            "nothing bound to its message"
+        );
+    }
+}

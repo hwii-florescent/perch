@@ -831,6 +831,8 @@ fn answering(
 /// (`remember_job`: where its report and `perch reply` go), so the two never disagree.
 #[derive(Debug, Clone)]
 pub(super) struct Origin {
+    /// The lead's run when the job was asked for: an origin read across a reset is none.
+    pub(super) run: String,
     bot_id: String,
     lead: String,
     event: BotEventRow,
@@ -842,6 +844,7 @@ pub(super) fn origin(db: &HistoryDb, lead: &str, current: &Current) -> Option<Or
     let bot = db.bot_for_lead(lead).ok().flatten()?;
     let event = answering(db, &bot, current).ok().flatten()?;
     Some(Origin {
+        run: db.run_of(lead).ok().flatten()?,
         bot_id: bot.id,
         lead: lead.to_string(),
         event,
@@ -853,8 +856,10 @@ pub(super) async fn origin_now(app: &AppState, lead: &str) -> Option<Origin> {
     if !super::sub_sessions::leads_a_bot(app, lead) {
         return None;
     }
+    let run = app.db.run_of(lead).ok().flatten()?;
     let current = current_of(app, lead).await;
-    origin(&app.db, lead, &current)
+    // A reset while the transcript was read: what it found may be the next run's turn, never this request's.
+    origin(&app.db, lead, &current).filter(|origin| origin.run == run)
 }
 
 /// A bot's lead started a job (`key`: the sub-session, or the card that may start one) for `origin`:
@@ -1225,10 +1230,20 @@ where
     F: std::future::Future<Output = crate::protocol::OlderPageOutcome>,
 {
     use crate::protocol::OlderPageOutcome;
+    // Every page is of the transcript the first one was: a conversation reset while Perch reads back (another
+    // provider session) is another transcript, and nothing read across it is answered from.
+    let mut first: Option<String> = None;
+    let mut same = |snapshot: &NativeUiSnapshot| {
+        *first.get_or_insert_with(|| snapshot.provider_session_id.clone())
+            == snapshot.provider_session_id
+    };
     loop {
         let Some(snapshot) = latest() else {
             return (None, false);
         };
+        if !same(&snapshot) {
+            return (None, false);
+        }
         if !snapshot.truncated {
             return (Some(snapshot), true);
         }
@@ -1237,7 +1252,14 @@ where
         }
         match older().await {
             OlderPageOutcome::Applied => continue,
-            OlderPageOutcome::Exhausted => return (latest().or(Some(snapshot)), true),
+            OlderPageOutcome::Exhausted => {
+                let whole = latest().unwrap_or(snapshot);
+                return if same(&whole) {
+                    (Some(whole), true)
+                } else {
+                    (None, false)
+                };
+            }
             _ => return (Some(snapshot), false),
         }
     }
@@ -1254,9 +1276,11 @@ async fn transcript_of(
         // The newest page first; each read back shows the next.
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
         let shown = AtomicUsize::new(0);
+        let parked = tests::parked_transcript(key);
         return read_back(
             || pages.get(shown.load(SeqCst)).cloned(),
             || {
+                let parked = parked.clone();
                 let next = shown.load(SeqCst) + 1;
                 let outcome = if next < pages.len() {
                     shown.store(next, SeqCst);
@@ -1264,7 +1288,13 @@ async fn transcript_of(
                 } else {
                     crate::protocol::OlderPageOutcome::Exhausted
                 };
-                async move { outcome }
+                async move {
+                    if let Some(park) = parked {
+                        park.0.notify_one();
+                        park.1.notified().await;
+                    }
+                    outcome
+                }
             },
             more,
         )
