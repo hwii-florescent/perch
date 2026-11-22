@@ -119,11 +119,16 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
         sources: on ? [...sources, { kind }] : sources.filter((source) => source.kind !== kind),
         allowlist: on ? draft.allowlist : (draft.allowlist ?? []).filter((entry) => entry.source !== kind),
     });
-    const idsOf = (kind) => (draft.allowlist ?? []).filter((entry) => entry.source === kind).map((entry) => entry.userId).join(", ");
+    // An entry is shown by its name when it has one (a GitHub login; the core keeps the account id), and a name typed
+    // again keeps its entry; anything else typed is new, for the core to check on Save.
+    const shown = (entry) => entry.name ?? entry.userId;
+    const idsOf = (kind) => (draft.allowlist ?? []).filter((entry) => entry.source === kind).map(shown).join(", ");
+    const [known] = useState(() => draft.allowlist ?? []);
     const [idText, setIdText] = useState(() => Object.fromEntries(SOURCES.map(({ kind }) => [kind, idsOf(kind)])));
     const setIds = (kind, text) => {
         setIdText({ ...idText, [kind]: text });
-        setDraft({ ...draft, allowlist: [...(draft.allowlist ?? []).filter((entry) => entry.source !== kind), ...parseIds(text).map((userId) => ({ source: kind, userId }))] });
+        const entryOf = (typed) => known.find((entry) => entry.source === kind && shown(entry) === typed) ?? { source: kind, userId: typed };
+        setDraft({ ...draft, allowlist: [...(draft.allowlist ?? []).filter((entry) => entry.source !== kind), ...parseIds(text).map(entryOf)] });
     };
     const field = (key, label, description, placeholder = "") => _jsx(SettingRow, {
         title: label,
@@ -237,7 +242,8 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                             has(kind) && kind === "telegram" && _jsx(TelegramSource, { bot: saved }),
                             has(kind) && kind === "github" && _jsx(GithubSource, {
                                 draft: draft,
-                                setDraft: setDraft
+                                setDraft: setDraft,
+                                saved: saved
                             }),
                             has(kind) && kind === "linear" && _jsx(LinearSource, {
                                 draft: draft,

@@ -4,7 +4,7 @@
 // TODO(bots-merge): show `bot.sourceProblems?.github` (a refused token, a repository the token cannot read, a spent
 // rate limit) as the Telegram source does, once `sourceProblems` lands.
 import { useState } from "react";
-import { SettingRow, settingsClass, type SettingsBotDraft } from "@perch/sdk";
+import { SettingRow, settingsClass, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 
 type Config = { repositories?: string[]; label?: string; checks?: boolean };
 
@@ -13,10 +13,12 @@ export function parseRepositories(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
 }
 
-export default function GithubSource({ draft, setDraft }: { draft: SettingsBotDraft; setDraft: (next: SettingsBotDraft) => void }) {
+export default function GithubSource({ draft, setDraft, saved }: { draft: SettingsBotDraft; setDraft: (next: SettingsBotDraft) => void; saved?: SettingsBot }) {
   const { input, inputWide } = settingsClass;
   const sources = draft.sources ?? [];
   const config = (sources.find((source) => source.kind === "github")?.config ?? {}) as Config;
+  // Saved by login alone before Perch kept GitHub account ids: they match no one until added again.
+  const legacy = (saved?.allowlist ?? []).filter((entry) => entry.source === "github" && !entry.name).map((entry) => entry.userId);
   const [repoText, setRepoText] = useState(() => (config.repositories ?? []).join(", "));
   const set = (next: Config) => {
     const merged: Config = { ...config, ...next };
@@ -25,7 +27,9 @@ export default function GithubSource({ draft, setDraft }: { draft: SettingsBotDr
   };
   return <>
     <SettingRow testId="bot-github-help" title="GitHub setup"
-      description="Make a fine-grained personal access token for only the repositories below, with Issues and Pull requests read and write (and Actions read for failed checks). A GitHub account of the bot's own keeps its comments apart from yours. People ask it by mentioning that account's login or by adding the label on an issue or pull request; Perch looks every 30 seconds and answers with a comment." />
+      description="Make a fine-grained personal access token for only the repositories below, with Issues and Pull requests read and write, Contents read and write for answers on a commit (a failed push run), and Actions read for failed checks. A GitHub account of the bot's own keeps its comments apart from yours. People ask it by mentioning that account's login or by adding the label on an issue or pull request; Perch looks every 30 seconds and answers with a comment. Perch checks each login on the list with GitHub when you Save, so set the token first." />
+    {legacy.length > 0 && <SettingRow testId="bot-github-legacy" title="GitHub logins to add again"
+      description={`${legacy.join(", ")}: saved before Perch kept GitHub account ids, so they match no one now. Take them out of the list and Save, then add them again.`} />}
     <SettingRow title="GitHub repositories" description="owner/name, separated by commas.">
       <input type="text" className={inputWide} aria-label="GitHub repositories" data-testid="bot-github-repositories" placeholder="octo/app" value={repoText}
         onChange={(event) => { setRepoText(event.target.value); set({ repositories: parseRepositories(event.target.value) }); }} />

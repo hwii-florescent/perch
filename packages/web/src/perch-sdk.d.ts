@@ -2381,7 +2381,8 @@ declare module "@perch/sdk" {
     approval: string;
     /** `now`: replies are posted at once; `outbox`: each waits as a Pending decision. */
     posting: string;
-    allowlist: { source: string; userId: string }[];
+    /** `name` is only shown: on GitHub the login of the account whose numeric id is `userId`. */
+    allowlist: { source: string; userId: string; name?: string }[];
     sources: { kind: string; config?: Record<string, unknown> }[];
     leadSessionId?: string;
     state: "running" | "stopped" | "unknown";

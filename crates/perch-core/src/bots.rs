@@ -48,7 +48,6 @@ pub const EXTERNAL_SENDER: &str = "bot-source";
 pub const REFUSAL_NOTE: &str =
     "This bot only answers people its owner has allowed. Ask its owner to add you.";
 
-/// Whether `sender_id` may message the bot on `source`: listed by their stable id there.
 /// Where a bot's files to post are kept, one folder per bot (`crate::uploads::stage_copy`): a copy
 /// made when the reply was submitted, so a held or retried post sends what was checked then.
 pub fn files_root() -> std::path::PathBuf {
@@ -56,13 +55,16 @@ pub fn files_root() -> std::path::PathBuf {
     std::path::Path::new(&home).join(".perch").join("bot-files")
 }
 
+/// Whether `sender_id` may message the bot on `source`: listed by their stable id there. A schedule is
+/// the owner's own, set in Settings: it has no sender to allow. A GitHub entry kept by login alone, from
+/// before Perch kept account ids, matches no one.
 pub fn allowed(bot: &BotDraft, source: &str, sender_id: &str) -> bool {
-    // A schedule is the owner's own, set in Settings: it has no sender to allow.
     source == sources::schedules::KIND
-        || bot
-            .allowlist
-            .iter()
-            .any(|entry| entry.source == source && entry.user_id == sender_id)
+        || bot.allowlist.iter().any(|entry| {
+            entry.source == source
+                && entry.user_id == sender_id
+                && (source != sources::github::KIND || sources::github::by_id(entry))
+        })
 }
 
 /// The non-secret settings each source takes, by name. None yet: a connector adds its typed fields
@@ -191,9 +193,17 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
         {
             continue;
         }
+        let name = trimmed(entry.name);
+        if name
+            .as_deref()
+            .is_some_and(|name| name.chars().count() > MAX_USER_ID_CHARS || has_control(name))
+        {
+            return Err(format!("A name on the {} list is too long.", entry.source));
+        }
         allowlist.push(BotAllowEntry {
             source: entry.source,
             user_id,
+            name,
         });
     }
     Ok(BotDraft {
@@ -277,10 +287,12 @@ mod tests {
                 BotAllowEntry {
                     source: "telegram".into(),
                     user_id: " 12345 ".into(),
+                    name: None,
                 },
                 BotAllowEntry {
                     source: "telegram".into(),
                     user_id: "12345".into(),
+                    name: None,
                 },
             ],
             sources: vec![BotSource {

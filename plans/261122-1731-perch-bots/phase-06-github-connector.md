@@ -19,7 +19,8 @@ A bot takes jobs from GitHub: a mention on an issue or PR, a label, a failed che
   Using the `gh` login instead was checked (below) and not taken: it would be the person's whole account.
 - [x] Polling by `since` (issue and PR comments per repository) and by id (new issues and PRs, issue events for the
   label, failed workflow runs), with ETags to stay inside the rate limit; catch-up after sleep is the same query.
-- [x] Allowlist by GitHub login; the refusal note is a public comment, as Orca's, so its text is kept short and neutral.
+- [x] Allowlist by GitHub's numeric account id (Settings takes logins, looked up on Save); the refusal note is a public
+  comment, as Orca's, so its text is kept short and neutral.
 - [x] A job started from GitHub gets a worktree on a branch named for the issue; its report is posted as a comment.
 
 ## Tests
@@ -62,10 +63,54 @@ A bot takes jobs from GitHub: a mention on an issue or PR, a label, a failed che
 - Settings: `stock-ui/settings-bots/sources/github.tsx` (setup help, repositories, label, failed checks), registered in
   `main.tsx`; the allowlist hint reads "GitHub logins". Native export regenerated.
 
+## Review fixes
+
+From [the review](../reports/code-review-261122-pi-bots-github.md) (lines at `c59e55c9`), all accepted by the lead. Each
+has a regression in `crates/perch-core/src/bots/sources/github/tests.rs` unless named otherwise.
+
+- **H1, ids not logins.** Every event's `sender_id` is GitHub's numeric account id; the login is `sender_name` only.
+  `BotAllowEntry` gained an optional `name` (protocol.rs and protocol.ts). Save looks up each new GitHub login with the
+  bot's own token (`server/bots.rs` `resolve_github_logins`, `github::resolve_allowlist`/`lookup_login`) and keeps
+  `{userId: <id>, name: <login>}`; a login GitHub does not have, or an organization, is refused and nothing is saved;
+  with no token yet Save says to set it first. An entry kept by login alone (from before) is kept as it was, never looked
+  up again, and matches no one (`bots::allowed`); Settings lists it under "GitHub logins to add again". Tests: a renamed
+  account keeps its place, a reused login with a new id does not (comments and failed runs), a kept login-only entry is
+  not looked up; `github.test.tsx` for the Settings side.
+- **H2, comment boundary.** The cursor is `{since, ids, page}`: the boundary time and the ids seen at it, which GitHub's
+  inclusive `since` returns again. The enrollment read pages the newest comments down to the end of that time; later
+  reads page on while pages are full, and resume from the last page when the 10-page limit stops them inside one time.
+  An ETag is kept only for a page that held the rest of the list. Tests: the historical boundary mention is not
+  delivered; a time shared across two pages is read through.
+- **H3, failed runs.** Each read asks `status=failure` runs created in the last 72 h (on the hour, so the ETag holds) and
+  keys each failing attempt `<run id>:<attempt>` (event `owner/name:run:<id>:<attempt>`), so an older run failing late
+  is seen and a rerun that fails again is a new job. The gate is the attempt's `triggering_actor` id. Known ceiling
+  (ponytail): a run failing more than 3 days after it was created is missed. Test from the review.
+- **H4, ETags.** Promoted only on `Source::committed(cursor)`, a new default-no-op trait method the engine calls after
+  `record_bot_events` succeeds (`server/bot_engine.rs` `poll`). Test: an uncommitted eventful read handed back its own
+  cursor sends no ETag.
+- **H5, writes.** Writes use a client with redirects off; `Posted` only on 201 with the new comment's `id`; a 3xx is
+  `Failed` (nothing made), any other success `Unknown`. Tests: 301 to a list endpoint (no GET follows), 200 list and 201
+  without id, plus the existing dropped connection.
+- **M1, run threads.** A pull request's run is answered on its one pull request in the watched repository (the run's
+  own list filtered by base repository id and head sha, else `pulls?head=<owner>:<branch>` filtered by base repository);
+  none or several is said in the event and its thread `owner/name!run-<id>` posts nothing (`Failed` with the reason).
+  A commit thread only for push, schedule and manual runs. Tests: fork PR, ambiguous association.
+- **M2, secondary limits.** A 429, or a 403 whose message says rate limit, without a usable header waits 60 s, doubling to
+  15 min while it repeats; headers are honoured. Reads and new posts share the wait; a post refused by it is `Failed`
+  (Retry is the person's). A permission 403 stays the repository-access problem.
+- **M3, case.** Repositories are lower-cased and deduplicated in settings, cursors (old keys folded in) and event ids.
+- **M4, per-repository progress.** A failing repository keeps its position and is named in the problem; the others'
+  events and positions are returned. A rate limit stops further calls and returns what was read. Tests in both orders.
+- **L1** Setup help and the access problem name Contents read and write for commit replies (still to be confirmed with
+  the opt-in live check). **L2** The hint is `gh-<n>-<repo>`, so the 48-character slug keeps the number. **L3** A label
+  shaped like a GitHub token is refused with a generic message.
+- Not done here: source problems in Settings (the lead wires them at the merge; `problem()` is ready). The branch's
+  earlier cursor shape (`comments` a string) is not read: unreleased, so no migration.
+
 ## Token vs the `gh` login
 
 - **Fine-grained token (taken).** Limited to the chosen repositories and permissions (Issues and Pull requests read and
-  write, Actions read), expires, revocable on its own, and kept by Perch in the Keychain or the 0600 file; the agent
+  write, Contents read and write for a reply on a commit, Actions read), expires, revocable on its own, and kept by Perch in the Keychain or the 0600 file; the agent
   never sees it. Works with every endpoint used here. Not with `/notifications` (GitHub does not serve it to
   fine-grained tokens), which is why the source polls per repository.
 - **`gh auth token` (not taken).** An OAuth token with the `repo` scope (often `workflow`, `read:org` too) over every

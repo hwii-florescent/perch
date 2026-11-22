@@ -22,7 +22,12 @@
         "html_url": "https://github.com/alice"
       },
       "pull_requests": [],
-      "html_url": "https://github.com/octo/app/actions/runs/903"
+      "html_url": "https://github.com/octo/app/actions/runs/903",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
     },
     {
       "id": 902,
@@ -48,14 +53,25 @@
         {
           "number": 13,
           "head": {
-            "ref": "fix-flaky"
+            "ref": "fix-flaky",
+            "sha": "feedbeef00"
           },
           "base": {
-            "ref": "main"
+            "ref": "main",
+            "repo": {
+              "id": 7,
+              "url": "https://api.github.com/repos/octo/app",
+              "name": "app"
+            }
           }
         }
       ],
-      "html_url": "https://github.com/octo/app/actions/runs/902"
+      "html_url": "https://github.com/octo/app/actions/runs/902",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
     },
     {
       "id": 901,
@@ -82,7 +98,12 @@
           "number": 15
         }
       ],
-      "html_url": "https://github.com/octo/app/actions/runs/901"
+      "html_url": "https://github.com/octo/app/actions/runs/901",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
     },
     {
       "id": 900,
@@ -104,7 +125,12 @@
         "html_url": "https://github.com/alice"
       },
       "pull_requests": [],
-      "html_url": "https://github.com/octo/app/actions/runs/900"
+      "html_url": "https://github.com/octo/app/actions/runs/900",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
     }
   ]
 }

@@ -741,7 +741,6 @@ fn connector(
 }
 
 /// What each of `bot_id`'s sources says is wrong with it, by kind, for Settings > Bots.
-// TODO(bots-merge): the Telegram connector's way to show a webhook or a refused token.
 pub(super) fn source_problems(
     app: &AppState,
     bot_id: &str,
