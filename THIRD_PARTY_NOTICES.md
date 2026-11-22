@@ -324,7 +324,8 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
     `vendor/gpui-kit/crates/shell/src/lib.rs`, `vendor/gpui-kit/crates/shell/src/spec.rs`,
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs` and
     `vendor/gpui-kit/crates/shell/src/materialize.rs`: an `image` whose source is an absolute
-    path draws that file only when it is a regular file of at most 8 MiB inside the calling
+    path draws that file only when it is a regular file of at most 10 MiB (exported as
+    `MAX_PICTURE_BYTES`, the size perch-core serves a staged picture up to) inside the calling
     script's read grant, links resolved; anything else draws nothing and reads nothing.
   - `vendor/gpui-kit/crates/shell/src/measure.rs` and `vendor/gpui-kit/crates/shell/src/view.rs`:
     the boxes `measure` keeps are each script copy's own (by the policy it runs under), and go

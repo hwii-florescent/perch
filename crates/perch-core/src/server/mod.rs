@@ -2218,8 +2218,7 @@ async fn clipboard_image_upload(
     if let Err(status) = authorize_request(&state, &peer, &headers, &params) {
         return (status, "device access denied").into_response();
     }
-    const MAX_BYTES: usize = 10 * 1024 * 1024;
-    if body.len() > MAX_BYTES {
+    if body.len() as u64 > crate::uploads::MAX_PICTURE_BYTES {
         return (StatusCode::PAYLOAD_TOO_LARGE, "image too large (max 10MB)").into_response();
     }
     let content_type = headers

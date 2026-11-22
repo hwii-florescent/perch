@@ -13,7 +13,7 @@
 //! are trivially inspectable.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -34,14 +34,55 @@ const PICTURE_TYPES: &[(&str, &str)] = &[
     ("webp", "image/webp"),
     ("bmp", "image/bmp"),
 ];
-/// The largest picture served back (the clipboard route's cap).
+/// The largest picture staged, served and drawn: the clipboard route accepts it, the upload route serves it, the
+/// native window fetches it (`chat_files.rs`) and its image engine reads it (`gpui_shell::MAX_PICTURE_BYTES`).
 pub const MAX_PICTURE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// A staged picture, opened once: the checks were made on this handle, so a file replaced or grown afterwards is
+/// not what [`StagedPicture::read`] returns.
+#[derive(Debug)]
+pub struct StagedPicture {
+    file: fs::File,
+    /// Where it was opened, with every link resolved.
+    pub path: PathBuf,
+    pub kind: &'static str,
+}
+
+impl StagedPicture {
+    /// Its bytes: at most [`MAX_PICTURE_BYTES`], an error for one more (it grew after the check).
+    pub fn read(self) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.file
+            .take(MAX_PICTURE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_PICTURE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "picture grew past its cap",
+            ));
+        }
+        Ok(bytes)
+    }
+}
+
+#[cfg(unix)]
+fn no_follow(options: &mut fs::OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.custom_flags(libc::O_NOFOLLOW);
+}
+
+#[cfg(not(unix))]
+fn no_follow(_options: &mut fs::OpenOptions) {}
 
 /// The picture at `path` if it is a file this core staged for an attachment: under `<home>/.perch/uploads` or
 /// `<home>/.perch/clipboard-images` once symlinks and `..` are resolved, with a picture extension (never SVG)
-/// and within [`MAX_PICTURE_BYTES`]. Returns where it is and its media type; None for anything else, so a path
-/// outside those folders is never read.
-pub fn staged_picture(home: &Path, path: &str) -> Option<(PathBuf, &'static str)> {
+/// and within [`MAX_PICTURE_BYTES`]. The two folders are not themselves resolved, so one that is a link (its whole
+/// target would otherwise be "staged") matches nothing. The file is opened once, without following a link at its
+/// end, and its type and size are checked on that handle. None for anything else, so a path outside those folders
+/// is never read.
+// ponytail: a folder on the way swapped for a link between the resolve and the open is not caught (that takes
+// write access to the owner's 0700 staging folders); an `openat` walk from the folder handle would close it.
+pub fn staged_picture(home: &Path, path: &str) -> Option<StagedPicture> {
     let path = Path::new(path);
     if !path.is_absolute() {
         return None;
@@ -56,18 +97,23 @@ pub fn staged_picture(home: &Path, path: &str) -> Option<(PathBuf, &'static str)
                 .find(|(name, _)| ext.eq_ignore_ascii_case(name))
         })?
         .1;
-    let staged = ["uploads", "clipboard-images"]
+    let home = fs::canonicalize(home).ok()?;
+    if !["uploads", "clipboard-images"]
         .iter()
-        .filter_map(|folder| fs::canonicalize(home.join(".perch").join(folder)).ok())
-        .any(|root| file.starts_with(root));
-    let metadata = fs::metadata(&file).ok()?;
-    (staged && metadata.is_file() && metadata.len() <= MAX_PICTURE_BYTES).then_some((file, kind))
-}
-
-/// `staged_picture` under this process's `$HOME`.
-pub fn staged_picture_here(path: &str) -> Option<(PathBuf, &'static str)> {
-    let home = std::env::var("HOME").ok()?;
-    staged_picture(Path::new(&home), path)
+        .any(|folder| file.starts_with(home.join(".perch").join(folder)))
+    {
+        return None;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    no_follow(&mut options);
+    let handle = options.open(&file).ok()?;
+    let metadata = handle.metadata().ok()?;
+    (metadata.is_file() && metadata.len() <= MAX_PICTURE_BYTES).then_some(StagedPicture {
+        file: handle,
+        path: file,
+        kind,
+    })
 }
 
 /// Reduce a client-supplied filename to something safe to join onto a
@@ -173,46 +219,39 @@ impl Drop for StagedUpload {
     fn drop(&mut self) {
         if let Some(path) = &self.path {
             let _ = fs::remove_file(path);
+            if let Some(dir) = path.parent() {
+                let _ = fs::remove_dir(dir);
+            }
         }
     }
 }
 
-/// Reserve without clobbering paths used by earlier turns.
+/// Reserve a path no earlier upload has had: each lives in a folder of its own (a fresh uuid) under the session's,
+/// so a name used again, even after the old copy was swept away, is never the same path, and a message that
+/// recorded the old path cannot come to show the new file. The name is kept as the file's basename.
 fn reserve(root: &Path, session_id: &str, name: &str) -> io::Result<(StagedUpload, fs::File)> {
     fs::create_dir_all(root)?;
     restrict_dir_permissions(root)?;
     cleanup_stale(root);
 
-    let dir = root.join(sanitize_session_id(session_id));
-    fs::create_dir_all(&dir)?;
+    let session = root.join(sanitize_session_id(session_id));
+    fs::create_dir_all(&session)?;
+    restrict_dir_permissions(&session)?;
+    let dir = session.join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir)?;
     restrict_dir_permissions(&dir)?;
 
-    let name = sanitize_filename(name);
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-        _ => (name.clone(), String::new()),
-    };
-    for attempt in 0..100 {
-        let candidate = if attempt == 0 {
-            name.clone()
-        } else {
-            format!("{stem}-{attempt}{ext}")
-        };
-        let path = dir.join(&candidate);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        restrict_file_options(&mut options);
-        let file = match options.open(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        };
-        return Ok((StagedUpload { path: Some(path) }, file));
+    let path = dir.join(sanitize_filename(name));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    restrict_file_options(&mut options);
+    match options.open(&path) {
+        Ok(file) => Ok((StagedUpload { path: Some(path) }, file)),
+        Err(error) => {
+            let _ = fs::remove_dir(&dir);
+            Err(error)
+        }
     }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "failed to allocate a unique upload path",
-    ))
 }
 
 /// Receive with constant memory, a 1 GiB bound and a 60-second idle timeout.
@@ -294,46 +333,121 @@ mod tests {
         let upload = put(uploads.join("shot.PNG"), b"png");
         let clip = put(clips.join("a.jpg"), b"jpg");
         let canonical = |path: &str| fs::canonicalize(path).unwrap();
-        assert_eq!(
-            staged_picture(&home, &upload),
-            Some((canonical(&upload), "image/png"))
-        );
-        assert_eq!(
-            staged_picture(&home, &clip),
-            Some((canonical(&clip), "image/jpeg"))
-        );
+        let seen = |path: &str| staged_picture(&home, path).map(|p| (p.path, p.kind));
+        assert_eq!(seen(&upload), Some((canonical(&upload), "image/png")));
+        assert_eq!(seen(&clip), Some((canonical(&clip), "image/jpeg")));
         // Not a picture, not in the folders, not absolute, not there, or out of them by `..` or a link.
-        assert_eq!(
-            staged_picture(&home, &put(uploads.join("notes.txt"), b"x")),
-            None
-        );
-        assert_eq!(
-            staged_picture(&home, &put(uploads.join("logo.svg"), b"<svg/>")),
-            None
-        );
+        assert_eq!(seen(&put(uploads.join("notes.txt"), b"x")), None);
+        assert_eq!(seen(&put(uploads.join("logo.svg"), b"<svg/>")), None);
         let outside = put(home.join("elsewhere/shot.png"), b"png");
-        assert_eq!(staged_picture(&home, &outside), None);
-        assert_eq!(staged_picture(&home, "s1/shot.PNG"), None);
-        assert_eq!(
-            staged_picture(&home, &uploads.join("gone.png").to_string_lossy()),
-            None
-        );
+        assert_eq!(seen(&outside), None);
+        assert_eq!(seen("s1/shot.PNG"), None);
+        assert_eq!(seen(&uploads.join("gone.png").to_string_lossy()), None);
         let dotted = format!("{}/../../elsewhere/shot.png", uploads.display());
-        assert_eq!(staged_picture(&home, &dotted), None);
+        assert_eq!(seen(&dotted), None);
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&outside, clips.join("link.png")).unwrap();
-            assert_eq!(
-                staged_picture(&home, &clips.join("link.png").to_string_lossy()),
-                None
-            );
+            assert_eq!(seen(&clips.join("link.png").to_string_lossy()), None);
         }
+        // The cap is inclusive: a picture of exactly that size is served, one byte more is not.
         let big = uploads.join("big.png");
-        fs::File::create(&big)
+        let file = fs::File::create(&big).unwrap();
+        file.set_len(MAX_PICTURE_BYTES).unwrap();
+        assert_eq!(
+            staged_picture(&home, &big.to_string_lossy())
+                .unwrap()
+                .read()
+                .unwrap()
+                .len() as u64,
+            MAX_PICTURE_BYTES
+        );
+        file.set_len(MAX_PICTURE_BYTES + 1).unwrap();
+        assert_eq!(seen(&big.to_string_lossy()), None);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// A staging folder that is a link must not make its whole target "staged".
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_folder_that_is_a_link_stages_nothing() {
+        let home = std::env::temp_dir().join(format!("perch-linked-root-{}", uuid::Uuid::new_v4()));
+        let target = home.join("elsewhere");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(home.join(".perch")).unwrap();
+        fs::write(target.join("secret.png"), b"png").unwrap();
+        for folder in ["uploads", "clipboard-images"] {
+            std::os::unix::fs::symlink(&target, home.join(".perch").join(folder)).unwrap();
+            let through = home.join(".perch").join(folder).join("secret.png");
+            assert!(
+                staged_picture(&home, &through.to_string_lossy()).is_none(),
+                "{folder}"
+            );
+            assert!(staged_picture(&home, &target.join("secret.png").to_string_lossy()).is_none());
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// The checks were made on the handle: a file replaced afterwards is not read, and one grown past the cap is refused.
+    #[test]
+    fn a_picture_replaced_or_grown_after_the_check_is_not_what_is_read() {
+        let home = std::env::temp_dir().join(format!("perch-grown-{}", uuid::Uuid::new_v4()));
+        let dir = home.join(".perch/uploads/s1");
+        fs::create_dir_all(&dir).unwrap();
+        let (shot, other) = (dir.join("shot.png"), dir.join("other.png"));
+        fs::write(&shot, b"checked").unwrap();
+        let opened = staged_picture(&home, &shot.to_string_lossy()).unwrap();
+        fs::write(&other, b"replacement").unwrap();
+        fs::rename(&other, &shot).unwrap();
+        assert_eq!(opened.read().unwrap(), b"checked");
+        let grown = dir.join("grown.png");
+        fs::write(&grown, b"small").unwrap();
+        let opened = staged_picture(&home, &grown.to_string_lossy()).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&grown)
             .unwrap()
             .set_len(MAX_PICTURE_BYTES + 1)
             .unwrap();
-        assert_eq!(staged_picture(&home, &big.to_string_lossy()), None);
+        assert_eq!(
+            opened.read().unwrap_err().kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// A name used again after its old copy was swept is a new path, so a message that recorded the old one
+    /// cannot come to show the new picture.
+    #[tokio::test]
+    async fn a_name_used_again_after_expiry_is_never_the_same_path() {
+        let home = std::env::temp_dir().join(format!("perch-reuse-{}", uuid::Uuid::new_v4()));
+        let root = home.join(".perch/uploads");
+        let first = receive_at(&root, "sess", "shot.png", &b"one"[..], 100)
+            .await
+            .unwrap()
+            .persist();
+        let twin = receive_at(&root, "sess", "shot.png", &b"two"[..], 100)
+            .await
+            .unwrap()
+            .persist();
+        assert_ne!(first, twin);
+        fs::remove_dir_all(root.join("sess")).unwrap();
+        let later = receive_at(&root, "sess", "shot.png", &b"three"[..], 100)
+            .await
+            .unwrap()
+            .persist();
+        for path in [&first, &twin] {
+            assert_ne!(path, &later);
+            assert!(staged_picture(&home, &path.to_string_lossy()).is_none());
+        }
+        assert_eq!(later.file_name().unwrap(), "shot.png");
+        assert_eq!(
+            staged_picture(&home, &later.to_string_lossy())
+                .unwrap()
+                .read()
+                .unwrap(),
+            b"three"
+        );
         let _ = fs::remove_dir_all(&home);
     }
 
@@ -349,7 +463,8 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(&first).unwrap(), b"one");
         assert_eq!(fs::read(second.path()).unwrap(), b"two");
-        assert_eq!(second.path().file_name().unwrap(), "shot-1.png");
+        assert_eq!(second.path().file_name().unwrap(), "shot.png");
+        assert_ne!(second.path(), first);
         let temporary = second.path().to_path_buf();
         drop(second);
         assert!(!temporary.exists());
@@ -364,7 +479,11 @@ mod tests {
                     .kind(),
                 kind
             );
-            assert!(!root.join("sess-1/bad.bin").exists());
+            assert_eq!(
+                fs::read_dir(root.join("sess-1")).unwrap().count(),
+                1,
+                "only the first upload's folder"
+            );
         }
         #[cfg(unix)]
         {
@@ -382,13 +501,15 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-upload-test-{}", uuid::Uuid::new_v4()));
         let (mut writer, reader) = tokio::io::duplex(16);
         writer.write_all(b"partial").await.unwrap();
-        assert!(tokio::time::timeout(
-            Duration::from_millis(20),
-            receive_at(&root, "sess", "partial.bin", reader, 100)
-        )
-        .await
-        .is_err());
-        assert!(!root.join("sess/partial.bin").exists());
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(20),
+                receive_at(&root, "sess", "partial.bin", reader, 100)
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(fs::read_dir(root.join("sess")).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// The largest picture copied for a preview: what the engine draws from a file (`file_image::MAX_BYTES`).
-const MAX_PREVIEW: u64 = 8 * 1024 * 1024;
+/// The largest picture copied for a preview: what the core serves and the engine draws from a file, one cap.
+use perch_core::uploads::MAX_PICTURE_BYTES as MAX_PREVIEW;
 /// Copies older than this go the next time one is made.
 const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -190,6 +190,27 @@ mod tests {
         assert_eq!(std::fs::read_dir(&previews).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&previews);
         assert_eq!(asked, 2);
+    }
+
+    /// One cap for the core's route, this fetch and the engine's file reader: a picture of exactly that size is
+    /// previewed, one byte more is not, and the engine reads what the core serves.
+    #[test]
+    fn the_preview_cap_is_the_cores_and_the_engines() {
+        assert_eq!(
+            gpui_shell::MAX_PICTURE_BYTES,
+            perch_core::uploads::MAX_PICTURE_BYTES
+        );
+        let dir = std::env::temp_dir().join(format!("perch-chat-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let previews = dir.join("previews");
+        let picture = dir.join("big.png");
+        let file = std::fs::File::create(&picture).unwrap();
+        file.set_len(MAX_PREVIEW).unwrap();
+        assert!(described(&picture, Some(&previews))["preview"].is_string());
+        file.set_len(MAX_PREVIEW + 1).unwrap();
+        assert!(described(&picture, Some(&previews))["preview"].is_null());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

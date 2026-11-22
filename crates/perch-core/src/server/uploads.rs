@@ -120,11 +120,12 @@ pub(super) async fn attachment_preview(
 }
 
 async fn picture_response(home: &std::path::Path, path: &str) -> axum::response::Response {
-    let Some((file, kind)) = crate::uploads::staged_picture(home, path) else {
+    let Some(picture) = crate::uploads::staged_picture(home, path) else {
         return (StatusCode::NOT_FOUND, "no such staged picture").into_response();
     };
-    match tokio::fs::read(&file).await {
-        Ok(bytes) => (
+    let kind = picture.kind;
+    match tokio::task::spawn_blocking(move || picture.read()).await {
+        Ok(Ok(bytes)) => (
             [
                 (axum::http::header::CONTENT_TYPE, kind),
                 (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
@@ -133,7 +134,7 @@ async fn picture_response(home: &std::path::Path, path: &str) -> axum::response:
             bytes,
         )
             .into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "no such staged picture").into_response(),
+        _ => (StatusCode::NOT_FOUND, "no such staged picture").into_response(),
     }
 }
 

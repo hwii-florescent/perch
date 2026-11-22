@@ -899,7 +899,7 @@ fn transcript_in(
         let pictures: Vec<Option<NativeUiAttachment>> = listed
             .iter()
             .map(|source| {
-                let (file, _) = crate::uploads::staged_picture(home?, source)?;
+                let file = crate::uploads::staged_picture(home?, source)?.path;
                 Some(NativeUiAttachment {
                     path: file.to_string_lossy().into_owned(),
                     name: file.file_name()?.to_string_lossy().into_owned(),

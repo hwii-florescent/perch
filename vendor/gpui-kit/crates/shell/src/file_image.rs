@@ -14,8 +14,9 @@ use std::{cell::RefCell, collections::HashMap, io::Read, path::Path, sync::Arc, 
 
 use crate::capability::{Access, Capabilities};
 
-/// The largest picture read, as a document image may be.
-pub(crate) const MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// The largest picture read: what perch-core stages and serves (`uploads::MAX_PICTURE_BYTES`), so one that is
+/// served is one that is drawn. A document image may be as large.
+pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Pictures already read, by the path named and the file's size and change time, so a script
 /// that describes its tree every frame does not read the file every frame, and an edited file
