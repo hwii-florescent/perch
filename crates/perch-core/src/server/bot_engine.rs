@@ -492,6 +492,13 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
             std::fs::create_dir_all(&dir).ok()?;
             Arc::new(FakeSource::in_dir(dir))
         }
+        crate::bots::sources::github::KIND => {
+            Arc::new(crate::bots::sources::github::GithubSource::for_bot(
+                app.secrets.clone(),
+                app.db.clone(),
+                bot_id,
+            ))
+        }
         _ => return None,
     };
     sources.insert(key, made.clone());

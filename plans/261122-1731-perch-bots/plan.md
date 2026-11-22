@@ -55,7 +55,7 @@ worktrees; the core holds every token and posts the agent's replies. Brainstorm 
 | 3 | [Telegram](./phase-03-telegram-connector.md) | 2 | pending |
 | 4 | [Slack](./phase-04-slack-connector.md) | 2 | pending |
 | 5 | [Schedules](./phase-05-schedules.md) | 2 | pending |
-| 6 | [GitHub](./phase-06-github-connector.md) | 2 | pending |
+| 6 | [GitHub](./phase-06-github-connector.md) | 2 | done |
 | 7 | [Linear](./phase-07-linear-connector.md) | 2 | pending |
 
 **Review gate (owner, 2026-11-22):** after each major phase, a Pi sub-session on `openai/gpt-6.2-sol` at high effort

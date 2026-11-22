@@ -14,6 +14,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! `perch mod clone stock:settings-bots` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useState } from "react";
+import GithubSource from "./sources/github.js";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState } from "@perch/sdk";
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
 /** Why Start waits while Perch cannot tell whether the bot runs (the core refuses it with the same words). */
@@ -22,7 +23,7 @@ export const SOURCES = [
     { kind: "telegram", label: "Telegram", slots: [{ slot: "botToken", label: "Bot token" }], idHint: "Telegram user ids" },
     { kind: "slack", label: "Slack", slots: [{ slot: "appToken", label: "App-level token" }, { slot: "botToken", label: "Bot token" }], idHint: "Slack member ids" },
     { kind: "schedule", label: "Schedule", slots: [], idHint: "" },
-    { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub user ids" },
+    { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub logins" },
     { kind: "linear", label: "Linear", slots: [{ slot: "apiKey", label: "API key" }], idHint: "Linear user ids" },
 ];
 const APPROVALS = [
@@ -228,6 +229,10 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                                         _jsx("span", { children: "Use" })
                                     ]
                                 })
+                            }),
+                            has(kind) && kind === "github" && _jsx(GithubSource, {
+                                draft: draft,
+                                setDraft: setDraft
                             }),
                             has(kind) && idHint && _jsx(SettingRow, {
                                 title: `Who can ask on ${label}`,

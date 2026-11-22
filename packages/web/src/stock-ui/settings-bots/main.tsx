@@ -12,6 +12,7 @@
 //! `perch mod clone stock:settings-bots` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useState } from "react";
+import GithubSource from "./sources/github";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
@@ -22,7 +23,7 @@ export const SOURCES: { kind: string; label: string; slots: { slot: string; labe
   { kind: "telegram", label: "Telegram", slots: [{ slot: "botToken", label: "Bot token" }], idHint: "Telegram user ids" },
   { kind: "slack", label: "Slack", slots: [{ slot: "appToken", label: "App-level token" }, { slot: "botToken", label: "Bot token" }], idHint: "Slack member ids" },
   { kind: "schedule", label: "Schedule", slots: [], idHint: "" },
-  { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub user ids" },
+  { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub logins" },
   { kind: "linear", label: "Linear", slots: [{ slot: "apiKey", label: "API key" }], idHint: "Linear user ids" },
 ];
 const APPROVALS = [
@@ -135,6 +136,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
             <span>Use</span>
           </label>
         </SettingRow>
+        {has(kind) && kind === "github" && <GithubSource draft={draft} setDraft={setDraft} />}
         {has(kind) && idHint && <SettingRow title={`Who can ask on ${label}`} description={`${idHint}, separated by commas. Anyone else gets a short note to ask you.`}>
           <input type="text" className={inputWide} aria-label={`Who can ask on ${label}`} data-testid={`bot-allow-${kind}`} value={idText[kind] ?? ""} onChange={(event) => setIds(kind, event.target.value)} />
         </SettingRow>}

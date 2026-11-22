@@ -9,6 +9,7 @@
 use crate::protocol::{BotAllowEntry, BotDraft, BotSource};
 
 pub mod source;
+pub mod sources;
 
 pub const APPROVALS: [&str; 2] = ["ask", "start"];
 pub const POSTINGS: [&str; 2] = ["now", "outbox"];
@@ -57,8 +58,11 @@ pub fn allowed(bot: &BotDraft, source: &str, sender_id: &str) -> bool {
 /// The non-secret settings each source takes, by name. None yet: a connector adds its typed fields
 /// here (and checks their values in `validate`) when it needs them. Anything else is refused, so a
 /// token cannot ride along in a source's settings, however it is named or nested.
-fn config_fields(_source: &str) -> &'static [&'static str] {
-    &[]
+fn config_fields(source: &str) -> &'static [&'static str] {
+    match source {
+        sources::github::KIND => sources::github::CONFIG_FIELDS,
+        _ => &[],
+    }
 }
 
 fn has_control(text: &str) -> bool {
@@ -127,6 +131,9 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
                 "The {} source has a setting Perch does not take. Tokens go in the token fields, which Perch keeps in its secret store.",
                 source.kind
             ));
+        }
+        if source.kind == sources::github::KIND {
+            sources::github::check_config(fields)?;
         }
         if config.to_string().len() > MAX_CONFIG_BYTES {
             return Err(format!(
