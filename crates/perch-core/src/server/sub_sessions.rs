@@ -324,7 +324,7 @@ pub(super) async fn start(
     }
 
     let mut cwd = lead.cwd.clone();
-    if request.worktree {
+    if request.worktree || leads_a_bot(app, &caller.session_id) {
         let name = checkout_name(request.name.as_deref(), &request.task);
         cwd = place_in_worktree(app, &row, &workspace, &name, None).await?;
     }
@@ -360,6 +360,13 @@ pub(super) async fn start(
             Err(fail(StatusCode::BAD_GATEWAY, launch_error.message))
         }
     }
+}
+
+/// Whether `lead` is a bot's lead: each of its jobs runs in its own worktree, asked for or not
+/// (docs/DECISIONS.md "Perch bots"), so a bot never changes the owner's checkout. An unreadable bot
+/// record counts as one: a job is never put in the shared checkout on uncertainty.
+pub(super) fn leads_a_bot(app: &AppState, lead: &str) -> bool {
+    !matches!(app.db.bot_approval_for_lead(lead), Ok(None))
 }
 
 /// A child that was recorded and then confirmed never to have started leaves nothing behind.

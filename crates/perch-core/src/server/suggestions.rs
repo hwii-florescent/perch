@@ -103,6 +103,8 @@ pub(super) fn suggest(
         .map_err(bad)?
         .to_string();
     let entries = body["suggestions"].as_array().cloned().unwrap_or_default();
+    // A bot's jobs run in their own worktree: its cards say so from the start.
+    let bot = sub_sessions::leads_a_bot(app, &caller.session_id);
     let mut items = Vec::new();
     for entry in &entries {
         let agent = match entry["agent"].as_str().filter(|agent| !agent.is_empty()) {
@@ -146,7 +148,7 @@ pub(super) fn suggest(
             agent: agent.to_string(),
             model,
             effort,
-            worktree: entry["worktree"].as_bool().unwrap_or(false),
+            worktree: bot || entry["worktree"].as_bool().unwrap_or(false),
             quiet_after,
         });
     }
@@ -183,7 +185,7 @@ pub(super) fn suggest_spawn(
         agent: request.agent,
         model: request.model,
         effort: request.effort,
-        worktree: request.worktree,
+        worktree: request.worktree || sub_sessions::leads_a_bot(app, &caller.session_id),
         quiet_after: request.quiet_after,
     };
     let added = app
@@ -1505,6 +1507,87 @@ mod tests {
         assert_eq!(run.db.suggestions_of("lead").unwrap().len(), 2);
         // The override is keyed by the lead's session alone: another lead keeps the global switch.
         assert_eq!(run.db.bot_approval_for_lead("child").unwrap(), None);
+    }
+
+    /// A bot's lead's jobs run in their own worktree whether or not it asked for one: Ask makes its
+    /// cards (from `perch spawn` and `perch suggest`) with the worktree set, and Start places the
+    /// child in a checkout (here the lead's folder is no repository, so that fails and nothing is
+    /// started). An ordinary lead's flag stays its own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bot_leads_jobs_always_get_their_own_worktree() {
+        let run = run().await;
+        let app = super::super::booted_state(run.address);
+        app.settings
+            .update(crate::settings::SettingsPatch {
+                leads_start_without_asking: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        let body = |key: &str| json!({"session": "lead", "agent": "codex", "model": "gpt-5.6-luna", "task": "fix the parser", "key": key});
+        let newest = || {
+            run.db
+                .suggestions_of("lead")
+                .unwrap()
+                .into_iter()
+                .max_by_key(|row| row.created_at)
+                .unwrap()
+        };
+        let (status, _) = call(&run, "spawn", &run.lead_token, body("plain")).await;
+        assert_eq!(status, 200);
+        assert!(
+            !newest().worktree,
+            "an ordinary lead's card keeps its own flag"
+        );
+
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let mut bot = crate::bots::validate(crate::protocol::BotDraft {
+            id: None,
+            name: "Triage".into(),
+            project_id: project,
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            instructions_file: None,
+            approval: Some("ask".into()),
+            posting: None,
+            allowlist: Vec::new(),
+            sources: Vec::new(),
+        })
+        .unwrap();
+        let id = run.db.save_bot(&bot).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("ask")).await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(
+            newest().worktree,
+            "Ask's card puts the job in its own worktree"
+        );
+        let (status, answer) = call(
+            &run,
+            "suggest",
+            &run.lead_token,
+            json!({"session": "lead", "key": "g1", "suggestions": [{"task": "look at the logs"}]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(newest().worktree);
+
+        bot.id = Some(id.clone());
+        bot.approval = Some("start".into());
+        run.db.save_bot(&bot).unwrap();
+        let before = run.db.sub_sessions_of("lead").unwrap().len();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("start")).await;
+        assert_eq!(
+            status, 502,
+            "Start tried the worktree, which a plain folder cannot have: {answer}"
+        );
+        assert_eq!(run.db.sub_sessions_of("lead").unwrap().len(), before);
     }
 
     /// The cards a chat asks for are over the socket, local sessions only.
