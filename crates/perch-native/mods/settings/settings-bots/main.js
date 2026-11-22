@@ -302,20 +302,24 @@ export default function BotsSettings(props) {
             "data-testid": "settings-bots",
             children: "This computer\u2019s Perch core does not run bots. Update it to use them."
         });
+    // The question follows the list while it is open: a sub-session that starts or ends meanwhile changes it, and the
+    // answer carries the count it showed, so the core refuses a choice made against another.
+    const askedBot = asking && (bots?.find((bot) => bot.id === asking.bot.id) ?? asking.bot);
     const ask = (bot, action) => {
         if (action === "stop" && !bot.subSessions)
-            actions.stop(bot.id, false);
+            actions.stop(bot.id, false, 0);
         else
             setAsking({ bot, action });
     };
     const answer = (stopSubSessions) => {
-        if (!asking)
+        if (!asking || !askedBot)
             return;
+        const count = askedBot.subSessions ?? 0;
         if (asking.action === "stop")
-            actions.stop(asking.bot.id, stopSubSessions);
+            actions.stop(askedBot.id, stopSubSessions, count);
         else
-            actions.remove(asking.bot.id, stopSubSessions);
-        if (asking.action === "delete" && draft?.id === asking.bot.id)
+            actions.remove(askedBot.id, stopSubSessions, count);
+        if (asking.action === "delete" && draft?.id === askedBot.id)
             setDraft(null);
         setAsking(null);
     };
@@ -410,9 +414,9 @@ export default function BotsSettings(props) {
                             children: "New bot"
                         })
                     })] }),
-            asking && (asking.bot.subSessions
+            asking && askedBot && (askedBot.subSessions
                 ? _jsx(ConfirmDialog, {
-                    message: `${asking.action === "stop" ? "Stop" : "Delete"} "${asking.bot.name}"?\n\nIt has ${asking.bot.subSessions === 1 ? "1 sub-session" : `${asking.bot.subSessions} sub-sessions`}: keep them running as sessions where it was, or close them too once it has stopped.`,
+                    message: `${asking.action === "stop" ? "Stop" : "Delete"} "${askedBot.name}"?\n\nIt has ${askedBot.subSessions === 1 ? "1 sub-session" : `${askedBot.subSessions} sub-sessions`}: keep them running as sessions where it was, or close them too once it has stopped.`,
                     confirmLabel: "Keep them as sessions",
                     onCancel: () => setAsking(null),
                     onConfirm: () => answer(false),
@@ -425,7 +429,7 @@ export default function BotsSettings(props) {
                     })
                 })
                 : _jsx(ConfirmDialog, {
-                    message: `Delete "${asking.bot.name}"?\n\nIts session and transcript stay; its tokens are removed from Perch.`,
+                    message: `Delete "${askedBot.name}"?\n\nIts session and transcript stay; its tokens are removed from Perch.`,
                     confirmLabel: "Delete",
                     onCancel: () => setAsking(null),
                     onConfirm: () => answer(false)

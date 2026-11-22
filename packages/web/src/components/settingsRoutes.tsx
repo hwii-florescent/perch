@@ -258,6 +258,22 @@ export function DevicesSettings() {
   return <StockRoute name="settings-devices" props={props} stock={DevicesPage} exact={isMobile} />;
 }
 
+/** What Settings > Bots asks again on besides `bots.changed`: each bot's lead and its sub-sessions as the session list
+ * shows them, so a child that starts, ends or is kept, or a lead whose agent quits, is seen while the page is open.
+ * Null until the bots are listed. */
+export function botsLifecycleKey(
+  bots: { leadSessionId?: string }[] | null,
+  sessions: { id: string; status: string; parentSessionId?: string; chatProviderId?: string }[],
+): string | null {
+  if (!bots) return null;
+  const leads = new Set(bots.flatMap((bot) => (bot.leadSessionId ? [bot.leadSessionId] : [])));
+  return sessions
+    .filter((session) => leads.has(session.id) || (session.parentSessionId !== undefined && leads.has(session.parentSessionId)))
+    .map((session) => [session.id, session.parentSessionId ?? "", session.status, session.chatProviderId ?? ""].join(":"))
+    .sort()
+    .join("|");
+}
+
 /** Settings > Bots (`stock:settings-bots`): the core's bots over the socket (`bots.*`, capability `bots.v1`). Every
  * answer is the whole list; `bots.changed` from another window asks again. A token is sent once in
  * `bots.secret.set` and only whether one is set comes back. */
@@ -294,6 +310,13 @@ export function BotsSettings() {
     return off;
   }, [refresh]);
   useEffect(() => { if (connected && available) refresh(); else setBots(null); }, [connected, available, refresh]);
+  const sessions = usePerchStore((s) => s.sessions);
+  const lifecycle = botsLifecycleKey(bots, sessions);
+  const seenLifecycle = useRef<string | null>(null);
+  useEffect(() => {
+    if (seenLifecycle.current !== null && lifecycle !== null && lifecycle !== seenLifecycle.current) refresh();
+    seenLifecycle.current = lifecycle;
+  }, [lifecycle, refresh]);
   const props: BotsSettingsProps = {
     connected, available, bots, error,
     projects: projects.filter((project) => (project.hostId ?? "local") === "local").map((project) => ({ id: project.id, name: project.name || project.path })),
@@ -310,8 +333,8 @@ export function BotsSettings() {
         return { set: answer.set, error: answer.error };
       },
       start: (botId) => { void send({ type: "bots.start", botId }).then(settle); },
-      stop: (botId, stopSubSessions) => { void send({ type: "bots.stop", botId, stopSubSessions }).then(settle); },
-      remove: (botId, stopSubSessions) => { void send({ type: "bots.delete", botId, stopSubSessions }).then(settle); },
+      stop: (botId, stopSubSessions, subSessions) => { void send({ type: "bots.stop", botId, stopSubSessions, subSessions }).then(settle); },
+      remove: (botId, stopSubSessions, subSessions) => { void send({ type: "bots.delete", botId, stopSubSessions, subSessions }).then(settle); },
       refresh,
     },
   };

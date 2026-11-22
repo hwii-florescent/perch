@@ -2408,8 +2408,9 @@ declare module "@perch/sdk" {
       /** Keeps a token (`value`) or removes it (null); resolves with whether one is set now. */
       setSecret(botId: string, source: string, slot: string, value: string | null): Promise<{ set: boolean; error?: string }>;
       start(botId: string): void;
-      stop(botId: string, stopSubSessions: boolean): void;
-      remove(botId: string, stopSubSessions: boolean): void;
+      /** `subSessions`: the count the choice was made against (the question's); the core refuses it if that changed. */
+      stop(botId: string, stopSubSessions: boolean, subSessions?: number): void;
+      remove(botId: string, stopSubSessions: boolean, subSessions?: number): void;
       refresh(): void;
     };
   }

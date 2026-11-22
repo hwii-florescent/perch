@@ -1771,6 +1771,9 @@ export interface BotsStopMessage {
   requestId: string;
   botId: string;
   stopSubSessions?: boolean;
+  /** How many live sub-sessions the choice was made against (the listing's `subSessions`); a different count now
+   * refuses it, so the person chooses again. */
+  subSessions?: number;
 }
 
 /** Stop a bot and forget it and its secrets; refused while the stop is not confirmed. Answered with `bots.state`. */
@@ -1779,6 +1782,9 @@ export interface BotsDeleteMessage {
   requestId: string;
   botId: string;
   stopSubSessions?: boolean;
+  /** How many live sub-sessions the choice was made against (the listing's `subSessions`); a different count now
+   * refuses it, so the person chooses again. */
+  subSessions?: number;
 }
 
 /** Reply to every `bots.*` request but `bots.secret.set`: all bots, `saved` (the id a save kept) and `error`. */

@@ -1085,11 +1085,19 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
     ("bots.start", &[("botId", Field::Text)]),
     (
         "bots.stop",
-        &[("botId", Field::Text), ("stopSubSessions", Field::Flag)],
+        &[
+            ("botId", Field::Text),
+            ("stopSubSessions", Field::Flag),
+            ("subSessions", Field::MaybeCount),
+        ],
     ),
     (
         "bots.delete",
-        &[("botId", Field::Text), ("stopSubSessions", Field::Flag)],
+        &[
+            ("botId", Field::Text),
+            ("stopSubSessions", Field::Flag),
+            ("subSessions", Field::MaybeCount),
+        ],
     ),
     (
         "memory.get",
@@ -1183,6 +1191,8 @@ enum Field {
     MaybeFlag,
     /// A set of fields, passed on whole for the core to check (a bot being saved).
     Object,
+    /// A whole number of things, or null to leave it out.
+    MaybeCount,
 }
 
 /// The frame for question `kind` with `args`' fields, checked against [`ASKS`] (its request
@@ -1294,6 +1304,8 @@ pub fn ask_frame(kind: &str, args: &Value) -> Result<Value, String> {
             Field::Flag => Some(value.as_bool().ok_or_else(bad)?.into()),
             Field::MaybeFlag if value.is_null() => None,
             Field::MaybeFlag => Some(value.as_bool().ok_or_else(bad)?.into()),
+            Field::MaybeCount if value.is_null() => None,
+            Field::MaybeCount => Some(value.as_u64().ok_or_else(bad)?.into()),
             Field::Object if value.is_object() => Some(value.clone()),
             Field::Object => return Err(bad()),
             Field::Scope => Some(
@@ -1371,6 +1383,7 @@ impl Field {
             Field::Texts => "a list of text",
             Field::Scope => "\"project\" or \"workspace\"",
             Field::Object => "a set of fields",
+            Field::MaybeCount => "a whole number or null",
         }
     }
 }
@@ -2196,7 +2209,10 @@ mod tests {
                 json!({"botId": "b", "source": "telegram", "slot": "botToken", "value": null}),
             ),
             ("bots.start", json!({"botId": "b"})),
-            ("bots.stop", json!({"botId": "b", "stopSubSessions": true})),
+            (
+                "bots.stop",
+                json!({"botId": "b", "stopSubSessions": true, "subSessions": 2}),
+            ),
             (
                 "bots.delete",
                 json!({"botId": "b", "stopSubSessions": false}),

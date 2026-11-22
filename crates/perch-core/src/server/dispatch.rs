@@ -320,12 +320,14 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             request_id,
             bot_id,
             stop_sub_sessions,
-        } => super::bots::handle_stop(state, request_id, bot_id, stop_sub_sessions),
+            sub_sessions,
+        } => super::bots::handle_stop(state, request_id, bot_id, stop_sub_sessions, sub_sessions),
         ClientMessage::BotsDelete {
             request_id,
             bot_id,
             stop_sub_sessions,
-        } => super::bots::handle_delete(state, request_id, bot_id, stop_sub_sessions),
+            sub_sessions,
+        } => super::bots::handle_delete(state, request_id, bot_id, stop_sub_sessions, sub_sessions),
         ClientMessage::InstructionsGet {
             request_id,
             scope,

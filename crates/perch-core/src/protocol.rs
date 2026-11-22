@@ -1816,6 +1816,11 @@ pub enum ClientMessage {
         bot_id: String,
         #[serde(default)]
         stop_sub_sessions: bool,
+        /// How many live sub-sessions the person's choice was made against (`subSessions` of the
+        /// listing they saw). A different count now refuses the request, so they choose again. Older
+        /// clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub_sessions: Option<u32>,
     },
 
     /// Stop a bot (as `bots.stop`) and forget it and its secrets. Refused while its stop is not
@@ -1826,6 +1831,11 @@ pub enum ClientMessage {
         bot_id: String,
         #[serde(default)]
         stop_sub_sessions: bool,
+        /// How many live sub-sessions the person's choice was made against (`subSessions` of the
+        /// listing they saw). A different count now refuses the request, so they choose again. Older
+        /// clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub_sessions: Option<u32>,
     },
 
     /// Save a Project's or Workspace's Instructions (text and reference folders). New sessions

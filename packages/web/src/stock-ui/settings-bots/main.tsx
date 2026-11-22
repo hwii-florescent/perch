@@ -158,15 +158,19 @@ export default function BotsSettings(props: BotsSettingsProps) {
   const [asking, setAsking] = useState<{ bot: SettingsBot; action: "stop" | "delete" } | null>(null);
   const { select, danger, muted, primary } = settingsClass;
   if (!available) return <p className={muted} role="status" data-testid="settings-bots">This computer’s Perch core does not run bots. Update it to use them.</p>;
+  // The question follows the list while it is open: a sub-session that starts or ends meanwhile changes it, and the
+  // answer carries the count it showed, so the core refuses a choice made against another.
+  const askedBot = asking && (bots?.find((bot) => bot.id === asking.bot.id) ?? asking.bot);
   const ask = (bot: SettingsBot, action: "stop" | "delete") => {
-    if (action === "stop" && !bot.subSessions) actions.stop(bot.id, false);
+    if (action === "stop" && !bot.subSessions) actions.stop(bot.id, false, 0);
     else setAsking({ bot, action });
   };
   const answer = (stopSubSessions: boolean) => {
-    if (!asking) return;
-    if (asking.action === "stop") actions.stop(asking.bot.id, stopSubSessions);
-    else actions.remove(asking.bot.id, stopSubSessions);
-    if (asking.action === "delete" && draft?.id === asking.bot.id) setDraft(null);
+    if (!asking || !askedBot) return;
+    const count = askedBot.subSessions ?? 0;
+    if (asking.action === "stop") actions.stop(askedBot.id, stopSubSessions, count);
+    else actions.remove(askedBot.id, stopSubSessions, count);
+    if (asking.action === "delete" && draft?.id === askedBot.id) setDraft(null);
     setAsking(null);
   };
   const editing = draft && <Editor key={draft.id ?? "new"} draft={draft} setDraft={setDraft} saved={bots?.find((bot) => bot.id === draft.id)} props={props} onDone={() => setDraft(null)} />;
@@ -193,16 +197,16 @@ export default function BotsSettings(props: BotsSettingsProps) {
         <button type="button" className={primary} data-testid="bot-new" disabled={!connected || bots === null} onClick={() => setDraft(blank(projects, agents))}>New bot</button>
       </div>
     </>}
-    {asking && (asking.bot.subSessions
+    {asking && askedBot && (askedBot.subSessions
       ? <ConfirmDialog
-          message={`${asking.action === "stop" ? "Stop" : "Delete"} "${asking.bot.name}"?\n\nIt has ${asking.bot.subSessions === 1 ? "1 sub-session" : `${asking.bot.subSessions} sub-sessions`}: keep them running as sessions where it was, or close them too once it has stopped.`}
+          message={`${asking.action === "stop" ? "Stop" : "Delete"} "${askedBot.name}"?\n\nIt has ${askedBot.subSessions === 1 ? "1 sub-session" : `${askedBot.subSessions} sub-sessions`}: keep them running as sessions where it was, or close them too once it has stopped.`}
           confirmLabel="Keep them as sessions"
           onCancel={() => setAsking(null)}
           onConfirm={() => answer(false)}>
           <button type="button" className="mb-4 block text-sm underline" data-testid="bot-stop-sub-sessions" onClick={() => answer(true)}>Close all sub-sessions</button>
         </ConfirmDialog>
       : <ConfirmDialog
-          message={`Delete "${asking.bot.name}"?\n\nIts session and transcript stay; its tokens are removed from Perch.`}
+          message={`Delete "${askedBot.name}"?\n\nIts session and transcript stay; its tokens are removed from Perch.`}
           confirmLabel="Delete"
           onCancel={() => setAsking(null)}
           onConfirm={() => answer(false)} />)}

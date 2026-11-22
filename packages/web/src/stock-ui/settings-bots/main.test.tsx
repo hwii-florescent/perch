@@ -99,10 +99,21 @@ it("Stop and Delete of a bot with sub-sessions ask what becomes of them", () => 
   act(() => t.button("Stop").click());
   expect(t.actions.stop).not.toHaveBeenCalled();
   act(() => t.q("bot-stop-sub-sessions")!.click());
-  expect(t.actions.stop).toHaveBeenCalledWith("b1", true);
+  expect(t.actions.stop).toHaveBeenCalledWith("b1", true, 2);
   act(() => t.button("Delete").click());
   act(() => t.button("Keep them as sessions").click());
-  expect(t.actions.remove).toHaveBeenCalledWith("b1", false);
+  expect(t.actions.remove).toHaveBeenCalledWith("b1", false, 2);
+  t.done();
+});
+
+it("a sub-session that appears while Delete asks changes the question, and the answer carries the count it showed", () => {
+  const t = mount({ bots: [bot({ state: "running", subSessions: 0 })] });
+  act(() => t.button("Delete").click());
+  expect(document.body.textContent).toContain("Its session and transcript stay");
+  t.render({ bots: [bot({ state: "running", subSessions: 1 })] });
+  expect(document.body.textContent).toContain("It has 1 sub-session");
+  act(() => t.q("bot-stop-sub-sessions")!.click());
+  expect(t.actions.remove).toHaveBeenCalledWith("b1", true, 1);
   t.done();
 });
 

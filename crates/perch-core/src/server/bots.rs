@@ -73,12 +73,7 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
                 })
         })
         .collect();
-    let sub_sessions = bot.lead_session_id.as_deref().map_or(0, |lead| {
-        app.db
-            .sub_sessions_of(lead)
-            .map(|rows| rows.iter().filter(|row| row.state.is_live()).count() as u32)
-            .unwrap_or(0)
-    });
+    let sub_sessions = live_children(app, &bot);
     let BotDraft {
         name,
         project_id,
@@ -108,6 +103,29 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
         state,
         secrets,
         sub_sessions,
+    }
+}
+
+/// The lead's live sub-sessions, as a listing counts them for the question Stop and Delete ask.
+fn live_children(app: &AppState, bot: &BotRow) -> u32 {
+    bot.lead_session_id.as_deref().map_or(0, |lead| {
+        app.db
+            .sub_sessions_of(lead)
+            .map(|rows| rows.iter().filter(|row| row.state.is_live()).count() as u32)
+            .unwrap_or(0)
+    })
+}
+
+/// A Stop or Delete whose keep-or-close choice was made against `expected` live sub-sessions (what
+/// the person's listing showed) goes ahead only if that is still the count: a child that appeared or
+/// ended meanwhile was not part of the choice.
+fn check_children(app: &AppState, bot: &BotRow, expected: Option<u32>) -> Result<(), String> {
+    match expected {
+        Some(expected) if expected != live_children(app, bot) => Err(format!(
+            "The bot's sub-sessions changed while you chose: it has {} now. Choose again.",
+            live_children(app, bot)
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -544,11 +562,13 @@ pub(super) fn handle_stop(
     request_id: String,
     bot_id: String,
     stop_sub_sessions: bool,
+    sub_sessions: Option<u32>,
 ) {
     answer(state, request_id, move |app| {
         let lock = bot_lock(app, &bot_id);
         let _held = lock.lock().unwrap();
         let bot = bot_or_refuse(app, &bot_id)?;
+        check_children(app, &bot, sub_sessions)?;
         stop(app, &bot, stop_sub_sessions).map(|_| None)
     });
 }
@@ -613,17 +633,24 @@ pub(super) fn handle_delete(
     request_id: String,
     bot_id: String,
     stop_sub_sessions: bool,
+    sub_sessions: Option<u32>,
 ) {
     answer(state, request_id, move |app| {
-        delete(app, &bot_id, stop_sub_sessions).map(|_| None)
+        delete(app, &bot_id, stop_sub_sessions, sub_sessions).map(|_| None)
     });
 }
 
 /// Stop the bot, remove its tokens, then forget it. Any step that is not confirmed leaves the bot.
-pub(super) fn delete(app: &AppState, bot_id: &str, stop_sub_sessions: bool) -> Result<(), String> {
+pub(super) fn delete(
+    app: &AppState,
+    bot_id: &str,
+    stop_sub_sessions: bool,
+    sub_sessions: Option<u32>,
+) -> Result<(), String> {
     let lock = bot_lock(app, bot_id);
     let _held = lock.lock().unwrap();
     let bot = bot_or_refuse(app, bot_id)?;
+    check_children(app, &bot, sub_sessions)?;
     stop(app, &bot, stop_sub_sessions)
         .map_err(|error| format!("{error} The bot was not deleted."))?;
     // Every slot any source can hold, not only those flagged: a write the flags missed goes too.
@@ -1075,7 +1102,7 @@ mod tests {
         });
         let deleting = {
             let (app, id) = (app.clone(), id.clone());
-            std::thread::spawn(move || delete(&app, &id, false))
+            std::thread::spawn(move || delete(&app, &id, false, None))
         };
         std::thread::sleep(Duration::from_millis(300));
         assert!(!deleting.is_finished(), "Delete waits for the Start");
@@ -1132,7 +1159,7 @@ mod tests {
         );
         let deleting = {
             let (app, id) = (app.clone(), id.clone());
-            std::thread::spawn(move || delete(&app, &id, false))
+            std::thread::spawn(move || delete(&app, &id, false, None))
         };
         drop(held);
         let written = writing.join().unwrap();
@@ -1177,7 +1204,7 @@ mod tests {
         let mut core = core().await;
         let id = bot_with_child(&mut core, SubState::Starting, "codex").await;
         let app = super::super::booted_state(core.address);
-        let refused = delete(&app, &id, true).unwrap_err();
+        let refused = delete(&app, &id, true, None).unwrap_err();
         assert!(refused.contains("not deleted"), "{refused}");
         assert!(core.db.bot(&id).unwrap().is_some());
         assert_eq!(
@@ -1208,7 +1235,7 @@ mod tests {
                 24,
             )
             .unwrap();
-        delete(&app, &id, true).unwrap();
+        delete(&app, &id, true, None).unwrap();
         assert_eq!(
             crate::daemon::session_state(&terminal),
             crate::daemon::RuntimeState::Exited
@@ -1232,14 +1259,16 @@ mod tests {
             failed.contains("could not be confirmed stopped"),
             "{failed}"
         );
-        assert!(delete(&app, &id, true).unwrap_err().contains("not deleted"));
+        assert!(delete(&app, &id, true, None)
+            .unwrap_err()
+            .contains("not deleted"));
         assert!(core.db.bot(&id).unwrap().is_some());
         assert_eq!(core.db.parent_of("child").unwrap().as_deref(), Some("lead"));
         assert!(core.db.sub_session("child").unwrap().is_some());
         // An exit of the lead meanwhile does not promote them either.
         assert!(super::super::sub_sessions::promote_children_of(&app, "lead").is_empty());
 
-        delete(&app, &id, false).unwrap();
+        delete(&app, &id, false, None).unwrap();
         assert!(core.db.bot(&id).unwrap().is_none());
         assert_eq!(
             core.db.parent_of("child").unwrap(),
@@ -1392,6 +1421,53 @@ mod tests {
                 );
             }
         }
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Stop and Delete carry the count of sub-sessions the person chose against. A child that
+    /// appeared while Settings showed none makes the core refuse, with the list that counts it, so
+    /// the person chooses again; nothing is stopped or kept on the stale choice.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_choice_made_against_a_stale_child_count_is_refused() {
+        use crate::sub_sessions::SubState;
+        let mut core = core().await;
+        let id = bot_with_child(&mut core, SubState::Running, "codex").await;
+        // Settings was opened before the child: it showed none.
+        let stale = core
+            .ask(
+                json!({"type": "bots.delete", "requestId": "d", "botId": id,
+                    "stopSubSessions": false, "subSessions": 0}),
+                "bots.state",
+            )
+            .await;
+        assert!(
+            stale["error"].as_str().unwrap().contains("Choose again"),
+            "{stale}"
+        );
+        assert_eq!(
+            stale["bots"][0]["subSessions"], 1,
+            "the answer lists the child"
+        );
+        assert!(core.db.bot(&id).unwrap().is_some());
+        assert_eq!(core.db.parent_of("child").unwrap().as_deref(), Some("lead"));
+        let stopped = core
+            .ask(
+                json!({"type": "bots.stop", "requestId": "s", "botId": id,
+                    "stopSubSessions": false, "subSessions": 0}),
+                "bots.state",
+            )
+            .await;
+        assert!(stopped["error"].as_str().unwrap().contains("Choose again"));
+        // Chosen again against the count it now shows, the keep goes ahead.
+        let kept = core
+            .ask(
+                json!({"type": "bots.delete", "requestId": "k", "botId": id,
+                    "stopSubSessions": false, "subSessions": 1}),
+                "bots.state",
+            )
+            .await;
+        assert_eq!(kept["error"], Value::Null, "{kept}");
+        assert_eq!(core.db.parent_of("child").unwrap(), None);
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
