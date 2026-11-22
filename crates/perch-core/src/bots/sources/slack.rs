@@ -1428,25 +1428,47 @@ impl Source for SlackSource {
             .or_else(|| self.inner.socket_problem.lock().unwrap().clone())
     }
 
-    /// Text past [`MAX_TEXT`] goes as several messages, the file (if any) with the last. Once one has gone, a
-    /// later one that does not leaves the post partly made: unconfirmed, never sent again alone.
     fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted {
+        self.post_from(thread_id, text, file, 0).0
+    }
+
+    /// Text past [`MAX_TEXT`] goes as several messages, the file (if any) with the last. Once one has gone, a
+    /// later one that does not leaves the post partly made: unconfirmed, never sent again alone. A Retry
+    /// resumes at the first message not sent (`sent`), so none goes twice.
+    fn post_from(
+        &self,
+        thread_id: &str,
+        text: &str,
+        file: Option<&Path>,
+        sent: usize,
+    ) -> (Posted, usize) {
         let (channel, thread) = split_thread(thread_id);
         let pieces = pieces(text, MAX_TEXT);
         let count = pieces.len();
-        for (done, piece) in pieces.into_iter().enumerate() {
+        for (done, piece) in pieces.into_iter().enumerate().skip(sent) {
             let last = done + 1 == count;
             match self.post_one(channel, thread, piece, file.filter(|_| last)) {
                 Posted::Posted => {}
-                outcome if done == 0 => return outcome,
+                outcome if done == 0 => return (outcome, 0),
+                Posted::Failed(reason) if done == sent => {
+                    return (
+                        Posted::Failed(format!(
+                            "Slack has {done} of the {count} messages of this reply; the rest did not go: {reason}. Retry sends only the rest."
+                        )),
+                        done,
+                    )
+                }
                 Posted::Failed(reason) | Posted::Unknown(reason) => {
-                    return Posted::Unknown(format!(
-                        "Slack took {done} of the {count} messages of this reply, then: {reason}"
-                    ))
+                    return (
+                        Posted::Unknown(format!(
+                            "Slack took {done} of the {count} messages of this reply, then: {reason}"
+                        )),
+                        done,
+                    )
                 }
             }
         }
-        Posted::Posted
+        (Posted::Posted, count)
     }
 
     fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted {

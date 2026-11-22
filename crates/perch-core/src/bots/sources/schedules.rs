@@ -27,8 +27,6 @@ pub const KIND: &str = "schedule";
 /// The schedules one bot keeps.
 pub const MAX_SCHEDULES: usize = 20;
 /// The sources a schedule may post to.
-// TODO(bots-merge): telegram and slack post once their connectors are in `source_for`; until then a
-// run's reply to them is a failed post ("Perch cannot post to telegram yet") with Retry.
 const TARGETS: [&str; 3] = ["telegram", "slack", crate::bots::source::FAKE];
 const DAY: i64 = 86_400;
 
@@ -323,6 +321,16 @@ fn due(schedules: &[Schedule], from: i64, to: i64, offset: &dyn Fn(i64) -> i64) 
         .collect()
 }
 
+/// The thread on the `kind` source of a schedule's target `id` (what the owner typed in Settings).
+fn target_thread(kind: &str, id: &str) -> String {
+    match kind {
+        crate::bots::sources::telegram::KIND => {
+            format!("{}{id}", crate::bots::sources::telegram::CHAT_THREAD)
+        }
+        _ => id.to_string(),
+    }
+}
+
 /// The `schedule` source of one bot.
 pub struct ScheduleSource<H: Host> {
     host: H,
@@ -364,15 +372,33 @@ impl<H: Host> Source for ScheduleSource<H> {
     }
 
     fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted {
+        self.post_from(thread_id, text, file, 0).0
+    }
+
+    /// A run's reply goes to its target's own thread: a Telegram chat as `telegram::CHAT_THREAD` (no
+    /// message to answer), a Slack channel as its id; a Retry resumes where the target's post stopped.
+    fn post_from(
+        &self,
+        thread_id: &str,
+        text: &str,
+        file: Option<&Path>,
+        sent: usize,
+    ) -> (Posted, usize) {
         let Some((kind, thread)) = thread_id.split_once(':') else {
-            return Posted::Failed("a schedule's reply has no chat or channel to go to".into());
+            let none = "a schedule's reply has no chat or channel to go to";
+            return (Posted::Failed(none.into()), sent);
         };
         if kind == KIND {
-            return Posted::Failed("a schedule posts to a chat or channel, not to itself".into());
+            let itself = "a schedule posts to a chat or channel, not to itself";
+            return (Posted::Failed(itself.into()), sent);
         }
+        let thread = target_thread(kind, thread);
         match self.host.target(kind) {
-            Some(source) => source.post(thread, text, file),
-            None => Posted::Failed(format!("Perch cannot post to {kind} yet")),
+            Some(source) => source.post_from(&thread, text, file, sent),
+            None => (
+                Posted::Failed(format!("This bot has no {kind} source to post to")),
+                sent,
+            ),
         }
     }
 
@@ -419,6 +445,8 @@ pub(crate) mod tests {
         pub schedules: Mutex<Vec<Schedule>>,
         pub running: Mutex<bool>,
         pub chat: Arc<FakeSource>,
+        /// The bot's Telegram and Slack sources, as a run's reply reaches them.
+        pub chats: Arc<FakeSource>,
     }
 
     impl Fake {
@@ -429,6 +457,7 @@ pub(crate) mod tests {
                 schedules: Mutex::new(schedules),
                 running: Mutex::new(true),
                 chat: Arc::new(FakeSource::new()),
+                chats: Arc::new(FakeSource::new()),
             }
         }
     }
@@ -441,7 +470,11 @@ pub(crate) mod tests {
             *self.running.lock().unwrap()
         }
         fn target(&self, kind: &str) -> Option<Arc<dyn Source>> {
-            (kind == crate::bots::source::FAKE).then(|| self.chat.clone() as Arc<dyn Source>)
+            match kind {
+                crate::bots::source::FAKE => Some(self.chat.clone() as Arc<dyn Source>),
+                "telegram" | "slack" => Some(self.chats.clone() as Arc<dyn Source>),
+                _ => None,
+            }
         }
         fn now(&self) -> i64 {
             *self.now.lock().unwrap()
@@ -740,8 +773,18 @@ pub(crate) mod tests {
             (posts[0].thread_id.as_str(), posts[0].text.as_str()),
             ("chat-1", "Done.")
         );
+        // A Telegram chat answers no message; a Slack channel is its id.
+        assert_eq!(source.post("telegram:-1009", "x", None), Posted::Posted);
+        assert_eq!(source.post("slack:C1", "y", None), Posted::Posted);
+        let threads: Vec<String> = host
+            .chats
+            .posts()
+            .into_iter()
+            .map(|post| post.thread_id)
+            .collect();
+        assert_eq!(threads, ["chat:-1009", "C1"]);
         assert!(
-            matches!(source.post("telegram:9", "x", None), Posted::Failed(reason) if reason.contains("telegram"))
+            matches!(source.post("linear:9", "x", None), Posted::Failed(reason) if reason.contains("linear"))
         );
         assert!(matches!(
             source.post("schedule:s1", "x", None),

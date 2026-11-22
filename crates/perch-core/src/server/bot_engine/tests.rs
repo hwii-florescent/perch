@@ -1212,3 +1212,231 @@ fn a_source_hears_a_fetch_was_kept_only_once_it_is_committed() {
     );
     assert_eq!(*source.kept.lock().unwrap(), [Some("2".to_string())]);
 }
+
+/// A post queued, held or retried goes only while its source is still the bot's and that source's token
+/// is set; otherwise it is failed with the reason and nothing is sent. A schedule's reply checks the
+/// source it posts to.
+#[test]
+fn a_post_goes_only_while_its_source_is_on_the_bot_and_its_token_is_set() {
+    let bot = bot("outbox");
+    bot.source.push(event("a", "t", "42", "question"));
+    bot.poll();
+    bot.deliver();
+    let held = answered_post(bot.end_turn("held reply"));
+    assert_eq!(held.state, "held");
+    // The fake source is taken off while the reply waits in the outbox.
+    let mut without = draft(&bot.bot.bot.project_id, "outbox");
+    without.id = Some(bot.bot.id.clone());
+    without.sources.clear();
+    without.allowlist.clear();
+    bot.db.save_bot(&without).unwrap();
+    let go = act(&bot.db, &bot.bot.id, &held.id, "post", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(send(&bot.db, &bot.source, &go).as_deref(), Some("failed"));
+    let failed = bot.db.bot_post(&held.id).unwrap().unwrap();
+    assert!(
+        failed.reason.contains("no longer has its fake source"),
+        "{}",
+        failed.reason
+    );
+    assert!(bot.source.posts().is_empty(), "nothing was sent");
+
+    // A schedule's reply to Telegram, whose token is not set: failed; once set, its Retry goes.
+    let mut scheduled = draft(&bot.bot.bot.project_id, "now");
+    scheduled.id = Some(bot.bot.id.clone());
+    scheduled.allowlist.clear();
+    scheduled.sources = vec![
+        BotSource {
+            kind: "schedule".into(),
+            config: None,
+        },
+        BotSource {
+            kind: "telegram".into(),
+            config: None,
+        },
+    ];
+    bot.db
+        .save_bot(&crate::bots::validate(scheduled).unwrap())
+        .unwrap();
+    bot.db
+        .record_bot_events(
+            &bot.bot.id,
+            "schedule",
+            &[event("s1@x", "telegram:42", "s1", "digest")],
+            None,
+        )
+        .unwrap();
+    let run = bot
+        .db
+        .bot_events_in_state(&bot.bot.id, "new")
+        .unwrap()
+        .remove(0);
+    let reply = bot
+        .db
+        .add_bot_post(&NewBotPost {
+            bot_id: &bot.bot.id,
+            event: &run,
+            kind: "reply",
+            text: "the digest",
+            file: None,
+            state: "queued",
+            reason: "",
+        })
+        .unwrap();
+    assert_eq!(
+        send(&bot.db, &bot.source, &reply.id).as_deref(),
+        Some("failed")
+    );
+    let unset = bot.db.bot_post(&reply.id).unwrap().unwrap();
+    assert!(
+        unset.reason.contains("telegram token is not set"),
+        "{}",
+        unset.reason
+    );
+    assert!(bot.source.posts().is_empty());
+    bot.db
+        .set_bot_secret_flag(&bot.bot.id, "telegram", "botToken", true)
+        .unwrap();
+    let again = act(&bot.db, &bot.bot.id, &reply.id, "retry_post", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        send(&bot.db, &bot.source, &again).as_deref(),
+        Some("posted")
+    );
+    assert_eq!(
+        bot.posts(),
+        [("telegram:42".to_string(), "the digest".to_string())]
+    );
+}
+
+/// A source that posts in parts, scripted, and says from which part each attempt began.
+struct InParts {
+    outcomes: std::sync::Mutex<std::collections::VecDeque<(Posted, usize)>>,
+    began: std::sync::Mutex<Vec<usize>>,
+}
+
+impl Source for InParts {
+    fn fetch(&self, _: Option<&str>) -> Result<crate::bots::source::Fetched, String> {
+        Ok(Default::default())
+    }
+    fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted {
+        self.post_from(thread_id, text, file, 0).0
+    }
+    fn refuse(&self, _: &str, _: &str, _: &str) -> Posted {
+        Posted::Failed("no".into())
+    }
+    fn post_from(&self, _: &str, _: &str, _: Option<&Path>, sent: usize) -> (Posted, usize) {
+        self.began.lock().unwrap().push(sent);
+        self.outcomes.lock().unwrap().pop_front().unwrap()
+    }
+}
+
+/// A reply that stopped partway keeps how many parts went; its Retry begins at the first part not sent.
+#[test]
+fn a_retry_sends_only_the_parts_a_post_did_not_send() {
+    let bot = bot("now");
+    bot.source.push(event("a", "t", "42", "long question"));
+    bot.poll();
+    bot.deliver();
+    let post = answered_post(
+        bot.settle(&bot.answered("a long reply"), Some(SETTLE_MS))
+            .answered
+            .into_iter()
+            .next(),
+    );
+    let source = InParts {
+        outcomes: std::sync::Mutex::new(
+            [
+                (
+                    Posted::Unknown("took 1 of 3 parts, then a timeout".into()),
+                    1,
+                ),
+                (Posted::Posted, 3),
+            ]
+            .into(),
+        ),
+        began: Default::default(),
+    };
+    assert_eq!(
+        send(&bot.db, &source, &post.id).as_deref(),
+        Some("unconfirmed")
+    );
+    assert_eq!(bot.db.bot_post(&post.id).unwrap().unwrap().parts_sent, 1);
+    let retry = act(&bot.db, &bot.bot.id, &post.id, "retry_post", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(send(&bot.db, &source, &retry).as_deref(), Some("posted"));
+    assert_eq!(*source.began.lock().unwrap(), [0, 1]);
+    assert_eq!(bot.db.bot_post(&post.id).unwrap().unwrap().parts_sent, 3);
+}
+
+/// A kept connector that says when it was closed and on which thread it was dropped.
+struct Kept {
+    closed: std::sync::atomic::AtomicBool,
+    dropped: std::sync::mpsc::Sender<std::thread::ThreadId>,
+}
+
+impl Source for Kept {
+    fn fetch(&self, _: Option<&str>) -> Result<crate::bots::source::Fetched, String> {
+        Ok(Default::default())
+    }
+    fn post(&self, _: &str, _: &str, _: Option<&Path>) -> Posted {
+        Posted::Posted
+    }
+    fn refuse(&self, _: &str, _: &str, _: &str) -> Posted {
+        Posted::Posted
+    }
+    fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = self.dropped.send(std::thread::current().id());
+    }
+}
+
+/// Retiring a bot's connector (a token changed or cleared, a source taken off) closes it and forgets it,
+/// and a deleted bot's go all at once; another bot's stay. The last of each is dropped off the thread
+/// that retired it, so a reqwest blocking client inside never drops on an async worker.
+#[test]
+fn a_retired_connector_is_closed_forgotten_and_dropped_off_the_retiring_thread() {
+    let map: Mutex<HashMap<String, Arc<dyn Source>>> = Mutex::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let kept = |key: &str| -> Arc<Kept> {
+        let source = Arc::new(Kept {
+            closed: Default::default(),
+            dropped: tx.clone(),
+        });
+        map.lock().unwrap().insert(key.into(), source.clone());
+        source
+    };
+    let telegram = Arc::downgrade(&kept("b1/telegram"));
+    let fake = kept("b1/fake");
+    let other = kept("b2/fake");
+    let closed = |source: &Arc<Kept>| source.closed.load(std::sync::atomic::Ordering::SeqCst);
+    // Retired from inside an async runtime, as a worker of the core would be.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async { retire_in(&map, "b1", Some("telegram")) });
+    let here = std::thread::current().id();
+    let at = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("dropped");
+    assert_ne!(at, here, "dropped on a thread of its own");
+    assert!(telegram.upgrade().is_none());
+    assert!(!map.lock().unwrap().contains_key("b1/telegram"));
+    assert!(!closed(&fake) && map.lock().unwrap().contains_key("b1/fake"));
+
+    retire_in(&map, "b1", None);
+    assert!(closed(&fake), "a deleted bot's connectors are all closed");
+    assert!(!closed(&other));
+    assert_eq!(
+        map.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+        ["b2/fake"]
+    );
+}

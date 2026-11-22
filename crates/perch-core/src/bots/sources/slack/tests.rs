@@ -1376,6 +1376,21 @@ fn a_long_reply_goes_as_several_messages_and_a_truncation_is_not_called_posted()
         ),
         "a reply partly posted is not called failed"
     );
+    // A Retry resumes at the first message not sent: the one that went is never posted again.
+    let before = posts().len();
+    let resumed = format!("{}tail", "a".repeat(MAX_TEXT));
+    assert_eq!(
+        source.post_from("C1", &resumed, None, 1),
+        (Posted::Posted, 2)
+    );
+    assert_eq!(posts().len(), before + 1);
+    assert_eq!(posts().last().unwrap().form["text"], "tail");
+    let (refused, sent) = source.post_from("C1", &format!("{}FAIL", "a".repeat(MAX_TEXT)), None, 1);
+    assert!(
+        matches!(&refused, Posted::Failed(reason) if reason.contains("Retry sends only the rest")),
+        "{refused:?}"
+    );
+    assert_eq!(sent, 1);
 }
 
 /// Every `log` record of this test process, as text.

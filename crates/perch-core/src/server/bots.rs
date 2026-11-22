@@ -270,9 +270,10 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
         Some(id) => Some(bot_or_refuse(app, id)?),
         None => None,
     };
+    let mut gone: Vec<String> = Vec::new();
     if let Some(existing) = &existing {
         // Every source it had (and any its flags name) that it no longer has: all its slots.
-        let mut gone: Vec<&str> = existing
+        let mut kinds: Vec<&str> = existing
             .bot
             .sources
             .iter()
@@ -285,15 +286,26 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
             )
             .filter(|kind| !bot.sources.iter().any(|kept| kept.kind == *kind))
             .collect();
-        gone.sort_unstable();
-        gone.dedup();
-        for source in gone {
-            clear_source(app, &existing.id, source)
-                .map_err(|error| format!("{error}, so nothing was saved."))?;
+        kinds.sort_unstable();
+        kinds.dedup();
+        gone = kinds.into_iter().map(str::to_string).collect();
+        for source in &gone {
+            if let Err(error) = clear_source(app, &existing.id, source) {
+                super::bot_engine::retire(app, &existing.id, Some(source));
+                return Err(format!("{error}, so nothing was saved."));
+            }
         }
     }
-    resolve_github_logins(app, existing.as_ref(), &mut bot)?;
-    let id = app.db.save_bot(&bot).map_err(|error| error.to_string())?;
+    let saved = resolve_github_logins(app, existing.as_ref(), &mut bot)
+        .and_then(|()| app.db.save_bot(&bot).map_err(|error| error.to_string()));
+    // A source taken off loses its connector with its tokens, whatever became of the Save: none is used
+    // again, and a connector made while the record still named it goes too.
+    if let Some(existing) = &existing {
+        for source in &gone {
+            super::bot_engine::retire(app, &existing.id, Some(source));
+        }
+    }
+    let id = saved?;
     // A sender or source taken off: what of theirs still waits for the lead never reaches it.
     if let Err(error) = app.db.withdraw_revoked(&id) {
         tracing::warn!(%error, "could not withdraw messages a bot no longer takes");
@@ -385,15 +397,16 @@ pub(super) fn set_secret(
     let set = match value {
         Some(value) => {
             let value = crate::secrets::check_value(value)?;
-            app.secrets
-                .set(&account, value)
-                .map_err(|error| format!("Perch could not keep the token: {error}"))?;
+            let kept = app.secrets.set(&account, value);
+            // The connector that read the old token is let go, so it is never used again.
+            super::bot_engine::retire(app, bot_id, Some(source));
+            kept.map_err(|error| format!("Perch could not keep the token: {error}"))?;
             true
         }
         None => {
-            app.secrets
-                .clear(&account)
-                .map_err(|error| format!("Perch could not remove the token: {error}"))?;
+            let cleared = app.secrets.clear(&account);
+            super::bot_engine::retire(app, bot_id, Some(source));
+            cleared.map_err(|error| format!("Perch could not remove the token: {error}"))?;
             false
         }
     };
@@ -709,9 +722,12 @@ pub(super) fn delete(
         clear_slot(app, bot_id, source, slot)
             .map_err(|error| format!("{error}, so the bot was not deleted."))?;
     }
+    // Its tokens are gone: so are the connectors that read them (and, below, any made meanwhile).
+    super::bot_engine::retire(app, bot_id, None);
     app.db
         .delete_bot(bot_id)
         .map_err(|error| error.to_string())?;
+    super::bot_engine::retire(app, bot_id, None);
     // The copies of files its posts would have sent go with it (`bots::files_root`).
     let _ = std::fs::remove_dir_all(crate::bots::files_root().join(&bot.id));
     if let Some(lead) = &bot.lead_session_id {
@@ -1592,5 +1608,203 @@ mod tests {
             .get("botName")
             .is_none());
         assert!(super::super::foundation_capabilities().contains(&"bots.v1".to_string()));
+    }
+
+    /// A connector a test plants where the core keeps a bot's, which says whether it was closed.
+    struct Planted(std::sync::atomic::AtomicBool);
+
+    impl crate::bots::source::Source for Planted {
+        fn fetch(&self, _: Option<&str>) -> Result<crate::bots::source::Fetched, String> {
+            Ok(Default::default())
+        }
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&std::path::Path>,
+        ) -> crate::bots::source::Posted {
+            crate::bots::source::Posted::Failed("planted".into())
+        }
+        fn refuse(&self, _: &str, _: &str, _: &str) -> crate::bots::source::Posted {
+            crate::bots::source::Posted::Failed("planted".into())
+        }
+        fn close(&self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn plant(app: &AppState, bot: &str, kind: &str) -> Arc<Planted> {
+        let planted = Arc::new(Planted(Default::default()));
+        app.bot_sources
+            .lock()
+            .unwrap()
+            .insert(format!("{bot}/{kind}"), planted.clone());
+        planted
+    }
+
+    fn retired(app: &AppState, bot: &str, kind: &str, planted: &Arc<Planted>) -> bool {
+        let kept = app
+            .bot_sources
+            .lock()
+            .unwrap()
+            .get(&format!("{bot}/{kind}"))
+            .cloned();
+        planted.0.load(std::sync::atomic::Ordering::SeqCst)
+            && kept.is_none_or(|kept| !std::ptr::addr_eq(Arc::as_ptr(&kept), Arc::as_ptr(planted)))
+    }
+
+    /// Without a restart: a token changed or cleared, a source taken off and a deleted bot each close and
+    /// forget the connector that read the old token; a source taken off gets no new one, and one turned on
+    /// again gets a new one, never the old.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_token_change_clear_or_removal_retires_the_kept_connector() {
+        let mut core = core().await;
+        let saved = core
+            .save(
+                json!({"name": "Triage", "projectId": core.project, "agent": "claude",
+                "sources": [{"kind": "telegram"}, {"kind": "linear", "config": {"team": "ENG"}}]}),
+            )
+            .await;
+        assert_eq!(saved["error"], Value::Null, "{saved}");
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let set = |value: Option<&str>| {
+            json!({"type": "bots.secret.set", "requestId": "s",
+                "botId": id, "source": "telegram", "slot": "botToken", "value": value})
+        };
+        let changed = plant(&app, &id, "telegram");
+        core.ask(set(Some("111:first-made-up")), "bots.secret.state")
+            .await;
+        let old = plant(&app, &id, "telegram");
+        core.ask(set(Some("222:second-made-up")), "bots.secret.state")
+            .await;
+        assert!(
+            retired(&app, &id, "telegram", &old),
+            "a changed token retires it"
+        );
+        let cleared = plant(&app, &id, "telegram");
+        core.ask(set(None), "bots.secret.state").await;
+        assert!(
+            retired(&app, &id, "telegram", &cleared),
+            "a cleared token retires it"
+        );
+        assert!(changed.0.load(std::sync::atomic::Ordering::SeqCst));
+
+        let removed = plant(&app, &id, "telegram");
+        let linear = plant(&app, &id, "linear");
+        let mut bot = saved["bots"][0].clone();
+        bot["sources"] = json!([{"kind": "linear", "config": {"team": "ENG"}}]);
+        let answer = core.save(bot.clone()).await;
+        assert_eq!(answer["error"], Value::Null, "{answer}");
+        assert!(
+            retired(&app, &id, "telegram", &removed),
+            "a source taken off retires it"
+        );
+        assert!(
+            !linear.0.load(std::sync::atomic::Ordering::SeqCst),
+            "the others stay"
+        );
+        let (worker, bot_id) = (app.clone(), id.clone());
+        let none = tokio::task::spawn_blocking(move || {
+            super::super::bot_engine::source_for(&worker, &bot_id, "telegram").is_none()
+        })
+        .await
+        .unwrap();
+        assert!(none, "a source the bot no longer has gets no connector");
+        bot["sources"] =
+            json!([{"kind": "linear", "config": {"team": "ENG"}}, {"kind": "telegram"}]);
+        assert_eq!(core.save(bot).await["error"], Value::Null);
+        let (worker, bot_id, old) = (app.clone(), id.clone(), removed.clone());
+        let fresh = tokio::task::spawn_blocking(move || {
+            super::super::bot_engine::source_for(&worker, &bot_id, "telegram")
+                .is_some_and(|made| !std::ptr::addr_eq(Arc::as_ptr(&made), Arc::as_ptr(&old)))
+        })
+        .await
+        .unwrap();
+        assert!(fresh, "turned on again, it gets a new connector");
+
+        core.ask(
+            json!({"type": "bots.delete", "requestId": "d", "botId": id}),
+            "bots.state",
+        )
+        .await;
+        assert!(linear.0.load(std::sync::atomic::Ordering::SeqCst));
+        let prefix = format!("{id}/");
+        assert!(
+            !app.bot_sources
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|key| key.starts_with(&prefix)),
+            "a deleted bot keeps no connector"
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Each source's problem (here: no token) reaches the listing's `sourceProblems`, never with a token,
+    /// and goes once the token is set.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_sources_problem_is_listed_and_goes_when_its_token_is_set() {
+        let mut core = core().await;
+        let saved = core
+            .save(
+                json!({"name": "Triage", "projectId": core.project, "agent": "claude",
+                "sources": [{"kind": "telegram"},
+                    {"kind": "github", "config": {"repositories": ["octo/app"]}},
+                    {"kind": "linear", "config": {"team": "ENG"}}]}),
+            )
+            .await;
+        assert_eq!(saved["error"], Value::Null, "{saved}");
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let mut problems = Value::Null;
+        for round in 0..100 {
+            let listed = core
+                .ask(
+                    json!({"type": "bots.list", "requestId": format!("l{round}")}),
+                    "bots.state",
+                )
+                .await;
+            problems = listed["bots"][0]["sourceProblems"].clone();
+            if ["telegram", "github", "linear"]
+                .iter()
+                .all(|kind| problems[kind].is_string())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        for (kind, words) in [
+            ("telegram", "Telegram bot token"),
+            ("github", "GitHub token"),
+            ("linear", "Linear API key"),
+        ] {
+            assert!(
+                problems[kind]
+                    .as_str()
+                    .is_some_and(|text| text.contains(words)),
+                "{kind}: {problems}"
+            );
+        }
+        let answer = core
+            .ask(
+                json!({"type": "bots.secret.set", "requestId": "s", "botId": id,
+                    "source": "linear", "slot": "apiKey", "value": "lin_api_made_up"}),
+                "bots.secret.state",
+            )
+            .await;
+        assert_eq!(answer["error"], Value::Null);
+        let listed = core
+            .ask(
+                json!({"type": "bots.list", "requestId": "after"}),
+                "bots.state",
+            )
+            .await;
+        assert_eq!(
+            listed["bots"][0]["sourceProblems"]["linear"],
+            Value::Null,
+            "{listed}"
+        );
+        assert!(!listed.to_string().contains("lin_api_made_up"));
+        let _ = std::fs::remove_dir_all(&core.root);
     }
 }

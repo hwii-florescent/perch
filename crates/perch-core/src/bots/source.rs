@@ -66,6 +66,19 @@ pub trait Source: Send + Sync {
     fn problem(&self) -> Option<String> {
         None
     }
+    /// `post`, resumed at part `sent`: a source that cuts a long reply into several messages (Telegram,
+    /// Slack) sends only the parts from `sent` on, so a Retry after a post that stopped partway sends the
+    /// rest, never again what went. Returns how it ended and how many parts are now sent in all (the post
+    /// keeps it for the next Retry). A source that posts in one part has nothing to resume: `sent` is 0.
+    fn post_from(
+        &self,
+        thread_id: &str,
+        text: &str,
+        file: Option<&Path>,
+        _sent: usize,
+    ) -> (Posted, usize) {
+        (self.post(thread_id, text, file), 0)
+    }
     /// The engine committed what the fetch that returned `cursor` found (its events and that cursor, in one
     /// transaction). A source that holds events in memory (a socket's) lets them go only now, so a fetch whose
     /// commit failed is offered again by the next one.

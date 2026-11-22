@@ -62,6 +62,9 @@ pub struct BotPostRow {
     pub reason: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// How many parts of a reply cut in several messages are sent (`Source::post_from`): a Retry sends
+    /// only the rest.
+    pub parts_sent: usize,
 }
 
 /// A post to keep.
@@ -198,7 +201,8 @@ fn event_of(row: &rusqlite::Row) -> rusqlite::Result<BotEventRow> {
 }
 
 const POST_COLUMNS: &str = "p.id, p.bot_id, p.source, p.thread_id, p.sender_id, p.sender_name,
-     p.event_row, e.mail_id, p.kind, p.text, p.file, p.state, p.reason, p.created_at, p.updated_at";
+     p.event_row, e.mail_id, p.kind, p.text, p.file, p.state, p.reason, p.created_at, p.updated_at,
+     p.parts_sent";
 
 fn post_of(row: &rusqlite::Row) -> rusqlite::Result<BotPostRow> {
     Ok(BotPostRow {
@@ -217,6 +221,7 @@ fn post_of(row: &rusqlite::Row) -> rusqlite::Result<BotPostRow> {
         reason: row.get(12)?,
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
+        parts_sent: row.get::<_, i64>(15)?.max(0) as usize,
     })
 }
 
@@ -325,7 +330,8 @@ impl HistoryDb {
                 state TEXT NOT NULL,
                 reason TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                parts_sent INTEGER NOT NULL DEFAULT 0
              );
              CREATE INDEX IF NOT EXISTS bot_posts_bot ON bot_posts(bot_id, created_at);
              -- The message a job (a sub-session, or the card that may start one) was started for
@@ -347,6 +353,13 @@ impl HistoryDb {
         // An event's link came after the first bots tables.
         if !Self::has_column(conn, "bot_events", "link")? {
             conn.execute("ALTER TABLE bot_events ADD COLUMN link TEXT", [])?;
+        }
+        // The parts of a reply already sent came after them too.
+        if !Self::has_column(conn, "bot_posts", "parts_sent")? {
+            conn.execute(
+                "ALTER TABLE bot_posts ADD COLUMN parts_sent INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
         }
         Ok(())
     }
@@ -1077,6 +1090,22 @@ impl HistoryDb {
             "UPDATE bot_posts SET state = ?3, reason = ?4, text = COALESCE(?5, text), updated_at = ?6
              WHERE id = ?1 AND state IN (SELECT value FROM json_each(?2))",
             params![id, from, to, reason, text, now_millis()],
+        )? == 1)
+    }
+
+    /// Settle the attempt that holds a post (`posting`): its outcome, why, and how many of its parts are
+    /// sent in all. False: no attempt holds it.
+    pub fn finish_bot_post(
+        &self,
+        id: &str,
+        to: &str,
+        reason: &str,
+        parts_sent: usize,
+    ) -> anyhow::Result<bool> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_posts SET state = ?2, reason = ?3, parts_sent = ?4, updated_at = ?5
+             WHERE id = ?1 AND state = 'posting'",
+            params![id, to, reason, parts_sent as i64, now_millis()],
         )? == 1)
     }
 

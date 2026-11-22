@@ -185,19 +185,32 @@ fn decide(
 /// another attempt holds, or one in any other state, is left alone. Returns the state it ended in.
 pub(super) fn send(db: &HistoryDb, source: &dyn Source, post_id: &str) -> Option<String> {
     let post = db.bot_post(post_id).ok().flatten()?;
+    if post.state == "queued" {
+        if let Err(reason) = sendable(db, &post) {
+            let failed = db
+                .move_bot_post(post_id, &["queued"], "failed", &reason, None)
+                .unwrap_or(false);
+            return failed.then(|| "failed".to_string());
+        }
+    }
     if !db
         .move_bot_post(post_id, &["queued"], "posting", "", None)
         .unwrap_or(false)
     {
         return None;
     }
-    let outcome = if post.kind == "refusal" {
-        source.refuse(&post.thread_id, &post.sender_id, &post.text)
+    // A reply cut in parts that stopped partway goes on from its first part not sent.
+    let (outcome, parts) = if post.kind == "refusal" {
+        (
+            source.refuse(&post.thread_id, &post.sender_id, &post.text),
+            0,
+        )
     } else {
-        source.post(
+        source.post_from(
             &post.thread_id,
             &post.text,
             post.file.as_deref().map(Path::new),
+            post.parts_sent,
         )
     };
     let (state, reason) = match outcome {
@@ -205,11 +218,47 @@ pub(super) fn send(db: &HistoryDb, source: &dyn Source, post_id: &str) -> Option
         Posted::Failed(reason) => ("failed", reason),
         Posted::Unknown(reason) => ("unconfirmed", reason),
     };
-    if let Err(error) = db.move_bot_post(post_id, &["posting"], state, &reason, None) {
+    let parts = parts.max(post.parts_sent);
+    if let Err(error) = db.finish_bot_post(post_id, state, &reason, parts) {
         // The row stays `posting`, which the next start reads as unconfirmed: never posted again alone.
         tracing::error!(%error, "could not record what became of a bot's post");
     }
     Some(state.to_string())
+}
+
+/// Whether `post` may still go: its source, and for a schedule's reply the source it posts to, is still
+/// one of its bot's, with every token that source needs set. A post queued, held or retried before the
+/// person took the source off or cleared its token is then failed with the reason, and nothing is sent.
+pub(super) fn sendable(db: &HistoryDb, post: &BotPostRow) -> Result<(), String> {
+    let bot = db
+        .bot(&post.bot_id)
+        .map_err(failed)?
+        .ok_or("Its bot no longer exists, so Perch did not send it.")?;
+    let mut kinds = vec![post.source.as_str()];
+    if post.source == schedules::KIND {
+        kinds.extend(post.thread_id.split_once(':').map(|(target, _)| target));
+    }
+    for kind in kinds {
+        if !bot.bot.sources.iter().any(|source| source.kind == kind) {
+            return Err(format!(
+                "The bot no longer has its {kind} source, so Perch did not send this."
+            ));
+        }
+        let unset = crate::bots::slots_of(kind)
+            .unwrap_or_default()
+            .iter()
+            .any(|slot| {
+                !bot.secrets_set
+                    .iter()
+                    .any(|(source, set)| source == kind && set == slot)
+            });
+        if unset {
+            return Err(format!(
+                "The bot's {kind} token is not set, so Perch did not send this. Set it in Settings > Bots, then Retry."
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A post as the bot's setting has it: held in the outbox, or queued to go now.
@@ -680,10 +729,25 @@ pub(super) fn post_info(row: &BotPostRow) -> BotPost {
 
 // ---- The running core ---------------------------------------------------------------------------
 
-/// The connector for `kind` of `bot_id`, made once and kept. Only the fake source has one in this
-/// phase; a real source is listed but not read until its connector exists.
+/// The connector for `kind` of `bot_id`, made once and kept until `retire` lets it go. None for a
+/// source the bot does not have (now): a round that read the bot before a Save took it off makes none.
 pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc<dyn Source>> {
-    connector(&app.bot_sources, bot_id, kind, |kind| match kind {
+    connector(&app.bot_sources, bot_id, kind, |kind| {
+        let on_bot = app
+            .db
+            .bot(bot_id)
+            .ok()
+            .flatten()
+            .is_some_and(|bot| bot.bot.sources.iter().any(|source| source.kind == kind));
+        if !on_bot {
+            return None;
+        }
+        make_connector(app, bot_id, kind)
+    })
+}
+
+fn make_connector(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc<dyn Source>> {
+    match kind {
         FAKE => {
             let dir = crate::bots::source::fake_dir()?.join(bot_id);
             std::fs::create_dir_all(&dir).ok()?;
@@ -716,7 +780,44 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
             },
         ))),
         _ => None,
-    })
+    }
+}
+
+/// Let go of `bot_id`'s kept connectors: the one of `kind`, or all of them. Each is closed (`Source::close`:
+/// its socket or worker ends, a later call does nothing), so a token changed or cleared, a source taken off
+/// or a deleted bot is never used again with the old credentials; the next use makes a new connector from
+/// the store. Called with the bot's lock held (`server/bots.rs` `bot_lock`), after the store and the bot
+/// changed, so no connector made meanwhile is left with the old ones.
+pub(super) fn retire(app: &AppState, bot_id: &str, kind: Option<&str>) {
+    retire_in(&app.bot_sources, bot_id, kind);
+}
+
+fn retire_in(sources: &Mutex<HashMap<String, Arc<dyn Source>>>, bot_id: &str, kind: Option<&str>) {
+    let prefix = format!("{bot_id}/");
+    let retired: Vec<Arc<dyn Source>> = {
+        let mut sources = sources.lock().unwrap();
+        let keys: Vec<String> = sources
+            .keys()
+            .filter(|key| {
+                key.strip_prefix(&prefix)
+                    .is_some_and(|rest| kind.is_none_or(|kind| rest == kind))
+            })
+            .cloned()
+            .collect();
+        keys.iter().filter_map(|key| sources.remove(key)).collect()
+    };
+    if retired.is_empty() {
+        return;
+    }
+    for source in &retired {
+        source.close();
+    }
+    // A connector's reqwest blocking client joins its own thread when dropped, which must not happen on
+    // an async worker: the last of these is dropped on a thread of its own (an attempt still using one
+    // drops it on its blocking worker).
+    let _ = std::thread::Builder::new()
+        .name("perch-bot-retire".into())
+        .spawn(move || drop(retired));
 }
 
 /// The kept connector for `kind` of `bot_id`, or `make`'s, kept. The schedule adapter keeps nothing of
@@ -772,6 +873,14 @@ pub(super) fn send_now(app: &AppState, bot: &BotRow, post_id: &str) {
     let Ok(Some(post)) = app.db.bot_post(post_id) else {
         return;
     };
+    // Checked before a connector is made: a source taken off gets none.
+    if let Err(reason) = sendable(&app.db, &post) {
+        let _ = app
+            .db
+            .move_bot_post(post_id, &["queued"], "failed", &reason, None);
+        announce(app, bot);
+        return;
+    }
     match source_for(app, &bot.id, &post.source) {
         Some(source) => {
             send(&app.db, source.as_ref(), post_id);

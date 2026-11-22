@@ -551,7 +551,7 @@ fn a_message_is_split_within_the_limit_without_breaking_a_character() {
         Some(Thread {
             bot: Some("9".into()),
             chat: -5,
-            message: 6,
+            message: Some(6),
             topic: Some(7)
         })
     );
@@ -958,13 +958,87 @@ fn live_check() {
     if let Ok(chat) = std::env::var("PERCH_BOTS_LIVE_TELEGRAM_CHAT") {
         let chat: i64 = chat.parse().unwrap();
         let sent = source.send_to(
-            bot_id_of(&token),
+            Some(bot_id_of(&token)),
             chat,
             None,
             "Perch live check: the Telegram source can post.",
             None,
             true,
+            0,
         );
-        assert_eq!(source.posted(sent), Posted::Posted);
+        assert_eq!(source.posted(sent, 0).0, Posted::Posted);
     }
+}
+
+#[test]
+fn a_retry_after_a_reply_stopped_partway_sends_only_the_parts_not_sent() {
+    // Three parts: the first goes, the second is refused (nothing of it taken).
+    let long = format!(
+        "{}\n{}\n{}",
+        "a".repeat(3000),
+        "b".repeat(3000),
+        "c".repeat(3000)
+    );
+    let mock = Mock::start(vec![
+        ok("send_message.json"),
+        status(400, "bad_request.json"),
+        ok("send_message.json"),
+        ok("send_message.json"),
+    ]);
+    let source = mock.source();
+    let (first, sent) = source.post_from("123456/4242:11", &long, None, 0);
+    assert!(
+        matches!(&first, Posted::Unknown(reason) if reason.contains("1 of 3")),
+        "{first:?}"
+    );
+    assert_eq!(sent, 1, "the post keeps that one part went");
+    // The Retry starts at the second part: the first is never sent again.
+    assert_eq!(
+        source.post_from("123456/4242:11", &long, None, sent),
+        (Posted::Posted, 3)
+    );
+    let texts: Vec<Value> = mock
+        .seen()
+        .iter()
+        .map(|seen| seen.json()["text"].clone())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            json!("a".repeat(3000)),
+            json!("b".repeat(3000)),
+            json!("b".repeat(3000)),
+            json!("c".repeat(3000))
+        ]
+    );
+    // A Retry of a post all of whose parts went sends nothing.
+    assert_eq!(
+        source.post_from("123456/4242:11", &long, None, 3),
+        (Posted::Posted, 3)
+    );
+}
+
+#[test]
+fn a_schedules_chat_is_posted_to_without_a_reply_through_the_bot_set_now() {
+    let mock = Mock::start(vec![ok("send_message.json"), ok("send_message.json")]);
+    let source = mock.source();
+    assert_eq!(source.post("chat:-100777", "Digest", None), Posted::Posted);
+    assert_eq!(
+        source.post("chat:-100777:9", "Digest", None),
+        Posted::Posted
+    );
+    let seen: Vec<Value> = mock.seen().iter().map(Seen::json).collect();
+    assert_eq!(seen[0]["chat_id"], json!(-100777));
+    assert_eq!(seen[0].get("reply_parameters"), None);
+    assert_eq!(seen[0].get("message_thread_id"), None);
+    assert_eq!(seen[1]["message_thread_id"], json!(9));
+    assert!(matches!(
+        source.post("chat:x", "Digest", None),
+        Posted::Failed(_)
+    ));
+    // An unbound message thread is still refused before any request.
+    assert!(matches!(
+        source.post("4242:11", "hi", None),
+        Posted::Failed(_)
+    ));
 }
