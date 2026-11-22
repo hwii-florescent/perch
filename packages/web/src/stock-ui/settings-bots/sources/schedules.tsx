@@ -1,7 +1,7 @@
 //! A bot's schedules in Settings > Bots (`stock:settings-bots`): saved prompts it runs at set times, each with its
 //! days of the week, a local time, and the chat or channel of another of the bot's sources its reply is posted to
 //! (docs/DECISIONS.md "2026-11-22 — Perch bots"). No cron syntax. The schedules are the `schedule` source's settings,
-//! saved with the bot; the core checks them (`bots/sources/schedules.rs`) and says when each last ran.
+//! saved with the bot; the core checks them (`bots/sources/schedules.rs`) and says when each was last triggered.
 import { cn, Select, SettingRow, settingsClass, type SettingsBotDraft } from "@perch/sdk";
 
 export interface Schedule { id: string; name: string; days: number[]; time: string; prompt: string; target: { source: string; threadId: string } }
@@ -20,9 +20,9 @@ export function schedulesOf(draft: SettingsBotDraft): Schedule[] {
   return Array.isArray(list) ? list as Schedule[] : [];
 }
 
-/** "Last run Thu, Nov 26, 9:00 AM", in this computer's locale, or "Not run yet". */
-export function lastRun(at: number | undefined): string {
-  return at ? `Last run ${new Date(at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not run yet";
+/** "Last triggered Thu, Nov 26, 9:00 AM", in this computer's locale, or "Not triggered yet": when Perch handed the run to the bot, which may not have started it. */
+export function lastTriggered(at: number | undefined): string {
+  return at ? `Last triggered ${new Date(at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not triggered yet";
 }
 
 const newId = () => `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
@@ -39,7 +39,7 @@ export default function ScheduleFields({ draft, setDraft, lastRuns }: { draft: S
       const name = schedule.name.trim() || `Schedule ${n + 1}`;
       const target = TARGETS[schedule.target.source];
       return <div key={schedule.id} data-testid={`bot-schedule-${schedule.id}`} className="border-t border-surface-0">
-        <SettingRow title={name} description={<span data-testid={`bot-schedule-last-${schedule.id}`}>{lastRun(lastRuns?.[schedule.id])}</span>}>
+        <SettingRow title={name} description={<span data-testid={`bot-schedule-last-${schedule.id}`}>{lastTriggered(lastRuns?.[schedule.id])}</span>}>
           <button type="button" className={danger} onClick={() => put(schedules.filter((other) => other.id !== schedule.id))}>Remove</button>
         </SettingRow>
         <SettingRow title="Name" description="Its runs reach the bot as “Schedule · <name>”.">

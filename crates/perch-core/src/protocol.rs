@@ -584,7 +584,7 @@ pub struct BotInfo {
     pub secrets: Vec<BotSecretSlot>,
     #[serde(default)]
     pub sub_sessions: u32,
-    /// When each of its schedules last ran (ms since the epoch), by schedule id; none never ran.
+    /// When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub schedule_runs: BTreeMap<String, i64>,
 }

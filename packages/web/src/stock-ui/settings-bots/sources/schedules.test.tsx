@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { BotsSettingsProps, SettingsBot } from "@perch/sdk";
 import BotsSettings from "../main";
-import { lastRun } from "./schedules";
+import { lastTriggered } from "./schedules";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const digest = { id: "s1", name: "Digest", days: [1, 3], time: "09:00", prompt: "Summarise the PRs.", target: { source: "telegram", threadId: "-100" } };
@@ -13,7 +13,7 @@ const bot: SettingsBot = {
   sources: [{ kind: "telegram" }, { kind: "schedule", config: { schedules: [digest] } }], scheduleRuns: { s1: Date.UTC(2026, 10, 23, 14, 0) },
 };
 
-it("a schedule shows its last run, and Save sends its days, time, prompt and chat as the schedule source's settings", async () => {
+it("a schedule shows when it was last triggered, and Save sends its days, time, prompt and chat as the schedule source's settings", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -30,15 +30,15 @@ it("a schedule shows its last run, and Save sends its days, time, prompt and cha
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   act(() => button("Edit").click());
-  expect(host.querySelector("[data-testid=bot-schedule-last-s1]")?.textContent).toBe(lastRun(bot.scheduleRuns!.s1));
-  expect(lastRun(undefined)).toBe("Not run yet");
+  expect(host.querySelector("[data-testid=bot-schedule-last-s1]")?.textContent).toBe(lastTriggered(bot.scheduleRuns!.s1));
+  expect(lastTriggered(undefined)).toBe("Not triggered yet");
   expect(field("Mon for Digest").checked).toBe(true);
   expect(field("Tue for Digest").checked).toBe(false);
 
   act(() => host.querySelector<HTMLButtonElement>("[data-testid=bot-schedule-add]")!.click());
   const added = host.querySelectorAll("[data-testid^=bot-schedule-s]")[1] as HTMLElement;
   const id = added.dataset.testid!.replace("bot-schedule-", "");
-  expect(added.textContent).toContain("Not run yet");
+  expect(added.textContent).toContain("Not triggered yet");
   type(field("Name of Schedule 2"), "Standup");
   type(field("Time of Standup"), "08:30");
   type(host.querySelector<HTMLTextAreaElement>('[aria-label="Prompt of Standup"]')!, "What is blocked?");

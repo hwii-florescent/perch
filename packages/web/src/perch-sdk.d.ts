@@ -2387,7 +2387,7 @@ declare module "@perch/sdk" {
     secrets: { source: string; slot: string; set: boolean }[];
     /** The lead's live sub-sessions, for the question Stop and Delete ask. */
     subSessions?: number;
-    /** When each of its schedules last ran (ms since the epoch), by schedule id; none never ran. */
+    /** When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered. */
     scheduleRuns?: Record<string, number>;
   }
   /** What Save sends: a bot without `id` is new. */

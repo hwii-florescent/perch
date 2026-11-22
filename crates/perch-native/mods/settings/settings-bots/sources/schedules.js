@@ -3,7 +3,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! A bot's schedules in Settings > Bots (`stock:settings-bots`): saved prompts it runs at set times, each with its
 //! days of the week, a local time, and the chat or channel of another of the bot's sources its reply is posted to
 //! (docs/DECISIONS.md "2026-11-22 — Perch bots"). No cron syntax. The schedules are the `schedule` source's settings,
-//! saved with the bot; the core checks them (`bots/sources/schedules.rs`) and says when each last ran.
+//! saved with the bot; the core checks them (`bots/sources/schedules.rs`) and says when each was last triggered.
 import { cn, Select, SettingRow, settingsClass } from "@perch/sdk";
 /** 0 is Sunday, as the core counts them. */
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -17,9 +17,9 @@ export function schedulesOf(draft) {
     const list = draft.sources?.find((source) => source.kind === "schedule")?.config?.schedules;
     return Array.isArray(list) ? list : [];
 }
-/** "Last run Thu, Nov 26, 9:00 AM", in this computer's locale, or "Not run yet". */
-export function lastRun(at) {
-    return at ? `Last run ${new Date(at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not run yet";
+/** "Last triggered Thu, Nov 26, 9:00 AM", in this computer's locale, or "Not triggered yet": when Perch handed the run to the bot, which may not have started it. */
+export function lastTriggered(at) {
+    return at ? `Last triggered ${new Date(at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not triggered yet";
 }
 const newId = () => `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
 export default function ScheduleFields({ draft, setDraft, lastRuns }) {
@@ -43,7 +43,7 @@ export default function ScheduleFields({ draft, setDraft, lastRuns }) {
                             title: name,
                             description: _jsx("span", {
                                 "data-testid": `bot-schedule-last-${schedule.id}`,
-                                children: lastRun(lastRuns?.[schedule.id])
+                                children: lastTriggered(lastRuns?.[schedule.id])
                             }),
                             children: _jsx("button", {
                                 type: "button",
