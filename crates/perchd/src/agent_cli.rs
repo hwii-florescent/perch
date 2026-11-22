@@ -1946,6 +1946,15 @@ fn launch(args: &[String]) -> Result<(), String> {
     Err(format!("could not start {program}: {}", command.exec()))
 }
 
+/// The guide as `whoami` says this session may use it: `perch reply` only for a bot's session or one
+/// of its sub-sessions (`"bot": true`).
+fn for_this_session(text: String, whoami: Option<&Value>) -> String {
+    match whoami.and_then(|answer| answer["bot"].as_bool()) {
+        Some(true) => text,
+        _ => crate::guide::without_reply(&text),
+    }
+}
+
 /// `perch guide [topic]`: the core, or one topic.
 fn guide(args: &[String]) -> Result<(), String> {
     let json_output = args.iter().any(|arg| arg == "--json");
@@ -1960,6 +1969,7 @@ fn guide(args: &[String]) -> Result<(), String> {
     // Inside a session the paths of its run's notes folder and its Project's memory folder
     // follow. Outside one, or with no core to answer, the guide is the text alone.
     let paths = ask("whoami", json!({})).ok();
+    let text = for_this_session(text, paths.as_ref());
     if json_output {
         let mut out = json!({ "topic": topic, "text": text });
         if let Some(answer) = &paths {
@@ -1997,7 +2007,10 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
         };
     }
     if command == "guide" && args.iter().any(|arg| arg == "--short") {
-        print!("{}", short_guide());
+        print!(
+            "{}",
+            for_this_session(short_guide(), ask("whoami", json!({})).ok().as_ref())
+        );
         return Ok(());
     }
     match command {

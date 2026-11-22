@@ -67,6 +67,12 @@ pub(super) fn authorize(
     Ok(identity)
 }
 
+/// Whether `session` is a bot's lead or a sub-session of one.
+fn is_bots(state: &AppState, session: &str) -> bool {
+    let leads = |id: &str| matches!(state.db.bot_for_lead(id), Ok(Some(_)));
+    leads(session) || matches!(state.db.parent_of(session), Ok(Some(parent)) if leads(&parent))
+}
+
 /// `POST {base}agent/whoami`: which run the token belongs to.
 pub(super) async fn whoami(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -92,6 +98,8 @@ pub(super) async fn whoami(
         "provider": identity.provider_id,
         "incarnation": identity.incarnation,
         "notes": notes,
+        // A bot's lead or one of its sub-sessions: only these may `perch reply` (`perch guide` offers it).
+        "bot": is_bots(&state, &identity.session_id),
         // The Project's memory folder: plain files, never injected anywhere (`perch memory`).
         "memory": memory::agent_folder(&state, &identity),
     }))

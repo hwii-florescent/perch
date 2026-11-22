@@ -1590,6 +1590,49 @@ mod tests {
         assert_eq!(run.db.sub_sessions_of("lead").unwrap().len(), before);
     }
 
+    /// `whoami` says `bot` for a bot's lead and its sub-sessions, so `perch guide` offers
+    /// `perch reply` to them and to no one else.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn whoami_says_which_sessions_are_a_bots() {
+        let run = run().await;
+        let who = |token: String, session: &'static str| {
+            let run = &run;
+            async move {
+                call(run, "whoami", &token, json!({"session": session}))
+                    .await
+                    .1["bot"]
+                    .clone()
+            }
+        };
+        assert_eq!(who(run.lead_token.clone(), "lead").await, false);
+        assert_eq!(who(run.child_token.clone(), "child").await, false);
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let bot = crate::bots::validate(crate::protocol::BotDraft {
+            id: None,
+            name: "Triage".into(),
+            project_id: project,
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            instructions_file: None,
+            approval: None,
+            posting: None,
+            allowlist: Vec::new(),
+            sources: Vec::new(),
+        })
+        .unwrap();
+        let id = run.db.save_bot(&bot).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        assert_eq!(who(run.lead_token.clone(), "lead").await, true);
+        assert_eq!(who(run.child_token.clone(), "child").await, true);
+    }
+
     /// The cards a chat asks for are over the socket, local sessions only.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_cards_come_over_the_socket_and_an_act_without_the_lease_changes_nothing() {

@@ -429,6 +429,24 @@ pub fn all_commands() -> String {
 }
 
 /// The core: what every agent reads. A topic list ends it.
+/// `text` without the `perch reply` entry (its line and the lines that continue it): a session that is
+/// neither a bot's nor one of its sub-sessions cannot reply, so its guide does not offer it.
+pub fn without_reply(text: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("  perch ") {
+            skipping = line.starts_with("  perch reply ");
+        } else if skipping && !line.starts_with("    ") {
+            skipping = false;
+        }
+        if !skipping {
+            out += line;
+        }
+    }
+    out
+}
+
 pub fn core() -> String {
     let mut out = String::from(
         "perch: working inside Perch\n\nYou are an agent running in a Perch session. Perch is the program that started you and shows\nyour terminal to a person.\n\nCommands (`perch <command> --help` describes one; `perch guide commands` all of them)\n",
@@ -469,6 +487,25 @@ pub fn full() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a bot's sessions are offered `perch reply`; every other verb stays.
+    #[test]
+    fn the_reply_entry_goes_for_a_session_that_is_not_a_bot() {
+        let full = core();
+        assert!(full.contains("perch reply"));
+        let plain = without_reply(&full);
+        assert!(!plain.contains("perch reply"), "{plain}");
+        assert!(!plain.contains("For a bot and its sub-sessions"));
+        for verb in ["perch inbox", "perch cancel", "perch exec", "perch whoami"] {
+            assert_eq!(plain.contains(verb), full.contains(verb), "{verb}");
+        }
+        let all = all_commands();
+        assert_eq!(
+            without_reply(&all).lines().count() + 6,
+            all.lines().count(),
+            "the entry and its five lines go"
+        );
+    }
 
     #[test]
     fn the_core_stays_short_and_every_topic_resolves() {
