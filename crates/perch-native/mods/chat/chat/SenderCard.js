@@ -3,6 +3,11 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useState } from "react";
 import { buttonClass as button, cn, CopyButton } from "@perch/sdk";
 import { ROW } from "./look.js";
+const SOURCE_NAMES = { telegram: "Telegram", slack: "Slack", schedule: "Schedule", github: "GitHub", linear: "Linear", fake: "Test source" };
+/** A bot's source as a person reads it (`telegram` is Telegram). */
+export function sourceName(source) {
+    return SOURCE_NAMES[source] ?? (source ? source.charAt(0).toUpperCase() + source.slice(1) : "Outside Perch");
+}
 /** Who an envelope is from, in words. The core read it out of the delivered banner
  * (`crates/perch-core/src/agent_mail.rs::parse_envelope`); this only draws it. */
 export function senderTitle(envelope) {
@@ -10,6 +15,9 @@ export function senderTitle(envelope) {
         return envelope.kind === "steer" ? "You steered this session" : "You, from the family strip";
     if (envelope.sender === "perch")
         return "Status from your sub-sessions";
+    // Someone outside Perch who messaged this bot: "<source> · <name>" (docs/DECISIONS.md 2026-11-22, Perch bots).
+    if (envelope.sender === "external")
+        return [sourceName(envelope.provider ?? ""), envelope.label].filter(Boolean).join(" · ");
     const from = [envelope.provider, envelope.label && `“${envelope.label}”`].filter(Boolean).join(" ");
     return `${envelope.kind === "steer" ? "Steer" : envelope.kind === "note" ? "Report" : "Message"} from ${from || "another session"}`;
 }

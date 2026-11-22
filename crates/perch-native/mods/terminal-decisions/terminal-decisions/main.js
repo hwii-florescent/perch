@@ -27,6 +27,12 @@ export function optionsLine(item) {
 export function senderLine(message) {
     return [message.fromProvider, message.fromLabel && `“${message.fromLabel}”`].filter(Boolean).join(" ") || "another session";
 }
+const SOURCE_NAMES = { telegram: "Telegram", slack: "Slack", schedule: "Schedule", github: "GitHub", linear: "Linear", fake: "Test source" };
+/** Where a bot's held reply goes: "<source> · <name>". */
+export function outboxPlace(post) {
+    const source = SOURCE_NAMES[post.source] ?? post.source;
+    return [source, post.senderName].filter(Boolean).join(" · ");
+}
 /** A task's name in the list: the first line of its text. */
 export function nameOf(item) {
     return item.task.trim().split("\n")[0] || "Task";
@@ -159,6 +165,118 @@ function Details({ card, item, canAct, back, run, here }) {
         ]
     });
 }
+/** A bot's outbox: each reply it holds, where it goes, its text, and Post, Edit and Discard. Edit opens the text to
+ * change; Post then posts what is written. The core decides and says why it refused. */
+function Outbox({ posts, canAct, act }) {
+    const [busy, setBusy] = useState(false);
+    const [note, setNote] = useState("");
+    const [editing, setEditing] = useState({});
+    const off = !canAct || busy;
+    const answer = async (click) => {
+        setBusy(true);
+        setNote("");
+        try {
+            const result = await act(click);
+            if (result.outcome === "refused")
+                setNote(result.reason || "Perch refused");
+            else if ("postId" in click) {
+                const id = click.postId;
+                setEditing((all) => { const next = { ...all }; delete next[id]; return next; });
+            }
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    return _jsxs("section", {
+        "aria-label": "Replies waiting to be posted",
+        className: "grid gap-1",
+        "data-testid": "native-cli-outbox",
+        children: [
+            _jsx("h3", {
+                className: "m-0 text-[0.8rem] font-semibold text-subtext-0",
+                children: "Replies waiting to be posted"
+            }),
+            _jsx("ul", {
+                className: "m-0 grid max-h-[40vh] list-none gap-1 overflow-y-auto p-0",
+                children: posts.map((post) => {
+                    const draft = editing[post.id];
+                    return _jsxs("li", {
+                        className: "grid gap-1 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem]",
+                        "data-testid": "native-cli-outbox-post",
+                        "data-post": post.id,
+                        children: [
+                            _jsxs("div", {
+                                className: "flex items-center gap-2",
+                                children: [
+                                    _jsxs("span", {
+                                        className: "min-w-0 flex-1 truncate text-subtext-0",
+                                        "data-testid": "native-cli-outbox-to",
+                                        children: [
+                                            post.kind === "report" ? "Report to " : "Reply to ",
+                                            outboxPlace(post)
+                                        ]
+                                    }),
+                                    _jsx("button", {
+                                        type: "button",
+                                        disabled: off,
+                                        "data-testid": "native-cli-outbox-post-button",
+                                        onClick: () => void answer(draft === undefined ? { action: "post", postId: post.id } : { action: "post", postId: post.id, text: draft }),
+                                        className: button({ size: "sm", variant: "soft" }),
+                                        children: "Post"
+                                    }),
+                                    _jsx("button", {
+                                        type: "button",
+                                        disabled: off || draft !== undefined,
+                                        "data-testid": "native-cli-outbox-edit",
+                                        onClick: () => setEditing((all) => ({ ...all, [post.id]: post.text })),
+                                        className: button({ size: "sm" }),
+                                        children: "Edit"
+                                    }),
+                                    _jsx("button", {
+                                        type: "button",
+                                        disabled: off,
+                                        "data-testid": "native-cli-outbox-discard",
+                                        onClick: () => void answer({ action: "discard_post", postId: post.id }),
+                                        className: button({ size: "sm" }),
+                                        children: "Discard"
+                                    })
+                                ]
+                            }),
+                            draft === undefined
+                                ? _jsx("p", {
+                                    className: "m-0 max-h-24 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]",
+                                    "data-testid": "native-cli-outbox-text",
+                                    children: post.text
+                                })
+                                : _jsx("textarea", {
+                                    "aria-label": "Reply text",
+                                    "data-testid": "native-cli-outbox-editor",
+                                    value: draft,
+                                    rows: 4,
+                                    onChange: (event) => setEditing((all) => ({ ...all, [post.id]: event.target.value })),
+                                    className: cn(FIELD, "w-full resize-y")
+                                }),
+                            post.file && _jsxs("span", {
+                                className: "text-subtext-0",
+                                children: [
+                                    "File: ",
+                                    _jsx("code", { children: post.file })
+                                ]
+                            })
+                        ]
+                    }, post.id);
+                })
+            }),
+            note && _jsx("div", {
+                className: "text-[0.8rem] text-yellow",
+                role: "status",
+                "data-testid": "native-cli-outbox-note",
+                children: note
+            })
+        ]
+    });
+}
 /** The held messages' section: each with its sender, text, Open, Deliver and Discard, and both for all when several wait.
  * The core decides and says why it refused. */
 function Held({ held, canAct, act, onOpen }) {
@@ -279,7 +397,8 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
     const rows = rowsOf(cards);
     const open = rows.find((row) => row.item.id === selected);
     const held = inbound?.state.held ?? [];
-    const count = rows.length + held.length;
+    const outbox = (inbound?.state.posts ?? []).filter((post) => post.state === "held");
+    const count = rows.length + held.length + outbox.length;
     // Nothing waits any more: the dialog has nothing left to say.
     useEffect(() => { if (!count)
         onClose(); }, [count, onClose]);
@@ -448,7 +567,11 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
                                         children: "Approve all"
                                     })
                                 ]
-                            })] }), inbound && held.length > 0 && _jsx(Held, {
+                            })] }), inbound && outbox.length > 0 && _jsx(Outbox, {
+                        posts: outbox,
+                        canAct: canAct,
+                        act: inbound.act
+                    }), inbound && held.length > 0 && _jsx(Held, {
                         held: held,
                         canAct: canAct,
                         act: inbound.act,

@@ -13,7 +13,7 @@
 //! `perch mod clone stock:terminal-decisions` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useRef, useState } from "react";
-import { buttonClass as button, cn, Dialog, Select, type HeldMessage, type InboundClick, type InboundOutcome, type InboundState, type SuggestionAction, type SuggestionCard, type SuggestionItem, type SuggestionOutcome } from "@perch/sdk";
+import { buttonClass as button, cn, Dialog, Select, type BotPost, type HeldMessage, type InboundClick, type InboundOutcome, type InboundState, type SuggestionAction, type SuggestionCard, type SuggestionItem, type SuggestionOutcome } from "@perch/sdk";
 
 /** What a click asks of the core for one card; the window adds the terminal and its input lease. */
 export type SuggestionClick = Omit<SuggestionAction, "sessionId" | "generation" | "cardId">;
@@ -42,6 +42,14 @@ export function optionsLine(item: Pick<SuggestionItem, "agent" | "model" | "effo
 /** Who a held message is from. */
 export function senderLine(message: Pick<HeldMessage, "fromProvider" | "fromLabel">): string {
   return [message.fromProvider, message.fromLabel && `“${message.fromLabel}”`].filter(Boolean).join(" ") || "another session";
+}
+
+const SOURCE_NAMES: Record<string, string> = { telegram: "Telegram", slack: "Slack", schedule: "Schedule", github: "GitHub", linear: "Linear", fake: "Test source" };
+
+/** Where a bot's held reply goes: "<source> · <name>". */
+export function outboxPlace(post: Pick<BotPost, "source" | "senderName">): string {
+  const source = SOURCE_NAMES[post.source] ?? post.source;
+  return [source, post.senderName].filter(Boolean).join(" · ");
 }
 
 /** A task's name in the list: the first line of its text. */
@@ -80,6 +88,48 @@ function Details({ card, item, canAct, back, run, here }: { card: SuggestionCard
       <button type="button" disabled={!canAct} data-testid="native-cli-suggestion-approve" onClick={() => run({ action: "start", agent, model: model.trim(), effort: efforts[agent]?.includes(effort) ? effort : "", worktree })} className={button({ size: "sm", variant: "soft" })}>Approve</button>
     </div>
   </div>;
+}
+
+/** A bot's outbox: each reply it holds, where it goes, its text, and Post, Edit and Discard. Edit opens the text to
+ * change; Post then posts what is written. The core decides and says why it refused. */
+function Outbox({ posts, canAct, act }: { posts: readonly BotPost[]; canAct: boolean; act: (click: InboundClick) => Promise<InboundOutcome> }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [editing, setEditing] = useState<Record<string, string>>({});
+  const off = !canAct || busy;
+  const answer = async (click: InboundClick) => {
+    setBusy(true);
+    setNote("");
+    try {
+      const result = await act(click);
+      if (result.outcome === "refused") setNote(result.reason || "Perch refused");
+      else if ("postId" in click) {
+        const id = click.postId;
+        setEditing((all) => { const next = { ...all }; delete next[id]; return next; });
+      }
+    } finally { setBusy(false); }
+  };
+  return <section aria-label="Replies waiting to be posted" className="grid gap-1" data-testid="native-cli-outbox">
+    <h3 className="m-0 text-[0.8rem] font-semibold text-subtext-0">Replies waiting to be posted</h3>
+    <ul className="m-0 grid max-h-[40vh] list-none gap-1 overflow-y-auto p-0">
+      {posts.map((post) => {
+        const draft = editing[post.id];
+        return <li key={post.id} className="grid gap-1 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem]" data-testid="native-cli-outbox-post" data-post={post.id}>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-subtext-0" data-testid="native-cli-outbox-to">{post.kind === "report" ? "Report to " : "Reply to "}{outboxPlace(post)}</span>
+            <button type="button" disabled={off} data-testid="native-cli-outbox-post-button" onClick={() => void answer(draft === undefined ? { action: "post", postId: post.id } : { action: "post", postId: post.id, text: draft })} className={button({ size: "sm", variant: "soft" })}>Post</button>
+            <button type="button" disabled={off || draft !== undefined} data-testid="native-cli-outbox-edit" onClick={() => setEditing((all) => ({ ...all, [post.id]: post.text }))} className={button({ size: "sm" })}>Edit</button>
+            <button type="button" disabled={off} data-testid="native-cli-outbox-discard" onClick={() => void answer({ action: "discard_post", postId: post.id })} className={button({ size: "sm" })}>Discard</button>
+          </div>
+          {draft === undefined
+            ? <p className="m-0 max-h-24 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="native-cli-outbox-text">{post.text}</p>
+            : <textarea aria-label="Reply text" data-testid="native-cli-outbox-editor" value={draft} rows={4} onChange={(event) => setEditing((all) => ({ ...all, [post.id]: event.target.value }))} className={cn(FIELD, "w-full resize-y")} />}
+          {post.file && <span className="text-subtext-0">File: <code>{post.file}</code></span>}
+        </li>;
+      })}
+    </ul>
+    {note && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-outbox-note">{note}</div>}
+  </section>;
 }
 
 /** The held messages' section: each with its sender, text, Open, Deliver and Discard, and both for all when several wait.
@@ -125,7 +175,8 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
   const rows = rowsOf(cards);
   const open = rows.find((row) => row.item.id === selected);
   const held = inbound?.state.held ?? [];
-  const count = rows.length + held.length;
+  const outbox = (inbound?.state.posts ?? []).filter((post) => post.state === "held");
+  const count = rows.length + held.length + outbox.length;
   // Nothing waits any more: the dialog has nothing left to say.
   useEffect(() => { if (!count) onClose(); }, [count, onClose]);
   const off = !canAct || busy;
@@ -192,6 +243,7 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
         <button type="button" disabled={off} data-testid="native-cli-suggestion-approve-all" onClick={() => void all({ action: "start_all" })} className={button({ size: "sm", variant: "soft" })}>Approve all</button>
       </div>
       </>}
+      {inbound && outbox.length > 0 && <Outbox posts={outbox} canAct={canAct} act={inbound.act} />}
       {inbound && held.length > 0 && <Held held={held} canAct={canAct} act={inbound.act} onOpen={inbound.onOpen} />}
     </>}
   </Dialog>;
