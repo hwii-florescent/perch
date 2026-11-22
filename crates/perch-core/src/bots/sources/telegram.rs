@@ -27,8 +27,11 @@
 //! a timeout, a dropped connection, a server error, an answer not of the Bot API's shape or a reply
 //! cut in parts is `Unknown`, never repeated alone.
 //!
-//! The token is read from the core's secret store on each call, so a token set or cleared in
-//! Settings applies at the next round. It is part of every request's path, so no error text from
+//! The token is read from the core's secret store before every request (each part of a post, after any
+//! wait), so a token set or cleared in Settings applies at once; one not of Telegram's shape (a numeric bot
+//! id, `:`, its secret) is refused with a fixed message, never shown. After `close` (a token changed or
+//! cleared, a bot or source removed) no request is made; one already in flight finishes and its outcome
+//! stands. Each part Telegram confirms is reported (`Source::post_reporting`) before the next is sent. It is part of every request's path, so no error text from
 //! the HTTP client or Telegram leaves here before `redact` takes it out, and nothing is logged. The
 //! client follows no redirect and sends no `Referer`, so the path never reaches another origin.
 //! A webhook on the token, or another program polling it, is a `problem` Settings > Bots shows.
@@ -36,6 +39,7 @@ use crate::bots::source::{Event, Fetched, Posted, Source};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -52,8 +56,9 @@ fn core_api() -> &'static str {
     }
 }
 /// The thread of a chat a schedule posts to (`schedules.rs`): `chat:<chat>[:<topic>]`, as the owner named it in
-/// Settings. It answers no message and goes through the Telegram bot whose token is set now: the owner chose
-/// the chat for this bot's Telegram source.
+/// Settings. It answers no message. Its post's first attempt binds it to the Telegram bot whose token is set
+/// then (`Source::bind`: `<bot id>/chat:<chat>[:<topic>]`), so a Retry after the token became another bot's
+/// is refused, never finished in that bot's own chat with the same person.
 pub const CHAT_THREAD: &str = "chat:";
 /// The longest text one message takes, in UTF-16 units as Telegram counts.
 pub const MESSAGE_LIMIT: usize = 4096;
@@ -73,6 +78,11 @@ const MAX_SEND_WAIT_MS: u64 = 60_000;
 const MAX_RATE_LIMITED: usize = 3;
 /// Why a second Perch bot with the same Telegram bot does not read it.
 const SHARED_TOKEN: &str = "Another of your Perch bots already reads this Telegram bot, and two readers would take each other's messages. Give each Perch bot its own Telegram bot token.";
+/// Why a token not of Telegram's shape is not used. Nothing of the value is shown: it may be another
+/// service's credential pasted into the wrong field.
+const MALFORMED: &str = "The Telegram bot token set is not one Telegram gives (the bot's number, a colon, then its secret). Set it again in Settings > Bots.";
+/// Why a closed source sends nothing.
+const CLOSED: &str = "This Telegram connection was closed (its token changed or was cleared, or its bot or source was removed), so Perch did not send it.";
 
 /// The gap kept between messages to one chat: Telegram takes about one a second in a chat and 20
 /// a minute in a group (a group's id is negative).
@@ -127,6 +137,8 @@ pub struct TelegramSource {
     /// The bot's @username, for the token it was asked with (`getMe`, once a group message needs it).
     me: Mutex<Option<(String, String)>>,
     problem: Mutex<Option<String>>,
+    /// Set by `close`: no request is made after it (one already in flight finishes, and its outcome stands).
+    closed: AtomicBool,
 }
 
 /// How a Bot API call ended.
@@ -169,9 +181,15 @@ fn redact(text: &str, token: &str) -> String {
     }
 }
 
-/// The numeric bot id a token starts with (`<bot id>:<secret>`); not secret, it is the bot's user id.
-fn bot_id_of(token: &str) -> &str {
-    token.split(':').next().unwrap_or_default()
+/// The numeric bot id a token starts with (`<bot id>:<secret>`); not secret, it is the bot's user id. `None` for a
+/// value not of that shape, of which nothing may be shown ([`MALFORMED`]).
+fn bot_id_of(token: &str) -> Option<&str> {
+    let (bot, secret) = token.split_once(':')?;
+    (!bot.is_empty()
+        && bot.len() <= 20
+        && bot.bytes().all(|b| b.is_ascii_digit())
+        && !secret.is_empty())
+    .then_some(bot)
 }
 
 /// Telegram said the bot cannot write to this person first (they never started a chat with it, or
@@ -200,20 +218,25 @@ fn thread_id(bot: &str, chat: i64, message: i64, topic: Option<i64>) -> String {
     }
 }
 
+/// A schedule's chat (`CHAT_THREAD` taken off), through `bot` once bound.
+fn chat_thread(chat: &str, bot: Option<String>) -> Option<Thread> {
+    let mut parts = chat.split(':').map(str::parse::<i64>);
+    let chat = parts.next()?.ok()?;
+    let topic = match parts.next() {
+        Some(topic) => Some(topic.ok()?),
+        None => None,
+    };
+    parts.next().is_none().then_some(Thread {
+        bot,
+        chat,
+        message: None,
+        topic,
+    })
+}
+
 fn parse_thread(thread: &str) -> Option<Thread> {
     if let Some(chat) = thread.strip_prefix(CHAT_THREAD) {
-        let mut parts = chat.split(':').map(str::parse::<i64>);
-        let chat = parts.next()?.ok()?;
-        let topic = match parts.next() {
-            Some(topic) => Some(topic.ok()?),
-            None => None,
-        };
-        return parts.next().is_none().then_some(Thread {
-            bot: None,
-            chat,
-            message: None,
-            topic,
-        });
+        return chat_thread(chat, None);
     }
     let (bot, place) = match thread.split_once('/') {
         Some((bot, place)) => {
@@ -224,6 +247,9 @@ fn parse_thread(thread: &str) -> Option<Thread> {
         }
         None => (None, thread),
     };
+    if let Some(chat) = place.strip_prefix(CHAT_THREAD) {
+        return chat_thread(chat, bot);
+    }
     let mut parts = place.split(':').map(str::parse::<i64>);
     let chat = parts.next()?.ok()?;
     let message = parts.next()?.ok()?;
@@ -352,6 +378,7 @@ impl TelegramSource {
             timeout: CALL_TIMEOUT,
             me: Mutex::new(None),
             problem: Mutex::new(None),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -416,6 +443,23 @@ impl TelegramSource {
         }
     }
 
+    /// The token to send the next request with, read now, and its bot's id: refused (nothing is sent) once
+    /// the source is closed, with no token set, with one not of Telegram's shape, or with one of another
+    /// Telegram bot than `bot` (a rotated token of the same bot is fine).
+    fn token_for(&self, bot: Option<&str>) -> Result<(String, String), String> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CLOSED.into());
+        }
+        let token = self.token()?;
+        let current = bot_id_of(&token).ok_or(MALFORMED)?.to_string();
+        match bot {
+            Some(bot) if bot != current => Err(format!(
+                "This goes through the Telegram bot {bot}, but the token now set is for the bot {current}, so Perch does not send it: it would reach another chat. Set that bot's token again to send it, or Discard it."
+            )),
+            _ => Ok((token, current)),
+        }
+    }
+
     /// Built on first use, inside a call: the blocking client must not be made on the async runtime.
     fn http(&self) -> Result<&reqwest::blocking::Client, String> {
         self.http
@@ -457,6 +501,9 @@ impl TelegramSource {
         body: Body,
         valid: fn(&Value) -> bool,
     ) -> Result<Value, CallError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CallError::NotSent(CLOSED.into()));
+        }
         let http = self.http().map_err(CallError::NotSent)?;
         let url = format!("{}/bot{}/{}", self.api, token, method);
         let request = match body {
@@ -542,9 +589,9 @@ impl TelegramSource {
         }
     }
 
-    /// The bot's @username, asked once per token.
-    fn username(&self, token: &str) -> Result<String, String> {
-        let bot = bot_id_of(token).to_string();
+    /// The bot's @username, asked once per bot.
+    fn username(&self, token: &str, bot: &str) -> Result<String, String> {
+        let bot = bot.to_string();
         if let Some((kept, name)) = self.me.lock().unwrap().as_ref() {
             if *kept == bot {
                 return Ok(name.clone());
@@ -582,7 +629,7 @@ impl TelegramSource {
     }
 
     /// The event an update is, when it is a text message for the bot.
-    fn event_of(&self, update: &Value, token: &str) -> Result<Option<Event>, String> {
+    fn event_of(&self, update: &Value, token: &str, bot: &str) -> Result<Option<Event>, String> {
         let message = &update["message"];
         let from = &message["from"];
         let (Some(update_id), Some(chat), Some(message_id), Some(sender)) = (
@@ -604,11 +651,12 @@ impl TelegramSource {
         let text = match message["chat"]["type"].as_str() {
             Some("private") => text.to_string(),
             Some("group") | Some("supergroup") => {
-                let username = self.username(token)?;
+                let username = self.username(token, bot)?;
                 let to_bot = message["reply_to_message"]["from"]["id"]
                     .as_i64()
                     .map(|id| id.to_string())
-                    == Some(bot_id_of(token).to_string());
+                    .as_deref()
+                    == Some(bot);
                 match without_mention(text, entities, &username) {
                     Some(left) => left,
                     None if to_bot => text.to_string(),
@@ -622,8 +670,8 @@ impl TelegramSource {
             .flatten();
         Ok(Some(Event {
             link: None,
-            event_id: format!("{}:{update_id}", bot_id_of(token)),
-            thread_id: thread_id(bot_id_of(token), chat, message_id, topic),
+            event_id: format!("{bot}:{update_id}"),
+            thread_id: thread_id(bot, chat, message_id, topic),
             sender_id: sender.to_string(),
             sender_name: name_of(from),
             text,
@@ -659,10 +707,9 @@ impl TelegramSource {
     }
 
     fn fetch_updates(&self, cursor: Option<&str>) -> Result<Fetched, String> {
-        let token = self.token()?;
-        let bot = bot_id_of(&token);
-        let offset = self.offset_of(cursor, bot)?;
-        self.claim(bot)?;
+        let (token, bot) = self.token_for(None)?;
+        let offset = self.offset_of(cursor, &bot)?;
+        self.claim(&bot)?;
         let mut request = json!({"timeout": 0, "limit": 100, "allowed_updates": ["message"]});
         if let Some(offset) = offset {
             request["offset"] = json!(offset);
@@ -672,7 +719,7 @@ impl TelegramSource {
         let mut events = Vec::new();
         let mut last = None;
         for update in &updates {
-            if let Some(event) = self.event_of(update, &token)? {
+            if let Some(event) = self.event_of(update, &token, &bot)? {
                 events.push(event);
             }
             last = last.max(update["update_id"].as_i64());
@@ -715,9 +762,11 @@ impl TelegramSource {
     /// Send `text` (in pieces) and then `file` to `chat` through the Telegram bot `bot` (`None`: the one whose
     /// token is set), replying to `reply_to` when given, from part `from` on (the ones before it went in an
     /// earlier attempt): `Ok` with how many parts there are, all sent, or `Err` with how many of how many
-    /// parts are sent in all before what stopped it.
+    /// parts are sent in all before what stopped it. Each part Telegram confirms is told to `confirmed` (the
+    /// parts sent in all) before the next begins.
     /// A part Telegram refused with a 429 is sent again after its wait (it was not taken); nothing
-    /// that was taken, or may have been, is.
+    /// that was taken, or may have been, is. The token is read again before every request, after any wait,
+    /// so one cleared, changed to another bot's or closed meanwhile stops the rest before it is asked.
     // ponytail: pacing is per source instance; two posts to one chat at once may both go.
     #[allow(clippy::too_many_arguments)]
     fn send_to(
@@ -729,17 +778,11 @@ impl TelegramSource {
         file: Option<&Path>,
         may_wait: bool,
         from: usize,
+        confirmed: &dyn Fn(usize),
     ) -> Result<usize, (usize, usize, CallError)> {
-        let token = self
-            .token()
+        let (_, bot) = self
+            .token_for(bot)
             .map_err(|reason| (from, from + 1, CallError::NotSent(reason)))?;
-        let current = bot_id_of(&token);
-        let bot = bot.unwrap_or(current);
-        if current != bot {
-            return Err((from, from + 1, CallError::NotSent(format!(
-                "This answers a message to the Telegram bot {bot}, but the token now set is for the bot {current}, so Perch does not send it: it would reach another chat. Set that bot's token again to send it, or Discard it."
-            ))));
-        }
         let mut base = json!({"chat_id": chat});
         if let Some(thread) = reply_to {
             if let Some(message) = thread.message {
@@ -772,6 +815,10 @@ impl TelegramSource {
                     );
                     return Err((sent, parts, CallError::NotSent(reason)));
                 }
+                let token = match self.token_for(Some(&bot)) {
+                    Ok((token, _)) => token,
+                    Err(reason) => return Err((sent, parts, CallError::NotSent(reason))),
+                };
                 let answer = match pieces.get(sent) {
                     Some(piece) => {
                         let mut body = base.clone();
@@ -786,6 +833,7 @@ impl TelegramSource {
                 match answer {
                     Ok(_) => {
                         self.hold_chat(chat, chat_gap_ms(chat));
+                        confirmed(sent + 1);
                         break;
                     }
                     Err(CallError::Refused {
@@ -827,11 +875,11 @@ impl TelegramSource {
         }
     }
 
-    /// The Telegram bot `thread` came to (`None`: a schedule's chat, through the bot set now): `Err` for a
-    /// thread kept before Perch recorded it.
+    /// The Telegram bot `thread` came to, or a schedule's chat is bound to (`None`: a chat not bound yet, through
+    /// the bot set now): `Err` for a message's thread kept before Perch recorded it.
     fn bot_of(thread: &Thread) -> Result<Option<&str>, Posted> {
         if thread.message.is_none() {
-            return Ok(None);
+            return Ok(thread.bot.as_deref());
         }
         thread.bot.as_deref().map(Some).ok_or_else(|| {
             Posted::Failed(
@@ -898,6 +946,9 @@ fn document_form(base: &Value, path: &Path) -> Result<reqwest::blocking::multipa
 
 impl Source for TelegramSource {
     fn fetch(&self, cursor: Option<&str>) -> Result<Fetched, String> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CLOSED.into());
+        }
         // Waiting out a 429 or a backoff: nothing read, the problem kept, the cursor kept.
         if (self.now)() < self.reads.lock().unwrap().next_ms {
             return Ok(Fetched::default());
@@ -911,13 +962,25 @@ impl Source for TelegramSource {
         self.post_from(thread_id, text, file, 0).0
     }
 
-    /// A long reply goes in parts; one that stopped partway is resumed at its first part not sent.
     fn post_from(
         &self,
         thread_id: &str,
         text: &str,
         file: Option<&Path>,
         sent: usize,
+    ) -> (Posted, usize) {
+        self.post_reporting(thread_id, text, file, sent, &|_| {})
+    }
+
+    /// A long reply goes in parts; one that stopped partway is resumed at its first part not sent. Each part
+    /// is told to `confirmed` once Telegram took it.
+    fn post_reporting(
+        &self,
+        thread_id: &str,
+        text: &str,
+        file: Option<&Path>,
+        sent: usize,
+        confirmed: &dyn Fn(usize),
     ) -> (Posted, usize) {
         let Some(thread) = parse_thread(thread_id) else {
             let refused = format!("{thread_id:?} is not a Telegram chat and message");
@@ -928,9 +991,38 @@ impl Source for TelegramSource {
             Err(refused) => return (refused, sent),
         };
         self.posted(
-            self.send_to(bot, thread.chat, Some(&thread), text, file, true, sent),
+            self.send_to(
+                bot,
+                thread.chat,
+                Some(&thread),
+                text,
+                file,
+                true,
+                sent,
+                confirmed,
+            ),
             sent,
         )
+    }
+
+    /// A schedule's chat not bound yet is bound to the Telegram bot whose token is set now.
+    fn bind(&self, thread_id: &str) -> Result<String, String> {
+        match parse_thread(thread_id) {
+            Some(Thread {
+                bot: None,
+                message: None,
+                ..
+            }) => {
+                let (_, bot) = self.token_for(None)?;
+                Ok(format!("{bot}/{thread_id}"))
+            }
+            _ => Ok(thread_id.to_string()),
+        }
+    }
+
+    /// No request is made after this; one in flight finishes and its outcome stands.
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
     }
 
     fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted {
@@ -942,7 +1034,16 @@ impl Source for TelegramSource {
             Err(refused) => return refused,
         };
         let in_thread = || {
-            let sent = self.send_to(bot, thread.chat, Some(&thread), note, None, false, 0);
+            let sent = self.send_to(
+                bot,
+                thread.chat,
+                Some(&thread),
+                note,
+                None,
+                false,
+                0,
+                &|_| {},
+            );
             self.posted(sent, 0).0
         };
         // A private chat's id is the person's own id: the reply is already private.
@@ -950,7 +1051,7 @@ impl Source for TelegramSource {
             Ok(person) if person != thread.chat => person,
             _ => return in_thread(),
         };
-        match self.send_to(bot, person, None, note, None, false, 0) {
+        match self.send_to(bot, person, None, note, None, false, 0, &|_| {}) {
             // Telegram lets a bot write first only to someone who started a chat with it.
             Err((0, _, error)) if cannot_write_first(&error) => in_thread(),
             sent => self.posted(sent, 0).0,
@@ -971,4 +1072,4 @@ impl Drop for TelegramSource {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

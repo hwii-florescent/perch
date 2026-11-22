@@ -9,7 +9,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
-const TOKEN: &str = "123456:TEST-fake-token-not-real";
+pub(crate) const TOKEN: &str = "123456:TEST-fake-token-not-real";
 
 fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -19,7 +19,9 @@ fn fixture(name: &str) -> String {
 }
 
 /// What the mock does with the next request.
-enum Reply {
+pub(crate) enum Reply {
+    /// Read the request, then answer as the other reply once the test says so (a request in flight).
+    When(std::sync::mpsc::Receiver<()>, Box<Reply>),
     /// An HTTP status and a body.
     Answer(u16, String),
     /// Read the request, then close without a word: it may have been done.
@@ -30,26 +32,26 @@ enum Reply {
     Redirect(String),
 }
 
-fn ok(name: &str) -> Reply {
+pub(crate) fn ok(name: &str) -> Reply {
     Reply::Answer(200, fixture(name))
 }
 
-fn status(code: u16, name: &str) -> Reply {
+pub(crate) fn status(code: u16, name: &str) -> Reply {
     Reply::Answer(code, fixture(name))
 }
 
 /// A request the mock took: the path (with the token in it, as Telegram's are) and the body.
 #[derive(Debug, Clone)]
-struct Seen {
-    path: String,
+pub(crate) struct Seen {
+    pub(crate) path: String,
     body: String,
 }
 
 impl Seen {
-    fn method(&self) -> &str {
+    pub(crate) fn method(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or_default()
     }
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or(Value::Null)
     }
 }
@@ -90,7 +92,7 @@ impl Clock {
     }
 }
 
-struct Mock {
+pub(crate) struct Mock {
     url: String,
     clock: Clock,
     seen: Arc<Mutex<Vec<Seen>>>,
@@ -100,7 +102,7 @@ struct Mock {
 }
 
 impl Mock {
-    fn start(replies: Vec<Reply>) -> Self {
+    pub(crate) fn start(replies: Vec<Reply>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -131,7 +133,7 @@ impl Mock {
         }
     }
 
-    fn seen(&self) -> Vec<Seen> {
+    pub(crate) fn seen(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
     }
 
@@ -139,7 +141,7 @@ impl Mock {
         self.source_with(Box::new(|| Ok(Some(TOKEN.to_string()))))
     }
 
-    fn source_with(&self, token: Box<TokenFn>) -> TelegramSource {
+    pub(crate) fn source_with(&self, token: Box<TokenFn>) -> TelegramSource {
         self.clock
             .drive(TelegramSource::new(&self.url, token).with_timeout(Duration::from_millis(800)))
     }
@@ -213,6 +215,10 @@ fn respond(mut stream: TcpStream, reply: Option<Reply>) {
             );
         }
         Reply::Drop => {}
+        Reply::When(go, then) => {
+            let _ = go.recv_timeout(Duration::from_secs(10));
+            respond(stream, Some(*then));
+        }
         Reply::Redirect(to) => {
             let _ = write!(
                 stream,
@@ -952,19 +958,20 @@ fn live_check() {
         API,
         Box::new(move || secrets.get(&account).map_err(|e| e.to_string())),
     );
-    let token = source.token().unwrap();
-    assert!(!source.username(&token).unwrap().is_empty());
+    let (token, bot) = source.token_for(None).unwrap();
+    assert!(!source.username(&token, &bot).unwrap().is_empty());
     source.fetch(None).unwrap();
     if let Ok(chat) = std::env::var("PERCH_BOTS_LIVE_TELEGRAM_CHAT") {
         let chat: i64 = chat.parse().unwrap();
         let sent = source.send_to(
-            Some(bot_id_of(&token)),
+            Some(&bot),
             chat,
             None,
             "Perch live check: the Telegram source can post.",
             None,
             true,
             0,
+            &|_| {},
         );
         assert_eq!(source.posted(sent, 0).0, Posted::Posted);
     }
@@ -1041,4 +1048,181 @@ fn a_schedules_chat_is_posted_to_without_a_reply_through_the_bot_set_now() {
         source.post("4242:11", "hi", None),
         Posted::Failed(_)
     ));
+}
+
+#[test]
+fn a_token_not_of_telegrams_shape_is_never_shown_and_nothing_is_asked() {
+    assert_eq!(bot_id_of("123456:secret"), Some("123456"));
+    for malformed in [
+        "SYNTHETIC-pasted-other-token",
+        "SYNTHETIC:not-a-bot-id",
+        "123456:",
+        ":secret",
+        "12a:secret",
+    ] {
+        assert_eq!(bot_id_of(malformed), None, "{malformed}");
+    }
+    let synthetic = "SYNTHETIC-pasted-other-token";
+    let mock = Mock::start(vec![]);
+    let source = mock.source_with(Box::new(move || Ok(Some(synthetic.to_string()))));
+    let posts = [
+        source.post("123456/4242:11", "Yes.", None),
+        source.post("chat:42", "Digest", None),
+        source.refuse("123456/-100:310", "5151", "ask the owner"),
+    ];
+    for post in &posts {
+        assert_eq!(post, &Posted::Failed(MALFORMED.into()));
+    }
+    assert_eq!(source.bind("chat:42"), Err(MALFORMED.into()));
+    assert_eq!(source.fetch(None), Err(MALFORMED.into()));
+    assert_eq!(source.problem().as_deref(), Some(MALFORMED));
+    assert!(mock.seen().is_empty(), "nothing was asked of Telegram");
+}
+
+/// A source on `mock`'s clock that closes itself during its first wait inside a post (pacing, a 429's).
+fn closing_on_wait(mock: &Mock) -> Arc<TelegramSource> {
+    let me: Arc<OnceLock<std::sync::Weak<TelegramSource>>> = Arc::default();
+    let (now, clock, it) = (mock.clock.clone(), mock.clock.clone(), me.clone());
+    let source = Arc::new(
+        TelegramSource::new(&mock.url, Box::new(|| Ok(Some(TOKEN.to_string()))))
+            .with_timeout(Duration::from_millis(800))
+            .with_clock(
+                Box::new(move || now.now()),
+                Box::new(move |wait| {
+                    clock.advance(wait);
+                    if let Some(source) = it.get().and_then(std::sync::Weak::upgrade) {
+                        source.close();
+                    }
+                }),
+            ),
+    );
+    let _ = me.set(Arc::downgrade(&source));
+    source
+}
+
+#[test]
+fn a_close_between_parts_or_in_a_flood_wait_sends_nothing_more() {
+    let long = format!("{}\n{}", "a".repeat(3000), "b".repeat(3000));
+    // Closed while it waits its turn for the second part: the first stands, the second is never asked.
+    let mock = Mock::start(vec![ok("send_message.json")]);
+    let source = closing_on_wait(&mock);
+    let (partly, sent) = source.post_from("123456/4242:11", &long, None, 0);
+    assert!(
+        matches!(&partly, Posted::Unknown(reason) if reason.contains("1 of 2") && reason.contains("closed")),
+        "{partly:?}"
+    );
+    assert_eq!(sent, 1);
+    assert_eq!(mock.seen().len(), 1);
+
+    // Closed while it waits out a 429: nothing was taken, and the part is not asked again.
+    let mock = Mock::start(vec![too_many(3)]);
+    let source = closing_on_wait(&mock);
+    let (refused, sent) = source.post_from("123456/4242:11", "hi", None, 0);
+    assert!(
+        matches!(&refused, Posted::Failed(reason) if reason.contains("closed")),
+        "{refused:?}"
+    );
+    assert_eq!(sent, 0);
+    assert_eq!(mock.seen().len(), 1);
+    assert!(source.fetch(None).is_err());
+    assert_eq!(mock.seen().len(), 1, "a closed source reads nothing either");
+}
+
+#[test]
+fn a_request_in_flight_at_close_finishes_and_its_outcome_stands() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let mock = Mock::start(vec![Reply::When(wait, Box::new(ok("send_message.json")))]);
+    let source = Arc::new(mock.source());
+    let posting = {
+        let source = source.clone();
+        std::thread::spawn(move || {
+            let confirmed = Mutex::new(Vec::new());
+            let ended = source.post_reporting("123456/4242:11", "Yes.", None, 0, &|parts| {
+                confirmed.lock().unwrap().push(parts)
+            });
+            (ended, confirmed.into_inner().unwrap())
+        })
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while mock.seen().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the post never reached the mock"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    source.close();
+    go.send(()).unwrap();
+    assert_eq!(
+        posting.join().unwrap(),
+        ((Posted::Posted, 1), vec![1]),
+        "Telegram took it: posted, not recast as not sent"
+    );
+    assert!(matches!(
+        source.post("123456/4242:11", "More.", None),
+        Posted::Failed(_)
+    ));
+    assert_eq!(mock.seen().len(), 1, "nothing after the close");
+}
+
+#[test]
+fn each_part_telegram_confirms_is_reported_before_the_next_is_sent() {
+    let long = format!(
+        "{}\n{}\n{}",
+        "a".repeat(3000),
+        "b".repeat(3000),
+        "c".repeat(3000)
+    );
+    let mock = Mock::start(vec![
+        ok("send_message.json"),
+        ok("send_message.json"),
+        Reply::Drop,
+    ]);
+    let source = mock.source();
+    let reported = Mutex::new(Vec::new());
+    let (ended, sent) = source.post_reporting("123456/4242:11", &long, None, 0, &|parts| {
+        reported.lock().unwrap().push((parts, mock.seen().len()))
+    });
+    assert!(matches!(ended, Posted::Unknown(_)), "{ended:?}");
+    assert_eq!(sent, 2);
+    assert_eq!(
+        reported.into_inner().unwrap(),
+        [(1, 1), (2, 2)],
+        "each part was reported once taken, before the next request"
+    );
+}
+
+#[test]
+fn a_schedules_chat_is_bound_to_the_bot_set_at_its_first_attempt() {
+    let token = Arc::new(Mutex::new(TOKEN.to_string()));
+    let mock = Mock::start(vec![ok("send_message.json")]);
+    let current = token.clone();
+    let source = mock.source_with(Box::new(move || Ok(Some(current.lock().unwrap().clone()))));
+    assert_eq!(
+        source.bind("chat:-100777:9").as_deref(),
+        Ok("123456/chat:-100777:9")
+    );
+    assert_eq!(
+        source.bind("123456/chat:-100777").as_deref(),
+        Ok("123456/chat:-100777")
+    );
+    assert_eq!(
+        source.bind("123456/4242:11").as_deref(),
+        Ok("123456/4242:11")
+    );
+    *token.lock().unwrap() = "654321:another-fake-token".into();
+    assert!(matches!(
+        source.post("123456/chat:-100777", "Digest", None),
+        Posted::Failed(reason) if reason.contains("123456") && reason.contains("654321")
+    ));
+    assert!(mock.seen().is_empty());
+    *token.lock().unwrap() = "123456:rotated-fake-token".into();
+    assert_eq!(
+        source.post("123456/chat:-100777:9", "Digest", None),
+        Posted::Posted
+    );
+    let seen = &mock.seen()[0];
+    assert_eq!(seen.json()["chat_id"], json!(-100777));
+    assert_eq!(seen.json()["message_thread_id"], json!(9));
+    assert_eq!(seen.json().get("reply_parameters"), None);
 }

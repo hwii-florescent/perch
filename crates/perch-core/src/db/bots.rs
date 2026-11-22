@@ -1109,6 +1109,15 @@ impl HistoryDb {
         )? == 1)
     }
 
+    /// Keep the route the attempt that holds a post (`posting`) bound it to (`Source::bind`), so its Retry
+    /// goes the same way. False: no attempt holds it.
+    pub fn bind_bot_post_thread(&self, id: &str, thread_id: &str) -> anyhow::Result<bool> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_posts SET thread_id = ?2, updated_at = ?3 WHERE id = ?1 AND state = 'posting'",
+            params![id, thread_id, now_millis()],
+        )? == 1)
+    }
+
     /// Run `sql` as it is: the engine's tests inject faults with triggers.
     #[cfg(test)]
     pub(crate) fn execute_batch_for_test(&self, sql: &str) {

@@ -30,6 +30,11 @@
 //! [`THREAD_HORIZON`]. Errors are Perch's words plus one of Slack's error codes Perch knows, or a generic phrase:
 //! never a token, the socket's ticketed URL or a response body.
 //!
+//! A thread's replies are read one page per call, each page held at once and the next page kept for that thread, so
+//! a page Slack refuses is asked again rather than the thread from its start; the thread is caught up once its pages
+//! are read. The tokens are held only until `close`: after it no request is made (one in flight finishes and its
+//! outcome stands). Each message of a reply Slack confirms is reported (`Source::post_reporting`) before the next.
+//!
 //! The threads end a minute after the engine stops fetching (a deleted bot), when the source is closed or when it
 //! is dropped; the next fetch starts them again (not after a close).
 use crate::bots::source::{Event, Fetched, Posted, Source};
@@ -141,10 +146,17 @@ pub struct SlackSource {
     inner: Arc<Inner>,
 }
 
+/// Which of the source's tokens a Web API call carries.
+#[derive(Clone, Copy)]
+enum Token {
+    App,
+    Bot,
+}
+
 struct Inner {
     api: String,
-    app_token: String,
-    bot_token: String,
+    /// The app-level and the bot token, held only until `close` lets them go: a call reads its own then.
+    tokens: Mutex<Option<(String, String)>>,
     http: OnceLock<Result<reqwest::blocking::Client, String>>,
     timeout: Duration,
     /// Why the socket could not open, why the last fetch failed, why the catch-up is stuck: for Settings > Bots.
@@ -232,6 +244,8 @@ struct Conversation {
     /// Every ts its history showed, and the threads still to read.
     read: HashSet<String>,
     roots: Vec<String>,
+    /// For a thread whose replies are read partway: the next page, and how many pages were read.
+    reply_pages: HashMap<String, (String, usize)>,
     /// The newest ts read.
     latest: String,
     done: bool,
@@ -438,8 +452,7 @@ impl SlackSource {
         Self {
             inner: Arc::new(Inner {
                 api: api.to_string(),
-                app_token,
-                bot_token,
+                tokens: Mutex::new(Some((app_token, bot_token))),
                 http: OnceLock::new(),
                 timeout,
                 clock,
@@ -501,8 +514,9 @@ impl Inner {
         );
     }
 
-    /// One Web API call, a form POST with `token`.
-    fn call(&self, method: &str, token: &str, form: &[(&str, &str)]) -> Result<Value, Fail> {
+    /// One Web API call, a form POST with `token`: none once the source is closed (one already in flight
+    /// finishes, and its outcome stands).
+    fn call(&self, method: &str, token: Token, form: &[(&str, &str)]) -> Result<Value, Fail> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(Fail::NotSent(CLOSED.into()));
         }
@@ -511,6 +525,11 @@ impl Inner {
                 "Slack asked Perch to wait before calling {method} again"
             )));
         }
+        let token = match (self.tokens.lock().unwrap().as_ref(), token) {
+            (Some((app, _)), Token::App) => app.clone(),
+            (Some((_, bot)), Token::Bot) => bot.clone(),
+            (None, _) => return Err(Fail::NotSent(CLOSED.into())),
+        };
         let http = self.http().map_err(Fail::NotSent)?;
         let response = http
             .post(format!("{}{method}", self.api))
@@ -575,40 +594,13 @@ impl Inner {
         }
     }
 
-    /// Every item under `key` of a paged listing, up to `max` pages.
-    fn pages(
-        &self,
-        method: &str,
-        form: &[(&str, &str)],
-        key: &str,
-        max: usize,
-    ) -> Result<Vec<Value>, Fail> {
-        let mut items = Vec::new();
-        let mut next = String::new();
-        let limit = PAGE.to_string();
-        for _ in 0..max {
-            let mut page_form = form.to_vec();
-            page_form.push(("limit", &limit));
-            if !next.is_empty() {
-                page_form.push(("cursor", &next));
-            }
-            let page = self.call(method, &self.bot_token, &page_form)?;
-            items.extend(page[key].as_array().cloned().unwrap_or_default());
-            next = next_page(&page);
-            if next.is_empty() {
-                break;
-            }
-        }
-        Ok(items)
-    }
-
     /// The bot's own Slack user id (`auth.test`), asked once.
     fn bot_user(&self) -> Result<String, String> {
         if let Some(user) = self.bot_user.lock().unwrap().clone() {
             return Ok(user);
         }
         let me = self
-            .call("auth.test", &self.bot_token, &[])
+            .call("auth.test", Token::Bot, &[])
             .map_err(Fail::text)?;
         let user = me["user_id"]
             .as_str()
@@ -624,7 +616,7 @@ impl Inner {
             return name.clone();
         }
         let found = self
-            .call("users.info", &self.bot_token, &[("user", user)])
+            .call("users.info", Token::Bot, &[("user", user)])
             .ok()
             .and_then(|info| {
                 let person = &info["user"];
@@ -716,7 +708,7 @@ impl Inner {
         enum Step {
             List(String),
             History(String, String),
-            Replies(String, String),
+            Replies(String, String, String),
         }
         let (step, floor, dm) = {
             let mut catch = self.catch.lock().unwrap();
@@ -747,7 +739,15 @@ impl Inner {
                 };
                 let step = match (&conversation.page, conversation.roots.first()) {
                     (Some(page), _) => Step::History(id.clone(), page.clone()),
-                    (None, Some(root)) => Step::Replies(id.clone(), root.clone()),
+                    (None, Some(root)) => Step::Replies(
+                        id.clone(),
+                        root.clone(),
+                        conversation
+                            .reply_pages
+                            .get(root)
+                            .map(|(page, _)| page.clone())
+                            .unwrap_or_default(),
+                    ),
                     (None, None) => return false,
                 };
                 (step, conversation.floor.clone(), conversation.dm)
@@ -756,7 +756,7 @@ impl Inner {
         match step {
             Step::List(page) => self.list_step(gap, &cursor, &page),
             Step::History(id, page) => self.history_step(gap, &cursor, &id, &page, &floor, dm),
-            Step::Replies(id, root) => self.replies_step(gap, &id, &root, &floor, dm),
+            Step::Replies(id, root, page) => self.replies_step(gap, &id, &root, &page, &floor, dm),
         }
         true
     }
@@ -802,7 +802,7 @@ impl Inner {
         if !page.is_empty() {
             form.push(("cursor", page));
         }
-        let result = self.call(LIST, &self.bot_token, &form);
+        let result = self.call(LIST, Token::Bot, &form);
         let mut guard = self.catch.lock().unwrap();
         let catch = &mut *guard;
         if catch.gap != gap {
@@ -864,7 +864,7 @@ impl Inner {
             form.push(("cursor", page));
         }
         let result = self
-            .call(HISTORY, &self.bot_token, &form)
+            .call(HISTORY, Token::Bot, &form)
             .and_then(|body| Ok((body, self.bot_user().map_err(Fail::NotSent)?)));
         let (body, bot_user) = match result {
             Ok(answer) => answer,
@@ -938,20 +938,31 @@ impl Inner {
         self.finish_if_done(&catch);
     }
 
-    /// The replies after the floor in one thread of a conversation.
-    fn replies_step(&self, gap: u64, id: &str, root: &str, floor: &str, dm: bool) {
+    /// One page of the replies after the floor in one thread of a conversation. Each page read is held at once and
+    /// the next is kept for the thread, so a page refused (a 429) is asked again, not the thread from its start; the
+    /// thread is caught up once its last page, or [`MAX_REPLY_PAGES`] of them, are read.
+    fn replies_step(&self, gap: u64, id: &str, root: &str, page: &str, floor: &str, dm: bool) {
+        let limit = PAGE.to_string();
+        let mut form = vec![
+            ("channel", id),
+            ("ts", root),
+            ("oldest", floor),
+            ("limit", limit.as_str()),
+        ];
+        if !page.is_empty() {
+            form.push(("cursor", page));
+        }
         let result = self
-            .pages(
-                REPLIES,
-                &[("channel", id), ("ts", root), ("oldest", floor)],
-                "messages",
-                MAX_REPLY_PAGES,
-            )
-            .and_then(|replies| Ok((replies, self.bot_user().map_err(Fail::NotSent)?)));
-        let (replies, bot_user) = match result {
-            Ok(answer) => answer,
+            .call(REPLIES, Token::Bot, &form)
+            .and_then(|body| Ok((body, self.bot_user().map_err(Fail::NotSent)?)));
+        let (replies, next, bot_user) = match result {
+            Ok((body, bot_user)) => (
+                body["messages"].as_array().cloned().unwrap_or_default(),
+                next_page(&body),
+                bot_user,
+            ),
             // A thread deleted since has nothing left to miss.
-            Err(Fail::Refused(_, "thread_not_found")) => (Vec::new(), String::new()),
+            Err(Fail::Refused(_, "thread_not_found")) => (Vec::new(), String::new(), String::new()),
             Err(fail) => return self.failed_in(gap, id, fail),
         };
         let mut latest = floor.to_string();
@@ -979,7 +990,19 @@ impl Inner {
         for raw in found {
             live.hold(raw);
         }
-        conversation.roots.retain(|known| known != root);
+        let pages = conversation
+            .reply_pages
+            .get(root)
+            .map_or(0, |(_, pages)| *pages)
+            + 1;
+        if next.is_empty() || pages >= MAX_REPLY_PAGES {
+            conversation.reply_pages.remove(root);
+            conversation.roots.retain(|known| known != root);
+        } else {
+            conversation
+                .reply_pages
+                .insert(root.to_string(), (next, pages));
+        }
         if ts_key(&latest) > ts_key(&conversation.latest) {
             conversation.latest = latest;
         }
@@ -1071,11 +1094,14 @@ impl Inner {
     /// One socket, from `apps.connections.open` to its end. Whether Slack greeted it.
     fn one_socket(&self) -> Result<bool, String> {
         let opened = self
-            .call("apps.connections.open", &self.app_token, &[])
+            .call("apps.connections.open", Token::App, &[])
             .map_err(Fail::text)?;
         let url = opened["url"]
             .as_str()
             .ok_or("Slack gave no socket address")?;
+        if self.done() {
+            return Ok(false);
+        }
         let (mut socket, ticks) = self.open_socket(url)?;
         let _ = ticks.set_read_timeout(Some(TICK));
         let mut greeted = false;
@@ -1269,7 +1295,7 @@ impl Inner {
         // Until the upload is completed nothing is shared, so every failure before that posted nothing.
         let upload = match self.call(
             "files.getUploadURLExternal",
-            &self.bot_token,
+            Token::Bot,
             &[("filename", &name), ("length", &length)],
         ) {
             Ok(upload) => upload,
@@ -1280,6 +1306,9 @@ impl Inner {
         else {
             return Posted::Failed("Slack gave no address to upload the file to".into());
         };
+        if self.stop.load(Ordering::SeqCst) {
+            return Posted::Failed(CLOSED.into());
+        }
         let uploaded = self
             .http()
             .ok()
@@ -1295,7 +1324,7 @@ impl Inner {
         if let Some(thread) = thread {
             form.push(("thread_ts", thread));
         }
-        posted(self.call("files.completeUploadExternal", &self.bot_token, &form))
+        posted(self.call("files.completeUploadExternal", Token::Bot, &form))
     }
 }
 
@@ -1391,10 +1420,7 @@ impl SlackSource {
         if let Some(thread) = thread {
             form.push(("thread_ts", thread));
         }
-        posted(
-            self.inner
-                .call("chat.postMessage", &self.inner.bot_token, &form),
-        )
+        posted(self.inner.call("chat.postMessage", Token::Bot, &form))
     }
 }
 
@@ -1417,8 +1443,10 @@ impl Source for SlackSource {
         }
     }
 
+    /// No request is made after this, and the tokens are let go; one in flight finishes and its outcome stands.
     fn close(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
+        *self.inner.tokens.lock().unwrap() = None;
     }
 
     fn problem(&self) -> Option<String> {
@@ -1432,9 +1460,6 @@ impl Source for SlackSource {
         self.post_from(thread_id, text, file, 0).0
     }
 
-    /// Text past [`MAX_TEXT`] goes as several messages, the file (if any) with the last. Once one has gone, a
-    /// later one that does not leaves the post partly made: unconfirmed, never sent again alone. A Retry
-    /// resumes at the first message not sent (`sent`), so none goes twice.
     fn post_from(
         &self,
         thread_id: &str,
@@ -1442,13 +1467,28 @@ impl Source for SlackSource {
         file: Option<&Path>,
         sent: usize,
     ) -> (Posted, usize) {
+        self.post_reporting(thread_id, text, file, sent, &|_| {})
+    }
+
+    /// Text past [`MAX_TEXT`] goes as several messages, the file (if any) with the last. Once one has gone, a
+    /// later one that does not leaves the post partly made: unconfirmed, never sent again alone. A Retry
+    /// resumes at the first message not sent (`sent`), so none goes twice. Each message Slack confirms is
+    /// told to `confirmed` before the next is sent.
+    fn post_reporting(
+        &self,
+        thread_id: &str,
+        text: &str,
+        file: Option<&Path>,
+        sent: usize,
+        confirmed: &dyn Fn(usize),
+    ) -> (Posted, usize) {
         let (channel, thread) = split_thread(thread_id);
         let pieces = pieces(text, MAX_TEXT);
         let count = pieces.len();
         for (done, piece) in pieces.into_iter().enumerate().skip(sent) {
             let last = done + 1 == count;
             match self.post_one(channel, thread, piece, file.filter(|_| last)) {
-                Posted::Posted => {}
+                Posted::Posted => confirmed(done + 1),
                 outcome if done == 0 => return (outcome, 0),
                 Posted::Failed(reason) if done == sent => {
                     return (
@@ -1477,10 +1517,7 @@ impl Source for SlackSource {
         if let Some(thread) = thread {
             form.push(("thread_ts", thread));
         }
-        posted(
-            self.inner
-                .call("chat.postEphemeral", &self.inner.bot_token, &form),
-        )
+        posted(self.inner.call("chat.postEphemeral", Token::Bot, &form))
     }
 }
 

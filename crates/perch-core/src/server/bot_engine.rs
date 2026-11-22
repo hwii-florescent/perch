@@ -199,6 +199,32 @@ pub(super) fn send(db: &HistoryDb, source: &dyn Source, post_id: &str) -> Option
     {
         return None;
     }
+    // Its first attempt binds a reply's route to what it goes through now (a schedule's Telegram chat to the
+    // bot set now), kept before anything is sent, so a Retry never finishes it through another.
+    let mut post = post;
+    if post.kind != "refusal" {
+        let bound = source.bind(&post.thread_id).and_then(|bound| {
+            if bound == post.thread_id {
+                return Ok(bound);
+            }
+            match db.bind_bot_post_thread(post_id, &bound) {
+                Ok(true) => Ok(bound),
+                _ => {
+                    Err("Perch could not keep where this goes, so it did not send it.".to_string())
+                }
+            }
+        });
+        match bound {
+            Ok(bound) => post.thread_id = bound,
+            Err(reason) => {
+                if let Err(error) = db.finish_bot_post(post_id, "failed", &reason, post.parts_sent)
+                {
+                    tracing::error!(%error, "could not record what became of a bot's post");
+                }
+                return Some("failed".to_string());
+            }
+        }
+    }
     // A reply cut in parts that stopped partway goes on from its first part not sent.
     let (outcome, parts) = if post.kind == "refusal" {
         (

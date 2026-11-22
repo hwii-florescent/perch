@@ -79,6 +79,27 @@ pub trait Source: Send + Sync {
     ) -> (Posted, usize) {
         (self.post(thread_id, text, file), 0)
     }
+    /// `post_from`, calling `confirmed` with how many parts are sent in all each time the source has one more
+    /// confirmed, before it begins the next, so the engine can keep the count should the core stop partway
+    /// (a Retry then begins after the parts already taken). A source that posts in one part says nothing
+    /// before it returns: the default.
+    fn post_reporting(
+        &self,
+        thread_id: &str,
+        text: &str,
+        file: Option<&Path>,
+        sent: usize,
+        _confirmed: &dyn Fn(usize),
+    ) -> (Posted, usize) {
+        self.post_from(thread_id, text, file, sent)
+    }
+    /// The thread a post to `thread_id` keeps once its first attempt begins: bound to what the source would
+    /// send it through now, by a non-secret identity (a schedule's Telegram chat to the Telegram bot whose
+    /// token is set), so a Retry never finishes it somewhere else. `thread_id` itself when there is nothing to
+    /// bind or it is bound already; `Err`, why it cannot go now (nothing was sent).
+    fn bind(&self, thread_id: &str) -> Result<String, String> {
+        Ok(thread_id.to_string())
+    }
     /// The engine committed what the fetch that returned `cursor` found (its events and that cursor, in one
     /// transaction). A source that holds events in memory (a socket's) lets them go only now, so a fetch whose
     /// commit failed is offered again by the next one.
