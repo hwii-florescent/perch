@@ -662,6 +662,9 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
         crate::bots::sources::telegram::KIND => Arc::new(
             crate::bots::sources::telegram::TelegramSource::for_bot(app.secrets.clone(), bot_id),
         ),
+        crate::bots::sources::slack::KIND => Arc::new(
+            crate::bots::sources::slack::SlackSource::from_secrets(&app.secrets, bot_id)?,
+        ),
         _ => return None,
     };
     sources.insert(key, made.clone());

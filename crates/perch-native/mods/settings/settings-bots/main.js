@@ -16,6 +16,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { useState } from "react";
 import TelegramSource from "./sources/telegram.js";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState } from "@perch/sdk";
+import { SlackSetup } from "./sources/slack.js";
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
 /** Why Start waits while Perch cannot tell whether the bot runs (the core refuses it with the same words). */
 export const UNKNOWN_START = "Perch cannot tell whether this bot is running. Open its session, or stop it there, before starting it again.";
@@ -243,6 +244,7 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                                     onChange: (event) => setIds(kind, event.target.value)
                                 })
                             }),
+                            has(kind) && kind === "slack" && _jsx(SlackSetup, { name: draft.name }),
                             has(kind) && slots.map(({ slot, label: slotLabel }) => saved && saved.sources.some((source) => source.kind === kind)
                                 ? _jsx(TokenRow, {
                                     bot: saved,

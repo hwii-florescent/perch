@@ -14,6 +14,7 @@
 import { useState } from "react";
 import TelegramSource from "./sources/telegram";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
+import { SlackSetup } from "./sources/slack";
 
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
 /** Why Start waits while Perch cannot tell whether the bot runs (the core refuses it with the same words). */
@@ -140,6 +141,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
         {has(kind) && idHint && <SettingRow title={`Who can ask on ${label}`} description={`${idHint}, separated by commas. Anyone else gets a short note to ask you.`}>
           <input type="text" className={inputWide} aria-label={`Who can ask on ${label}`} data-testid={`bot-allow-${kind}`} value={idText[kind] ?? ""} onChange={(event) => setIds(kind, event.target.value)} />
         </SettingRow>}
+        {has(kind) && kind === "slack" && <SlackSetup name={draft.name} />}
         {has(kind) && slots.map(({ slot, label: slotLabel }) => saved && saved.sources.some((source) => source.kind === kind)
           ? <TokenRow key={slot} bot={saved} source={kind} slot={slot} label={`${label} ${slotLabel.toLowerCase()}`} actions={actions} disabled={!connected} />
           : <SettingRow key={slot} title={`${label} ${slotLabel.toLowerCase()}`} description="Save the bot first, then enter the token here." />)}

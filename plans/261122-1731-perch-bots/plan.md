@@ -53,7 +53,7 @@ worktrees; the core holds every token and posts the agent's replies. Brainstorm 
 | 1 | [Bot record, secrets and settings](./phase-01-bot-record-secrets-and-settings.md) | none | pending |
 | 2 | [Inbound delivery and Perch posts](./phase-02-inbound-delivery-and-perch-posts.md) | 1 | pending |
 | 3 | [Telegram](./phase-03-telegram-connector.md) | 2 | pending |
-| 4 | [Slack](./phase-04-slack-connector.md) | 2 | pending |
+| 4 | [Slack](./phase-04-slack-connector.md) | 2 | done (live check waits for a test app) |
 | 5 | [Schedules](./phase-05-schedules.md) | 2 | pending |
 | 6 | [GitHub](./phase-06-github-connector.md) | 2 | pending |
 | 7 | [Linear](./phase-07-linear-connector.md) | 2 | pending |
