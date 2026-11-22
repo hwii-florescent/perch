@@ -1065,6 +1065,20 @@ impl HistoryDb {
         self.bot_posts_where("p.state = 'queued' ORDER BY p.created_at, p.rowid", &[])
     }
 
+    /// `bot_id`'s posts queued since before `before` (ms) and never claimed, oldest first, at most `limit`.
+    pub fn stranded_bot_posts(
+        &self,
+        bot_id: &str,
+        before: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<BotPostRow>> {
+        self.bot_posts_where(
+            "p.bot_id = ?1 AND p.state = 'queued' AND p.updated_at < ?2
+             ORDER BY p.created_at, p.rowid LIMIT ?3",
+            &[&bot_id, &before, &(limit as i64)],
+        )
+    }
+
     /// The bot's latest `limit` posts, oldest first.
     pub fn bot_posts(&self, bot_id: &str, limit: usize) -> anyhow::Result<Vec<BotPostRow>> {
         let mut rows = self.bot_posts_where(

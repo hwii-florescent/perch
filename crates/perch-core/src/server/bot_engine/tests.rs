@@ -1492,3 +1492,50 @@ fn a_retired_connector_is_closed_forgotten_and_dropped_off_the_retiring_thread()
         ["b2/fake"]
     );
 }
+
+/// A connector retired between a poll's commit and its refusal decides nothing: the stranger's event waits
+/// undecided, and the connector made after refuses it once. No refusal is left queued with no one to send it.
+#[test]
+fn a_refusal_whose_connector_is_retired_after_the_commit_is_never_left_queued() {
+    let bot = bot("now");
+    bot.source.push(event("e1", "dm-666", "666", "hello?"));
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    // Current for the fetch's commit, retired for everything after it.
+    let retired_after_commit = Fence {
+        lock: None,
+        current: Box::new(|| asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0),
+    };
+    let polled = poll_in(
+        &bot.db,
+        &bot.bot,
+        "fake",
+        &bot.source,
+        &retired_after_commit,
+    )
+    .unwrap();
+    assert_eq!((polled.fresh, polled.refused.len()), (1, 0));
+    assert!(
+        bot.db.queued_bot_posts().unwrap().is_empty(),
+        "no refusal left queued"
+    );
+    assert!(bot.db.bot_posts(&bot.bot.id, 10).unwrap().is_empty());
+    assert_eq!(
+        bot.db
+            .bot_events_in_state(&bot.bot.id, "new")
+            .unwrap()
+            .len(),
+        1,
+        "undecided, for the next connector"
+    );
+    assert!(bot.source.posts().is_empty());
+
+    assert_eq!(bot.poll().refused.len(), 1);
+    let rows = bot.db.bot_posts(&bot.bot.id, 10).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.kind.as_str(), row.state.as_str()))
+            .collect::<Vec<_>>(),
+        [("refusal", "posted")]
+    );
+    assert_eq!(bot.source.posts().len(), 1, "the note goes once");
+}

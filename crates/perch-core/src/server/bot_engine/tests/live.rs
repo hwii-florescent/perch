@@ -675,3 +675,39 @@ async fn a_job_asked_for_in_a_long_turn_gets_its_link_and_its_message() {
     assert_eq!(jobs.len(), 3, "{jobs:?}");
     assert!(jobs.iter().all(|(_, row)| *row == event.id), "{jobs:?}");
 }
+
+/// A post left queued by an attempt whose connector was retired at its claim is sent by a later round once it
+/// has waited long enough, through the connector made after, and only once; one queued just now is left to the
+/// attempt that queued it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_post_left_queued_is_sent_by_a_later_round_once() {
+    let core = core().await;
+    let id = core.save(None, &["telegram"]).await;
+    let fresh = Arc::new(Paused {
+        parts: 1,
+        ..Default::default()
+    });
+    core.plant(&id, "telegram", &fresh);
+    core.token(&id);
+    let post = queued_reply(&core.app, &id);
+    let queued_at = core.app.db.bot_post(&post).unwrap().unwrap().updated_at;
+    let bot = core.app.db.bot(&id).unwrap().unwrap();
+
+    let (app, early) = (core.app.clone(), bot.clone());
+    blocking(move || send_stranded(&app, &early, queued_at)).await;
+    assert!(fresh.requests().is_empty(), "not yet stranded");
+    assert_eq!(
+        core.app.db.bot_post(&post).unwrap().unwrap().state,
+        "queued"
+    );
+
+    for _ in 0..2 {
+        let (app, bot) = (core.app.clone(), bot.clone());
+        blocking(move || send_stranded(&app, &bot, queued_at + 1)).await;
+    }
+    assert_eq!(fresh.requests(), ["part 1"], "sent once");
+    assert_eq!(
+        core.app.db.bot_post(&post).unwrap().unwrap().state,
+        "posted"
+    );
+}

@@ -202,23 +202,27 @@ fn decide(
     let undecided = db.bot_events_in_state(&bot.id, "new").map_err(failed)?;
     for event in undecided.iter().filter(|event| event.source == kind) {
         if !crate::bots::allowed(&bot.bot, kind, &event.event.sender_id) {
-            // Decided with its note in one step: a second poll racing this one finds it decided and
-            // sends nothing, and a crash between the two leaves it undecided, never noteless.
+            // Decided with its note claimed for this attempt, in one step under the fence: a second poll
+            // racing this one finds it decided and sends nothing, a crash between the two leaves it
+            // undecided, never noteless, and a connector retired first decides nothing (the next one
+            // does), so a refusal is never left queued with no one to send it.
             let refusal = NewBotPost {
                 bot_id: &bot.id,
                 event,
                 kind: "refusal",
                 text: crate::bots::REFUSAL_NOTE,
                 file: None,
-                state: "queued",
+                state: "posting",
                 reason: "",
             };
-            if let Some(post) = db
-                .settle_bot_event(&["new"], "refused", &refusal)
-                .map_err(failed)?
-            {
-                send_in(db, source, fence, &post.id);
-                polled.refused.push(post.id);
+            let Some(admitted) = fence.hold(|| db.settle_bot_event(&["new"], "refused", &refusal))
+            else {
+                continue;
+            };
+            if let Some(post) = admitted.map_err(failed)? {
+                let id = post.id.clone();
+                attempt(db, source, post);
+                polled.refused.push(id);
             }
             continue;
         }
@@ -288,9 +292,16 @@ pub(super) fn send_in(
         Ok(false) => return None,
         Ok(true) => {}
     }
+    attempt(db, source, post)
+}
+
+/// One attempt at a post its caller claimed (`posting`): bound, sent, and settled from what the source says.
+/// Returns the state it ended in.
+fn attempt(db: &HistoryDb, source: &dyn Source, mut post: BotPostRow) -> Option<String> {
+    let post_id = post.id.clone();
+    let post_id = post_id.as_str();
     // Its first attempt binds a reply's route to what it goes through now (a schedule's Telegram chat to the
     // bot set now), kept before anything is sent, so a Retry never finishes it through another.
-    let mut post = post;
     if post.kind != "refusal" {
         let bound = source.bind(&post.thread_id).and_then(|bound| {
             if bound == post.thread_id {
@@ -1337,6 +1348,28 @@ pub(super) fn drain_queued_posts(app: &AppState) {
     }
 }
 
+/// How long a post may stay queued before a round sends it: the attempt that queued it has had its go.
+const STRANDED_MS: i64 = 30_000;
+/// The most of one bot's stranded posts a round sends.
+const STRANDED_PER_ROUND: usize = 5;
+
+/// Send `bot`'s posts queued since before `before` (ms) that no attempt claimed (one whose connector was
+/// retired at its claim, again and again), a few each round: nothing of a queued post left Perch, so the
+/// connector made after sends it once. Blocking.
+pub(super) fn send_stranded(app: &AppState, bot: &BotRow, before: i64) {
+    match app
+        .db
+        .stranded_bot_posts(&bot.id, before, STRANDED_PER_ROUND)
+    {
+        Ok(posts) => {
+            for post in posts {
+                send_now(app, bot, &post.id);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "could not read a bot's posts left queued"),
+    }
+}
+
 /// Settle what `bot`'s lead was handed and has not answered (`settle`), from its transcript, read
 /// back when a banner may be before its window, and its lifecycle; then post or hold each answer.
 async fn settle_lead(app: &AppState, bot: &BotRow) {
@@ -1478,9 +1511,15 @@ pub(super) async fn round(app: &AppState) {
                 }
             });
         }
-        let worker = app.clone();
+        let (worker, stranded) = (app.clone(), bot.clone());
         start_once(app, format!("settle/{}", bot.id), async move {
             settle_lead(&worker, &bot).await;
+        });
+        let worker = app.clone();
+        start_once(app, format!("stranded/{}", stranded.id), async move {
+            let before = crate::agent_fleet::now_millis() as i64 - STRANDED_MS;
+            let _ = tokio::task::spawn_blocking(move || send_stranded(&worker, &stranded, before))
+                .await;
         });
     }
 }
