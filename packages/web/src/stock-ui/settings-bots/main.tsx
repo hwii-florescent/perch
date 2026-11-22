@@ -12,6 +12,7 @@
 //! `perch mod clone stock:settings-bots` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useState } from "react";
+import LinearSource from "./sources/linear";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
@@ -135,6 +136,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
             <span>Use</span>
           </label>
         </SettingRow>
+        {has(kind) && kind === "linear" && <LinearSource draft={draft} setDraft={setDraft} />}
         {has(kind) && idHint && <SettingRow title={`Who can ask on ${label}`} description={`${idHint}, separated by commas. Anyone else gets a short note to ask you.`}>
           <input type="text" className={inputWide} aria-label={`Who can ask on ${label}`} data-testid={`bot-allow-${kind}`} value={idText[kind] ?? ""} onChange={(event) => setIds(kind, event.target.value)} />
         </SettingRow>}
