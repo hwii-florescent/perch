@@ -725,7 +725,7 @@ fn settings(rig: &mut Rig) {
     rig.asked();
 
     // Bots: the page and every source's own file (`settings-bots/sources/`) are shipped, so it opens.
-    rig.click(&"settings-nav:bots".to_string());
+    rig.click("settings-nav:bots");
     let drawn: Vec<String> = rig.draw().iter().map(|r| r.name.to_string()).collect();
     assert!(
         !drawn.iter().any(|n| n.contains("settings-page-error")),
