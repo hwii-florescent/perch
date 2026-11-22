@@ -6836,6 +6836,7 @@ dependencies = [
  "flate2",
  "futures",
  "libc",
+ "log",
  "perchd",
  "portable-pty",
  "regex",

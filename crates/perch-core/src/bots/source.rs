@@ -67,6 +67,13 @@ pub trait Source: Send + Sync {
     fn problem(&self) -> Option<String> {
         None
     }
+    /// The engine committed what the fetch that returned `cursor` found (its events and that cursor, in one
+    /// transaction). A source that holds events in memory (a socket's) lets them go only now, so a fetch whose
+    /// commit failed is offered again by the next one.
+    fn kept(&self, _cursor: Option<&str>) {}
+    /// Stop using this connector for good: its socket or worker ends, and later calls do nothing (a fetch
+    /// errs, a post fails as not sent). For a token changed or cleared, or a bot removed.
+    fn close(&self) {}
 }
 
 /// The `fake` source's kind.
