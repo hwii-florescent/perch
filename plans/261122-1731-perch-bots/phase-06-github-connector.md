@@ -106,6 +106,9 @@ has a regression in `crates/perch-core/src/bots/sources/github/tests.rs` unless 
   shaped like a GitHub token is refused with a generic message.
 - Not done here: source problems in Settings (the lead wires them at the merge; `problem()` is ready). The branch's
   earlier cursor shape (`comments` a string) is not read: unreleased, so no migration.
+- **One Perch core per token.** The ETags, the rate-limit wait and the backoff live in memory in the core that reads the token, so only one Perch core may
+  read it: a second core (another computer's, a second install) holding the same token is not seen by them. Two cores
+  would spend one rate limit without knowing of each other.
 
 ## Token vs the `gh` login
 

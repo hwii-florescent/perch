@@ -56,9 +56,9 @@ A bot runs a saved prompt at set times and posts the result to a chosen Telegram
 
 ## Placeholders
 
-- TODO(bots-merge) in `schedules.rs` (`TARGETS`): a reply to Telegram or Slack goes through `source_for`, which
-  has no connector for them on this branch, so it is a failed post with Retry until the Telegram and Slack branches
-  land. Their connectors must accept the schedule's `threadId` (a chat id, a channel id) as `post`'s thread.
+- Resolved at the merge: a reply to Telegram goes to the chat as `chat:<chat>[:<topic>]` (no message to answer), and
+  to Slack as the channel id, through the bot's own connector (`schedules.rs` `target_thread`). The send-time check
+  fails it, with nothing sent, when the bot no longer has that source or its token.
 
 
 ## Review fixes

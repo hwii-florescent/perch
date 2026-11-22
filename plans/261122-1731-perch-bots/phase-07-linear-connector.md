@@ -123,3 +123,6 @@ without it (`linear/tests.rs` unless named):
   PUT); the text alone can be posted.
 - An issue is one event: assigned again later, it is not delivered again (deduplicated by issue id, as required).
 - A handoff more than about 320 history entries back is not delivered.
+- **One Perch core per token.** The read spacing and the per-user rate-limit stop (`Limiter::shared`) live in memory in the core that reads the token, so only one Perch core may
+  read it: a second core (another computer's, a second install) holding the same token is not seen by them. Two cores
+  would spend one Linear user's limit without knowing of each other.

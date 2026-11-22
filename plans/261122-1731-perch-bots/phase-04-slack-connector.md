@@ -91,6 +91,9 @@ From plans/reports/code-review-261122-pi-bots-slack.md (at 4cb2ca8f); each has a
   on a held connection.
 - For the merge (High 4, Medium 3): `Source::close()` (default no-op) stops Slack's threads and makes every later
   fetch, post and refusal do nothing; `Source::problem()` now also carries a stuck catch-up.
+- **One Perch core per token.** The Socket Mode connection, its catch-up and the posting pace live in memory in the core that reads the token, so only one Perch core may
+  read it: a second core (another computer's, a second install) holding the same token is not seen by them. Slack hands each event to one of the
+  app's open sockets, so two cores on one app token would each miss what the other took.
 
 ## Taken from
 

@@ -45,6 +45,9 @@ worktrees; the core holds every token and posts the agent's replies. Brainstorm 
 - **One source seam now.** Telegram and Slack are two real variants in the first slice and GitHub and Linear follow,
   so one narrow core interface (fetch from a cursor, post to a thread, name a sender) is justified. Kept to what all
   four share; reactions, edits and formatting stay per source.
+- **One Perch core reads a token.** Telegram's reader lease, Slack's socket, and every source's pacing and rate-limit
+  backoff live in that core's memory, not in a shared store. A second core given the same token is not coordinated
+  with; Settings shows what the source then reports (Telegram's 409, a spent limit). Each phase file says what is kept.
 
 ## Phases
 
@@ -68,8 +71,8 @@ Phases 3, 4 and 5 can run in parallel once 2 lands (separate connector files). 6
 
 Connectors run in parallel worktrees cut from `nm/bots`: `nm/bots-telegram`, `nm/bots-slack`, `nm/bots-schedules`,
 then `nm/bots-github` and `nm/bots-linear` as run slots free. Each keeps its code in `bots/sources/<kind>.rs` and
-`stock-ui/settings-bots/sources/<kind>.tsx`, with one-line registrations and marked `TODO(bots-merge)` placeholders
-where it needs an interface still landing. Tests follow the open-source projects' approach (Orca, OpenMausBot,
+`stock-ui/settings-bots/sources/<kind>.tsx`, with one-line registrations and marked placeholders
+where it needs an interface still landing (all resolved at the merge). Tests follow the open-source projects' approach (Orca, OpenMausBot,
 OpenClaw): recorded responses and a local mock of each API; live checks with real tokens are opt-in until the owner
 gives tokens. The phase 1 and 2 review fixes land on `nm/bots` meanwhile. Then the lead merges every branch into
 `nm/bots`, regenerates exports, resolves the placeholders, runs all checks, and a Pi `gpt-6.2-sol` integration review

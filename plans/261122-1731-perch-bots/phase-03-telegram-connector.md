@@ -68,6 +68,9 @@ From `plans/reports/code-review-261122-pi-bots-telegram.md` (at `ad105adb`), eac
 - **One reader per Telegram bot**: an in-core lease (5 min, released when the source is dropped). A second Perch bot on
   the same Telegram bot shows "Another of your Perch bots already reads this Telegram bot…" and does not call
   `getUpdates`. Setup help says no other program may read the token. Test: two Perch bots on one mock inbox.
+- **One Perch core per token.** The reader lease and the send pacing (Telegram's per-chat limits) live in memory in the core that reads the token, so only one Perch core may
+  read it: a second core (another computer's, a second install) holding the same token is not seen by them. The second core's `getUpdates` then gets
+  409 and Settings shows it as the source's problem.
 - **Stale offset**: the cursor is `<bot>:<offset>:<ms kept>`; an offset kept more than 24 h ago (or before the time
   was kept) is not sent. Local dedup is unchanged. Test: a high offset, 25 h later a lower fresh id with no offset sent.
 - **Flood control**: a failed read holds the source off for `retry_after`, else a backoff of 2 s doubling to 60 s,
