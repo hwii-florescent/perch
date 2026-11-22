@@ -230,6 +230,26 @@ const setImmediate = (fn, ...args) => { Promise.resolve().then(() => fn(...args)
 for (const [name, value] of Object.entries({ setTimeout, clearTimeout, setInterval, clearInterval: clearTimeout, setImmediate })) {
   Object.defineProperty(globalThis, name, { value, configurable: true, writable: true, enumerable: false });
 }
+// The engine has no `TextEncoder`, and the web's code measures text with it (the chat's draft, 64 KiB at most): a
+// missing one threw in the composer's change handler, so nothing typed reached the draft. UTF-8 only, as the web's.
+if (typeof globalThis.TextEncoder !== "function") {
+  class TextEncoder {
+    get encoding() { return "utf-8"; }
+    encode(text = "") {
+      const bytes = [];
+      for (const char of String(text)) {
+        const c = char.codePointAt(0);
+        if (c < 0x80) bytes.push(c);
+        else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+        // A lone surrogate is U+FFFD, as the web's encoder writes it.
+        else if (c < 0x10000) bytes.push(...(c >= 0xd800 && c < 0xe000 ? [0xef, 0xbf, 0xbd] : [0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)]));
+        else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      }
+      return Uint8Array.from(bytes);
+    }
+  }
+  Object.defineProperty(globalThis, "TextEncoder", { value: TextEncoder, configurable: true, writable: true, enumerable: false });
+}
 // `globalThis.perch`: the running copy's host (a script reading it while this file loads gets the platform's facts).
 const BASE = { isMac: true, hostname: "localhost" };
 Object.defineProperty(globalThis, "perch", { get: () => globalThis[RUNNING]?.host ?? BASE, configurable: true, enumerable: false });

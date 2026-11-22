@@ -786,6 +786,25 @@ impl Perch {
         }
     }
 
+    /// `session_id`'s chat of `provider_id` as the window holds it: the snapshot's head and its messages in order.
+    pub fn chat(&self, session_id: &str, provider_id: &str) -> Option<(Value, Vec<Value>)> {
+        let data = self.0.data.borrow();
+        let feed = data.chats.get(&chat_key(session_id, provider_id))?;
+        let summary = feed.summary();
+        let keys: Vec<String> = summary["messages"]
+            .as_array()?
+            .iter()
+            .filter_map(|entry| entry[0].as_str().map(str::to_string))
+            .collect();
+        let parts = feed.parts("messages", &keys);
+        let messages = parts
+            .as_array()?
+            .iter()
+            .map(|part| part[2].clone())
+            .collect();
+        Some((summary["head"].clone(), messages))
+    }
+
     /// How `session_id`'s terminal stands for its chat (`TerminalView::chat_view`); null once it is gone. Call
     /// [`Self::flush`] after.
     pub fn set_chat_view(&self, session_id: &str, view: Value) {

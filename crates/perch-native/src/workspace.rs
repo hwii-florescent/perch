@@ -5274,7 +5274,12 @@ impl gpui::Render for Workspace {
                 .as_ref()
                 .and_then(|id| self.panes.get(id))
                 .and_then(|pane| pane.view.as_ref());
-            if let Some(view) = peeked.or_else(|| self.terminal()) {
+            // A tab showing its chat keeps its terminal attached but not drawn: the chat has the keyboard.
+            let chat = self
+                .tabs
+                .active()
+                .is_some_and(|id| self.screens.inflow(&format!("chat#{id}")).is_some());
+            if let Some(view) = peeked.or_else(|| self.terminal().filter(|_| !chat)) {
                 let handle = view.focus_handle(cx);
                 self.given_keyboard = Some(handle.downgrade());
                 if !handle.is_focused(window) {

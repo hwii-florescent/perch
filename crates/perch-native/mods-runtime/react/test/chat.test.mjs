@@ -84,6 +84,16 @@ test("the chat draws the feed's transcript and reads only what changed", async (
     await settle();
     assert.deepEqual(reads, ["a2"], "one entry read again");
   } finally { handle.unmount?.(); }
+  // Typed and sent: the keys edit the draft, and Enter sends it on the agent's terminal.
+  const typing = runtime.mount(perch, () => h(Chat, { sessionId: "s1", providerId: "claude" }), { container: { display: "flex", width: 600, height: 800 } });
+  try {
+    await settle();
+    const field = typing.globals.document.querySelector('[data-testid="native-cli-composer"]');
+    field.focus();
+    for (const key of ["h", "i", "Enter"]) typing.key({ key });
+    await settle();
+    assert.ok(sent.some((f) => f.type === "agent.ui.prompt" && f.text === "hi"), `it sends the draft: ${JSON.stringify(sent.map((f) => f.type))}`);
+  } finally { typing.unmount?.(); }
   // Mounted again (the view went to Terminal and back): the transcript the window holds is drawn at once.
   const again = runtime.mount(perch, () => h(Chat, { sessionId: "s1", providerId: "claude" }), { container: { display: "flex", width: 600, height: 800 } });
   try {
