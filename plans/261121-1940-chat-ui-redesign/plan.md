@@ -1,6 +1,6 @@
 ---
 title: Chat (UI) redesign, built
-status: in-progress
+status: done
 created: 2026-11-21
 mode: fast
 source: proposal.md (Owner answers 2026-11-21 override it), research.md, mockup.html
