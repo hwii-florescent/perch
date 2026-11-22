@@ -12,7 +12,7 @@ export default function LinearSource({ draft, setDraft }: { draft: SettingsBotDr
   });
   return <>
     <SettingRow testId="bot-linear-help" title="Linear setup"
-      description="Give Perch a personal API key of the Linear member the bot acts as (in Linear: Settings > Security & access); a member made for the bot keeps its comments apart from yours. The bot takes an issue assigned to that member or carrying its label, and a comment that mentions it, and answers with a comment. Perch checks Linear about every 10 seconds. To find someone's user id, have them mention the bot: Perch turns them away and the bot's chat shows their id." />
+      description="Give Perch a personal API key of the Linear member the bot acts as (in Linear: Settings > Security & access); a member made for the bot keeps its comments apart from yours. The bot takes an issue assigned to that member or carrying its label, and a comment that mentions it, and answers with a comment. Perch checks Linear about every 10 seconds. To find someone's Linear user id, have them mention the bot before they are in Who can ask: Perch turns them away, and the refusal row in the bot's chat shows the user id to add." />
     <SettingRow title="Linear team" description="The team's key, as in its issue ids (ENG for ENG-123).">
       <input type="text" className={input} aria-label="Linear team" data-testid="bot-linear-team" placeholder="ENG" spellCheck={false}
         value={value("team")} onChange={(event) => set("team", event.target.value)} />

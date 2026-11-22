@@ -134,6 +134,7 @@ fn event(id: &str, thread: &str, sender: &str, text: &str) -> Event {
         sender_id: sender.into(),
         sender_name: format!("person {sender}"),
         text: text.into(),
+        link: None,
     }
 }
 
@@ -335,6 +336,68 @@ fn perch_reply_is_refused_to_a_session_that_is_not_the_bot_or_its_sub_session() 
         ]
     );
     assert!(job_report(&bot.db, "stray", "x").unwrap().is_none());
+}
+
+#[test]
+fn a_job_started_for_a_message_with_a_link_has_it_in_its_task_whatever_the_lead_wrote() {
+    let bot = bot("now");
+    let link = "https://linear.app/acme/issue/ENG-1/fix-the-build";
+    let mut linked = event(
+        "e1",
+        "i-1",
+        "42",
+        "Linear issue ENG-1, assigned to you: Fix the build",
+    );
+    linked.link = Some(link.into());
+    bot.source.push(linked);
+    assert_eq!(
+        job_task(&bot.db, "lead", "fix it"),
+        "fix it",
+        "no message is open yet"
+    );
+    bot.poll();
+    bot.deliver();
+    // The lead asks for a job without the URL; the job is given it, once.
+    let task = job_task(&bot.db, "lead", "fix the build");
+    assert_eq!(task, format!("fix the build\n\n{link}"));
+    assert_eq!(job_task(&bot.db, "lead", &task), task);
+    assert_eq!(job_task(&bot.db, "nobody", "x"), "x", "not a bot's lead");
+
+    remember_job(&bot.db, "lead", "job");
+    let workspace = bot.db.list_workspaces("local", None).unwrap().remove(0);
+    bot.db
+        .reserve_sub_session(&crate::db::SubSessionSpec {
+            child_session_id: "job",
+            parent_session_id: "lead",
+            parent_incarnation: "run",
+            workspace: &workspace,
+            cwd: "/tmp/perch-bot-engine-nest",
+            provider_id: "codex",
+            model: None,
+            spawn_key: "job",
+            task: &task,
+        })
+        .unwrap();
+    assert_eq!(bot.db.sub_session("job").unwrap().unwrap().task, task);
+    let (_, report) = job_report(&bot.db, "job", "fixed").unwrap().unwrap();
+    assert_eq!(report.thread_id, "i-1", "its report goes to the issue");
+}
+
+#[test]
+fn a_link_that_is_not_one_https_line_is_not_put_in_a_task() {
+    for bad in [
+        "javascript:alert(1)",
+        "https://linear.app/a b",
+        "https://linear.app/a\n/etc",
+    ] {
+        let bot = bot("now");
+        let mut linked = event("e1", "i-1", "42", "x");
+        linked.link = Some(bad.into());
+        bot.source.push(linked);
+        bot.poll();
+        bot.deliver();
+        assert_eq!(job_task(&bot.db, "lead", "fix it"), "fix it", "{bad:?}");
+    }
 }
 
 #[test]

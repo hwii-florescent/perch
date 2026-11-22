@@ -3,7 +3,8 @@
     "viewer": {
       "id": "u-new",
       "name": "New Bot",
-      "displayName": "newbot"
+      "displayName": "newbot",
+      "url": "https://linear.app/acme/profiles/newbot"
     },
     "teams": {
       "nodes": [

@@ -25,6 +25,7 @@ it("the Linear source keeps its team and label in the bot's source settings and 
   act(() => button("Edit").click());
   const q = <T extends HTMLElement>(id: string) => host.querySelector<T>(`[data-testid="${id}"]`);
   expect(q("bot-linear-help")?.textContent).toContain("personal API key");
+  expect(q("bot-linear-help")?.textContent).toContain("the refusal row in the bot's chat shows the user id");
   expect(q<HTMLInputElement>("bot-linear-team")?.value).toBe("ENG");
   const type = (input: HTMLInputElement, value: string) => act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);

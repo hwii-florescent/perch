@@ -2,7 +2,9 @@
   "data": {
     "commentCreate": {
       "success": false,
-      "comment": null
+      "comment": {
+        "id": "c-0"
+      }
     }
   }
 }
