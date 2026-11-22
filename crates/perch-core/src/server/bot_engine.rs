@@ -634,6 +634,30 @@ pub(super) fn remember_job(db: &HistoryDb, lead: &str, current: &Current, key: &
     }
 }
 
+/// The longest link a job's task is given.
+const MAX_LINK_CHARS: usize = 500;
+
+/// `task` for a job `lead` starts in the turn `current` names: when that turn answers a bot's message whose
+/// source gave a link (an https URL of one line), the link is added, so the job has it whatever the
+/// lead wrote. Unchanged otherwise, and when the task already holds the link.
+pub(super) fn job_task(db: &HistoryDb, lead: &str, current: &Current, task: &str) -> String {
+    let link = db
+        .bot_for_lead(lead)
+        .ok()
+        .flatten()
+        .and_then(|bot| answering(db, &bot, current).ok().flatten())
+        .and_then(|event| event.event.link)
+        .filter(|link| {
+            link.starts_with("https://")
+                && link.chars().count() <= MAX_LINK_CHARS
+                && !link.chars().any(|c| c.is_whitespace() || c.is_control())
+        });
+    match link {
+        Some(link) if !task.contains(&link) => format!("{task}\n\n{link}"),
+        _ => task.to_string(),
+    }
+}
+
 /// A post as a chat is shown it.
 pub(super) fn post_info(row: &BotPostRow) -> BotPost {
     BotPost {

@@ -39,8 +39,8 @@ A bot takes jobs from Linear: an issue assigned to it, labelled for it, or a men
 - In: one GraphQL query per read asks for `viewer`, the team (a missing or invisible team is an error that names it),
   issues of the team updated since the cursor that are assigned to the key's user or carry the label, and the team's
   comments updated since then by anyone else (`last: 50, orderBy: updatedAt`, oldest first, sorted again here).
-  An issue is the event `issue:<id>`, sent by whoever assigned or labelled it (its history), else its creator; a
-  comment is `comment:<id>` when it mentions the bot (`@displayName` as a whole word, or a link to its profile).
+  An issue is the event `issue:<id>`, sent by whoever handed it over (see Review fixes); a comment is
+  `comment:<id>` when it mentions the bot (see Review fixes).
   The message text starts with the issue's identifier, title and link, so the lead has the link for a job's task.
 - Cursor: `{"viewer","issues","comments"}`, the newest `updatedAt` read of each kind (skipped items included), read
   again with `gte` so an item at the boundary is not lost; the engine keeps each event id once. A new bot starts five
@@ -87,9 +87,39 @@ It reads the last five minutes once (this also checks the query against the live
 assigned issue answered as a comment, a stranger's mention refused, a job report on the issue, haiku) is still the
 plan's acceptance, done once the owner gives a key and a team.
 
+## Review fixes
+
+From `plans/reports/code-review-261122-pi-bots-linear.md` (all accepted by the lead), each with a test that fails
+without it (`linear/tests.rs` unless named):
+
+- **Sender of a handed-over issue.** The newest history entry that assigned or labelled it to the bot, by `actorId`,
+  read page by page (`PerchHistory`, at most 6 further pages). A handoff whose actor Linear does not name, or a
+  history that cannot be read to its end, is not delivered (a quiet skip; a page that fails to load is a source
+  error, retried). The creator only when the whole history shows no handoff, so the creation was it.
+  `an_issue_is_from_whoever_handed_it_over_and_nobody_stands_in_for_an_unknown_one` runs the events through the
+  engine's allowlist check: an allowlisted creator never stands in.
+- **`commentCreate` outcome.** `Failed` only for nothing sent, a rejection before running (errors without `path`, no
+  `data`, a code Linear refuses before running) or a well-formed `success: false`; execution errors and missing or
+  malformed answers are `Unknown`. The `success: false` fixture now has its non-null `comment`.
+- **Mentions.** The bot's own `viewer.url` on a URL boundary, or `@displayName` with a leading boundary (punctuation
+  after it is fine). `a_mention_is_the_bots_own_profile_link_or_its_handle_standing_alone`.
+- **Ties.** Each stream drains a full page with `endCursor` (`before`) under the same filter before its time moves;
+  the drain is in the cursor, so a restart resumes it.
+- **Scope.** The cursor keeps the team's id and the label; another team restarts both streams at the lookback,
+  another label the issue stream; id dedup stays the engine's.
+- **Rate limits.** HTTP 429 or `RATELIMITED` stops every call for that Linear user, across this core's bots
+  (`Limiter::shared`), until `Retry-After` or the reset header, else a backoff from 30 s doubling to 10 min (Linear's
+  own wait capped at 1 h). Reads in the wait are quiet no-ops; a post in it is `Failed` (nothing sent) and never
+  resent alone. The clock is injected.
+- **The issue link in a job's task.** An event may carry a `link` (`bots::source::Event`, a `bot_events.link`
+  column added in place); `bot_engine::job_task` appends a one-line https link of the message being answered to
+  the task of `perch spawn` and to a suggested card's task (so an approved card has it).
+  `server/bot_engine/tests.rs` `a_job_started_for_a_message_with_a_link_has_it_in_its_task_whatever_the_lead_wrote`.
+- **Settings help.** The refusal row shows the sender id (`BotPost.senderId`, from the merge); the help says so.
+
 ## Known limits
 
 - Files: `perch reply --file` to a Linear thread fails before anything is sent (Linear's upload is a separate signed
   PUT); the text alone can be posted.
-- A page of 50 items that all share one `updatedAt` millisecond cannot move the cursor past it.
 - An issue is one event: assigned again later, it is not delivered again (deduplicated by issue id, as required).
+- A handoff more than about 320 history entries back is not delivered.

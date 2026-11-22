@@ -175,7 +175,7 @@ fn insert_bot_post(conn: &Connection, new: &NewBotPost<'_>) -> rusqlite::Result<
 }
 
 const EVENT_COLUMNS: &str = "id, bot_id, source, event_id, thread_id, sender_id, sender_name, text,
-     state, mail_id, attempt, created_at";
+     state, mail_id, attempt, created_at, link";
 
 fn event_of(row: &rusqlite::Row) -> rusqlite::Result<BotEventRow> {
     Ok(BotEventRow {
@@ -188,6 +188,7 @@ fn event_of(row: &rusqlite::Row) -> rusqlite::Result<BotEventRow> {
             sender_id: row.get(5)?,
             sender_name: row.get(6)?,
             text: row.get(7)?,
+            link: row.get(12)?,
         },
         state: row.get(8)?,
         mail_id: row.get(9)?,
@@ -303,6 +304,7 @@ impl HistoryDb {
                 text TEXT NOT NULL,
                 state TEXT NOT NULL,
                 mail_id TEXT,
+                link TEXT,
                 attempt INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
@@ -341,6 +343,10 @@ impl HistoryDb {
                 "ALTER TABLE bot_jobs ADD COLUMN lead_session_id TEXT NOT NULL DEFAULT ''",
                 [],
             )?;
+        }
+        // An event's link came after the first bots tables.
+        if !Self::has_column(conn, "bot_events", "link")? {
+            conn.execute("ALTER TABLE bot_events ADD COLUMN link TEXT", [])?;
         }
         Ok(())
     }
@@ -622,8 +628,8 @@ impl HistoryDb {
         for event in events {
             fresh += tx.execute(
                 "INSERT OR IGNORE INTO bot_events (id, bot_id, source, event_id, thread_id,
-                    sender_id, sender_name, text, state, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new', ?9, ?9)",
+                    sender_id, sender_name, text, state, created_at, updated_at, link)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new', ?9, ?9, ?10)",
                 params![
                     Uuid::new_v4().to_string(),
                     bot_id,
@@ -633,7 +639,8 @@ impl HistoryDb {
                     event.sender_id,
                     event.sender_name,
                     event.text,
-                    now
+                    now,
+                    event.link
                 ],
             )?;
         }
@@ -750,11 +757,12 @@ impl HistoryDb {
         let rows = statement
             .query_map(params![bot_id], |row| {
                 let event = event_of(row)?;
-                let mail = match row.get::<_, Option<String>>(12)? {
+                // The mail's columns follow the event's 13.
+                let mail = match row.get::<_, Option<String>>(13)? {
                     Some(_) => Some(OpenMail {
-                        target_session_id: row.get(13)?,
-                        state: row.get(14)?,
-                        updated_at: row.get(15)?,
+                        target_session_id: row.get(14)?,
+                        state: row.get(15)?,
+                        updated_at: row.get(16)?,
                     }),
                     None => None,
                 };

@@ -305,6 +305,7 @@ fn comment_event(repo: &str, comment: &Value, login: &str) -> Option<Event> {
         .ok()?;
     let url = comment["html_url"].as_str().unwrap_or_default();
     Some(Event {
+        link: None,
         event_id: format!("{repo}:comment:{}", comment["id"].as_u64()?),
         thread_id: format!("{repo}#{number}"),
         sender_id: sender.into(),
@@ -335,6 +336,7 @@ fn issue_event(repo: &str, issue: &Value, login: &str) -> Option<Event> {
     let number = issue["number"].as_u64()?;
     let url = issue["html_url"].as_str().unwrap_or_default();
     Some(Event {
+        link: None,
         event_id: format!("{repo}:issue:{number}"),
         thread_id: format!("{repo}#{number}"),
         sender_id: sender.into(),
@@ -366,6 +368,7 @@ fn label_event(repo: &str, event: &Value, label: &str) -> Option<Event> {
         format!("\n\n{body}")
     };
     Some(Event {
+        link: None,
         event_id: format!("{repo}:event:{}", event["id"].as_u64()?),
         thread_id: format!("{repo}#{number}"),
         sender_id: sender.into(),
@@ -397,6 +400,7 @@ fn run_event(repo: &str, run: &Value, allowed: &[String]) -> Option<Event> {
     let branch = run["head_branch"].as_str().unwrap_or_default();
     let url = run["html_url"].as_str().unwrap_or_default();
     Some(Event {
+        link: None,
         event_id: format!("{repo}:run:{}", run["id"].as_u64()?),
         thread_id,
         sender_id: sender.into(),

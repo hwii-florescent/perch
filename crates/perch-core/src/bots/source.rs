@@ -30,6 +30,10 @@ pub struct Event {
     pub sender_id: String,
     pub sender_name: String,
     pub text: String,
+    /// What the event is about, when the source has a link for it (a Linear issue): a job started
+    /// for it gets the link in its task (`server/bot_engine.rs` `job_task`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 /// What a fetch found, and the cursor to fetch after next time (`None`: keep the current one).
@@ -227,6 +231,7 @@ mod tests {
             sender_id: "42".into(),
             sender_name: "Ana".into(),
             text: "hi".into(),
+            link: None,
         }
     }
 

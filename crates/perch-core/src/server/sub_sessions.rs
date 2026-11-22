@@ -273,6 +273,17 @@ pub(super) async fn start(
         ));
     }
     let child_id = Uuid::new_v4().to_string();
+    // A bot's job has the link of the message it answers; a card got it when it was suggested.
+    let task = if request.key.starts_with(&crate::suggestions::spawn_key("")) {
+        request.task.clone()
+    } else {
+        super::bot_engine::job_task(
+            &app.db,
+            &caller.session_id,
+            &super::bot_engine::current_latest(app, &caller.session_id),
+            &request.task,
+        )
+    };
     let spec = SubSessionSpec {
         child_session_id: &child_id,
         parent_session_id: &caller.session_id,
@@ -282,7 +293,7 @@ pub(super) async fn start(
         provider_id: &request.agent,
         model: request.model.as_deref(),
         spawn_key: &request.key,
-        task: &request.task,
+        task: &task,
     };
     // A bot's job remembers the message it was started for (its report and `perch reply` go there),
     // before it is reserved and launched: a report can come before this call returns.

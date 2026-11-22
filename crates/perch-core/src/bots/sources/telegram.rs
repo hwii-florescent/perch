@@ -593,6 +593,7 @@ impl TelegramSource {
             .then(|| message["message_thread_id"].as_i64())
             .flatten();
         Ok(Some(Event {
+            link: None,
             event_id: format!("{}:{update_id}", bot_id_of(token)),
             thread_id: thread_id(bot_id_of(token), chat, message_id, topic),
             sender_id: sender.to_string(),

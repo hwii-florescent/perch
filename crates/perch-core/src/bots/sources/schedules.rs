@@ -307,6 +307,7 @@ fn due(schedules: &[Schedule], from: i64, to: i64, offset: &dyn Fn(i64) -> i64) 
                 .max()?;
             let (y, m, d) = civil(day);
             Some(Event {
+                link: None,
                 event_id: format!(
                     "{}@{y:04}-{m:02}-{d:02}T{:02}:{:02}",
                     schedule.id,

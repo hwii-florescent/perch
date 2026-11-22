@@ -143,7 +143,12 @@ pub(super) fn suggest(
             None => None,
         };
         items.push(Suggested {
-            task,
+            task: super::bot_engine::job_task(
+                &app.db,
+                &caller.session_id,
+                &super::bot_engine::current_latest(app, &caller.session_id),
+                &task,
+            ),
             name: entry["name"].as_str().map(str::to_string),
             agent: agent.to_string(),
             model,
@@ -185,7 +190,12 @@ pub(super) fn suggest_spawn(
 ) -> Result<Value, Failure> {
     check_lead(app, caller)?;
     let item = Suggested {
-        task: request.task,
+        task: super::bot_engine::job_task(
+            &app.db,
+            &caller.session_id,
+            &super::bot_engine::current_latest(app, &caller.session_id),
+            &request.task,
+        ),
         name: request.name,
         agent: request.agent,
         model: request.model,

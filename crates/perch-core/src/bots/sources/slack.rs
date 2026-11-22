@@ -396,6 +396,7 @@ impl Inner {
         Some((
             ts.to_string(),
             Event {
+                link: None,
                 event_id: format!("{}:{ts}", raw.channel),
                 thread_id,
                 sender_id: user.to_string(),

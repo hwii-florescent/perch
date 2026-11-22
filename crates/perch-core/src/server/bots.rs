@@ -795,6 +795,7 @@ mod tests {
             .unwrap();
         core.db.set_bot_lead(&id, Some("lead")).unwrap();
         let event = crate::bots::source::Event {
+            link: None,
             event_id: "e".into(),
             thread_id: "t".into(),
             sender_id: "42".into(),

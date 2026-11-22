@@ -3,7 +3,8 @@
     "viewer": {
       "id": "u-bot",
       "name": "Perch Bot",
-      "displayName": "perchbot"
+      "displayName": "perchbot",
+      "url": "https://linear.app/acme/profiles/perchbot"
     },
     "teams": {
       "nodes": [
