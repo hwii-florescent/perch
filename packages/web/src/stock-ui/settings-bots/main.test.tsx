@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { BotsSettingsProps, SettingsBot } from "@perch/sdk";
-import BotsSettings, { parseIds } from "./main";
+import BotsSettings, { parseIds, UNKNOWN_START } from "./main";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const bot = (over: Partial<SettingsBot> = {}): SettingsBot => ({
@@ -43,11 +43,14 @@ function mount(over: Partial<BotsSettingsProps> = {}) {
   return { q, button, type, render, actions, done };
 }
 
-it("a bot is listed with its state; a stopped or unknown one offers Start and never starts by itself", () => {
+it("a bot is listed with its state; a stopped one offers Start, an unknown one says why it cannot start, and none starts by itself", () => {
   const t = mount({ bots: [bot(), bot({ id: "b2", name: "Night", state: "unknown" }), bot({ id: "b3", state: "running" })] });
   expect(t.q("bot-state-b1")?.textContent).toBe("Stopped");
   expect(t.q("bot-state-b2")?.textContent).toBe("State unknown");
-  expect(t.q("bot-start-b2")).not.toBeNull();
+  expect((t.q("bot-start-b2") as HTMLButtonElement).disabled).toBe(true);
+  expect(t.q("bot-unknown-b2")?.textContent).toBe(UNKNOWN_START);
+  act(() => t.q("bot-start-b2")!.click());
+  expect(t.q("bot-unknown-b1")).toBeNull();
   expect(t.q("bot-start-b3")).toBeNull();
   expect(t.actions.start).not.toHaveBeenCalled();
   act(() => t.q("bot-start-b1")!.click());

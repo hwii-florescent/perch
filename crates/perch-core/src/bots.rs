@@ -168,6 +168,9 @@ fn trimmed(value: Option<String>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Why Start is refused while a bot's state is unknown (Settings > Bots says the same).
+pub const UNKNOWN_START: &str = "Perch cannot tell whether this bot is running. Open its session, or stop it there, before starting it again.";
+
 /// What a bot's lead is, from Perch's own records: `running` when perchd says its agent is alive,
 /// `stopped` with no lead or a confirmed exit, else `unknown`. Unknown is never read as running
 /// or exited, and nothing here starts anything: a stopped or unknown bot waits for a person's Start.

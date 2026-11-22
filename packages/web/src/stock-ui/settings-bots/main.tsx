@@ -15,6 +15,9 @@ import { useState } from "react";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
+/** Why Start waits while Perch cannot tell whether the bot runs (the core refuses it with the same words). */
+export const UNKNOWN_START = "Perch cannot tell whether this bot is running. Open its session, or stop it there, before starting it again.";
+
 export const SOURCES: { kind: string; label: string; slots: { slot: string; label: string }[]; idHint: string }[] = [
   { kind: "telegram", label: "Telegram", slots: [{ slot: "botToken", label: "Bot token" }], idHint: "Telegram user ids" },
   { kind: "slack", label: "Slack", slots: [{ slot: "appToken", label: "App-level token" }, { slot: "botToken", label: "Bot token" }], idHint: "Slack member ids" },
@@ -177,10 +180,11 @@ export default function BotsSettings(props: BotsSettingsProps) {
         {bots?.length === 0 && <p className={muted} data-testid="bots-empty">No bots yet. A bot is an always-running session that people message from Telegram, Slack, a schedule, GitHub or Linear.</p>}
         {bots?.map((bot) => <SettingRow key={bot.id} testId={`bot-${bot.id}`} title={bot.name}
           description={[projectName(bot.projectId), agentName(bot.agent), bot.sources.map((source) => SOURCES.find((known) => known.kind === source.kind)?.label ?? source.kind).join(", ") || "No sources"].join(" · ")}>
+          {bot.state === "unknown" && <span className={cn(muted, "max-w-[16rem] text-[0.75rem]")} data-testid={`bot-unknown-${bot.id}`}>{UNKNOWN_START}</span>}
           <span className={cn("text-[0.75rem]", bot.state === "running" ? "text-green" : "text-subtext-0")} data-testid={`bot-state-${bot.id}`}>{STATE_LABEL[bot.state]}</span>
           {bot.state === "running"
             ? <button type="button" className={select} disabled={!connected} onClick={() => ask(bot, "stop")}>Stop</button>
-            : <button type="button" className={select} disabled={!connected} data-testid={`bot-start-${bot.id}`} onClick={() => actions.start(bot.id)}>Start</button>}
+            : <button type="button" className={select} disabled={!connected || bot.state === "unknown"} title={bot.state === "unknown" ? UNKNOWN_START : undefined} data-testid={`bot-start-${bot.id}`} onClick={() => actions.start(bot.id)}>Start</button>}
           <button type="button" className={select} onClick={() => setDraft(draftOf(bot))}>Edit</button>
           <button type="button" className={danger} disabled={!connected} onClick={() => ask(bot, "delete")}>Delete</button>
         </SettingRow>)}

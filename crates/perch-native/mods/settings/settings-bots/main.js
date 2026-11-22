@@ -16,6 +16,8 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { useState } from "react";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState } from "@perch/sdk";
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
+/** Why Start waits while Perch cannot tell whether the bot runs (the core refuses it with the same words). */
+export const UNKNOWN_START = "Perch cannot tell whether this bot is running. Open its session, or stop it there, before starting it again.";
 export const SOURCES = [
     { kind: "telegram", label: "Telegram", slots: [{ slot: "botToken", label: "Bot token" }], idHint: "Telegram user ids" },
     { kind: "slack", label: "Slack", slots: [{ slot: "appToken", label: "App-level token" }, { slot: "botToken", label: "Bot token" }], idHint: "Slack member ids" },
@@ -354,6 +356,11 @@ export default function BotsSettings(props) {
                                 title: bot.name,
                                 description: [projectName(bot.projectId), agentName(bot.agent), bot.sources.map((source) => SOURCES.find((known) => known.kind === source.kind)?.label ?? source.kind).join(", ") || "No sources"].join(" · "),
                                 children: [
+                                    bot.state === "unknown" && _jsx("span", {
+                                        className: cn(muted, "max-w-[16rem] text-[0.75rem]"),
+                                        "data-testid": `bot-unknown-${bot.id}`,
+                                        children: UNKNOWN_START
+                                    }),
                                     _jsx("span", {
                                         className: cn("text-[0.75rem]", bot.state === "running" ? "text-green" : "text-subtext-0"),
                                         "data-testid": `bot-state-${bot.id}`,
@@ -370,7 +377,8 @@ export default function BotsSettings(props) {
                                         : _jsx("button", {
                                             type: "button",
                                             className: select,
-                                            disabled: !connected,
+                                            disabled: !connected || bot.state === "unknown",
+                                            title: bot.state === "unknown" ? UNKNOWN_START : undefined,
                                             "data-testid": `bot-start-${bot.id}`,
                                             onClick: () => actions.start(bot.id),
                                             children: "Start"

@@ -281,8 +281,11 @@ pub(super) fn handle_start(state: &Arc<ConnState>, request_id: String, bot_id: S
 /// Start the bot's lead in a new session of its Project's own Workspace. Returns that session.
 pub(super) fn start(app: &AppState, bot_id: &str) -> Result<String, String> {
     let bot = bot_or_refuse(app, bot_id)?;
-    if state_of(app, &bot) == "running" {
-        return Err("This bot is already running.".into());
+    match state_of(app, &bot) {
+        "running" => return Err("This bot is already running.".into()),
+        // Unknown is not exit: a second lead would orphan an agent that may still be running.
+        "unknown" => return Err(crate::bots::UNKNOWN_START.into()),
+        _ => {}
     }
     let project = app
         .db
@@ -650,6 +653,49 @@ mod tests {
         assert_eq!(
             (listed["bots"][0]["state"].as_str(), &listed["error"]),
             (Some("stopped"), &Value::Null)
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Start of a bot whose lead's state Perch cannot tell is refused, and the lead stays the same:
+    /// no second session, no second agent.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bot_whose_state_is_unknown_is_not_started_again() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Night", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        core.db
+            .create_session_in_workspace("old-lead", &core.workspace, &core.nest.to_string_lossy())
+            .unwrap();
+        // An agent id Perch cannot name a runtime for: its state is unknown whatever perchd says.
+        core.db
+            .set_cli_provider("old-lead", "bad\u{7}agent")
+            .unwrap();
+        core.db.set_bot_lead(&id, Some("old-lead")).unwrap();
+        let sessions = core.db.project_session_ids(&core.project).unwrap();
+        let answer = core
+            .ask(
+                json!({"type": "bots.start", "requestId": "s", "botId": id}),
+                "bots.state",
+            )
+            .await;
+        assert_eq!(answer["error"], crate::bots::UNKNOWN_START, "{answer}");
+        assert_eq!(answer["bots"][0]["state"], "unknown");
+        assert_eq!(answer["bots"][0]["leadSessionId"], "old-lead");
+        assert_eq!(
+            core.db
+                .bot(&id)
+                .unwrap()
+                .unwrap()
+                .lead_session_id
+                .as_deref(),
+            Some("old-lead")
+        );
+        assert_eq!(
+            core.db.project_session_ids(&core.project).unwrap(),
+            sessions
         );
         let _ = std::fs::remove_dir_all(&core.root);
     }
