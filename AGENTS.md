@@ -59,7 +59,7 @@ banner before prompting. Do not install absent OpenCode to satisfy tests.
 
 ## Working as an agent
 
-- Sub-sessions start with `perch spawn`, not a harness's own sub-agent tool. Pick the model by the
+- Sub-sessions start with `perch spawn`, not a harness's own subagent tool. Pick the model by the
   work: Haiku for scouting and read-only search, Sonnet for contained fixes, small UI changes and
   mechanical work, Opus for audits, planning, open designs and bugs whose cause spans modules.
   The owner caps running sub-sessions at 8 (Settings > Sub-sessions).

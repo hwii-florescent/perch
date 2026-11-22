@@ -25,6 +25,19 @@ it("shows the core's headline and verdict, and the children once opened", () => 
   act(() => root.unmount());
 });
 
+// A subagent is the agent's own in-turn helper, not a Perch sub-session: its row has no tab to open and
+// no Message, Stop, Steer or Interrupt (those belong to sub-sessions in the sidebar).
+it("offers nothing to do on a subagent row, only the headline's own fold", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  act(() => root.render(<SubagentRoster group={group} />));
+  act(() => host.querySelector("button")!.click());
+  expect(host.querySelectorAll("button, a, input, [role=button], [tabindex]").length).toBe(1);
+  expect(host.querySelector("li button, li a, li [role=button]")).toBeNull();
+  expect(host.textContent).not.toMatch(/sub-?session/i);
+  act(() => root.unmount());
+});
+
 it("words a settled run length", () => {
   expect(duration(12_400)).toBe("12s");
   expect(duration(65_000)).toBe("1m 5s");

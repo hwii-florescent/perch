@@ -194,8 +194,9 @@ fn clause(category: ToolCategory, count: usize, live: bool) -> String {
         }
         (ToolCategory::Mcp, false) => ("Used 1 integration", "Used {} integrations"),
         (ToolCategory::Mcp, true) => ("Using 1 integration", "Using {} integrations"),
-        (ToolCategory::Subagent, false) => ("Ran 1 agent", "Ran {} agents"),
-        (ToolCategory::Subagent, true) => ("Running 1 agent", "Running {} agents"),
+        // "subagent", never "agent": a Perch sub-session is also an agent (docs/DECISIONS.md, vocabulary).
+        (ToolCategory::Subagent, false) => ("Started 1 subagent", "Started {} subagents"),
+        (ToolCategory::Subagent, true) => ("Starting 1 subagent", "Starting {} subagents"),
         (ToolCategory::Todo, false) => ("Updated the plan", "Updated the plan {} times"),
         (ToolCategory::Todo, true) => ("Updating the plan", "Updating the plan {} times"),
         (ToolCategory::Other, false) => ("Used 1 tool", "Used {} tools"),
@@ -1661,6 +1662,18 @@ mod tests {
             steps(vec![call("Bash", "ls", None)], true),
             "Running 1 command"
         );
+    }
+
+    #[test]
+    fn an_agent_tool_call_is_a_subagent_never_just_an_agent() {
+        let steps = |name: &str, running| {
+            let tools = vec![call(name, r#"{"description":"audit","prompt":"p"}"#, None)];
+            run(&project(&snapshot(vec![assistant("a", tools)], running)), 0)
+                .0
+                .to_string()
+        };
+        assert_eq!(steps("Agent", false), "Started 1 subagent");
+        assert_eq!(steps("Task", true), "Starting 1 subagent");
     }
 
     #[test]

@@ -7,6 +7,24 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-21 — Subagent and sub-session are two words for two things (owner)
+
+Perch never uses one word for both, in the chat, the sidebar, tooltips, settings, docs or the prompt it gives agents.
+
+- **Subagent**: an agent's own in-turn helper, started by the harness's tool (Claude's Agent/Task). It has no Perch tab,
+  sidebar row, session id or token. It shows only in its lead's chat, as the roster row ("Kicked off 2 subagents",
+  "Ran 2 subagents") and the run summary ("Started 1 subagent"). Its row offers nothing to do: no open, message, steer,
+  interrupt or stop. Written "subagent", one word, never "sub-agent" or a bare "agent".
+- **Sub-session**: a session a lead (or a person) starts with `perch spawn`/`perch suggest`. It has its own tab and
+  sidebar row, nested under its lead, and gets the actions: message, steer, interrupt, stop, Close all sub-sessions.
+  Written "sub-session", hyphenated. "Child" is not used for either in a visible string.
+- **Counted once.** Subagents come only from the provider's own records (Claude: `<session>/subagents/`), sub-sessions
+  only from the core's sessions. A sub-session a subagent started is a sub-session of the lead and is not also a
+  subagent row; a count of one kind never includes the other.
+- **A subagent's state is read, never assumed.** Completed needs evidence in the provider's files: Claude's own last
+  reply ended its turn, or (2.1.330) its `SubagentHandback` call was answered. Anything else that has finished reads
+  "status unavailable"; failed and stopped need a record this build has not seen, so they are never inferred.
+
 ## 2026-11-21 — The Chat (UI) view reads as a conversation (owner)
 
 Approved from [the chat redesign proposal](../plans/261121-1940-chat-ui-redesign/proposal.md) (owner answers D1–D6).
