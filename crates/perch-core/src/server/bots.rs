@@ -252,8 +252,9 @@ fn check_agent(app: &AppState, agent: &str, model: Option<&str>) -> Result<(), S
 }
 
 /// Keep a bot. Everything that can refuse the Save without changing anything (the draft, the agent, the
-/// Project, each new GitHub login looked up) is done first, so a refused Save leaves the bot as it was. Then
-/// a source it no longer has loses its tokens, so none is left behind, and only then is the record kept.
+/// Project, each new GitHub login looked up) is done first, then the record is kept, so a refused Save (the
+/// database's own refusal included) leaves the bot as it was, every token with it. Only once the record no
+/// longer names a source taken off does it lose its tokens and its connector.
 pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
     let mut bot = crate::bots::validate(draft)?;
     check_agent(app, &bot.agent, bot.model.as_deref())?;
@@ -293,18 +294,20 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
         gone = kinds.into_iter().map(str::to_string).collect();
     }
     resolve_github_logins(app, existing.as_ref(), &mut bot)?;
-    if let Some(existing) = &existing {
-        clear_gone(app, existing, &gone)?;
-    }
-    let saved = app.db.save_bot(&bot).map_err(|error| error.to_string());
-    // A source taken off loses its connector with its tokens, whatever became of the Save: none is used
-    // again, and a connector made while the record still named it goes too.
-    if let Some(existing) = &existing {
-        for source in &gone {
-            super::bot_engine::retire(app, &existing.id, Some(source));
+    let id = app.db.save_bot(&bot).map_err(|error| error.to_string())?;
+    // A source taken off loses its tokens, then its connector: none is used again, and a connector made while
+    // the record still named it goes too. A token that cannot be removed is named in the answer; its flag
+    // still names the source, so the next Save tries again.
+    let cleared = match &existing {
+        Some(existing) => {
+            let cleared = clear_gone(app, existing, &gone);
+            for source in &gone {
+                super::bot_engine::retire(app, &existing.id, Some(source));
+            }
+            cleared
         }
-    }
-    let id = saved?;
+        None => Ok(()),
+    };
     // A sender or source taken off: what of theirs still waits for the lead never reaches it.
     if let Err(error) = app.db.withdraw_revoked(&id) {
         tracing::warn!(%error, "could not withdraw messages a bot no longer takes");
@@ -313,39 +316,38 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
         notify_session_updated(app, &lead);
     }
     announce(app);
-    Ok(id)
+    cleared.map(|()| id)
 }
 
-/// Remove every token of the sources `gone` from `existing`. When one cannot be, the Save stops there and
-/// says what it had already removed (those sources' connectors are retired, and clients are told the bot
-/// changed); nothing else of the draft is kept.
+/// Remove every token of the sources `gone` from `existing`, whose Save is already kept. Each that cannot be is
+/// named, with exactly what was removed; the rest are still tried.
 fn clear_gone(app: &AppState, existing: &BotRow, gone: &[String]) -> Result<(), String> {
-    let mut removed: Vec<String> = Vec::new();
+    let (mut removed, mut left) = (Vec::new(), Vec::new());
     for source in gone {
         for slot in crate::bots::slots_of(source).unwrap_or_default() {
             let was_set = existing
                 .secrets_set
                 .iter()
                 .any(|(kind, kept)| kind == source && kept == slot);
-            if let Err(error) = clear_slot(app, &existing.id, source, slot) {
-                for source in gone {
-                    super::bot_engine::retire(app, &existing.id, Some(source));
-                }
-                if removed.is_empty() {
-                    return Err(format!("{error}, so nothing was saved."));
-                }
-                announce(app);
-                return Err(format!(
-                    "{error}. Perch had already removed {}; nothing else was saved.",
-                    removed.join(", ")
-                ));
-            }
-            if was_set {
-                removed.push(format!("the {source} {slot}"));
+            match clear_slot(app, &existing.id, source, slot) {
+                Ok(()) if was_set => removed.push(format!("the {source} {slot}")),
+                Ok(()) => {}
+                Err(error) => left.push(error),
             }
         }
     }
-    Ok(())
+    if left.is_empty() {
+        return Ok(());
+    }
+    let removed = if removed.is_empty() {
+        "no token".to_string()
+    } else {
+        removed.join(", ")
+    };
+    Err(format!(
+        "The bot was saved, but {}. Perch removed {removed}; Save again to remove the rest.",
+        left.join("; ")
+    ))
 }
 
 /// A GitHub login new on the bot's list is looked up with the bot's own token and kept by GitHub's
@@ -1976,6 +1978,57 @@ mod tests {
             .map(|slot| slot["set"].as_bool().unwrap())
             .collect();
         assert_eq!(slack, [true, true], "{bot}");
+        let store = std::fs::read_to_string(core.root.join(crate::secrets::FILE_NAME)).unwrap();
+        assert!(store.contains("xapp-made-up") && store.contains("xoxb-made-up"));
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A Save the database refuses after every other check passed (a fault injected into its write, as a Project
+    /// deleted meanwhile would) removes no token of the source it takes off: Slack stays, with both its tokens.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_save_the_database_refuses_removes_no_token_of_a_source_it_takes_off() {
+        let mut core = core().await;
+        let saved = core
+            .save(
+                json!({"name": "Triage", "projectId": core.project, "agent": "claude",
+                "sources": [{"kind": "slack"}, {"kind": "telegram"}]}),
+            )
+            .await;
+        assert_eq!(saved["error"], Value::Null, "{saved}");
+        let id = saved["saved"].as_str().unwrap().to_string();
+        for (slot, value) in [("appToken", "xapp-made-up"), ("botToken", "xoxb-made-up")] {
+            let answer = core
+                .ask(
+                    json!({"type": "bots.secret.set", "requestId": slot, "botId": id,
+                        "source": "slack", "slot": slot, "value": value}),
+                    "bots.secret.state",
+                )
+                .await;
+            assert_eq!(answer["set"], true, "{answer}");
+        }
+        let mut draft = saved["bots"][0].clone();
+        draft["sources"] = json!([{"kind": "telegram"}]);
+        core.db.execute_batch_for_test(
+            "CREATE TRIGGER fail_save BEFORE UPDATE ON bots BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        );
+        let refused = core.save(draft).await;
+        core.db.execute_batch_for_test("DROP TRIGGER fail_save;");
+        assert!(
+            refused["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("injected")),
+            "{refused}"
+        );
+        let row = core.db.bot(&id).unwrap().unwrap();
+        assert!(row.bot.sources.iter().any(|source| source.kind == "slack"));
+        let mut slack: Vec<&str> = row
+            .secrets_set
+            .iter()
+            .filter(|(source, _)| source == "slack")
+            .map(|(_, slot)| slot.as_str())
+            .collect();
+        slack.sort_unstable();
+        assert_eq!(slack, ["appToken", "botToken"]);
         let store = std::fs::read_to_string(core.root.join(crate::secrets::FILE_NAME)).unwrap();
         assert!(store.contains("xapp-made-up") && store.contains("xoxb-made-up"));
         let _ = std::fs::remove_dir_all(&core.root);
