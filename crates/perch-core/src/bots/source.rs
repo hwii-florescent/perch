@@ -80,6 +80,9 @@ pub struct FakePost {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// The file's text as it was posted, so a test sees which bytes went, not only a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_text: Option<String>,
     /// For a refusal: whom it was for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
@@ -189,6 +192,9 @@ impl Source for FakeSource {
             thread_id: thread_id.into(),
             text: text.into(),
             file: file.map(|path| path.display().to_string()),
+            file_text: file
+                .and_then(|path| std::fs::read(path).ok())
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
             refused: None,
         })
     }
@@ -198,6 +204,7 @@ impl Source for FakeSource {
             thread_id: thread_id.into(),
             text: note.into(),
             file: None,
+            file_text: None,
             refused: Some(sender_id.into()),
         })
     }

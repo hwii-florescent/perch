@@ -531,6 +531,7 @@ pub(super) fn reply(
     current: &Current,
     text: &str,
     file: Option<&str>,
+    files: &Path,
 ) -> Result<(BotRow, BotPostRow), String> {
     let (bot, event) = match db.bot_for_lead(caller_session).map_err(failed)? {
         Some(bot) => {
@@ -545,18 +546,25 @@ pub(super) fn reply(
     let text = agent_mail::check_body(text).map_err(|_| {
         "a reply is plain text of at most 64 KiB: perch reply [--file <path>] <text>".to_string()
     })?;
+    // The file is copied now, bounded: what is posted, held or retried later is what was checked.
     let file = match file {
         Some(path) => {
             let path = Path::new(path);
-            let meta = std::fs::metadata(path)
-                .map_err(|_| format!("there is no file at {}", path.display()))?;
-            if !path.is_absolute() || !meta.is_file() {
+            if !path.is_absolute() {
                 return Err("--file takes the absolute path of a file".into());
             }
-            if meta.len() > MAX_FILE_BYTES {
-                return Err("a file to post is limited to 20 MiB".into());
-            }
-            Some(path.display().to_string())
+            let staged = crate::uploads::stage_copy(files, &bot.id, path, MAX_FILE_BYTES).map_err(
+                |error| match error.kind() {
+                    std::io::ErrorKind::NotFound => {
+                        format!("there is no file at {}", path.display())
+                    }
+                    std::io::ErrorKind::FileTooLarge => {
+                        "a file to post is limited to 20 MiB".into()
+                    }
+                    _ => "--file takes the absolute path of a file".into(),
+                },
+            )?;
+            Some(staged.display().to_string())
         }
         None => None,
     };
@@ -834,7 +842,8 @@ pub(super) async fn reply_now(
     };
     let (app, caller) = (app.clone(), caller.to_string());
     tokio::task::spawn_blocking(move || {
-        let (bot, post) = reply(&app.db, &caller, &current, &text, file.as_deref())?;
+        let files = crate::bots::files_root();
+        let (bot, post) = reply(&app.db, &caller, &current, &text, file.as_deref(), &files)?;
         if post.state == "queued" {
             send_now(&app, &bot, &post.id);
         } else {

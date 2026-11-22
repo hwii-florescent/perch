@@ -233,7 +233,13 @@ fn reserve(root: &Path, session_id: &str, name: &str) -> io::Result<(StagedUploa
     fs::create_dir_all(root)?;
     restrict_dir_permissions(root)?;
     cleanup_stale(root);
+    reserve_kept(root, session_id, name)
+}
 
+/// `reserve` under a root that is never swept.
+fn reserve_kept(root: &Path, session_id: &str, name: &str) -> io::Result<(StagedUpload, fs::File)> {
+    fs::create_dir_all(root)?;
+    restrict_dir_permissions(root)?;
     let session = root.join(sanitize_session_id(session_id));
     fs::create_dir_all(&session)?;
     restrict_dir_permissions(&session)?;
@@ -252,6 +258,32 @@ fn reserve(root: &Path, session_id: &str, name: &str) -> io::Result<(StagedUploa
             Err(error)
         }
     }
+}
+
+/// Copy the file at `source` into a private folder of its own under `root/<owner>`, never swept, at
+/// most `limit` bytes (`FileTooLarge` past it, leaving nothing behind): what is sent later is these
+/// bytes, whatever becomes of the original. Returns the copy's path.
+pub fn stage_copy(root: &Path, owner: &str, source: &Path, limit: u64) -> io::Result<PathBuf> {
+    use std::io::Read;
+    let mut from = fs::File::open(source)?;
+    if !from.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file"));
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("attachment");
+    let (staged, mut file) = reserve_kept(root, owner, name)?;
+    let copied = io::copy(&mut (&mut from).take(limit + 1), &mut file)?;
+    if copied > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "file too large",
+        ));
+    }
+    file.sync_all()?;
+    drop(file);
+    Ok(staged.persist())
 }
 
 /// Receive with constant memory, a 1 GiB bound and a 60-second idle timeout.
@@ -501,14 +533,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-upload-test-{}", uuid::Uuid::new_v4()));
         let (mut writer, reader) = tokio::io::duplex(16);
         writer.write_all(b"partial").await.unwrap();
-        assert!(
-            tokio::time::timeout(
-                Duration::from_millis(20),
-                receive_at(&root, "sess", "partial.bin", reader, 100)
-            )
-            .await
-            .is_err()
-        );
+        assert!(tokio::time::timeout(
+            Duration::from_millis(20),
+            receive_at(&root, "sess", "partial.bin", reader, 100)
+        )
+        .await
+        .is_err());
         assert_eq!(fs::read_dir(root.join("sess")).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }

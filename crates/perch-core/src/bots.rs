@@ -48,6 +48,13 @@ pub const REFUSAL_NOTE: &str =
     "This bot only answers people its owner has allowed. Ask its owner to add you.";
 
 /// Whether `sender_id` may message the bot on `source`: listed by their stable id there.
+/// Where a bot's files to post are kept, one folder per bot (`crate::uploads::stage_copy`): a copy
+/// made when the reply was submitted, so a held or retried post sends what was checked then.
+pub fn files_root() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").unwrap_or_else(|| ".".into());
+    std::path::Path::new(&home).join(".perch").join("bot-files")
+}
+
 pub fn allowed(bot: &BotDraft, source: &str, sender_id: &str) -> bool {
     bot.allowlist
         .iter()

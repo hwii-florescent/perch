@@ -675,6 +675,8 @@ pub(super) fn delete(
     app.db
         .delete_bot(bot_id)
         .map_err(|error| error.to_string())?;
+    // The copies of files its posts would have sent go with it (`bots::files_root`).
+    let _ = std::fs::remove_dir_all(crate::bots::files_root().join(&bot.id));
     if let Some(lead) = &bot.lead_session_id {
         notify_session_updated(app, lead);
     }

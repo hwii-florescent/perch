@@ -80,6 +80,11 @@ struct Bot {
     lead: Lead,
 }
 
+/// A folder of its own for the bot's staged files.
+fn files() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("perch-bot-files-{}", Uuid::new_v4()))
+}
+
 fn draft(project: &str, posting: &str) -> BotDraft {
     crate::bots::validate(BotDraft {
         id: None,
@@ -337,12 +342,20 @@ fn perch_reply_is_refused_to_a_session_that_is_not_the_bot_or_its_sub_session() 
     }
     remember_job(&bot.db, "other", &current, "stray");
     for session in ["other", "stray", "nobody"] {
-        let refused = reply(&bot.db, session, &current, "hello", None).unwrap_err();
+        let refused = reply(&bot.db, session, &current, "hello", None, &files()).unwrap_err();
         assert_eq!(refused, NOT_A_BOT, "{session}");
     }
     assert!(bot.source.posts().is_empty());
-    let (_, from_lead) = reply(&bot.db, "lead", &current, "on it", None).unwrap();
-    let (_, from_job) = reply(&bot.db, "job", &Current::Ordinary, "found it", None).unwrap();
+    let (_, from_lead) = reply(&bot.db, "lead", &current, "on it", None, &files()).unwrap();
+    let (_, from_job) = reply(
+        &bot.db,
+        "job",
+        &Current::Ordinary,
+        "found it",
+        None,
+        &files(),
+    )
+    .unwrap();
     for post in [&from_lead, &from_job] {
         assert_eq!(post.thread_id, "t1");
         send(&bot.db, &bot.source, &post.id);
@@ -536,7 +549,7 @@ fn an_ordinary_turn_during_an_outside_turns_settlement_answers_no_message() {
     );
     let current = current_turn(&snapshot);
     assert_eq!(current, Current::Ordinary);
-    assert!(reply(&bot.db, "lead", &current, "leak", None).is_err());
+    assert!(reply(&bot.db, "lead", &current, "leak", None, &files()).is_err());
     remember_job(&bot.db, "lead", &current, "job");
     assert!(bot.db.bot_job("job").unwrap().is_none());
     // The outside turn ended (a later turn began), so it is answered whatever the lead does now.
@@ -800,14 +813,22 @@ fn a_job_follows_its_cards_thread_and_a_promoted_one_posts_nothing() {
     assert_eq!(report.thread_id, "thread-a");
     assert!(job_report(&bot.db, "job-none", "done").unwrap().is_none());
     assert_eq!(
-        reply(&bot.db, "job-none", &Current::Ordinary, "x", None).unwrap_err(),
+        reply(&bot.db, "job-none", &Current::Ordinary, "x", None, &files()).unwrap_err(),
         NOT_A_BOT
     );
     // Promoted: an ordinary session now, whose old mapping posts nothing.
     bot.db.detach_children("lead").unwrap();
     assert!(job_report(&bot.db, "job-a", "later").unwrap().is_none());
     assert_eq!(
-        reply(&bot.db, "job-a", &Current::Ordinary, "later", None).unwrap_err(),
+        reply(
+            &bot.db,
+            "job-a",
+            &Current::Ordinary,
+            "later",
+            None,
+            &files()
+        )
+        .unwrap_err(),
         NOT_A_BOT
     );
 }
@@ -956,4 +977,68 @@ async fn at_boot_a_never_claimed_post_goes_once_and_a_claimed_one_waits_for_retr
     let texts: Vec<String> = source.posts().into_iter().map(|post| post.text).collect();
     assert_eq!(texts, vec!["never claimed".to_string()]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A file is copied, bounded, when the reply is submitted: replacing the original after Hold, or
+/// before a Retry, changes nothing that is posted, and a file past the cap is refused at once.
+#[test]
+fn a_held_or_retried_file_posts_the_bytes_checked_at_submission() {
+    let bot = bot("outbox");
+    bot.source.push(event("a", "t", "42", "send the log"));
+    bot.poll();
+    bot.deliver();
+    let banner = bot.lead.written.borrow()[0].clone();
+    let current = current_turn(&transcript_of(&[("user", &banner)], true));
+    let dir = files();
+    std::fs::create_dir_all(&dir).unwrap();
+    let original = dir.join("build.log");
+    std::fs::write(&original, "checked bytes").unwrap();
+    let store = dir.join("store");
+    let (_, held) = reply(
+        &bot.db,
+        "lead",
+        &current,
+        "the log",
+        Some(&original.to_string_lossy()),
+        &store,
+    )
+    .unwrap();
+    assert_eq!(held.state, "held");
+    let staged = held.file.clone().unwrap();
+    assert!(staged.starts_with(&*store.to_string_lossy()), "{staged}");
+    std::fs::write(&original, "replaced after Hold").unwrap();
+    bot.source
+        .outcome(Posted::Failed("the source refused".into()));
+    let go = act(&bot.db, &bot.bot.id, &held.id, "post", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(send(&bot.db, &bot.source, &go).as_deref(), Some("failed"));
+    std::fs::write(&original, "replaced before Retry").unwrap();
+    let again = act(&bot.db, &bot.bot.id, &held.id, "retry_post", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        send(&bot.db, &bot.source, &again).as_deref(),
+        Some("posted")
+    );
+    let posted = bot.source.posts();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].file_text.as_deref(), Some("checked bytes"));
+
+    let big = dir.join("big.bin");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    let refused = reply(
+        &bot.db,
+        "lead",
+        &current,
+        "too big",
+        Some(&big.to_string_lossy()),
+        &store,
+    )
+    .unwrap_err();
+    assert!(refused.contains("20 MiB"), "{refused}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
