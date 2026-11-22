@@ -239,7 +239,18 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                                     ]
                                 })
                             }),
-                            has(kind) && kind === "telegram" && _jsx(TelegramSource, { bot: saved }),
+                            has(kind) && saved?.sourceProblems?.[kind] && _jsx(SettingRow, {
+                                testId: `bot-problem-row-${kind}`,
+                                title: `${label} status`,
+                                description: "What Perch's last read of it found wrong, in the core's words.",
+                                children: _jsx("span", {
+                                    className: cn(muted, "max-w-[18rem] text-[0.75rem] text-red"),
+                                    role: "alert",
+                                    "data-testid": `bot-problem-${kind}`,
+                                    children: saved.sourceProblems[kind]
+                                })
+                            }),
+                            has(kind) && kind === "telegram" && _jsx(TelegramSource, {}),
                             has(kind) && kind === "github" && _jsx(GithubSource, {
                                 draft: draft,
                                 setDraft: setDraft,

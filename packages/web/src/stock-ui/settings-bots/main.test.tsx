@@ -123,3 +123,22 @@ it("an older core says it has no bots instead of showing controls", () => {
   expect(t.q("bot-new")).toBeNull();
   t.done();
 });
+
+it("every source's problem shows under it while the editor is open, and goes when the core clears it", () => {
+  const kinds = ["telegram", "slack", "github", "linear"];
+  const all = bot({
+    sources: [{ kind: "telegram" }, { kind: "slack" }, { kind: "github", config: { repositories: ["octo/app"] } }, { kind: "linear", config: { team: "ENG" } }],
+    allowlist: [],
+  });
+  const problems: Record<string, string> = Object.fromEntries(kinds.map((kind) => [kind, `${kind}: the token was refused`]));
+  const { q, button, render, done } = mount({ bots: [all] });
+  act(() => button("Edit").click());
+  for (const kind of kinds) expect(q(`bot-problem-${kind}`)).toBeNull();
+  render({ bots: [{ ...all, sourceProblems: problems }] });
+  for (const kind of kinds) expect(q(`bot-problem-${kind}`)?.textContent).toBe(problems[kind]);
+  const slack = "slack: the token was refused";
+  render({ bots: [{ ...all, sourceProblems: { slack } }] });
+  expect(q("bot-problem-telegram")).toBeNull();
+  expect(q("bot-problem-slack")?.textContent).toBe(slack);
+  done();
+});

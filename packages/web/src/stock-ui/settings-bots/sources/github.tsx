@@ -1,8 +1,8 @@
 //! Settings > Bots, the GitHub source: how to make its token, the repositories the bot reads, the label that asks it
 //! and whether a failed check does. These are the source's settings beside its token (the core takes only
 //! `repositories`, `label` and `checks`, `crates/perch-core/src/bots/sources/github.rs`).
-// TODO(bots-merge): show `bot.sourceProblems?.github` (a refused token, a repository the token cannot read, a spent
-// rate limit) as the Telegram source does, once `sourceProblems` lands.
+//! What its last read found wrong (a refused token, a repository the token cannot read, a spent rate limit) is the
+//! source's status row (`main.tsx`).
 import { useState } from "react";
 import { SettingRow, settingsClass, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 

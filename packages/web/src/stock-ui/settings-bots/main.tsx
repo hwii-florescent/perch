@@ -145,7 +145,10 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
             <span>Use</span>
           </label>
         </SettingRow>
-        {has(kind) && kind === "telegram" && <TelegramSource bot={saved} />}
+        {has(kind) && saved?.sourceProblems?.[kind] && <SettingRow testId={`bot-problem-row-${kind}`} title={`${label} status`} description="What Perch's last read of it found wrong, in the core's words.">
+          <span className={cn(muted, "max-w-[18rem] text-[0.75rem] text-red")} role="alert" data-testid={`bot-problem-${kind}`}>{saved.sourceProblems[kind]}</span>
+        </SettingRow>}
+        {has(kind) && kind === "telegram" && <TelegramSource />}
         {has(kind) && kind === "github" && <GithubSource draft={draft} setDraft={setDraft} saved={saved} />}
         {has(kind) && kind === "linear" && <LinearSource draft={draft} setDraft={setDraft} />}
         {has(kind) && idHint && <SettingRow title={`Who can ask on ${label}`} description={`${idHint}, separated by commas. Anyone else gets a short note to ask you.`}>
