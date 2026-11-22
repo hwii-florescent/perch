@@ -194,9 +194,38 @@ pub(super) fn handle_save(state: &Arc<ConnState>, request_id: String, draft: Bot
     answer(state, request_id, move |app| save(app, draft).map(Some));
 }
 
+/// Whether `agent` can run a bot on this core and `model` is one its launch can pass, by the
+/// sub-sessions' own rules: an agent a lead may start (`sub_sessions::AGENTS`) that this core has a
+/// terminal manifest and a native bridge for, since Perch posts a bot's replies from that agent's
+/// own transcript.
+fn check_agent(app: &AppState, agent: &str, model: Option<&str>) -> Result<(), String> {
+    use crate::agent_fleet::{AgentMode, ProviderCapability};
+    let usable = super::sub_sessions::AGENTS.contains(&agent)
+        && crate::native_ui::supported(agent)
+        && app
+            .agent_runtime
+            .providers()
+            .get(agent)
+            .is_some_and(|manifest| {
+                manifest
+                    .supports_capability(AgentMode::Cli, ProviderCapability::InteractiveTerminal)
+            });
+    if !usable {
+        return Err(format!(
+            "A bot runs one of {}: Perch posts its replies from that agent's own transcript.",
+            super::sub_sessions::AGENTS.join(", ")
+        ));
+    }
+    if let Some(model) = model {
+        crate::sub_sessions::check_model(model)?;
+    }
+    Ok(())
+}
+
 /// Keep a bot. A source it no longer has loses its tokens first, so none is left behind.
 pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
     let bot = crate::bots::validate(draft)?;
+    check_agent(app, &bot.agent, bot.model.as_deref())?;
     let local = app
         .db
         .get_project(&bot.project_id)
@@ -415,6 +444,9 @@ pub(super) fn start_with(
         "unknown" => return Err(crate::bots::UNKNOWN_START.into()),
         _ => {}
     }
+    // Checked again before any session is made or reused: a bot kept before a rule, or an agent
+    // this core no longer has.
+    check_agent(app, &bot.bot.agent, bot.bot.model.as_deref())?;
     let project = app
         .db
         .get_project(&bot.bot.project_id)
@@ -1262,6 +1294,56 @@ mod tests {
         let fresh = start_with(&app, &id, record).unwrap();
         assert_ne!(fresh, first);
         assert_eq!(seen.lock().unwrap().last().unwrap().1, None);
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Save refuses an agent a bot's lead cannot run (unknown, or without the native bridge Perch
+    /// posts replies from) and a model the launch cannot pass; Start checks again before it makes or
+    /// reuses a session.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn save_and_start_refuse_an_agent_or_model_the_launch_cannot_use() {
+        let mut core = core().await;
+        for (agent, model, expect) in [
+            ("gemini", None, "A bot runs one of claude, codex, pi, omp"),
+            ("opencode", None, "A bot runs one of"),
+            ("terminal", None, "A bot runs one of"),
+            ("claude", Some("--help"), "not a model"),
+        ] {
+            let answer = core
+                .save(json!({"name": "Night", "projectId": core.project, "agent": agent, "model": model}))
+                .await;
+            assert!(
+                answer["error"]
+                    .as_str()
+                    .is_some_and(|error| error.contains(expect)),
+                "{agent} {model:?}: {answer}"
+            );
+            assert_eq!(answer["bots"], json!([]));
+        }
+        // A bot kept before the rule: Start refuses it and makes no session.
+        let kept = crate::bots::validate(crate::protocol::BotDraft {
+            id: None,
+            name: "Old".into(),
+            project_id: core.project.clone(),
+            agent: "gemini".into(),
+            model: None,
+            effort: None,
+            instructions_file: None,
+            approval: None,
+            posting: None,
+            allowlist: Vec::new(),
+            sources: Vec::new(),
+        })
+        .unwrap();
+        let id = core.db.save_bot(&kept).unwrap();
+        let sessions = core.db.project_session_ids(&core.project).unwrap();
+        let app = super::super::booted_state(core.address);
+        let refused = start_with(&app, &id, |_, _| panic!("nothing is launched")).unwrap_err();
+        assert!(refused.contains("A bot runs one of"), "{refused}");
+        assert_eq!(
+            core.db.project_session_ids(&core.project).unwrap(),
+            sessions
+        );
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
