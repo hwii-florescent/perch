@@ -144,6 +144,12 @@ impl Workspace {
         );
     }
 
+    /// `bots.changed`: a bot or its sources' problems moved; Settings > Bots hears it among the broadcasts its
+    /// screen reads (`settings-props.js` `useBotsProps`) and asks again.
+    pub fn on_bots_changed(&mut self, cx: &mut Context<Self>) {
+        self.chat_told(json!({"type": "bots.changed"}), cx);
+    }
+
     /// Tells every chat `message`, a broadcast of the core's that no request of theirs asked for: the chat's
     /// modules hear it as their socket's (`chat/ws.mjs`), so the Pending decisions chip follows the core.
     pub(super) fn chat_told(&mut self, message: Value, cx: &mut Context<Self>) {

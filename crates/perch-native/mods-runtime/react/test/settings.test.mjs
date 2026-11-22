@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { stubHostModules, loadSidebar, repo } from "./support.mjs";
 
 stubHostModules();
@@ -31,4 +32,54 @@ test("the Keyboard page is cut into pages that keep every row and stay small eno
   assert.equal(new Set(pages.map((p) => p.id)).size, pages.length, "a button each");
   assert.ok(pages.every((p) => p.groups.length === 1 && p.groups[0].rows.length <= KEYBOARD_PAGE_ROWS));
   assert.deepEqual(pages.flatMap((p) => p.groups[0].rows.map((r) => r.id)), groups.flatMap((g) => g.rows.map((r) => r.id)), "in order, none lost");
+});
+
+
+test("Settings > Bots asks for the list again when the core says a bot changed, and only then", async () => {
+  const { runtime } = await loadSidebar();
+  const { useBotsProps } = await import(path.join(repo, "crates/perch-native/mods/react-runtime/settings-props.js"));
+  const { createElement: h } = await import("react");
+  const listeners = new Set();
+  let broadcasts = { seq: 0, messages: [] };
+  const asked = [];
+  let seen = null;
+  const status = { connected: true }, navigation = { projects: [], sessions: [] }, choices = { choices: [], loading: false };
+  const perch = {
+    isMac: true, render() {}, error: (e) => { throw e; },
+    subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); },
+    statusLine: () => status,
+    coreCan: () => true,
+    navigation: () => navigation,
+    hosts: () => [],
+    agentChoices: () => choices,
+    ask: async (kind) => { asked.push(kind); return { bots: [{ id: "b1", sourceProblems: asked.length > 1 ? {} : { telegram: "refused" } }] }; },
+    chatBroadcasts: () => broadcasts,
+  };
+  const tell = (message) => {
+    broadcasts = { seq: broadcasts.seq + 1, messages: [message] };
+    for (const listener of [...listeners]) listener();
+  };
+  // Outside a window the page's host is the runtime's base one (`host.js` `runningHost`): the double stands in it.
+  const base = globalThis.perch;
+  const own = Object.keys(perch).filter((key) => !(key in base));
+  Object.assign(base, perch);
+  const Page = () => { seen = useBotsProps(); return null; };
+  const handle = runtime.mount(perch, () => h(Page), { container: { width: 400, height: 400 } });
+  // `host.js` puts the window's clock in `setTimeout`'s place; the test waits on node's own.
+  const settle = () => wait(30);
+  try {
+    await settle();
+    assert.deepEqual(asked, ["bots.list"]);
+    assert.deepEqual(seen.bots[0].sourceProblems, { telegram: "refused" });
+    tell({ type: "inbound.changed", sessionId: "s1" });
+    await settle();
+    assert.deepEqual(asked, ["bots.list"], "another broadcast asks nothing");
+    tell({ type: "bots.changed" });
+    await settle();
+    assert.deepEqual(asked, ["bots.list", "bots.list"]);
+    assert.deepEqual(seen.bots[0].sourceProblems, {}, "a cleared problem goes");
+  } finally {
+    handle.unmount?.();
+    for (const key of own) delete base[key];
+  }
 });

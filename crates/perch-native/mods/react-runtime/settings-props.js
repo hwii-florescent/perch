@@ -353,6 +353,18 @@ export function useBotsProps() {
   }, []);
   const refresh = useCallback(() => { if (connected && available) void ask("bots.list").then(settle); }, [connected, available, settle]);
   useEffect(() => { if (connected && available) refresh(); else setBots(null); }, [connected, available, refresh]);
+  // As the web's `bots.changed`: a bot changed in another window, or a source found or cleared a problem
+  // (`sourceProblems`), and the list is asked again; the open editor keeps its draft, as on the web. The window passes
+  // the core's word on as a broadcast (`Update::Bots`), read here by its sequence number.
+  const told = useHostSnapshot((perch) => perch.chatBroadcasts(null).seq);
+  const seenTold = useRef(told);
+  useEffect(() => {
+    const after = seenTold.current;
+    seenTold.current = told;
+    if (after === told) return;
+    const { messages } = host().chatBroadcasts(after);
+    if (messages.some((message) => message?.type === "bots.changed")) refresh();
+  }, [told, refresh]);
   // As the web's `botsLifecycleKey`: a bot's lead or its sub-sessions changing in the session list asks again, so a
   // child that starts or ends, or a lead whose agent quits, is seen while the page is open.
   const lifecycle = botsLifecycleKey(bots, sessions ?? []);

@@ -1528,6 +1528,9 @@ pub enum Update {
     /// What a session holds for its person, or how it takes messages from other sessions, changed
     /// (`inbound.changed`): its chat asks again.
     Inbound(String),
+    /// A bot changed, or what one of its sources says is wrong with it (`bots.changed`): Settings > Bots asks
+    /// again (`settings-props.js` `useBotsProps`).
+    Bots,
     /// A review delivery for the window's Git store (`git::store`), broadcast with no request.
     Review(Box<ServerMessage>),
 }
@@ -1787,6 +1790,11 @@ async fn live(
                     if updates.unbounded_send(Update::Inbound(session_id.clone())).is_err() {
                         return Ok(());
                     }
+                }
+                if matches!(message, ServerMessage::BotsChanged {})
+                    && updates.unbounded_send(Update::Bots).is_err()
+                {
+                    return Ok(());
                 }
                 if matches!(message, ServerMessage::ReviewBatchDelivery { .. })
                     && updates.unbounded_send(Update::Review(Box::new(message.clone()))).is_err()
