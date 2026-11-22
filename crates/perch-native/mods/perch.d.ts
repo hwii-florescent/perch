@@ -462,6 +462,8 @@ declare module "perch" {
   /** The picture the core staged at `path` (a sent message's attachment), as a copy under the chat's data folder a screen's
    * `<img>` reads; settles with that file's path, or rejects when the core has no such picture. */
   export function chatPicture(path: string): Promise<string>;
+  /** Opens the system's file picker (a file input's `click()`); the files chosen, none if cancelled. */
+  export function chatPickFiles(): Promise<ChatFile[]>;
   /** Stages the file at `path` with the core for session `sessionId` (the web's `POST upload`); settles with the copy's
    * absolute `path` and `name`. */
   export function chatUpload(sessionId: string, path: string): Promise<{ path: string; name: string }>;

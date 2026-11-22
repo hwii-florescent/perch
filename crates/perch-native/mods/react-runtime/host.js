@@ -505,6 +505,8 @@ export function copyFor(cx, screen) {
     // upload that stages one with the core (`chat/attachments.mjs`).
     pasteData: () => perch.chatClipboard(),
     droppedFiles: (paths) => perch.chatFiles(paths),
+    // The window's open panel for a file input's `click()` (`chooseFiles`): the chosen files as `File`s, none if cancelled.
+    pickFiles: () => perch.chatPickFiles(),
     chatUpload: (session, path) => perch.chatUpload(session, path),
     // The picture the core staged for a sent message, as a copy the screen's `<img>` reads (`useAttachmentPreview`).
     chatPicture: (path) => perch.chatPicture(path),

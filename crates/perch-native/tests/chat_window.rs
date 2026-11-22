@@ -240,6 +240,7 @@ fn main() {
     assert_eq!(rig.error(), None);
 
     attachments(&mut rig, &scratch);
+    picker(&mut rig, &scratch);
     message_pictures(&mut rig);
     println!("chat window: ok");
     let _ = std::fs::remove_dir_all(&scratch);
@@ -337,6 +338,51 @@ fn attachments(rig: &mut Rig, scratch: &std::path::Path) {
         "the prompt carries the typed text and the staged paths, in order"
     );
     println!("chat attachments: ok");
+}
+
+/// The Add menu's "Add files or photos" opens the window's file picker, and what the person chooses is staged and
+/// shown as a chip exactly as a dropped file is. The picker's answer is injected (`chat.pick`) so no panel opens; a
+/// cancelled picker attaches nothing.
+fn picker(rig: &mut Rig, scratch: &std::path::Path) {
+    let chosen = Rc::new(RefCell::new(Vec::<String>::new()));
+    let uploads = Rc::new(RefCell::new(Vec::<Value>::new()));
+    let (answer, seen_uploads) = (chosen.clone(), uploads.clone());
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_asker(Rc::new(move |kind: &str, args: &Value| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            if kind == "chat.pick" {
+                let _ = tx.send(Ok(json!(answer.borrow().clone())));
+            } else if kind == "chat.upload" {
+                seen_uploads.borrow_mut().push(args.clone());
+                let name = std::path::Path::new(args["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
+                let _ = tx.send(Ok(json!({"path": format!("/staged/alpha/{name}"), "name": name})));
+            }
+            rx
+        }));
+        perch.flush(cx);
+    });
+    let before = rig.count("native-cli-attachment-remove");
+    let report = scratch.join("report.pdf");
+    std::fs::write(&report, "%PDF-1.4").unwrap();
+
+    // Cancelled: the picker opened and nothing came back.
+    rig.click("chat-add");
+    rig.click("native-cli-add-attach");
+    assert_eq!(rig.error(), None, "the picker opens from the menu without a script error");
+    assert_eq!(uploads.borrow().len(), 0, "a cancelled picker stages nothing");
+    assert_eq!(rig.count("native-cli-attachment-remove"), before);
+
+    // A file chosen: staged from where it is, one chip for it.
+    chosen.borrow_mut().push(report.to_string_lossy().into_owned());
+    rig.click("chat-add");
+    rig.click("native-cli-add-attach");
+    assert_eq!(rig.error(), None);
+    let sources: Vec<String> = uploads.borrow().iter().map(|u| u["path"].as_str().unwrap().to_string()).collect();
+    assert_eq!(sources, [report.to_string_lossy()], "the chosen file is uploaded from where it is, as a dropped one is");
+    assert_eq!(uploads.borrow()[0]["sessionId"], "alpha");
+    assert_eq!(rig.count("native-cli-attachment-remove"), before + 1, "and shows as a chip above the composer");
+    println!("chat picker: ok");
 }
 
 /// A PNG of one colour, `size` pixels square.

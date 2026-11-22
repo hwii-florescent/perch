@@ -184,3 +184,34 @@ test("Cmd+V pastes the clipboard's text, a paste of files is the source's, and a
     handle.unmount();
   }
 });
+
+test("a file input's click() asks the window to pick files, and its change event carries them", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h, useRef } = await import("react");
+  const changes = [];
+  let input;
+  function Attach() {
+    input = useRef(null);
+    return h("div", null,
+      h("input", { ref: input, type: "file", multiple: true, hidden: true, onChange: (e) => changes.push(Array.from(e.target.files).map((f) => f.path)) }),
+      h("button", { onClick: () => input.current?.click() }, "Add files"));
+  }
+  let answer = [{ name: "a.txt", type: "text/plain", size: 1, path: "/Users/me/a.txt", preview: null }];
+  let picks = 0;
+  const perch = { isMac: true, render() {}, error: (e) => { throw e; }, pickFiles: () => { picks += 1; return Promise.resolve(answer); } };
+  const handle = runtime.mount(perch, Attach, { container: { width: 200, height: 80 } });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  try {
+    input.current.click();
+    await settle();
+    assert.equal(picks, 1, "the click opened the picker");
+    assert.deepEqual(changes, [["/Users/me/a.txt"]], "the chosen file reached onChange as target.files");
+    assert.deepEqual(Array.from(input.current.files), [], "and the input holds none afterwards");
+    answer = [];
+    input.current.click();
+    await settle();
+    assert.equal(changes.length, 1, "a cancelled picker changes nothing");
+  } finally {
+    handle.unmount();
+  }
+});

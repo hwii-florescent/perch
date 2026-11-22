@@ -201,6 +201,11 @@ export class HostElement extends Target {
   getClientRects() { return [this.getBoundingClientRect()]; }
   focus() { this.ownerDocument?.focus(this); }
   blur() { this.ownerDocument?.blur(this); }
+  /** A file input's `click()` opens the window's file picker (`chooseFiles`), as a browser's does; its `change` event
+   * then finds the chosen files in `target.files`. Any other element's `click()` does nothing. */
+  click() { if (this.tagName === "input" && this.props.type === "file") this.ownerDocument?.chooseFiles?.(this); }
+  /** The files the picker last chose for a file input, during the `change` event they cause. */
+  get files() { return this.picked ?? []; }
   /** A field's text: what is being typed into it (`edit`, during the change event it causes), else its props'. */
   get value() { return this.edit ?? String(this.props.value ?? this.props.defaultValue ?? ""); }
   set value(text) { this.edit = String(text); }

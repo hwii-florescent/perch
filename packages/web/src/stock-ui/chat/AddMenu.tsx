@@ -20,7 +20,7 @@ export function AddMenu({ entries, disabled }: { entries: AddMenuEntry[]; disabl
       onMouseDown={(event) => event.preventDefault()} onClick={() => setOpen((value) => !value)}><PlusIcon size={16} /></button>
     {open && createPortal(
       <div ref={panel} role="menu" aria-label="Add to message" style={style} className={cn("z-[9999]", menuPanel)}>
-        {entries.map((entry) => <button key={entry.id} type="button" role="menuitem" disabled={entry.disabled} className={cn(menuItem(), "flex flex-col")}
+        {entries.map((entry) => <button key={entry.id} type="button" role="menuitem" data-testid={`native-cli-add-${entry.id}`} disabled={entry.disabled} className={cn(menuItem(), "flex flex-col")}
           onMouseDown={(event) => event.preventDefault()} onClick={() => { setOpen(false); entry.run(); }}>
           <span>{entry.label}</span>
           {entry.detail && <span className="text-[0.72rem] text-subtext-0">{entry.detail}</span>}

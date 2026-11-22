@@ -259,6 +259,16 @@ export function mount(perch, Component, options = {}) {
     }
   };
   document.afterCommit = render;
+  /** A file input was clicked: the window's picker (`perch.pickFiles`), then the `change` a browser fires with the chosen
+   * `File`s in `target.files`. Nothing chosen, or the screen gone meanwhile, fires nothing. */
+  document.chooseFiles = (input) => {
+    if (input.props.disabled) return;
+    Promise.resolve(document.perch?.pickFiles?.()).then((files) => {
+      if (!files?.length || !alive()) return;
+      input.picked = files;
+      try { handle.dispatch(input, "change", {}); } finally { delete input.picked; }
+    }, (error) => { if (alive()) perch.error?.(error); });
+  };
   const report = (error) => { errors.push(error); perch.error?.(error); };
   const root = reconciler.createContainer(container, ConcurrentRoot, null, false, null, "", report, report, report, null);
   reconciler.updateContainerSync(createElement(Component, options.props ?? {}), root, null, null);

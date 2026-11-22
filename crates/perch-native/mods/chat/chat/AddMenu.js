@@ -36,6 +36,7 @@ export function AddMenu({ entries, disabled }) {
                 children: entries.map((entry) => _jsxs("button", {
                     type: "button",
                     role: "menuitem",
+                    "data-testid": `native-cli-add-${entry.id}`,
                     disabled: entry.disabled,
                     className: cn(menuItem(), "flex flex-col"),
                     onMouseDown: (event) => event.preventDefault(),

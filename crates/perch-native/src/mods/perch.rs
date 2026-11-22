@@ -838,8 +838,13 @@ impl Perch {
         let (viewer, viewer_id) = (self.clone(), id.clone());
         let parts = self.clone();
         let (taker, exchanger) = (self.clone(), self.clone());
-        let (pasted, dropped, uploader, picturer) =
-            (self.clone(), self.clone(), self.clone(), self.clone());
+        let (pasted, dropped, uploader, picturer, picker) = (
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+        );
         module
             // A paste's and a drop's files (`chat_files`), and the upload that stages one with the core.
             .function("chatClipboard", move |_| {
@@ -859,6 +864,52 @@ impl Perch {
                     _ => vec![],
                 };
                 Ok(to_host(&Value::Array(files)))
+            })
+            // A file input's `click()` (`chooseFiles` in `renderer.mjs`): the system's open panel, the files the person
+            // chose as `File`s (an empty list when they cancel). A test answers through the asker instead of opening one.
+            .async_function("chatPickFiles", move |_| {
+                let previews = picker.chat_previews();
+                // The asker's answer (a test's), else the system's open panel.
+                enum Picked {
+                    Asked(futures::channel::oneshot::Receiver<Result<Value, String>>),
+                    Panel(futures::channel::oneshot::Receiver<anyhow::Result<Option<Vec<std::path::PathBuf>>>>),
+                }
+                let asker = picker.0.asker.borrow().clone();
+                let picked = match asker {
+                    Some(asker) => Picked::Asked(asker("chat.pick", &Value::Null)),
+                    None => Picked::Panel(
+                        gpui_shell::with_current_app(|cx| {
+                            cx.prompt_for_paths(gpui::PathPromptOptions {
+                                files: true,
+                                directories: false,
+                                multiple: true,
+                                prompt: Some("Attach".into()),
+                            })
+                        })
+                        .ok_or_else(|| HostError::new("No app to open the file picker in."))?,
+                    ),
+                };
+                Ok(async move {
+                    let paths: Vec<String> = match picked {
+                        Picked::Asked(answer) => match answer.await {
+                            Ok(Ok(Value::Array(paths))) => paths.iter().filter_map(Value::as_str).map(String::from).collect(),
+                            Ok(Ok(_)) => vec![],
+                            Ok(Err(error)) => return Err(HostError::new(error)),
+                            Err(_) => return Err(HostError::new("The file picker stopped before it answered.")),
+                        },
+                        Picked::Panel(panel) => match panel.await {
+                            Ok(Ok(chosen)) => chosen.unwrap_or_default().iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                            Ok(Err(error)) => return Err(HostError::new(error.to_string())),
+                            // The panel went away without an answer: nothing was chosen.
+                            Err(_) => vec![],
+                        },
+                    };
+                    let files: Vec<Value> = paths
+                        .iter()
+                        .map(|p| super::chat_files::described(std::path::Path::new(p), Some(&previews)))
+                        .collect();
+                    Ok(to_host(&Value::Array(files)))
+                })
             })
             .async_function("chatUpload", move |args| {
                 let session_id = args.string(0)?.to_string();
