@@ -221,7 +221,10 @@ impl HistoryDb {
     }
 
     /// The first open that adds the bots tables to a database that already holds sessions keeps a
-    /// consistent copy beside it first (`<db>.pre-bots.bak`, never over an earlier one).
+    /// consistent copy beside it first (`<db>.pre-bots.bak`, never over an earlier one). The copy is
+    /// written to a temporary sibling, checked, then renamed, so an interrupted copy never takes the
+    /// backup's name; an existing backup that is not a whole database refuses the migration rather
+    /// than going on without one.
     pub(super) fn back_up_before_bots(conn: &Connection, path: &Path) -> anyhow::Result<()> {
         let table = |name: &str| -> anyhow::Result<bool> {
             Ok(conn
@@ -239,9 +242,39 @@ impl HistoryDb {
         let mut backup = path.as_os_str().to_owned();
         backup.push(".pre-bots.bak");
         let backup = PathBuf::from(backup);
-        if !backup.exists() {
-            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()])?;
+        let usable = |copy: &Path| -> bool {
+            let check = || -> anyhow::Result<bool> {
+                let copy =
+                    Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+                let sessions: i64 = copy.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok(quick == "ok" && sessions == 1)
+            };
+            check().unwrap_or(false)
+        };
+        if backup.exists() {
+            anyhow::ensure!(
+                usable(&backup),
+                "{} is not a whole copy of the history; move it aside and open Perch again",
+                backup.display()
+            );
+            return Ok(());
         }
+        let mut partial = backup.clone().into_os_string();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        // A copy an earlier open left unfinished is never trusted.
+        let _ = std::fs::remove_file(&partial);
+        conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
+        if !usable(&partial) {
+            let _ = std::fs::remove_file(&partial);
+            anyhow::bail!("the copy of the history made before adding bots did not check out");
+        }
+        std::fs::rename(&partial, &backup)?;
         Ok(())
     }
 
@@ -806,5 +839,61 @@ mod tests {
             std::fs::metadata(&backup).unwrap().modified().unwrap(),
             modified
         );
+    }
+
+    /// A copy cut off midway (the process killed during it) never stands in for the backup: an
+    /// unfinished sibling is replaced by a checked copy, and a backup that is not a whole database
+    /// refuses the migration, leaving the history as it was.
+    #[test]
+    fn an_interrupted_backup_is_never_taken_for_one() {
+        let dir = std::env::temp_dir().join(format!("perch-bots-backup-{}", Uuid::new_v4()));
+        let path = dir.join("history.sqlite");
+        let older = || {
+            let db = HistoryDb::open(&path).unwrap();
+            db.create_session("old", "/tmp").unwrap();
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "DROP TABLE bots; DROP TABLE bot_secrets; DROP TABLE bot_cursors;
+                 DROP TABLE bot_events; DROP TABLE bot_posts; DROP TABLE bot_jobs;",
+            )
+            .unwrap();
+        };
+        older();
+        let backup = dir.join("history.sqlite.pre-bots.bak");
+        let partial = dir.join("history.sqlite.pre-bots.bak.partial");
+        let _ = std::fs::remove_file(&backup);
+        // An earlier open stopped partway through its copy.
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&partial, &whole[..whole.len() / 2]).unwrap();
+        let db = HistoryDb::open(&path).unwrap();
+        assert!(!partial.exists());
+        let copy = Connection::open(&backup).unwrap();
+        let quick: String = copy
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(quick, "ok");
+        drop((copy, db));
+
+        // A backup of the old kind, written in place and cut off, is not a backup.
+        let _ = std::fs::remove_dir_all(&dir);
+        older();
+        std::fs::write(&backup, &whole[..whole.len() / 2]).unwrap();
+        let refused = HistoryDb::open(&path)
+            .err()
+            .expect("the migration is refused");
+        assert!(
+            refused.to_string().contains("not a whole copy"),
+            "{refused}"
+        );
+        let conn = Connection::open(&path).unwrap();
+        let bots: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'bots'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(bots, 0, "the history is left as it was");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
