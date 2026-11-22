@@ -293,7 +293,14 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
   - `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs`,
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/entity_api.rs` and
     `vendor/gpui-kit/crates/shell/src/typings.rs`: a scroll handle's `item_bounds`, where a
-    child was last laid out, for a script that anchors something to it.
+    child was last laid out, for a script that anchors something to it; its `scroll_top` and
+    `set_scroll_top`, a top at the end holding the area there until it resizes (with
+    `vendor/gpui-kit/crates/shell/src/materialize/components/scrollbar.rs`), and a reveal
+    that centres its element (with `vendor/gpui-kit/crates/shell/src/materialize.rs`).
+  - `vendor/gpui-kit/crates/base/src/text/style.rs` and
+    `vendor/gpui-kit/crates/base/src/text/node.rs`: a bar over each code block (its language
+    and its actions), tables as wide as their content with ruled rows, and the space between
+    list items, as options of the text view's style.
   - `vendor/gpui-kit/crates/shell/src/watch.rs` and
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/lifecycle.rs`: a build that a reload
     replaces gets its final call (`View.close`) before it is released.
@@ -384,7 +391,9 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
   `PERCH_NATIVE_PERF=1` logs each frame request on stderr (`perf_log` in
   `vendor/gpui-pre/src/window.rs`); and `HeadlessAppContext::present`
   (`vendor/gpui-pre/src/app/headless_app_context.rs`), for the offscreen measuring example,
-  presents only after a draw, as a display tick does.
+  presents only after a draw, as a display tick does; and a scroll handle holds its area at its
+  bottom while the area keeps its size (`ScrollHandle::hold_bottom` in
+  `vendor/gpui-pre/src/elements/div.rs`).
 - gpui-kit on GPUI 0.3.13: gpui-kit 0.7.1 was published against 0.3.8, so its pins move to
   0.3.13, its optional `gpui-fast` backend (which pins 0.3.8) is removed, and its code follows
   0.3.13's API unmarked where the change is mechanical (`IntoElement` now blanket-implemented,

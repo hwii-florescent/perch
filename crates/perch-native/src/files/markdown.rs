@@ -249,16 +249,21 @@ fn style(
     // `--surface-1`, no frame or column lines.
     let style = if chat {
         let bar_pad = |r: f32| Some(px(r * rem).into());
-        let mut bar = gpui::StyleRefinement::default();
-        bar.background = Some(colors.accent.into());
-        bar.padding = gpui::EdgesRefinement {
-            top: bar_pad(0.1),
-            bottom: bar_pad(0.1),
-            left: bar_pad(0.75),
-            right: bar_pad(0.4),
+        let bar = gpui::StyleRefinement {
+            background: Some(colors.accent.into()),
+            padding: gpui::EdgesRefinement {
+                top: bar_pad(0.1),
+                bottom: bar_pad(0.1),
+                left: bar_pad(0.75),
+                right: bar_pad(0.4),
+            },
+            text: gpui::TextStyleRefinement {
+                font_size: Some(px(size * 0.75).into()),
+                font_family: Some(theme.tokens.typography.sans.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
         };
-        bar.text.font_size = Some(px(size * 0.75).into());
-        bar.text.font_family = Some(theme.tokens.typography.sans.clone());
         table.border_widths = gpui::EdgesRefinement {
             top: Some(px(0.).into()),
             bottom: Some(px(0.).into()),
