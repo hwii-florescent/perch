@@ -913,3 +913,20 @@ fn live_check() {
         );
     }
 }
+
+#[test]
+fn a_failed_read_is_the_sources_problem_until_a_read_works() {
+    let mock = Mock::start(vec![
+        Reply::Answer(400, fixture("auth_error.json")),
+        ok("poll_empty.json"),
+    ]);
+    let (now, limiter) = clock();
+    let source = mock.source().with_limiter(limiter);
+    assert_eq!(source.problem(), None);
+    let auth = source.fetch(None).unwrap_err();
+    assert_eq!(source.problem().as_deref(), Some(auth.as_str()));
+    assert!(!auth.contains(KEY));
+    advance(&now, BACKOFF_FIRST);
+    source.fetch(None).unwrap();
+    assert_eq!(source.problem(), None, "a read that worked clears it");
+}

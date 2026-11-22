@@ -142,6 +142,8 @@ pub struct LinearSource {
     /// The Linear user behind the key last read with (a fingerprint of the key, the user's id), so a
     /// rate limit is kept per user.
     user: Mutex<Option<(u64, String)>>,
+    /// Why the last read failed, for Settings > Bots (`Source::problem`); `None` once one worked.
+    problem: Mutex<Option<String>>,
 }
 
 /// When Linear may be asked again, per Linear user (per key before its user is known). One is
@@ -488,6 +490,7 @@ impl LinearSource {
             last_fetch: Mutex::new(None),
             limiter: Arc::new(Limiter::new(Box::new(Instant::now))),
             user: Mutex::new(None),
+            problem: Mutex::new(None),
         }
     }
 
@@ -663,7 +666,7 @@ impl LinearSource {
         Ok(answer["data"].clone())
     }
 
-    /// What a failed read tells the person, in the log (and Settings, once sources can say).
+    /// What a failed read tells the person, in Settings > Bots and the log.
     fn fetch_error(error: &CallError) -> String {
         match error {
             CallError::Refused { code, .. } if code == "AUTHENTICATION_ERROR" => {
@@ -1048,7 +1051,14 @@ impl Source for LinearSource {
                 return Ok(Fetched::default());
             }
         }
-        self.read(cursor)
+        // Skipped reads above keep the last problem; a read says what is wrong now, or that nothing is.
+        let read = self.read(cursor);
+        *self.problem.lock().unwrap() = read.as_ref().err().cloned();
+        read
+    }
+
+    fn problem(&self) -> Option<String> {
+        self.problem.lock().unwrap().clone()
     }
 
     fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted {
