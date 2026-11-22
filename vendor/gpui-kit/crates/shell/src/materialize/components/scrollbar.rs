@@ -143,10 +143,14 @@ pub(in crate::materialize) fn track_scroll_position<E: StatefulInteractiveElemen
                 });
             });
         }
-        // PERCH: held at its end (`PlainScrollHandle::end`) until the person scrolls it.
+        // PERCH: held at its end (`PlainScrollHandle::end`) until the person scrolls it, or presses in it: a
+        // click that opens or folds something in the area keeps what is under the pointer where it was, as a page's
+        // does, instead of the end staying put and the content above it moving.
         if owned.handle.holds_bottom() {
             let held = owned.handle.clone();
             element = element.on_scroll(move |_, _, _| held.release_bottom());
+            let held = owned.handle.clone();
+            element = element.capture_any_mouse_down(move |_, _, _| held.release_bottom());
         }
         shared_scroll_position(identity, window, cx).update(cx, |shared, _| {
             *shared = SharedScroll::Handle(owned.handle.clone());

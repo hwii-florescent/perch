@@ -39,7 +39,8 @@ inside `mods/`.
     (the chat transcript's older pages) sets `data-scroll-edges`: the host reads the position each frame and calls
     `onScroll` only when an edge is crossed, and `data-keep-place={token}` keeps the lines in view where they were
     when content above changes (`tests/chat_scroll_window.rs` counts script calls over a wheel burst: zero away from
-    the edges). One bounded exception: during a tab drag **no screen other than the strip and its ghost
+    the edges). A `scrollTop` write to the end holds the area there until a wheel step or a press in it, so a click
+    that opens a row keeps that row under the pointer (`tests/chat_click_place.rs`). One bounded exception: during a tab drag **no screen other than the strip and its ghost
     re-renders**, and their script stays under 4 ms a move with 20 tabs (`tests/tab_order_window.rs`, release);
   - keep props small and stable; memoise rows; never send a whole store to a screen per tick;
   - measure with `tests/screen_engine_measure.rs` before and after anything on a hot path.

@@ -73,6 +73,11 @@ path = "tests/chat_scroll_window.rs"
 harness = false
 
 [[test]]
+name = "chat_click_place"
+path = "tests/chat_click_place.rs"
+harness = false
+
+[[test]]
 name = "chat_live_window"
 path = "tests/chat_live_window.rs"
 harness = false
