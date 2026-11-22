@@ -52,6 +52,6 @@ export function ChipRow({ tasks, decisions, onDecisions }: { tasks?: NativeUiTas
   if (!tasks?.tasks.length && !decisions) return null;
   return <div className={cn(CHAT_COLUMN, "mb-1.5 min-h-7 flex-row items-center gap-2")} data-testid="native-cli-chips">
     {tasks && tasks.tasks.length > 0 && <TasksChip list={tasks} />}
-    {decisions > 0 && <button type="button" className={cn(CHIP, "ml-auto")} data-testid="native-cli-decisions-chip" onClick={onDecisions}>Pending decisions <span className="text-subtext-0">({decisions})</span></button>}
+    {decisions > 0 && <button type="button" className={cn(CHIP, "ml-auto")} data-testid="native-cli-decisions-chip" onClick={onDecisions}><span>Pending decisions</span><span className="text-subtext-0">({decisions})</span></button>}
   </div>;
 }

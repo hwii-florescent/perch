@@ -3240,18 +3240,6 @@
           "description": "The whole chat: the box every other box is measured against."
         },
         {
-          "name": "chat-toolbar",
-          "selector": ".native-cli-chat > .terminal__toolbar",
-          "description": "The status line over the transcript."
-        },
-        {
-          "name": "chat-status",
-          "selector": ".native-cli-chat > .terminal__toolbar > [role=\"status\"]",
-          "description": "How the CLI stands: Ready, Working, Waiting for you.",
-          "text": true,
-          "textSized": true
-        },
-        {
           "name": "chat-list",
           "selector": ".chat__list",
           "description": "The transcript's scroll surface."
@@ -3330,9 +3318,15 @@
           "text": true
         },
         {
+          "name": "chat-now",
+          "selector": "[data-testid=\"native-cli-now\"]",
+          "description": "The now line at the end of the transcript: working, waiting for you, reconnecting, exited.",
+          "text": true
+        },
+        {
           "name": "chat-working",
           "selector": "[data-testid=\"native-cli-working\"]",
-          "description": "The live activity line while a turn runs.",
+          "description": "The live activity on the now line while a turn runs.",
           "text": true,
           "textSized": true
         },
@@ -3364,7 +3358,7 @@
         {
           "name": "chat-sender-card",
           "selector": "[data-testid=\"native-cli-sender-card\"]",
-          "description": "A message another session or Perch sent, as a card."
+          "description": "A message another session or Perch sent, as one folded row."
         },
         {
           "name": "chat-sender-title",
@@ -3374,9 +3368,15 @@
           "textSized": true
         },
         {
+          "name": "chat-sender-preview",
+          "selector": "[data-testid=\"native-cli-sender-preview\"]",
+          "description": "A folded sender row's first line, faint.",
+          "text": true
+        },
+        {
           "name": "chat-sender-body",
           "selector": "[data-testid=\"native-cli-sender-body\"]",
-          "description": "What it says."
+          "description": "What it says, once the row is opened."
         },
         {
           "name": "chat-rail",
@@ -3407,65 +3407,33 @@
           "textSized": true
         },
         {
+          "name": "chat-chips",
+          "selector": "[data-testid=\"native-cli-chips\"]",
+          "description": "The chip row on the composer's top edge: the agent's tasks, Pending decisions."
+        },
+        {
           "name": "chat-tasks",
           "selector": "[data-testid=\"native-cli-tasks\"]",
-          "description": "The agent's to-do list docked above the composer."
+          "description": "The Tasks chip's box (its popover opens above it)."
         },
         {
-          "name": "chat-inbound",
-          "selector": "[data-testid=\"native-cli-inbound\"]",
-          "description": "The card of messages held for this session."
-        },
-        {
-          "name": "chat-held",
-          "selector": "[data-testid=\"native-cli-held\"]",
-          "description": "One held message.",
-          "key": {
-            "self": true,
-            "attr": "data-held"
-          }
-        },
-        {
-          "name": "chat-suggestions",
-          "selector": "[data-testid=\"native-cli-suggestion-card\"]",
-          "description": "A card of tasks the agent suggested."
-        },
-        {
-          "name": "chat-suggestion",
-          "selector": "[data-testid=\"native-cli-suggestion\"]",
-          "description": "One suggested task with its buttons.",
-          "key": {
-            "self": true,
-            "attr": "data-suggestion"
-          }
-        },
-        {
-          "name": "chat-family",
-          "selector": "[data-testid=\"native-cli-family\"]",
-          "description": "The family strip: the lead's sub-sessions."
-        },
-        {
-          "name": "chat-family-headline",
-          "selector": "[data-testid=\"native-cli-family-headline\"]",
-          "description": "The strip's counts.",
+          "name": "chat-tasks-chip",
+          "selector": "[data-testid=\"native-cli-tasks-chip\"]",
+          "description": "Tasks n/m, or the task in progress and n/m.",
           "text": true,
           "textSized": true
         },
         {
-          "name": "chat-family-row",
-          "selector": "[data-testid=\"native-cli-family-row\"]",
-          "description": "One sub-session's row (head, actions, latest message, report).",
-          "key": {
-            "self": true,
-            "attr": "data-session"
-          }
-        },
-        {
-          "name": "chat-family-state",
-          "selector": "[data-testid=\"native-cli-family-state\"]",
-          "description": "A row's state word.",
+          "name": "chat-decisions-chip",
+          "selector": "[data-testid=\"native-cli-decisions-chip\"]",
+          "description": "Pending decisions (N): suggested tasks and held messages that wait.",
           "text": true,
           "textSized": true
+        },
+        {
+          "name": "chat-control-bar",
+          "selector": "[data-testid=\"native-cli-control-bar\"]",
+          "description": "Viewing, and Take control, in place of the composer controls without the input lease."
         },
         {
           "name": "chat-composer-box",

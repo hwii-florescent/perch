@@ -51,7 +51,7 @@ export function SenderCard({ envelope, blockId, turn, onOpen }) {
                                 children: "\u21B3"
                             }),
                             _jsx("strong", {
-                                className: "shrink-0 font-medium text-fg",
+                                className: "shrink-0 font-semibold text-fg",
                                 "data-testid": "native-cli-sender-title",
                                 children: senderTitle(envelope)
                             }),

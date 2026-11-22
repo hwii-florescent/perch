@@ -30,7 +30,7 @@ export function SenderCard({ envelope, blockId, turn, onOpen }: { envelope: Nati
       <button type="button" aria-expanded={open} data-testid="native-cli-sender-toggle" onClick={() => setOpen(!open)}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-inherit [background:none] [border:0] [font:inherit] p-0">
         <span aria-hidden className="w-3.5 shrink-0 text-center">↳</span>
-        <strong className="shrink-0 font-medium text-fg" data-testid="native-cli-sender-title">{senderTitle(envelope)}</strong>
+        <strong className="shrink-0 font-semibold text-fg" data-testid="native-cli-sender-title">{senderTitle(envelope)}</strong>
         {claim && <span className="shrink-0 rounded-full bg-surface-0 px-1.5 text-[12px] leading-[18px] text-subtext-0" data-testid="native-cli-sender-claim">{claim}</span>}
         {!open && first && <span className="min-w-0 truncate text-subtext-0 opacity-75" data-testid="native-cli-sender-preview">{first}</span>}
       </button>

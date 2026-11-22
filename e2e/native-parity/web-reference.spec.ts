@@ -217,7 +217,7 @@ async function open(page: Page, screen: string, state: string, theme: string) {
 }
 
 for (const screen of SCREENS) {
-  const fixture = JSON.parse(fs.readFileSync(path.join(here, "fixtures", `${screen}.json`), "utf8")) as { size: { width: number; height: number }; window: { width: number; height: number }; states: { id: string; size?: { width: number; height: number }; window?: { width: number; height: number } }[] };
+  const fixture = JSON.parse(fs.readFileSync(path.join(here, "fixtures", `${screen}.json`), "utf8")) as { size: { width: number; height: number }; window: { width: number; height: number }; states: { id: string; size?: { width: number; height: number }; window?: { width: number; height: number }; transcriptShare?: { selector: string; min: number } }[] };
   const def = named.screens[screen];
   if (!def) throw new Error(`named-elements.json has no entry for ${screen}`);
   for (const state of fixture.states) {
@@ -250,6 +250,11 @@ for (const screen of SCREENS) {
         expect(result.rootBox).toEqual(size);
         expect(result.overflow, "the fixture is taller than the screen: it would scroll, which the reference does not show").toBe(false);
         expect(result.elements.length).toBeGreaterThanOrEqual(def.minElements ?? 1);
+        if (state.transcriptShare) {
+          const { selector, min } = state.transcriptShare;
+          const share = await page.evaluate(([sel, root]) => document.querySelector(sel)!.getBoundingClientRect().height / document.querySelector(root)!.getBoundingClientRect().height, [selector, def.root] as const);
+          expect(share, `${selector} fills ${Math.round(share * 100)}% of the pane`).toBeGreaterThanOrEqual(min);
+        }
         for (const element of result.elements) {
           for (const v of Object.values(element.box)) expect(Number.isFinite(v), `${element.name} box`).toBe(true);
         }

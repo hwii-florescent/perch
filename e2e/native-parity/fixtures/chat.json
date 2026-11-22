@@ -1,7 +1,7 @@
 {
   "schema": "perch-native-parity-fixture/1",
   "screen": "chat",
-  "note": "The chat (stock-ui/chat, `stock:chat`) of Claude session s-perch-3 in a tab's pane (960x720), the box the app lays a tab's screen in. Its data is what the core sends the chat, per state: `snapshot` is the transcript (`agent.ui.snapshot`; the native window's chat feed), and `core` maps each request the chat sends to the core's reply (`crew.get`, `suggestions.get`, `inbound.get`, `commands.list`, `fs.search`, `git.status`, `agent.ui.find`, `agent.ui.prompt`); a request not listed is never answered, except that the family, suggestions and inbound answer empty and `agent.ui.draft` answers an empty line. This view holds the CLI's input (the web's lease; the native terminal's `chatView`). The clock is held at 1800000000000. `wait` is how long after the steps the page waits before it is measured (the last turn's changes are asked for 600 ms after the turn settles).",
+  "note": "The chat (stock-ui/chat, `stock:chat`) of Claude session s-perch-3 in a tab's pane (960x720), the box the app lays a tab's screen in. Its data is what the core sends the chat, per state: `snapshot` is the transcript (`agent.ui.snapshot`; the native window's chat feed), and `core` maps each request the chat sends to the core's reply (`crew.get`, `suggestions.get`, `inbound.get`, `commands.list`, `fs.search`, `git.status`, `agent.ui.find`, `agent.ui.prompt`); a request not listed is never answered, except that the family, suggestions and inbound answer empty (a state may set its own `size` and `window`; `transcriptShare` is the least share of the pane its selector must fill) and `agent.ui.draft` answers an empty line. This view holds the CLI's input (the web's lease; the native terminal's `chatView`). The clock is held at 1800000000000. `wait` is how long after the steps the page waits before it is measured (the last turn's changes are asked for 600 ms after the turn settles).",
   "dataFrom": "sidebar",
   "size": {
     "width": 960,
@@ -1938,8 +1938,20 @@
       "wait": 400
     },
     {
-      "id": "family",
-      "title": "A lead's family strip: eleven sub-sessions, ten of them stopped (the owner's screenshot).",
+      "id": "busy-lead",
+      "title": "A busy lead in a 900 px pane (the owner's screenshot): eleven sub-sessions (in the sidebar, not the chat), two suggested tasks and one held message behind Pending decisions (3), the agent's tasks as a chip. At least 75% of the pane is transcript.",
+      "size": {
+        "width": 960,
+        "height": 900
+      },
+      "window": {
+        "width": 1280,
+        "height": 1000
+      },
+      "transcriptShare": {
+        "selector": ".chat__list",
+        "min": 0.75
+      },
       "snapshot": {
         "version": 1,
         "revision": 1,
@@ -2074,7 +2086,24 @@
               "id": "a2",
               "turn": "u2"
             }
-          ]
+          ],
+          "tasks": {
+            "tasks": [
+              {
+                "content": "Read the sidebar row",
+                "status": "completed"
+              },
+              {
+                "content": "Keep the row while starting",
+                "status": "in_progress",
+                "activeForm": "Keeping the row while starting"
+              },
+              {
+                "content": "Run the suite",
+                "status": "pending"
+              }
+            ]
+          }
         }
       },
       "core": {
@@ -2472,13 +2501,70 @@
               }
             }
           ]
+        },
+        "suggestions.get": {
+          "type": "suggestions.state",
+          "sessionId": "s-perch-3",
+          "cards": [
+            {
+              "id": "card-1",
+              "items": [
+                {
+                  "id": "sg-1",
+                  "task": "Port the chat's find bar to the native runtime and check it with the parity gate",
+                  "agent": "claude",
+                  "model": "claude-haiku-4-5",
+                  "worktree": false,
+                  "state": "pending"
+                },
+                {
+                  "id": "sg-2",
+                  "task": "Write the release notes for the native chat",
+                  "agent": "codex",
+                  "worktree": true,
+                  "state": "pending"
+                }
+              ],
+              "efforts": {
+                "claude": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "codex": [
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ]
+              }
+            }
+          ]
+        },
+        "inbound.get": {
+          "type": "inbound.state",
+          "sessionId": "s-perch-3",
+          "mode": "hold",
+          "held": [
+            {
+              "id": "h-1",
+              "fromSessionId": "s-perch-1",
+              "fromProvider": "claude",
+              "fromLabel": "Port the sidebar to GPUI",
+              "text": "Can you hold off on rows.tsx for ten minutes? I am moving it.",
+              "at": 1799999760000
+            }
+          ]
         }
       },
       "wait": 400
     },
     {
       "id": "suggestions",
-      "title": "A suggestion card of two tasks.",
+      "title": "Two suggested tasks wait: the Pending decisions (2) chip on the composer's edge.",
       "snapshot": {
         "version": 1,
         "revision": 1,
@@ -2664,7 +2750,7 @@
     },
     {
       "id": "sender",
-      "title": "Messages another session and Perch sent, drawn as sender cards.",
+      "title": "Messages another session and Perch sent, drawn as folded sender rows.",
       "snapshot": {
         "version": 1,
         "revision": 1,
@@ -2756,7 +2842,7 @@
     },
     {
       "id": "inbound",
-      "title": "The session holds messages from other sessions: the hold card.",
+      "title": "The session holds two messages from other sessions: counted in the Pending decisions (2) chip.",
       "snapshot": {
         "version": 1,
         "revision": 1,

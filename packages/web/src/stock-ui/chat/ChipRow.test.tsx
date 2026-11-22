@@ -39,7 +39,7 @@ it("the Tasks chip reads the task in progress and done of all; its popover is th
 it("Pending decisions counts what waits and opens the dialog", () => {
   const onDecisions = vi.fn();
   act(() => root.render(<ChipRow decisions={3} onDecisions={onDecisions} />));
-  expect(q("native-cli-decisions-chip")!.textContent).toBe("Pending decisions (3)");
+  expect(q("native-cli-decisions-chip")!.textContent).toBe("Pending decisions(3)"); // two runs, the gap between them
   act(() => q("native-cli-decisions-chip")!.click());
   expect(onDecisions).toHaveBeenCalled();
 });

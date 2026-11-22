@@ -103,7 +103,7 @@ export function ChipRow({ tasks, decisions, onDecisions }) {
                 "data-testid": "native-cli-decisions-chip",
                 onClick: onDecisions,
                 children: [
-                    "Pending decisions ",
+                    _jsx("span", { children: "Pending decisions" }),
                     _jsxs("span", {
                         className: "text-subtext-0",
                         children: [
