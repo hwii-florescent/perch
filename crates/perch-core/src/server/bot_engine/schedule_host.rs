@@ -20,8 +20,6 @@ impl Host for Live {
     }
 
     fn target(&self, kind: &str) -> Option<Arc<dyn Source>> {
-        // ponytail: the source keeps an AppState, so the bot_sources map holds a cycle back to it; the
-        // core's state lives as long as the process, so nothing is leaked that would be freed.
         source_for(&self.app, &self.bot_id, kind)
     }
 }

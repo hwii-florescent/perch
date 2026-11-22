@@ -162,6 +162,7 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
         });
     }
     sources::schedules::check(&sources)?;
+    sources::schedules::normalize(&mut sources);
     if draft.allowlist.len() > MAX_ALLOWLIST {
         return Err(format!("A bot lists at most {MAX_ALLOWLIST} people."));
     }

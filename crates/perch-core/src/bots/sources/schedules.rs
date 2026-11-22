@@ -36,7 +36,7 @@ const DAY: i64 = 86_400;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {
-    /// Stable across renames: the event ids and the last run are keyed by it.
+    /// Stable across renames: the event ids and the last trigger are keyed by it.
     pub id: String,
     pub name: String,
     /// 0 is Sunday, 6 Saturday.
@@ -75,10 +75,24 @@ pub fn of_sources(sources: &[BotSource]) -> Result<Vec<Schedule>, String> {
         .map_err(|_| "The schedule source's settings are not a list of schedules.".to_string())
 }
 
+/// Keep only the schedules as typed, so a field a schedule does not know (a token a client put in one, say)
+/// is neither stored nor returned. Call after `check`.
+pub fn normalize(sources: &mut [BotSource]) {
+    if let Some(source) = sources.iter_mut().find(|source| source.kind == KIND) {
+        if let Ok(schedules) = of_sources(std::slice::from_ref(source)) {
+            source.config = Some(serde_json::json!({ "schedules": schedules }));
+        }
+    }
+}
+
 /// Minutes after midnight of `HH:MM`.
 fn minutes_of(time: &str) -> Option<i64> {
     let (hours, minutes) = time.split_once(':')?;
-    if hours.len() != 2 || minutes.len() != 2 {
+    // Two ASCII digits each: `parse` alone would take a sign.
+    if [hours, minutes]
+        .iter()
+        .any(|part| part.len() != 2 || !part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
         return None;
     }
     let (hours, minutes): (i64, i64) = (hours.parse().ok()?, minutes.parse().ok()?);
@@ -201,18 +215,96 @@ fn civil(day: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// Each schedule's latest wall-clock time in (`from`, `to`], local seconds, as the event of its run.
-fn due(schedules: &[Schedule], from: i64, to: i64) -> Vec<Event> {
-    let (first, last) = (from.div_euclid(DAY), to.div_euclid(DAY));
+/// A fetch looks back no further than this: a schedule has a time in any week, so the latest one is in it.
+const LOOKBACK: i64 = 9 * DAY;
+/// How far apart the offset is sampled for a change: no zone changes twice within an hour.
+const PROBE: i64 = 3600;
+
+/// A stretch of the local clock a fetch covers, and when a time in it runs. Either the instants of
+/// one offset (a time runs at its own instant), or the local times a forward jump skips (they run at
+/// the jump).
+struct Span {
+    /// The local seconds it covers, both ends included.
+    lo: i64,
+    hi: i64,
+    /// The UTC offset, for a stretch of one offset.
+    offset: i64,
+    /// The instant of the jump, for the skipped local times.
+    jump: Option<i64>,
+}
+
+/// The instants in (`from`, `to`] as stretches of one UTC offset, with the local times a forward
+/// change skips between them. A fall-back hour is two stretches, so a time in it is found in the one
+/// it was in, whichever the fetch began or ended in.
+// ponytail: the offset is sampled hourly and a change found by bisection; a change and its undoing
+// within one hour would be missed (no zone does that).
+fn spans(from: i64, to: i64, offset: &dyn Fn(i64) -> i64) -> Vec<Span> {
+    let (mut start, mut at) = (from.max(to - LOOKBACK) + 1, from.max(to - LOOKBACK) + 1);
+    let mut current = offset(start);
+    let mut spans = Vec::new();
+    while at < to {
+        let probe = (at + PROBE).min(to);
+        if offset(probe) == current {
+            at = probe;
+            continue;
+        }
+        // The first instant of the new offset, in (at, probe].
+        let (mut before, mut after) = (at, probe);
+        while after - before > 1 {
+            let middle = before + (after - before) / 2;
+            if offset(middle) == current {
+                before = middle;
+            } else {
+                after = middle;
+            }
+        }
+        let next = offset(after);
+        spans.push(Span {
+            lo: start + current,
+            hi: after - 1 + current,
+            offset: current,
+            jump: None,
+        });
+        if next > current {
+            spans.push(Span {
+                lo: after + current,
+                hi: after + next - 1,
+                offset: next,
+                jump: Some(after),
+            });
+        }
+        (start, at, current) = (after, after, next);
+    }
+    spans.push(Span {
+        lo: start + current,
+        hi: to + current,
+        offset: current,
+        jump: None,
+    });
+    spans
+}
+
+/// Each schedule's latest time in (`from`, `to`] (UTC seconds, `offset` the zone's), as the event of
+/// its run: the latest by the instant it happened, its id the local date and time it was for.
+fn due(schedules: &[Schedule], from: i64, to: i64, offset: &dyn Fn(i64) -> i64) -> Vec<Event> {
+    let spans = spans(from, to, offset);
     schedules
         .iter()
         .filter_map(|schedule| {
             let minutes = minutes_of(&schedule.time)?;
-            // A week back from the span's end holds its latest time on any of its days.
-            let day = (first.max(last - 7)..=last).rev().find(|day| {
-                let at = day * DAY + minutes * 60;
-                at > from && at <= to && schedule.days.contains(&weekday(*day))
-            })?;
+            let (_, day) = spans
+                .iter()
+                .filter_map(|span| {
+                    let at = |day: i64| day * DAY + minutes * 60;
+                    let day = (span.lo.div_euclid(DAY)..=span.hi.div_euclid(DAY))
+                        .rev()
+                        .find(|day| {
+                            (span.lo..=span.hi).contains(&at(*day))
+                                && schedule.days.contains(&weekday(*day))
+                        })?;
+                    Some((span.jump.unwrap_or(at(day) - span.offset), day))
+                })
+                .max()?;
             let (y, m, d) = civil(day);
             Some(Event {
                 event_id: format!(
@@ -255,11 +347,9 @@ impl<H: Host> Source for ScheduleSource<H> {
             .parse()
             .map_err(|_| format!("the schedule cannot read the cursor {cursor:?}"))?;
         let events = if now > from {
-            due(
-                &self.host.schedules()?,
-                from + self.host.offset(from),
-                now + self.host.offset(now),
-            )
+            due(&self.host.schedules()?, from, now, &|at| {
+                self.host.offset(at)
+            })
         } else {
             Vec::new()
         };
@@ -532,6 +622,72 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn one_fetch_across_a_dst_change_runs_the_latest_time_it_crossed_once() {
+        // Fall back: 01:45 EDT to 01:05 EST crosses the first 01:50 (the wall clock reads backwards).
+        let host = Fake::new(0, vec![schedule("s", &EVERY_DAY, "01:50")]);
+        let mut cursor = Some(utc(2026, 11, 1, 5, 45).to_string());
+        assert_eq!(
+            fetch_at(&host, utc(2026, 11, 1, 6, 5), &mut cursor),
+            ["s@2026-11-01T01:50"]
+        );
+        // The second 01:50 (EST) is the same event id: the engine keeps it once.
+        assert_eq!(
+            fetch_at(&host, utc(2026, 11, 1, 7, 0), &mut cursor),
+            ["s@2026-11-01T01:50"]
+        );
+        // A fetch that sees only the repeated hour and the 01:50 after the change.
+        let mut cursor = Some(utc(2026, 11, 1, 6, 10).to_string());
+        assert_eq!(
+            fetch_at(&host, utc(2026, 11, 1, 7, 0), &mut cursor),
+            ["s@2026-11-01T01:50"]
+        );
+        // Slept from before to after both: once.
+        let mut cursor = Some(utc(2026, 11, 1, 4, 0).to_string());
+        assert_eq!(
+            fetch_at(&host, utc(2026, 11, 1, 9, 0), &mut cursor),
+            ["s@2026-11-01T01:50"]
+        );
+        // Spring forward: 01:59 EST to 03:05 EDT crosses 02:30, which the clock never shows.
+        let host = Fake::new(0, vec![schedule("a", &EVERY_DAY, "02:30")]);
+        let mut cursor = Some(utc(2026, 3, 8, 6, 59).to_string());
+        assert_eq!(
+            fetch_at(&host, utc(2026, 3, 8, 7, 5), &mut cursor),
+            ["a@2026-03-08T02:30"]
+        );
+        // And once more across a whole week of them: the latest, on the 8th, not the 7th.
+        let mut cursor = Some(utc(2026, 3, 1, 12, 0).to_string());
+        assert_eq!(
+            fetch_at(&host, utc(2026, 3, 8, 7, 5), &mut cursor),
+            ["a@2026-03-08T02:30"]
+        );
+    }
+
+    #[test]
+    fn a_schedule_keeps_only_its_typed_settings() {
+        let mut one = serde_json::to_value(schedule("s1", &[1], "09:00")).unwrap();
+        one["note"] = "SENTINEL".into();
+        one["target"]["note"] = "SENTINEL".into();
+        let mut sources = vec![
+            BotSource {
+                kind: KIND.into(),
+                config: Some(serde_json::json!({ "extra": "SENTINEL", "schedules": [one] })),
+            },
+            BotSource {
+                kind: "fake".into(),
+                config: None,
+            },
+        ];
+        check(&sources).unwrap();
+        normalize(&mut sources);
+        let kept = sources[0].config.as_ref().unwrap().to_string();
+        assert!(!kept.contains("SENTINEL"), "{kept}");
+        assert_eq!(
+            of_sources(&sources).unwrap(),
+            [schedule("s1", &[1], "09:00")]
+        );
+    }
+
+    #[test]
     fn a_stopped_bots_times_wait_for_its_start_and_then_run_once() {
         let host = Fake::new(0, vec![schedule("s1", &EVERY_DAY, "09:00")]);
         let mut cursor = None;
@@ -626,7 +782,9 @@ pub(crate) mod tests {
         assert!(bad(|s| s.name = " ".into()).contains("name"));
         assert!(bad(|s| s.days.clear()).contains("day"));
         assert!(bad(|s| s.days = vec![7]).contains("day"));
-        for time in ["9:00", "24:00", "09:60", "0900", "ab:cd"] {
+        for time in [
+            "9:00", "24:00", "09:60", "0900", "ab:cd", "09:-1", "-1:00", "+9:00", "09:+1",
+        ] {
             let mut one = schedule("s1", &[1], "09:00");
             one.time = time.into();
             assert!(

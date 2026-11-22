@@ -80,6 +80,14 @@ pub(super) struct Polled {
     pub waiting: usize,
 }
 
+impl Polled {
+    /// Whether what a bot's chat and Settings show changed: a new event (a schedule's last trigger
+    /// among them), a queued one or a refusal.
+    pub(super) fn shows(&self) -> bool {
+        self.fresh > 0 || self.queued > 0 || !self.refused.is_empty()
+    }
+}
+
 /// Read `kind` of `bot` after its cursor, keep what is new, and decide every event still undecided.
 pub(super) fn poll(
     db: &HistoryDb,
@@ -649,44 +657,60 @@ pub(super) fn post_info(row: &BotPostRow) -> BotPost {
 /// The connector for `kind` of `bot_id`, made once and kept. Only the fake source has one in this
 /// phase; a real source is listed but not read until its connector exists.
 pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc<dyn Source>> {
-    let key = format!("{bot_id}/{kind}");
-    let mut sources = app.bot_sources.lock().unwrap();
-    if let Some(source) = sources.get(&key) {
-        return Some(source.clone());
-    }
-    let made: Arc<dyn Source> = match kind {
+    connector(&app.bot_sources, bot_id, kind, |kind| match kind {
         FAKE => {
             let dir = crate::bots::source::fake_dir()?.join(bot_id);
             std::fs::create_dir_all(&dir).ok()?;
-            Arc::new(FakeSource::in_dir(dir))
+            Some(Arc::new(FakeSource::in_dir(dir)))
         }
-        crate::bots::sources::telegram::KIND => Arc::new(
+        crate::bots::sources::telegram::KIND => Some(Arc::new(
             crate::bots::sources::telegram::TelegramSource::for_bot(app.secrets.clone(), bot_id),
-        ),
-        crate::bots::sources::slack::KIND => Arc::new(
+        )),
+        crate::bots::sources::slack::KIND => Some(Arc::new(
             crate::bots::sources::slack::SlackSource::from_secrets(&app.secrets, bot_id)?,
-        ),
-        schedules::KIND => Arc::new(schedules::ScheduleSource::new(schedule_host::Live {
-            app: app.clone(),
-            bot_id: bot_id.into(),
-        })),
-        crate::bots::sources::github::KIND => {
-            Arc::new(crate::bots::sources::github::GithubSource::for_bot(
+        )),
+        crate::bots::sources::github::KIND => Some(Arc::new(
+            crate::bots::sources::github::GithubSource::for_bot(
                 app.secrets.clone(),
                 app.db.clone(),
                 bot_id,
-            ))
-        }
-        crate::bots::sources::linear::KIND => {
-            Arc::new(crate::bots::sources::linear::LinearSource::for_bot(
+            ),
+        )),
+        crate::bots::sources::linear::KIND => Some(Arc::new(
+            crate::bots::sources::linear::LinearSource::for_bot(
                 app.secrets.clone(),
                 app.db.clone(),
                 bot_id,
-            ))
-        }
-        _ => return None,
-    };
-    sources.insert(key, made.clone());
+            ),
+        )),
+        schedules::KIND => Some(Arc::new(schedules::ScheduleSource::new(
+            schedule_host::Live {
+                app: app.clone(),
+                bot_id: bot_id.into(),
+            },
+        ))),
+        _ => None,
+    })
+}
+
+/// The kept connector for `kind` of `bot_id`, or `make`'s, kept. The schedule adapter keeps nothing of
+/// its own and holds the app, which holds this map: it is made on each use, never kept, so a deleted
+/// bot leaves none behind and none keeps the core's state alive.
+fn connector(
+    sources: &Mutex<HashMap<String, Arc<dyn Source>>>,
+    bot_id: &str,
+    kind: &str,
+    make: impl FnOnce(&str) -> Option<Arc<dyn Source>>,
+) -> Option<Arc<dyn Source>> {
+    let key = format!("{bot_id}/{kind}");
+    let mut sources = sources.lock().unwrap();
+    if let Some(source) = sources.get(&key) {
+        return Some(source.clone());
+    }
+    let made = make(kind)?;
+    if kind != schedules::KIND {
+        sources.insert(key, made.clone());
+    }
     Some(made)
 }
 
@@ -1001,7 +1025,7 @@ pub(super) async fn run_bot_sources(app: AppState) {
             let Ok(bots) = worker.db.bots() else {
                 return Vec::new();
             };
-            let mut problems_changed = false;
+            let mut settings_changed = false;
             for bot in &bots {
                 for kind in bot.bot.sources.iter().map(|source| source.kind.clone()) {
                     let Some(source) = source_for(&worker, &bot.id, &kind) else {
@@ -1009,13 +1033,15 @@ pub(super) async fn run_bot_sources(app: AppState) {
                     };
                     let problem = source.problem();
                     let polled = poll(&worker.db, bot, &kind, source.as_ref());
-                    problems_changed |= source.problem() != problem;
+                    settings_changed |= source.problem() != problem;
                     match polled {
                         Ok(polled) => {
                             if polled.queued > 0 {
                                 worker.mail_notify.notify_one();
                             }
-                            if polled.queued > 0 || !polled.refused.is_empty() {
+                            // A new event changes Settings too (a schedule's last trigger).
+                            settings_changed |= polled.fresh > 0;
+                            if polled.shows() {
                                 announce(&worker, bot);
                                 if let Some(lead) = &bot.lead_session_id {
                                     notify_session_updated(&worker, lead);
@@ -1028,7 +1054,7 @@ pub(super) async fn run_bot_sources(app: AppState) {
                     }
                 }
             }
-            if problems_changed {
+            if settings_changed {
                 let _ = worker
                     .hub
                     .hub_events_tx

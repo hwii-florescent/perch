@@ -3,7 +3,22 @@
 //! session; deleting a bot leaves that session and its transcript alone.
 use super::*;
 use crate::bots::source::Event;
+use crate::bots::sources::schedules;
 use crate::protocol::{BotAllowEntry, BotDraft, BotSource};
+
+/// Start the schedule source's cursor at `now` (ms): a schedule source just turned on runs nothing from
+/// before it, and one turned on again forgets the span it was off. Kept events stay, so a time that was
+/// already run is not run twice. Called inside the transaction that saves the bot, so no poll's cursor
+/// write falls between the two.
+fn seed_schedule_cursor(tx: &rusqlite::Connection, bot_id: &str, now: i64) -> anyhow::Result<()> {
+    tx.execute(
+        "INSERT INTO bot_cursors (bot_id, source, cursor, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(bot_id, source) DO UPDATE SET cursor = excluded.cursor,
+            updated_at = excluded.updated_at",
+        params![bot_id, schedules::KIND, (now / 1000).to_string(), now],
+    )?;
+    Ok(())
+}
 
 /// One message a bot's source delivered, kept once per (bot, source, the source's own id), so a
 /// restart or a catch-up that fetches it again changes nothing. `state`: `new` (not yet decided),
@@ -419,9 +434,10 @@ impl HistoryDb {
     /// Keep a validated draft (`crate::bots::validate`): a new bot without `id`, else a change to
     /// that one, which keeps its lead. Returns the bot's id.
     pub fn save_bot(&self, bot: &BotDraft) -> anyhow::Result<String> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
         anyhow::ensure!(
-            conn.query_row(
+            tx.query_row(
                 "SELECT 1 FROM projects WHERE id = ?1",
                 params![bot.project_id],
                 |_| Ok(())
@@ -446,9 +462,20 @@ impl HistoryDb {
             sources,
             now
         ];
-        match &bot.id {
+        let on =
+            |sources: &[BotSource]| sources.iter().any(|source| source.kind == schedules::KIND);
+        let id = match &bot.id {
             Some(id) => {
-                let changed = conn.execute(
+                let was_on = tx
+                    .query_row(
+                        "SELECT sources FROM bots WHERE id = ?1",
+                        params![id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .and_then(|kept| serde_json::from_str::<Vec<BotSource>>(&kept).ok())
+                    .is_some_and(|kept| on(&kept));
+                let changed = tx.execute(
                     "UPDATE bots SET name = ?1, project_id = ?2, agent = ?3, model = ?4, effort = ?5,
                         instructions_file = ?6, approval = ?7, posting = ?8, allowlist = ?9,
                         sources = ?10, updated_at = ?11
@@ -457,16 +484,19 @@ impl HistoryDb {
                 )?;
                 anyhow::ensure!(changed == 1, "That bot no longer exists.");
                 // A source the bot no longer has keeps no secret flags (the caller cleared the store).
-                conn.execute(
+                tx.execute(
                     "DELETE FROM bot_secrets WHERE bot_id = ?1
                        AND source NOT IN (SELECT json_extract(value, '$.kind') FROM json_each(?2))",
                     params![id, sources],
                 )?;
-                Ok(id.clone())
+                if on(&bot.sources) && !was_on {
+                    seed_schedule_cursor(&tx, id, now)?;
+                }
+                id.clone()
             }
             None => {
                 let id = Uuid::new_v4().to_string();
-                conn.execute(
+                tx.execute(
                     "INSERT INTO bots (name, project_id, agent, model, effort, instructions_file,
                         approval, posting, allowlist, sources, updated_at, id, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?11)",
@@ -474,9 +504,14 @@ impl HistoryDb {
                         fields.iter().copied().chain([&id as &dyn rusqlite::ToSql]),
                     ),
                 )?;
-                Ok(id)
+                if on(&bot.sources) {
+                    seed_schedule_cursor(&tx, &id, now)?;
+                }
+                id
             }
-        }
+        };
+        tx.commit()?;
+        Ok(id)
     }
 
     /// Point the bot at its lead. A bot that is gone is an error, never a silent no-op: a lead
@@ -630,7 +665,7 @@ impl HistoryDb {
     }
 
     /// When the latest event of `source` of `bot_id` was kept (ms), by the part of its source id before
-    /// `@`: for a schedule (`<schedule id>@<local time>`), its last run.
+    /// `@`: for a schedule (`<schedule id>@<local time>`), when it was last triggered.
     pub fn bot_event_times(
         &self,
         bot_id: &str,
