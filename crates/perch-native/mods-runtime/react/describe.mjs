@@ -903,7 +903,11 @@ function describeNode(element, entry, ctx, anc, flags) {
   // Inline elements holding only text (a `<code>` in a sentence) cannot be a box in a row that wraps, and the engine has no
   // text runs: their text joins the sentence, in the sentence's own font (`joinsLine`).
   // ponytail: the inline element's own face (a monospace path) and colour are lost; wrapping needs engine text runs.
-  if (!style.display && inline && kids.some((k) => k.kind !== "text") && kids.every((k) => k.kind === "text" || joinsLine(k))) {
+  // On a line that cannot wrap (`nowrap`, or a flex item that never shrinks below its content), a coloured inline
+  // element keeps its colour as a box in the baseline row below (a diff's green `+3` and red `−2`).
+  const oneLine = style.whitespace === "nowrap" || style.flex_shrink === 0;
+  const joins = (k) => joinsLine(k) && !(oneLine && k.style?.text_color !== undefined);
+  if (!style.display && inline && kids.some((k) => k.kind !== "text") && kids.every((k) => k.kind === "text" || joins(k))) {
     const text = kids.map((k) => (k.kind === "text" ? k.text : k.children.map((c) => c.text).join(""))).join("");
     report("approximated", "display", "inline text elements in a line of text", "(inline formatting)", "their text joined to the line, in its font");
     kids.splice(0, kids.length, { kind: "text", text });

@@ -563,11 +563,15 @@ export function describeToGpui(description, kit, handle, files, scale = 0, windo
   layoutGroups = new Set();
   outside = null;
   for (const root of roots) groupsChangingLayout(root, layoutGroups);
-  const snapped = scale > 0 ? snapColumns(roots, scale) : new Map();
+  // The lines broken here are known before the columns are snapped, so a box of broken text is stacked by its CSS
+  // height (a diff's rows keep the page's running total instead of each rounding up its own line).
+  const broken = new Map();
+  if (files.measure) breakLines(roots, files.measure, broken);
+  const snapped = scale > 0 ? snapColumns(roots, scale, broken) : new Map();
   if (scale > 0 && files.measure) snapRows(roots, scale, files.measure, snapped);
   scrollGutters(roots, snapped);
   shrinkWrapBases(roots, snapped);
-  if (files.measure) breakLines(roots, files.measure, snapped);
+  for (const [node, values] of broken) snapped.set(node, { ...snapped.get(node), ...values });
   // The ids of the last build are those of the view's live description while its generation is the one they were
   // built in (a build that failed published nothing, and `reuse` refuses them).
   const keep = kit.reuse && kit.renderGeneration ? (handle.retained ??= { built: new Map(), overrides: new Map(), generation: -1 }) : null;
@@ -929,11 +933,13 @@ const inFlow = (child) => child.kind === "text" || (drawn(child) && child.style.
  * running total; a child whose height is not known is left as GPUI lays it out, its own content gets a fresh total,
  * and the total restarts after it. A row's children sit side by side and keep GPUI's own rounding.
  */
-export function snapColumns(roots, scale) {
+export function snapColumns(roots, scale, broken = new Map()) {
   // What a subtree yields depends only on the subtree (description nodes are never changed) and what is around it:
   // its inherited text for its height, and for its placing the running total's distance from its last device pixel.
   // Both are kept across builds at one scale, so a build visits only the subtrees that are new or moved.
-  if (columnMemo.scale !== scale) columnMemo = freshColumnMemo(scale);
+  // The heights of broken text (`breakLines`) change with the room it has, so other ones start the memo afresh.
+  const brokenKey = [...broken.values()].map((v) => v.h ?? "").join(",");
+  if (columnMemo.scale !== scale || columnMemo.brokenKey !== brokenKey) columnMemo = { ...freshColumnMemo(scale), brokenKey };
   const { heights, texts, textKeys, visits, places } = columnMemo;
   const out = new Map();
   /** Every override of this pass in order, so a memoised visit can record its share and replay it. */
@@ -973,7 +979,8 @@ export function snapColumns(roots, scale) {
     const kids = (node.children ?? []).filter(inFlow);
     const kidHeights = kids.map((kid) => height(kid, own));
     let h;
-    if (s.h !== undefined && s.h !== "auto") h = px(s.h);
+    if (broken.get(node)?.h !== undefined) h = broken.get(node).h;
+    else if (s.h !== undefined && s.h !== "auto") h = px(s.h);
     // An engine's content height is the host's, not known here.
     else if (node.kind === "engine") h = NaN;
     else if (node.kind === "input") {
@@ -1110,7 +1117,7 @@ export function snapColumns(roots, scale) {
     const start = flow.laid;
     const exactStart = flow.exact;
     set(node, { border_t: stack(flow, px(s.border_t)), pt: stack(flow, px(s.pt)) });
-    const explicit = s.h !== undefined && s.h !== "auto";
+    const explicit = (s.h !== undefined && s.h !== "auto") || broken.get(node)?.h !== undefined;
     const content = heights.get(node) - px(s.pt) - px(s.pb) - px(s.border_t) - px(s.border_b);
     if (node.kind === "input") {
       // A field's line is drawn inside it, not described as a child.

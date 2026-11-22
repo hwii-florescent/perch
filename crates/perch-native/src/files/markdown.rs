@@ -184,12 +184,21 @@ fn image_at(s: &str) -> Option<(&str, &str, usize)> {
 
 /// The style of the web's `.message__markdown.file-markdown` (`chat.css`) at `size`, the preview's text size, in the
 /// window's colours.
-fn style(size: f32, rems: f32, line_height: f32, zoom: f32, chat: bool, cx: &App) -> TextViewStyle {
+fn style(
+    size: f32,
+    rems: f32,
+    line_height: f32,
+    zoom: f32,
+    chat: bool,
+    scale: f32,
+    cx: &App,
+) -> TextViewStyle {
     let theme = gpui_base::Theme::global(cx).clone();
     let colors = &theme.tokens.colors;
     // `--surface-0` is the theme's `secondary`, `--overlay-0` its `border` (`mods::theme::apply`).
     let surface: Hsla = colors.secondary;
-    // `pre`: padding 0.6rem 0.75rem, `--radius` (8px), no border; `pre code` 0.85em in the monospace stack.
+    // `pre`: padding 0.6rem 0.75rem, `--radius` (8px), no border; `pre code` 0.85em in the monospace stack, each of
+    // its lines as tall as the `pre`'s own line (the strut of the text size around it, taller than the code's).
     let rem = size / rems;
     let mut code = gpui::StyleRefinement::default();
     let (vertical, horizontal) = (px(0.6 * rem), px(0.75 * rem));
@@ -213,14 +222,13 @@ fn style(size: f32, rems: f32, line_height: f32, zoom: f32, chat: bool, cx: &App
         bottom_right: Some(radius.into()),
     };
     code.text.font_size = Some(px(size * 0.85).into());
-    code.text.line_height = Some(gpui::relative(line_height));
+    code.text.line_height = Some(px(size * line_height).into());
     if cfg!(target_os = "macos") {
         code.text.font_family = Some(".AppleSystemUIFontMonospaced".into());
     }
     // `.file-markdown table`: 0.92em on `--surface-0`; header cells on `--surface-1` in `--subtext-0`, weight 600.
-    // ponytail: the web's table is as wide as its content (`display: block`); TextView's fills the column, its
-    // columns shared out by content, and its cells keep TextView's padding (a narrower padding makes TextView, which
-    // measures columns with its own, wrap a cell's last letters). A content-width table needs a TextView option.
+    // A file preview's table fills the column, its columns shared out by content; a chat message's is as wide as its
+    // content (below).
     let table_size = size * 0.92;
     let mut table = gpui::StyleRefinement::default();
     table.text.font_size = Some(px(table_size).into());
@@ -259,10 +267,18 @@ fn style(size: f32, rems: f32, line_height: f32, zoom: f32, chat: bool, cx: &App
         };
         table.corner_radii = code.corner_radii.clone();
         let mut cell = gpui::StyleRefinement::default();
-        let (cell_y, cell_x) = (px(0.35 * table_size), px(0.75 * table_size));
+        // WebKit lays a row out in 1/64 px, GPUI each padding and line in device pixels: the cell's padding is what
+        // brings the row (padding, line, padding) to the device pixel nearest the web's, so rows do not drift.
+        let snap = |v: f32| (v * scale).round() / scale;
+        let line = table_size * line_height;
+        let pad = snap(2. * 0.35 * table_size + line) - snap(line);
+        // Each half a whole number of device pixels, as GPUI lays them out.
+        let cell_top = (pad / 2. * scale).floor() / scale;
+        let (cell_top, cell_bottom) = (px(cell_top), px(pad - cell_top));
+        let cell_x = px(0.75 * table_size);
         cell.padding = gpui::EdgesRefinement {
-            top: Some(cell_y.into()),
-            bottom: Some(cell_y.into()),
+            top: Some(cell_top.into()),
+            bottom: Some(cell_bottom.into()),
             left: Some(cell_x.into()),
             right: Some(cell_x.into()),
         };
@@ -369,7 +385,15 @@ fn drawn(
     // A chat message (not a file's preview) draws the chat's code cards and tables (`CodeBlock.tsx`, `chat.css`).
     let chat = !scrolls;
     let view = TextView::markdown(SharedString::from(format!("perch-markdown-{key}")), text)
-        .style(style(size, rems, line_height, zoom, chat, cx))
+        .style(style(
+            size,
+            rems,
+            line_height,
+            zoom,
+            chat,
+            window.scale_factor(),
+            cx,
+        ))
         .selectable(true)
         // A preview scrolls itself and lays out only the blocks in view: a long document is never laid out whole.
         .scrollable(scrolls)

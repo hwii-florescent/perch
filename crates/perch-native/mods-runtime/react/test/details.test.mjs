@@ -26,17 +26,18 @@ test("a details element folds and unfolds by its summary", async () => {
   try {
     await settle();
     const document = handle.globals.document;
-    assert.match(shown(handle), /^Worked for 3s$/, "closed: only the summary");
+    // The summary's marker is drawn as a box of its own (a page's `::marker`): ▶ closed, ▼ open.
+    assert.match(shown(handle), /^▶\|Worked for 3s$/, "closed: only the summary");
     assert.equal(document.querySelector("details").getAttribute("open"), null);
     const summary = (node) => node?.meta?.tag === "summary" ? node : (node?.children ?? []).map(summary).find(Boolean);
     assert.deepEqual(summary(handle.description.root).events, ["click"], "the engine sends its summary clicks");
     handle.dispatch(document.querySelector("summary"), "click", { button: 0 });
     await settle();
-    assert.match(shown(handle), /tool output/, "a click opens it");
+    assert.match(shown(handle), /^▼\|Worked for 3s\|tool output$/, "a click opens it");
     assert.equal(document.querySelector("details").getAttribute("open"), "");
     handle.dispatch(document.querySelector("summary"), "click", { button: 0 });
     await settle();
-    assert.match(shown(handle), /^Worked for 3s$/, "a second click closes it");
+    assert.match(shown(handle), /^▶\|Worked for 3s$/, "a second click closes it");
     setLive(true);
     await settle();
     assert.match(shown(handle), /tool output/, "the open prop opens it again");
