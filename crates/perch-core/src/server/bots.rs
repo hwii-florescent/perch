@@ -282,6 +282,10 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
         }
     }
     let id = app.db.save_bot(&bot).map_err(|error| error.to_string())?;
+    // A sender or source taken off: what of theirs still waits for the lead never reaches it.
+    if let Err(error) = app.db.withdraw_revoked(&id) {
+        tracing::warn!(%error, "could not withdraw messages a bot no longer takes");
+    }
     if let Some(lead) = existing.and_then(|row| row.lead_session_id) {
         notify_session_updated(app, &lead);
     }

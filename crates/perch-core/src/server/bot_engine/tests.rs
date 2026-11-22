@@ -811,3 +811,68 @@ fn a_job_follows_its_cards_thread_and_a_promoted_one_posts_nothing() {
         NOT_A_BOT
     );
 }
+
+/// A source whose fetch blocks while the person saves the bot without the sender.
+struct SavedDuringFetch<'a> {
+    inner: &'a FakeSource,
+    db: &'a HistoryDb,
+}
+
+impl Source for SavedDuringFetch<'_> {
+    fn fetch(&self, cursor: Option<&str>) -> Result<crate::bots::source::Fetched, String> {
+        self.db
+            .execute_batch_for_test("UPDATE bots SET allowlist = '[]';");
+        self.inner.fetch(cursor)
+    }
+    fn post(&self, thread_id: &str, text: &str, file: Option<&std::path::Path>) -> Posted {
+        self.inner.post(thread_id, text, file)
+    }
+    fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted {
+        self.inner.refuse(thread_id, sender_id, note)
+    }
+}
+
+/// A sender taken off the list while a fetch is blocked is refused, not queued; one taken off while
+/// their message waits for the lead to go idle is withdrawn, at Save and again at the claim, so it
+/// never reaches the agent.
+#[test]
+fn a_revoked_sender_never_reaches_the_agent() {
+    let bot = bot("now");
+    bot.source.push(event("a", "dm", "42", "during the fetch"));
+    let blocked = SavedDuringFetch {
+        inner: &bot.source,
+        db: &bot.db,
+    };
+    let polled = poll(&bot.db, &bot.bot, "fake", &blocked).unwrap();
+    assert_eq!((polled.queued, polled.refused.len()), (0, 1), "{polled:?}");
+
+    // Allowed again; the lead is busy, so the message waits.
+    let mut allowed = draft(&bot.bot.bot.project_id, "now");
+    allowed.id = Some(bot.bot.id.clone());
+    bot.db.save_bot(&allowed).unwrap();
+    bot.lead.busy(true);
+    bot.source.push(event("b", "dm", "42", "waits for idle"));
+    bot.source.push(event("c", "dm", "42", "also waits"));
+    assert_eq!(bot.poll().queued, 2);
+    // Taken off again. Without the Save's withdrawal, the claim itself refuses it.
+    let mut revoked = allowed.clone();
+    revoked.allowlist.clear();
+    bot.db.save_bot(&revoked).unwrap();
+    bot.lead.busy(false);
+    assert_eq!(bot.deliver(), 0, "the claim refuses it");
+    assert!(bot.lead.written.borrow().is_empty());
+    assert_eq!(
+        bot.db.withdraw_revoked(&bot.bot.id).unwrap(),
+        1,
+        "the other waits too"
+    );
+    assert!(bot.db.queued_mail_for("lead").unwrap().is_empty());
+    assert_eq!(
+        bot.db
+            .bot_events_in_state(&bot.bot.id, "revoked")
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(bot.deliver(), 0);
+}

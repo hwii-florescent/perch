@@ -95,7 +95,14 @@ pub(super) fn poll(
         fresh,
         ..Polled::default()
     };
-    decide(db, bot, kind, source, &mut polled)?;
+    // Decided by the bot as it is now: a Save while the fetch was blocked (a sender or the source
+    // taken off) is what decides, never the bot as it was when the fetch began.
+    let Some(bot) = db.bot(&bot.id).map_err(failed)? else {
+        return Ok(polled);
+    };
+    if bot.bot.sources.iter().any(|source| source.kind == kind) {
+        decide(db, &bot, kind, source, &mut polled)?;
+    }
     Ok(polled)
 }
 

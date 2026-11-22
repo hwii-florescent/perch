@@ -486,8 +486,17 @@ fn deliver_batch(
     let ids: Vec<String> = batch.iter().map(|item| item.id.clone()).collect();
     // A person's message, or one from outside Perch, is not an automatic wake, so it spends none.
     let lead = facts.is_lead && !outside;
+    // A bot's message from outside is claimed only if its bot still takes that sender and source.
+    let external = batch
+        .first()
+        .is_some_and(|item| item.kind == MailKind::External);
     let claim = || {
-        if !db.claim_mail(&ids).unwrap_or(false) {
+        let claimed = if external {
+            ids.len() == 1 && db.claim_external_mail(&ids[0]).unwrap_or(false)
+        } else {
+            db.claim_mail(&ids).unwrap_or(false)
+        };
+        if !claimed {
             return false;
         }
         if lead {

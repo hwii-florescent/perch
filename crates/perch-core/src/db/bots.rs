@@ -9,7 +9,8 @@ use crate::protocol::{BotAllowEntry, BotDraft, BotSource};
 /// restart or a catch-up that fetches it again changes nothing. `state`: `new` (not yet decided),
 /// `queued` (its mail, `mail_id`, waits for or reached the lead), `answered` (the turn it started
 /// ended and its reply was taken), `refused` (the sender is not on the allowlist) or `unresolved`
-/// (handed over, but Perch cannot show the lead read it: a receipt waits for the person).
+/// (handed over, but Perch cannot show the lead read it: a receipt waits for the person) or `revoked`
+/// (its sender or source was taken off the bot before it was handed over).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotEventRow {
     pub id: String,
@@ -82,6 +83,55 @@ pub enum EventQueued {
     Waiting,
     /// Another poll queued it first.
     Taken,
+}
+
+/// Whether the bot's message `mail_id` may still reach its receiver: its event is `queued`, its bot
+/// still has the receiver as lead, still has the event's source and still allows its sender.
+fn external_mail_allowed(conn: &Connection, mail_id: &str) -> anyhow::Result<bool> {
+    let found: Option<(String, String, String, String)> = conn
+        .query_row(
+            "SELECT e.bot_id, e.source, e.sender_id, m.target_session_id
+             FROM bot_events e JOIN agent_mail m ON m.id = e.mail_id
+             WHERE e.mail_id = ?1 AND e.state = 'queued'",
+            params![mail_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((bot_id, source, sender, target)) = found else {
+        return Ok(false);
+    };
+    let bot = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM bots WHERE id = ?1"),
+            params![bot_id],
+            row_of,
+        )
+        .optional()?;
+    Ok(bot.is_some_and(|bot| {
+        bot.lead_session_id.as_deref() == Some(target.as_str())
+            && bot.bot.sources.iter().any(|kind| kind.kind == source)
+            && crate::bots::allowed(&bot.bot, &source, &sender)
+    }))
+}
+
+/// Withdraw a bot's message that may no longer go: undelivered with the reason, its event `revoked`.
+/// Only mail still waiting changes.
+fn withdraw(conn: &Connection, mail_id: &str) -> rusqlite::Result<()> {
+    let now = now_millis();
+    let moved = conn.execute(
+        "UPDATE agent_mail SET state = 'undelivered',
+            reason = 'its sender or source is no longer one this bot takes', updated_at = ?2
+         WHERE id = ?1 AND state IN ('queued', 'held')",
+        params![mail_id, now],
+    )?;
+    if moved == 1 {
+        conn.execute(
+            "UPDATE bot_events SET state = 'revoked', updated_at = ?2
+             WHERE mail_id = ?1 AND state = 'queued'",
+            params![mail_id, now],
+        )?;
+    }
+    Ok(())
 }
 
 fn insert_bot_post(conn: &Connection, new: &NewBotPost<'_>) -> rusqlite::Result<String> {
@@ -681,6 +731,52 @@ impl HistoryDb {
         }
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Claim the bot's message `mail_id` for its one delivery only if it may still go: its event's bot
+    /// still leads with the mail's receiver, still reads that source and still allows that sender. A
+    /// message that may no longer go is withdrawn in the same transaction (`withdraw_revoked`). False:
+    /// it is not delivered, either way.
+    pub fn claim_external_mail(&self, mail_id: &str) -> anyhow::Result<bool> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let allowed = external_mail_allowed(&tx, mail_id)?;
+        let moved = if allowed {
+            tx.execute(
+                "UPDATE agent_mail SET state = 'delivering', reason = '', updated_at = ?2
+                 WHERE id = ?1 AND state = 'queued'",
+                params![mail_id, now_millis()],
+            )? == 1
+        } else {
+            withdraw(&tx, mail_id)?;
+            false
+        };
+        tx.commit()?;
+        Ok(moved)
+    }
+
+    /// After a bot's settings changed: every message of it still waiting in the queue whose sender or
+    /// source it no longer takes is withdrawn (its mail undelivered, its event `revoked`), so none
+    /// reaches the agent when it goes idle. Returns how many.
+    pub fn withdraw_revoked(&self, bot_id: &str) -> anyhow::Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let waiting: Vec<String> = tx
+            .prepare(
+                "SELECT m.id FROM bot_events e JOIN agent_mail m ON m.id = e.mail_id
+                 WHERE e.bot_id = ?1 AND e.state = 'queued' AND m.state IN ('queued', 'held')",
+            )?
+            .query_map(params![bot_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut withdrawn = 0;
+        for mail in waiting {
+            if !external_mail_allowed(&tx, &mail)? {
+                withdraw(&tx, &mail)?;
+                withdrawn += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(withdrawn)
     }
 
     /// Whether `lead` is answering a message from outside: one was handed to it (or is being) and
