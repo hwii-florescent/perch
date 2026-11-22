@@ -465,7 +465,8 @@ async fn run(
 /// only from the connection holding it) gets this connection's generation; with none held it stays null and the
 /// core refuses it.
 fn with_lease(frame: &mut serde_json::Value, input: Option<u64>) {
-    if let (Some(generation), true) = (input, frame.get("generation").is_some_and(|g| g.is_null())) {
+    if let (Some(generation), true) = (input, frame.get("generation").is_some_and(|g| g.is_null()))
+    {
         frame["generation"] = generation.into();
     }
 }
@@ -595,15 +596,22 @@ fn number(text: &str) -> Option<(u16, &str)> {
 mod tests {
     #[test]
     fn a_request_naming_the_lease_gets_this_connections_generation() {
-        let mut frame = serde_json::json!({"type": "suggestion.act", "generation": null, "cardId": "c"});
+        let mut frame =
+            serde_json::json!({"type": "suggestion.act", "generation": null, "cardId": "c"});
         with_lease(&mut frame, Some(7));
         assert_eq!(frame["generation"], 7);
         let mut other = serde_json::json!({"type": "context.send", "operationId": "o"});
         with_lease(&mut other, Some(7));
-        assert!(other.get("generation").is_none(), "a request that names none is left alone");
+        assert!(
+            other.get("generation").is_none(),
+            "a request that names none is left alone"
+        );
         let mut none = serde_json::json!({"generation": null});
         with_lease(&mut none, None);
-        assert!(none["generation"].is_null(), "no lease held: the core refuses it");
+        assert!(
+            none["generation"].is_null(),
+            "no lease held: the core refuses it"
+        );
     }
 
     use super::*;

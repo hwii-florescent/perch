@@ -201,7 +201,9 @@ fn main() {
                     continue;
                 }
                 if let Update::Suggestions(session_id) = update {
-                    workspace.update(cx, |workspace, cx| workspace.on_suggestions_changed(&session_id, cx));
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.on_suggestions_changed(&session_id, cx)
+                    });
                     continue;
                 }
                 if let Update::Files(message) = update {

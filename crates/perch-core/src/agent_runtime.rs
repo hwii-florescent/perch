@@ -2721,7 +2721,10 @@ mod tests {
         let adapter = adapter();
         let woke = || tokio::time::timeout(Duration::from_millis(50), adapter.nudged());
         adapter.note_terminal_input("s1", "claude");
-        assert!(woke().await.is_err(), "typing without Enter is not a command");
+        assert!(
+            woke().await.is_err(),
+            "typing without Enter is not a command"
+        );
         adapter.note_terminal_input("s1", "\r");
         assert!(woke().await.is_ok(), "Enter may have started an agent");
         adapter.nudge();

@@ -219,12 +219,32 @@ fn service_dry_run_prints_the_plan_and_writes_nothing() {
             .unwrap()
     };
     let core_path = core.to_string_lossy().into_owned();
-    let output = run(&["install", "--dry-run", "--port", "9001", "--core", &core_path]);
+    let output = run(&[
+        "install",
+        "--dry-run",
+        "--port",
+        "9001",
+        "--core",
+        &core_path,
+    ]);
     let said = text(&output);
     assert!(output.status.success(), "{said}");
-    assert!(said.contains("9001") && said.contains("perch-core"), "{said}");
-    assert!(said.contains(if cfg!(target_os = "macos") { "launchctl bootstrap" } else { "systemctl --user enable --now" }), "{said}");
-    let left: Vec<_> = std::fs::read_dir(&home).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(
+        said.contains("9001") && said.contains("perch-core"),
+        "{said}"
+    );
+    assert!(
+        said.contains(if cfg!(target_os = "macos") {
+            "launchctl bootstrap"
+        } else {
+            "systemctl --user enable --now"
+        }),
+        "{said}"
+    );
+    let left: Vec<_> = std::fs::read_dir(&home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
     assert_eq!(left, ["perch-core"], "a dry run writes nothing");
     assert_eq!(run(&["frobnicate"]).status.code(), Some(1));
     let none = run(&["install", "--dry-run", "--core", "/no/such/perch-core"]);

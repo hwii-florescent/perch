@@ -50,9 +50,7 @@ use crate::terminal::attach::FromCore;
 use crate::terminal::clipboard::{Clipboard, SystemClipboard};
 use crate::terminal::links::{open_in_system, Target};
 use crate::terminal::{Status, TerminalEvent, TerminalView};
-use crate::ui::{
-    hint, LaunchFailed, OpenSession, Sidebar, DIM_COLOR, SIDEBAR_BG, TITLE_COLOR,
-};
+use crate::ui::{hint, LaunchFailed, OpenSession, Sidebar, DIM_COLOR, SIDEBAR_BG, TITLE_COLOR};
 use crate::zoom::Zoom;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
@@ -2222,16 +2220,18 @@ impl Workspace {
             };
             let view = view.read(cx);
             let mut control = view.agent_control();
-            if ["label", "error"]
-                .iter()
-                .any(|key| !control[key].is_null())
+            if ["label", "error"].iter().any(|key| !control[key].is_null())
                 || control["sleeping"] == json!(true)
             {
                 control["id"] = json!(id);
                 want("agent-control", format!("agent-control#{id}"), control);
             }
             if let Some(props) = self.suggestions_wanted(&id) {
-                want("terminal-suggestions", format!("terminal-suggestions#{id}"), props);
+                want(
+                    "terminal-suggestions",
+                    format!("terminal-suggestions#{id}"),
+                    props,
+                );
             }
             if view.find_open() {
                 want(

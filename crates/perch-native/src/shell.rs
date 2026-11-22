@@ -515,13 +515,30 @@ mod tests {
         for name in theme::names() {
             let theme = theme::resolve(name);
             let tokens = Tokens::of(&theme);
-            let hex = |c: Rgba| format!("#{:02x}{:02x}{:02x}", (c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8);
-            assert_eq!(hex(tokens.pane_frame(true)), theme.token("overlay-0").unwrap(), "{name}");
+            let hex = |c: Rgba| {
+                format!(
+                    "#{:02x}{:02x}{:02x}",
+                    (c.r * 255.).round() as u8,
+                    (c.g * 255.).round() as u8,
+                    (c.b * 255.).round() as u8
+                )
+            };
+            assert_eq!(
+                hex(tokens.pane_frame(true)),
+                theme.token("overlay-0").unwrap(),
+                "{name}"
+            );
             assert_eq!(tokens.pane_frame(false), tokens.card, "{name}");
         }
-        let (dark, light) = (Tokens::of(&theme::resolve("perch")), Tokens::of(&theme::resolve("catppuccin-latte")));
+        let (dark, light) = (
+            Tokens::of(&theme::resolve("perch")),
+            Tokens::of(&theme::resolve("catppuccin-latte")),
+        );
         assert_ne!(dark.pane_frame(true), light.pane_frame(true));
-        assert!(light.pane_frame(true).r > 0.4, "a light theme's frame is not near black");
+        assert!(
+            light.pane_frame(true).r > 0.4,
+            "a light theme's frame is not near black"
+        );
     }
 
     #[test]

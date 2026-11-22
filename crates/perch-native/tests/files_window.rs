@@ -214,7 +214,12 @@ fn main() {
         .unwrap();
     let workspace = window.entity(&cx).unwrap();
     cx.update(|cx| mods::start_in(user.clone(), &workspace, window.into(), cx));
-    let mut rig = Rig { cx, window, asked, git_asks: Vec::new() };
+    let mut rig = Rig {
+        cx,
+        window,
+        asked,
+        git_asks: Vec::new(),
+    };
     rig.settle();
     rig.sent();
 
@@ -238,19 +243,33 @@ fn main() {
     // updating until the answer comes, and shows the Git snapshot then, with the file's mark.
     rig.settle();
     rig.sent();
-    let (ask, reply) = rig.git_asks.pop().expect("the explorer asks for the Git status");
+    let (ask, reply) = rig
+        .git_asks
+        .pop()
+        .expect("the explorer asks for the Git status");
     assert_eq!(ask["workspaceId"], "w1");
-    assert!(explorer_text(&mut rig).contains("Updating Git"), "before the answer");
+    assert!(
+        explorer_text(&mut rig).contains("Updating Git"),
+        "before the answer"
+    );
     reply
-        .send(Ok(json!({"status": {"workspaceId": "w1", "root": "/work", "branch": "main",
+        .send(Ok(
+            json!({"status": {"workspaceId": "w1", "root": "/work", "branch": "main",
             "entries": [{"path": "README.md", "index": "unmodified", "worktree": "modified",
-                "staged": false, "unstaged": true}]}})))
+                "staged": false, "unstaged": true}]}}),
+        ))
         .unwrap();
     rig.settle();
     let text = explorer_text(&mut rig);
-    assert!(text.contains("Git snapshot"), "the explorer shows its Git state: {text}");
+    assert!(
+        text.contains("Git snapshot"),
+        "the explorer shows its Git state: {text}"
+    );
     assert!(!text.contains("Git unavailable"), "{text}");
-    assert!(text.contains("\"M\""), "README.md is marked modified: {text}");
+    assert!(
+        text.contains("\"M\""),
+        "README.md is marked modified: {text}"
+    );
     let row = named(&records, "files-entry:README.md").unwrap_or_else(|| {
         let mut names: Vec<_> = records.iter().map(|r| r.name.to_string()).collect();
         names.sort();

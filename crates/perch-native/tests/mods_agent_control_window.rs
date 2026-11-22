@@ -321,13 +321,18 @@ fn main() {
             .any(|c| matches!(c, Command::DeleteSession { .. })),
         "an exit alone is not the end of the session"
     );
-    rig.say(&core, FromCore::Agent(agent(AgentState::Exited, true, false)));
+    rig.say(
+        &core,
+        FromCore::Agent(agent(AgentState::Exited, true, false)),
+    );
     rig.draw();
     let asked = rig.asked();
     assert_eq!(
         asked
             .iter()
-            .filter(|c| matches!(c, Command::DeleteSession { session_id, .. } if session_id == "alpha"))
+            .filter(
+                |c| matches!(c, Command::DeleteSession { session_id, .. } if session_id == "alpha")
+            )
             .count(),
         1,
         "the exited agent's session is deleted once: {asked:?}"
