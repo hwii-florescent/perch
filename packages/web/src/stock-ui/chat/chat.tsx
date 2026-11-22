@@ -73,6 +73,28 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   const [confirmFull, setConfirmFull] = useState(false);
   const [decisions, setDecisions] = useState(false);
   useEffect(() => { if (atBottom.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [snapshot, outbox]);
+  // A click that opens or folds something (a run, a roster) moves the end with no scroll event. Once it is drawn, the
+  // place is read again: the reader is followed exactly when the end is where they are, so output after opening the
+  // last run does not pull it away, and folding it at the end follows again. A click never scrolls.
+  const drawsNewest = useRef(true);
+  useEffect(() => {
+    let pressed = -1;
+    const press = (event: Event) => { pressed = list.current?.contains(event.target as Node) ? list.current.scrollHeight : -1; };
+    const reread = () => {
+      const height = pressed;
+      pressed = -1;
+      if (height < 0) return;
+      requestAnimationFrame(() => {
+        const el = list.current;
+        if (!el || el.scrollHeight === height) return;
+        atBottom.current = drawsNewest.current && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+        setShowBottom(!atBottom.current);
+      });
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("click", reread);
+    return () => { document.removeEventListener("pointerdown", press, true); document.removeEventListener("click", reread); };
+  }, []);
   useEffect(() => {
     const el = field.current;
     if (!el) return;
@@ -123,6 +145,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   const [win, setWin] = useState<DrawnWindow | null>(null);
   const { from, to } = windowOf(blocks, win);
   const atEnd = to >= blocks.length;
+  drawsNewest.current = atEnd;
   const keepPlace = useRef<{ height: number; top: number } | null>(null);
   const pendingJump = useRef<string | null>(null);
   const moveWindow = (next: DrawnWindow | null) => {
