@@ -15,6 +15,9 @@ on the owner. It is still not Orca's run, task and gate model. Plan: [Perch bots
 - **A bot is a named, always-running Perch session**: one agent CLI with its project, model, effort, instructions and
   memory, plus its sources. It is a lead like any other: it shows in the sidebar and has its chat and terminal.
   Perch does not restart a bot whose process ended or whose state is unknown; it shows it stopped with Start.
+  **Start resumes** the bot's own session (the same lead, its conversation and the agent's own resume, as the
+  sleeping banner's Resume agent does); a new session is made only when there is none to resume. Start stays refused
+  while the state is unknown.
 - **Sources** (all four in scope, in this order): Telegram and Slack, and schedules; then GitHub; then Linear.
 - **A message to a bot** arrives in its session as an ordinary message labelled with its source and sender
   ("Telegram · <name>"), under the existing delivery rules (idle agent, never over a draft or an open question).

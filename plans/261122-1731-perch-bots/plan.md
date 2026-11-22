@@ -64,6 +64,13 @@ fixes or rejects each finding with evidence before the next phase depends on it.
 
 Phases 3, 4 and 5 can run in parallel once 2 lands (separate connector files). 6 then 7, per the owner's order.
 
+## Follow-ups to phase 1
+
+- **Start resumes** (owner, 2026-11-22): `server/bots.rs` `start()` reuses the bot's lead session and wakes its agent
+  through the existing resume path (`agent_runtime.rs` `wake_cli`, as Resume agent does) instead of creating a new
+  session each time; a new session only when the old one is gone. Test: stop then Start keeps `lead_session_id` and
+  the provider session id. Done together with the phase 1 review's findings, after phase 2 lands (same files).
+
 ## Owner inputs needed
 
 - A test Telegram bot token (BotFather) and a test Slack app (Socket Mode on, app-level and bot tokens) for live
