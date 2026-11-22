@@ -1515,3 +1515,164 @@ fn live_slack_app_when_asked() {
         );
     }
 }
+
+#[test]
+fn a_thread_page_slack_refuses_is_asked_again_and_the_thread_is_caught_up_after_its_last_page() {
+    let floor = "1699990000.000000";
+    let root = json!({ "type": "message", "user": "U1", "ts": "1699980000.000000", "thread_ts": "1699980000.000000", "text": "<@UBOT> look", "reply_count": 2, "latest_reply": "1699995000.000000" });
+    let first = json!({ "type": "message", "user": "U1", "ts": "1699994000.000000", "thread_ts": "1699980000.000000", "text": "<@UBOT> first page" });
+    let second = json!({ "type": "message", "user": "U1", "ts": "1699995000.000000", "thread_ts": "1699980000.000000", "text": "<@UBOT> second page" });
+    let throttled = Arc::new(AtomicBool::new(false));
+    let once = throttled.clone();
+    let api = MockApi::start(move |call| {
+        if let Some(reply) = base_answers(call) {
+            return reply;
+        }
+        match (
+            call.method.as_str(),
+            call.form.get("cursor").map(String::as_str),
+        ) {
+            ("users.conversations", _) => ok(json!({ "channels": [{ "id": "C1" }] })),
+            ("conversations.history", _) => ok(json!({ "messages": [] })),
+            ("conversations.replies", None) => ok(json!({
+                "messages": [root.clone(), first.clone()],
+                "has_more": true,
+                "response_metadata": { "next_cursor": "r2" },
+            })),
+            ("conversations.replies", Some("r2")) if !once.swap(true, Ordering::SeqCst) => {
+                Reply::Throttled(1)
+            }
+            ("conversations.replies", Some("r2")) => ok(json!({ "messages": [second.clone()] })),
+            _ => Reply::Json(json!({ "ok": false, "error": "unknown_method" })),
+        }
+    });
+    let stored = json!({
+        "since": "1699000000.000000",
+        "seen": { "C1": floor },
+        "threads": { "C1/1699980000.000000": floor },
+    })
+    .to_string();
+    let source = catching_up(&api, &stored);
+    wait_until("page two refused", || throttled.load(Ordering::SeqCst));
+    wait_until("page one held", || {
+        source.inner.live.lock().unwrap().queue.len() == 1
+    });
+    assert!(
+        !caught_up(&source),
+        "the thread is not caught up while its page two waits"
+    );
+    let early = source.fetch(Some(&stored)).unwrap();
+    assert_eq!(
+        ids(&early.events),
+        ["C1:1699994000.000000"],
+        "page one is offered at once"
+    );
+    assert_eq!(
+        cursor_of(&early.cursor).seen["C1"],
+        floor,
+        "the conversation's seen stays until its thread is read"
+    );
+    wait_until("the catch-up", || caught_up(&source));
+    let fetched = source.fetch(Some(&stored)).unwrap();
+    assert_eq!(
+        ids(&fetched.events),
+        ["C1:1699994000.000000", "C1:1699995000.000000"]
+    );
+    let pages: Vec<Option<String>> = api
+        .calls("conversations.replies")
+        .iter()
+        .map(|call| call.form.get("cursor").cloned())
+        .collect();
+    assert_eq!(
+        pages,
+        [None, Some("r2".to_string()), Some("r2".to_string())],
+        "the refused page is asked again, not the thread from its start"
+    );
+    assert_eq!(cursor_of(&fetched.cursor).seen["C1"], "1699995000.000000");
+}
+
+#[test]
+fn a_close_mid_reply_lets_the_message_in_flight_stand_and_sends_no_more() {
+    let (entered, release) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (inside, go) = (entered.clone(), release.clone());
+    let api = MockApi::start(move |call| {
+        if call.method == "chat.postMessage" && !inside.swap(true, Ordering::SeqCst) {
+            while !go.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        ok(json!({ "ts": "1700000300.000000" }))
+    });
+    let source = Arc::new(SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    ));
+    let long = format!("{}tail", "a".repeat(MAX_TEXT));
+    let posting = {
+        let source = source.clone();
+        std::thread::spawn(move || {
+            let confirmed = Mutex::new(Vec::new());
+            let ended = source.post_reporting("C1/1.2", &long, None, 0, &|parts| {
+                confirmed.lock().unwrap().push(parts)
+            });
+            (ended, confirmed.into_inner().unwrap())
+        })
+    };
+    wait_until("the first message in flight", || {
+        entered.load(Ordering::SeqCst)
+    });
+    source.close();
+    assert!(
+        source.inner.tokens.lock().unwrap().is_none(),
+        "the tokens are let go at the close"
+    );
+    release.store(true, Ordering::SeqCst);
+    let ((ended, sent), confirmed) = posting.join().unwrap();
+    assert!(
+        matches!(&ended, Posted::Unknown(reason) if reason.contains("1 of the 2") && reason.contains(CLOSED)),
+        "{ended:?}"
+    );
+    assert_eq!(
+        (sent, confirmed),
+        (1, vec![1]),
+        "the message in flight stands"
+    );
+    std::thread::sleep(TICK);
+    assert_eq!(
+        api.calls("chat.postMessage").len(),
+        1,
+        "nothing after the close"
+    );
+}
+
+#[test]
+fn each_message_slack_confirms_is_reported_before_the_next_is_sent() {
+    let api = MockApi::start(|call| match call.form.get("text").map(String::as_str) {
+        Some("FAIL") => Reply::Status(500),
+        _ => ok(json!({ "ts": "1700000300.000000" })),
+    });
+    let source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    let reported = Mutex::new(Vec::new());
+    let text = format!("{}{}FAIL", "a".repeat(MAX_TEXT), "b".repeat(MAX_TEXT));
+    let (ended, sent) = source.post_reporting("C1", &text, None, 0, &|parts| {
+        reported
+            .lock()
+            .unwrap()
+            .push((parts, api.calls("chat.postMessage").len()))
+    });
+    assert!(matches!(ended, Posted::Unknown(_)), "{ended:?}");
+    assert_eq!(sent, 2);
+    assert_eq!(reported.into_inner().unwrap(), [(1, 1), (2, 2)]);
+}

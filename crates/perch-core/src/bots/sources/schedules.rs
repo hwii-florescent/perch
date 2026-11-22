@@ -321,10 +321,11 @@ fn due(schedules: &[Schedule], from: i64, to: i64, offset: &dyn Fn(i64) -> i64) 
         .collect()
 }
 
-/// The thread on the `kind` source of a schedule's target `id` (what the owner typed in Settings).
+/// The thread on the `kind` source of a schedule's target `id` (what the owner typed in Settings), or of the
+/// route a post's first attempt bound it to (`Source::bind`: a Telegram chat with its bot, `<bot>/chat:<chat>`).
 fn target_thread(kind: &str, id: &str) -> String {
     match kind {
-        crate::bots::sources::telegram::KIND => {
+        crate::bots::sources::telegram::KIND if !id.contains('/') => {
             format!("{}{id}", crate::bots::sources::telegram::CHAT_THREAD)
         }
         _ => id.to_string(),
@@ -375,14 +376,44 @@ impl<H: Host> Source for ScheduleSource<H> {
         self.post_from(thread_id, text, file, 0).0
     }
 
-    /// A run's reply goes to its target's own thread: a Telegram chat as `telegram::CHAT_THREAD` (no
-    /// message to answer), a Slack channel as its id; a Retry resumes where the target's post stopped.
     fn post_from(
         &self,
         thread_id: &str,
         text: &str,
         file: Option<&Path>,
         sent: usize,
+    ) -> (Posted, usize) {
+        self.post_reporting(thread_id, text, file, sent, &|_| {})
+    }
+
+    /// The target's own route now (`<kind>:<its bound thread>`): a Telegram chat bound to the Telegram bot set
+    /// at the reply's first attempt, so its Retry goes through that bot or not at all.
+    fn bind(&self, thread_id: &str) -> Result<String, String> {
+        let Some((kind, thread)) = thread_id.split_once(':') else {
+            return Ok(thread_id.to_string());
+        };
+        let Some(source) = self.host.target(kind).filter(|_| kind != KIND) else {
+            return Ok(thread_id.to_string());
+        };
+        let target = target_thread(kind, thread);
+        let bound = source.bind(&target)?;
+        Ok(if bound == target {
+            thread_id.to_string()
+        } else {
+            format!("{kind}:{bound}")
+        })
+    }
+
+    /// A run's reply goes to its target's own thread: a Telegram chat as `telegram::CHAT_THREAD` (no
+    /// message to answer), a Slack channel as its id; a Retry resumes where the target's post stopped,
+    /// and each part the target confirms is told to `confirmed`.
+    fn post_reporting(
+        &self,
+        thread_id: &str,
+        text: &str,
+        file: Option<&Path>,
+        sent: usize,
+        confirmed: &dyn Fn(usize),
     ) -> (Posted, usize) {
         let Some((kind, thread)) = thread_id.split_once(':') else {
             let none = "a schedule's reply has no chat or channel to go to";
@@ -394,7 +425,7 @@ impl<H: Host> Source for ScheduleSource<H> {
         }
         let thread = target_thread(kind, thread);
         match self.host.target(kind) {
-            Some(source) => source.post_from(&thread, text, file, sent),
+            Some(source) => source.post_reporting(&thread, text, file, sent, confirmed),
             None => (
                 Posted::Failed(format!("This bot has no {kind} source to post to")),
                 sent,

@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use tokio::sync::oneshot;
 
 mod schedules;
+mod telegram;
 
 /// A lead whose state the test sets, and every prompt written to it.
 struct Lead {
