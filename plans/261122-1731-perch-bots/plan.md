@@ -58,6 +58,10 @@ worktrees; the core holds every token and posts the agent's replies. Brainstorm 
 | 6 | [GitHub](./phase-06-github-connector.md) | 2 | pending |
 | 7 | [Linear](./phase-07-linear-connector.md) | 2 | pending |
 
+**Review gate (owner, 2026-11-22):** after each major phase, a Pi sub-session on `openai/gpt-6.2-sol` at high effort
+reviews the phase's commits read-only and writes `plans/reports/code-review-<date>-pi-bots-phase-<n>.md`; the lead
+fixes or rejects each finding with evidence before the next phase depends on it.
+
 Phases 3, 4 and 5 can run in parallel once 2 lands (separate connector files). 6 then 7, per the owner's order.
 
 ## Owner inputs needed
