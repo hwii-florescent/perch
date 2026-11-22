@@ -126,7 +126,10 @@ pub fn plan(verb: Verb, os: Os, home: &Path, uid: u32, core: &Path, port: u16) -
                 text: definition_text(os, core, port, home),
             },
             Step::Run(argv(&["systemctl", "--user", "daemon-reload"])),
-            Step::Run(argv(&["systemctl", "--user", "enable", "--now", &unit])),
+            Step::Run(argv(&["systemctl", "--user", "enable", &unit])),
+            // `enable --now` leaves a running unit alone, so a reinstall with another port or binary would
+            // keep the old process; restart starts an inactive unit too.
+            Step::Run(argv(&["systemctl", "--user", "restart", &unit])),
         ],
         (Verb::Install, Os::Mac) => vec![
             Step::Write {
@@ -286,7 +289,9 @@ mod tests {
     fn install_writes_the_definition_then_starts_it_on_each_platform() {
         let core = Path::new("/home/u/.local/bin/perch-core");
         let linux = plan(Verb::Install, Os::Linux, Path::new(HOME), 1000, core, 7788);
-        let [Step::Write { path, text }, Step::Run(reload), Step::Run(enable)] = &linux[..] else {
+        let [Step::Write { path, text }, Step::Run(reload), Step::Run(enable), Step::Run(restart)] =
+            &linux[..]
+        else {
             panic!("{linux:?}")
         };
         assert_eq!(
@@ -301,7 +306,12 @@ mod tests {
         assert_eq!(reload.join(" "), "systemctl --user daemon-reload");
         assert_eq!(
             enable.join(" "),
-            "systemctl --user enable --now perch-core.service"
+            "systemctl --user enable perch-core.service"
+        );
+        assert_eq!(
+            restart.join(" "),
+            "systemctl --user restart perch-core.service",
+            "an active unit is restarted onto the new port and binary; an inactive one starts"
         );
 
         let mac = plan(
