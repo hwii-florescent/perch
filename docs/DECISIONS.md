@@ -7,6 +7,35 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-22 — Perch bots: an always-running agent you message, whose jobs are sub-sessions (owner)
+
+Amends 2026-11-21 "Bots are a later feature": the bots track starts now, after the macOS release work that waits only
+on the owner. It is still not Orca's run, task and gate model. Plan: [Perch bots](../plans/261122-1731-perch-bots/plan.md).
+
+- **A bot is a named, always-running Perch session**: one agent CLI with its project, model, effort, instructions and
+  memory, plus its sources. It is a lead like any other: it shows in the sidebar and has its chat and terminal.
+  Perch does not restart a bot whose process ended or whose state is unknown; it shows it stopped with Start.
+- **Sources** (all four in scope, in this order): Telegram and Slack, and schedules; then GitHub; then Linear.
+- **A message to a bot** arrives in its session as an ordinary message labelled with its source and sender
+  ("Telegram · <name>"), under the existing delivery rules (idle agent, never over a draft or an open question).
+- **A job is a sub-session.** For real work the bot starts a sub-session in its own worktree. Each bot has an
+  **approval** setting, its own "leads may start without asking": Ask (each job is a Pending decisions card, the
+  default) or Start (admitted by the sub-session limits).
+- **Who can ask: an allowlist per bot**, as Orca's "Who can ask". Anyone else gets a short note to ask the owner
+  (privately where the source allows it) and nothing reaches the agent; the refusal is a row in the bot's chat.
+  Allowlisted text is still untrusted input to an agent that runs commands.
+- **Perch posts; the agent never holds a source's token.** The core keeps each token (the macOS Keychain, a 0600 file
+  on a Linux core) and posts the agent's final reply of the turn, read from the transcript Perch already keeps, to the
+  thread the message came from. A job's `perch report` is posted to the same thread. A mid-turn reply or a file goes
+  through `perch reply`. Perch replies only where a message came from, or to a channel set for a schedule. Each bot has
+  a **posting** setting: Post at once (default) or Hold in an outbox (each reply is a Pending decision: Post, Edit,
+  Discard). Every post is a row in the bot's chat; a failed or unconfirmed post shows Retry and is never re-sent alone.
+- **Runs on the person's own core, catching up.** No hosted service and no inbound port: Telegram by long polling
+  (kept 24 h by Telegram), Slack by Socket Mode with a history catch-up, GitHub and Linear by polling their APIs from
+  the last seen point, schedules by a local timer that runs a missed job once on wake. Webhooks through the person's
+  own relay are a later option, not a first slice.
+- **Out:** a hosted queue, an integrations catalog, bot-to-bot group channels, voice, computer use, agent-held tokens.
+
 ## 2026-11-21 — Subagent and sub-session are two words for two things (owner)
 
 Perch never uses one word for both, in the chat, the sidebar, tooltips, settings, docs or the prompt it gives agents.
