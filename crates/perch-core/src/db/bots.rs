@@ -951,6 +951,25 @@ impl HistoryDb {
         Ok(self.bot_posts_where("p.id = ?1", &[&id])?.pop())
     }
 
+    /// What a bot's chat shows, oldest first: its latest `limit` posts, and every one that still waits
+    /// for the person however old (held in the outbox, failed, unconfirmed, a message unresolved), so
+    /// newer receipts never push a Pending decision or a Retry out of reach.
+    pub fn bot_posts_shown(&self, bot_id: &str, limit: usize) -> anyhow::Result<Vec<BotPostRow>> {
+        self.bot_posts_where(
+            "p.bot_id = ?1 AND (p.state IN ('held', 'failed', 'unconfirmed', 'unresolved')
+                OR p.id IN (SELECT id FROM bot_posts WHERE bot_id = ?1
+                            ORDER BY created_at DESC, rowid DESC LIMIT ?2))
+             ORDER BY p.created_at, p.rowid",
+            &[&bot_id, &(limit as i64)],
+        )
+    }
+
+    /// Posts queued to go that no attempt claimed (the core stopped first), oldest first: safe to
+    /// send once, as nothing of them left Perch.
+    pub fn queued_bot_posts(&self) -> anyhow::Result<Vec<BotPostRow>> {
+        self.bot_posts_where("p.state = 'queued' ORDER BY p.created_at, p.rowid", &[])
+    }
+
     /// The bot's latest `limit` posts, oldest first.
     pub fn bot_posts(&self, bot_id: &str, limit: usize) -> anyhow::Result<Vec<BotPostRow>> {
         let mut rows = self.bot_posts_where(

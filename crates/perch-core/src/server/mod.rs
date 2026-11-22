@@ -845,6 +845,11 @@ pub async fn run(
     spawn_agent_lifecycle_task(state.clone());
     spawn_agent_turn_state_task(state.clone(), open_turns);
     tokio::spawn(agent_mail::run_deliveries(state.clone()));
+    // After the claimed posts above were made unconfirmed: what is still queued never left Perch.
+    {
+        let app = state.clone();
+        tokio::task::spawn_blocking(move || bot_engine::drain_queued_posts(&app));
+    }
     tokio::spawn(bot_engine::run_bot_sources(state.clone()));
     spawn_agent_hibernation_task(state.clone());
     spawn_filesystem_watch_task(state.clone());

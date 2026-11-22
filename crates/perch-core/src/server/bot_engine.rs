@@ -693,7 +693,7 @@ pub(super) fn posts_for_lead(app: &AppState, session_id: &str) -> Vec<BotPost> {
         return Vec::new();
     };
     app.db
-        .bot_posts(&bot.id, POSTS_SHOWN)
+        .bot_posts_shown(&bot.id, POSTS_SHOWN)
         .unwrap_or_default()
         .iter()
         .map(post_info)
@@ -859,6 +859,24 @@ pub(super) fn on_report(app: &AppState, child_session: &str, text: &str) {
         Ok(Some((bot, _))) => announce(app, &bot),
         Ok(None) => {}
         Err(error) => tracing::warn!(%error, "could not keep a bot job's report"),
+    }
+}
+
+/// At boot: a post queued when the last core stopped was never claimed, so nothing of it left Perch:
+/// it is sent now, once. (One claimed then is unconfirmed, `mark_posting_bot_posts_unconfirmed`, and
+/// waits for a person's Retry.) Blocking.
+pub(super) fn drain_queued_posts(app: &AppState) {
+    let posts = match app.db.queued_bot_posts() {
+        Ok(posts) => posts,
+        Err(error) => {
+            tracing::error!(%error, "could not read a bot's posts left queued");
+            return;
+        }
+    };
+    for post in posts {
+        if let Ok(Some(bot)) = app.db.bot(&post.bot_id) {
+            send_now(app, &bot, &post.id);
+        }
     }
 }
 

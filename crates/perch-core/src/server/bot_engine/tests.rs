@@ -876,3 +876,84 @@ fn a_revoked_sender_never_reaches_the_agent() {
     );
     assert_eq!(bot.deliver(), 0);
 }
+
+/// The chat shows an actionable post however many newer receipts came after it.
+#[test]
+fn an_old_post_that_waits_for_the_person_stays_shown() {
+    let bot = bot("outbox");
+    bot.source.push(event("a", "t", "42", "old question"));
+    bot.poll();
+    bot.deliver();
+    let held = answered_post(bot.end_turn("held reply"));
+    let event = bot
+        .db
+        .bot_event(held.event_row.as_deref().unwrap())
+        .unwrap()
+        .unwrap();
+    for n in 0..60 {
+        bot.db
+            .add_bot_post(&NewBotPost {
+                bot_id: &bot.bot.id,
+                event: &event,
+                kind: "refusal",
+                text: &format!("note {n}"),
+                file: None,
+                state: "posted",
+                reason: "",
+            })
+            .unwrap();
+    }
+    let shown = bot.db.bot_posts_shown(&bot.bot.id, POSTS_SHOWN).unwrap();
+    assert_eq!(shown.len(), POSTS_SHOWN + 1);
+    assert_eq!(shown[0].id, held.id, "oldest first, the held one kept");
+    assert_eq!(shown.last().unwrap().text, "note 59");
+}
+
+/// Through the real boot: a post queued but never claimed when the core stopped is sent once; one
+/// claimed then (`posting`) is unconfirmed and not sent.
+#[tokio::test]
+async fn at_boot_a_never_claimed_post_goes_once_and_a_claimed_one_waits_for_retry() {
+    let root = std::env::temp_dir().join(format!("perch-bot-boot-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (bot_id, queued, claimed) = {
+        let db = HistoryDb::open(root.join("history.sqlite")).unwrap();
+        let (project, _) = db
+            .create_project("local", &root.to_string_lossy(), Some("nest"), None)
+            .unwrap();
+        let id = db.save_bot(&draft(&project.id, "now")).unwrap();
+        db.record_bot_events(&id, "fake", &[event("a", "t", "42", "hi")], None)
+            .unwrap();
+        let event = db.bot_events_in_state(&id, "new").unwrap().remove(0);
+        let post = |text: &str| {
+            db.add_bot_post(&NewBotPost {
+                bot_id: &id,
+                event: &event,
+                kind: "reply",
+                text,
+                file: None,
+                state: "queued",
+                reason: "",
+            })
+            .unwrap()
+        };
+        let (queued, claimed) = (post("never claimed"), post("claimed"));
+        assert!(db
+            .move_bot_post(&claimed.id, &["queued"], "posting", "", None)
+            .unwrap());
+        (id, queued.id, claimed.id)
+    };
+    let (_, db) = super::super::sub_sessions::tests::boot(&root).await;
+    let state = |id: &str| db.bot_post(id).unwrap().unwrap().state;
+    for _ in 0..200 {
+        if state(&queued) != "queued" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(state(&queued), "posted");
+    assert_eq!(state(&claimed), "unconfirmed");
+    let source = FakeSource::in_dir(crate::bots::source::fake_dir().unwrap().join(&bot_id));
+    let texts: Vec<String> = source.posts().into_iter().map(|post| post.text).collect();
+    assert_eq!(texts, vec!["never claimed".to_string()]);
+    let _ = std::fs::remove_dir_all(&root);
+}
