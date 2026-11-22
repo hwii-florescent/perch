@@ -418,7 +418,7 @@ export function Markdown({ text }) {
   const key = useMemo(() => `chat-markdown-${++chatMarkdownKeys}`, []);
   useLayoutEffect(() => { markdown?.show(key, text ?? ""); }, [key, text]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => markdown?.release(key), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return createElement("div", { className: "message__markdown min-w-0", "data-perch-engine": "chat-markdown", "data-perch-key": key });
+  return createElement("div", { className: "message__markdown min-w-0", "data-testid": "chat-markdown", "data-perch-engine": "chat-markdown", "data-perch-key": key });
 }
 let markdownKeys = 0;
 /** The rendered preview of the live draft, in the web's box: the window's Markdown engine (`perch-markdown`, the

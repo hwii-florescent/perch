@@ -24,6 +24,9 @@ const UA_RULES = [
   ["body", { display: "block", margin: "8px" }],
   ["div, section, aside, p, nav, header, footer, main, ul, ol, li, form, label[hidden]", { display: "block" }],
   ["datalist, template, script, style, head, title", { display: "none" }],
+  // WebKit's `<details>`: a block, its summary a list item that starts with a disclosure marker (`describe.mjs`).
+  ["details", { display: "block" }],
+  ["summary", { display: "list-item" }],
   ["p", { "margin-top": "1em", "margin-bottom": "1em" }],
   ["strong, b", { "font-weight": "bold" }],
   ["em, i", { "font-style": "italic" }],

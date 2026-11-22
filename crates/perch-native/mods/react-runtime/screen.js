@@ -46,7 +46,7 @@ import { copyFor, files, naming, runningHost } from "./host.js";
 import { View, div, image, renderGeneration, reuse, unchanged } from "gpui-kit";
 import { ScrollHandle } from "gpui-base";
 import { close, inRegion as inRegionOf, props as screenProps, scale } from "perch";
-import { describeToGpui, mount, NAMED_ELEMENTS, sdk } from "./runtime.mjs";
+import { describeToGpui, mount, NAMED_ELEMENTS, SCROLL_AREAS, sdk } from "./runtime.mjs";
 
 // This folder's `@perch/sdk` calls the host of this folder's running copy, whichever screen loads after it.
 sdk.bindHost(runningHost);
@@ -163,7 +163,7 @@ export function screen(id, Component, options = {}) {
       this.mounts = 0;
       this.mountTree();
       // Where `scrollIntoView()` leaves its request (a handle can only be made here, not while drawing).
-      this.kit = { ...KIT, scroll: ScrollHandle.new() };
+      this.kit = { ...KIT, scrolls: Array.from({ length: SCROLL_AREAS }, () => ScrollHandle.new()) };
       copy.ready = true;
     }
 
@@ -232,7 +232,7 @@ export function screen(id, Component, options = {}) {
         // What the elements are built from: when it is what the last frame was built from (this frame only waits for
         // the catch-up, or something the screen read moved and changed nothing), the engine keeps that frame's
         // elements and no element is built again.
-        const look = [this.handle.description, scale(), this.handle.document?.scrollTarget ?? null];
+        const look = [this.handle.description, scale(), this.handle.document?.scrollTarget ?? null, this.handle.document?.scrollTo ?? null];
         const same = !!this.look && look.every((part, i) => part === this.look[i]);
         // `mode`: how the elements are wrapped for the keyboard, part of what the kept frame was built with.
         const draw = (mode, wrap) => {
@@ -242,7 +242,7 @@ export function screen(id, Component, options = {}) {
           const built = wrap(describeToGpui(this.handle.description, this.kit, this.handle, files, scale(), inRegion));
           // Only a build that finished is one to keep: one the engine cut off (its time budget) drew nothing. The build
           // took a `scrollIntoView()` request (the scroll target is cleared): that is not a change to build again for.
-          this.look = [look[0], look[1], this.handle.document?.scrollTarget ?? null];
+          this.look = [look[0], look[1], this.handle.document?.scrollTarget ?? null, this.handle.document?.scrollTo ?? null];
           this.mode = mode;
           return built;
         };

@@ -9,8 +9,8 @@ import * as reactDom from "./react-dom.mjs";
 import * as sdk from "./sdk.mjs";
 import { mount } from "./renderer.mjs";
 import { SCHEMA } from "./describe.mjs";
-import { describeToGpui, STYLE_KEYS } from "./gpui.mjs";
+import { describeToGpui, SCROLL_AREAS, STYLE_KEYS } from "./gpui.mjs";
 import NAMED_ELEMENTS from "virtual:perch-named-elements";
 
 /** The parity table's names by screen (`e2e/native-parity/named-elements.json`), for `mount`'s `names`. */
-export { React, jsxRuntime, reactDom, sdk, mount, SCHEMA, describeToGpui, STYLE_KEYS, NAMED_ELEMENTS };
+export { React, jsxRuntime, reactDom, sdk, mount, SCHEMA, describeToGpui, SCROLL_AREAS, STYLE_KEYS, NAMED_ELEMENTS };

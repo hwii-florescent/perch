@@ -190,7 +190,14 @@ export class HostElement extends Target {
   get clientWidth() { return this.getBoundingClientRect().width; }
   get clientHeight() { return this.getBoundingClientRect().height; }
   get scrollWidth() { return this.getBoundingClientRect().width; }
-  get scrollHeight() { return this.getBoundingClientRect().height; }
+  /** A scroll area's content height, once the engine has laid the area out (`scrollArea`); else the box's own. */
+  get scrollHeight() {
+    const area = this.ownerDocument?.scrollArea?.(this.id);
+    return area ? area.max + area.height : this.getBoundingClientRect().height;
+  }
+  /** How far the scroll area is scrolled; a write is drawn on the next frame (`toGpui`), past the end is the end. */
+  get scrollTop() { return this.ownerDocument?.scrollArea?.(this.id)?.top ?? this.ownerDocument?.scrollTopRequest?.(this.id) ?? 0; }
+  set scrollTop(top) { this.ownerDocument?.requestScrollTop?.(this, Number(top) || 0); }
   getClientRects() { return [this.getBoundingClientRect()]; }
   focus() { this.ownerDocument?.focus(this); }
   blur() { this.ownerDocument?.blur(this); }
@@ -208,6 +215,10 @@ export class HostElement extends Target {
    * Chromium do: a source that only selects (the tab strip's rename) expects the keyboard there. */
   select() { this.focus(); this.selectedAll = true; }
   setSelectionRange(start, end) { this.selectedAll = start === 0 && end >= this.value.length && end > 0; }
+  /** Where the selection starts and ends in a field, by that model: all of the text when it is selected, else the
+   * caret at the end (the chat's composer opens its slash and @file menus by the caret's place). */
+  get selectionStart() { return this.selectedAll ? 0 : this.value.length; }
+  get selectionEnd() { return this.value.length; }
   /** Asks the scroll area around this element to show it (`toGpui`, on the next frame: the engine scrolls by the
    * fewest pixels, as `{ inline: "nearest", block: "nearest" }`, whatever the options). */
   scrollIntoView() { if (this.ownerDocument) this.ownerDocument.scrollTarget = this; }
@@ -419,6 +430,12 @@ export class HostDocument extends Target {
     this.restyled();
     if (this.activeElement === element) this.activeElement = this.body;
   }
+  /** A `scrollTop` write, for the next frame's build of that scroll area (`toGpui` takes it): a new request, so the
+   * frame is built again though the tree is unchanged. */
+  requestScrollTop(element, top) {
+    this.scrollTo = { id: element.id, top };    this.restyled();
+  }
+  scrollTopRequest(id) { return this.scrollTo?.id === id ? this.scrollTo.top : undefined; }
   querySelectorAll(selector) { return queryBy(this.documentElement, selector); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   /** The element whose `id` prop is `id` (React's `useId` ids are not selectors). */
@@ -481,6 +498,7 @@ export function installGlobals(perch, target = globalThis) {
   target[GLOBALS] = globals;
   define(target, "DOMRect", DOMRect);
   define(target, "getComputedStyle", computedStyle);
+  if (typeof target.CSS?.escape !== "function") define(target, "CSS", { escape: cssEscape });
   if (typeof target.ResizeObserver !== "function") define(target, "ResizeObserver", HostResizeObserver);
   const navigator = target.navigator && typeof target.navigator === "object" ? target.navigator : {};
   if (!navigator.clipboard && perch.clipboard) {
@@ -488,6 +506,22 @@ export function installGlobals(perch, target = globalThis) {
   }
   if (!target.navigator) define(target, "navigator", navigator);
   return { document, window, globals };
+}
+
+/** `CSS.escape` (CSSOM's serialize-an-identifier): `value` as an identifier a selector reads as itself (the chat finds a
+ * find hit's row by `[data-block-id="${CSS.escape(id)}"]`). */
+export function cssEscape(value) {
+  const s = String(value);
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 0) out += "\uFFFD";
+    else if ((c >= 1 && c <= 0x1f) || c === 0x7f || (c >= 0x30 && c <= 0x39 && (i === 0 || (i === 1 && s[0] === "-")))) out += `\\${c.toString(16)} `;
+    else if (i === 0 && s === "-") out += "\\-";
+    else if (c >= 0x80 || c === 0x2d || c === 0x5f || (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) out += s[i];
+    else out += `\\${s[i]}`;
+  }
+  return out;
 }
 
 /** `getComputedStyle(element)`: the cascade's values for it (`HostDocument.computed`, which a mount gives), by their

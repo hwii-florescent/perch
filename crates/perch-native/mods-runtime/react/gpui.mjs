@@ -135,6 +135,51 @@ let layoutGroups = new Set();
 /** The nodes from a scroll area down to the element `scrollIntoView()` asked for, while the area's children are built
  * (see the area): none of them is the last build's element, so the element is built and shown. */
 let revealing = null;
+/** The handle of the scroll area `revealing` leads through. */
+let revealIn = null;
+/** How many scroll areas a screen keeps a position for at once (`kit.scrolls`, made in the view's `init`: a handle
+ * cannot be made while drawing). */
+export const SCROLL_AREAS = 8;
+let areaTick = 0;
+/** Scroll area `id`'s handle, from the kit's pool, and what it last held (`ids`, its drawn children). The document
+ * reads each area through it: `itemBounds` (a child's laid-out box) and `scrollArea` (`scrollTop`, `scrollHeight`).
+ * ponytail: with every handle in use, the area drawn longest ago gives its handle up (and its position) to the new one;
+ * more areas at once than `SCROLL_AREAS` would need handles made outside drawing, on demand. */
+function areaScroll(kit, handle, id) {
+  const pool = kit.scrolls ?? (kit.scroll ? [kit.scroll] : []);
+  if (!pool.length) return null;
+  const areas = (handle.areas ??= new Map());
+  let area = areas.get(id);
+  if (!area) {
+    const used = new Set([...areas.values()].map((a) => a.scroll));
+    let scroll = pool.find((s) => !used.has(s));
+    if (!scroll) {
+      const [oldest, was] = [...areas].reduce((a, b) => (b[1].seen < a[1].seen ? b : a));
+      areas.delete(oldest);
+      scroll = was.scroll;
+      scroll.set_scroll_top?.(0);
+    }
+    area = { scroll, ids: [], seen: 0 };
+    areas.set(id, area);
+  }
+  area.seen = ++areaTick;
+  const document = handle.document;
+  if (!document.scrollArea) {
+    document.itemBounds = (child) => {
+      for (const a of areas.values()) {
+        const at = a.ids.indexOf(child);
+        if (at >= 0) return a.scroll.item_bounds?.(at) ?? null;
+      }
+      return null;
+    };
+    // An area's position and extent once it is laid out; before that, none (a reading effect falls back to the box).
+    document.scrollArea = (of) => {
+      const now = areas.get(of)?.scroll.scroll_top?.();
+      return now?.height ? now : null;
+    };
+  }
+  return area;
+}
 /** The nodes under `node` down to the one with `id`, that one last; empty when it is not there. */
 function pathTo(node, id) {
   for (const child of node.children ?? []) {
@@ -267,7 +312,7 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   if (node.measure) el = el.measure(node.measure);
   if (revealing?.has(node.id) && !(node.children ?? []).some((child) => revealing.has(child.id))) {
     revealing = null;
-    el = el.reveal_in(kit.scroll);
+    el = el.reveal_in(revealIn);
   }
   // More parity names for the same element (two of the page's selectors find it).
   if (node.name && el.also_named) for (const name of node.also ?? []) el = el.also_named(name);
@@ -290,23 +335,26 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   // `scrollIntoView()`: the scroll area holding the element scrolls just enough to show it, and not at all when it is
   // in view (the web's `block: "nearest"`), by the element's own box: a row deep in a list scrolls to the row, not to
   // the top of the list around it (which put a file tree back at its top on every click). The element is drawn below
-  // (`revealing`). ponytail: the kit's one `ScrollHandle` (`kit.scroll`) serves the first scroll area asked; a second
-  // one would need a handle per area.
-  if (kit.scroll && (node.style.overflow_x === "scroll" || node.style.overflow_y === "scroll")) {
-    const target = handle.document?.scrollTarget;
+  // (`revealing`). Each area has its own `ScrollHandle` (`areaScroll`), so a small area drawn first (the chat's
+  // prompt rail) does not leave the transcript without a position to read or write.
+  const area = (node.style.overflow_x === "scroll" || node.style.overflow_y === "scroll") && handle.document ? areaScroll(kit, handle, node.id) : null;
+  if (area) {
+    const { scroll } = area;
+    const target = handle.document.scrollTarget;
     const at = target ? (node.children ?? []).filter(drawn).findIndex((child) => holds(child, target.id)) : -1;
-    if (at >= 0 && (handle.scroller ?? node.id) === node.id) {
+    if (at >= 0) {
       handle.document.scrollTarget = null;
-      handle.scroller = node.id;
       revealing = new Set(pathTo(node, target.id).map((on) => on.id));
+      revealIn = scroll;
     }
-    // Before any area asks, the first one drawn takes the handle, so its children's boxes are known.
-    handle.scroller ??= node.id;
-    if (handle.scroller === node.id && handle.document) {
-      el = el.track_scroll(kit.scroll);
-      // Where the engine laid its children out, for `getBoundingClientRect` (a menu anchored to one, opened by a key).
-      const ids = (node.children ?? []).filter(drawn).map((child) => child.id);
-      handle.document.itemBounds = (id) => (ids.includes(id) ? kit.scroll.item_bounds?.(ids.indexOf(id)) ?? null : null);
+    el = el.track_scroll(scroll);
+    // Where the engine laid its children out, for `getBoundingClientRect` (a menu anchored to one, opened by a key).
+    area.ids = (node.children ?? []).filter(drawn).map((child) => child.id);
+    // A `scrollTop` write, taken here and drawn this frame.
+    const request = handle.document.scrollTo;
+    if (request?.id === node.id && scroll.set_scroll_top) {
+      handle.document.scrollTo = null;
+      scroll.set_scroll_top(request.top);
     }
   }
 
