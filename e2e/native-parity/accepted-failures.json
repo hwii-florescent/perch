@@ -112,6 +112,30 @@
     {
       "state": "files/pdf-card/light",
       "reason": "The header's path title is flex-1: natively it shares the row with two buttons (Quick Look, Open with Default App, the approved native media design) where the web has one Download link, so it is 146 px narrower; every other named element matches."
+    },
+    {
+      "state": "chat/find/dark",
+      "reason": "GPUI rounds each measured text box to a device pixel (vendor/gpui-pre/src/taffy.rs); positions drift at most 4 px down a long stack; sizes within 1 px; owner accepted 2026-11-21"
+    },
+    {
+      "state": "chat/find/light",
+      "reason": "GPUI rounds each measured text box to a device pixel (vendor/gpui-pre/src/taffy.rs); positions drift at most 4 px down a long stack; sizes within 1 px; owner accepted 2026-11-21"
+    },
+    {
+      "state": "chat/inline-diff/dark",
+      "reason": "GPUI rounds each measured text box to a device pixel (vendor/gpui-pre/src/taffy.rs); positions drift at most 4 px down a long stack; sizes within 1 px; owner accepted 2026-11-21"
+    },
+    {
+      "state": "chat/inline-diff/light",
+      "reason": "GPUI rounds each measured text box to a device pixel (vendor/gpui-pre/src/taffy.rs); positions drift at most 4 px down a long stack; sizes within 1 px; owner accepted 2026-11-21"
+    },
+    {
+      "state": "chat/transcript/dark",
+      "reason": "GPUI rounds each measured text box to a device pixel (vendor/gpui-pre/src/taffy.rs); positions drift at most 4 px down a long stack; sizes within 1 px; owner accepted 2026-11-21"
+    },
+    {
+      "state": "chat/transcript/light",
+      "reason": "GPUI rounds each measured text box to a device pixel (vendor/gpui-pre/src/taffy.rs); positions drift at most 4 px down a long stack; sizes within 1 px; owner accepted 2026-11-21"
     }
   ]
 }
