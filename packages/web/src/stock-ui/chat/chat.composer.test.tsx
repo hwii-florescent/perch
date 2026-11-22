@@ -138,3 +138,14 @@ it("a ready chat is the transcript and the composer: no toolbar status, no sub-s
   }
   await unmount(host);
 });
+
+it("a lost connection shows above the composer, outside the scrolled transcript", async () => {
+  const host = await mount();
+  await act(async () => usePerchStore.setState({ connected: false }));
+  const now = host.querySelector<HTMLElement>("[data-testid=native-cli-now]")!;
+  expect(now.dataset.tone).toBe("alert");
+  expect(now.getAttribute("role")).toBe("alert");
+  expect(now.textContent).toBe("Reconnecting…");
+  expect(now.closest(".chat__list")).toBeNull();
+  await unmount(host);
+});

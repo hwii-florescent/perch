@@ -183,9 +183,9 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         {chat.ranCommand && !error && <div className={ROW} role="status" data-testid="native-cli-command-ran"><span className="min-w-0 truncate">Ran <code>{chat.ranCommand}</code> in the CLI. Its output is in Terminal.</span>
           <button type="button" className={cn(buttonClass({ size: "sm" }), "ml-auto")} onClick={chat.dismissRanCommand}>Dismiss</button></div>}
         {/* How the CLI stands now; nothing while it is ready (the send button says so). */}
-        {now && <div className={cn("flex min-w-0 items-center gap-1.5 px-1.5 text-[12px]", now.tone === "needs" ? "text-yellow" : now.tone === "alert" ? "text-red" : "text-subtext-0")}
-          role={now.tone === "alert" ? "alert" : "status"} aria-live={now.tone === "alert" ? undefined : "polite"} data-testid="native-cli-now" data-tone={now.tone}>
-          <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", now.tone === "needs" ? "bg-yellow" : now.tone === "alert" ? "bg-red" : "bg-accent")} />
+        {now && now.tone !== "alert" && <div className={cn("flex min-w-0 items-center gap-1.5 px-1.5 text-[12px]", now.tone === "needs" ? "text-yellow" : "text-subtext-0")}
+          role="status" aria-live="polite" data-testid="native-cli-now" data-tone={now.tone}>
+          <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", now.tone === "needs" ? "bg-yellow" : "bg-accent")} />
           <span className="shrink-0">{now.text}</span>
           {now.detail && <><span aria-hidden className="opacity-60">·</span><span className="min-w-0 truncate" data-testid="native-cli-working">{now.detail}</span></>}
         </div>}
@@ -207,6 +207,11 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     </div>
     {error && <div className="terminal__cli-error" role="alert">{error} {!snapshot && !exited && <button type="button" onClick={chat.reconnect}>Reconnect UI</button>}</div>}
     <div className="shrink-0 px-4 pt-1 pb-3">
+    {/* Connection lost or the CLI gone: the now line's alert, kept in view above the composer however far the
+        transcript is scrolled. */}
+    {now?.tone === "alert" && <div className={cn(CHAT_COLUMN, "mb-1.5 flex-row items-center gap-1.5 px-1.5 text-[12px] text-red")} role="alert" data-testid="native-cli-now" data-tone="alert">
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-red" /><span>{now.text}</span>
+    </div>}
     <ChipRow tasks={snapshot?.transcript?.tasks} decisions={decisionCount} onDecisions={() => setDecisions(true)} />
     <form className={cn("chat__input relative", CHAT_COLUMN, CHAT_INPUT)} onSubmit={(event) => { event.preventDefault(); if (sendable.action === "stop") void chat.stop(); else void chat.send(); }}
       onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
@@ -260,7 +265,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
       </div>}
     </form>
     </div>
-    {decisions && decisionCount > 0 && <DecisionsDialog cards={chat.suggestions.cards} canAct={controlling && connected} onAct={chat.suggestions.act} onClose={() => { setDecisions(false); field.current?.focus(); }}
+    {/* Open until closed, or until nothing waits (the dialog closes itself then), so it never reopens by itself. */}
+    {decisions && <DecisionsDialog cards={chat.suggestions.cards} canAct={controlling && connected} onAct={chat.suggestions.act} onClose={() => { setDecisions(false); field.current?.focus(); }}
       inbound={{ state: chat.inbound.state, act: chat.inbound.act, onOpen: chat.openSession }} onSendHere={chat.suggestions.sendHere} />}
     {confirmFull && <ConfirmDialog message="Full access lets the agent edit any file and run commands, with network access, without asking you. It applies to this session only." confirmLabel="Allow full access"
       onCancel={() => setConfirmFull(false)} onConfirm={() => { setConfirmFull(false); void chat.options?.change("mode", "full-access"); }} />}

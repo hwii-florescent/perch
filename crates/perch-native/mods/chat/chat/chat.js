@@ -315,16 +315,16 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                         })
                                     ]
                                 }),
-                                now && _jsxs("div", {
-                                    className: cn("flex min-w-0 items-center gap-1.5 px-1.5 text-[12px]", now.tone === "needs" ? "text-yellow" : now.tone === "alert" ? "text-red" : "text-subtext-0"),
-                                    role: now.tone === "alert" ? "alert" : "status",
-                                    "aria-live": now.tone === "alert" ? undefined : "polite",
+                                now && now.tone !== "alert" && _jsxs("div", {
+                                    className: cn("flex min-w-0 items-center gap-1.5 px-1.5 text-[12px]", now.tone === "needs" ? "text-yellow" : "text-subtext-0"),
+                                    role: "status",
+                                    "aria-live": "polite",
                                     "data-testid": "native-cli-now",
                                     "data-tone": now.tone,
                                     children: [
                                         _jsx("span", {
                                             "aria-hidden": true,
-                                            className: cn("size-1.5 shrink-0 rounded-full", now.tone === "needs" ? "bg-yellow" : now.tone === "alert" ? "bg-red" : "bg-accent")
+                                            className: cn("size-1.5 shrink-0 rounded-full", now.tone === "needs" ? "bg-yellow" : "bg-accent")
                                         }),
                                         _jsx("span", {
                                             className: "shrink-0",
@@ -410,6 +410,19 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
             _jsxs("div", {
                 className: "shrink-0 px-4 pt-1 pb-3",
                 children: [
+                    now?.tone === "alert" && _jsxs("div", {
+                        className: cn(CHAT_COLUMN, "mb-1.5 flex-row items-center gap-1.5 px-1.5 text-[12px] text-red"),
+                        role: "alert",
+                        "data-testid": "native-cli-now",
+                        "data-tone": "alert",
+                        children: [
+                            _jsx("span", {
+                                "aria-hidden": true,
+                                className: "size-1.5 shrink-0 rounded-full bg-red"
+                            }),
+                            _jsx("span", { children: now.text })
+                        ]
+                    }),
                     _jsx(ChipRow, {
                         tasks: snapshot?.transcript?.tasks,
                         decisions: decisionCount,
@@ -624,7 +637,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                     })
                 ]
             }),
-            decisions && decisionCount > 0 && _jsx(DecisionsDialog, {
+            decisions && _jsx(DecisionsDialog, {
                 cards: chat.suggestions.cards,
                 canAct: controlling && connected,
                 onAct: chat.suggestions.act,
