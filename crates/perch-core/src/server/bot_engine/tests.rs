@@ -965,8 +965,8 @@ async fn at_boot_a_never_claimed_post_goes_once_and_a_claimed_one_waits_for_retr
     };
     let (_, db) = super::super::sub_sessions::tests::boot(&root).await;
     let state = |id: &str| db.bot_post(id).unwrap().unwrap().state;
-    for _ in 0..200 {
-        if state(&queued) != "queued" {
+    for _ in 0..500 {
+        if !matches!(state(&queued).as_str(), "queued" | "posting") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
