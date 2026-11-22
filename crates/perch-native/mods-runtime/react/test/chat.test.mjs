@@ -38,7 +38,8 @@ function host(snapshot) {
     messages: [...feed.lists.messages].map(([k, [v]]) => [k, v]), blocks: [...feed.lists.blocks].map(([k, [v]]) => [k, v]) });
   let made = null;
   const store = { connected: true, sessions: [{ id: "s1", hostId: "local", cwd: "/code/x", workspaceId: "w1" }], workspaceProjects: [], capabilities: ["agent.ui.get"], hostCapabilities: {} };
-  const view = { live: true, controlling: true, inputElsewhere: false, canTakeControl: false, taking: false, exited: false, lifecycle: null };
+  let view = { live: true, controlling: true, inputElsewhere: false, canTakeControl: false, taking: false, exited: false, down: false, lifecycle: null };
+  const setView = (patch) => { view = { ...view, ...patch }; for (const listener of [...listeners]) listener(); };
   const perch = {
     isMac: true, render() {}, error: (e) => { throw e; },
     subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); },
@@ -46,12 +47,13 @@ function host(snapshot) {
     chatParts: (_s, _p, list, keys) => { reads.push(...keys); return keys.map((k) => [k, ...feed.lists[list].get(k)]); },
     chatStore: () => store,
     chatView: () => view,
+    chatBroadcasts: () => ({ seq: 0, messages: [] }),
     chatTakeControl: () => {},
     chatExchange: async (_s, frame) => { sent.push(frame); return { type: frame.type === "agent.ui.get" ? "agent.ui.snapshot" : "agent.ui.result", sessionId: "s1", providerId: "claude" }; },
     command: () => true,
     markdown: { show() {}, release() {} },
   };
-  return { perch, apply, reads, sent };
+  return { perch, apply, reads, sent, setView };
 }
 
 function snapshot(turns, tail = "") {
@@ -100,4 +102,27 @@ test("the chat draws the feed's transcript and reads only what changed", async (
     await settle();
     assert.equal(again.globals.document.querySelectorAll('[data-native-role="user"]').length, 3, "drawn again with no new snapshot");
   } finally { again.unmount?.(); }
+});
+
+test("the chat says it is reconnecting while its terminal alone is down, and keeps the transcript", async () => {
+  const { runtime } = await loadSidebar();
+  const Chat = (await import(pathToFileURL(path.join(repo, "crates/perch-native/mods/chat/chat/main.js")).href)).default;
+  const { createElement: h } = await import("react");
+  const { perch, setView } = host(snapshot(2));
+  globalThis.perch = perch;
+  const handle = runtime.mount(perch, () => h(Chat, { sessionId: "s1", providerId: "claude" }), { container: { display: "flex", width: 600, height: 800 } });
+  try {
+    await settle();
+    const document = handle.globals.document;
+    const state = () => document.querySelector('[data-testid="native-cli-chat"]').getAttribute("data-state");
+    assert.equal(state(), "ready");
+    setView({ live: false, controlling: false, down: true });
+    await settle();
+    assert.equal(state(), "reconnecting", "the terminal's own drop is a lost connection");
+    assert.equal(document.querySelectorAll('[data-native-role="user"]').length, 2, "the transcript stays");
+    setView({ live: true, controlling: true, down: false });
+    await settle();
+    assert.equal(state(), "ready", "attached again");
+    assert.equal(document.querySelectorAll('[data-native-role="user"]').length, 2);
+  } finally { handle.unmount?.(); }
 });

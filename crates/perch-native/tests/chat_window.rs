@@ -31,11 +31,19 @@ fn message(value: Value) -> ServerMessage {
 
 /// A Claude session `alpha` on this computer, whose core shows agents' conversations; the view is `chat_mode`.
 fn state(chat_mode: &str) -> State {
+    state_with(
+        chat_mode,
+        &["workspace.snapshot", "agent.ui.get", "agent.ui.options"],
+    )
+}
+
+/// [`state`] with a core that advertises `capabilities`.
+fn state_with(chat_mode: &str, capabilities: &[&str]) -> State {
     let mut state = State::default();
     state.connect();
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
-        "capabilities": ["workspace.snapshot", "agent.ui.get", "agent.ui.options"]})));
+        "capabilities": capabilities})));
     state.apply(&message(json!({"type": "session.list", "sessions": [
         {"id": "alpha", "title": "alpha", "cwd": "/work", "createdAt": 0, "status": "idle",
          "hostId": "local", "cliProviderId": "claude", "cliStarted": true}]})));
@@ -242,6 +250,8 @@ fn main() {
     attachments(&mut rig, &scratch);
     picker(&mut rig, &scratch);
     message_pictures(&mut rig);
+    terminal_drop(&mut rig);
+    decisions(&mut rig);
     println!("chat window: ok");
     let _ = std::fs::remove_dir_all(&scratch);
 }
@@ -383,6 +393,134 @@ fn picker(rig: &mut Rig, scratch: &std::path::Path) {
     assert_eq!(uploads.borrow()[0]["sessionId"], "alpha");
     assert_eq!(rig.count("native-cli-attachment-remove"), before + 1, "and shows as a chip above the composer");
     println!("chat picker: ok");
+}
+
+/// What the chat's terminal says of itself (`TerminalView::chat_view`): attached and typing, or `down`.
+fn view(live: bool, down: bool) -> Value {
+    json!({"live": live, "controlling": live, "inputElsewhere": false, "canTakeControl": false, "taking": false,
+        "exited": false, "down": down, "lifecycle": null})
+}
+
+/// The agent's terminal connection drops while the window's stays up: the transcript stays, the chat says it is
+/// reconnecting (`native-cli-now`'s alert) until the terminal is attached again, and nothing is shown as Ready.
+fn terminal_drop(rig: &mut Rig) {
+    rig.show(state("ui"));
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_chat_view("alpha", view(true, false));
+        perch.flush(cx);
+    });
+    rig.feed(transcript(""));
+    assert_eq!(
+        rig.count("chat-now"),
+        0,
+        "an attached CLI at rest says nothing"
+    );
+    let set = |rig: &mut Rig, view: Value| {
+        rig.cx.update(|cx| {
+            let perch = cx.global::<WindowMods>().perch.clone();
+            perch.set_chat_view("alpha", view);
+            perch.flush(cx);
+        });
+        rig.draw();
+    };
+    set(rig, view(false, true));
+    assert_eq!(rig.error(), None);
+    assert_eq!(
+        rig.count("chat-now"),
+        1,
+        "the terminal alone dropped: the chat says it is reconnecting"
+    );
+    assert_eq!(
+        rig.count("copy-message"),
+        2,
+        "the transcript stays while it is"
+    );
+    set(rig, view(true, false));
+    assert_eq!(rig.count("chat-now"), 0, "attached again: nothing to say");
+    assert_eq!(rig.count("copy-message"), 2, "the same transcript");
+    println!("chat terminal drop: ok");
+}
+
+/// The Pending decisions chip follows the core's broadcasts after the chat is open: a lead's suggestion and a held
+/// message arrive, and go when they are answered elsewhere, with no remount.
+fn decisions(rig: &mut Rig) {
+    let cards = Rc::new(RefCell::new(json!([])));
+    let held = Rc::new(RefCell::new(json!([])));
+    let unanswered = Rc::new(RefCell::new(Vec::new()));
+    let (seen_cards, seen_held) = (cards.clone(), held.clone());
+    rig.show(state_with(
+        "ui",
+        &[
+            "workspace.snapshot",
+            "agent.ui.get",
+            "agent.ui.options",
+            "suggestions.v1",
+            "inbound.v1",
+        ],
+    ));
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_chat_view("alpha", view(true, false));
+        perch.set_asker(Rc::new(move |kind: &str, args: &Value| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            match (kind, args["type"].as_str()) {
+                ("chat.exchange", Some("suggestions.get")) => {
+                    let _ = tx.send(Ok(json!({"type": "suggestions.state", "sessionId": "alpha", "cards": seen_cards.borrow().clone()})));
+                }
+                ("chat.exchange", Some("inbound.get")) => {
+                    let _ = tx.send(Ok(json!({"type": "inbound.state", "sessionId": "alpha", "mode": "hold", "held": seen_held.borrow().clone()})));
+                }
+                _ => unanswered.borrow_mut().push(tx),
+            }
+            rx
+        }));
+        perch.flush(cx);
+    });
+    rig.feed(transcript(""));
+    rig.draw();
+    assert_eq!(
+        rig.count("chat-decisions-chip"),
+        0,
+        "nothing waits when the chat opens"
+    );
+
+    let card = |state: &str| json!([{"id": "c1", "items": [{"id": "s1", "state": state}]}]);
+    *cards.borrow_mut() = card("pending");
+    rig.ws(|ws, _, cx| ws.on_suggestions_changed("alpha", cx));
+    rig.draw();
+    assert_eq!(
+        rig.count("chat-decisions-chip"),
+        1,
+        "a suggestion the lead made after the chat opened shows"
+    );
+    *cards.borrow_mut() = card("dismissed");
+    rig.ws(|ws, _, cx| ws.on_suggestions_changed("alpha", cx));
+    rig.draw();
+    assert_eq!(
+        rig.count("chat-decisions-chip"),
+        0,
+        "and goes when it is answered elsewhere"
+    );
+
+    *held.borrow_mut() = json!([{"id": "m1"}]);
+    rig.ws(|ws, _, cx| ws.on_inbound_changed("alpha", cx));
+    rig.draw();
+    assert_eq!(
+        rig.count("chat-decisions-chip"),
+        1,
+        "a message another session sent shows"
+    );
+    *held.borrow_mut() = json!([]);
+    rig.ws(|ws, _, cx| ws.on_inbound_changed("alpha", cx));
+    rig.draw();
+    assert_eq!(
+        rig.count("chat-decisions-chip"),
+        0,
+        "and goes when it is delivered or discarded"
+    );
+    assert_eq!(rig.error(), None);
+    println!("chat decisions: ok");
 }
 
 /// A PNG of one colour, `size` pixels square.

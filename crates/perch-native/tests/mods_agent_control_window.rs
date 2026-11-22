@@ -268,6 +268,13 @@ fn main() {
     rig.view(|v, _| v.expect_reconnect(true));
     rig.say(&core, FromCore::Disconnected("the core went away".into()));
     assert_eq!(label(&mut rig), "Reconnecting\u{2026}");
+    // The chat reads the same drop, though the window's own connection may be fine.
+    let down = |rig: &mut Rig| rig.view(|v, _| v.chat_view()["down"].clone());
+    assert_eq!(
+        down(&mut rig),
+        json!(true),
+        "the chat says the terminal's connection is down"
+    );
     let control = rig.view(|v, _| v.agent_control());
     assert_eq!(control["control"]["disabled"], true);
     assert_eq!(
@@ -283,10 +290,16 @@ fn main() {
     // An attach the core refused: the chip says the agent is unavailable, with Retry CLI and the
     // core's reason on the error line. Only the click attaches again.
     let (_to_core, core) = rig.link(agent(AgentState::Idle, true, false));
+    assert_eq!(
+        down(&mut rig),
+        json!(false),
+        "attached again: the drop is over"
+    );
     rig.say(
         &core,
         FromCore::Failed("the session is no longer available".into()),
     );
+    assert_eq!(down(&mut rig), json!(false), "a refusal is not a drop");
     assert_eq!(label(&mut rig), "Agent unavailable");
     let drawn = rig.drawn();
     assert!(

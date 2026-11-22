@@ -445,8 +445,11 @@ declare module "perch" {
   /** What the web's chat reads of its store: `connected`, `sessions`, `workspaceProjects`, `capabilities`, `hostCapabilities`. */
   export function chatStore(): Record<string, unknown>;
   /** The terminal of session `sessionId`'s tab as its chat sees it: `live`, `controlling`, `inputElsewhere`, `canTakeControl`,
-   * `taking`, `exited` and `lifecycle`. */
+   * `taking`, `exited`, `down` (its own connection dropped and is not attached again) and `lifecycle`. */
   export function chatView(sessionId: string): Record<string, unknown>;
+  /** What the core broadcast to the window with no request of a chat's (`suggestions.changed`, `inbound.changed`) since
+   * broadcast `after`: `{ seq, messages }`; no messages for a null `after`, which only learns `seq`. */
+  export function chatBroadcasts(after: number | null): { seq: number; messages: Record<string, unknown>[] };
   /** Takes the input of session `sessionId`'s terminal, as its Take control does. */
   export function chatTakeControl(sessionId: string): void;
   /** Sends one of the chat's messages (`agent.ui.*`, `crew.*`, `suggestion*`, `inbound.*`, `git.*`, `fs.search`,

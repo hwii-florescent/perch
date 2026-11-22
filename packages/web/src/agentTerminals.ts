@@ -125,6 +125,11 @@ socket.onConnectionChange((connected) => {
   ownClientId = undefined;
 });
 
+/** Whether the transport this chat's terminal rides on is up. Here it is the page's one socket, which the store's
+ * `connected` already says; the native client's terminal has a connection of its own that can drop alone
+ * (`crates/perch-native/mods-runtime/react/chat/agent-terminals.mjs`). */
+export const useAgentTerminalLive = (_sessionId: string): boolean => true;
+
 export function agentInputGeneration(terminalId: string): number | undefined {
   return views.get(terminalId)?.leases.input?.generation;
 }

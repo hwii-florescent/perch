@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentLifecycleStatus, GitDiffFile, NativeUiSnapshot } from "@perch/shared";
 import { usePerchStore } from "./store";
-import { agentInputGeneration, openAgentTerminal } from "./agentTerminals";
+import { agentInputGeneration, openAgentTerminal, useAgentTerminalLive } from "./agentTerminals";
 import { requestNativeUi, subscribeNativeUi } from "./nativeUi";
 import { socket } from "./ws";
 import { deliveryFor, useSendWhileWorking } from "./chatSend";
@@ -43,7 +43,9 @@ export function useNativeChat({ sessionId, providerId, terminalProviderId = prov
   listRef?: RefObject<HTMLElement | null>;
   find?: string | null;
 }): Sdk.NativeChat {
-  const connected = usePerchStore((state) => state.connected);
+  const windowConnected = usePerchStore((state) => state.connected);
+  const terminalLive = useAgentTerminalLive(sessionId);
+  const connected = windowConnected && terminalLive;
   const whileWorking = useSendWhileWorking();
   const draftKey = chatKey(sessionId, providerId);
   const composer = useChatComposer(draftKey);

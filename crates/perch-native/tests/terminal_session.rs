@@ -336,6 +336,7 @@ impl Watch {
             | Update::Review(_)
             | Update::Open(_)
             | Update::Suggestions(_)
+            | Update::Inbound(_)
             | Update::Health(_) => {}
         }
     }

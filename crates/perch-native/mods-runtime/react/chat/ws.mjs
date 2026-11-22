@@ -17,6 +17,16 @@ export function emit(message) {
   }
 }
 
+let heard = null;
+/** Tells the listeners what the core broadcast to the window since the last call (`suggestions.changed`,
+ * `inbound.changed`): no request of the chat's asked for it, and nothing here holds a socket to hear it on. Called
+ * whenever the host notifies the open chat; the first call only learns where the broadcasts stand. */
+export function hear() {
+  const news = host().chatBroadcasts(heard);
+  heard = news.seq;
+  for (const message of news.messages) emit(message);
+}
+
 /** Sends `frame`; settles with the core's reply under `frame`'s request id. Rejects when it could not be sent or the
  * connection went before the reply; the error says which. */
 export async function exchange(frame) {

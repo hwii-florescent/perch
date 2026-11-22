@@ -1482,6 +1482,9 @@ pub enum Update {
     /// A lead's suggested-task cards changed (`suggestions.changed`): the window asks again for the
     /// ones it shows.
     Suggestions(String),
+    /// What a session holds for its person, or how it takes messages from other sessions, changed
+    /// (`inbound.changed`): its chat asks again.
+    Inbound(String),
     /// A review delivery for the window's Git store (`git::store`), broadcast with no request.
     Review(Box<ServerMessage>),
 }
@@ -1734,6 +1737,11 @@ async fn live(
                 }
                 if let ServerMessage::SuggestionsChanged { session_id } = &message {
                     if updates.unbounded_send(Update::Suggestions(session_id.clone())).is_err() {
+                        return Ok(());
+                    }
+                }
+                if let ServerMessage::InboundChanged { session_id } = &message {
+                    if updates.unbounded_send(Update::Inbound(session_id.clone())).is_err() {
                         return Ok(());
                     }
                 }

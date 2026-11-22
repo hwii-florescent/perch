@@ -499,6 +499,11 @@ export function copyFor(cx, screen) {
     chatParts: (session, provider, list, keys) => perch.chatParts(session, provider, list, keys),
     chatStore: () => snapshot("chatStore", () => perch.chatStore()),
     chatView: (session) => snapshot(`chatView:${session}`, () => perch.chatView(session)),
+    // What the core broadcast since `after`; the copy hears of a new one as of any other part it reads (`chat/ws.mjs`).
+    chatBroadcasts: (after) => {
+      const { seq } = snapshot("chatBroadcasts", () => perch.chatBroadcasts(null));
+      return after === null || after === seq ? { seq, messages: [] } : perch.chatBroadcasts(after);
+    },
     chatTakeControl: (session) => perch.chatTakeControl(session),
     chatExchange: (session, frame, terminal) => perch.chatExchange(session, frame, terminal),
     // What a paste or a drop holds, as `File`s the window made (`renderer.mjs`'s `paste` and `drop` events), and the

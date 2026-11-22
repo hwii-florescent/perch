@@ -86,6 +86,10 @@ impl Workspace {
 
     /// `suggestions.changed`: the cards of a session on screen (or shown before) are asked for again.
     pub fn on_suggestions_changed(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        self.chat_told(
+            json!({"type": "suggestions.changed", "sessionId": session_id}),
+            cx,
+        );
         if self.suggestions.cards.contains_key(session_id)
             || self.tabs.shown().iter().any(|id| id == session_id)
         {

@@ -360,6 +360,9 @@ pub struct TerminalView {
     /// A window will attach again after a drop, so the agent's chip says it is waiting for the
     /// core.
     reconnects: bool,
+    /// The connection dropped after this view attached and has not attached again: the chat says it is
+    /// reconnecting, through the attach's `Connecting` too.
+    lost: bool,
     /// A take-over this view asked for, until the core answers (the leases change) or the
     /// connection changes: the web's `pending`.
     taking: bool,
@@ -437,6 +440,7 @@ impl TerminalView {
             hosted: false,
             target: None,
             reconnects: false,
+            lost: false,
             taking: false,
             claiming: false,
             drawn_control: Value::Null,
@@ -830,6 +834,11 @@ impl TerminalView {
     fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         if self.status != status {
             self.taking = false;
+            match status {
+                Status::Disconnected(_) => self.lost = true,
+                Status::Connecting => {}
+                _ => self.lost = false,
+            }
             self.status = status.clone();
             cx.emit(TerminalEvent::Status(status));
             cx.notify();
@@ -1322,7 +1331,8 @@ impl TerminalView {
 
     /// What the session's chat needs of this terminal (the web's `openAgentTerminal` binding):
     /// whether it is attached, holds the input (`controlling`), another view does, a take is
-    /// under way or offered, and whether the shell exited.
+    /// under way or offered, whether the shell exited, and whether its own connection `down` (dropped and not
+    /// attached again; the window's connection may be fine).
     pub fn chat_view(&self) -> serde_json::Value {
         let live = self.status == Status::Live;
         serde_json::json!({
@@ -1332,6 +1342,7 @@ impl TerminalView {
             "canTakeControl": self.can_take_control(),
             "taking": self.taking,
             "exited": matches!(self.status, Status::Exited(_)),
+            "down": matches!(self.status, Status::Disconnected(_)) || (self.status == Status::Connecting && self.lost),
             "lifecycle": self.agent.map(|a| a.state),
         })
     }

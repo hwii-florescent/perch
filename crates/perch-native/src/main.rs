@@ -206,6 +206,12 @@ fn main() {
                     });
                     continue;
                 }
+                if let Update::Inbound(session_id) = update {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.on_inbound_changed(&session_id, cx)
+                    });
+                    continue;
+                }
                 if let Update::Files(message) = update {
                     workspace.update(cx, |workspace, cx| workspace.on_files_message(&message, cx));
                     continue;

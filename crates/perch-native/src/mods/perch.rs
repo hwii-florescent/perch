@@ -238,6 +238,10 @@ struct Data {
     chats: HashMap<String, super::chat_feed::ChatFeed>,
     /// Each session's terminal as its chat sees it (`TerminalView::chat_view`).
     chat_views: HashMap<String, Value>,
+    /// What the core said to every chat with no request of theirs (`suggestions.changed`, `inbound.changed`), by
+    /// order, the last few: a chat reads what is newer than what it has told its modules.
+    chat_broadcasts: std::collections::VecDeque<(u64, Value)>,
+    chat_broadcast_seq: u64,
 }
 
 /// The key of one chat: a session's transcript of one provider.
@@ -826,11 +830,26 @@ impl Perch {
         }
     }
 
+    /// The core's word to every chat: `message` (a `suggestions.changed` or `inbound.changed`) reaches the chat's
+    /// modules as if its socket heard it (`chatBroadcasts`).
+    pub fn chat_broadcast(&self, message: Value) {
+        let mut data = self.0.data.borrow_mut();
+        data.chat_broadcast_seq += 1;
+        let seq = data.chat_broadcast_seq;
+        data.chat_broadcasts.push_back((seq, message));
+        while data.chat_broadcasts.len() > 64 {
+            data.chat_broadcasts.pop_front();
+        }
+        drop(data);
+        self.bump("chat-broadcast");
+    }
+
     /// The `perch` functions of the chat screen (`useNativeChat`): `chatFeed(sessionId, providerId)` (the transcript's
     /// summary, `ChatFeed::summary`, or null before the core sent one), `chatParts(sessionId, providerId, list, keys)`
     /// (the entries the screen does not hold yet), `chatStore()` (the sessions, projects and capabilities the web's
     /// chat reads from its store), `chatView(sessionId)` (its terminal: attached, who types),
-    /// `chatTakeControl(sessionId)` and `chatExchange(sessionId, frame, terminal)`, which sends one of the chat's
+    /// `chatBroadcasts(after)` (what the core said since broadcast `after`: `{ seq, messages }`, no messages for a null
+    /// `after`), `chatTakeControl(sessionId)` and `chatExchange(sessionId, frame, terminal)`, which sends one of the chat's
     /// messages (`client::exchange_frame`) on the window's connection or, with `terminal`, on the session's
     /// terminal connection, and settles with the core's whole reply.
     fn chat_functions(&self, id: &Rc<str>, module: HostModule) -> HostModule {
@@ -982,6 +1001,18 @@ impl Perch {
                     json!({ "live": false, "controlling": false, "inputElsewhere": false, "canTakeControl": false,
                             "taking": false, "exited": false, "lifecycle": null })
                 })))
+            })
+            .function("chatBroadcasts", {
+                let (reader, reader_id) = (self.clone(), id.clone());
+                move |args| {
+                    reader.read(&reader_id, "chat-broadcast");
+                    let after = args.get(0).map(from_host).and_then(|v| v.as_u64());
+                    let data = reader.0.data.borrow();
+                    let messages: Vec<&Value> = after.map_or_else(Vec::new, |after| {
+                        data.chat_broadcasts.iter().filter(|(seq, _)| *seq > after).map(|(_, m)| m).collect()
+                    });
+                    Ok(to_host(&json!({ "seq": data.chat_broadcast_seq, "messages": messages })))
+                }
             })
             .function("chatTakeControl", move |args| {
                 let session_id = args.string(0)?.to_string();

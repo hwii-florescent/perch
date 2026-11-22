@@ -136,6 +136,23 @@ impl Workspace {
             .then(|| json!({ "sessionId": id, "providerId": chat, "terminalProviderId": cli }))
     }
 
+    /// `inbound.changed`: what a session holds, or how it takes messages, moved; its chat asks again.
+    pub fn on_inbound_changed(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        self.chat_told(
+            json!({"type": "inbound.changed", "sessionId": session_id}),
+            cx,
+        );
+    }
+
+    /// Tells every chat `message`, a broadcast of the core's that no request of theirs asked for: the chat's
+    /// modules hear it as their socket's (`chat/ws.mjs`), so the Pending decisions chip follows the core.
+    pub(super) fn chat_told(&mut self, message: Value, cx: &mut Context<Self>) {
+        if let Some((_, perch)) = screens::mods(cx) {
+            perch.chat_broadcast(message);
+            perch.flush(cx);
+        }
+    }
+
     /// What tab `id`'s terminal says that its chat shows: a transcript, or who holds its input now.
     pub(super) fn chat_heard(&mut self, id: &str, event: &TerminalEvent, cx: &mut Context<Self>) {
         let Some((_, perch)) = screens::mods(cx) else {
