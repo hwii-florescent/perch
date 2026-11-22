@@ -851,6 +851,7 @@ impl TerminalView {
                 agent,
             } => {
                 let offered = self.offers_take_back();
+                let was_typing = self.can_type();
                 self.input_lease = input;
                 self.resize_lease = resize;
                 self.agent = agent;
@@ -869,6 +870,7 @@ impl TerminalView {
                 self.backlog.push_back(Work::Replay(false));
                 self.flush(cx);
                 self.set_status(Status::Live, cx);
+                self.upload_outdated_if(was_typing && !self.can_type());
                 self.holds_changed(offered, cx);
                 cx.emit(TerminalEvent::Lease);
             }
@@ -887,6 +889,8 @@ impl TerminalView {
                 session_id,
                 workspace_id,
             } => {
+                // An upload is for the session it was dropped on.
+                self.upload_outdated_if(self.session_id != session_id);
                 self.session_id = session_id;
                 self.place.workspace_id = Some(workspace_id).filter(|w| !w.is_empty());
             }
@@ -907,11 +911,13 @@ impl TerminalView {
                     }
                 }
                 let offered = self.offers_take_back();
+                let was_typing = self.can_type();
                 self.taking = false;
                 self.claiming = false;
                 self.input_lease = agent.input;
                 self.resize_lease = agent.resize;
                 self.agent = Some(agent);
+                self.upload_outdated_if(was_typing && !self.can_type());
                 self.holds_changed(offered, cx);
                 self.settle_finished(cx);
                 cx.emit(TerminalEvent::Lease);
@@ -1409,6 +1415,7 @@ impl TerminalView {
                 double_quotes: self.settings.dropped_path_double_quotes,
                 words: Vec::new(),
                 errors: Vec::new(),
+                outdated: false,
             });
             return true;
         };
@@ -1444,6 +1451,17 @@ impl TerminalView {
         &self.place.host_id
     }
 
+    /// The grant a dropped upload was made under ended (typing was lost, or the session changed): its
+    /// reply is still owed, so it stays to take that reply (a drop meanwhile is ignored, and regaining
+    /// input does not revive it), but nothing more is sent and nothing is pasted for it.
+    fn upload_outdated_if(&mut self, ended: bool) {
+        if let (true, Some(upload)) = (ended, self.upload.as_mut()) {
+            upload.outdated = true;
+            self.drop_notice = Some(super::drop::INPUT_CHANGED.into());
+            self.drop_error = true;
+        }
+    }
+
     /// The connection went with an upload on its way: nothing will be pasted, and the pane says so.
     fn upload_lost(&mut self) {
         if self.upload.take().is_some() {
@@ -1474,6 +1492,7 @@ impl TerminalView {
                         double_quotes: self.settings.dropped_path_double_quotes,
                         words: Vec::new(),
                         errors: Vec::new(),
+                        outdated: false,
                     });
                     self.send(ToCore::StageImage {
                         extension: image.extension,
@@ -1500,6 +1519,9 @@ impl TerminalView {
         let Some(mut upload) = self.upload.take() else {
             return;
         };
+        if upload.outdated {
+            return;
+        }
         let name = upload.files.pop_front().map_or_else(
             || "clipboard image".to_string(),
             |file| {
@@ -3078,6 +3100,8 @@ struct Upload {
     /// The quoted paths of the copies so far, and a line for each file that did not arrive.
     words: Vec<String>,
     errors: Vec<String>,
+    /// The input grant it was dropped under ended: its reply is dropped, never pasted.
+    outdated: bool,
 }
 
 impl gpui::Render for TerminalView {

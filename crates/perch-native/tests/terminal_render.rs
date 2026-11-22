@@ -1447,6 +1447,30 @@ fn files_and_images_are_sent_before_their_paths_are_typed() {
     h.attach(80, 24, "$ ");
     typed(&mut h);
 
+    // Typing was lost and regained before the reply: the drop was made under the old grant, so
+    // its reply pastes nothing, sends nothing more, and keeps a new drop out until it is spent.
+    assert!(h.view(|v, cx| v.drop_files(&files, true, cx)));
+    typed(&mut h);
+    h.attach_as(false, true, 80, 24, "$ ");
+    h.attach(80, 24, "$ ");
+    typed(&mut h);
+    assert_eq!(note(&mut h), drop::INPUT_CHANGED);
+    assert!(!h.view(|v, cx| v.drop_files(&files, true, cx)));
+    h.say(FromCore::Uploaded {
+        paths: vec!["/r/stale".into()],
+        errors: vec![],
+    });
+    let (bytes, asked) = typed(&mut h);
+    assert!(bytes.is_empty() && !asked.iter().any(|m| matches!(m, ToCore::Upload { .. })));
+    assert!(
+        h.view(|v, cx| v.drop_files(&files, true, cx)),
+        "a fresh drop works once it is spent"
+    );
+    typed(&mut h);
+    h.say(FromCore::Disconnected("done".into()));
+    h.attach(80, 24, "$ ");
+    typed(&mut h);
+
     // The connection went with files on their way: nothing will come, and the pane says so.
     assert!(h.view(|v, cx| v.drop_files(&files, true, cx)));
     typed(&mut h);
