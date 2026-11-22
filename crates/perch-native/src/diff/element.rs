@@ -476,7 +476,7 @@ impl DiffView {
             }
             None => {
                 let field = cx.new(|cx| {
-                    let mut state = TextareaState::new(window, cx).auto_grow(3, 12);
+                    let mut state = TextareaState::new(window, cx).auto_grow(2, 12);
                     state.set_value(composer.body.clone(), window, cx);
                     state
                 });
@@ -1230,6 +1230,8 @@ impl Frame {
             .bg(c.file_header)
             .px(px(0.7 * REM))
             .py(px(0.3 * REM))
+            // The web's header is 30.8 px: its Viewed box's checkbox is 21.2 px tall.
+            .min_h(px(30.8))
             .child(
                 // The chevron and the path fold the file (the pinned header too).
                 div()
@@ -1564,10 +1566,22 @@ impl Frame {
             .into_any_element()
     }
 
+    /// Where a comment thread and the composer start: as the web's (`ml-[6.1rem]`, `ml-[5.2rem]` in a view 700 px or
+    /// narrower) for one line per row; a split pair's start at the code of the left half.
+    fn thread_left(&self) -> f32 {
+        if self.rows.split {
+            self.gutters.0 + self.gutters.1
+        } else if self.view_width <= 700. {
+            5.2 * REM
+        } else {
+            6.1 * REM
+        }
+    }
+
     fn thread(&self, ix: usize, comments: &[usize]) -> AnyElement {
         // Under the code, at the most 42rem wide and never past the view's edge, in the line's mono text at its 1.5
         // line height. A pair's thread spans the row, from the code of the left half.
-        let left = self.gutters.0 + self.gutters.1;
+        let left = self.thread_left();
         let widest = (42. * REM).min(self.view_width - left - 0.8 * REM);
         div()
             .id(("git-line-comments", ix))
@@ -1616,10 +1630,11 @@ impl Frame {
                 })
                 .child(label)
         };
-        let left = self.gutters.0 + self.gutters.1;
+        let left = self.thread_left();
         let widest = (42. * REM).min(self.view_width - left - 0.8 * REM);
         let body = div()
             .id("git-comment-composer")
+            .line_height(gpui::relative(1.3))
             .mt(px(0.2 * REM))
             .mr(px(0.7 * REM))
             .mb(px(0.45 * REM))
