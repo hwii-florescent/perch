@@ -1042,3 +1042,41 @@ fn a_held_or_retried_file_posts_the_bytes_checked_at_submission() {
     assert!(refused.contains("20 MiB"), "{refused}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Deleting a stopped lead returns only the messages it certainly never got: an untouched one is
+/// new again for the next lead; one it may have read is unresolved, never sent again.
+#[test]
+fn deleting_a_lead_returns_only_what_certainly_never_reached_it() {
+    let bot = bot("now");
+    bot.source
+        .push(event("a", "t-a", "42", "may have been read"));
+    bot.source
+        .push(event("b", "t-b", "42", "never handed over"));
+    assert_eq!(bot.poll().queued, 2);
+    assert_eq!(bot.deliver(), 1, "a is open, b waits behind it");
+    bot.db.delete_session("lead").unwrap();
+    let new = bot.db.bot_events_in_state(&bot.bot.id, "new").unwrap();
+    assert_eq!(
+        new.iter()
+            .map(|e| e.event.event_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["b"]
+    );
+    let settled = settle(&bot.db, &bot.bot, None, None, false).unwrap();
+    assert_eq!(settled.unresolved, 1, "a: its lead is gone");
+    // A new lead gets b once, and never a.
+    let workspace = bot.db.list_workspaces("local", None).unwrap().remove(0);
+    bot.db
+        .create_session_in_workspace("lead2", &workspace, "/tmp/perch-bot-engine-nest")
+        .unwrap();
+    bot.db.set_cli_provider("lead2", "claude").unwrap();
+    bot.db
+        .issue_in_current_run(&AgentKey::new(&workspace.id, "lead2", "claude").unwrap())
+        .unwrap();
+    bot.db.set_bot_lead(&bot.bot.id, Some("lead2")).unwrap();
+    let bot2 = bot.db.bot(&bot.bot.id).unwrap().unwrap();
+    assert_eq!(poll(&bot.db, &bot2, "fake", &bot.source).unwrap().queued, 1);
+    let queued = bot.db.queued_mail_for("lead2").unwrap();
+    assert_eq!(queued.len(), 1);
+    assert!(queued[0].body.contains("never handed over"));
+}

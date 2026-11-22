@@ -779,6 +779,24 @@ impl HistoryDb {
         Ok(withdrawn)
     }
 
+    /// A lead being deleted (inside its delete's transaction): each of its bot's messages whose mail
+    /// certainly never reached it (still queued, held or undelivered) is new again under its next
+    /// attempt, for the bot's next lead. One that may have reached it (claimed, delivered,
+    /// unconfirmed) is left: its mail goes with the lead, and it is unresolved (`settle`), never
+    /// sent again by Perch.
+    pub(super) fn return_undelivered_bot_events_locked(
+        conn: &Connection,
+        session_id: &str,
+    ) -> anyhow::Result<usize> {
+        Ok(conn.execute(
+            "UPDATE bot_events SET state = 'new', mail_id = NULL, attempt = attempt + 1,
+                updated_at = ?2
+             WHERE state = 'queued' AND mail_id IN (SELECT id FROM agent_mail
+                WHERE target_session_id = ?1 AND state IN ('queued', 'held', 'undelivered'))",
+            params![session_id, now_millis()],
+        )?)
+    }
+
     /// Whether `lead` is answering a message from outside: one was handed to it (or is being) and
     /// its turn has not ended. The next waits, so each turn answers one message.
     pub fn bot_turn_open(&self, lead: &str) -> anyhow::Result<bool> {

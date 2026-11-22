@@ -445,17 +445,21 @@ impl HistoryDb {
     /// Permanently remove a session and all of its persisted messages. Callers
     /// are responsible for tearing down any in-memory runtime/PTY state first.
     pub fn delete_session(&self, id: &str) -> anyhow::Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let conn = conn.transaction()?;
         conn.execute("DELETE FROM messages WHERE session_id = ?1", params![id])?;
         Self::delete_session_instructions_locked(&conn, id)?;
         Self::delete_agent_identities_locked(&conn, id)?;
         Self::delete_agent_launchers_locked(&conn, id)?;
         Self::delete_sub_sessions_locked(&conn, id)?;
+        // Before its mail goes: a bot's message that certainly never reached it is new again.
+        Self::return_undelivered_bot_events_locked(&conn, id)?;
         Self::delete_agent_mail_locked(&conn, id)?;
         Self::delete_agent_runs_locked(&conn, id)?;
         Self::delete_suggestions_locked(&conn, id)?;
         Self::delete_summary_locked(&conn, id)?;
         conn.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        conn.commit()?;
         Ok(())
     }
 
