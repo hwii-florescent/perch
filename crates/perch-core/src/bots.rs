@@ -54,8 +54,12 @@ pub fn allowed(bot: &BotDraft, source: &str, sender_id: &str) -> bool {
         .any(|entry| entry.source == source && entry.user_id == sender_id)
 }
 
-/// Words a non-secret configuration key must not hold: a token belongs in a secret slot.
-const SECRET_WORDS: [&str; 5] = ["token", "secret", "password", "apikey", "api_key"];
+/// The non-secret settings each source takes, by name. None yet: a connector adds its typed fields
+/// here (and checks their values in `validate`) when it needs them. Anything else is refused, so a
+/// token cannot ride along in a source's settings, however it is named or nested.
+fn config_fields(_source: &str) -> &'static [&'static str] {
+    &[]
+}
 
 fn has_control(text: &str) -> bool {
     text.chars().any(char::is_control)
@@ -114,12 +118,13 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
                 source.kind
             ));
         };
-        if let Some(key) = fields.keys().find(|key| {
-            let key = key.to_ascii_lowercase();
-            SECRET_WORDS.iter().any(|word| key.contains(word))
-        }) {
+        // Neither the name nor the value of a setting is repeated: either may be a token.
+        if fields
+            .keys()
+            .any(|key| !config_fields(&source.kind).contains(&key.as_str()))
+        {
             return Err(format!(
-                "The {} source's {key:?} looks like a token: tokens go in the token fields, which Perch keeps in its secret store.",
+                "The {} source has a setting Perch does not take. Tokens go in the token fields, which Perch keeps in its secret store.",
                 source.kind
             ));
         }
@@ -298,13 +303,25 @@ mod tests {
         });
         refused(|b| b.allowlist[0].user_id = "Ann Smith".into());
         refused(|b| b.allowlist[0].source = "slack".into());
-        let token =
-            refused(|b| b.sources[0].config = Some(serde_json::json!({"botToken": "123:abc"})));
-        assert!(token.contains("secret store"), "{token}");
-        assert!(
-            !token.contains("123:abc"),
-            "a refusal never repeats the value"
-        );
+        // Only the source's own non-secret fields (none yet) are taken: a token under any name, at
+        // any depth, is refused, and the refusal repeats neither its name nor its value.
+        for config in [
+            serde_json::json!({"botToken": "123:abc"}),
+            serde_json::json!({"auth": {"credential": "123:abc"}}),
+            serde_json::json!({"chat": "123:abc"}),
+            serde_json::json!({"123:abc": true}),
+        ] {
+            let mut bot = draft();
+            bot.sources[0].config = Some(config);
+            let token = validate(bot).unwrap_err();
+            assert!(token.contains("secret store"), "{token}");
+            for leaked in ["123:abc", "auth", "credential", "chat", "botToken"] {
+                assert!(
+                    !token.contains(leaked),
+                    "a refusal repeats {leaked}: {token}"
+                );
+            }
+        }
         refused(|b| b.sources[0].config = Some(serde_json::json!(["x"])));
     }
 
