@@ -300,7 +300,9 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
   - `vendor/gpui-kit/crates/base/src/text/style.rs` and
     `vendor/gpui-kit/crates/base/src/text/node.rs`: a bar over each code block (its language
     and its actions), tables as wide as their content with ruled rows, and the space between
-    list items, as options of the text view's style.
+    list items, as options of the text view's style; with
+    `vendor/gpui-kit/crates/base/src/text/utils.rs`, list bullets drawn as a page draws them
+    (a disc, a ring, a square, in the text colour, sized as WebKit sizes them).
   - `vendor/gpui-kit/crates/shell/src/watch.rs` and
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/lifecycle.rs`: a build that a reload
     replaces gets its final call (`View.close`) before it is released.
