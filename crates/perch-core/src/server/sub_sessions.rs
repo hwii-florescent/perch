@@ -525,19 +525,44 @@ async fn make_worktree(
     Ok((checkout, path))
 }
 
-struct LaunchFailure {
-    message: String,
+pub(super) struct LaunchFailure {
+    pub(super) message: String,
     /// perchd confirms no process exists for the child.
-    confirmed_absent: bool,
+    pub(super) confirmed_absent: bool,
 }
 
 /// Start the child's agent. Blocking: it talks to perchd.
 fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFailure> {
-    let key = key_of(app, &row.child_session_id, &row.provider_id).map_err(|(_, message)| {
-        LaunchFailure {
-            message,
-            confirmed_absent: true,
-        }
+    let effort = app
+        .db
+        .sub_session_effort(&row.child_session_id)
+        .ok()
+        .flatten();
+    launch_agent(
+        app,
+        &row.child_session_id,
+        &row.provider_id,
+        row.model.as_deref(),
+        effort.as_deref(),
+        sub_sessions::first_message(&row.parent_session_id, &row.task),
+        cwd,
+    )
+}
+
+/// Start `provider` in `session_id` with nobody viewing it, `first_message` as its first message:
+/// a sub-session's launch, and a bot's lead (`server/bots.rs`). Blocking: it talks to perchd.
+pub(super) fn launch_agent(
+    app: &AppState,
+    session_id: &str,
+    provider: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    first_message: String,
+    cwd: &str,
+) -> Result<(), LaunchFailure> {
+    let key = key_of(app, session_id, provider).map_err(|(_, message)| LaunchFailure {
+        message,
+        confirmed_absent: true,
     })?;
     let terminal = crate::agent_runtime::terminal_key(&key);
     let failure = |message: String| LaunchFailure {
@@ -546,7 +571,6 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
             == crate::daemon::RuntimeState::Exited
             && !app.agent_runtime.runtime_alive(&key),
     };
-    let provider = row.provider_id.as_str();
     let manifest = app
         .agent_runtime
         .providers()
@@ -554,19 +578,19 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
         .ok_or_else(|| failure(format!("unknown agent {provider}")))?;
 
     let mut extra: Vec<String> = Vec::new();
-    if let Some(model) = &row.model {
-        extra.extend(["--model".into(), model.clone()]);
+    if let Some(model) = model {
+        extra.extend(["--model".into(), model.to_string()]);
     }
-    if let Ok(Some(effort)) = app.db.sub_session_effort(&row.child_session_id) {
+    if let Some(effort) = effort {
         // Checked against the harness's own levels when it was asked for; checked again here.
-        if sub_sessions::check_effort(provider, &effort).is_ok() {
-            extra.extend(sub_sessions::effort_args(provider, &effort));
+        if sub_sessions::check_effort(provider, effort).is_ok() {
+            extra.extend(sub_sessions::effort_args(provider, effort));
         }
     }
     let provider_session_id = if provider == "claude" {
         let id = Uuid::new_v4().to_string();
         app.db
-            .set_claude_session_id(&row.child_session_id, &id)
+            .set_claude_session_id(session_id, &id)
             .map_err(|error| failure(error.to_string()))?;
         extra.extend(["--session-id".into(), id.clone()]);
         Some(id)
@@ -587,10 +611,7 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
         ]);
     }
     // The task is the last argument: the agent reads it as its first message.
-    extra.push(sub_sessions::first_message(
-        &row.parent_session_id,
-        &row.task,
-    ));
+    extra.push(first_message);
 
     let registration = AgentRegistration {
         key: key.clone(),
@@ -609,7 +630,7 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
             .register(registration.clone())
             .map_err(|error| failure(error.to_string()))?;
         app.db
-            .set_cli_provider(&row.child_session_id, provider)
+            .set_cli_provider(session_id, provider)
             .map_err(|error| failure(error.to_string()))?;
         persist_agent_runtime(app, &key).map_err(|error| failure(error.to_string()))?;
     }
@@ -639,18 +660,18 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
     if let Err(error) = native_ui::observe(app, key.clone()) {
         tracing::warn!(%error, "native UI observation unavailable for a sub-session");
     }
-    if let Err(error) = app.db.mark_cli_activity(&row.child_session_id) {
+    if let Err(error) = app.db.mark_cli_activity(session_id) {
         tracing::warn!(%error, "could not make a sub-session visible");
     } else {
         app.cli_active_sessions
             .lock()
             .unwrap()
-            .insert(row.child_session_id.clone());
+            .insert(session_id.to_string());
     }
     if let Err(error) = persist_agent_runtime(app, &key) {
         tracing::warn!(%error, "could not checkpoint a sub-session");
     }
-    notify_session_updated(app, &row.child_session_id);
+    notify_session_updated(app, session_id);
     Ok(())
 }
 

@@ -83,6 +83,7 @@ mod agent_mail;
 mod agent_open;
 mod agents;
 mod attention;
+mod bots;
 mod browser_history;
 mod browser_suggest;
 mod context_bridge;
@@ -286,6 +287,9 @@ struct AppState {
     /// The directory that holds `memory/<project id>/` (`crate::memory`): the history
     /// database's own directory, so it lives as long as the database and follows `PERCH_DB`.
     memory_root: PathBuf,
+    /// Where bot tokens are kept (`crate::secrets`): the Keychain on macOS, a 0600 file beside the
+    /// database elsewhere or with `PERCH_SECRETS=file`.
+    secrets: Arc<crate::secrets::SecretStore>,
     /// The served web build's `stock-ui/` (`crate::mods::stock`): the stock screens this core lists and
     /// clones. Absent with no web build.
     stock_ui_dir: PathBuf,
@@ -619,6 +623,7 @@ pub async fn run(
         .unwrap_or_default();
     let state = AppState {
         db,
+        secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),
         memory_root,
         stock_ui_dir: options.web_dist_dir.join("stock-ui"),
         default_cwd: effective_cwd,
@@ -2827,6 +2832,7 @@ fn foundation_capabilities() -> Vec<String> {
         "project.overview.v1",
         "suggestions.v1",
         "inbound.v1",
+        "bots.v1",
         "fs.tree",
         "fs.search",
         "fs.extract",
@@ -3351,6 +3357,7 @@ mod session_viewer_filter_tests {
                 workspace_id: None,
                 parent_session_id: None,
                 inbound_mode: None,
+                bot_name: None,
             },
         };
         let workspace_git = ServerMessage::WorkspaceGit {

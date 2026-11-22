@@ -252,6 +252,20 @@ fn answer(result: Result<Value, sub_sessions::Failure>) -> Response {
     }
 }
 
+/// Whether `lead`'s `perch spawn` is a card for the person: a bot's lead follows its bot's
+/// approval (`ask` or `start`), any other lead the global "leads may start without asking". An
+/// unreadable bot record asks, never starts.
+fn asks_first(state: &AppState, lead: &str) -> bool {
+    match state.db.bot_approval_for_lead(lead) {
+        Ok(Some(approval)) => approval != "start",
+        Ok(None) => !state.settings.get().leads_start_without_asking,
+        Err(error) => {
+            tracing::warn!(%error, "could not read a lead's bot approval; asking the person");
+            true
+        }
+    }
+}
+
 /// `POST {base}agent/spawn`: start a sub-session (`server/sub_sessions.rs`).
 pub(super) async fn spawn(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -265,7 +279,7 @@ pub(super) async fn spawn(
     };
     match sub_sessions::SpawnRequest::parse(&body) {
         // Leads that may not start without asking put the task in front of the person instead.
-        Ok(request) if !state.settings.get().leads_start_without_asking => {
+        Ok(request) if asks_first(&state, &identity.session_id) => {
             answer(suggestions::suggest_spawn(&state, &identity, request))
         }
         Ok(request) => answer(sub_sessions::spawn(&state, &identity, request).await),

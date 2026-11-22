@@ -24,8 +24,10 @@ pub use attention::{AttentionAdmit, AttentionRow, ATTENTION_WINDOW_MS};
 mod browser_history;
 pub use browser_history::BrowserHistoryRow;
 mod agent_mail;
+mod bots;
 mod instructions;
 pub use agent_mail::{Cancelled, Enqueued, MailRow, NewMail};
+pub use bots::BotRow;
 mod reporter;
 pub use reporter::{ReporterRun, StoredSummary};
 mod sub_sessions;
@@ -92,6 +94,7 @@ impl HistoryDb {
         }
         let conn = Connection::open(db_path)?;
         Self::back_up_before_run_identity(&conn, db_path)?;
+        Self::back_up_before_bots(&conn, db_path)?;
         let db = Self {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
@@ -822,6 +825,7 @@ impl HistoryDb {
         Self::migrate_attention(&conn)?;
         Self::migrate_browser_history(&conn)?;
         Self::migrate_workspace_order(&conn)?;
+        Self::migrate_bots(&conn)?;
         // Materialize first-class project/workspace metadata for every old
         // session. This is a metadata-only pass: it never creates a runtime,
         // resumes an agent, or changes an existing archived project flag.

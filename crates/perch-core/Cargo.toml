@@ -50,3 +50,8 @@ tower = { version = "0.5", features = ["util"] }
 # Used only for CLI-attached terminal blocked-state (approval-prompt)
 # detection in server.rs — see `blocked_patterns`/`strip_ansi`.
 regex = "1"
+
+# The bots' secret store (`secrets.rs`) keeps tokens in the login Keychain without passing them on
+# a command line, where `ps` would show them.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

@@ -1444,6 +1444,57 @@ mod tests {
             .contains("Settings > Sub-sessions"));
         assert!(answer.get("suggested").is_none(), "{answer}");
         assert_eq!(run.db.suggestions_of("lead").unwrap().len(), 1);
+
+        // A bot's lead follows its bot's approval instead, whatever the global switch says: Ask
+        // makes the spawn a card although leads may start without asking...
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let bot = |approval: &str| {
+            crate::bots::validate(crate::protocol::BotDraft {
+                id: None,
+                name: "Triage".into(),
+                project_id: project.clone(),
+                agent: "claude".into(),
+                model: None,
+                effort: None,
+                instructions_file: None,
+                approval: Some(approval.into()),
+                posting: None,
+                allowlist: Vec::new(),
+                sources: Vec::new(),
+            })
+            .unwrap()
+        };
+        let id = run.db.save_bot(&bot("ask")).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("s3")).await;
+        assert_eq!(
+            (status, answer["suggested"].as_bool()),
+            (200, Some(true)),
+            "{answer}"
+        );
+        assert_eq!(run.db.suggestions_of("lead").unwrap().len(), 2);
+        // ...and Start lets the limits admit it although leads may not.
+        app.settings
+            .update(crate::settings::SettingsPatch {
+                leads_start_without_asking: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut start = bot("start");
+        start.id = Some(id.clone());
+        run.db.save_bot(&start).unwrap();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("s4")).await;
+        assert_eq!(status, 409, "{answer}");
+        assert!(answer.get("suggested").is_none(), "{answer}");
+        assert_eq!(run.db.suggestions_of("lead").unwrap().len(), 2);
+        // The override is keyed by the lead's session alone: another lead keeps the global switch.
+        assert_eq!(run.db.bot_approval_for_lead("child").unwrap(), None);
     }
 
     /// The cards a chat asks for are over the socket, local sessions only.

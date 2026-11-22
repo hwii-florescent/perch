@@ -126,6 +126,11 @@ const VALUE_TYPES: &[&str] = &[
     "SpendPeriod",
     "SpendShare",
     "SpendBlock",
+    "BotAllowEntry",
+    "BotSource",
+    "BotDraft",
+    "BotSecretSlot",
+    "BotInfo",
 ];
 
 /// A single field's wire name plus the two independent facts this test

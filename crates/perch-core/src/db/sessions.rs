@@ -91,6 +91,8 @@ pub struct SessionListRow {
     pub parent_session_id: Option<String>,
     /// `hold` or `refuse` (`SessionSummary::inbound_mode`); `None` accepts messages.
     pub inbound_mode: Option<String>,
+    /// The bot this session is the lead of (`SessionSummary::bot_name`).
+    pub bot_name: Option<String>,
 }
 
 /// Shared `SELECT` body for [`HistoryDb::list_sessions`] and
@@ -129,7 +131,8 @@ const SESSION_LIST_ROW_SELECT: &str = "SELECT
                 s.workspace_id,
                 s.cli_provider_id,
                 s.parent_session_id,
-                s.inbound_mode
+                s.inbound_mode,
+                (SELECT name FROM bots WHERE lead_session_id = s.id LIMIT 1) AS bot_name
              FROM sessions s
              ";
 
@@ -170,6 +173,7 @@ fn session_list_row_from_row(row: &rusqlite::Row) -> rusqlite::Result<SessionLis
         cli_provider_id: row.get(11)?,
         parent_session_id: row.get(12)?,
         inbound_mode: row.get(13)?,
+        bot_name: row.get(14)?,
     })
 }
 

@@ -782,6 +782,8 @@ export interface SessionSummary {
   parentSessionId?: string;
   /** What this session does with messages from other sessions: `hold` (keep each for its person) or `refuse`; absent = accept. */
   inboundMode?: "hold" | "refuse";
+  /** The name of the bot this session is the lead of (local only). The sidebar marks the row. */
+  botName?: string;
   /** Where a local terminal's shell is now (follows `cd`) and that directory's
    * git branch (absent outside a repo). the Files/Git drawer follows these. */
   currentCwd?: string;
@@ -1647,6 +1649,135 @@ export interface InboundActResultMessage {
 export interface InboundChangedMessage {
   type: "inbound.changed";
   sessionId: string;
+}
+
+// ---- Bots (capability `bots.v1`) ------------------------------------------------------------------------------
+
+/** Who may message a bot on one of its sources: the person's stable id there, never a display name. */
+export interface BotAllowEntry {
+  source: string;
+  userId: string;
+}
+
+/** One source of a bot (`telegram`, `slack`, `schedule`, `github`, `linear`) with its non-secret settings.
+ * Its tokens are never here: they go through `bots.secret.set`. */
+export interface BotSource {
+  kind: string;
+  config?: Record<string, unknown>;
+}
+
+/** A bot as a person saves it. Without `id` it is new. `approval`: `ask` (default) or `start`; `posting`:
+ * `now` (default) or `outbox`. */
+export interface BotDraft {
+  id?: string;
+  name: string;
+  projectId: string;
+  agent: string;
+  model?: string;
+  effort?: string;
+  instructionsFile?: string;
+  approval?: string;
+  posting?: string;
+  allowlist?: BotAllowEntry[];
+  sources?: BotSource[];
+}
+
+/** Whether one secret of a bot's source is kept. The value never leaves the core. */
+export interface BotSecretSlot {
+  source: string;
+  slot: string;
+  set: boolean;
+}
+
+/** A bot as `bots.state` lists it. `state`: `running`, `stopped` or `unknown`; Perch never starts one on its
+ * own. `subSessions` counts its lead's live sub-sessions. */
+export interface BotInfo {
+  id: string;
+  name: string;
+  projectId: string;
+  agent: string;
+  model?: string;
+  effort?: string;
+  instructionsFile?: string;
+  approval: string;
+  posting: string;
+  allowlist: BotAllowEntry[];
+  sources: BotSource[];
+  leadSessionId?: string;
+  state: "running" | "stopped" | "unknown";
+  secrets: BotSecretSlot[];
+  subSessions?: number;
+}
+
+/** This core's bots. Answered with `bots.state`. */
+export interface BotsListMessage {
+  type: "bots.list";
+  requestId: string;
+}
+
+/** Create or change a bot. Answered with `bots.state` (`saved` names it, or `error`). */
+export interface BotsSaveMessage {
+  type: "bots.save";
+  requestId: string;
+  bot: BotDraft;
+}
+
+/** Keep (`value`) or remove (no `value`) one secret. Write-only: answered with `bots.secret.state`. */
+export interface BotsSecretSetMessage {
+  type: "bots.secret.set";
+  requestId: string;
+  botId: string;
+  source: string;
+  slot: string;
+  value?: string;
+}
+
+/** Start a stopped bot's lead. Answered with `bots.state`. */
+export interface BotsStartMessage {
+  type: "bots.start";
+  requestId: string;
+  botId: string;
+}
+
+/** Stop a bot's lead; with `stopSubSessions` its sub-sessions too. Answered with `bots.state`. */
+export interface BotsStopMessage {
+  type: "bots.stop";
+  requestId: string;
+  botId: string;
+  stopSubSessions?: boolean;
+}
+
+/** Stop a bot and forget it and its secrets; refused while the stop is not confirmed. Answered with `bots.state`. */
+export interface BotsDeleteMessage {
+  type: "bots.delete";
+  requestId: string;
+  botId: string;
+  stopSubSessions?: boolean;
+}
+
+/** Reply to every `bots.*` request but `bots.secret.set`: all bots, `saved` (the id a save kept) and `error`. */
+export interface BotsStateMessage {
+  type: "bots.state";
+  requestId: string;
+  bots: BotInfo[];
+  saved?: string;
+  error?: string;
+}
+
+/** Reply to `bots.secret.set`: whether the slot now holds a secret, never the secret. */
+export interface BotsSecretStateMessage {
+  type: "bots.secret.state";
+  requestId: string;
+  botId: string;
+  source: string;
+  slot: string;
+  set: boolean;
+  error?: string;
+}
+
+/** Broadcast when a bot was saved, started, stopped or deleted; clients showing bots ask again. */
+export interface BotsChangedMessage {
+  type: "bots.changed";
 }
 
 /** One member of a session's run for the family strip. What it is doing is four records, never one
@@ -2803,6 +2934,12 @@ export type ClientMessage =
   | SuggestionActMessage
   | InboundGetMessage
   | InboundActMessage
+  | BotsListMessage
+  | BotsSaveMessage
+  | BotsSecretSetMessage
+  | BotsStartMessage
+  | BotsStopMessage
+  | BotsDeleteMessage
   | InstructionsSetMessage
   | MemorySetMessage
   | MemoryDeleteMessage
@@ -3901,6 +4038,9 @@ export type ServerMessage =
   | InboundStateMessage
   | InboundActResultMessage
   | InboundChangedMessage
+  | BotsStateMessage
+  | BotsSecretStateMessage
+  | BotsChangedMessage
   | SessionDeletedMessage
   | ServerInfoMessage
   | CommandsListResponseMessage

@@ -284,6 +284,30 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             generation,
             text,
         ),
+        ClientMessage::BotsList { request_id } => super::bots::handle_list(state, request_id),
+        ClientMessage::BotsSave { request_id, bot } => {
+            super::bots::handle_save(state, request_id, bot)
+        }
+        ClientMessage::BotsSecretSet {
+            request_id,
+            bot_id,
+            source,
+            slot,
+            value,
+        } => super::bots::handle_secret_set(state, request_id, bot_id, source, slot, value),
+        ClientMessage::BotsStart { request_id, bot_id } => {
+            super::bots::handle_start(state, request_id, bot_id)
+        }
+        ClientMessage::BotsStop {
+            request_id,
+            bot_id,
+            stop_sub_sessions,
+        } => super::bots::handle_stop(state, request_id, bot_id, stop_sub_sessions),
+        ClientMessage::BotsDelete {
+            request_id,
+            bot_id,
+            stop_sub_sessions,
+        } => super::bots::handle_delete(state, request_id, bot_id, stop_sub_sessions),
         ClientMessage::InstructionsGet {
             request_id,
             scope,

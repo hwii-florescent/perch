@@ -246,6 +246,7 @@ pub(super) fn build_session_summary(
         workspace_id: row.workspace_id,
         parent_session_id: row.parent_session_id,
         inbound_mode: row.inbound_mode,
+        bot_name: row.bot_name,
     }
 }
 
