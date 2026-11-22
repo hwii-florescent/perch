@@ -72,6 +72,7 @@ fn config_fields(source: &str) -> &'static [&'static str] {
     match source {
         sources::github::KIND => sources::github::CONFIG_FIELDS,
         sources::linear::KIND => sources::linear::CONFIG_FIELDS,
+        sources::schedules::KIND => &["schedules"],
         _ => &[],
     }
 }
