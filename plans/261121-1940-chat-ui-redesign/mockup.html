@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perch Chat (UI) mode — redesign mockups</title>
+<style>
+:root { color-scheme: dark light; }
+.t-dark {
+  --panel-bg:#161616; --surface-0:#262626; --surface-1:#333333; --surface-dim:#1c1c1c; --overlay-0:#3a3a3a;
+  --text:#d8d8d8; --subtext-0:#9b9b9b; --faint:#7c7c7c; --accent:#c8c8c8; --on-accent:#161616;
+  --yellow:#d3b46a; --red:#df8c8c; --green:#7fb685; --backdrop:#050505; --shadow:0 10px 30px rgba(0,0,0,.45);
+}
+.t-light {
+  --panel-bg:#fafafa; --surface-0:#eaeaeb; --surface-1:#e0e0e2; --surface-dim:#f3f3f4; --overlay-0:#a0a1a7;
+  --text:#383a42; --subtext-0:#5f6270; --faint:#7a7d89; --accent:#4078f2; --on-accent:#ffffff;
+  --yellow:#9a6a00; --red:#c8402f; --green:#3f8a3e; --backdrop:#dcdcdf; --shadow:0 10px 30px rgba(30,30,40,.16);
+}
+* { box-sizing:border-box; }
+html,body { margin:0; }
+body { font:13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background:#0d0d0d; color:#d8d8d8; }
+body.page-light { background:#ececee; color:#383a42; }
+::selection { background:#c8c8c8; color:#161616; }
+header.page { max-width:1760px; margin:0 auto; padding:28px 32px 8px; display:flex; flex-wrap:wrap; align-items:baseline; gap:12px 24px; }
+header.page h1 { font-size:20px; font-weight:600; margin:0; letter-spacing:-0.01em; }
+header.page p { margin:0; opacity:.75; max-width:70ch; }
+.switch { margin-left:auto; display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:rgba(127,127,127,.18); }
+.switch button { font:inherit; border:0; background:transparent; color:inherit; padding:4px 12px; border-radius:6px; cursor:pointer; }
+.switch button[aria-pressed="true"] { background:rgba(127,127,127,.35); font-weight:600; }
+.switch button:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
+main { max-width:1760px; margin:0 auto; padding:8px 32px 64px; display:flex; flex-direction:column; gap:40px; }
+section.state > h2 { font-size:15px; font-weight:600; margin:0 0 4px; }
+section.state > p.note { margin:0 0 14px; max-width:90ch; opacity:.75; }
+.frames { display:grid; gap:20px; grid-template-columns:repeat(auto-fit, minmax(620px, 1fr)); }
+.frames.one { grid-template-columns:minmax(620px, 860px); }
+figure { margin:0; }
+figcaption { font-size:12px; opacity:.6; margin-top:6px; }
+img.before { width:100%; max-width:1100px; border-radius:10px; display:block; }
+
+/* ---------- the Perch pane ---------- */
+.frame { background:var(--backdrop); padding:10px; border-radius:14px; color:var(--text); }
+.pane { position:relative; height:640px; display:flex; flex-direction:column; background:var(--panel-bg); border-radius:10px; overflow:hidden; }
+.pane-head { flex:none; height:38px; display:flex; align-items:center; gap:8px; padding:0 10px 0 14px; }
+.pane-head .title { font-weight:600; font-size:13px; }
+.pane-head .sub { color:var(--subtext-0); font-size:12px; }
+.seg { margin-left:auto; display:inline-flex; padding:2px; border-radius:8px; background:var(--surface-0); }
+.seg span { padding:2px 10px; border-radius:6px; font-size:12px; color:var(--subtext-0); }
+.seg span.on { background:var(--surface-1); color:var(--text); }
+.list { flex:1; min-height:0; overflow:hidden; padding:12px 16px 8px; display:flex; flex-direction:column; justify-content:flex-end; }
+.col { width:100%; }
+.col { max-width:46rem; margin:0 auto; display:flex; flex-direction:column; gap:4px; }
+.gap { height:16px; flex:none; }
+.msg { font-size:15px; line-height:1.6; }
+.user { align-self:flex-end; max-width:85%; background:var(--surface-1); border-radius:14px; padding:8px 14px; white-space:pre-wrap; }
+.user.dim { opacity:.62; background:var(--surface-0); }
+.user .state { display:block; font-size:12px; color:var(--subtext-0); margin-top:2px; }
+.asst p { margin:0 0 8px; } .asst p:last-child { margin-bottom:0; }
+code { font:12.5px ui-monospace, "SF Mono", Menlo, monospace; background:var(--surface-0); padding:1px 5px; border-radius:5px; }
+
+/* rows: one family for runs, senders, receipts, changes, subagent groups */
+.row { display:flex; align-items:center; gap:8px; min-height:24px; padding:0 6px; border-radius:6px; font-size:13px; color:var(--subtext-0); min-width:0; }
+.row.hov { background:var(--surface-0); color:var(--text); }
+.row .ic { width:14px; height:14px; flex:none; display:inline-flex; align-items:center; justify-content:center; }
+.row .ic svg { width:14px; height:14px; }
+.row .lab { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.row .lab b { font-weight:500; color:var(--text); }
+.row .end { margin-left:auto; flex:none; display:flex; align-items:center; gap:8px; font-variant-numeric:tabular-nums; }
+.row .meta { font-size:12px; color:var(--faint); }
+.row .act { font-size:12px; color:var(--subtext-0); padding:1px 6px; border-radius:5px; }
+.row.hov .act { background:var(--surface-1); color:var(--text); }
+.preview { margin:0 0 2px 28px; font-size:12.5px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.fold { margin:2px 0 6px 28px; padding:8px 12px; border-radius:8px; background:var(--surface-dim); font-size:13px; line-height:1.55; white-space:pre-wrap; }
+.fold .foot { display:flex; gap:12px; margin-top:6px; font-size:12px; color:var(--subtext-0); }
+.add { color:var(--green); } .del { color:var(--red); } .fail { color:var(--red); }
+.claim { font-size:11.5px; color:var(--faint); border:0; background:var(--surface-0); padding:0 6px; border-radius:999px; line-height:18px; }
+.now { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--subtext-0); padding:2px 6px; }
+.now.needs { color:var(--yellow); }
+.now .sep { opacity:.6; }
+.dot { width:6px; height:6px; border-radius:50%; flex:none; background:var(--subtext-0); }
+.dot.work { background:var(--text); } .dot.needs { background:var(--yellow); width:7px; height:7px; } .dot.alert { background:var(--red); } .dot.quiet { opacity:.55; }
+
+/* the CLI's request: the one real card */
+.req { margin-top:6px; background:var(--surface-0); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:8px; }
+.req .h { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--subtext-0); }
+.req .h b { color:var(--text); font-size:13px; font-weight:600; }
+.req pre { margin:0; font:12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; background:var(--surface-dim); padding:8px 10px; border-radius:8px; white-space:pre-wrap; }
+.opt { display:flex; align-items:baseline; gap:10px; padding:6px 8px; border-radius:7px; font-size:13px; }
+.opt kbd { font:11.5px ui-monospace, Menlo, monospace; color:var(--subtext-0); background:var(--surface-1); border-radius:4px; padding:0 6px; }
+.opt.cur { background:var(--surface-1); box-shadow:inset 0 0 0 1px var(--overlay-0); }
+.opt small { display:block; color:var(--subtext-0); font-size:12px; }
+
+/* bottom: chip row + composer */
+.bottom { flex:none; padding:0 16px 12px; position:relative; }
+.chips { max-width:46rem; margin:0 auto 6px; display:flex; align-items:center; gap:8px; min-height:28px; }
+.chip { display:inline-flex; align-items:center; gap:7px; height:26px; padding:0 10px; border-radius:999px; background:var(--surface-0); color:var(--text); font-size:12.5px; white-space:nowrap; }
+.chip .w { color:var(--subtext-0); }
+.chip.needs .n { color:var(--yellow); }
+.chip.open { background:var(--surface-1); }
+.chip svg { width:12px; height:12px; color:var(--subtext-0); }
+.chip.decide { margin-left:auto; }
+.composer { max-width:46rem; margin:0 auto; border-radius:24px; background:var(--surface-0); }
+.composer.focus { background:var(--surface-1); }
+.composer .ta { padding:12px 16px 4px; font-size:15px; color:var(--subtext-0); min-height:40px; }
+.composer .ta.typed { color:var(--text); }
+.composer .ta .caret { display:inline-block; width:1.5px; height:17px; background:var(--text); vertical-align:-3px; margin-left:1px; }
+.controls { display:flex; align-items:center; gap:8px; padding:4px 8px 8px; font-size:12px; color:var(--subtext-0); }
+.controls .c { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:7px; }
+.controls .c svg { width:13px; height:13px; }
+.controls .grow { flex:1; }
+.ring { width:16px; height:16px; }
+.send { width:32px; height:32px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:var(--accent); color:var(--on-accent); flex:none; }
+.send.stop { background:var(--surface-1); color:var(--text); }
+.send.off { opacity:.4; }
+.send svg { width:14px; height:14px; }
+.lease { display:flex; align-items:center; gap:8px; margin:0 8px 8px; padding:6px 6px 6px 12px; border-radius:16px; background:var(--surface-dim); font-size:12.5px; color:var(--subtext-0); }
+.lease b { color:var(--text); font-weight:500; }
+.btn { display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:7px; background:var(--surface-1); color:var(--text); font-size:12.5px; white-space:nowrap; }
+.btn.primary { background:var(--accent); color:var(--on-accent); font-weight:500; }
+.btn.ghost { background:transparent; color:var(--subtext-0); }
+.btn.danger { color:var(--red); }
+.lease .btn { margin-left:auto; }
+
+/* popover above the chip row */
+.pop { position:absolute; left:50%; transform:translateX(-50%); bottom:100%; width:min(46rem, calc(100% - 32px)); margin-bottom:-2px; background:var(--surface-dim); border-radius:12px; box-shadow:var(--shadow), inset 0 0 0 1px var(--surface-1); padding:6px; display:flex; flex-direction:column; gap:1px; }
+.pop .ph { display:flex; align-items:center; gap:8px; padding:4px 8px 6px; font-size:12px; color:var(--subtext-0); }
+.pop .ph b { color:var(--text); font-weight:600; font-size:13px; }
+.prow { display:flex; align-items:center; gap:9px; height:28px; padding:0 8px; border-radius:7px; font-size:13px; min-width:0; }
+.prow.sel { background:var(--surface-0); }
+.prow .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.prow .st { margin-left:auto; flex:none; font-size:12px; color:var(--subtext-0); }
+.prow .st.needs { color:var(--yellow); } .prow .st.alert { color:var(--red); }
+.prow .op { flex:none; font-size:12px; color:var(--subtext-0); padding:1px 6px; border-radius:5px; }
+.prow .chev { width:12px; height:12px; color:var(--faint); flex:none; }
+.pdet { margin:0 0 4px 23px; padding:8px 10px; border-radius:8px; background:var(--surface-0); font-size:12.5px; display:flex; flex-direction:column; gap:4px; }
+.pdet .k { color:var(--subtext-0); }
+.pdet .acts { display:flex; gap:6px; margin-top:4px; }
+.pop .more { font-size:12px; color:var(--subtext-0); padding:4px 8px; }
+.divider { height:1px; background:var(--surface-1); margin:4px 6px; }
+
+/* dialog */
+.scrim { position:absolute; inset:0; background:rgba(0,0,0,.38); display:flex; align-items:center; justify-content:center; }
+.t-light .scrim { background:rgba(40,40,50,.22); }
+.dialog { width:min(560px, calc(100% - 48px)); background:var(--panel-bg); border-radius:12px; box-shadow:var(--shadow); padding:16px; display:flex; flex-direction:column; gap:10px; }
+.dialog h3 { margin:0; font-size:15px; font-weight:600; }
+.dialog h4 { margin:6px 0 0; font-size:12px; font-weight:600; color:var(--subtext-0); }
+.drow { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px; background:var(--surface-0); font-size:13px; }
+.drow.foc { box-shadow:inset 0 0 0 1.5px var(--accent); }
+.drow .tx { min-width:0; flex:1; }
+.drow .tx div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.drow .tx small { color:var(--subtext-0); font-size:12px; }
+.dfoot { display:flex; gap:8px; justify-content:flex-end; margin-top:4px; }
+.dfoot .hint { margin-right:auto; font-size:12px; color:var(--faint); align-self:center; }
+
+/* before (reconstruction of today) */
+.toolbar { flex:none; padding:6px 16px; font-size:13px; color:var(--subtext-0); }
+.old-card { max-width:46rem; margin:0 auto 4px; background:var(--surface-0); border-radius:10px; padding:6px 12px; font-size:13.5px; }
+.old-card.accent { box-shadow:inset 0 0 0 1px var(--accent); }
+.old-card .r { display:flex; gap:8px; align-items:center; } .old-card .r .s { margin-left:auto; color:var(--subtext-0); }
+.old-card .l { margin-left:14px; color:var(--subtext-0); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; }
+.old-card .b { display:inline-flex; gap:6px; margin:2px 0 2px 14px; } .old-card .b span { background:var(--surface-1); border-radius:6px; padding:0 8px; font-size:12px; }
+
+.legend { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:8px 24px; font-size:12.5px; opacity:.85; margin-top:12px; max-width:1200px; }
+.legend div b { font-weight:600; }
+@media (prefers-reduced-motion: no-preference) { .switch button { transition:background .12s ease-out; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="chev" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="chevdown" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="reply" viewBox="0 0 16 16"><path d="M3 3v4.5A2.5 2.5 0 0 0 5.5 10H13m-3-3 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="up" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="folder" viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 13c.4-2.2 2-3.4 4-3.4s3.6 1.2 4 3.4M10.5 3.6a2.2 2.2 0 0 1 0 4M12 9.8c1.1.4 1.8 1.4 2 3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="list" viewBox="0 0 16 16"><path d="M6 4.5h7M6 8h7M6 11.5h7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="3.2" cy="4.5" r="1" fill="currentColor"/><circle cx="3.2" cy="8" r="1" fill="currentColor"/><circle cx="3.2" cy="11.5" r="1" fill="currentColor"/></symbol>
+  <symbol id="inbox" viewBox="0 0 16 16"><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11zM2.5 9.5h3.2l.8 1.5h3l.8-1.5h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="term" viewBox="0 0 16 16"><path d="m3.5 5 3 3-3 3M8.5 11.5h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="file" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z M9 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="bot" viewBox="0 0 16 16"><rect x="3" y="5" width="10" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.5V5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="6" cy="9" r=".9" fill="currentColor"/><circle cx="10" cy="9" r=".9" fill="currentColor"/></symbol>
+</svg>
+
+<header class="page">
+  <h1>Chat (UI) mode — redesign mockups</h1>
+  <p>Static mockups for <a href="proposal.md" style="color:inherit">proposal.md</a>, drawn in Perch's default dark tokens and the One Light preset. Content is illustrative. Nothing here is built.</p>
+  <div class="switch" role="group" aria-label="Theme">
+    <button type="button" data-mode="dark" aria-pressed="true">Dark</button>
+    <button type="button" data-mode="light" aria-pressed="false">Light</button>
+    <button type="button" data-mode="both" aria-pressed="false">Both</button>
+  </div>
+</header>
+
+<main>
+<section class="state">
+  <h2>Before — the owner's screenshot</h2>
+  <p class="note">An 11-child Sub-sessions strip, open by default with three to four lines and two buttons per child, fills the whole pane; the transcript is gone.</p>
+  <img class="before" src="before-owner-subsessions-strip.png" alt="Perch's chat with a Sub-sessions strip listing 11 children filling the pane">
+</section>
+
+<section class="state" data-tpl="before">
+  <h2>Before — today's chat, reconstructed in tokens</h2>
+  <p class="note">Toolbar word, then the transcript squeezed above three stacked Perch blocks: tasks, a suggestion card and the family strip (only three of eleven children fit).</p>
+</section>
+
+<section class="state" data-tpl="rest">
+  <h2>1 · A lead at rest</h2>
+  <p class="note">The transcript owns the pane. Sub-sessions, decisions and tasks are three chips on the composer's top edge; a child that waits on you turns its chip's count amber. Peer messages are rows, folded; the turn's changes are one row.</p>
+</section>
+
+<section class="state" data-tpl="subs">
+  <h2>2 · Sub-sessions opened</h2>
+  <p class="note">The chip opens a popover over the transcript: one 28px row per child, waiting ones first. A row expands in place to the latest message, its receipt and the report — always labelled a claim — with Message and a More menu (Steer, Interrupt, Stop).</p>
+</section>
+
+<section class="state" data-tpl="working">
+  <h2>3 · Working: a steer, a queued message and the CLI's question</h2>
+  <p class="note">The CLI's permission prompt stays the one real card, docked at the end of the transcript, keys unchanged. The status is the "now" line and the send button (Steer turn while a draft is typed). Queued and steered messages are the person's bubbles with a state line.</p>
+</section>
+
+<section class="state" data-tpl="decisions">
+  <h2>4 · Pending decisions</h2>
+  <p class="note">The Terminal view's chip and dialog, reused: suggested tasks with Approve (Start) and Cancel (Dismiss), plus messages from other sessions held for you with Deliver and Discard.</p>
+</section>
+
+<section class="state" data-tpl="viewing">
+  <h2>5 · Viewing without the input lease, a report opened</h2>
+  <p class="note">The composer's controls give way to one bar that says why and offers Take control. An opened report shows its full text, where the full file is, and that it is the child's claim.</p>
+</section>
+
+<div class="legend">
+  <div><b>Type.</b> Messages 15/24, rows 13/24, meta and status 12. Nothing smaller.</div>
+  <div><b>Space.</b> 4px rhythm; 16px between turns; 46rem column shared by transcript, chips and composer.</div>
+  <div><b>Colour.</b> Neutral by default. Amber only for waiting on you, red for failed or not confirmed, green/red inside diffs.</div>
+  <div><b>Shape.</b> No outlines on Perch elements. One card: the CLI's request. Popovers and the dialog are the only shadows.</div>
+</div>
+</main>
+
+<!-- ======================= templates ======================= -->
+<template id="t-head"><div class="pane-head"><span class="title">Release readiness</span><span class="sub">perch · main · lead</span><span class="seg"><span class="on">Chat</span><span>Terminal</span></span></div></template>
+
+<template id="t-composer">
+  <div class="composer"><div class="ta">Message this CLI…</div>
+    <div class="controls"><span class="c"><svg><use href="#plus"/></svg></span><span class="c"><svg><use href="#folder"/></svg>perch</span><span class="c">Ask before edits</span><span class="grow"></span><span class="c">claude-opus-5-5</span><span class="c">high</span>
+      <svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--overlay-0)" stroke-opacity=".5" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--subtext-0)" stroke-width="2" stroke-dasharray="14 40" transform="rotate(-90 8 8)"/></svg>
+      <span class="send off"><svg><use href="#up"/></svg></span></div></div>
+</template>
+
+<template id="before">
+  <div class="pane">
+    <slot-head></slot-head>
+    <div class="toolbar">Ready</div>
+    <div class="list" style="padding-top:4px"><div class="col">
+      <div class="msg asst"><p>Phase 8 is done except the web e2e rerun. Commits are local; nothing pushed.</p></div>
+    </div></div>
+    <div class="bottom" style="padding-top:0">
+      <div class="old-card"><b>Tasks</b> <span style="color:var(--subtext-0)">3 of 7 completed</span><div class="l">● Run the e2e suite against the fixture core</div><div class="l">○ Update DECISIONS for the tab strip</div></div>
+      <div class="old-card accent"><b>Suggested tasks</b><div style="margin:4px 0 2px">Audit the native chat composer for IME input on macOS 27</div><div class="l" style="margin:0">claude · default model · effort default · same folder</div><div class="b" style="margin-left:0"><span>Start</span><span>Do it here</span><span>Options</span><span>Dismiss</span></div></div>
+      <div class="old-card"><b>Sub-sessions</b> <span style="color:var(--subtext-0)">11 reported</span>
+        <div class="r"><span class="dot quiet"></span>Phase 3 batch of plans/261121-1519-macos-release-readiness/plan.md. Read…<span class="s">Stopped ›&nbsp; Open</span></div>
+        <div class="b"><span>Message</span><span>⋯</span></div>
+        <div class="l">You wrote · Lead review: c46eb678 accepted (useHome reads the local Quickchat project…</div>
+        <div class="l">Reported: V3 done (owner option a): b069b449 sub-session state is a dot in the pill's…</div>
+        <div class="r"><span class="dot quiet"></span>Owner decision 2026-11-21 (ledger V4 in plans/…/ux-ledger.md): th…<span class="s">Stopped ›&nbsp; Open</span></div>
+        <div class="b"><span>Message</span><span>⋯</span></div>
+        <div class="l">You wrote · Lead heads-up: commit c46eb678 (another session) regenerated mods/react-runtime…</div>
+        <div class="l">Reported: V4 done, committed d7ba9e52 (local, not pushed). The tab strip now behaves like…</div>
+        <div class="r"><span class="dot quiet"></span>Bug in Perch sub-session messaging, seen live on 2026-11-21: the lead…<span class="s">Stopped ›&nbsp; Open</span></div>
+        <div class="l" style="opacity:.6">…eight more children below</div>
+      </div>
+      <slot-composer></slot-composer>
+    </div>
+  </div>
+</template>
+
+<template id="rest">
+  <div class="pane">
+    <slot-head></slot-head>
+    <div class="list"><div class="col">
+      <div class="user msg">Run phase 8 and tell me what still blocks the release.</div>
+      <div class="gap"></div>
+      <div class="row"><span class="ic"><svg><use href="#chev"/></svg></span><span class="lab">Read 9 files, ran 4 commands, started 2 sub-sessions <span class="fail">· 1 failed</span></span><span class="end"><span class="meta">2m 41s</span></span></div>
+      <div class="msg asst"><p>Phase 8 is done except the web e2e rerun. The transcript window and the scroll fixes are committed locally; nothing is pushed.</p><p>Two things still need you: the suggestion bar redesign is ready for review, and the iOS session asks which simulator to keep.</p></div>
+      <div class="gap" style="height:8px"></div>
+      <div class="row hov"><span class="ic"><svg><use href="#reply"/></svg></span><span class="lab">Report from <b>“Phase 8 batch”</b></span><span class="claim">its claim</span><span class="end"><span class="meta">7:21 PM</span><span class="act">Open</span><svg class="ic" style="width:12px;height:12px"><use href="#chev"/></svg></span></div>
+      <div class="preview">Phase 8 done except the web e2e rerun. Commits (local, not pushed): 096e3f1a transcript window…</div>
+      <div class="row"><span class="ic"><svg><use href="#reply"/></svg></span><span class="lab">Summary of <b>“Native suggestion bar”</b> by haiku</span><span class="claim">not verified</span><span class="end"><span class="meta">7:24 PM</span><svg class="ic" style="width:12px;height:12px"><use href="#chev"/></svg></span></div>
+      <div class="preview">Suggestion bar redesign committed locally as 4e6f7653. Tests run green on the fixture core…</div>
+      <div class="row"><span class="ic" style="color:var(--green)"><svg><use href="#check"/></svg></span><span class="lab">Answered “Yes, allow” — <b>Bash(cargo test -p perch-core)</b></span></div>
+      <div class="row"><span class="ic"><svg><use href="#chev"/></svg></span><span class="lab"><b>4 files changed</b></span><span class="end"><span><span class="add">+120</span> <span class="del">−8</span></span><span class="act">Open diff</span></span></div>
+    </div></div>
+    <div class="bottom">
+      <div class="chips">
+        <span class="chip needs"><svg><use href="#people"/></svg>11 sub-sessions <span class="w">· 2 working ·</span><span class="dot needs"></span><span class="n">1 waits on you</span><svg><use href="#chevdown"/></svg></span>
+        <span class="chip"><svg><use href="#list"/></svg>Tasks <span class="w">3/7</span></span>
+        <span class="chip decide"><svg><use href="#inbox"/></svg>Pending decisions <span class="w">(3)</span></span>
+      </div>
+      <slot-composer></slot-composer>
+    </div>
+  </div>
+</template>
+
+<template id="subs">
+  <div class="pane">
+    <slot-head></slot-head>
+    <div class="list" style="opacity:.55"><div class="col">
+      <div class="user msg">Run phase 8 and tell me what still blocks the release.</div>
+      <div class="gap"></div>
+      <div class="row"><span class="ic"><svg><use href="#chev"/></svg></span><span class="lab">Read 9 files, ran 4 commands, started 2 sub-sessions</span></div>
+      <div class="msg asst"><p>Phase 8 is done except the web e2e rerun.</p></div>
+    </div></div>
+    <div class="bottom">
+      <div class="pop" role="dialog" aria-label="Sub-sessions">
+        <div class="ph"><b>Sub-sessions</b> 11 in this run · 2 working · 1 waits on you<span style="margin-left:auto">Esc</span></div>
+        <div class="prow"><span class="dot needs"></span><span class="nm">Own the iOS app end to end</span><span class="st needs">Waiting on you</span><span class="op">Open</span><svg class="chev"><use href="#chev"/></svg></div>
+        <div class="prow sel"><span class="dot work"></span><span class="nm">Phase 8 web e2e rerun</span><span class="st">Working</span><span class="op">Open</span><svg class="chev" style="transform:rotate(90deg)"><use href="#chev"/></svg></div>
+        <div class="pdet">
+          <div><span class="k">You wrote · </span>Rerun e2e/settings.spec.ts against the fixture core only; no paid turns. <span class="k">(delivered · 4m ago)</span></div>
+          <div><span class="k">Last report — its claim, not verified: </span>Started the rerun; 41 of 63 specs passed so far.</div>
+          <div class="acts"><span class="btn">Message</span><span class="btn ghost">More: Steer, Interrupt, Stop</span><span class="btn ghost" style="margin-left:auto">Details</span></div>
+        </div>
+        <div class="prow"><span class="dot work"></span><span class="nm">Native suggestion bar redesign</span><span class="st">Working</span><span class="op">Open</span><svg class="chev"><use href="#chev"/></svg></div>
+        <div class="prow"><span class="dot alert"></span><span class="nm">Release blocker in the native app</span><span class="st alert">Stop not confirmed</span><span class="op">Open</span><svg class="chev"><use href="#chev"/></svg></div>
+        <div class="divider"></div>
+        <div class="prow"><span class="dot quiet"></span><span class="nm">Phase 3 batch of the release plan</span><span class="st">Stopped · reported</span><span class="op">Open</span><svg class="chev"><use href="#chev"/></svg></div>
+        <div class="prow"><span class="dot quiet"></span><span class="nm">Owner decision V4: tab strip</span><span class="st">Stopped · reported</span><span class="op">Open</span><svg class="chev"><use href="#chev"/></svg></div>
+        <div class="prow"><span class="dot quiet"></span><span class="nm">Bug in sub-session messaging</span><span class="st">Stopped · reported</span><span class="op">Open</span><svg class="chev"><use href="#chev"/></svg></div>
+        <div class="more">6 more stopped · scroll</div>
+      </div>
+      <div class="chips">
+        <span class="chip needs open"><svg><use href="#people"/></svg>11 sub-sessions <span class="w">· 2 working ·</span><span class="dot needs"></span><span class="n">1 waits on you</span><svg style="transform:rotate(180deg)"><use href="#chevdown"/></svg></span>
+        <span class="chip"><svg><use href="#list"/></svg>Tasks <span class="w">3/7</span></span>
+        <span class="chip decide"><svg><use href="#inbox"/></svg>Pending decisions <span class="w">(3)</span></span>
+      </div>
+      <slot-composer></slot-composer>
+    </div>
+  </div>
+</template>
+
+<template id="working">
+  <div class="pane">
+    <slot-head></slot-head>
+    <div class="list"><div class="col">
+      <div class="user msg">Rerun the native tests and fix what fails.</div>
+      <div class="gap"></div>
+      <div class="row"><span class="ic"><svg style="transform:rotate(90deg)"><use href="#chev"/></svg></span><span class="lab">Running: read 3 files, ran 1 command</span><span class="end"><span class="meta">1m 12s</span></span></div>
+      <div class="row" style="padding-left:28px"><span class="ic"><svg><use href="#file"/></svg></span><span class="lab">Read <b>crates/perch-native/src/workspace/suggestions.rs</b></span></div>
+      <div class="row" style="padding-left:28px"><span class="ic"><svg><use href="#term"/></svg></span><span class="lab">Ran <b>cargo test -p perch-native --test tab_strip_overflow_window</b></span></div>
+      <div class="user msg">Skip the iOS tests for now.<span class="state">Steered into the running turn</span></div>
+      <div class="req" role="group" aria-label="Claude asks">
+        <div class="h"><span class="dot needs"></span><b>Claude asks</b> to run a command</div>
+        <pre>cargo test -p perch-native --test mods_terminal_suggestions_window</pre>
+        <div class="opt cur"><kbd>1</kbd><span>Yes</span></div>
+        <div class="opt"><kbd>2</kbd><span>Yes, and don't ask again for <code>cargo test</code><small>for this project</small></span></div>
+        <div class="opt"><kbd>3</kbd><span>No, and tell Claude what to do differently</span></div>
+      </div>
+      <div class="user msg dim">Then update the ledger.<span class="state">Queued · sent after this turn</span></div>
+      <div class="now needs"><span class="dot needs"></span>Waiting for you<span class="sep">·</span>answer above, or in Terminal</div>
+    </div></div>
+    <div class="bottom">
+      <div class="chips">
+        <span class="chip"><svg><use href="#people"/></svg>11 sub-sessions <span class="w">· 2 working</span><svg><use href="#chevdown"/></svg></span>
+        <span class="chip"><svg><use href="#list"/></svg>Running tests <span class="w">3/7</span></span>
+      </div>
+      <div class="composer focus"><div class="ta typed">and keep the old snapshot<span class="caret"></span></div>
+        <div class="controls"><span class="c"><svg><use href="#plus"/></svg></span><span class="c"><svg><use href="#folder"/></svg>perch</span><span class="c">Ask before edits</span><span class="grow"></span><span class="c">claude-opus-5-5</span><span class="c">high</span>
+          <svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--overlay-0)" stroke-opacity=".5" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--subtext-0)" stroke-width="2" stroke-dasharray="20 40" transform="rotate(-90 8 8)"/></svg>
+          <span class="send" title="Steer turn"><svg><use href="#up"/></svg></span></div></div>
+    </div>
+  </div>
+</template>
+
+<template id="decisions">
+  <div class="pane">
+    <slot-head></slot-head>
+    <div class="list"><div class="col">
+      <div class="msg asst"><p>Phase 8 is done except the web e2e rerun.</p></div>
+      <div class="row"><span class="ic"><svg><use href="#chev"/></svg></span><span class="lab"><b>4 files changed</b></span><span class="end"><span><span class="add">+120</span> <span class="del">−8</span></span></span></div>
+    </div></div>
+    <div class="bottom">
+      <div class="chips"><span class="chip"><svg><use href="#people"/></svg>11 sub-sessions</span><span class="chip decide open"><svg><use href="#inbox"/></svg>Pending decisions <span class="w">(3)</span></span></div>
+      <slot-composer></slot-composer>
+    </div>
+    <div class="scrim"><div class="dialog" role="dialog" aria-label="Pending decisions">
+      <h3>Pending decisions</h3>
+      <h4>Suggested by this lead</h4>
+      <div class="drow foc"><span class="tx"><div>Audit the native chat composer for IME input on macOS 27</div><small>claude · default model · effort high · own worktree</small></span><span class="btn primary">Approve</span><span class="btn ghost">Cancel</span></div>
+      <div class="drow"><span class="tx"><div>Record the tab-strip decision in DECISIONS.md</div><small>codex · gpt-5.6 · effort default · same folder</small></span><span class="btn">Approve</span><span class="btn ghost">Cancel</span></div>
+      <h4>Messages from other sessions, held for you</h4>
+      <div class="drow"><span class="tx"><div>Codex “api”: the schema changed; regenerate the protocol types before…</div><small>from another project · 12m ago</small></span><span class="btn">Deliver</span><span class="btn ghost">Discard</span></div>
+      <div class="dfoot"><span class="hint">Enter approves the focused row · Esc closes</span><span class="btn ghost">Cancel all</span><span class="btn">Approve all</span></div>
+    </div></div>
+  </div>
+</template>
+
+<template id="viewing">
+  <div class="pane">
+    <slot-head></slot-head>
+    <div class="list"><div class="col">
+      <div class="msg asst"><p>The iOS session reported back. I have not checked its claim against the simulator yet.</p></div>
+      <div class="gap" style="height:6px"></div>
+      <div class="row hov"><span class="ic"><svg><use href="#reply"/></svg></span><span class="lab">Report from <b>“Own the iOS app end to end”</b></span><span class="claim">its claim</span><span class="end"><span class="meta">7:31 PM</span><span class="act">Open</span><svg class="ic" style="width:12px;height:12px;transform:rotate(90deg)"><use href="#chev"/></svg></span></div>
+      <div class="fold">iOS Perch (native GPUI) works as a remote control on the iOS 27 simulator, proven live against an isolated core. Pairing, the session list, chat and Stop work; the drawer browser is left out on the phone as decided.
+Blocked: needs a decision on which simulator image to keep in CI.<div class="foot"><span>Full text (2,418 characters): <code>notes/ios-report.md</code></span><span>Copy text</span></div></div>
+      <div class="row"><span class="ic"><svg><use href="#term"/></svg></span><span class="lab">Ran <b>/compact</b> in the CLI. Its output is in Terminal.</span><span class="end"><span class="act">Show in Terminal</span></span></div>
+      <div class="now"><span class="dot work"></span>Working<span class="sep">·</span>8s<span class="sep">·</span>Compacting the conversation</div>
+    </div></div>
+    <div class="bottom">
+      <div class="chips"><span class="chip needs"><svg><use href="#people"/></svg>11 sub-sessions <span class="w">·</span><span class="dot needs"></span><span class="n">1 waits on you</span><svg><use href="#chevdown"/></svg></span></div>
+      <div class="composer"><div class="ta">Take control to send a message</div>
+        <div class="lease"><span class="dot"></span><span><b>Viewing</b> · another view is typing in this agent</span><span class="btn">Take control</span></div></div>
+    </div>
+  </div>
+</template>
+
+<script>
+const head = document.getElementById("t-head").content;
+const comp = document.getElementById("t-composer").content;
+function build(id, theme) {
+  const frame = document.createElement("figure");
+  const box = document.createElement("div");
+  box.className = "frame t-" + theme;
+  box.append(document.getElementById(id).content.cloneNode(true));
+  box.querySelectorAll("slot-head").forEach((s) => s.replaceWith(head.cloneNode(true)));
+  box.querySelectorAll("slot-composer").forEach((s) => s.replaceWith(comp.cloneNode(true)));
+  const cap = document.createElement("figcaption");
+  cap.textContent = theme === "dark" ? "Perch default (dark)" : "One Light";
+  frame.append(box, cap);
+  return frame;
+}
+function render(mode) {
+  document.body.classList.toggle("page-light", mode === "light");
+  document.querySelectorAll("section[data-tpl]").forEach((section) => {
+    section.querySelector(".frames")?.remove();
+    const grid = document.createElement("div");
+    grid.className = "frames" + (mode === "both" ? "" : " one");
+    (mode === "both" ? ["dark", "light"] : [mode]).forEach((t) => grid.append(build(section.dataset.tpl, t)));
+    section.append(grid);
+  });
+  document.querySelectorAll(".switch button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+}
+document.querySelectorAll(".switch button").forEach((b) => b.addEventListener("click", () => render(b.dataset.mode)));
+render(new URLSearchParams(location.search).get("theme") || "dark");
+</script>
+</body>
+</html>
