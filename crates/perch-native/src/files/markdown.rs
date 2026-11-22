@@ -184,13 +184,13 @@ fn image_at(s: &str) -> Option<(&str, &str, usize)> {
 
 /// The style of the web's `.message__markdown.file-markdown` (`chat.css`) at `size`, the preview's text size, in the
 /// window's colours.
-fn style(size: f32, zoom: f32, cx: &App) -> TextViewStyle {
+fn style(size: f32, rems: f32, line_height: f32, zoom: f32, cx: &App) -> TextViewStyle {
     let theme = gpui_base::Theme::global(cx).clone();
     let colors = &theme.tokens.colors;
     // `--surface-0` is the theme's `secondary`, `--overlay-0` its `border` (`mods::theme::apply`).
     let surface: Hsla = colors.secondary;
     // `pre`: padding 0.6rem 0.75rem, `--radius` (8px), no border; `pre code` 0.85em in the monospace stack.
-    let rem = size / 0.8;
+    let rem = size / rems;
     let mut code = gpui::StyleRefinement::default();
     let (vertical, horizontal) = (px(0.6 * rem), px(0.75 * rem));
     code.padding = gpui::EdgesRefinement {
@@ -213,7 +213,7 @@ fn style(size: f32, zoom: f32, cx: &App) -> TextViewStyle {
         bottom_right: Some(radius.into()),
     };
     code.text.font_size = Some(px(size * 0.85).into());
-    code.text.line_height = Some(gpui::relative(LINE_HEIGHT));
+    code.text.line_height = Some(gpui::relative(line_height));
     if cfg!(target_os = "macos") {
         code.text.font_family = Some(".AppleSystemUIFontMonospaced".into());
     }
@@ -243,8 +243,8 @@ fn style(size: f32, zoom: f32, cx: &App) -> TextViewStyle {
             background_color: Some(surface),
             ..Default::default()
         })
-        // `p { margin: 0 0 0.5em }` and `> * + * { margin-top: 0.5em }`, which collapse: 0.5em of 0.8rem.
-        .with_paragraph_gap(gpui::rems(0.4 * zoom))
+        // `p { margin: 0 0 0.5em }` and `> * + * { margin-top: 0.5em }`, which collapse: 0.5em of the text size.
+        .with_paragraph_gap(gpui::rems(0.5 * rems * zoom))
         // `h1` 1.25em, `h2` 1.12em, `h3` and `h4` 1em (`h5`, `h6` the browser's), line height 1.25.
         .with_heading(move |level| {
             let scale = match level {
@@ -273,12 +273,19 @@ fn open_link(url: &SharedString) {
 /// The preview of `key`: its document in the web's text size (0.8rem, by the window's zoom), filling its box. A key
 /// with no document draws an empty box.
 pub fn element(key: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-    drawn(key, 0.8, true, window, cx)
+    drawn(key, 0.8, LINE_HEIGHT, true, window, cx)
 }
 
 /// Document `key` at `rems` (by the window's zoom): `scrolls` fills its box and scrolls inside it (a file's preview);
 /// else it is as tall as its text (a chat message, in the transcript that scrolls).
-fn drawn(key: &str, rems: f32, scrolls: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn drawn(
+    key: &str,
+    rems: f32,
+    line_height: f32,
+    scrolls: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let Some(text) = DOCUMENTS.with(|d| d.borrow().get(key).cloned()) else {
         return div().size_full().into_any_element();
     };
@@ -287,7 +294,7 @@ fn drawn(key: &str, rems: f32, scrolls: bool, window: &mut Window, cx: &mut App)
         .map_or(1., |mods| mods.editors.zoom());
     let size = rems * window.rem_size().to_f64() as f32 * zoom;
     let view = TextView::markdown(SharedString::from(format!("perch-markdown-{key}")), text)
-        .style(style(size, zoom, cx))
+        .style(style(size, rems, line_height, zoom, cx))
         .selectable(true)
         // A preview scrolls itself and lays out only the blocks in view: a long document is never laid out whole.
         .scrollable(scrolls)
@@ -307,7 +314,7 @@ fn drawn(key: &str, rems: f32, scrolls: bool, window: &mut Window, cx: &mut App)
         div().w_full()
     }
     .text_size(px(size))
-    .line_height(gpui::relative(LINE_HEIGHT))
+    .line_height(gpui::relative(line_height))
     .child(view)
     .into_any_element()
 }
@@ -326,12 +333,12 @@ impl crate::mods::engines::EngineKind for MarkdownEngine {
 }
 
 /// The `chat-markdown` engine kind: an assistant message of the chat (`Markdown` in `@perch/sdk`), in the chat's
-/// text size (`messageClass`, 0.95rem) and as tall as its text.
+/// text size and line height (`MESSAGE` in the stock chat's `look.ts`: 0.95rem, `leading-[1.6]`) and as tall as its text.
 pub struct ChatMarkdownEngine;
 
 impl crate::mods::engines::EngineKind for ChatMarkdownEngine {
     fn draw(&self, key: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-        drawn(key, 0.95, false, window, cx)
+        drawn(key, 0.95, 1.6, false, window, cx)
     }
 
     fn release(&self, key: &str, _: &mut App) {
