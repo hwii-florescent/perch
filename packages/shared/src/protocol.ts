@@ -1733,6 +1733,8 @@ export interface BotInfo {
   state: "running" | "stopped" | "unknown";
   secrets: BotSecretSlot[];
   subSessions?: number;
+  /** When each of its schedules last ran (ms since the epoch), by schedule id; none never ran. */
+  scheduleRuns?: Record<string, number>;
 }
 
 /** This core's bots. Answered with `bots.state`. */

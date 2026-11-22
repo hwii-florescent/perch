@@ -2387,9 +2387,11 @@ declare module "@perch/sdk" {
     secrets: { source: string; slot: string; set: boolean }[];
     /** The lead's live sub-sessions, for the question Stop and Delete ask. */
     subSessions?: number;
+    /** When each of its schedules last ran (ms since the epoch), by schedule id; none never ran. */
+    scheduleRuns?: Record<string, number>;
   }
   /** What Save sends: a bot without `id` is new. */
-  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
+  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "scheduleRuns" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
   /** `stock:settings-bots`: the bots on this computer, each an always-running session with its sources. Every change is
    * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
   export interface BotsSettingsProps {

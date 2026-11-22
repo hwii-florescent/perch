@@ -23,6 +23,7 @@
 use super::*;
 use crate::agent_mail;
 use crate::bots::source::{FakeSource, Posted, Source, FAKE};
+use crate::bots::sources::schedules;
 use crate::db::{BotEventRow, BotPostRow, BotRow, Enqueued, NewBotPost, NewMail};
 use crate::native_ui::transcript::{self, NativeUiBlock};
 use crate::protocol::{BotPost, NativeUiSnapshot};
@@ -491,6 +492,10 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
             std::fs::create_dir_all(&dir).ok()?;
             Arc::new(FakeSource::in_dir(dir))
         }
+        schedules::KIND => Arc::new(schedules::ScheduleSource::new(schedule_host::Live {
+            app: app.clone(),
+            bot_id: bot_id.into(),
+        })),
         _ => return None,
     };
     sources.insert(key, made.clone());
@@ -669,5 +674,6 @@ pub(super) async fn run_bot_sources(app: AppState) {
     }
 }
 
+mod schedule_host;
 #[cfg(test)]
 mod tests;

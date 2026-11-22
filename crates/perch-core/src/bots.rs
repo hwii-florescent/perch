@@ -9,6 +9,7 @@
 use crate::protocol::{BotAllowEntry, BotDraft, BotSource};
 
 pub mod source;
+pub mod sources;
 
 pub const APPROVALS: [&str; 2] = ["ask", "start"];
 pub const POSTINGS: [&str; 2] = ["now", "outbox"];
@@ -49,9 +50,12 @@ pub const REFUSAL_NOTE: &str =
 
 /// Whether `sender_id` may message the bot on `source`: listed by their stable id there.
 pub fn allowed(bot: &BotDraft, source: &str, sender_id: &str) -> bool {
-    bot.allowlist
-        .iter()
-        .any(|entry| entry.source == source && entry.user_id == sender_id)
+    // A schedule is the owner's own, set in Settings: it has no sender to allow.
+    source == sources::schedules::KIND
+        || bot
+            .allowlist
+            .iter()
+            .any(|entry| entry.source == source && entry.user_id == sender_id)
 }
 
 /// Words a non-secret configuration key must not hold: a token belongs in a secret slot.
@@ -134,6 +138,7 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
             config: Some(config),
         });
     }
+    sources::schedules::check(&sources)?;
     if draft.allowlist.len() > MAX_ALLOWLIST {
         return Err(format!("A bot lists at most {MAX_ALLOWLIST} people."));
     }

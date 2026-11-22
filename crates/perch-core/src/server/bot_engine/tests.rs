@@ -8,6 +8,8 @@ use crate::protocol::{BotAllowEntry, BotDraft, BotSource, NativeUiMessage, Nativ
 use std::cell::RefCell;
 use tokio::sync::oneshot;
 
+mod schedules;
+
 /// A lead whose state the test sets, and every prompt written to it.
 struct Lead {
     live: Live,

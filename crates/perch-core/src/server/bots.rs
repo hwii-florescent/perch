@@ -31,7 +31,7 @@ fn lead_agent(row: &crate::db::SessionRow, bot: &BotRow) -> String {
 /// `running`, `stopped` or `unknown`, from Perch's records and perchd (`bots::lead_state`). A bot's
 /// lead runs its agent bare (`agent_runtime::BareResolver`), so its PTY ends with its agent and
 /// perchd's word on the PTY is the word on the agent. Blocking: it asks perchd.
-fn state_of(app: &AppState, bot: &BotRow) -> &'static str {
+pub(super) fn state_of(app: &AppState, bot: &BotRow) -> &'static str {
     let Some(lead) = &bot.lead_session_id else {
         return "stopped";
     };
@@ -77,6 +77,10 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
             .map(|rows| rows.iter().filter(|row| row.state.is_live()).count() as u32)
             .unwrap_or(0)
     });
+    let schedule_runs = app
+        .db
+        .bot_event_times(&bot.id, crate::bots::sources::schedules::KIND)
+        .unwrap_or_default();
     let BotDraft {
         name,
         project_id,
@@ -106,6 +110,7 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
         state,
         secrets,
         sub_sessions,
+        schedule_runs,
     }
 }
 

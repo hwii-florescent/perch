@@ -14,6 +14,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! `perch mod clone stock:settings-bots` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useState } from "react";
+import ScheduleFields from "./sources/schedules.js";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState } from "@perch/sdk";
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
 /** Why Start waits while Perch cannot tell whether the bot runs (the core refuses it with the same words). */
@@ -240,6 +241,11 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                                     value: idText[kind] ?? "",
                                     onChange: (event) => setIds(kind, event.target.value)
                                 })
+                            }),
+                            has(kind) && kind === "schedule" && _jsx(ScheduleFields, {
+                                draft: draft,
+                                setDraft: setDraft,
+                                lastRuns: saved?.scheduleRuns
                             }),
                             has(kind) && slots.map(({ slot, label: slotLabel }) => saved && saved.sources.some((source) => source.kind === kind)
                                 ? _jsx(TokenRow, {
