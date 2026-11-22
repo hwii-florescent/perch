@@ -116,6 +116,15 @@
       ]
     },
     {
+      "id": "bots",
+      "title": "Bots: a core without bots.v1 says so and offers nothing",
+      "steps": [
+        {
+          "click": "[data-testid=\"settings-nav-bots\"]"
+        }
+      ]
+    },
+    {
       "id": "keyboard",
       "title": "Keyboard: the commands and their keys",
       "steps": [

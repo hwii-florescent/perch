@@ -407,6 +407,8 @@ Point **all four** at scratch paths: `PERCH_DB`, `PERCH_HOSTS`,
 `PERCHD_DIR`, `PERCH_SETTINGS`. Default settings and the default daemon
 belong to the installed app. Leaked test PTYs can exhaust its file descriptors.
 For a desktop probe, `PERCH_DESKTOP_TEST=1` creates a hidden, unfocused window.
+A probe that saves a bot token sets `PERCH_SECRETS=file`: the core then keeps tokens in a 0600 `bot-secrets.json`
+beside its database instead of the login Keychain, whose prompt takes focus (core tests always use the file).
 
 Restore settings even on failure. Stop the probe core, its
 `__perchd serve --dir <scratch>` daemon and its children afterwards. Scope

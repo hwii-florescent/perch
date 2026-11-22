@@ -129,7 +129,7 @@ function Settings({ page: opened }) {
       h("div", { className: "flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-2 pb-3" },
         ...TABS.map(({ id, label }) => h("button", {
           key: id, type: "button",
-          className: cn(ghostButton, "px-[0.65rem] py-[0.4rem] text-left text-[0.85rem]", !searching && id === current.id && "bg-surface-1 text-fg"),
+          className: cn(ghostButton, "px-[0.65rem] py-1.5 text-left text-[0.85rem] leading-4", !searching && id === current.id && "bg-surface-1 text-fg"),
           "data-testid": `settings-nav-${id}`, "aria-current": !searching && id === current.id ? "page" : undefined,
           onClick: () => { setQuery(""); setTab(id); },
         }, label)))),

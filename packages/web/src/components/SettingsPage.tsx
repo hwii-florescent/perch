@@ -219,7 +219,7 @@ export function SettingsPage() {
             <button
               key={id}
               type="button"
-              className={cn(GHOST_BUTTON, "px-[0.65rem] py-[0.4rem] text-left text-[0.85rem]", !searching && id === current.id && "bg-surface-1 text-fg")}
+              className={cn(GHOST_BUTTON, "px-[0.65rem] py-1.5 text-left text-[0.85rem] leading-4", !searching && id === current.id && "bg-surface-1 text-fg")}
               data-testid={`settings-nav-${id}`}
               aria-current={!searching && id === current.id ? "page" : undefined}
               onClick={() => { setQuery(""); setTab(id); }}

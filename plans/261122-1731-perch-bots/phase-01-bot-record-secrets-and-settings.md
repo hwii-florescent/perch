@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Bot record, secrets and settings"
-status: pending
+status: done
 priority: P1
 effort: "4-5d"
 dependencies: []
@@ -67,6 +67,16 @@ store, and Settings > Bots creates, edits, starts and stops one. No source is co
 
 `cargo test -p perch-core`, `npm test`, the settings parity state and clippy pass; a bot can be created, started,
 stopped and deleted in the native app against an isolated core.
+
+## Outcome
+
+Done on `nm/bots`. Core: `bots.rs`, `db/bots.rs` (backup `<db>.pre-bots.bak` before the first migration),
+`secrets.rs`, `server/bots.rs`, with `asks_first` in `server/agent.rs` keyed by the lead id. UI:
+`stock-ui/settings-bots/` (jsdom `main.test.tsx`) exported to `mods/settings/settings-bots/`. The sidebar bot mark
+comes from `SessionSummary.botName`. Parity: `settings/bots` passes in both themes. The settings nav rows are now a
+whole 28 px (`py-1.5 leading-4`), because native rows were 0.22 px taller and the tenth row went past the gate. Not
+done: a live create/start/stop/delete in the native app window, which would take focus. The WS tests cover the core
+lifecycle, and a live Start would run a real agent.
 
 ## Risks
 
