@@ -614,10 +614,11 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
 }
 
 /// The sections of Settings, top to bottom, as the web lists them.
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 11] = [
     "general",
     "appearance",
     "agents",
+    "bots",
     "mods",
     "keyboard",
     "terminal",
@@ -721,6 +722,15 @@ fn settings(rig: &mut Rig) {
         "back on"
     );
     // The core answers what the pages ask of it; none of it is needed to draw them.
+    rig.asked();
+
+    // Bots: the page and every source's own file (`settings-bots/sources/`) are shipped, so it opens.
+    rig.click(&"settings-nav:bots".to_string());
+    let drawn: Vec<String> = rig.draw().iter().map(|r| r.name.to_string()).collect();
+    assert!(
+        !drawn.iter().any(|n| n.contains("settings-page-error")),
+        "the Bots page draws: {drawn:?}"
+    );
     rig.asked();
 
     // Keyboard: record a key for the help, and the core is told to keep it.

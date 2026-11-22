@@ -169,6 +169,10 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/chat/chat/Attachments.js"),
     ),
     (
+        "chat/chat/BotPosts.js",
+        include_str!("../mods/chat/chat/BotPosts.js"),
+    ),
+    (
         "chat/chat/ChangedFiles.js",
         include_str!("../mods/chat/chat/ChangedFiles.js"),
     ),
@@ -490,8 +494,24 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/settings/settings-bots/main.js"),
     ),
     (
+        "settings/settings-bots/sources/github.js",
+        include_str!("../mods/settings/settings-bots/sources/github.js"),
+    ),
+    (
+        "settings/settings-bots/sources/linear.js",
+        include_str!("../mods/settings/settings-bots/sources/linear.js"),
+    ),
+    (
         "settings/settings-bots/sources/schedules.js",
         include_str!("../mods/settings/settings-bots/sources/schedules.js"),
+    ),
+    (
+        "settings/settings-bots/sources/slack.js",
+        include_str!("../mods/settings/settings-bots/sources/slack.js"),
+    ),
+    (
+        "settings/settings-bots/sources/telegram.js",
+        include_str!("../mods/settings/settings-bots/sources/telegram.js"),
     ),
     (
         "settings/settings-appearance/main.js",
