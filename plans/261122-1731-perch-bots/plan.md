@@ -64,6 +64,17 @@ fixes or rejects each finding with evidence before the next phase depends on it.
 
 Phases 3, 4 and 5 can run in parallel once 2 lands (separate connector files). 6 then 7, per the owner's order.
 
+## Parallel execution (owner, 2026-11-22)
+
+Connectors run in parallel worktrees cut from `nm/bots`: `nm/bots-telegram`, `nm/bots-slack`, `nm/bots-schedules`,
+then `nm/bots-github` and `nm/bots-linear` as run slots free. Each keeps its code in `bots/sources/<kind>.rs` and
+`stock-ui/settings-bots/sources/<kind>.tsx`, with one-line registrations and marked `TODO(bots-merge)` placeholders
+where it needs an interface still landing. Tests follow the open-source projects' approach (Orca, OpenMausBot,
+OpenClaw): recorded responses and a local mock of each API; live checks with real tokens are opt-in until the owner
+gives tokens. The phase 1 and 2 review fixes land on `nm/bots` meanwhile. Then the lead merges every branch into
+`nm/bots`, regenerates exports, resolves the placeholders, runs all checks, and a Pi `gpt-6.2-sol` integration review
+covers the merged result.
+
 ## Follow-ups to phase 1
 
 - **Start resumes** (owner, 2026-11-22): `server/bots.rs` `start()` reuses the bot's lead session and wakes its agent
