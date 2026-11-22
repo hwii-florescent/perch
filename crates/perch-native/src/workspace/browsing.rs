@@ -545,7 +545,7 @@ impl Workspace {
         }
         self.browsing.asked.remove(id);
         self.browsing.recorded.remove(id);
-        self.tabs.close(id);
+        self.close_tab(id, cx);
         self.after_change(cx);
     }
 

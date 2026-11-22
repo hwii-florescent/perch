@@ -65,6 +65,12 @@ are unchanged"). Built once in `stock-ui/chat`, which both clients run.
   4 ms a move with 20 tabs still holds). The fades and chevrons are a `PERCH:` patch to the vendored gpui-kit
   scroll area (`edge_fades`, listed in `THIRD_PARTY_NOTICES.md`); the web strip has the same layout without them.
 - Tests: `crates/perch-native/tests/tab_strip_overflow_window.rs` (3, 10 and 30 tabs).
+- **Closing the focused tab shows the tab used before it** (the most recently used one left in the strip, as a
+  browser's does), never an empty area. Only with no history (a fresh launch) does the neighbour take over, the next
+  tab before the one before. A tab the strip hides never takes the keyboard. Closing the only tab of a split pane
+  closes the pane the same way. (`Tabs::close_to`; test: `tab_close_recent_window.rs`.)
+- The thin line under a lead and its sub-sessions (Terminal and its Native chat parity) is the stack's bracket
+  (2026-11-18 "One order"), not an error or an active mark.
 
 ## 2026-11-21 — A sub-session's state is a dot, not a pill (owner)
 

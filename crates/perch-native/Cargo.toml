@@ -178,6 +178,11 @@ path = "tests/mods_sidebar_actions.rs"
 harness = false
 
 [[test]]
+name = "tab_close_recent_window"
+path = "tests/tab_close_recent_window.rs"
+harness = false
+
+[[test]]
 name = "tab_order_window"
 path = "tests/tab_order_window.rs"
 harness = false

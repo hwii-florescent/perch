@@ -511,6 +511,29 @@ pub fn layout(node: &Node, rect: Rect, out: &mut Vec<(String, Rect)>) {
     }
 }
 
+/// The tabs used, latest last. Never part of a strip's identity: using a tab is no change to save.
+#[derive(Clone, Debug, Default)]
+struct Recent(Vec<String>);
+
+impl PartialEq for Recent {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::ops::Deref for Recent {
+    type Target = Vec<String>;
+    fn deref(&self) -> &Vec<String> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Recent {
+    fn deref_mut(&mut self) -> &mut Vec<String> {
+        &mut self.0
+    }
+}
+
 /// The tabs, the split sets, and which tab has the keyboard. Kept on this device per workspace
 /// (zoom aside), as the web keeps its strip order and split sets in `localStorage`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -520,6 +543,11 @@ pub struct Tabs {
     /// Each a split of two or more tabs; a tab is in at most one.
     sets: Vec<Node>,
     active: Option<String>,
+    /// The tabs that had the keyboard, the latest last: closing the active tab shows the one
+    /// used before it, as a browser does. This device's, in memory only; a tab never used since
+    /// the launch has no place here and closing falls back to its neighbour.
+    #[serde(skip)]
+    used: Recent,
     /// The focused pane fills the area (`panes.zoom`).
     #[serde(skip)]
     zoomed: bool,
@@ -647,6 +675,7 @@ impl Tabs {
             }
             fits
         });
+        self.used.retain(|id| strip.contains(id));
         if self.active.as_ref().is_some_and(|a| !strip.contains(a)) {
             self.active = None;
         }
@@ -662,8 +691,15 @@ impl Tabs {
         if self.zoomed && self.active.as_deref() != Some(id) {
             self.zoomed = false;
         }
-        self.active = Some(id.into());
+        self.focus(id);
         true
+    }
+
+    /// `id` has the keyboard now, and is the latest used.
+    fn focus(&mut self, id: &str) {
+        self.used.retain(|used| used != id);
+        self.used.push(id.into());
+        self.active = Some(id.into());
     }
 
     /// Show no tab (the start page), keeping the others open.
@@ -744,18 +780,34 @@ impl Tabs {
         was
     }
 
-    /// Close a tab. If it had the keyboard, the next tab takes it, else the one before. Returns
-    /// whether it was open.
+    /// Close a tab. If it had the keyboard, the tab used before it takes it (a browser's rule),
+    /// else, with no history, the next tab, else the one before. Returns whether it was open.
     pub fn close(&mut self, id: &str) -> bool {
+        self.close_to(id, |_| true)
+    }
+
+    /// [`Self::close`] where only a tab `drawn` can take the keyboard: the strip hides some of its
+    /// tabs (a session the core does not list, another terminal's files), and a hidden one with the
+    /// keyboard shows the empty start page.
+    pub fn close_to(&mut self, id: &str, drawn: impl Fn(&str) -> bool) -> bool {
         let Some(at) = self.strip.iter().position(|tab| tab == id) else {
             return false;
         };
         self.strip.remove(at);
         self.leave(id);
         self.previews.retain(|p| p != id);
+        self.used.retain(|used| used != id);
         if self.active.as_deref() == Some(id) {
             self.zoomed = false;
-            self.active = self.strip.get(at).or_else(|| self.strip.last()).cloned();
+            let (before, after) = self.strip.split_at(at);
+            self.active = self
+                .used
+                .iter()
+                .rev()
+                .chain(after)
+                .chain(before.iter().rev())
+                .find(|tab| drawn(tab))
+                .cloned();
         }
         true
     }
@@ -855,7 +907,7 @@ impl Tabs {
             self.strip.push(new.into());
         }
         self.zoomed = false;
-        self.active = Some(new.into());
+        self.focus(new);
         true
     }
 
@@ -945,7 +997,7 @@ impl Tabs {
         self.leave(dragged);
         self.sets.push(made);
         self.zoomed = false;
-        self.active = Some(dragged.into());
+        self.focus(dragged);
         true
     }
 
@@ -1516,6 +1568,51 @@ mod tests {
         let mut t = tabs(&["a", "b", "c"]);
         t.close("a");
         assert_eq!(t.active(), Some("c"));
+    }
+
+    #[test]
+    fn closing_the_shown_tab_shows_the_one_used_before_it() {
+        let mut t = tabs(&["a", "b", "c", "d"]);
+        t.show("a");
+        t.show("c");
+        t.close("c");
+        assert_eq!(t.active(), Some("a"), "not c's neighbour d");
+        // A tab never shown has no history: the neighbour takes over.
+        let mut t = Tabs::default();
+        t.append("a");
+        t.append("b");
+        t.append("c");
+        t.show("b");
+        t.used.clear();
+        t.close("b");
+        assert_eq!(t.active(), Some("c"));
+        // The only tab of a split pane: the pane goes and the last used tab has the keyboard.
+        let mut t = tabs(&["a", "b", "c"]);
+        t.show("a");
+        t.split("d", Side::Right);
+        t.show("c");
+        t.show("d");
+        t.close("d");
+        assert_eq!(t.active(), Some("c"));
+        assert_eq!(t.visible(), Some(pane("c")));
+        assert!(!t.in_split("a"));
+    }
+
+    #[test]
+    fn closing_never_gives_the_keyboard_to_a_tab_the_strip_hides() {
+        let mut t = tabs(&["a", "hidden", "b", "c"]);
+        t.used.clear();
+        t.show("c");
+        t.used.clear();
+        t.close_to("c", |id| id != "hidden");
+        assert_eq!(t.active(), Some("b"), "the neighbour, not a hidden tab");
+        // The last used tab is skipped too when it is hidden.
+        t.show("hidden");
+        t.show("a");
+        t.close_to("a", |id| id != "hidden");
+        assert_eq!(t.active(), Some("b"));
+        t.close_to("b", |_| false);
+        assert_eq!(t.active(), None);
     }
 
     #[test]

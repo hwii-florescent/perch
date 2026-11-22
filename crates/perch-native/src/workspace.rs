@@ -582,12 +582,19 @@ impl Workspace {
 
     /// Take tab `id` out of every workspace's strip: a session the core deleted goes from
     /// wherever it was open.
-    fn close_everywhere(&mut self, id: &str) {
+    fn close_everywhere(&mut self, id: &str, cx: &App) {
         self.ended.insert(id.to_string());
-        self.tabs.close(id);
+        self.close_tab(id, cx);
         for (tabs, _) in self.parked.values_mut() {
             tabs.close(id);
         }
+    }
+
+    /// Close tab `id` of the strip on screen: the keyboard goes to the tab used before it, and only
+    /// to one the strip draws (see [`Tabs::close_to`]).
+    pub(super) fn close_tab(&mut self, id: &str, cx: &App) {
+        let drawn = self.drawn_strip(cx);
+        self.tabs.close_to(id, |tab| drawn.iter().any(|d| d == tab));
     }
 
     /// Copy and paste through `clipboard` instead of the system's.
@@ -986,7 +993,7 @@ impl Workspace {
             .collect();
         let active = self.tabs.active().map(str::to_string);
         for (id, _) in &affected {
-            self.tabs.close(id);
+            self.close_tab(id, cx);
         }
         // A renamed file that was on screen stays on screen under its new name.
         if let (Op::Rename, Some(to)) = (done.op, done.to.as_deref()) {
@@ -2444,7 +2451,7 @@ impl Workspace {
             // asked too long ago to be waiting still.
             TerminalEvent::Ended => {
                 if self.panes.contains_key(id) {
-                    self.close_everywhere(id);
+                    self.close_everywhere(id, cx);
                     self.panes.remove(id);
                     self.notice = None;
                     self.after_change(cx);
@@ -2475,7 +2482,7 @@ impl Workspace {
             return;
         }
         for id in &gone {
-            self.close_everywhere(id);
+            self.close_everywhere(id, cx);
             self.panes.remove(id);
         }
         self.notice = None;
@@ -4031,7 +4038,7 @@ impl Workspace {
         // A file's tab just goes: its draft stays in the core's buffer, as the web's does. A review
         // tab keeps nothing of its own: its comments are the core's.
         if file_tab(id).is_some() || review_tab(id).is_some() {
-            self.tabs.close(id);
+            self.close_tab(id, cx);
             self.after_change(cx);
             return;
         }
@@ -4319,7 +4326,7 @@ impl Workspace {
         let Some(pane) = self.panes.remove(id) else {
             return;
         };
-        self.tabs.close(id);
+        self.close_tab(id, cx);
         self.put_away.insert(id.to_string());
         let again = if is_plain(&pane.open) {
             "Turn on Show terminals in the sidebar to open it again."
