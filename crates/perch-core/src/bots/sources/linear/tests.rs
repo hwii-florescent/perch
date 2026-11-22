@@ -27,6 +27,8 @@ enum Reply {
     Drop,
     /// Read the request and say nothing until the client gives up.
     Hang,
+    /// Hold the request until the test says go, then reply.
+    When(std::sync::mpsc::Receiver<()>, Box<Reply>),
 }
 
 fn ok(name: &str) -> Reply {
@@ -168,6 +170,10 @@ fn respond(mut stream: TcpStream, reply: Option<Reply>) {
                 "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
+        }
+        Some(Reply::When(go, then)) => {
+            let _ = go.recv();
+            respond(stream, Some(*then));
         }
         Some(Reply::Drop) | None => {}
         Some(Reply::Hang) => std::thread::sleep(Duration::from_millis(1500)),
@@ -929,4 +935,41 @@ fn a_failed_read_is_the_sources_problem_until_a_read_works() {
     advance(&now, BACKOFF_FIRST);
     source.fetch(None).unwrap();
     assert_eq!(source.problem(), None, "a read that worked clears it");
+}
+
+/// Clear or Delete closes the connector while a read waits on Linear: that request finishes and its answer stands,
+/// and nothing more is asked with the retired key: not the issue's next page of history, not a later read or post.
+#[test]
+fn a_close_while_a_read_waits_on_linear_asks_nothing_more() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let more = json!({"nodes": [], "pageInfo": {"hasNextPage": true, "endCursor": "h1"}});
+    let issues = json!({"nodes": [issue("i-10", "2026-11-22T20:01:00.000Z", "u-bot", more)],
+                        "pageInfo": {"endCursor": "e"}});
+    let mock = Mock::start(vec![Reply::When(
+        wait,
+        Box::new(poll_answer(team_t1(), issues, none())),
+    )]);
+    let source = Arc::new(mock.source());
+    let reading = {
+        let source = source.clone();
+        std::thread::spawn(move || source.fetch(None))
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while mock.seen().is_empty() {
+        assert!(Instant::now() < deadline, "the read never reached the mock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    source.close();
+    go.send(()).unwrap();
+    let read = reading.join().unwrap();
+    assert!(
+        read.as_ref().is_err_and(|error| error.contains("closed")),
+        "the history page was not asked: {read:?}"
+    );
+    assert!(source.fetch(None).is_err());
+    assert!(matches!(
+        source.post("i-10", "Done.", None),
+        Posted::Failed(_)
+    ));
+    assert_eq!(mock.seen().len(), 1, "nothing after the close");
 }

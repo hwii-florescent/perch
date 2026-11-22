@@ -27,6 +27,8 @@ enum Reply {
     Drop,
     /// Read the request and say nothing until the client gives up.
     Hang,
+    /// Hold the request until the test says go, then reply.
+    When(std::sync::mpsc::Receiver<()>, Box<Reply>),
 }
 
 fn ok(name: &str) -> Reply {
@@ -209,6 +211,10 @@ fn respond(mut stream: TcpStream, reply: Option<Reply>) {
                 "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
+        }
+        Reply::When(go, then) => {
+            let _ = go.recv();
+            respond(stream, Some(*then));
         }
         Reply::Drop => {}
         Reply::Hang => {
@@ -1428,4 +1434,48 @@ fn an_events_link_is_its_https_page_without_the_comment_part() {
     );
     assert_eq!(link_of("http://github.com/octo/app/pull/7"), None);
     assert_eq!(link_of(""), None);
+}
+
+/// Clear or Delete closes the connector while a read waits on GitHub: that request finishes and what it found
+/// stands, and nothing more is asked with the retired token: not the read's next page, not a later read or post.
+#[test]
+fn a_close_while_a_read_waits_on_github_asks_nothing_more() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let mock = Mock::start();
+    mock.get("/user", ok("user.json")).get(
+        &format!("{APP}/issues/comments?"),
+        Reply::When(wait, Box::new(ok("comments_newest.json"))),
+    );
+    let source = Arc::new(mock.source(settings(&["octo/app"])));
+    let reading = {
+        let source = source.clone();
+        std::thread::spawn(move || source.fetch(None))
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while mock.seen.lock().unwrap().len() < 2 {
+        assert!(Instant::now() < deadline, "the read never reached the mock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    source.close();
+    go.send(()).unwrap();
+    let read = reading.join().unwrap();
+    assert!(
+        read.is_ok(),
+        "the read that was asked ends as it ended: {read:?}"
+    );
+    assert!(
+        source
+            .problem()
+            .is_some_and(|problem| problem.contains("closed")),
+        "the next page was not asked: {:?}",
+        source.problem()
+    );
+    assert!(source.fetch(None).is_err());
+    assert!(matches!(
+        source.post("octo/app#1", "Done.", None),
+        Posted::Failed(_)
+    ));
+    let paths: Vec<String> = mock.take().into_iter().map(|seen| seen.path).collect();
+    assert_eq!(paths.len(), 2, "nothing after the close: {paths:?}");
+    assert!(paths[1].starts_with(&format!("{APP}/issues/comments?")));
 }

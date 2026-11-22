@@ -39,10 +39,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const KIND: &str = "linear";
+/// Why a closed source asks nothing.
+const CLOSED: &str = "This Linear connection was closed (its API key changed or was cleared, or its bot or source was removed), so Perch did not ask Linear.";
 /// Linear's GraphQL endpoint; tests and probes give another (`LinearSource::new`).
 pub const API: &str = "https://api.linear.app/graphql";
 /// How long one call may take before its outcome is unknown.
@@ -144,6 +147,8 @@ pub struct LinearSource {
     user: Mutex<Option<(u64, String)>>,
     /// Why the last read failed, for Settings > Bots (`Source::problem`); `None` once one worked.
     problem: Mutex<Option<String>>,
+    /// Set by `close`: no request is made after it.
+    closed: AtomicBool,
 }
 
 /// When Linear may be asked again, per Linear user (per key before its user is known). One is
@@ -491,6 +496,7 @@ impl LinearSource {
             limiter: Arc::new(Limiter::new(Box::new(Instant::now))),
             user: Mutex::new(None),
             problem: Mutex::new(None),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -588,8 +594,12 @@ impl LinearSource {
     }
 
     /// One GraphQL request, unless Linear asked this user to wait: what Linear answered, or how the
-    /// request failed, with the key taken out of every word. A rate limit sets the wait.
+    /// request failed, with the key taken out of every word. A rate limit sets the wait. Every request
+    /// goes through here, so a closed source asks nothing more, whichever page is next.
     fn send(&self, key: &str, query: &str, variables: Value) -> Result<Answer, CallError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CallError::NotSent(CLOSED.into()));
+        }
         let who = self.who(key);
         if let Some(left) = self.limiter.wait(&who) {
             return Err(CallError::Waiting(left));
@@ -1036,6 +1046,9 @@ fn comment_event(comment: &Value, viewer: &str, handle: &str, profile: &str) -> 
 
 impl Source for LinearSource {
     fn fetch(&self, cursor: Option<&str>) -> Result<Fetched, String> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CLOSED.into());
+        }
         {
             let now = self.limiter.now();
             let mut last = self.last_fetch.lock().unwrap();
@@ -1067,6 +1080,11 @@ impl Source for LinearSource {
 
     fn refuse(&self, thread_id: &str, _sender_id: &str, note: &str) -> Posted {
         self.comment(thread_id, note, None)
+    }
+
+    /// No request is made after this; one in flight finishes and its outcome stands.
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
     }
 }
 

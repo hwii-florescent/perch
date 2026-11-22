@@ -47,12 +47,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const KIND: &str = "github";
 /// The REST API's address; tests and probes give another (`GithubSource::new`).
 pub const API: &str = "https://api.github.com";
+/// Why a closed source asks nothing.
+const CLOSED: &str = "This GitHub connection was closed (its token changed or was cleared, or its bot or source was removed), so Perch did not ask GitHub.";
 /// The settings this source keeps beside its token (`crate::bots::validate` takes only these).
 pub const CONFIG_FIELDS: &[&str] = &["repositories", "label", "checks"];
 /// The most repositories one bot reads.
@@ -362,6 +365,8 @@ pub struct GithubSource {
     next_read: Mutex<Option<Instant>>,
     cooldown: Mutex<Cooldown>,
     problem: Mutex<Option<String>>,
+    /// Set by `close`: no request is made after it.
+    closed: AtomicBool,
 }
 
 /// How an API call ended, when it did not end in an answer.
@@ -663,6 +668,7 @@ impl GithubSource {
             next_read: Mutex::new(None),
             cooldown: Mutex::new(Cooldown::default()),
             problem: Mutex::new(None),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -777,7 +783,8 @@ impl GithubSource {
     }
 
     /// One call: the answer, or how it failed, with the token taken out of every word. A read follows
-    /// a redirect (a renamed repository); a write never does, so its method is never changed.
+    /// a redirect (a renamed repository); a write never does, so its method is never changed. Every
+    /// request goes through here, so a closed source asks nothing more, whichever page or repository is next.
     fn call(
         &self,
         token: &str,
@@ -786,6 +793,9 @@ impl GithubSource {
         body: Option<&Value>,
         if_none_match: Option<String>,
     ) -> Result<Answer, CallError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CallError::NotSent(CLOSED.into()));
+        }
         let (reads, writes) = self.http().map_err(CallError::NotSent)?;
         let http = if method == reqwest::Method::GET {
             reads
@@ -1455,6 +1465,9 @@ impl GithubSource {
 
 impl Source for GithubSource {
     fn fetch(&self, cursor: Option<&str>) -> Result<Fetched, String> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CLOSED.into());
+        }
         let read = self.read(cursor);
         if let Err(error) = &read {
             *self.problem.lock().unwrap() = Some(error.clone());
@@ -1488,6 +1501,11 @@ impl Source for GithubSource {
     /// rate limit), for Settings > Bots; `None` when it worked.
     fn problem(&self) -> Option<String> {
         self.problem.lock().unwrap().clone()
+    }
+
+    /// No request is made after this; one in flight finishes and its outcome stands.
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
     }
 }
 
