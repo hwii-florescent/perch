@@ -6747,6 +6747,15 @@ globalThis.__gpui = (() => {
       const box = __scroll_item_bounds(handle, index);
       return box ? { x: box[0], y: box[1], width: box[2], height: box[3] } : null;
     },
+    // PERCH: the DOM's `scrollTop`, read and written.
+    scroll_top: () => {
+      const [top, max, height] = __scroll_top(handle);
+      return { top, max, height };
+    },
+    set_scroll_top: (top) => {
+      if (!Number.isFinite(top)) throw new TypeError("set_scroll_top(top) needs a finite number");
+      __scroll_set_top(handle, top);
+    },
     release: () => __scroll_release(handle),
   });
 

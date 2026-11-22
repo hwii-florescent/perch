@@ -3061,6 +3061,10 @@ const BASE: &str = r#"  /** A row. */
     /** PERCH: the zero-based direct child's box in the window as last laid out (logical pixels), or
      * null before the area is laid out or for an index it does not have. */
     item_bounds(index: number): { x: number; y: number; width: number; height: number } | null;
+    /** PERCH: how far down the area is scrolled, the most it can be, and the area's height, as last laid out. */
+    scroll_top(): { top: number; max: number; height: number };
+    /** PERCH: scrolls the area to `top` (clamped to its content on the next layout). */
+    set_scroll_top(top: number): void;
     /** Releases the handle. Using it afterwards throws. */
     release(): boolean;
   }

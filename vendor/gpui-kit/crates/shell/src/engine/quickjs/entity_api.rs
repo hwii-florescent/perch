@@ -1203,6 +1203,37 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
             },
         ),
     )?;
+    // PERCH: where the area is scrolled to, as the DOM's `scrollTop`: `[top, most it can be, the
+    // area's height]`, as its last layout left them.
+    let scroll_top = runtime.clone();
+    globals.set(
+        "__scroll_top",
+        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle| -> JsResult<Vec<f32>> {
+            let scroll = alive(&ctx, &scroll_top)?
+                .entities()
+                .scroll(handle)
+                .ok_or_else(|| Exception::throw_type(&ctx, "this scroll handle has been released"))?;
+            let handle = &scroll.handle;            Ok(vec![
+                -f32::from(handle.offset().y),
+                f32::from(handle.max_offset().y),
+                f32::from(handle.bounds().size.height),
+            ])
+        }),
+    )?;
+    // PERCH: scrolls the area to `top` (a DOM `scrollTop` write); its next layout clamps it to the
+    // content, so past the end is the end.
+    let set_scroll_top = runtime.clone();
+    globals.set(
+        "__scroll_set_top",
+        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle, top: f64| -> JsResult<()> {
+            let scroll = alive(&ctx, &set_scroll_top)?
+                .entities()
+                .scroll(handle)
+                .ok_or_else(|| Exception::throw_type(&ctx, "this scroll handle has been released"))?;
+            let offset = scroll.handle.offset();            scroll.handle.set_offset(gpui::point(offset.x, gpui::px(-(top.max(0.) as f32))));
+            Ok(())
+        }),
+    )?;
     let discard_scroll = runtime.clone();
     globals.set(
         "__scroll_release",
