@@ -13,6 +13,7 @@
 //! beside it (docs/MOD-SDK.md).
 import { useState } from "react";
 import TelegramSource from "./sources/telegram";
+import ScheduleFields from "./sources/schedules";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 import { SlackSetup } from "./sources/slack";
 
@@ -142,6 +143,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
           <input type="text" className={inputWide} aria-label={`Who can ask on ${label}`} data-testid={`bot-allow-${kind}`} value={idText[kind] ?? ""} onChange={(event) => setIds(kind, event.target.value)} />
         </SettingRow>}
         {has(kind) && kind === "slack" && <SlackSetup name={draft.name} />}
+        {has(kind) && kind === "schedule" && <ScheduleFields draft={draft} setDraft={setDraft} lastRuns={saved?.scheduleRuns} />}
         {has(kind) && slots.map(({ slot, label: slotLabel }) => saved && saved.sources.some((source) => source.kind === kind)
           ? <TokenRow key={slot} bot={saved} source={kind} slot={slot} label={`${label} ${slotLabel.toLowerCase()}`} actions={actions} disabled={!connected} />
           : <SettingRow key={slot} title={`${label} ${slotLabel.toLowerCase()}`} description="Save the bot first, then enter the token here." />)}

@@ -490,6 +490,10 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/settings/settings-bots/main.js"),
     ),
     (
+        "settings/settings-bots/sources/schedules.js",
+        include_str!("../mods/settings/settings-bots/sources/schedules.js"),
+    ),
+    (
         "settings/settings-appearance/main.js",
         include_str!("../mods/settings/settings-appearance/main.js"),
     ),

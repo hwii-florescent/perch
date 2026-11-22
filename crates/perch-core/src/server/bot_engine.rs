@@ -27,6 +27,7 @@
 use super::*;
 use crate::agent_mail;
 use crate::bots::source::{FakeSource, Posted, Source, FAKE};
+use crate::bots::sources::schedules;
 use crate::db::{BotEventRow, BotPostRow, BotRow, EventQueued, NewBotPost, NewMail};
 use crate::native_ui::transcript::{self, NativeUiBlock};
 use crate::protocol::{BotPost, NativeUiSnapshot};
@@ -665,6 +666,10 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
         crate::bots::sources::slack::KIND => Arc::new(
             crate::bots::sources::slack::SlackSource::from_secrets(&app.secrets, bot_id)?,
         ),
+        schedules::KIND => Arc::new(schedules::ScheduleSource::new(schedule_host::Live {
+            app: app.clone(),
+            bot_id: bot_id.into(),
+        })),
         _ => return None,
     };
     sources.insert(key, made.clone());
@@ -1025,5 +1030,6 @@ pub(super) async fn run_bot_sources(app: AppState) {
     }
 }
 
+mod schedule_host;
 #[cfg(test)]
 mod tests;

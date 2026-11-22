@@ -2390,9 +2390,11 @@ declare module "@perch/sdk" {
     subSessions?: number;
     /** What a source's last read found wrong (a webhook on the token, a refused token), by kind. */
     sourceProblems?: Record<string, string>;
+    /** When each of its schedules last ran (ms since the epoch), by schedule id; none never ran. */
+    scheduleRuns?: Record<string, number>;
   }
   /** What Save sends: a bot without `id` is new. */
-  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
+  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "scheduleRuns" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
   /** `stock:settings-bots`: the bots on this computer, each an always-running session with its sources. Every change is
    * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
   export interface BotsSettingsProps {

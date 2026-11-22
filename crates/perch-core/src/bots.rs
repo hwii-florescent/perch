@@ -57,9 +57,12 @@ pub fn files_root() -> std::path::PathBuf {
 }
 
 pub fn allowed(bot: &BotDraft, source: &str, sender_id: &str) -> bool {
-    bot.allowlist
-        .iter()
-        .any(|entry| entry.source == source && entry.user_id == sender_id)
+    // A schedule is the owner's own, set in Settings: it has no sender to allow.
+    source == sources::schedules::KIND
+        || bot
+            .allowlist
+            .iter()
+            .any(|entry| entry.source == source && entry.user_id == sender_id)
 }
 
 /// The non-secret settings each source takes, by name. None yet: a connector adds its typed fields
@@ -147,6 +150,7 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
             config: Some(config),
         });
     }
+    sources::schedules::check(&sources)?;
     if draft.allowlist.len() > MAX_ALLOWLIST {
         return Err(format!("A bot lists at most {MAX_ALLOWLIST} people."));
     }

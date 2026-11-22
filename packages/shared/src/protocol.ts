@@ -1743,6 +1743,8 @@ export interface BotInfo {
   subSessions?: number;
   /** What a source's last read found wrong (a webhook on the token, a refused token), by kind. */
   sourceProblems?: Record<string, string>;
+  /** When each of its schedules last ran (ms since the epoch), by schedule id; none never ran. */
+  scheduleRuns?: Record<string, number>;
 }
 
 /** This core's bots. Answered with `bots.state`. */

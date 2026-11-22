@@ -629,6 +629,27 @@ impl HistoryDb {
         Ok(rows)
     }
 
+    /// When the latest event of `source` of `bot_id` was kept (ms), by the part of its source id before
+    /// `@`: for a schedule (`<schedule id>@<local time>`), its last run.
+    pub fn bot_event_times(
+        &self,
+        bot_id: &str,
+        source: &str,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, i64>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn.prepare(
+            "SELECT substr(event_id, 1, instr(event_id, '@') - 1) AS key, MAX(created_at)
+             FROM bot_events WHERE bot_id = ?1 AND source = ?2 AND instr(event_id, '@') > 1
+             GROUP BY key",
+        )?;
+        let times = statement
+            .query_map(params![bot_id, source], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(times)
+    }
+
     /// The events of `bot_id` in `state`, oldest first.
     pub fn bot_events_in_state(
         &self,

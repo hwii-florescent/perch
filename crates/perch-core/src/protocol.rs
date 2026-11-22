@@ -587,6 +587,9 @@ pub struct BotInfo {
     /// What a source's last read found wrong (a webhook on the token, a refused token), by kind.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub source_problems: std::collections::BTreeMap<String, String>,
+    /// When each of its schedules last ran (ms since the epoch), by schedule id; none never ran.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub schedule_runs: std::collections::BTreeMap<String, i64>,
 }
 
 /// The tasks one `perch suggest` put in front of the person.
