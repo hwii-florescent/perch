@@ -2387,7 +2387,9 @@ impl Workspace {
             .host_entries
             .iter()
             .filter(|h| {
-                h.enabled && !h.ssh_host.is_empty() && h.direct_url.as_deref().is_none_or(str::is_empty)
+                h.enabled
+                    && !h.ssh_host.is_empty()
+                    && h.direct_url.as_deref().is_none_or(str::is_empty)
             })
             .map(|h| h.id.clone())
             .collect()
@@ -2468,13 +2470,24 @@ impl Workspace {
             }
             // The shell ended and the core says the agent exited: the session is done, so the core
             // is asked to delete it (the tab goes when it says so, like the tab's ×) with no guard,
-            // as nothing is left running. A tab already being closed waits for that answer.
+            // as nothing is left running. The core refuses a deletion from any connection but the
+            // one holding the keyboard, so a tab holding it asks over its terminal's connection and
+            // waits for the answer as a close does. A tab watching a session another view controls
+            // asks nothing: that view settles it, and the deletion closes this tab too. With no
+            // keyboard held anywhere the main connection asks. A tab already being closed waits.
             TerminalEvent::Finished => {
-                if self.panes.get(id).is_some_and(|p| p.closing.is_none()) {
-                    self.sidebar.read(cx).send(Command::DeleteSession {
+                let Some(pane) = self.panes.get(id).filter(|p| p.closing.is_none()) else {
+                    return;
+                };
+                match pane.view.clone() {
+                    Some(view) if view.read(cx).can_end() => {
+                        self.end_over_terminal(id, view, false, cx)
+                    }
+                    Some(view) if view.read(cx).input_elsewhere() => {}
+                    _ => self.sidebar.read(cx).send(Command::DeleteSession {
                         session_id: id.to_string(),
                         stop_sub_sessions: false,
-                    });
+                    }),
                 }
             }
             // The core deleted the session: its tab goes, whether this window asked for it, or
@@ -4139,9 +4152,25 @@ impl Workspace {
             );
             return;
         }
-        let id = id.to_string();
+        if let Some(view) = view {
+            self.end_over_terminal(id, view, stop_sub_sessions, cx);
+        }
+        self.notice = Some("Ending the session\u{2026}".into());
+        cx.notify();
+    }
+
+    /// Ask the core to end session `id` over `view`'s own connection, which holds the keyboard,
+    /// and wait for its answer: the tab goes on [`TerminalEvent::Ended`]; a refusal, a dropped
+    /// connection or no answer in time leaves it open, saying the session is still running.
+    fn end_over_terminal(
+        &mut self,
+        id: &str,
+        view: Entity<TerminalView>,
+        stop_sub_sessions: bool,
+        cx: &mut Context<Self>,
+    ) {
         let task = cx.spawn({
-            let id = id.clone();
+            let id = id.to_string();
             async move |this, cx| {
                 cx.background_executor().timer(END_WAIT).await;
                 let _ = this.update(cx, |this, cx| {
@@ -4149,14 +4178,10 @@ impl Workspace {
                 });
             }
         });
-        if let Some(view) = view {
-            view.update(cx, |view, _| view.end(stop_sub_sessions));
-        }
-        if let Some(pane) = self.panes.get_mut(&id) {
+        view.update(cx, |view, _| view.end(stop_sub_sessions));
+        if let Some(pane) = self.panes.get_mut(id) {
             pane.closing = Some(task);
         }
-        self.notice = Some("Ending the session\u{2026}".into());
-        cx.notify();
     }
 
     /// The web's `project.new` with `argv`: add `folder` as a project on this computer, show it,

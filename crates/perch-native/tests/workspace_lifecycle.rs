@@ -104,6 +104,9 @@ fn scenario(rig: &mut Rig) {
     a_core_that_drops_and_returns(rig, &runtime, &current, &mut h, &kept);
     closing_waits_for_the_core(rig, &runtime, &current, &mut h);
     typing_is_shared_but_stopping_is_not(rig, &runtime, &current, &mut h);
+    an_exit_ends_the_session(rig, &runtime, &current, &mut h);
+    a_watched_exit_is_the_controllers(rig, &runtime, &current, &mut h);
+    a_lost_connection_is_not_an_exit(rig, &runtime, &current, &mut h);
     files_and_images_reach_the_core(rig, &runtime, &current, &mut h);
 
     h.close();
@@ -315,6 +318,137 @@ fn closing_waits_for_the_core(
     );
     // SAFETY: as above.
     unsafe { libc::kill(core_pid, libc::SIGCONT) };
+}
+
+/// Typing `exit` in a tab that holds the keyboard ends the shell, and the core's word that it
+/// exited ends the session: the session is deleted and the tab goes, while another view watches
+/// the same shell. That watcher does not hold the keyboard and does not stop the deletion.
+fn an_exit_ends_the_session(
+    rig: &Rig,
+    runtime: &tokio::runtime::Runtime,
+    current: &Arc<Mutex<Core>>,
+    h: &mut Harness,
+) {
+    let core = current.lock().unwrap().clone();
+    let id = new_shells(runtime, &core, 1, false).remove(0);
+    h.wait("the session to be listed", |h| h.attention(&id).is_some());
+    h.show_tab(&id);
+    h.wait("the shell", |h| h.ready(&id));
+    assert!(
+        h.view(&id, |v| v.can_stop()).unwrap(),
+        "this tab holds the keyboard"
+    );
+    // A second view attaches and only watches.
+    let _watcher = runtime.block_on(async {
+        let mut connection = core.connect().await.expect("connect");
+        let terminal = connection.open_terminal(&id, 80, 24).await.expect("open");
+        assert!(!terminal.owns_input(), "the second view only watches");
+        (connection, terminal)
+    });
+    let alive = shells(rig).iter().filter(|s| s.1).count();
+    h.type_text("exit");
+    h.wait("the tab to go", |h| !has_tab(h, &id));
+    h.wait("the session to be gone", |h| h.attention(&id).is_none());
+    assert_eq!(
+        shells(rig).iter().filter(|s| s.1).count(),
+        alive - 1,
+        "the shell ended"
+    );
+}
+
+/// This tab only watches a shell another connection controls. Typing `exit` (shared typing) ends
+/// the shell, but the tab asks nothing: only the controller may end the session. It stays, ended,
+/// until the controller deletes the session, and then it goes.
+fn a_watched_exit_is_the_controllers(
+    rig: &Rig,
+    runtime: &tokio::runtime::Runtime,
+    current: &Arc<Mutex<Core>>,
+    h: &mut Harness,
+) {
+    let core = current.lock().unwrap().clone();
+    let (mut holder, id) = runtime.block_on(async {
+        let mut connection = core.connect().await.expect("connect");
+        let id = connection.create_session(None, None).await.expect("create");
+        let terminal = connection.open_terminal(&id, 80, 24).await.expect("open");
+        assert!(terminal.owns_input(), "the first view holds the keyboard");
+        (connection, id)
+    });
+    h.wait("the session to be listed", |h| h.attention(&id).is_some());
+    h.show_tab(&id);
+    h.wait("the shared view", |h| {
+        h.view(&id, |v| v.can_type() && !v.can_stop())
+            .unwrap_or(false)
+    });
+    let alive = shells(rig).iter().filter(|s| s.1).count();
+    h.type_text("exit");
+    h.wait("the shell to end", |h| {
+        h.view(&id, |v| matches!(v.status(), Status::Exited(_)))
+            .unwrap_or(false)
+    });
+    assert_eq!(
+        shells(rig).iter().filter(|s| s.1).count(),
+        alive - 1,
+        "the shell ended"
+    );
+    h.settle();
+    assert!(
+        has_tab(h, &id),
+        "the watcher leaves the ending to the controller"
+    );
+    assert!(h.attention(&id).is_some(), "the session is still listed");
+    runtime
+        .block_on(holder.delete_session(&id, false))
+        .expect("the controller deletes it");
+    h.wait("the tab to go", |h| !has_tab(h, &id));
+    h.wait("the session to be gone", |h| h.attention(&id).is_none());
+}
+
+/// The connection to the core is lost just after `exit` was typed, before the core read it: the
+/// shell is not known to have ended, so nothing is deleted and the tab stays. Once the core is
+/// back the same shell is still running, and an `exit` it does read ends the session.
+fn a_lost_connection_is_not_an_exit(
+    rig: &mut Rig,
+    runtime: &tokio::runtime::Runtime,
+    current: &Arc<Mutex<Core>>,
+    h: &mut Harness,
+) {
+    let core = current.lock().unwrap().clone();
+    let id = new_shells(runtime, &core, 1, false).remove(0);
+    h.wait("the session to be listed", |h| h.attention(&id).is_some());
+    h.show_tab(&id);
+    h.wait("the shell", |h| h.ready(&id));
+    let alive = shells(rig).iter().filter(|s| s.1).count();
+    let core_pid = rig.core_pid().unwrap() as i32;
+    // SAFETY: stops the core process this test started; it is killed below, never resumed.
+    unsafe { libc::kill(core_pid, libc::SIGSTOP) };
+    h.type_text("exit");
+    rig.stop_core().unwrap();
+    h.wait("the drop", |h| {
+        h.view(&id, |v| {
+            matches!(v.status(), Status::Disconnected(_) | Status::Connecting)
+        })
+        .unwrap_or(false)
+    });
+    h.settle();
+    assert!(has_tab(h, &id), "a lost connection is not an exit");
+    assert_eq!(
+        shells(rig).iter().filter(|s| s.1).count(),
+        alive,
+        "the shell keeps running"
+    );
+
+    let (_, core) = rig.start_core(runtime);
+    *current.lock().unwrap() = core;
+    h.wait("the pane to attach again", |h| h.ready(&id));
+    assert!(h.attention(&id).is_some(), "the session was kept");
+    h.type_text("exit");
+    h.wait("the tab to go", |h| !has_tab(h, &id));
+    h.wait("the session to be gone", |h| h.attention(&id).is_none());
+    assert_eq!(
+        shells(rig).iter().filter(|s| s.1).count(),
+        alive - 1,
+        "the shell ended"
+    );
 }
 
 /// A file is copied to the core and an image staged by it, each answering with the path it made

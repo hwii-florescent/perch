@@ -769,6 +769,11 @@ impl TerminalView {
         self.to_core.is_some() && self.status == Status::Live && !self.input_lease
     }
 
+    /// Whether another view holds the input lease of this view's session.
+    pub fn input_elsewhere(&self) -> bool {
+        !self.input_lease && self.agent.is_some_and(|a| a.input_elsewhere)
+    }
+
     /// Ask the core to end the session and delete it, over this view's own connection, which
     /// holds the keyboard. Nothing happens here until the core answers with
     /// [`TerminalEvent::Ended`] or [`TerminalEvent::EndRefused`]. False, asking nothing, when the
