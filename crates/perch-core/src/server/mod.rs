@@ -713,6 +713,17 @@ pub async fn run(
             instructions_db.pin_session_instructions(&key.session_id)
         }))?;
 
+    // A bot's lead runs its agent bare: its state is its agent's, so an agent that quits ends its
+    // PTY and the bot is listed stopped, not running a shell (`server/bots.rs`).
+    let bots_db = state.db.clone();
+    state.agent_runtime.set_bare_resolver(Arc::new(move |key| {
+        bots_db
+            .bot_for_lead(&key.session_id)
+            .ok()
+            .flatten()
+            .is_some()
+    }))?;
+
     // Mark every previously launched local runtime attach-only BEFORE accepting
     // clients, including idle agents and plain Terminal sessions. Probing perchd
     // asynchronously must not leave a window that silently replaces a lost shell.

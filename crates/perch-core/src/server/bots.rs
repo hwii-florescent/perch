@@ -28,8 +28,9 @@ fn lead_agent(row: &crate::db::SessionRow, bot: &BotRow) -> String {
         .unwrap_or_else(|| bot.bot.agent.clone())
 }
 
-/// `running`, `stopped` or `unknown`, from Perch's records and perchd (`bots::lead_state`).
-/// Blocking: it asks perchd.
+/// `running`, `stopped` or `unknown`, from Perch's records and perchd (`bots::lead_state`). A bot's
+/// lead runs its agent bare (`agent_runtime::BareResolver`), so its PTY ends with its agent and
+/// perchd's word on the PTY is the word on the agent. Blocking: it asks perchd.
 fn state_of(app: &AppState, bot: &BotRow) -> &'static str {
     let Some(lead) = &bot.lead_session_id else {
         return "stopped";

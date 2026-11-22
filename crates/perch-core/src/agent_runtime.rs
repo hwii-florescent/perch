@@ -67,6 +67,11 @@ fn in_shell(argv: Vec<String>, marker: &Path, cores: &Path) -> Vec<String> {
     .collect()
 }
 
+/// Whether a launch of `key` runs its agent bare, without [`in_shell`]'s fallback shell: then the
+/// PTY ends when the agent does, and perchd's word on the PTY is the word on the agent. A bot's lead
+/// is launched so (`server/bots.rs`); every other agent keeps the shell.
+pub type BareResolver = Arc<dyn Fn(&AgentKey) -> bool + Send + Sync>;
+
 pub type TurnBoundaryListener = Arc<dyn Fn(&AgentKey, bool) -> anyhow::Result<()> + Send + Sync>;
 pub type PersonTurnListener = Arc<dyn Fn(&AgentKey) + Send + Sync>;
 
@@ -276,6 +281,7 @@ pub struct AgentRuntimeAdapter {
     /// Told once a process's exit is confirmed (never for a lost connection or an intentional stop).
     exit_listener: std::sync::OnceLock<PersonTurnListener>,
     instructions: std::sync::OnceLock<InstructionsResolver>,
+    bare: std::sync::OnceLock<BareResolver>,
     identities: std::sync::OnceLock<Arc<dyn crate::agent_identity::IdentityStore>>,
     /// Per terminal, the desktop view a phone took the size from and the PTY size it had then:
     /// when the phone gives the size up, that view has it again at that size
@@ -315,6 +321,7 @@ impl AgentRuntimeAdapter {
             born: std::time::Instant::now(),
             exit_listener: std::sync::OnceLock::new(),
             instructions: std::sync::OnceLock::new(),
+            bare: std::sync::OnceLock::new(),
             identities: std::sync::OnceLock::new(),
             size_before_phone: Mutex::new(HashMap::new()),
             nudge: Arc::new(tokio::sync::Notify::new()),
@@ -392,6 +399,12 @@ impl AgentRuntimeAdapter {
         self.instructions
             .set(resolver)
             .map_err(|_| anyhow::anyhow!("Instructions resolver already installed"))
+    }
+
+    pub fn set_bare_resolver(&self, resolver: BareResolver) -> anyhow::Result<()> {
+        self.bare
+            .set(resolver)
+            .map_err(|_| anyhow::anyhow!("bare resolver already installed"))
     }
 
     pub fn providers(&self) -> &Arc<ProviderRegistry> {
@@ -1156,7 +1169,8 @@ impl AgentRuntimeAdapter {
                 }
                 _ => command,
             };
-            let command = if provider_id == crate::agent_fleet::TERMINAL_PROVIDER {
+            let bare = self.bare.get().is_some_and(|bare| bare(&key));
+            let command = if provider_id == crate::agent_fleet::TERMINAL_PROVIDER || bare {
                 command
             } else {
                 in_shell(
@@ -2704,6 +2718,72 @@ mod tests {
             status_detection: StatusDetection::ExitStatus,
             environment: EnvironmentPolicy::default(),
         }
+    }
+
+    /// An agent that quits ends a bare launch's PTY, so perchd says it exited; the same agent under
+    /// the fallback shell leaves the shell running and its PTY alive. A bot's lead is launched bare.
+    #[test]
+    fn a_bare_agent_that_quits_ends_its_pty_and_a_wrapped_one_leaves_its_shell() {
+        let mut quitter = fixture_manifest();
+        quitter.id = "quitter".into();
+        quitter
+            .launch
+            .mode_overrides
+            .get_mut(&AgentMode::Cli)
+            .unwrap()
+            .prefix_args = vec!["-c".into(), "sleep 0.3; exit 0".into()];
+        let providers = Arc::new(ProviderRegistry::empty());
+        providers.register(quitter).unwrap();
+        let adapter = AgentRuntimeAdapter::new(
+            providers,
+            Arc::new(AgentLifecycleRegistry::new()),
+            Arc::new(AgentTerminalRegistry::new(Arc::new(|_| {}))),
+        );
+        let (bare, wrapped) = (key(), key());
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![bare.clone(), wrapped.clone()],
+        };
+        let bare_session = bare.session_id.clone();
+        adapter
+            .set_bare_resolver(Arc::new(move |key| key.session_id == bare_session))
+            .unwrap();
+        for key in [&bare, &wrapped] {
+            adapter
+                .attach_cli(
+                    AgentRegistration {
+                        key: key.clone(),
+                        provider_id: "quitter".into(),
+                        provider_session_id: None,
+                        resumable: false,
+                        now_ms: now_millis(),
+                    },
+                    "/tmp",
+                    client("desktop"),
+                    80,
+                    24,
+                    Arc::new(|_, _| {}),
+                    Arc::new(|_, _| {}),
+                )
+                .unwrap();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while crate::daemon::session_state(&terminal_key(&bare))
+            != crate::daemon::RuntimeState::Exited
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the bare agent's PTY did not end"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!adapter.runtime_alive(&bare));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(
+            crate::daemon::session_state(&terminal_key(&wrapped)),
+            crate::daemon::RuntimeState::Alive,
+            "the wrapped agent quit too, but its shell keeps the PTY"
+        );
     }
 
     fn adapter() -> AgentRuntimeAdapter {
