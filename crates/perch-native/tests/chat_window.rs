@@ -2,10 +2,17 @@
 //! web's own chat (`stock:chat`) instead of its terminal, from the transcript the window keeps (`Perch::set_chat`, as
 //! the tab's terminal connection hands it over); the chat's messages that are not the agent's go out on the window's
 //! connection (`Command::Exchange`); and switching the view to Terminal and back draws the same transcript again at
-//! once, with no new request for it.
+//! once, with no new request for it. A picture pasted with Cmd+V and a file dropped from Finder on the transcript are
+//! staged with the core (`chatUpload`) and their staged paths go out with the next message (`agent.ui.prompt`), while
+//! a text paste still pastes text. `PERCH_NATIVE_SHOT_DIR` saves the composer with its attachments.
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
-use gpui::{px, size, AppContext as _, HeadlessAppContext, Window, WindowHandle};
+use gpui::{
+    px, size, AppContext as _, ClipboardItem, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Window, WindowHandle,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
 use perch_native::client::{Command, Update};
@@ -114,6 +121,49 @@ impl Rig {
         out
     }
 
+    fn find(&mut self, test_id: &str) -> Option<ProbeRecord> {
+        let suffix = format!(":{test_id}");
+        self.draw().into_iter().find(|r| r.name.ends_with(&suffix) || r.name == test_id)
+    }
+
+    fn input(&mut self, input: PlatformInput) {
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_event(input, cx);
+            })
+            .unwrap();
+        self.draw();
+    }
+
+    fn click(&mut self, test_id: &str) {
+        let at = self.find(test_id).unwrap_or_else(|| panic!("{test_id} is drawn")).bounds.center();
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        self.input(PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }));
+    }
+
+    fn press(&mut self, keys: &'static str) {
+        let keystroke = Keystroke::parse(keys).unwrap();
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_keystroke(keystroke.clone(), cx);
+            })
+            .unwrap();
+        self.draw();
+    }
+
+    fn shot(&mut self, name: &str) {
+        let Some(dir) = std::env::var_os("PERCH_NATIVE_SHOT_DIR") else {
+            return;
+        };
+        self.draw();
+        let image = self
+            .cx
+            .update_window(self.window.into(), |_, window: &mut Window, _| window.render_to_image().unwrap())
+            .unwrap();
+        image.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+    }
+
     fn error(&mut self) -> Option<String> {
         self.ws(|ws, _, cx| ws.screen_error("chat", cx))
     }
@@ -153,7 +203,8 @@ fn main() {
         2,
         "both messages are drawn, each with its Copy"
     );
-    assert_eq!(rig.count("native-cli-composer"), 1, "with its composer");
+    // The parity map names the composer's field `chat-composer` (`e2e/native-parity/named-elements.json`).
+    assert_eq!(rig.count("chat-composer"), 1, "with its composer");
     assert_eq!(
         rig.exchanged(),
         Vec::<serde_json::Value>::new(),
@@ -172,6 +223,77 @@ fn main() {
     // A streamed line moves only the answer.
     rig.feed(transcript(" And a README."));
     assert_eq!(rig.error(), None);
+
+    attachments(&mut rig, &scratch);
     println!("chat window: ok");
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// Cmd+V of a picture and a file dropped on the transcript become attachment chips; Enter sends their staged paths
+/// in the prompt, as the web's `withAttachmentPaths` does. A text paste types its text.
+fn attachments(rig: &mut Rig, scratch: &std::path::Path) {
+    let uploads = Rc::new(RefCell::new(Vec::<Value>::new()));
+    let prompts = Rc::new(RefCell::new(Vec::<Value>::new()));
+    let unanswered = Rc::new(RefCell::new(Vec::new()));
+    let (seen_uploads, seen_prompts) = (uploads.clone(), prompts.clone());
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_chat_view("alpha", json!({"live": true, "controlling": true, "inputElsewhere": false,
+            "canTakeControl": false, "taking": false, "exited": false, "lifecycle": null}));
+        perch.set_asker(Rc::new(move |kind: &str, args: &Value| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            if kind == "chat.upload" {
+                seen_uploads.borrow_mut().push(args.clone());
+                let name = std::path::Path::new(args["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
+                let _ = tx.send(Ok(json!({"path": format!("/staged/alpha/{name}"), "name": name})));
+            } else if args["type"] == "agent.ui.prompt" {
+                seen_prompts.borrow_mut().push(args.clone());
+                let _ = tx.send(Ok(json!({"type": "agent.ui.result", "requestId": args["requestId"], "accepted": true})));
+            } else {
+                unanswered.borrow_mut().push(tx);
+            }
+            rx
+        }));
+        perch.flush(cx);
+    });
+    rig.draw();
+    rig.click("chat-composer");
+
+    // Text on the clipboard pastes as text.
+    rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("look at these".into())));
+    rig.press("cmd-v");
+    assert_eq!(uploads.borrow().len(), 0, "a text paste attaches nothing");
+
+    // A picture on the clipboard (a screenshot) is attached.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(8, 8, image::Rgb([220, 20, 20])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner());
+    rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
+    rig.press("cmd-v");
+
+    // A file dropped from Finder anywhere on the chat is attached too.
+    let notes = scratch.join("notes.txt");
+    std::fs::write(&notes, "zebra-42").unwrap();
+    let on_transcript = rig.find("chat-list").expect("the transcript is drawn").bounds.center();
+    rig.input(PlatformInput::FileDrop(FileDropEvent::Entered { position: on_transcript, paths: ExternalPaths(vec![notes.clone()].into()) }));
+    rig.input(PlatformInput::FileDrop(FileDropEvent::Pending { position: on_transcript }));
+    rig.input(PlatformInput::FileDrop(FileDropEvent::Submit { position: on_transcript }));
+    assert_eq!(rig.error(), None, "pasting and dropping keep the chat within its budgets");
+
+    let sources: Vec<String> = uploads.borrow().iter().map(|u| u["path"].as_str().unwrap().to_string()).collect();
+    assert_eq!(sources.len(), 2, "the picture and the file were uploaded: {sources:?}");
+    assert!(sources[0].ends_with("/image.png") && sources[0].contains(".data/chat/attachments"), "the picture is staged from its preview copy: {}", sources[0]);
+    assert_eq!(sources[1], notes.to_string_lossy(), "the dropped file is uploaded from where it is");
+    assert!(uploads.borrow().iter().all(|u| u["sessionId"] == "alpha"));
+    assert_eq!(rig.count("native-cli-attachment-remove"), 2, "a chip for each above the composer, each removable");
+    rig.shot("chat-attachments");
+
+    rig.press("enter");
+    let sent = prompts.borrow().clone();
+    assert_eq!(sent.len(), 1, "Enter sends one message: {sent:#?}");
+    assert_eq!(
+        sent[0]["text"], "look at these\n/staged/alpha/image.png\n/staged/alpha/notes.txt",
+        "the prompt carries the typed text and both staged paths"
+    );
+    println!("chat attachments: ok");
 }

@@ -62,7 +62,10 @@ empty start page, and the chat-related "Open in Perch" hand-offs go nowhere (led
 - [x] Window tests: `chat_window` (no core) and `chat_live_window` (haiku, `PERCH_LIVE_AGENT=1`: send, queue,
       question card, Terminal and back), 4dc20849. Live passed 4 of the last 4 runs, about 35 s each.
 - [x] B4 rest: the hand-offs are gone (2eb29b1d); those pages say they are in the web app.
-- [ ] Remaining, Tauri-only: chat image attachments, the Mods and Permissions pages themselves.
+- [x] Chat attachments natively (2026-11-22): Cmd+V of a picture or of files copied in Finder, and files dropped
+      on the chat, are uploaded to the core and their paths sent with the message, as the web does
+      (`tests/chat_window.rs`, live `tests/chat_live_window.rs`).
+- [ ] Remaining, Tauri-only: the attach menu's file picker, the Mods and Permissions pages themselves.
 
 ## Done when
 

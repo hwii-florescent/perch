@@ -70,6 +70,7 @@ function ImageTile({ item, file, onRemove }) {
                 type: "button",
                 className: "absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-subtext-0 shadow-[0_1px_4px_rgba(0,0,0,0.4)] [border:0] hover:text-fg",
                 "aria-label": `Remove ${item.name}`,
+                "data-testid": "native-cli-attachment-remove",
                 onClick: onRemove,
                 children: _jsx(CloseIcon, { size: 10 })
             }),
@@ -108,6 +109,7 @@ export function Attachments({ items, onRemove }) {
                         className: "cursor-pointer bg-transparent px-1 text-subtext-0 [border:none] hover:text-fg",
                         "aria-label": `Remove ${item.name}`,
                         title: `Remove ${item.name}`,
+                        "data-testid": "native-cli-attachment-remove",
                         onClick: () => onRemove(item.id),
                         children: "\u00D7"
                     })

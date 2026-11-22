@@ -39,7 +39,7 @@ function ImageTile({ item, file, onRemove }: { item: ComposerImage; file: File; 
     <button type="button" className="size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" title={`${item.name}, click to preview`} aria-label={`Preview ${item.name}`} onClick={() => setOpen(true)}>
       {url && <img src={url} alt="" className="size-full object-cover" />}
     </button>
-    <button type="button" className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-subtext-0 shadow-[0_1px_4px_rgba(0,0,0,0.4)] [border:0] hover:text-fg" aria-label={`Remove ${item.name}`} onClick={onRemove}><CloseIcon size={10} /></button>
+    <button type="button" className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-subtext-0 shadow-[0_1px_4px_rgba(0,0,0,0.4)] [border:0] hover:text-fg" aria-label={`Remove ${item.name}`} data-testid="native-cli-attachment-remove" onClick={onRemove}><CloseIcon size={10} /></button>
     {open && <Lightbox file={file} name={item.name} onClose={() => setOpen(false)} />}
   </li>;
 }
@@ -52,7 +52,7 @@ export function Attachments({ items, onRemove }: { items: ComposerImage[]; onRem
       ? <ImageTile key={item.id} item={item} file={item.file} onRemove={() => onRemove(item.id)} />
       : <li key={item.id} className="flex max-w-[14rem] items-center gap-1.5 rounded-ui bg-surface-1 py-0.5 pr-1 pl-2 text-[0.78rem] text-subtext-0">
         <span className="min-w-0 truncate" title={item.path}>{item.name}</span>
-        <button type="button" className="cursor-pointer bg-transparent px-1 text-subtext-0 [border:none] hover:text-fg" aria-label={`Remove ${item.name}`} title={`Remove ${item.name}`} onClick={() => onRemove(item.id)}>×</button>
+        <button type="button" className="cursor-pointer bg-transparent px-1 text-subtext-0 [border:none] hover:text-fg" aria-label={`Remove ${item.name}`} title={`Remove ${item.name}`} data-testid="native-cli-attachment-remove" onClick={() => onRemove(item.id)}>×</button>
       </li>)}
   </ul>;
 }

@@ -250,6 +250,16 @@ if (typeof globalThis.TextEncoder !== "function") {
   }
   Object.defineProperty(globalThis, "TextEncoder", { value: TextEncoder, configurable: true, writable: true, enumerable: false });
 }
+// `URL.createObjectURL` for a `File` the window made (a paste or a drop): its preview copy, the one picture of it a screen
+// may read (`chat_files.rs`); "" (nothing drawn) for any other. The engine has no URL of its own.
+{
+  const URL = globalThis.URL ?? function URL() { throw new TypeError("URL is not available in this window"); };
+  if (typeof URL.createObjectURL !== "function") {
+    URL.createObjectURL = (blob) => (typeof blob?.preview === "string" ? blob.preview : "");
+    URL.revokeObjectURL = () => {};
+  }
+  if (!globalThis.URL) Object.defineProperty(globalThis, "URL", { value: URL, configurable: true, writable: true, enumerable: false });
+}
 // `globalThis.perch`: the running copy's host (a script reading it while this file loads gets the platform's facts).
 const BASE = { isMac: true, hostname: "localhost" };
 Object.defineProperty(globalThis, "perch", { get: () => globalThis[RUNNING]?.host ?? BASE, configurable: true, enumerable: false });
@@ -491,6 +501,11 @@ export function copyFor(cx, screen) {
     chatView: (session) => snapshot(`chatView:${session}`, () => perch.chatView(session)),
     chatTakeControl: (session) => perch.chatTakeControl(session),
     chatExchange: (session, frame, terminal) => perch.chatExchange(session, frame, terminal),
+    // What a paste or a drop holds, as `File`s the window made (`renderer.mjs`'s `paste` and `drop` events), and the
+    // upload that stages one with the core (`chat/attachments.mjs`).
+    pasteData: () => perch.chatClipboard(),
+    droppedFiles: (paths) => perch.chatFiles(paths),
+    chatUpload: (session, path) => perch.chatUpload(session, path),
     filesDo: (action, workspaceId, ...args) => perch.filesDo(action, workspaceId, ...args),
     // `useGitReview`: one workspace's review from the window's Git store, read again only when it moved (a diff
     // can be 20,000 lines), and its actions run there. `diff` drives the review's diff engine by key.

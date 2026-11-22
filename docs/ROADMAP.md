@@ -616,7 +616,8 @@ browser panes are enforced by `scripts/measure-native-memory.sh`.
   pairing) are the web's own sections. Memory and instructions screens run too.
 
 **Still Tauri-only:** Settings > Mods and Settings > Permissions as pages (natively they say where the
-app keeps them), and attaching images in the chat. The Tauri app has no auto-update either, so neither app
+app keeps them), and the chat's attach menu file picker (natively a picture or file is attached by pasting it
+or dropping it on the chat). The Tauri app has no auto-update either, so neither app
 has updates.
 
 **Before the macOS release** ([plan](../plans/261121-1519-macos-release-readiness/plan.md)): the UX ledger

@@ -786,6 +786,13 @@ impl Perch {
         }
     }
 
+    /// Where the chat keeps its attachments' preview copies: its own data folder, which its `<img>` may read.
+    fn chat_previews(&self) -> std::path::PathBuf {
+        let hosts = self.0.hosts.borrow();
+        let root = hosts.first().map_or_else(super::user_dir, |host| host.user_dir().to_path_buf());
+        root.join(".data").join("chat").join("attachments")
+    }
+
     /// `session_id`'s chat of `provider_id` as the window holds it: the snapshot's head and its messages in order.
     pub fn chat(&self, session_id: &str, provider_id: &str) -> Option<(Value, Vec<Value>)> {
         let data = self.0.data.borrow();
@@ -831,7 +838,43 @@ impl Perch {
         let (viewer, viewer_id) = (self.clone(), id.clone());
         let parts = self.clone();
         let (taker, exchanger) = (self.clone(), self.clone());
+        let (pasted, dropped, uploader) = (self.clone(), self.clone(), self.clone());
         module
+            // A paste's and a drop's files (`chat_files`), and the upload that stages one with the core.
+            .function("chatClipboard", move |_| {
+                let previews = pasted.chat_previews();
+                gpui_shell::with_current_app(|cx| super::chat_files::clipboard(cx, &previews))
+                    .map(|data| to_host(&data))
+                    .ok_or_else(|| HostError::new("No app to read the clipboard in."))
+            })
+            .function("chatFiles", move |args| {
+                let previews = dropped.chat_previews();
+                let files: Vec<Value> = match args.get(0).map(from_host) {
+                    Some(Value::Array(paths)) => paths
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|p| super::chat_files::described(std::path::Path::new(p), Some(&previews)))
+                        .collect(),
+                    _ => vec![],
+                };
+                Ok(to_host(&Value::Array(files)))
+            })
+            .async_function("chatUpload", move |args| {
+                let session_id = args.string(0)?.to_string();
+                let path = args.string(1)?.to_string();
+                let asker = uploader.0.asker.borrow().clone();
+                let answer = match asker {
+                    Some(asker) => asker("chat.upload", &json!({ "sessionId": session_id, "path": path })),
+                    None => uploader.bridge(move |ws, _| ws.chat_upload(&session_id, path.into()))?,
+                };
+                Ok(async move {
+                    match answer.await {
+                        Ok(Ok(staged)) => Ok(to_host(&staged)),
+                        Ok(Err(error)) => Err(HostError::new(error)),
+                        Err(_) => Err(HostError::new("The upload stopped before the core answered.")),
+                    }
+                })
+            })
             .function("chatFeed", move |args| {
                 let key = chat_key(args.string(0)?, args.string(1)?);
                 reader.read(&reader_id, &key);

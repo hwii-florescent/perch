@@ -50,6 +50,39 @@ impl Workspace {
         }
     }
 
+    /// Stage `path` with the core for session `session_id`'s next message (`client::Core::upload`, the web's
+    /// `uploadAttachment`): the answer is `{ path, name }` of the copy the core made, or why there is none.
+    pub(crate) fn chat_upload(
+        &mut self,
+        session_id: &str,
+        path: std::path::PathBuf,
+    ) -> futures::channel::oneshot::Receiver<Result<Value, String>> {
+        let (reply, answer) = futures::channel::oneshot::channel();
+        let Some(core) = self.core() else {
+            let _ = reply.send(Err("Perch cannot reach its core. Nothing was attached.".into()));
+            return answer;
+        };
+        let session_id = session_id.to_string();
+        std::thread::spawn(move || {
+            let staged = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())
+                .and_then(|runtime| {
+                    runtime
+                        .block_on(core.upload(&session_id, None, &path))
+                        .map_err(|error| format!("{error:#}"))
+                });
+            let _ = reply.send(staged.map(|staged| {
+                let name = std::path::Path::new(&staged)
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                json!({ "path": staged, "name": name })
+            }));
+        });
+        answer
+    }
+
     /// The chat tab `id` shows instead of its terminal, as the web's `AgentPane` decides: the computer's view is Chat
     /// (`settings.chatMode`), its core can show an agent's conversation (`agent.ui.get`) and the agent in it has one
     /// (`native_ui::supported`, what the core's manifests say). The props of the `chat` screen; None for the terminal.

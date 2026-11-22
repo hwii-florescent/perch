@@ -3,7 +3,8 @@
 //! composer gets its answer; a message sent with Alt+Enter while a turn runs is queued, and answered without cutting
 //! that turn short;
 //! the agent's question card is answered by a click; and the tab switched to Terminal and back shows the same
-//! transcript at once, on the same CLI process.
+//! transcript at once, on the same CLI process. A picture pasted with Cmd+V and a file dropped from Finder reach the
+//! agent through the core's upload. The parity map names the composer's field `chat-composer`.
 //!
 //! Real turns spend the owner's quota, so this runs only with `PERCH_LIVE_AGENT=1`:
 //!
@@ -90,14 +91,14 @@ fn records(h: &mut Harness) -> Vec<ProbeRecord> {
 /// The drawn element with this test id (probe names are `~nN:<test id>`).
 fn find(h: &mut Harness, test_id: &str) -> Option<ProbeRecord> {
     let suffix = format!(":{test_id}");
-    records(h).into_iter().find(|r| r.name.ends_with(&suffix))
+    records(h).into_iter().find(|r| r.name.ends_with(&suffix) || r.name == test_id)
 }
 
 fn count(h: &mut Harness, test_id: &str) -> usize {
     let suffix = format!(":{test_id}");
     records(h)
         .iter()
-        .filter(|r| r.name.ends_with(&suffix))
+        .filter(|r| r.name.ends_with(&suffix) || r.name == test_id)
         .count()
 }
 
@@ -156,7 +157,7 @@ fn type_in(h: &mut Harness, text: &str) {
 
 /// `text` and Enter in the composer.
 fn send(h: &mut Harness, text: &str) {
-    click(h, "native-cli-composer");
+    click(h, "chat-composer");
     type_in(h, text);
     h.press("enter");
 }
@@ -261,7 +262,7 @@ fn window(rig: &mut Rig) {
     let session = started.unwrap();
     h.show_tab(&session);
     wait_long(&mut h, "the chat's composer", |h| {
-        enabled(h, "native-cli-composer")
+        enabled(h, "chat-composer")
     });
     screen_ok(&mut h);
     // The model, before anything is sent: the CLI's banner in the terminal under the chat.
@@ -290,7 +291,7 @@ fn window(rig: &mut Rig) {
     wait_long(&mut h, "the running turn", |h| {
         chat(h, &session).0["running"] == json!(true)
     });
-    click(&mut h, "native-cli-composer");
+    click(&mut h, "chat-composer");
     type_in(
         &mut h,
         "Reply with the single word queued and nothing else.",
@@ -317,7 +318,7 @@ fn window(rig: &mut Rig) {
     // Clicked once the CLI waits on it (`blocked`): the card is drawn from the tool call as it streams, before the
     // CLI's own question is up to take the answer.
     wait_long(&mut h, "the question card", |h| {
-        find(h, "native-cli-request-option-1").is_some()
+        find(h, "chat-request-option:1").is_some()
             && chat(h, &session).0["blocked"] == json!(true)
     });
     screen_ok(&mut h);
@@ -330,7 +331,7 @@ fn window(rig: &mut Rig) {
         h.settle();
     }
     if !answered(&mut h) {
-        click(&mut h, "native-cli-request-option-1");
+        click(&mut h, "chat-request-option:1");
     }
     wait_long(&mut h, "the answer to the card", |h| {
         idle(h, &session)
@@ -350,21 +351,61 @@ fn window(rig: &mut Rig) {
     assert!(copies >= 4, "the transcript is drawn: {copies}");
     let pid = head["pid"].clone();
     h.send(Order::UpdateSettings(json!({"chatMode": "cli"})));
-    h.wait("the terminal", |h| find(h, "native-cli-composer").is_none());
+    h.wait("the terminal", |h| find(h, "chat-composer").is_none());
     assert!(
         h.rows(&session).join("\n").contains("queued"),
         "the terminal shows the same conversation"
     );
     h.send(Order::UpdateSettings(json!({"chatMode": "ui"})));
     h.wait("the chat again", |h| {
-        find(h, "native-cli-composer").is_some()
+        find(h, "chat-composer").is_some()
     });
     assert_eq!(count(&mut h, "copy-message"), copies, "the same transcript");
     assert_eq!(chat(&mut h, &session).0["pid"], pid, "the same CLI process");
     assert!(
-        enabled(&mut h, "native-cli-composer"),
+        enabled(&mut h, "chat-composer"),
         "still holding the input"
     );
+    screen_ok(&mut h);
+
+    // Attachments: a picture pasted with Cmd+V and a file dropped from Finder go to the core's upload, and the agent
+    // reads both from the paths the message carries.
+    let notes = rig.scratch.join("notes.txt");
+    std::fs::write(&notes, "The code word is zebra-42.").unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 64, image::Rgb([230, 20, 20]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner());
+    click(&mut h, "chat-composer");
+    type_in(&mut h, "What single colour fills the attached picture, and what is the code word in the attached text file? Reply with just the colour and the code word.");
+    h.cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&picture)));
+    h.press("cmd-v");
+    let at = find(&mut h, "chat-composer").unwrap().bounds.center();
+    for input in [
+        PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position: at, paths: gpui::ExternalPaths(vec![notes.clone()].into()) }),
+        PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: at }),
+    ] {
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| window.dispatch_event(input, cx)).unwrap();
+        h.draw();
+    }
+    wait_long(&mut h, "both attachments staged", |h| count(h, "native-cli-attachment-remove") == 2);
+    h.press("enter");
+    wait_long(&mut h, "the answer about the attachments", |h| {
+        idle(h, &session)
+            && texts(h, &session, "assistant").iter().any(|t| {
+                let t = t.to_lowercase();
+                t.contains("red") && t.contains("zebra-42")
+            })
+    });
+    let asked = texts(&mut h, &session, "user").join("\n");
+    assert!(asked.contains("/uploads/"), "the message carries the core's staged paths: {asked}");
+    screen_ok(&mut h);
+    // And the next message goes as usual.
+    send(&mut h, "Reply with the single word after and nothing else.");
+    wait_long(&mut h, "the answer after the attachments", |h| {
+        idle(h, &session) && texts(h, &session, "assistant").iter().any(|t| t.to_lowercase().contains("after"))
+    });
     screen_ok(&mut h);
 
     h.close();

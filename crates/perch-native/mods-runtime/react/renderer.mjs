@@ -154,8 +154,16 @@ const PROP = {
   click: "onClick", dblclick: "onDoubleClick", contextmenu: "onContextMenu", mousedown: "onMouseDown", mouseup: "onMouseUp", mousemove: "onMouseMove",
   pointerdown: "onPointerDown", pointerup: "onPointerUp", pointermove: "onPointerMove", pointercancel: "onPointerCancel",
   keydown: "onKeyDown", keyup: "onKeyUp", focus: "onFocus", blur: "onBlur", input: "onInput", change: "onChange",
-  submit: "onSubmit", scroll: "onScroll",
+  submit: "onSubmit", scroll: "onScroll", paste: "onPaste", drop: "onDrop",
 };
+
+/** A `DataTransfer` as a paste's `clipboardData` and a drop's `dataTransfer` are read: its `File`s (made by the window,
+ * `chat_files.rs`), `types` and `getData` for its text. */
+const transfer = (files, text) => ({
+  files, items: files.map((file) => ({ kind: "file", type: file.type, getAsFile: () => file })),
+  types: [...(files.length ? ["Files"] : []), ...(text ? ["text/plain"] : [])],
+  getData: (type) => (/^text(\/plain)?$/i.test(type) ? text : ""),
+});
 
 const MOUSE_BUTTON_EVENTS = new Set(["click", "dblclick", "mousedown", "mouseup"]);
 const CONTROLS = new Set(["button", "input", "select", "textarea", "fieldset"]);
@@ -356,23 +364,36 @@ export function mount(perch, Component, options = {}) {
         target.selectedAll = true;
         return true;
       }
-      if (init.ctrlKey || init.metaKey) return false;
+      // Cmd/Ctrl+V: a `paste` event with what the clipboard holds (`perch.pasteData`: files copied in Finder or a
+      // picture, and text); unless the source prevented it, the text is typed at the end, as one edit.
+      const pasting = (init.ctrlKey || init.metaKey) && !init.altKey && !init.shiftKey && init.key.toLowerCase() === "v";
+      const pasted = pasting ? document.perch?.pasteData?.() : null;
+      if (pasting && !pasted) return false;
+      if (pasted && (!handle.dispatch(target, "paste", { clipboardData: transfer(pasted.files ?? [], pasted.text ?? "") }) || !pasted.text)) return true;
+      if (!pasted && (init.ctrlKey || init.metaKey)) return false;
       // ponytail: the caret is always at the end and the only selection is all of it, not drawn; a field that edits
       // in the middle or shows a selection needs the engine's input element.
       const all = target.selectedAll;
       target.selectedAll = false;
       const before = target.value;
       const erase = init.key === "Backspace" || (all && init.key === "Delete");
-      const after = erase ? (all ? "" : before.slice(0, -1)) : [...init.key].length === 1 ? (all ? "" : before) + init.key : before;
+      const insert = pasted ? (target.tagName === "textarea" ? pasted.text : pasted.text.replace(/\r?\n/g, "")) : [...init.key].length === 1 ? init.key : null;
+      const after = erase ? (all ? "" : before.slice(0, -1)) : insert !== null ? (all ? "" : before) + insert : before;
       if (after === before) return false;
       target.value = after;
-      handle.dispatch(target, "input", { data: init.key });
+      handle.dispatch(target, "input", { data: insert ?? init.key });
       handle.dispatch(target, "change", {});
       // A controlled field shows its props' value from now on; an uncontrolled one keeps what was typed.
       if (target.props.value !== undefined) delete target.edit;
       target.touch();
       render();
       return true;
+    },
+    /** Files dropped from outside on node `id` (absolute `paths`): a `drop` event whose `dataTransfer` holds them as
+     * `File`s (`perch.droppedFiles`). */
+    drop(id, paths) {
+      const files = document.perch?.droppedFiles?.(paths) ?? [];
+      if (files.length) handle.dispatch(id, "drop", { dataTransfer: transfer(files, "") });
     },
     /** The id of the innermost element whose last known box (measured, or recorded at a press) holds the window
      * point (`x`, `y`), or null. A press outside an overlay reaches the document before the element beneath it is

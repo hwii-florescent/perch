@@ -452,6 +452,16 @@ declare module "perch" {
   /** Sends one of the chat's messages (`agent.ui.*`, `crew.*`, `suggestion*`, `inbound.*`, `git.*`, `fs.search`,
    * `commands.list`): with `terminal`, on the session's terminal connection (its input lease); settles with the core's reply. */
   export function chatExchange(sessionId: string, frame: Record<string, unknown>, terminal: boolean): Promise<Record<string, unknown>>;
+  /** A file the chat attaches, as the web's `File` is read: `path` is the file the window uploads, `preview` a copy of a
+   * picture under the chat's data folder (null for anything else). */
+  export type ChatFile = { name: string; type: string; size: number; path: string; preview: string | null };
+  /** What the clipboard holds for a paste: its text (null for none) and its files (copied in Finder, or a picture). */
+  export function chatClipboard(): { text: string | null; files: ChatFile[] };
+  /** Files dropped from outside, by absolute path. */
+  export function chatFiles(paths: string[]): ChatFile[];
+  /** Stages the file at `path` with the core for session `sessionId` (the web's `POST upload`); settles with the copy's
+   * absolute `path` and `name`. */
+  export function chatUpload(sessionId: string, path: string): Promise<{ path: string; name: string }>;
   /** `FileAsset`'s view of a file: the workspace's folder on this computer (`root`, null when the workspace is on
    * another computer or gone) and the file's archive extraction (null before one). */
   export function mediaFile(workspaceId: string, path: string): {

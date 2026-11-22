@@ -1,0 +1,151 @@
+//! The files the chat screen attaches, as the web's `File`s: what a paste (`chatClipboard`) or a drop (`chatFiles`)
+//! holds, each `{ name, type, size, path, preview }`. `path` is the file the window uploads to the core
+//! (`chatUpload`, the web's `POST upload`); `preview` is a copy of a picture under the chat's own data folder, the
+//! only place outside its folder a screen's `<img>` may read (`ModHost::policy_for`). A clipboard picture has no file
+//! of its own, so it is written there first, as PNG when the system gave TIFF or BMP
+//! (`terminal::clipboard::staged_image`), named `image.<ext>` as a browser names a pasted one.
+
+use gpui::{App, ClipboardEntry};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// The largest picture copied for a preview: what the engine draws from a file (`file_image::MAX_BYTES`).
+const MAX_PREVIEW: u64 = 8 * 1024 * 1024;
+/// Copies older than this go the next time one is made.
+const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The web's `File.type` for a name, as a browser infers it from the extension; "" when it does not know.
+fn media_type(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "md" => "text/markdown",
+        "json" => "application/json",
+        _ => "",
+    }
+}
+
+/// A new folder of its own under `previews`, after letting go of the copies older than [`KEEP`].
+fn fresh_folder(previews: &Path) -> Option<PathBuf> {
+    if let Ok(entries) = std::fs::read_dir(previews) {
+        let now = SystemTime::now();
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|at| now.duration_since(at).unwrap_or_default() > KEEP);
+            if old {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let folder = previews.join(stamp.to_string());
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder)
+}
+
+/// `path` as the screen's `File`; a picture small enough also gets its preview copy under `previews`.
+pub fn described(path: &Path, previews: Option<&Path>) -> Value {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let kind = media_type(path);
+    let size = std::fs::metadata(path).map_or(0, |m| m.len());
+    let preview =
+        (kind.starts_with("image/") && kind != "image/svg+xml" && size > 0 && size <= MAX_PREVIEW)
+            .then_some(previews)
+            .flatten()
+            .and_then(|previews| {
+                let copy = fresh_folder(previews)?.join(&name);
+                std::fs::copy(path, &copy).ok()?;
+                Some(copy.to_string_lossy().into_owned())
+            });
+    json!({ "name": name, "type": kind, "size": size, "path": path.to_string_lossy(), "preview": preview })
+}
+
+/// What the clipboard holds for a paste: `{ text, files }`. Files copied in Finder are the files; a picture is
+/// written under `previews` (it is its own preview). Null text when it has none.
+pub fn clipboard(cx: &App, previews: &Path) -> Value {
+    let Some(item) = cx.read_from_clipboard() else {
+        return json!({ "text": null, "files": [] });
+    };
+    let text = item.text();
+    let mut files = vec![];
+    for entry in item.into_entries() {
+        match entry {
+            ClipboardEntry::ExternalPaths(paths) => {
+                files.extend(paths.paths().iter().map(|p| described(p, Some(previews))));
+            }
+            ClipboardEntry::Image(image) if files.is_empty() => {
+                let Some(staged) =
+                    crate::terminal::clipboard::staged_image(image.format, image.bytes)
+                else {
+                    continue;
+                };
+                let Some(folder) = fresh_folder(previews) else {
+                    continue;
+                };
+                let file = folder.join(format!("image.{}", staged.extension));
+                if std::fs::write(&file, &staged.bytes).is_ok() {
+                    let mut out = described(&file, None);
+                    out["preview"] = json!(file.to_string_lossy());
+                    files.push(out);
+                }
+            }
+            _ => {}
+        }
+    }
+    json!({ "text": text, "files": files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_gets_its_type_and_a_preview_copy_and_other_files_neither() {
+        let dir = std::env::temp_dir().join(format!("perch-chat-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (picture, notes) = (dir.join("Shot.PNG"), dir.join("notes.txt"));
+        std::fs::write(&picture, b"png").unwrap();
+        std::fs::write(&notes, b"hello").unwrap();
+        let previews = dir.join("previews");
+        let shot = described(&picture, Some(&previews));
+        assert_eq!(
+            (
+                shot["name"].as_str(),
+                shot["type"].as_str(),
+                shot["size"].as_u64()
+            ),
+            (Some("Shot.PNG"), Some("image/png"), Some(3))
+        );
+        let copy = PathBuf::from(shot["preview"].as_str().unwrap());
+        assert!(copy.starts_with(&previews) && std::fs::read(&copy).unwrap() == b"png");
+        let text = described(&notes, Some(&previews));
+        assert_eq!(
+            (text["type"].as_str(), text["preview"].is_null()),
+            (Some("text/plain"), true)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

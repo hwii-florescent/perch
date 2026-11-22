@@ -974,11 +974,31 @@ pub fn write_input(input: &str, write: &dyn Fn(&str) -> anyhow::Result<()>) -> a
 /// already pins the same process, the same provider session, and a submission
 /// newer than the stamp taken before the write, so containment is the whole
 /// remaining question and it survives the wrapper changing shape again.
+///
+/// A picture attached from the chat goes as its path on a line of its own, and Claude takes that
+/// path out of the prompt and reports an `[Image #n]` chip instead. So with picture lines in what
+/// was sent, every other line must be in the report, along with a chip.
 fn submitted(event: &Value, payload: &Value) -> bool {
     let (Some(reported), Some(sent)) = (event["prompt"].as_str(), payload["text"].as_str()) else {
         return false;
     };
-    !sent.is_empty() && reported.contains(sent)
+    if sent.is_empty() {
+        return false;
+    }
+    if reported.contains(sent) {
+        return true;
+    }
+    let picture = |line: &str| {
+        let line = line.trim();
+        let ext = line.rsplit_once('.').map_or("", |(_, ext)| ext).to_ascii_lowercase();
+        line.starts_with('/') && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
+    };
+    sent.lines().any(picture)
+        && reported.contains("[Image #")
+        && sent
+            .lines()
+            .filter(|line| !picture(line) && !line.trim().is_empty())
+            .all(|line| reported.contains(line.trim()))
 }
 
 /// `(running, blocked)` after one hook event, or `None` if it says nothing
@@ -1586,6 +1606,28 @@ mod tests {
             &serde_json::json!({ "prompt": sent }),
             &serde_json::json!({ "type": "cancel" })
         ));
+    }
+
+    /// A chat message with a picture attached: Claude reported its path as an `[Image #1]` chip
+    /// (Claude Code with claude-haiku-4-5, 2026-11-21), so the send was never confirmed and the
+    /// composer stayed "sending", refusing the next message.
+    #[test]
+    fn a_prompt_whose_picture_became_an_image_chip_still_counts_as_submitted() {
+        let sent = "What colour is it?\n/Users/me/.perch/uploads/s1/image.png\n/Users/me/.perch/uploads/s1/notes.txt";
+        let payload = serde_json::json!({ "text": sent });
+        let reported = |prompt: &str| serde_json::json!({ "prompt": prompt });
+        assert!(submitted(
+            &reported("[Image #1]What colour is it?\n/Users/me/.perch/uploads/s1/notes.txt"),
+            &payload
+        ));
+        assert!(
+            !submitted(&reported("[Image #1]What colour is it?"), &payload),
+            "the file that is no picture must still be there"
+        );
+        assert!(
+            !submitted(&reported("What colour is it?\n/Users/me/.perch/uploads/s1/notes.txt"), &payload),
+            "without a chip the picture went nowhere"
+        );
     }
 
     #[test]

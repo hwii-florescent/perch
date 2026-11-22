@@ -212,6 +212,13 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
             event.preventDefault();
             setFind((value) => value ?? "");
         } },
+        // Files dropped anywhere on the chat, transcript or composer, are attached to the draft.
+        onDragOver: (event) => { if (event.dataTransfer.types.includes("Files"))
+            event.preventDefault(); },
+        onDrop: (event) => { if (event.dataTransfer.files.length) {
+            event.preventDefault();
+            void chat.attach(Array.from(event.dataTransfer.files));
+        } },
         children: [
             find !== null && _jsx(FindBar, {
                 query: find,
@@ -434,12 +441,6 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                             void chat.stop();
                         else
                             void chat.send(); },
-                        onDragOver: (event) => { if (event.dataTransfer.types.includes("Files"))
-                            event.preventDefault(); },
-                        onDrop: (event) => { if (event.dataTransfer.files.length) {
-                            event.preventDefault();
-                            void chat.attach(Array.from(event.dataTransfer.files));
-                        } },
                         children: [
                             menu.open && _jsx(SlashPopover, {
                                 items: menu.items,

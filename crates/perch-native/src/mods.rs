@@ -32,6 +32,7 @@
 //! module; [`ModHost::refresh`] re-renders the mods whose data changed.
 
 pub mod chat_feed;
+pub mod chat_files;
 pub mod engines;
 pub mod perch;
 pub mod react_host;

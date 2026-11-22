@@ -88,6 +88,9 @@ const point = (event) => ({ clientX: event?.position?.x ?? 0, clientY: event?.po
 const UNDER_POINTER = new WeakSet();
 /** Nodes inside a scroll area: a scroll area among them takes the wheel itself (see `toGpui`). */
 const IN_SCROLL = new WeakSet();
+/** Nodes inside one that takes `onDrop`: GPUI drops on the release of the press, which a node that takes pointer events
+ * stops (`toGpui`), so such a node takes the drop itself and the page's `drop` bubbles from it as in a browser. */
+const IN_DROP = new WeakSet();
 
 /** The node a press at `event` is on: the innermost node under `id` that recorded this press (`handle.pressed`),
  * else `id`. GPUI calls the innermost listener first, so the record is there when `id`'s listener runs. */
@@ -214,7 +217,7 @@ let retain = null;
 
 /** Everything around a node its elements are built from, besides the node (and its subtree) itself. */
 const retainKey = (node, unseen, color, text, rowItem, hoverIcon, snapped) =>
-  `${+unseen}|${color}|${text.text_size}|${text.line_height}|${text.whitespace}|${text.text_ellipsis}|${+rowItem}|${hoverIcon ? `${hoverIcon.group}|${hoverIcon.color}` : ""}|${+UNDER_POINTER.has(node)}|${+IN_SCROLL.has(node)}|${snapped.get(node)?.flex_basis ?? ""}`;
+  `${+unseen}|${color}|${text.text_size}|${text.line_height}|${text.whitespace}|${text.text_ellipsis}|${+rowItem}|${hoverIcon ? `${hoverIcon.group}|${hoverIcon.color}` : ""}|${+UNDER_POINTER.has(node)}|${+IN_SCROLL.has(node)}|${+IN_DROP.has(node)}|${snapped.get(node)?.flex_basis ?? ""}`;
 
 /** Whether `node` or a node under it is a scroll area, which keeps per-build state on the handle (`scrollIntoView`). */
 const SCROLLERS = new WeakMap();
@@ -436,6 +439,10 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   }
   // A move redraws only when the source changed something (a commit asks for its own frame): a listener that only
   // reads the pointer (a long press measuring how far it moved) costs no new description.
+  // Files dropped from outside (Finder) on a node that takes `onDrop`: its `drop` event, with them as `File`s.
+  const dropZone = events.has("drop") || IN_DROP.has(node);
+  if (dropZone) for (const child of node.children ?? []) if (child.kind !== "text") IN_DROP.add(child);
+  if (events.has("drop") || (pointer && IN_DROP.has(node))) el = el.on_drop((event, cx) => { handle.drop(node.id, event.paths ?? []); cx.notify(); });
   if (events.has("mouse_move")) el = el.on_mouse_move((event) => { handle.dispatch(node.id, "pointermove", { ...point(event), pointerType: "mouse" }); });
   if (node.track_hover && layoutGroups.has(node.group)) el = el.on_hover((on, cx) => { handle.hover(node.id, on); cx.notify(); });
   // GPUI calls each box's handler for a press outside that box; the press is the document's once every box of the

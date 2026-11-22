@@ -1,7 +1,10 @@
-//! The native `attachments.ts`: staging a file is an upload to the core's HTTP endpoint, which the window's script
-//! cannot make.
-// ponytail: the composer's attach (paste, drop, the + menu) fails with this reason; staging through the window
-// (`perch.chatStage` posting to `/api/attachments`) is the upgrade.
-export async function uploadAttachment(_sessionId, file) {
-  throw new Error(`${file?.name ?? "This file"} cannot be attached in this window yet. Attach it from the CLI view.`);
+//! The native `attachments.ts`: a file the window handed the screen (a paste or a drop, `chat_files.rs`) is staged
+//! by the window, which posts it to the core's `upload` endpoint as the web does (`perch.chatUpload`), and comes back
+//! as the absolute path `chat.send`'s prompt carries.
+import { host } from "../bound.mjs";
+
+export async function uploadAttachment(sessionId, file) {
+  if (typeof file?.path !== "string") throw new Error(`${file?.name ?? "This file"} cannot be attached: the window has no copy of it.`);
+  const staged = await host().chatUpload(sessionId, file.path);
+  return { path: staged.path, name: staged.name || file.name, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
 }

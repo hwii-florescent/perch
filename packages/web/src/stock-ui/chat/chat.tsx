@@ -156,7 +156,10 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
   const decisionCount = waitingTasks + chat.inbound.state.held.length;
   return <div className="native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]" data-testid="native-cli-chat" data-state={state} data-provider={providerId} data-native-pid={snapshot?.pid} data-native-session={snapshot?.providerSessionId} tabIndex={-1}
-    onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") { event.preventDefault(); setFind((value) => value ?? ""); } }}>
+    onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") { event.preventDefault(); setFind((value) => value ?? ""); } }}
+    // Files dropped anywhere on the chat, transcript or composer, are attached to the draft.
+    onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+    onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); void chat.attach(Array.from(event.dataTransfer.files)); } }}>
     {find !== null && <FindBar query={find} onQuery={(value) => { setFind(value); setFindIndex(0); }} count={hits.length} index={hits.length ? ((findIndex % hits.length) + hits.length) % hits.length : 0}
       onStep={(delta) => setFindIndex((value) => value + delta)} onClose={() => { setFind(null); field.current?.focus(); }} />}
     <div className={cn("chat__list-container", CHAT_LIST_CONTAINER)}>
@@ -213,9 +216,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-red" /><span>{now.text}</span>
     </div>}
     <ChipRow tasks={snapshot?.transcript?.tasks} decisions={decisionCount} onDecisions={() => setDecisions(true)} />
-    <form className={cn("chat__input relative", CHAT_COLUMN, CHAT_INPUT)} onSubmit={(event) => { event.preventDefault(); if (sendable.action === "stop") void chat.stop(); else void chat.send(); }}
-      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
-      onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); void chat.attach(Array.from(event.dataTransfer.files)); } }}>
+    <form className={cn("chat__input relative", CHAT_COLUMN, CHAT_INPUT)} onSubmit={(event) => { event.preventDefault(); if (sendable.action === "stop") void chat.stop(); else void chat.send(); }}>
       {menu.open && <SlashPopover items={menu.items} active={menu.active} label={menu.label} optionId={menuOptionId} onPick={pickMenu} onHover={menu.setActive} />}
       <Attachments items={images} onRemove={(id) => chat.edit(text, images.filter((image) => image.id !== id))} />
       <textarea ref={field} className={NATIVE_TEXTAREA} aria-label="Message CLI" data-testid="native-cli-composer" value={text} disabled={!connected || !controlling || !snapshot} placeholder={controlling ? "Message this CLI…" : "Take control to send a message"} rows={1}

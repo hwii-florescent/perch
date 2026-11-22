@@ -5746,6 +5746,18 @@ impl gpui::Render for Workspace {
                     cx.stop_propagation();
                 }
             }))
+            // GPUI counts a box as under the pointer only when the last input was the pointer, and a drag
+            // from Finder (`FileDropEvent`) does not count as one: a file dropped right after typing reached
+            // no drop target (a chat, a terminal). The drag's own move, sent again as a pointer move, makes
+            // the pointer the last input before the drop.
+            .on_drag_move::<gpui::ExternalPaths>(|event, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let again = gpui::PlatformInput::MouseMove(event.event.clone());
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_event(again, cx);
+                    });
+                }
+            })
             .child(
                 div()
                     .flex()

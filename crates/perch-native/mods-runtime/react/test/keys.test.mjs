@@ -143,3 +143,44 @@ test("a focused text field carries a caret; an unfocused one, a check box and a 
     handle.unmount();
   }
 });
+
+test("Cmd+V pastes the clipboard's text, a paste of files is the source's, and a drop hands over its files", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h, useState } = await import("react");
+  const seen = [];
+  const pastedFiles = [];
+  const dropped = [];
+  function Composer() {
+    const [value, setValue] = useState("");
+    seen.push(value);
+    return h("div", { onDrop: (e) => { dropped.push(...e.dataTransfer.files); e.preventDefault(); } },
+      h("textarea", {
+        autoFocus: true, value, onChange: (e) => setValue(e.target.value),
+        onPaste: (e) => { if (e.clipboardData.files.length) { e.preventDefault(); pastedFiles.push(...e.clipboardData.files); } },
+      }));
+  }
+  const shot = { name: "image.png", type: "image/png", size: 3, path: "/tmp/image.png", preview: "/tmp/image.png" };
+  let clipboard = { text: "hello\nthere", files: [] };
+  const perch = {
+    isMac: true, render() {}, error: (e) => { throw e; },
+    pasteData: () => clipboard,
+    droppedFiles: (paths) => paths.map((path) => ({ name: path.split("/").at(-1), type: "", size: 1, path, preview: null })),
+  };
+  const handle = runtime.mount(perch, Composer, { container: { width: 200, height: 80 } });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  try {
+    await settle();
+    assert.equal(handle.key({ key: "v", metaKey: true }), true, "Cmd+V is the field's");
+    await settle();
+    assert.equal(seen.at(-1), "hello\nthere", "the text is pasted, its lines kept in a textarea");
+    clipboard = { text: "image.png", files: [shot] };
+    assert.equal(handle.key({ key: "v", metaKey: true }), true);
+    await settle();
+    assert.deepEqual(pastedFiles, [shot], "the source took the picture");
+    assert.equal(seen.at(-1), "hello\nthere", "and nothing was typed for it");
+    handle.drop(handle.document.activeElement.id, ["/Users/me/notes.txt"]);
+    assert.deepEqual(dropped.map((f) => f.path), ["/Users/me/notes.txt"], "the drop's files reach the onDrop around the field");
+  } finally {
+    handle.unmount();
+  }
+});
