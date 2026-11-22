@@ -244,6 +244,85 @@ struct Data {
     chat_broadcast_seq: u64,
 }
 
+/// The files a person pasted, dropped or picked on a screen, by the handle that screen was given for each: the only
+/// files its upload stages. Shared with a picker's answer, which settles off the main thread.
+#[derive(Default)]
+struct ChatGrants {
+    by_handle: HashMap<String, ChatGrant>,
+    seq: u64,
+}
+
+/// One file a person gave a screen: the screen's key (`chat#<session>`), where the file is, and when.
+struct ChatGrant {
+    screen: String,
+    path: std::path::PathBuf,
+    at: std::time::Instant,
+}
+
+impl ChatGrants {
+    /// `files` (described by `chat_files`, each with its real `path`) as the screen `screen` sees them: each
+    /// `path` replaced by an opaque `handle` only that screen's upload, for its own session, accepts for a while.
+    fn grant(grants: &std::sync::Mutex<Self>, screen: &str, files: Vec<Value>) -> Vec<Value> {
+        let mut grants = grants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        grants
+            .by_handle
+            .retain(|_, grant| grant.at.elapsed() < CHAT_GRANT_TTL);
+        files
+            .into_iter()
+            .map(|mut file| {
+                let Some(path) = file.as_object_mut().and_then(|f| f.remove("path")) else {
+                    return file;
+                };
+                grants.seq += 1;
+                let handle = format!("perch-file:{}", grants.seq);
+                let path = std::path::PathBuf::from(path.as_str().unwrap_or_default());
+                grants.by_handle.insert(
+                    handle.clone(),
+                    ChatGrant {
+                        screen: screen.to_string(),
+                        path,
+                        at: std::time::Instant::now(),
+                    },
+                );
+                file["handle"] = Value::String(handle);
+                file
+            })
+            .collect()
+    }
+
+    /// The file behind `handle` when screen `screen` was given it for `session_id` (its key is `<id>#<session>`)
+    /// and it has not expired; refused otherwise, naked paths included.
+    fn granted(
+        grants: &std::sync::Mutex<Self>,
+        screen: &str,
+        session_id: &str,
+        handle: &str,
+    ) -> Result<std::path::PathBuf, HostError> {
+        let grants = grants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        grants
+            .by_handle
+            .get(handle)
+            .filter(|grant| {
+                grant.screen == screen
+                    && screen.split_once('#').is_some_and(|(_, session)| session == session_id)
+                    && grant.at.elapsed() < CHAT_GRANT_TTL
+            })
+            .map(|grant| grant.path.clone())
+            .ok_or_else(|| HostError::new("This file was not pasted, dropped or picked on this chat, or that was too long ago."))
+    }
+}
+
+/// How long a screen may stage a file it was given: an attachment is uploaded as soon as it is attached.
+const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Refused: a screen asked for the clipboard or a file outside the person's paste, drop or pick.
+const NO_GESTURE: &str =
+    "Only a paste, a drop or a pick of the person's hands a screen files or the clipboard.";
+
 /// The key of one chat: a session's transcript of one provider.
 fn chat_key(session_id: &str, provider_id: &str) -> String {
     format!("chat:{session_id}:{provider_id}")
@@ -291,6 +370,8 @@ struct Shared {
     hosts: RefCell<Vec<ModHost>>,
     /// Answers screens' questions in place of the window's core (`Self::set_asker`).
     asker: RefCell<Option<Asker>>,
+    /// The files people gave screens, by handle (`ChatGrants`).
+    chat_grants: Arc<std::sync::Mutex<ChatGrants>>,
     /// Takes screens' changes in place of the window's core (`Self::set_sender`).
     sender: RefCell<Option<Sender>>,
     /// Reads media files in place of the window's core (`Self::set_fetch`).
@@ -329,6 +410,7 @@ impl Perch {
             touched: RefCell::default(),
             hosts: RefCell::default(),
             asker: RefCell::default(),
+            chat_grants: Arc::default(),
             sender: RefCell::default(),
             fetch: RefCell::default(),
             held_clock: std::cell::Cell::default(),
@@ -793,7 +875,9 @@ impl Perch {
     /// Where the chat keeps its attachments' preview copies: its own data folder, which its `<img>` may read.
     fn chat_previews(&self) -> std::path::PathBuf {
         let hosts = self.0.hosts.borrow();
-        let root = hosts.first().map_or_else(super::user_dir, |host| host.user_dir().to_path_buf());
+        let root = hosts
+            .first()
+            .map_or_else(super::user_dir, |host| host.user_dir().to_path_buf());
         root.join(".data").join("chat").join("attachments")
     }
 
@@ -864,30 +948,50 @@ impl Perch {
             self.clone(),
             self.clone(),
         );
+        let (pasted_id, dropped_id, uploader_id, picker_id) =
+            (id.clone(), id.clone(), id.clone(), id.clone());
         module
-            // A paste's and a drop's files (`chat_files`), and the upload that stages one with the core.
+            // A paste's and a drop's files (`chat_files`), and the upload that stages one with the core. As in a page,
+            // the clipboard is read only while the person's paste is handled, and a drop hands over only the files the
+            // person dropped (`gpui_shell::gesture`); each file reaches the screen as a handle (`grant_files`).
             .function("chatClipboard", move |_| {
+                if !gpui_shell::gesture::current().is_some_and(|g| g.is_paste()) {
+                    return Err(HostError::new(NO_GESTURE));
+                }
                 let previews = pasted.chat_previews();
-                gpui_shell::with_current_app(|cx| super::chat_files::clipboard(cx, &previews))
-                    .map(|data| to_host(&data))
-                    .ok_or_else(|| HostError::new("No app to read the clipboard in."))
-            })
-            .function("chatFiles", move |args| {
-                let previews = dropped.chat_previews();
-                let files: Vec<Value> = match args.get(0).map(from_host) {
-                    Some(Value::Array(paths)) => paths
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(|p| super::chat_files::described(std::path::Path::new(p), Some(&previews)))
-                        .collect(),
+                let mut data = gpui_shell::with_current_app(|cx| super::chat_files::clipboard(cx, &previews))
+                    .ok_or_else(|| HostError::new("No app to read the clipboard in."))?;
+                let files = match data["files"].take() {
+                    Value::Array(files) => files,
                     _ => vec![],
                 };
-                Ok(to_host(&Value::Array(files)))
+                data["files"] = Value::Array(ChatGrants::grant(&pasted.0.chat_grants, &pasted_id, files));
+                Ok(to_host(&data))
+            })
+            .function("chatFiles", move |args| {
+                let Some(gpui_shell::gesture::Gesture::Drop(given)) = gpui_shell::gesture::current() else {
+                    return Err(HostError::new(NO_GESTURE));
+                };
+                let paths: Vec<std::path::PathBuf> = match args.get(0).map(from_host) {
+                    Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).map(std::path::PathBuf::from).collect(),
+                    _ => vec![],
+                };
+                if paths.iter().any(|path| !given.contains(path)) {
+                    return Err(HostError::new(NO_GESTURE));
+                }
+                let previews = dropped.chat_previews();
+                let files = paths.iter().map(|p| super::chat_files::described(p, Some(&previews))).collect();
+                Ok(to_host(&Value::Array(ChatGrants::grant(&dropped.0.chat_grants, &dropped_id, files))))
             })
             // A file input's `click()` (`chooseFiles` in `renderer.mjs`): the system's open panel, the files the person
             // chose as `File`s (an empty list when they cancel). A test answers through the asker instead of opening one.
             .async_function("chatPickFiles", move |_| {
+                // A page's file input opens only on the person's click or key; so does the panel.
+                if !matches!(gpui_shell::gesture::current(), Some(gpui_shell::gesture::Gesture::Key(_) | gpui_shell::gesture::Gesture::Press)) {
+                    return Err(HostError::new(NO_GESTURE));
+                }
                 let previews = picker.chat_previews();
+                let (grants, screen) = (picker.0.chat_grants.clone(), picker_id.to_string());
                 // The asker's answer (a test's), else the system's open panel.
                 enum Picked {
                     Asked(futures::channel::oneshot::Receiver<Result<Value, String>>),
@@ -927,12 +1031,12 @@ impl Perch {
                         .iter()
                         .map(|p| super::chat_files::described(std::path::Path::new(p), Some(&previews)))
                         .collect();
-                    Ok(to_host(&Value::Array(files)))
+                    Ok(to_host(&Value::Array(ChatGrants::grant(&grants, &screen, files))))
                 })
             })
             .async_function("chatUpload", move |args| {
                 let session_id = args.string(0)?.to_string();
-                let path = args.string(1)?.to_string();
+                let path = ChatGrants::granted(&uploader.0.chat_grants, &uploader_id, &session_id, args.string(1)?)?.to_string_lossy().into_owned();
                 let asker = uploader.0.asker.borrow().clone();
                 let answer = match asker {
                     Some(asker) => asker("chat.upload", &json!({ "sessionId": session_id, "path": path })),
@@ -3526,6 +3630,40 @@ pub fn from_host(value: &HostValue) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_uploads_only_files_given_to_that_screen_for_its_session() {
+        let grants = std::sync::Mutex::new(ChatGrants::default());
+        let file = json!({ "name": "notes.txt", "type": "text/plain", "size": 3, "path": "/Users/me/notes.txt", "preview": null });
+        let given = ChatGrants::grant(&grants, "chat#alpha", vec![file]);
+        assert!(
+            given[0].get("path").is_none(),
+            "the screen never sees the file's path"
+        );
+        let handle = given[0]["handle"].as_str().unwrap();
+        let path = ChatGrants::granted(&grants, "chat#alpha", "alpha", handle).unwrap();
+        assert_eq!(path, std::path::Path::new("/Users/me/notes.txt"));
+        for (screen, session, named) in [
+            ("chat#alpha", "alpha", "/Users/me/notes.txt"),
+            ("chat#alpha", "alpha", "/etc/passwd"),
+            ("chat#beta", "beta", handle),
+            ("chat#alpha", "beta", handle),
+            ("chat", "alpha", handle),
+        ] {
+            assert!(
+                ChatGrants::granted(&grants, screen, session, named).is_err(),
+                "{screen} {session} {named} is refused"
+            );
+        }
+        // An old grant is refused, and swept by the next.
+        let stale = std::time::Instant::now()
+            .checked_sub(CHAT_GRANT_TTL + std::time::Duration::from_secs(1))
+            .unwrap();
+        grants.lock().unwrap().by_handle.get_mut(handle).unwrap().at = stale;
+        assert!(ChatGrants::granted(&grants, "chat#alpha", "alpha", handle).is_err());
+        ChatGrants::grant(&grants, "chat#alpha", vec![]);
+        assert!(grants.lock().unwrap().by_handle.is_empty());
+    }
 
     #[test]
     fn a_mods_notification_is_checked_as_the_web_takes_it() {

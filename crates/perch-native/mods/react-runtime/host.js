@@ -512,7 +512,7 @@ export function copyFor(cx, screen) {
     droppedFiles: (paths) => perch.chatFiles(paths),
     // The window's open panel for a file input's `click()` (`chooseFiles`): the chosen files as `File`s, none if cancelled.
     pickFiles: () => perch.chatPickFiles(),
-    chatUpload: (session, path) => perch.chatUpload(session, path),
+    chatUpload: (session, handle) => perch.chatUpload(session, handle),
     // The picture the core staged for a sent message, as a copy the screen's `<img>` reads (`useAttachmentPreview`).
     chatPicture: (path) => perch.chatPicture(path),
     filesDo: (action, workspaceId, ...args) => perch.filesDo(action, workspaceId, ...args),

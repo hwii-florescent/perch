@@ -3933,6 +3933,7 @@ impl ShellRuntime {
         );
         let click_count = event.click_count();
         let modifiers = event.modifiers();
+        let _gesture = crate::gesture::hold(crate::gesture::Gesture::Press);
 
         let result = self.with_js(|ctx| {
             let handler = entry.value.clone().restore(ctx)?;
@@ -4315,6 +4316,7 @@ impl ShellRuntime {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let _gesture = crate::gesture::hold(crate::gesture::Gesture::Drop(paths.to_vec()));
         let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         self.dispatch_simple_event(id, "file drop", window, cx, move |ctx| {
             let payload = Object::new(ctx.clone())?;
@@ -4372,6 +4374,7 @@ impl ShellRuntime {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let _gesture = crate::gesture::hold(crate::gesture::Gesture::Press);
         self.dispatch_simple_event(id, "mouse button", window, cx, move |ctx| {
             mouse_button_payload(ctx, button, position, click_count, modifiers, bounds)
         });
@@ -4548,6 +4551,8 @@ impl ShellRuntime {
             policy,
             entry.application.clone(),
         );
+        // A press is the person's; a release grants nothing.
+        let _gesture = is_held.map(|_| crate::gesture::hold(crate::gesture::Gesture::Key(keystroke.clone())));
         let result = self.with_js(|ctx| {
             let handler = entry.value.clone().restore(ctx)?;
             let payload = Object::new(ctx.clone())?;

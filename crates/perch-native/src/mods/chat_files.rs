@@ -1,6 +1,7 @@
 //! The files the chat screen attaches, as the web's `File`s: what a paste (`chatClipboard`) or a drop (`chatFiles`)
 //! holds, each `{ name, type, size, path, preview }`. `path` is the file the window uploads to the core
-//! (`chatUpload`, the web's `POST upload`); `preview` is a copy of a picture under the chat's own data folder, the
+//! (`chatUpload`, the web's `POST upload`), which the screen never sees: `perch.rs` swaps it for a handle bound to
+//! that screen and gesture (`ChatGrants`); `preview` is a copy of a picture under the chat's own data folder, the
 //! only place outside its folder a screen's `<img>` may read (`ModHost::policy_for`). A clipboard picture has no file
 //! of its own, so it is written there first, as PNG when the system gave TIFF or BMP
 //! (`terminal::clipboard::staged_image`), named `image.<ext>` as a browser names a pasted one.

@@ -455,21 +455,25 @@ declare module "perch" {
   /** Sends one of the chat's messages (`agent.ui.*`, `crew.*`, `suggestion*`, `inbound.*`, `git.*`, `fs.search`,
    * `commands.list`): with `terminal`, on the session's terminal connection (its input lease); settles with the core's reply. */
   export function chatExchange(sessionId: string, frame: Record<string, unknown>, terminal: boolean): Promise<Record<string, unknown>>;
-  /** A file the chat attaches, as the web's `File` is read: `path` is the file the window uploads, `preview` a copy of a
-   * picture under the chat's data folder (null for anything else). */
-  export type ChatFile = { name: string; type: string; size: number; path: string; preview: string | null };
-  /** What the clipboard holds for a paste: its text (null for none) and its files (copied in Finder, or a picture). */
+  /** A file the chat attaches, as the web's `File` is read: `handle` names, for this screen's upload only and for a few
+   * minutes, the file the person pasted, dropped or picked; `preview` a copy of a picture under the chat's data folder
+   * (null for anything else). */
+  export type ChatFile = { name: string; type: string; size: number; handle: string; preview: string | null };
+  /** What the clipboard holds for a paste: its text (null for none) and its files (copied in Finder, or a picture).
+   * Only while the person's Cmd/Ctrl+V is handled; refused at any other time. */
   export function chatClipboard(): { text: string | null; files: ChatFile[] };
-  /** Files dropped from outside, by absolute path. */
+  /** Files dropped from outside, by absolute path: only while that drop is handled, and only its paths. */
   export function chatFiles(paths: string[]): ChatFile[];
   /** The picture the core staged at `path` (a sent message's attachment), as a copy under the chat's data folder a screen's
    * `<img>` reads; settles with that file's path, or rejects when the core has no such picture. */
   export function chatPicture(path: string): Promise<string>;
-  /** Opens the system's file picker (a file input's `click()`); the files chosen, none if cancelled. */
+  /** Opens the system's file picker (a file input's `click()`), only on the person's click or key; the files chosen,
+   * none if cancelled. */
   export function chatPickFiles(): Promise<ChatFile[]>;
-  /** Stages the file at `path` with the core for session `sessionId` (the web's `POST upload`); settles with the copy's
-   * absolute `path` and `name`. */
-  export function chatUpload(sessionId: string, path: string): Promise<{ path: string; name: string }>;
+  /** Stages the file `handle` names (a `ChatFile`'s, given to this screen, whose key is `chat#<sessionId>`) with the core
+   * for session `sessionId` (the web's `POST upload`); refuses any other string. Settles with the copy's absolute `path`
+   * and `name`. */
+  export function chatUpload(sessionId: string, handle: string): Promise<{ path: string; name: string }>;
   /** `FileAsset`'s view of a file: the workspace's folder on this computer (`root`, null when the workspace is on
    * another computer or gone) and the file's archive extraction (null before one). */
   export function mediaFile(workspaceId: string, path: string): {

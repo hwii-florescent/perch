@@ -70,6 +70,8 @@ pub mod dock;
 pub(crate) mod engine;
 // PERCH: a script's own picture by absolute path, under its read grant.
 pub(crate) mod file_image;
+// PERCH: the person's input a handler runs for, for grants a browser gives only on a gesture.
+pub mod gesture;
 // PERCH: the cap above, for the host that fetches the pictures a script names.
 pub use file_image::MAX_BYTES as MAX_PICTURE_BYTES;
 pub(crate) mod entities;

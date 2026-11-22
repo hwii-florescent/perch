@@ -240,6 +240,32 @@ fn main() {
     );
     assert!(refused.is_err_and(|e| e.message().contains("no.such.command")));
 
+    // Outside the person's paste, drop or pick, a screen reads no clipboard, is handed no file by path and opens no
+    // picker; its upload takes only a handle the window gave it, never a path (`ChatGrants`).
+    let chat = perch.module("chat#alpha");
+    let none = HostArguments::new([]);
+    assert!(
+        chat.call("chatClipboard", &none).is_err(),
+        "no clipboard read outside a paste"
+    );
+    let hosts = HostArguments::new([HostValue::Array(vec![HostValue::Str("/etc/hosts".into())])]);
+    assert!(
+        chat.call("chatFiles", &hosts).is_err(),
+        "no file by path outside a drop"
+    );
+    assert!(
+        chat.begin("chatPickFiles", &none).is_err(),
+        "no picker outside a click or key"
+    );
+    for named in ["/etc/hosts", "perch-file:1"] {
+        let upload =
+            HostArguments::new([HostValue::Str("alpha".into()), HostValue::Str(named.into())]);
+        assert!(
+            chat.begin("chatUpload", &upload).is_err(),
+            "{named} is not a file given to this chat"
+        );
+    }
+
     // The parity helper: the stock probe mod from the sidebar fixture, as the web writes it.
     let fixture = parity::Fixture::load(&parity::fixture_path("sidebar"));
     let out = scratch.join("parity");

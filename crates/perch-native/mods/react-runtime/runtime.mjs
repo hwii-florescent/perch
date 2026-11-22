@@ -16607,9 +16607,9 @@ function Xw(n) {
     };
   }, [d, n, g]), { cards: d && c.sessionId === n ? c.cards : [], refresh: g };
 }
-//! The native `attachments.ts`: a file the window handed the screen (a paste or a drop, `chat_files.rs`) is staged
-//! by the window, which posts it to the core's `upload` endpoint as the web does (`perch.chatUpload`), and comes back
-//! as the absolute path `chat.send`'s prompt carries.
+//! The native `attachments.ts`: a file the window handed the screen (a paste, a drop or a pick, `chat_files.rs`), named
+//! by the opaque `handle` the window gave it for that gesture, is staged by the window, which posts it to the core's
+//! `upload` endpoint as the web does (`perch.chatUpload`), and comes back as the absolute path `chat.send`'s prompt carries.
 const rr = /* @__PURE__ */ new Map();
 function Zw(n) {
   const [a, r] = B.useState(() => rr.get(n));
@@ -16630,8 +16630,8 @@ function Zw(n) {
   }, [n]), a;
 }
 async function Jw(n, a) {
-  if (typeof a?.path != "string") throw new Error(`${a?.name ?? "This file"} cannot be attached: the window has no copy of it.`);
-  const r = await dt().chatUpload(n, a.path);
+  if (typeof a?.handle != "string") throw new Error(`${a?.name ?? "This file"} cannot be attached: the window has no copy of it.`);
+  const r = await dt().chatUpload(n, a.handle);
   return { path: r.path, name: r.name || a.name, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
 }
 function Ww(n) {
