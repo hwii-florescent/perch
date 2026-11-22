@@ -82,27 +82,27 @@
                 "oldCount": 5,
                 "newStart": 10,
                 "newCount": 6,
-                "header": "@@ -10,5 +10,6 @@ export function rows(state: State) {",
+                "header": "@@ -10,5 +10,6 @@ rows()",
                 "lines": [
                   {
                     "kind": "context",
-                    "content": "  const sessions = state.sessions;",
+                    "content": "  const all = state.all;",
                     "oldLine": 10,
                     "newLine": 10
                   },
                   {
                     "kind": "deletion",
-                    "content": "  return sessions.sort(byName);",
+                    "content": "  return all.sort(byName);",
                     "oldLine": 11
                   },
                   {
                     "kind": "addition",
-                    "content": "  // Attention first, then the person's own order.",
+                    "content": "  // Attention first.",
                     "newLine": 11
                   },
                   {
                     "kind": "addition",
-                    "content": "  return sessions.sort(byAttention);",
+                    "content": "  return all.sort(byHot);",
                     "newLine": 12
                   },
                   {
@@ -119,7 +119,7 @@
                   },
                   {
                     "kind": "context",
-                    "content": "export function title(session: Session) {",
+                    "content": "export function title() {",
                     "oldLine": 14,
                     "newLine": 15
                   }
@@ -260,27 +260,27 @@
                     "oldCount": 5,
                     "newStart": 10,
                     "newCount": 6,
-                    "header": "@@ -10,5 +10,6 @@ export function rows(state: State) {",
+                    "header": "@@ -10,5 +10,6 @@ rows()",
                     "lines": [
                       {
                         "kind": "context",
-                        "content": "  const sessions = state.sessions;",
+                        "content": "  const all = state.all;",
                         "oldLine": 10,
                         "newLine": 10
                       },
                       {
                         "kind": "deletion",
-                        "content": "  return sessions.sort(byName);",
+                        "content": "  return all.sort(byName);",
                         "oldLine": 11
                       },
                       {
                         "kind": "addition",
-                        "content": "  // Attention first, then the person's own order.",
+                        "content": "  // Attention first.",
                         "newLine": 11
                       },
                       {
                         "kind": "addition",
-                        "content": "  return sessions.sort(byAttention);",
+                        "content": "  return all.sort(byHot);",
                         "newLine": 12
                       },
                       {
@@ -297,7 +297,7 @@
                       },
                       {
                         "kind": "context",
-                        "content": "export function title(session: Session) {",
+                        "content": "export function title() {",
                         "oldLine": 14,
                         "newLine": 15
                       }
@@ -365,10 +365,10 @@
                   "end": 12
                 },
                 "before": [
-                  "  // Attention first, then the person's own order."
+                  "  // Attention first."
                 ],
                 "selected": [
-                  "  return sessions.sort(byAttention);"
+                  "  return all.sort(byHot);"
                 ],
                 "after": [
                   "}"
@@ -385,6 +385,108 @@
           "actionState": "idle",
           "batchDelivery": null,
           "lastAgentTurn": null
+        }
+      }
+    },
+    {
+      "id": "drawer-300",
+      "title": "The Git drawer at 300 px, a long agent name",
+      "size": {
+        "width": 300,
+        "height": 720
+      },
+      "props": {
+        "canOpenAsTab": true
+      },
+      "patch": {
+        "sessions": {
+          "s-perch-1": {
+            "title": "Native chat parity: chevron and bullet alignment across every placement of the app"
+          }
+        }
+      }
+    },
+    {
+      "id": "drawer-420",
+      "title": "The Git drawer at 420 px, a long agent name",
+      "size": {
+        "width": 420,
+        "height": 720
+      },
+      "props": {
+        "canOpenAsTab": true
+      },
+      "patch": {
+        "sessions": {
+          "s-perch-1": {
+            "title": "Native chat parity: chevron and bullet alignment across every placement of the app"
+          }
+        }
+      }
+    },
+    {
+      "id": "drawer-600",
+      "title": "The Git drawer at 600 px, a long agent name",
+      "size": {
+        "width": 600,
+        "height": 720
+      },
+      "props": {
+        "canOpenAsTab": true
+      },
+      "patch": {
+        "sessions": {
+          "s-perch-1": {
+            "title": "Native chat parity: chevron and bullet alignment across every placement of the app"
+          }
+        }
+      }
+    },
+    {
+      "id": "tab-900",
+      "title": "A review tab at 900 px, a long agent name",
+      "size": {
+        "width": 900,
+        "height": 720
+      },
+      "props": {},
+      "patch": {
+        "sessions": {
+          "s-perch-1": {
+            "title": "Native chat parity: chevron and bullet alignment across every placement of the app"
+          }
+        }
+      }
+    },
+    {
+      "id": "tab-1400",
+      "title": "A review tab at 1400 px, a long agent name",
+      "size": {
+        "width": 1400,
+        "height": 720
+      },
+      "props": {},
+      "patch": {
+        "sessions": {
+          "s-perch-1": {
+            "title": "Native chat parity: chevron and bullet alignment across every placement of the app"
+          }
+        }
+      }
+    },
+    {
+      "id": "tab-2000",
+      "title": "A review tab at 2000 px, a long agent name",
+      "size": {
+        "width": 2000,
+        "height": 720
+      },
+      "props": {},
+      "patch": {
+        "sessions": {
+          "s-perch-1": {
+            "title": "Native chat parity: chevron and bullet alignment across every placement of the app"
+          }
         }
       }
     }

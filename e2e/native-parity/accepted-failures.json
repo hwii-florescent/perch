@@ -136,6 +136,22 @@
     {
       "state": "chat/transcript/light",
       "reason": "GPUI rounds each measured text box to a device pixel (vendor/gpui-pre/src/taffy.rs); positions drift at most 4 px down a long stack; sizes within 1 px; owner accepted 2026-11-21"
+    },
+    {
+      "state": "review/tab-1400/dark",
+      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+    },
+    {
+      "state": "review/tab-1400/light",
+      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+    },
+    {
+      "state": "review/tab-2000/dark",
+      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+    },
+    {
+      "state": "review/tab-2000/light",
+      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
     }
   ]
 }

@@ -3158,6 +3158,40 @@
           "textSized": true
         },
         {
+          "name": "git-header",
+          "selector": "[data-testid=\"git-header\"]",
+          "description": "The header row: branch, send target, status pill and buttons."
+        },
+        {
+          "name": "git-status-pill",
+          "selector": "[data-testid=\"git-status-pill\"]",
+          "description": "The Dirty or Clean pill.",
+          "textSized": true
+        },
+        {
+          "name": "git-open-tab",
+          "selector": "[data-testid=\"git-open-tab\"]",
+          "description": "The header's Open as tab button (the side panel only).",
+          "textSized": true
+        },
+        {
+          "name": "git-toolbar",
+          "selector": "[data-testid=\"git-toolbar\"]",
+          "description": "The toolbar row above the diff: pickers, then the tools."
+        },
+        {
+          "name": "git-diff-target",
+          "selector": "[data-testid=\"git-diff-target\"]",
+          "description": "The comparison chooser.",
+          "textSized": true
+        },
+        {
+          "name": "git-turn-session",
+          "selector": "[data-testid=\"git-turn-session\"]",
+          "description": "The chooser of whose last agent turn the comparison uses.",
+          "textSized": true
+        },
+        {
           "name": "git-status",
           "selector": "[data-testid=\"git-status\"]",
           "description": "The rail of changed files beside the diff."

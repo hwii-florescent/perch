@@ -914,18 +914,15 @@ function describeNode(element, entry, ctx, anc, flags) {
     if (chevron) kids.unshift(chevron);
   }
   // An inline flex box sized by its content (a select's trigger) is as wide as its items' text; its text item (`flex-1 min-w-0
-  // truncate`) only shares out the room the box has. The engine sizes the box from items that may shrink to nothing and
-  // draws the text in a box of no width, so such an item keeps its content width and does not clip: the same width, and
-  // ponytail: a box squeezed narrower than its text overflows instead of ending in an ellipsis.
+  // truncate`) only shares out the room the box has. The engine sizes the box from items' flex basis, so a basis of 0
+  // draws the text in a box of no width: such an item is sized by its text (no grow, no basis) and still shrinks and
+  // clips (min-width 0, hidden overflow) when the box has a maximum width, ending in its ellipsis.
   if (/(^|\s)inline-flex(\s|$)/.test(String(element.props?.className ?? "")) && style.w === undefined) {
     for (let i = 0; i < kids.length; i++) {
       if (kids[i].style?.flex_grow && kids[i].style.min_w === 0 && kids[i].style.overflow_x === "hidden") {
         const kid = adjustable(kids, i);
-        delete kid.style.min_w;
         delete kid.style.flex_grow;
         delete kid.style.flex_basis;
-        delete kid.style.overflow_x;
-        delete kid.style.overflow_y;
       }
     }
   }

@@ -33,6 +33,10 @@ import {
 
 /** The narrow layout applies at or under this width of the review itself. */
 const NARROW_WIDTH = 700;
+/** The width of the changes rail beside the diff (`w-[17rem]`). */
+const RAIL_WIDTH = 272;
+/** The diff's column holds the toolbar in one row at or over this width (the pickers, then the tools). */
+const TOOLBAR_ROOM = 660;
 /** A hidden rail: laid out over the diff's area, but neither drawn nor reached by the pointer. */
 const RAIL_HIDDEN: CSSProperties = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, visibility: "hidden" };
 const EYEBROW = "text-accent text-[0.63rem] font-bold tracking-[0.09em] uppercase";
@@ -578,18 +582,21 @@ export function WorkspaceGitReview({
   // runtime matches those against the window, and its `ResizeObserver` never fires, so the box is read on a timer.
   const rootRef = useRef<HTMLElement | null>(null);
   const [narrow, setNarrow] = useState(false);
+  const [roomy, setRoomy] = useState(true);
   // Narrow, the review shows the changes list or the diff, never one scroll box inside another.
   const [narrowView, setNarrowView] = useState<"files" | "diff">("diff");
   const [notesOpen, setNotesOpen] = useResourceState(`review:${workspaceId}:notesOpen`, true);
   useEffect(() => {
     const read = () => {
       const width = rootRef.current?.getBoundingClientRect().width ?? 0;
-      if (width > 0) setNarrow(width <= NARROW_WIDTH);
+      if (width <= 0) return;
+      setNarrow(width <= NARROW_WIDTH);
+      setRoomy(width - (railOpen ? RAIL_WIDTH : 0) >= TOOLBAR_ROOM);
     };
     read();
     const timer = setInterval(read, 250);
     return () => clearInterval(timer);
-  }, []);
+  }, [railOpen]);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [localActionError, setLocalActionError] = useState<string | null>(null);
   // Only an agent takes a review packet: a plain shell is no target (the core refuses it).
@@ -1030,23 +1037,94 @@ export function WorkspaceGitReview({
   // layout has no `order`).
   const sessionPicker = sessions.length > 0 && (
     /* The packet is sent to this agent session, only on an explicit Send. */
-    <label className={`${TB_FIELD} min-w-[7rem] shrink`} style={narrow ? { flex: "1 1 100%" } : undefined} title="Send review comments to this agent session">
+    <label className={narrow ? `${TB_FIELD} min-w-[7rem]` : "flex shrink-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0"} style={narrow ? { flex: "1 1 100%" } : undefined} data-testid="git-session-picker" title="Send review comments to this agent session">
       <span className="shrink-0">To</span>
-      <Select ariaLabel="Send to agent session" testId="git-review-session" className={`${TB_INPUT} min-w-0 max-w-[12rem]`} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
+      <Select ariaLabel="Send to agent session" testId="git-review-session" className="min-w-0 max-w-[12rem] rounded-ui bg-surface-1 px-[0.4rem] py-[0.3rem] text-fg" title={targetSession ? sessionLabel(targetSession) : "Choose a session"} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
     </label>
+  );
+
+  // The toolbar's controls in a defined order: the pickers (what is compared, whose turn, which file), then the tools
+  // (viewed count, toggles, layout, context lines). With room they share one row and the file picker takes the spare
+  // width; with less the tools take a row of their own under the pickers; narrow (a drawer) they all wrap in that order.
+  // The room is a width the review reads from itself, not what happens to fit, so both clients break at the same place
+  // (the native diff offers one more tool, a layout choice).
+  const toolbarPickers = (
+    <>
+      <label className={`${TB_FIELD} shrink-0`} title="Compare">
+        <Select className={TB_INPUT} testId="git-diff-target" ariaLabel="Compare" value={compareOpen ? "compare" : target.kind === "compare" ? (preset ?? "compare") : target.kind} onChange={chooseTarget}
+          options={[
+            { value: "workingTree", label: "Working tree" },
+            { value: "staged", label: "Staged" },
+            { value: "head", label: "HEAD" },
+            { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot },
+            { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase },
+            { value: "compare", label: "Another ref…" },
+          ]} />
+      </label>
+      {(!narrow || preset === "lastAgentTurn") && <label className={`${TB_FIELD} shrink-0`} title="Whose last agent turn the comparison uses">
+        <Select className={TB_INPUT} testId="git-turn-session" ariaLabel="Turn session" value={agentSessionId ?? ""} onChange={(value) => {
+          chooseTarget("workingTree");
+          actions.selectAgentSession(value || undefined);
+        }}
+          options={[{ value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
+      </label>}
+      <label className={`${TB_FIELD} min-w-[8rem] flex-1`} title="File">
+        <Select
+          className={`${TB_INPUT} min-w-0 flex-1`}
+          ariaLabel="Diff file"
+          testId="git-diff-file-select"
+          value={selectedFile ?? ""}
+          onChange={(value) => { setActiveFile(value || undefined); setSelection(null); }}
+          options={[{ value: "", label: allFilesLabel(diffFiles.length, changedFiles.length, target.kind) }, ...diffFiles.map((file) => { const path = filePath(file); return { value: path, label: `${file.status} · ${path}` }; })]}
+        />
+      </label>
+      {compareOpen && (
+        <>
+          <label className={TB_FIELD} title="Base">
+            <Select freeText className={TB_INPUT} testId="git-base-selector" ariaLabel="Base ref" value={compareBase} onChange={setCompareBase} placeholder="main"
+              options={[...new Map(refs.map((ref) => [ref.name, { value: ref.name, label: <>{ref.name} <span className="text-subtext-0">{ref.target.slice(0, 8)}</span></>, text: ref.name }])).values()]} />
+          </label>
+          <label className={TB_FIELD} title="Head (optional)"><input className={`${TB_INPUT} w-[6rem]`} aria-label="Head (optional)" value={compareHead} onChange={(event) => setCompareHead(event.target.value)} placeholder="HEAD" /></label>
+          <IconButton icon="clear" label="Clear base" onClick={() => { setCompareBase(""); setCompareHead(""); setCompareOpen(false); setTarget({ kind: "workingTree" }); }} />
+        </>
+      )}
+    </>
+  );
+  const toolbarTools = (
+    <>
+      {diffFiles.length > 0 && <span className="shrink-0 text-[0.68rem] text-subtext-0" data-testid="git-viewed-count">{viewedPaths.length}/{diffFiles.length} viewed</span>}
+      <div className="flex shrink-0 items-center gap-[0.15rem]" data-testid="git-tools">
+        <IconButton icon="untracked" label="Untracked files" pressed={includeUntracked} onClick={() => setIncludeUntracked(!includeUntracked)} />
+        <IconButton icon="wrap" label="Wrap lines" pressed={wrapLines} onClick={() => setWrapLines(!wrapLines)} />
+        <IconButton icon="whitespace" label="Ignore whitespace" pressed={ignoreWhitespace} onClick={() => setIgnoreWhitespace(!ignoreWhitespace)} />
+        {canChooseLayout && !narrow && <label className={TB_FIELD} title="Diff layout"><Select className={`${TB_INPUT} w-[5.2rem]`} testId="git-diff-layout" ariaLabel="Diff layout" value={diffLayout} onChange={(value) => setDiffLayout(value as "auto" | "unified" | "split")} options={[{ value: "auto", label: "Auto" }, { value: "unified", label: "Unified" }, { value: "split", label: "Split" }]} /></label>}
+        <label className={TB_FIELD} title="Context lines"><Select className={`${TB_INPUT} w-[3.6rem]`} ariaLabel="Context" value={String(contextLines)} onChange={(value) => setContextLines(Number(value))} options={[{ value: "0", label: "±0" }, { value: "3", label: "±3" }, { value: "8", label: "±8" }]} /></label>
+      </div>
+    </>
+  );
+  const toolbar = narrow ? (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.4rem]" data-testid="git-toolbar">
+      {toolbarPickers}
+      {toolbarTools}
+    </div>
+  ) : (
+    <div className={`flex shrink-0 gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.4rem] ${roomy ? "items-center" : "flex-col items-stretch"}`} data-testid="git-toolbar">
+      <div className={`flex min-w-0 items-center gap-x-[0.4rem] gap-y-[0.3rem] ${compareOpen ? "flex-wrap" : ""} ${roomy ? "flex-1" : ""}`}>{toolbarPickers}</div>
+      <div className={`flex shrink-0 items-center gap-[0.4rem] `}>{toolbarTools}</div>
+    </div>
   );
 
   return (
     <section ref={rootRef} className="workspace-git" data-testid="workspace-git-review" aria-label="Git and review">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-[0.3rem] px-[0.7rem] py-[0.4rem]" title={headerTitle(workspaceName, sessions.find((session) => session.id === selectedSessionId))}>
-        <div className="flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden" title={status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined}>
+      <header className={`flex shrink-0 items-center gap-x-2 gap-y-[0.3rem] px-[0.7rem] py-[0.4rem] ${narrow ? "flex-wrap" : ""}`} data-testid="git-header" title={headerTitle(workspaceName, sessions.find((session) => session.id === selectedSessionId))}>
+        <div className="flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden" data-testid="git-branch" title={status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined}>
           <strong className="min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap">{status ? status.branch || "Detached HEAD" : workspaceName || "Changes"}</strong>
           {status && <span className="shrink-0 text-yellow [font-family:var(--font-mono)] text-[0.66rem]">{shortHash(status.head)}</span>}
           {(status?.ahead ?? 0) > 0 && <span className="shrink-0 text-[0.68rem] text-green" title={`${status?.ahead} ahead`}>↑{status?.ahead}</span>}
           {(status?.behind ?? 0) > 0 && <span className="shrink-0 text-[0.68rem] text-yellow" title={`${status?.behind} behind`}>↓{status?.behind}</span>}
         </div>
         {!narrow && sessionPicker}
-        <span className={cn(CONNECTION, statusState === "ready" ? CONNECTION_READY : statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE)} role="status">
+        <span className={cn(CONNECTION, statusState === "ready" ? CONNECTION_READY : statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE)} role="status" data-testid="git-status-pill">
           {statusState === "loading" ? "Updating…" : statusState === "error" ? "Status unavailable" : status?.dirty ? "Dirty" : "Clean"}
         </span>
         {narrow
@@ -1061,54 +1139,7 @@ export function WorkspaceGitReview({
         {narrow && rail}
 
         {showDiff && <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="flex shrink-0 flex-wrap items-center gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.4rem]">
-            <label className={TB_FIELD} title="Compare">
-              <Select className={TB_INPUT} testId="git-diff-target" ariaLabel="Compare" value={compareOpen ? "compare" : target.kind === "compare" ? (preset ?? "compare") : target.kind} onChange={chooseTarget}
-                options={[
-                  { value: "workingTree", label: "Working tree" },
-                  { value: "staged", label: "Staged" },
-                  { value: "head", label: "HEAD" },
-                  { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot },
-                  { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase },
-                  { value: "compare", label: "Another ref…" },
-                ]} />
-            </label>
-            {(!narrow || preset === "lastAgentTurn") && <label className={TB_FIELD} title="Whose last agent turn the comparison uses">
-              <Select className={TB_INPUT} testId="git-turn-session" ariaLabel="Turn session" value={agentSessionId ?? ""} onChange={(value) => {
-                chooseTarget("workingTree");
-                actions.selectAgentSession(value || undefined);
-              }}
-                options={[{ value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
-            </label>}
-            <label className={`${TB_FIELD} min-w-[8rem] flex-1`} title="File">
-              <Select
-                className={`${TB_INPUT} min-w-0 flex-1`}
-                ariaLabel="Diff file"
-                testId="git-diff-file-select"
-                value={selectedFile ?? ""}
-                onChange={(value) => { setActiveFile(value || undefined); setSelection(null); }}
-                options={[{ value: "", label: allFilesLabel(diffFiles.length, changedFiles.length, target.kind) }, ...diffFiles.map((file) => { const path = filePath(file); return { value: path, label: `${file.status} · ${path}` }; })]}
-              />
-            </label>
-            {compareOpen && (
-              <>
-                <label className={TB_FIELD} title="Base">
-                  <Select freeText className={TB_INPUT} testId="git-base-selector" ariaLabel="Base ref" value={compareBase} onChange={setCompareBase} placeholder="main"
-                    options={[...new Map(refs.map((ref) => [ref.name, { value: ref.name, label: <>{ref.name} <span className="text-subtext-0">{ref.target.slice(0, 8)}</span></>, text: ref.name }])).values()]} />
-                </label>
-                <label className={TB_FIELD} title="Head (optional)"><input className={`${TB_INPUT} w-[6rem]`} aria-label="Head (optional)" value={compareHead} onChange={(event) => setCompareHead(event.target.value)} placeholder="HEAD" /></label>
-                <IconButton icon="clear" label="Clear base" onClick={() => { setCompareBase(""); setCompareHead(""); setCompareOpen(false); setTarget({ kind: "workingTree" }); }} />
-              </>
-            )}
-            {diffFiles.length > 0 && <span className="shrink-0 text-[0.68rem] text-subtext-0" data-testid="git-viewed-count">{viewedPaths.length}/{diffFiles.length} viewed</span>}
-            <div className="flex shrink-0 items-center gap-[0.15rem]">
-              <IconButton icon="untracked" label="Untracked files" pressed={includeUntracked} onClick={() => setIncludeUntracked(!includeUntracked)} />
-              <IconButton icon="wrap" label="Wrap lines" pressed={wrapLines} onClick={() => setWrapLines(!wrapLines)} />
-              <IconButton icon="whitespace" label="Ignore whitespace" pressed={ignoreWhitespace} onClick={() => setIgnoreWhitespace(!ignoreWhitespace)} />
-              {canChooseLayout && !narrow && <label className={TB_FIELD} title="Diff layout"><Select className={`${TB_INPUT} w-[5.2rem]`} testId="git-diff-layout" ariaLabel="Diff layout" value={diffLayout} onChange={(value) => setDiffLayout(value as "auto" | "unified" | "split")} options={[{ value: "auto", label: "Auto" }, { value: "unified", label: "Unified" }, { value: "split", label: "Split" }]} /></label>}
-              <label className={TB_FIELD} title="Context lines"><Select className={`${TB_INPUT} w-[3.6rem]`} ariaLabel="Context" value={String(contextLines)} onChange={(value) => setContextLines(Number(value))} options={[{ value: "0", label: "±0" }, { value: "3", label: "±3" }, { value: "8", label: "±8" }]} /></label>
-            </div>
-          </div>
+          {toolbar}
 
           {preset === "lastAgentTurn" && lastAgentTurn && (
             /* The gate asks for the *agent's* changes, so say whose turn this

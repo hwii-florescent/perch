@@ -607,6 +607,8 @@ pub struct Shot {
     pub png: PathBuf,
     pub json: PathBuf,
     pub report: Value,
+    /// Every element the window's probe recorded (by test id too, not only the named ones), as drawn.
+    pub records: Vec<ProbeRecord>,
 }
 
 /// The window as it holds a screen: in flow, the screen's region alone; floating, the screen
@@ -1501,6 +1503,7 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
         })
         .unwrap();
     let records: Vec<ProbeRecord> = probe::records().into_values().collect();
+    let all_records = records.clone();
     let stage = window.entity(&*cx).unwrap();
     let error = cx.update(|cx| stage.read(cx).view.read(cx).error(cx));
     assert_eq!(error, None, "the {screen_id} mod draws");
@@ -1539,6 +1542,7 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
         png,
         json: json_path,
         report,
+        records: all_records,
     }
 }
 
