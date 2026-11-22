@@ -182,7 +182,7 @@ fn answer(
 /// goes is not left behind in the store.
 // ponytail: one small entry per bot id touched since the core started stays in the map; a map
 // keyed by live bots would need removal racing a waiter, which this avoids.
-fn bot_lock(app: &AppState, id: &str) -> Arc<Mutex<()>> {
+pub(super) fn bot_lock(app: &AppState, id: &str) -> Arc<Mutex<()>> {
     app.bot_locks
         .lock()
         .unwrap()
@@ -251,7 +251,9 @@ fn check_agent(app: &AppState, agent: &str, model: Option<&str>) -> Result<(), S
     Ok(())
 }
 
-/// Keep a bot. A source it no longer has loses its tokens first, so none is left behind.
+/// Keep a bot. Everything that can refuse the Save without changing anything (the draft, the agent, the
+/// Project, each new GitHub login looked up) is done first, so a refused Save leaves the bot as it was. Then
+/// a source it no longer has loses its tokens, so none is left behind, and only then is the record kept.
 pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
     let mut bot = crate::bots::validate(draft)?;
     check_agent(app, &bot.agent, bot.model.as_deref())?;
@@ -289,15 +291,12 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
         kinds.sort_unstable();
         kinds.dedup();
         gone = kinds.into_iter().map(str::to_string).collect();
-        for source in &gone {
-            if let Err(error) = clear_source(app, &existing.id, source) {
-                super::bot_engine::retire(app, &existing.id, Some(source));
-                return Err(format!("{error}, so nothing was saved."));
-            }
-        }
     }
-    let saved = resolve_github_logins(app, existing.as_ref(), &mut bot)
-        .and_then(|()| app.db.save_bot(&bot).map_err(|error| error.to_string()));
+    resolve_github_logins(app, existing.as_ref(), &mut bot)?;
+    if let Some(existing) = &existing {
+        clear_gone(app, existing, &gone)?;
+    }
+    let saved = app.db.save_bot(&bot).map_err(|error| error.to_string());
     // A source taken off loses its connector with its tokens, whatever became of the Save: none is used
     // again, and a connector made while the record still named it goes too.
     if let Some(existing) = &existing {
@@ -315,6 +314,38 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
     }
     announce(app);
     Ok(id)
+}
+
+/// Remove every token of the sources `gone` from `existing`. When one cannot be, the Save stops there and
+/// says what it had already removed (those sources' connectors are retired, and clients are told the bot
+/// changed); nothing else of the draft is kept.
+fn clear_gone(app: &AppState, existing: &BotRow, gone: &[String]) -> Result<(), String> {
+    let mut removed: Vec<String> = Vec::new();
+    for source in gone {
+        for slot in crate::bots::slots_of(source).unwrap_or_default() {
+            let was_set = existing
+                .secrets_set
+                .iter()
+                .any(|(kind, kept)| kind == source && kept == slot);
+            if let Err(error) = clear_slot(app, &existing.id, source, slot) {
+                for source in gone {
+                    super::bot_engine::retire(app, &existing.id, Some(source));
+                }
+                if removed.is_empty() {
+                    return Err(format!("{error}, so nothing was saved."));
+                }
+                announce(app);
+                return Err(format!(
+                    "{error}. Perch had already removed {}; nothing else was saved.",
+                    removed.join(", ")
+                ));
+            }
+            if was_set {
+                removed.push(format!("the {source} {slot}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A GitHub login new on the bot's list is looked up with the bot's own token and kept by GitHub's
@@ -1805,6 +1836,148 @@ mod tests {
             "{listed}"
         );
         assert!(!listed.to_string().contains("lin_api_made_up"));
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A frame written to the log as the core reads it.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+        type Writer = Captured;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    /// With every log turned up to trace, as `RUST_LOG=trace` would, a token set over the socket reaches
+    /// the store but no log line: not the WebSocket transport's, which writes each frame it reads.
+    #[test]
+    fn a_token_sent_over_the_socket_never_reaches_the_log_even_at_trace() {
+        use tracing_subscriber::prelude::*;
+        let captured = Captured::default();
+        let dispatch = tracing::Dispatch::new(
+            tracing_subscriber::registry().with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(captured.clone())
+                    .with_ansi(false)
+                    .with_filter(crate::boot::log_filter("trace")),
+            ),
+        );
+        // The bridge that carries the transport's `log` lines into tracing, as the core's `init` installs.
+        crate::bots::source::captured_logs();
+        let _here = tracing::dispatcher::set_default(&dispatch);
+        let workers = dispatch.clone();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .on_thread_start(move || std::mem::forget(tracing::dispatcher::set_default(&workers)))
+            .build()
+            .unwrap();
+        let secret = "424242:SYNTHETIC-trace-token";
+        runtime.block_on(async {
+            // Heard at trace from a worker, through tracing and through the `log` bridge alike.
+            tokio::spawn(async {
+                tracing::trace!(target: "perch_probe", "tracing at trace");
+                log::trace!(target: "perch_probe", "log at trace");
+            })
+            .await
+            .unwrap();
+            let mut core = core().await;
+            let saved = core
+                .save(
+                    json!({"name": "Triage", "projectId": core.project, "agent": "claude",
+                    "sources": [{"kind": "telegram"}]}),
+                )
+                .await;
+            let id = saved["saved"].as_str().unwrap().to_string();
+            let answer = core
+                .ask(
+                    json!({"type": "bots.secret.set", "requestId": "s", "botId": id,
+                        "source": "telegram", "slot": "botToken", "value": secret}),
+                    "bots.secret.state",
+                )
+                .await;
+            assert_eq!(answer["set"], true, "{answer}");
+            let store = core.root.join(crate::secrets::FILE_NAME);
+            assert!(std::fs::read_to_string(&store).unwrap().contains(secret));
+            let _ = std::fs::remove_dir_all(&core.root);
+        });
+        drop(runtime);
+        let log = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+        assert!(
+            log.contains("tracing at trace") && log.contains("log at trace"),
+            "trace was on: {log}"
+        );
+        assert!(
+            !log.contains("SYNTHETIC-trace-token"),
+            "a log line carried the token"
+        );
+    }
+
+    /// Taking Slack off while adding a GitHub login Perch cannot look up (no GitHub token yet) is refused
+    /// as a whole, before anything changes: Slack stays on the bot with both its tokens.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_save_removes_no_token_of_a_source_it_takes_off() {
+        let mut core = core().await;
+        let saved = core
+            .save(
+                json!({"name": "Triage", "projectId": core.project, "agent": "claude",
+                "sources": [{"kind": "slack"},
+                    {"kind": "github", "config": {"repositories": ["octo/app"]}}]}),
+            )
+            .await;
+        assert_eq!(saved["error"], Value::Null, "{saved}");
+        let id = saved["saved"].as_str().unwrap().to_string();
+        for (slot, value) in [("appToken", "xapp-made-up"), ("botToken", "xoxb-made-up")] {
+            let answer = core
+                .ask(
+                    json!({"type": "bots.secret.set", "requestId": slot, "botId": id,
+                        "source": "slack", "slot": slot, "value": value}),
+                    "bots.secret.state",
+                )
+                .await;
+            assert_eq!(answer["set"], true, "{answer}");
+        }
+        let mut draft = saved["bots"][0].clone();
+        draft["sources"] = json!([{"kind": "github", "config": {"repositories": ["octo/app"]}}]);
+        draft["allowlist"] = json!([{"source": "github", "userId": "octocat"}]);
+        let refused = core.save(draft).await;
+        assert!(
+            refused["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("GitHub token")),
+            "{refused}"
+        );
+        let bot = &refused["bots"][0];
+        assert!(
+            bot["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|source| source["kind"] == "slack"),
+            "{bot}"
+        );
+        let slack: Vec<bool> = bot["secrets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|slot| slot["source"] == "slack")
+            .map(|slot| slot["set"].as_bool().unwrap())
+            .collect();
+        assert_eq!(slack, [true, true], "{bot}");
+        let store = std::fs::read_to_string(core.root.join(crate::secrets::FILE_NAME)).unwrap();
+        assert!(store.contains("xapp-made-up") && store.contains("xoxb-made-up"));
         let _ = std::fs::remove_dir_all(&core.root);
     }
 }

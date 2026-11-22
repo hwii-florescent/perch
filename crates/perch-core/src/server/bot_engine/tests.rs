@@ -8,8 +8,27 @@ use crate::protocol::{BotAllowEntry, BotDraft, BotSource, NativeUiMessage, Nativ
 use std::cell::RefCell;
 use tokio::sync::oneshot;
 
+mod live;
 mod schedules;
 mod telegram;
+
+/// Transcripts a test gives a lead's agent in place of a native bridge, newest page first
+/// (`transcript_of`): a read back shows the next page.
+static TRANSCRIPTS: std::sync::Mutex<Vec<(AgentKey, Vec<NativeUiSnapshot>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub(super) fn planted_transcript(key: &AgentKey) -> Option<Vec<NativeUiSnapshot>> {
+    TRANSCRIPTS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(planted, _)| planted == key)
+        .map(|(_, pages)| pages.clone())
+}
+
+fn plant_transcript(key: AgentKey, pages: Vec<NativeUiSnapshot>) {
+    TRANSCRIPTS.lock().unwrap().push((key, pages));
+}
 
 /// A lead whose state the test sets, and every prompt written to it.
 struct Lead {
@@ -329,7 +348,7 @@ fn perch_reply_is_refused_to_a_session_that_is_not_the_bot_or_its_sub_session() 
     // The lead starts a job for this message; another session has a child of its own.
     let banner = bot.lead.written.borrow()[0].clone();
     let current = current_turn(&transcript_of(&[("user", &banner)], true));
-    remember_job(&bot.db, "lead", &current, "job");
+    remember_job(&bot.db, origin(&bot.db, "lead", &current).as_ref(), "job");
     for (child, parent) in [("job", "lead"), ("stray", "other")] {
         bot.db
             .reserve_sub_session(&crate::db::SubSessionSpec {
@@ -345,7 +364,11 @@ fn perch_reply_is_refused_to_a_session_that_is_not_the_bot_or_its_sub_session() 
             })
             .unwrap();
     }
-    remember_job(&bot.db, "other", &current, "stray");
+    remember_job(
+        &bot.db,
+        origin(&bot.db, "other", &current).as_ref(),
+        "stray",
+    );
     for session in ["other", "stray", "nobody"] {
         let refused = reply(&bot.db, session, &current, "hello", None, &files()).unwrap_err();
         assert_eq!(refused, NOT_A_BOT, "{session}");
@@ -394,7 +417,10 @@ fn a_job_started_for_a_message_with_a_link_has_it_in_its_task_whatever_the_lead_
     linked.link = Some(link.into());
     bot.source.push(linked);
     assert_eq!(
-        job_task(&bot.db, "lead", &Current::Ordinary, "fix it"),
+        job_task(
+            origin(&bot.db, "lead", &Current::Ordinary).as_ref(),
+            "fix it"
+        ),
         "fix it",
         "no message is open yet"
     );
@@ -403,16 +429,19 @@ fn a_job_started_for_a_message_with_a_link_has_it_in_its_task_whatever_the_lead_
     let banner = bot.lead.written.borrow()[0].clone();
     let current = current_turn(&transcript_of(&[("user", &banner)], true));
     // The lead asks for a job without the URL; the job is given it, once.
-    let task = job_task(&bot.db, "lead", &current, "fix the build");
+    let task = job_task(origin(&bot.db, "lead", &current).as_ref(), "fix the build");
     assert_eq!(task, format!("fix the build\n\n{link}"));
-    assert_eq!(job_task(&bot.db, "lead", &current, &task), task);
     assert_eq!(
-        job_task(&bot.db, "nobody", &current, "x"),
+        job_task(origin(&bot.db, "lead", &current).as_ref(), &task),
+        task
+    );
+    assert_eq!(
+        job_task(origin(&bot.db, "nobody", &current).as_ref(), "x"),
         "x",
         "not a bot's lead"
     );
 
-    remember_job(&bot.db, "lead", &current, "job");
+    remember_job(&bot.db, origin(&bot.db, "lead", &current).as_ref(), "job");
     let workspace = bot.db.list_workspaces("local", None).unwrap().remove(0);
     bot.db
         .reserve_sub_session(&crate::db::SubSessionSpec {
@@ -448,7 +477,7 @@ fn a_link_that_is_not_one_https_line_is_not_put_in_a_task() {
         let banner = bot.lead.written.borrow()[0].clone();
         let current = current_turn(&transcript_of(&[("user", &banner)], true));
         assert_eq!(
-            job_task(&bot.db, "lead", &current, "fix it"),
+            job_task(origin(&bot.db, "lead", &current).as_ref(), "fix it"),
             "fix it",
             "{bad:?}"
         );
@@ -629,7 +658,7 @@ fn an_ordinary_turn_during_an_outside_turns_settlement_answers_no_message() {
     let current = current_turn(&snapshot);
     assert_eq!(current, Current::Ordinary);
     assert!(reply(&bot.db, "lead", &current, "leak", None, &files()).is_err());
-    remember_job(&bot.db, "lead", &current, "job");
+    remember_job(&bot.db, origin(&bot.db, "lead", &current).as_ref(), "job");
     assert!(bot.db.bot_job("job").unwrap().is_none());
     // The outside turn ended (a later turn began), so it is answered whatever the lead does now.
     let post = answered_post(bot.settle(&snapshot, None).answered.into_iter().next());
@@ -873,11 +902,19 @@ fn a_job_follows_its_cards_thread_and_a_promoted_one_posts_nothing() {
     let banner_a = bot.lead.written.borrow()[0].clone();
     remember_job(
         &bot.db,
-        "lead",
-        &current_turn(&transcript_of(&[("user", &banner_a)], true)),
+        origin(
+            &bot.db,
+            "lead",
+            &current_turn(&transcript_of(&[("user", &banner_a)], true)),
+        )
+        .as_ref(),
         "card-a",
     );
-    remember_job(&bot.db, "lead", &Current::Ordinary, "card-none");
+    remember_job(
+        &bot.db,
+        origin(&bot.db, "lead", &Current::Ordinary).as_ref(),
+        "card-none",
+    );
     answered_post(bot.end_turn("answer A"));
     assert_eq!(bot.deliver(), 1, "B is open now");
     let banner_b = bot.lead.written.borrow()[1].clone();
@@ -885,7 +922,7 @@ fn a_job_follows_its_cards_thread_and_a_promoted_one_posts_nothing() {
     // Approved during B: the reservation takes the card's thread before the launch.
     for (card, child) in [("card-a", "job-a"), ("card-none", "job-none")] {
         bot.db.inherit_bot_job(card, child, "lead").unwrap();
-        remember_job(&bot.db, "lead", &during_b, child);
+        remember_job(&bot.db, origin(&bot.db, "lead", &during_b).as_ref(), child);
         reserve(child);
     }
     let (_, report) = job_report(&bot.db, "job-a", "done").unwrap().unwrap();
@@ -1406,6 +1443,7 @@ impl Drop for Kept {
 #[test]
 fn a_retired_connector_is_closed_forgotten_and_dropped_off_the_retiring_thread() {
     let map: Mutex<HashMap<String, Arc<dyn Source>>> = Mutex::default();
+    let generations: Mutex<HashMap<String, u64>> = Mutex::default();
     let (tx, rx) = std::sync::mpsc::channel();
     let kept = |key: &str| -> Arc<Kept> {
         let source = Arc::new(Kept {
@@ -1423,7 +1461,7 @@ fn a_retired_connector_is_closed_forgotten_and_dropped_off_the_retiring_thread()
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    runtime.block_on(async { retire_in(&map, "b1", Some("telegram")) });
+    runtime.block_on(async { retire_in(&map, &generations, "b1", Some("telegram")) });
     let here = std::thread::current().id();
     let at = rx
         .recv_timeout(std::time::Duration::from_secs(5))
@@ -1432,10 +1470,23 @@ fn a_retired_connector_is_closed_forgotten_and_dropped_off_the_retiring_thread()
     assert!(telegram.upgrade().is_none());
     assert!(!map.lock().unwrap().contains_key("b1/telegram"));
     assert!(!closed(&fake) && map.lock().unwrap().contains_key("b1/fake"));
+    // Its generation moved on, so nothing the retired one still does is kept; the others' did not.
+    let generation = |key: &str| generation_of(&generations, key);
+    assert_eq!((generation("b1/telegram"), generation("b1/fake")), (1, 0));
 
-    retire_in(&map, "b1", None);
+    retire_in(&map, &generations, "b1", None);
     assert!(closed(&fake), "a deleted bot's connectors are all closed");
     assert!(!closed(&other));
+    assert_eq!(
+        (
+            generation("b1/telegram"),
+            generation("b1/fake"),
+            generation("b1/linear")
+        ),
+        (2, 1, 1),
+        "a deleted bot's every source moves on, made or not"
+    );
+    assert_eq!(generation("b2/fake"), 0);
     assert_eq!(
         map.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
         ["b2/fake"]

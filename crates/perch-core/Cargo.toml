@@ -64,3 +64,4 @@ security-framework = "3"
 
 [dev-dependencies]
 log = "0.4"
+tracing-log = "0.2"

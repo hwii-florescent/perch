@@ -1103,7 +1103,7 @@ impl HistoryDb {
         parts_sent: usize,
     ) -> anyhow::Result<bool> {
         Ok(self.conn.lock().unwrap().execute(
-            "UPDATE bot_posts SET state = ?2, reason = ?3, parts_sent = ?4, updated_at = ?5
+            "UPDATE bot_posts SET state = ?2, reason = ?3, parts_sent = MAX(parts_sent, ?4), updated_at = ?5
              WHERE id = ?1 AND state = 'posting'",
             params![id, to, reason, parts_sent as i64, now_millis()],
         )? == 1)
@@ -1116,6 +1116,33 @@ impl HistoryDb {
             "UPDATE bot_posts SET thread_id = ?2, updated_at = ?3 WHERE id = ?1 AND state = 'posting'",
             params![id, thread_id, now_millis()],
         )? == 1)
+    }
+
+    /// Keep that `parts_sent` parts of the post an attempt holds (`posting`) are confirmed, as each one is,
+    /// so a core that stops before the attempt ends resumes after them. Never lowers the count. False: no
+    /// attempt holds it.
+    pub fn checkpoint_bot_post(&self, id: &str, parts_sent: usize) -> anyhow::Result<bool> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_posts SET parts_sent = MAX(parts_sent, ?2), updated_at = ?3
+             WHERE id = ?1 AND state = 'posting'",
+            params![id, parts_sent as i64, now_millis()],
+        )? == 1)
+    }
+
+    /// Every job a bot remembered, as (key, event row), oldest first.
+    #[cfg(test)]
+    pub(crate) fn bot_jobs_for_test(&self, bot_id: &str) -> Vec<(String, String)> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn
+            .prepare(
+                "SELECT key, event_row FROM bot_jobs WHERE bot_id = ?1 ORDER BY created_at, rowid",
+            )
+            .unwrap();
+        statement
+            .query_map(params![bot_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
     }
 
     /// Run `sql` as it is: the engine's tests inject faults with triggers.

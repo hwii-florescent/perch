@@ -105,8 +105,40 @@ pub trait Source: Send + Sync {
     /// commit failed is offered again by the next one.
     fn kept(&self, _cursor: Option<&str>) {}
     /// Stop using this connector for good: its socket or worker ends, and later calls do nothing (a fetch
-    /// errs, a post fails as not sent). For a token changed or cleared, or a bot removed.
+    /// errs, a post fails as not sent). For a token changed or cleared, a source taken off, or a bot removed.
+    ///
+    /// The contract every connector keeps: after `close()`, make no new network request (check before each
+    /// one, between a post's parts and after any wait); a request already in flight finishes and its result
+    /// stands, reported as it ended (a part it confirmed is confirmed, an unanswered one `Unknown`). The
+    /// engine fences too: what a fetch from a retired connector found is never kept, and no post is claimed
+    /// through one (`server/bot_engine.rs` `Fence`).
     fn close(&self) {}
+}
+
+/// Every `log` record of this test process, as text, each also handed to tracing as the core's own bridge
+/// does (`boot::init_logging`), so a test can read either. A process has one `log` logger: every test that
+/// needs one takes this.
+#[cfg(test)]
+pub(crate) fn captured_logs() -> &'static Mutex<String> {
+    static LOGS: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
+    struct Capture;
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            let line = format!("{} {}\n", record.target(), record.args());
+            captured_logs().lock().unwrap().push_str(&line);
+            let _ = tracing_log::format_trace(record);
+        }
+        fn flush(&self) {}
+    }
+    LOGS.get_or_init(|| {
+        if log::set_boxed_logger(Box::new(Capture)).is_ok() {
+            log::set_max_level(log::LevelFilter::Trace);
+        }
+        Mutex::new(String::new())
+    })
 }
 
 /// The `fake` source's kind.

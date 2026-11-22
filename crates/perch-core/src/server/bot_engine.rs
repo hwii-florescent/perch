@@ -34,8 +34,10 @@ use crate::protocol::{BotPost, NativeUiSnapshot};
 use std::path::Path;
 use std::time::Duration;
 
-/// How often each source is read.
+/// How often each source is read, and each lead's open messages looked at: each on its own cadence.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// How long one poll may take before Perch says its source has stalled. Its next poll still waits for it.
+const POLL_STALLED: Duration = Duration::from_secs(60);
 /// The posts a bot's chat shows, newest.
 pub(super) const POSTS_SHOWN: usize = 50;
 /// The largest file `perch reply --file` posts.
@@ -88,20 +90,80 @@ impl Polled {
     }
 }
 
-/// Read `kind` of `bot` after its cursor, keep what is new, and decide every event still undecided.
+/// Whether what a connector did may be kept: the generation it was made in (`AppState::bot_generations`)
+/// is still its source's. A configuration writer moves it on (`retire`), holding the bot's lock
+/// (`server/bots.rs` `bot_lock`), as it changes or clears a token, takes the source off or deletes the bot.
+/// `hold` takes that lock for a fetch's commit or a post's claim, so either the writer finished first and
+/// nothing is kept, or it waits for the commit and then retires what was kept with the rest.
+pub(super) struct Fence<'a> {
+    lock: Option<Arc<Mutex<()>>>,
+    current: Box<dyn Fn() -> bool + 'a>,
+}
+
+impl<'a> Fence<'a> {
+    /// A connector nothing retires: the engine's tests with no core.
+    #[cfg(test)]
+    pub(super) fn open() -> Self {
+        Self {
+            lock: None,
+            current: Box::new(|| true),
+        }
+    }
+
+    fn live(app: &'a AppState, bot_id: &str, kind: &str, generation: u64) -> Self {
+        let key = format!("{bot_id}/{kind}");
+        Self {
+            lock: Some(super::bots::bot_lock(app, bot_id)),
+            current: Box::new(move || generation_of(&app.bot_generations, &key) == generation),
+        }
+    }
+
+    /// `keep`, run with the bot's writers held off while the connector is current; `None` once retired.
+    pub(super) fn hold<R>(&self, keep: impl FnOnce() -> R) -> Option<R> {
+        let _held = self.lock.as_ref().map(|lock| lock.lock().unwrap());
+        (self.current)().then(keep)
+    }
+
+    /// Whether the connector is still current (between a post's parts, where nothing is committed).
+    pub(super) fn current(&self) -> bool {
+        (self.current)()
+    }
+}
+
+/// `poll_in` with a connector nothing retires.
+#[cfg(test)]
 pub(super) fn poll(
     db: &HistoryDb,
     bot: &BotRow,
     kind: &str,
     source: &dyn Source,
 ) -> Result<Polled, String> {
+    poll_in(db, bot, kind, source, &Fence::open())
+}
+
+/// Read `kind` of `bot` after its cursor, keep what is new, and decide every event still undecided. A fetch
+/// whose connector was retired while it ran (`fence`) keeps nothing and decides nothing.
+pub(super) fn poll_in(
+    db: &HistoryDb,
+    bot: &BotRow,
+    kind: &str,
+    source: &dyn Source,
+    fence: &Fence,
+) -> Result<Polled, String> {
     let cursor = db.bot_cursor(&bot.id, kind).map_err(failed)?;
     let fetched = source.fetch(cursor.as_deref())?;
-    let fresh = db
-        .record_bot_events(&bot.id, kind, &fetched.events, fetched.cursor.as_deref())
-        .map_err(failed)?;
-    // Only a commit lets the source forget what it fetched: a failed one gets it offered again.
-    source.kept(fetched.cursor.as_deref());
+    let kept = fence.hold(|| {
+        let fresh = db
+            .record_bot_events(&bot.id, kind, &fetched.events, fetched.cursor.as_deref())
+            .map_err(failed)?;
+        // Only a commit lets the source forget what it fetched: a failed one gets it offered again.
+        source.kept(fetched.cursor.as_deref());
+        Ok::<_, String>(fresh)
+    });
+    let Some(fresh) = kept else {
+        return Ok(Polled::default());
+    };
+    let fresh = fresh?;
     let mut polled = Polled {
         fresh,
         ..Polled::default()
@@ -112,7 +174,7 @@ pub(super) fn poll(
         return Ok(polled);
     };
     if bot.bot.sources.iter().any(|source| source.kind == kind) {
-        decide(db, &bot, kind, source, &mut polled)?;
+        decide(db, &bot, kind, source, fence, &mut polled)?;
     }
     Ok(polled)
 }
@@ -124,6 +186,7 @@ fn decide(
     bot: &BotRow,
     kind: &str,
     source: &dyn Source,
+    fence: &Fence,
     polled: &mut Polled,
 ) -> Result<(), String> {
     db.requeue_stale_bot_events(&bot.id).map_err(failed)?;
@@ -145,7 +208,7 @@ fn decide(
                 .settle_bot_event(&["new"], "refused", &refusal)
                 .map_err(failed)?
             {
-                send(db, source, &post.id);
+                send_in(db, source, fence, &post.id);
                 polled.refused.push(post.id);
             }
             continue;
@@ -181,23 +244,40 @@ fn decide(
     Ok(())
 }
 
-/// Post one queued post (or refusal) once: claimed, sent, settled from what the source says. A post
-/// another attempt holds, or one in any other state, is left alone. Returns the state it ended in.
+/// `send_in` with a connector nothing retires.
+#[cfg(test)]
 pub(super) fn send(db: &HistoryDb, source: &dyn Source, post_id: &str) -> Option<String> {
+    send_in(db, source, &Fence::open(), post_id)
+}
+
+/// Post one queued post (or refusal) once: claimed, sent, settled from what the source says. A post
+/// another attempt holds, or one in any other state, is left alone, and so is one whose connector was
+/// retired before the claim (`fence`): it stays queued for the connector made after. Returns the state it
+/// ended in.
+pub(super) fn send_in(
+    db: &HistoryDb,
+    source: &dyn Source,
+    fence: &Fence,
+    post_id: &str,
+) -> Option<String> {
     let post = db.bot_post(post_id).ok().flatten()?;
-    if post.state == "queued" {
-        if let Err(reason) = sendable(db, &post) {
-            let failed = db
-                .move_bot_post(post_id, &["queued"], "failed", &reason, None)
-                .unwrap_or(false);
-            return failed.then(|| "failed".to_string());
+    let claimed = fence.hold(|| {
+        if post.state == "queued" {
+            if let Err(reason) = sendable(db, &post) {
+                let failed = db
+                    .move_bot_post(post_id, &["queued"], "failed", &reason, None)
+                    .unwrap_or(false);
+                return Err(failed.then(|| "failed".to_string()));
+            }
         }
-    }
-    if !db
-        .move_bot_post(post_id, &["queued"], "posting", "", None)
-        .unwrap_or(false)
-    {
-        return None;
+        Ok(db
+            .move_bot_post(post_id, &["queued"], "posting", "", None)
+            .unwrap_or(false))
+    })?;
+    match claimed {
+        Err(state) => return state,
+        Ok(false) => return None,
+        Ok(true) => {}
     }
     // Its first attempt binds a reply's route to what it goes through now (a schedule's Telegram chat to the
     // bot set now), kept before anything is sent, so a Retry never finishes it through another.
@@ -225,18 +305,24 @@ pub(super) fn send(db: &HistoryDb, source: &dyn Source, post_id: &str) -> Option
             }
         }
     }
-    // A reply cut in parts that stopped partway goes on from its first part not sent.
+    // A reply cut in parts that stopped partway goes on from its first part not sent; each part is kept
+    // as it is confirmed, so a core that stops partway resumes after it.
     let (outcome, parts) = if post.kind == "refusal" {
         (
             source.refuse(&post.thread_id, &post.sender_id, &post.text),
             0,
         )
     } else {
-        source.post_from(
+        source.post_reporting(
             &post.thread_id,
             &post.text,
             post.file.as_deref().map(Path::new),
             post.parts_sent,
+            &|sent| {
+                if let Err(error) = db.checkpoint_bot_post(post_id, sent) {
+                    tracing::error!(%error, "could not keep how much of a bot's post was sent");
+                }
+            },
         )
     };
     let (state, reason) = match outcome {
@@ -698,32 +784,58 @@ fn answering(
         .filter(|event| event.bot_id == bot.id && event.state == "queued"))
 }
 
-/// A bot's lead started a job (`key`: the sub-session, or the card that may start one) in the turn
-/// `current` names: remember the message that turn answers for the job's report and `perch reply`.
-pub(super) fn remember_job(db: &HistoryDb, lead: &str, current: &Current, key: &str) {
-    let Ok(Some(bot)) = db.bot_for_lead(lead) else {
+/// The message a bot's lead answers in the turn it asks for a job in, and the lead and bot: what the job is
+/// for. Resolved once when the job is asked for (`origin_now`, from the turn read back to its start), and
+/// that one answer gives both the job's task its link (`job_task`) and the job or card its binding
+/// (`remember_job`: where its report and `perch reply` go), so the two never disagree.
+#[derive(Debug, Clone)]
+pub(super) struct Origin {
+    bot_id: String,
+    lead: String,
+    event: BotEventRow,
+}
+
+/// The origin of a job `lead` asks for in the turn `current` names: none for a lead that is not a bot's,
+/// or a turn that answers no message of its.
+pub(super) fn origin(db: &HistoryDb, lead: &str, current: &Current) -> Option<Origin> {
+    let bot = db.bot_for_lead(lead).ok().flatten()?;
+    let event = answering(db, &bot, current).ok().flatten()?;
+    Some(Origin {
+        bot_id: bot.id,
+        lead: lead.to_string(),
+        event,
+    })
+}
+
+/// The origin of a job `lead` asks for now, from the turn it runs, read back as far as that turn's start.
+pub(super) async fn origin_now(app: &AppState, lead: &str) -> Option<Origin> {
+    if !super::sub_sessions::leads_a_bot(app, lead) {
+        return None;
+    }
+    let current = current_of(app, lead).await;
+    origin(&app.db, lead, &current)
+}
+
+/// A bot's lead started a job (`key`: the sub-session, or the card that may start one) for `origin`:
+/// remember its message for the job's report and `perch reply`.
+pub(super) fn remember_job(db: &HistoryDb, origin: Option<&Origin>, key: &str) {
+    let Some(origin) = origin else {
         return;
     };
-    if let Ok(Some(event)) = answering(db, &bot, current) {
-        if let Err(error) = db.remember_bot_job(key, &bot.id, &event.id, lead) {
-            tracing::warn!(%error, "could not remember which message a bot's job answers");
-        }
+    if let Err(error) = db.remember_bot_job(key, &origin.bot_id, &origin.event.id, &origin.lead) {
+        tracing::warn!(%error, "could not remember which message a bot's job answers");
     }
 }
 
 /// The longest link a job's task is given.
 const MAX_LINK_CHARS: usize = 500;
 
-/// `task` for a job `lead` starts in the turn `current` names: when that turn answers a bot's message whose
-/// source gave a link (an https URL of one line), the link is added, so the job has it whatever the
-/// lead wrote. Unchanged otherwise, and when the task already holds the link.
-pub(super) fn job_task(db: &HistoryDb, lead: &str, current: &Current, task: &str) -> String {
-    let link = db
-        .bot_for_lead(lead)
-        .ok()
-        .flatten()
-        .and_then(|bot| answering(db, &bot, current).ok().flatten())
-        .and_then(|event| event.event.link)
+/// `task` for a job started for `origin`: when its message's source gave a link (an https URL of one
+/// line), the link is added, so the job has it whatever the lead wrote. Unchanged otherwise, and when the
+/// task already holds the link.
+pub(super) fn job_task(origin: Option<&Origin>, task: &str) -> String {
+    let link = origin
+        .and_then(|origin| origin.event.event.link.clone())
         .filter(|link| {
             link.starts_with("https://")
                 && link.chars().count() <= MAX_LINK_CHARS
@@ -758,18 +870,33 @@ pub(super) fn post_info(row: &BotPostRow) -> BotPost {
 /// The connector for `kind` of `bot_id`, made once and kept until `retire` lets it go. None for a
 /// source the bot does not have (now): a round that read the bot before a Save took it off makes none.
 pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc<dyn Source>> {
-    connector(&app.bot_sources, bot_id, kind, |kind| {
-        let on_bot = app
-            .db
-            .bot(bot_id)
-            .ok()
-            .flatten()
-            .is_some_and(|bot| bot.bot.sources.iter().any(|source| source.kind == kind));
-        if !on_bot {
-            return None;
-        }
-        make_connector(app, bot_id, kind)
-    })
+    kept_source(app, bot_id, kind).map(|(source, _)| source)
+}
+
+/// `source_for`, with the generation the connector belongs to (`Fence`).
+pub(super) fn kept_source(
+    app: &AppState,
+    bot_id: &str,
+    kind: &str,
+) -> Option<(Arc<dyn Source>, u64)> {
+    connector(
+        &app.bot_sources,
+        &app.bot_generations,
+        bot_id,
+        kind,
+        |kind| {
+            let on_bot = app
+                .db
+                .bot(bot_id)
+                .ok()
+                .flatten()
+                .is_some_and(|bot| bot.bot.sources.iter().any(|source| source.kind == kind));
+            if !on_bot {
+                return None;
+            }
+            make_connector(app, bot_id, kind)
+        },
+    )
 }
 
 fn make_connector(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc<dyn Source>> {
@@ -813,15 +940,49 @@ fn make_connector(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc<dyn So
 /// its socket or worker ends, a later call does nothing), so a token changed or cleared, a source taken off
 /// or a deleted bot is never used again with the old credentials; the next use makes a new connector from
 /// the store. Called with the bot's lock held (`server/bots.rs` `bot_lock`), after the store and the bot
-/// changed, so no connector made meanwhile is left with the old ones.
+/// changed, so no connector made meanwhile is left with the old ones. The source's generation moves on
+/// too, made or not, so nothing a retired connector is still doing is kept (`Fence`).
 pub(super) fn retire(app: &AppState, bot_id: &str, kind: Option<&str>) {
-    retire_in(&app.bot_sources, bot_id, kind);
+    retire_in(&app.bot_sources, &app.bot_generations, bot_id, kind);
 }
 
-fn retire_in(sources: &Mutex<HashMap<String, Arc<dyn Source>>>, bot_id: &str, kind: Option<&str>) {
+fn generation_of(generations: &Mutex<HashMap<String, u64>>, key: &str) -> u64 {
+    generations.lock().unwrap().get(key).copied().unwrap_or(0)
+}
+
+fn retire_in(
+    sources: &Mutex<HashMap<String, Arc<dyn Source>>>,
+    generations: &Mutex<HashMap<String, u64>>,
+    bot_id: &str,
+    kind: Option<&str>,
+) {
     let prefix = format!("{bot_id}/");
     let retired: Vec<Arc<dyn Source>> = {
         let mut sources = sources.lock().unwrap();
+        {
+            // ponytail: one small entry per bot source ever used stays here, as `bot_locks` keeps its own.
+            let mut generations = generations.lock().unwrap();
+            let mut kinds: Vec<String> = match kind {
+                Some(kind) => vec![kind.to_string()],
+                None => crate::bots::SOURCES
+                    .iter()
+                    .map(|(kind, _)| kind.to_string())
+                    .chain([FAKE.to_string()])
+                    .chain(
+                        sources
+                            .keys()
+                            .chain(generations.keys())
+                            .filter_map(|key| key.strip_prefix(&prefix))
+                            .map(str::to_string),
+                    )
+                    .collect(),
+            };
+            kinds.sort_unstable();
+            kinds.dedup();
+            for kind in kinds {
+                *generations.entry(format!("{prefix}{kind}")).or_default() += 1;
+            }
+        }
         let keys: Vec<String> = sources
             .keys()
             .filter(|key| {
@@ -851,20 +1012,23 @@ fn retire_in(sources: &Mutex<HashMap<String, Arc<dyn Source>>>, bot_id: &str, ki
 /// bot leaves none behind and none keeps the core's state alive.
 fn connector(
     sources: &Mutex<HashMap<String, Arc<dyn Source>>>,
+    generations: &Mutex<HashMap<String, u64>>,
     bot_id: &str,
     kind: &str,
     make: impl FnOnce(&str) -> Option<Arc<dyn Source>>,
-) -> Option<Arc<dyn Source>> {
+) -> Option<(Arc<dyn Source>, u64)> {
     let key = format!("{bot_id}/{kind}");
+    // Read with the connectors held: `retire_in` moves the generation on with them held too.
     let mut sources = sources.lock().unwrap();
+    let generation = generation_of(generations, &key);
     if let Some(source) = sources.get(&key) {
-        return Some(source.clone());
+        return Some((source.clone(), generation));
     }
     let made = make(kind)?;
     if kind != schedules::KIND {
         sources.insert(key, made.clone());
     }
-    Some(made)
+    Some((made, generation))
 }
 
 /// What each of `bot_id`'s sources says is wrong with it, by kind, for Settings > Bots.
@@ -907,15 +1071,26 @@ pub(super) fn send_now(app: &AppState, bot: &BotRow, post_id: &str) {
         announce(app, bot);
         return;
     }
-    match source_for(app, &bot.id, &post.source) {
-        Some(source) => {
-            send(&app.db, source.as_ref(), post_id);
-        }
-        None => {
+    // A connector retired between being found and the claim (a token changed meanwhile) leaves the post
+    // queued: it goes through the one made after, a few times at most.
+    for _ in 0..3 {
+        let Some((source, generation)) = kept_source(app, &bot.id, &post.source) else {
             let reason = format!("Perch cannot post to {} yet", post.source);
             let _ = app
                 .db
                 .move_bot_post(post_id, &["queued"], "failed", &reason, None);
+            break;
+        };
+        let fence = Fence::live(app, &bot.id, &post.source, generation);
+        send_in(&app.db, source.as_ref(), &fence, post_id);
+        let queued = app
+            .db
+            .bot_post(post_id)
+            .ok()
+            .flatten()
+            .is_some_and(|post| post.state == "queued");
+        if !queued || fence.current() {
+            break;
         }
     }
     announce(app, bot);
@@ -1014,6 +1189,27 @@ async fn transcript_of(
     key: &AgentKey,
     more: impl Fn(&NativeUiSnapshot) -> bool,
 ) -> (Option<NativeUiSnapshot>, bool) {
+    #[cfg(test)]
+    if let Some(pages) = tests::planted_transcript(key) {
+        // The newest page first; each read back shows the next.
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let shown = AtomicUsize::new(0);
+        return read_back(
+            || pages.get(shown.load(SeqCst)).cloned(),
+            || {
+                let next = shown.load(SeqCst) + 1;
+                let outcome = if next < pages.len() {
+                    shown.store(next, SeqCst);
+                    crate::protocol::OlderPageOutcome::Applied
+                } else {
+                    crate::protocol::OlderPageOutcome::Exhausted
+                };
+                async move { outcome }
+            },
+            more,
+        )
+        .await;
+    }
     let Some(bridge) = app.native_bridge(key) else {
         return (None, false);
     };
@@ -1033,25 +1229,6 @@ async fn current_of(app: &AppState, lead: &str) -> Current {
         (Some(snapshot), _) => current_turn(&snapshot),
         (None, _) => Current::Ordinary,
     }
-}
-
-/// What the turn `lead` runs now answers, from its transcript as it is, never read back.
-/// ponytail: a turn whose start has left the window answers nothing here (`Current::Unknown`); the
-/// async callers read back instead (`current_of`).
-pub(super) fn current_latest(app: &AppState, lead: &str) -> Current {
-    lead_key(app, lead)
-        .and_then(|key| app.native_bridge(&key))
-        .and_then(|bridge| bridge.latest())
-        .map_or(Current::Ordinary, |snapshot| current_turn(&snapshot))
-}
-
-/// `remember_job` for a lead's job, from the turn it runs now.
-pub(super) async fn remember_job_now(app: &AppState, lead: &str, key: &str) {
-    if !super::sub_sessions::leads_a_bot(app, lead) {
-        return;
-    }
-    let current = current_of(app, lead).await;
-    remember_job(&app.db, lead, &current, key);
 }
 
 /// `perch reply` from `caller`, posted now or held.
@@ -1173,60 +1350,147 @@ async fn settle_lead(app: &AppState, bot: &BotRow) {
     .await;
 }
 
-/// Read every bot's sources: what is new is kept and decided, and the delivery loop is woken when
-/// something was queued. A source that fails is tried again on the next round, from the same cursor.
-/// Then each lead's open messages are settled from its transcript (`settle_lead`), every round, so
-/// a turn's end is read however its signal was lost.
-pub(super) async fn run_bot_sources(app: AppState) {
-    loop {
-        tokio::time::sleep(POLL_INTERVAL).await;
-        let worker = app.clone();
-        let bots = tokio::task::spawn_blocking(move || {
-            let Ok(bots) = worker.db.bots() else {
-                return Vec::new();
-            };
-            let mut settings_changed = false;
-            for bot in &bots {
-                for kind in bot.bot.sources.iter().map(|source| source.kind.clone()) {
-                    let Some(source) = source_for(&worker, &bot.id, &kind) else {
-                        continue;
-                    };
-                    let problem = source.problem();
-                    let polled = poll(&worker.db, bot, &kind, source.as_ref());
-                    settings_changed |= source.problem() != problem;
-                    match polled {
-                        Ok(polled) => {
-                            if polled.queued > 0 {
-                                worker.mail_notify.notify_one();
-                            }
-                            // A new event changes Settings too (a schedule's last trigger).
-                            settings_changed |= polled.fresh > 0;
-                            if polled.shows() {
-                                announce(&worker, bot);
-                                if let Some(lead) = &bot.lead_session_id {
-                                    notify_session_updated(&worker, lead);
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(bot = %bot.id, source = %kind, %error, "could not read a bot's source")
-                        }
-                    }
-                }
+/// One poll of `kind` of `bot` through its connector as it is now: what is new is kept and decided, and
+/// the delivery loop is woken when something was queued. A source that fails is tried again on its next
+/// poll, from the same cursor. Blocking.
+fn poll_now(app: &AppState, bot: &BotRow, kind: &str) {
+    let Some((source, generation)) = kept_source(app, &bot.id, kind) else {
+        return;
+    };
+    let fence = Fence::live(app, &bot.id, kind, generation);
+    match poll_in(&app.db, bot, kind, source.as_ref(), &fence) {
+        Ok(polled) => {
+            if polled.queued > 0 {
+                app.mail_notify.notify_one();
             }
-            if settings_changed {
-                let _ = worker
+            // A new event changes Settings too (a schedule's last trigger).
+            if polled.fresh > 0 {
+                let _ = app
                     .hub
                     .hub_events_tx
                     .send(Arc::new(ServerMessage::BotsChanged {}));
             }
-            bots
+            if polled.shows() {
+                announce(app, bot);
+                if let Some(lead) = &bot.lead_session_id {
+                    notify_session_updated(app, lead);
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(bot = %bot.id, source = %kind, %error, "could not read a bot's source")
+        }
+    }
+}
+
+/// `work` on a task of its own, unless the one named `key` is still running (`AppState::bot_rounds`).
+fn start_once(
+    app: &AppState,
+    key: String,
+    work: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    if !app.bot_rounds.lock().unwrap().insert(key.clone()) {
+        return;
+    }
+    /// Lets the key go however the work ends, a panic included.
+    struct Done(Arc<Mutex<HashSet<String>>>, String);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().remove(&self.1);
+        }
+    }
+    let done = Done(app.bot_rounds.clone(), key);
+    tokio::spawn(async move {
+        let _done = done;
+        work.await;
+    });
+}
+
+/// Start what every bot needs this round: a poll of each of its sources, and a look at its lead's open
+/// messages (`settle_lead`, which posts their answers), each on its own task and each at most once at a
+/// time. One still running (a source that stalls, a slow post) is left to finish and holds up nothing
+/// else: not another source of the bot's, not another bot's, not a lead's settling. Each so keeps its own
+/// cadence, started again on the first round after it ends; at most one blocking thread per source and
+/// per bot is ever busy with it.
+pub(super) async fn round(app: &AppState) {
+    let worker = app.clone();
+    let Ok(Ok(bots)) = tokio::task::spawn_blocking(move || worker.db.bots()).await else {
+        return;
+    };
+    for bot in bots {
+        for kind in bot.bot.sources.iter().map(|source| source.kind.clone()) {
+            let (worker, bot) = (app.clone(), bot.clone());
+            start_once(app, format!("poll/{}/{kind}", bot.id), async move {
+                let (id, source) = (bot.id.clone(), kind.clone());
+                let mut polling =
+                    tokio::task::spawn_blocking(move || poll_now(&worker, &bot, &kind));
+                if tokio::time::timeout(POLL_STALLED, &mut polling)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(bot = %id, %source, "a bot's source has not answered for a minute; its next poll waits for it");
+                    let _ = polling.await;
+                }
+            });
+        }
+        let worker = app.clone();
+        start_once(app, format!("settle/{}", bot.id), async move {
+            settle_lead(&worker, &bot).await;
+        });
+    }
+}
+
+/// Every source's problem as clients were last told it (`shown`, by `<bot id>/<source>`), against what each
+/// kept connector says now: when they differ, `bots.changed` goes out and `shown` becomes what it says.
+/// A background worker's change between polls (Slack's socket refused, then greeted) is caught so, and a
+/// retired connector's problem goes with it. Blocking: a connector's `problem` reads its own state.
+pub(super) fn publish_problems(app: &AppState, shown: &mut HashMap<String, String>) -> bool {
+    let kept: Vec<(String, Arc<dyn Source>)> = app
+        .bot_sources
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(key, source)| (key.clone(), source.clone()))
+        .collect();
+    let now: HashMap<String, String> = kept
+        .into_iter()
+        .filter_map(|(key, source)| Some((key, source.problem()?)))
+        .collect();
+    if now == *shown {
+        return false;
+    }
+    *shown = now;
+    let _ = app
+        .hub
+        .hub_events_tx
+        .send(Arc::new(ServerMessage::BotsChanged {}));
+    true
+}
+
+/// `publish_problems` every poll interval, on a task of its own so a connector slow to answer holds up
+/// nothing else.
+async fn watch_problems(app: AppState) {
+    let mut shown = HashMap::new();
+    loop {
+        tokio::time::sleep(POLL_INTERVAL).await;
+        let worker = app.clone();
+        let mut before = std::mem::take(&mut shown);
+        shown = tokio::task::spawn_blocking(move || {
+            publish_problems(&worker, &mut before);
+            before
         })
         .await
         .unwrap_or_default();
-        for bot in &bots {
-            settle_lead(&app, bot).await;
-        }
+    }
+}
+
+/// Every round, each bot's sources are polled and its lead's open messages settled from its transcript
+/// (`settle_lead`), so a turn's end is read however its signal was lost; each on its own (`round`).
+pub(super) async fn run_bot_sources(app: AppState) {
+    tokio::spawn(watch_problems(app.clone()));
+    loop {
+        tokio::time::sleep(POLL_INTERVAL).await;
+        round(&app).await;
     }
 }
 

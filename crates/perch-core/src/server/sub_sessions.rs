@@ -273,16 +273,17 @@ pub(super) async fn start(
         ));
     }
     let child_id = Uuid::new_v4().to_string();
-    // A bot's job has the link of the message it answers; a card got it when it was suggested.
+    // A bot's job is for the message its lead's turn answers, read back to the turn's start once, here: the
+    // same answer gives its task the message's link and binds its report there. A card got both when it
+    // was suggested.
+    let origin = match &request.card {
+        Some(_) => None,
+        None => super::bot_engine::origin_now(app, &caller.session_id).await,
+    };
     let task = if request.key.starts_with(&crate::suggestions::spawn_key("")) {
         request.task.clone()
     } else {
-        super::bot_engine::job_task(
-            &app.db,
-            &caller.session_id,
-            &super::bot_engine::current_latest(app, &caller.session_id),
-            &request.task,
-        )
+        super::bot_engine::job_task(origin.as_ref(), &request.task)
     };
     let spec = SubSessionSpec {
         child_session_id: &child_id,
@@ -303,7 +304,7 @@ pub(super) async fn start(
                 tracing::warn!(%error, "could not carry a card's message over to its job");
             }
         }
-        None => super::bot_engine::remember_job_now(app, &caller.session_id, &child_id).await,
+        None => super::bot_engine::remember_job(&app.db, origin.as_ref(), &child_id),
     }
     let row = match app
         .db

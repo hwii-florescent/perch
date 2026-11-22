@@ -92,7 +92,7 @@ fn added_json(added: Added) -> Result<Value, Failure> {
 }
 
 /// `perch suggest`: one card of one or more tasks. Nothing is started.
-pub(super) fn suggest(
+pub(super) async fn suggest(
     app: &AppState,
     caller: &AgentIdentity,
     body: &Value,
@@ -105,6 +105,9 @@ pub(super) fn suggest(
     let entries = body["suggestions"].as_array().cloned().unwrap_or_default();
     // A bot's jobs run in their own worktree: its cards say so from the start.
     let bot = sub_sessions::leads_a_bot(app, &caller.session_id);
+    // The message the lead's turn answers, read back to its start once: every card's task link and its
+    // binding come from this one answer.
+    let origin = super::bot_engine::origin_now(app, &caller.session_id).await;
     let mut items = Vec::new();
     for entry in &entries {
         let agent = match entry["agent"].as_str().filter(|agent| !agent.is_empty()) {
@@ -143,12 +146,7 @@ pub(super) fn suggest(
             None => None,
         };
         items.push(Suggested {
-            task: super::bot_engine::job_task(
-                &app.db,
-                &caller.session_id,
-                &super::bot_engine::current_latest(app, &caller.session_id),
-                &task,
-            ),
+            task: super::bot_engine::job_task(origin.as_ref(), &task),
             name: entry["name"].as_str().map(str::to_string),
             agent: agent.to_string(),
             model,
@@ -166,12 +164,7 @@ pub(super) fn suggest(
     let fresh = matches!(added, Added::New(_));
     if let Added::New(rows) = &added {
         for row in rows {
-            super::bot_engine::remember_job(
-                &app.db,
-                &caller.session_id,
-                &super::bot_engine::current_latest(app, &caller.session_id),
-                &row.id,
-            );
+            super::bot_engine::remember_job(&app.db, origin.as_ref(), &row.id);
         }
     }
     let answer = added_json(added)?;
@@ -183,19 +176,15 @@ pub(super) fn suggest(
 
 /// `perch spawn` while leads may not start sub-sessions without asking: the same task as a card of
 /// one, waiting for the person. The spawn key names the card, so a retry returns it.
-pub(super) fn suggest_spawn(
+pub(super) async fn suggest_spawn(
     app: &AppState,
     caller: &AgentIdentity,
     request: SpawnRequest,
 ) -> Result<Value, Failure> {
     check_lead(app, caller)?;
+    let origin = super::bot_engine::origin_now(app, &caller.session_id).await;
     let item = Suggested {
-        task: super::bot_engine::job_task(
-            &app.db,
-            &caller.session_id,
-            &super::bot_engine::current_latest(app, &caller.session_id),
-            &request.task,
-        ),
+        task: super::bot_engine::job_task(origin.as_ref(), &request.task),
         name: request.name,
         agent: request.agent,
         model: request.model,
@@ -210,12 +199,7 @@ pub(super) fn suggest_spawn(
     let fresh = matches!(added, Added::New(_));
     if let Added::New(rows) = &added {
         for row in rows {
-            super::bot_engine::remember_job(
-                &app.db,
-                &caller.session_id,
-                &super::bot_engine::current_latest(app, &caller.session_id),
-                &row.id,
-            );
+            super::bot_engine::remember_job(&app.db, origin.as_ref(), &row.id);
         }
     }
     let answer = added_json(added)?;

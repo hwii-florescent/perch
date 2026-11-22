@@ -6855,6 +6855,7 @@ dependencies = [
  "tower",
  "tower-http 0.5.2",
  "tracing",
+ "tracing-log",
  "tracing-subscriber",
  "tungstenite 0.24.0",
  "uuid",

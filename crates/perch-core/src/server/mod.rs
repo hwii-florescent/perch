@@ -293,6 +293,11 @@ struct AppState {
     secrets: Arc<crate::secrets::SecretStore>,
     /// Each bot's source connectors, made once (`bot_engine::source_for`), keyed `<bot id>/<source>`.
     bot_sources: Arc<Mutex<HashMap<String, Arc<dyn crate::bots::source::Source>>>>,
+    /// Each bot source's generation, keyed as `bot_sources`: moved on whenever its connector is retired, so
+    /// what a retired connector fetched or was claimed for is never kept (`bot_engine::Fence`).
+    bot_generations: Arc<Mutex<HashMap<String, u64>>>,
+    /// The bot polls and lead settlements running now (`bot_engine::round`): each runs once at a time.
+    bot_rounds: Arc<Mutex<HashSet<String>>>,
     /// The served web build's `stock-ui/` (`crate::mods::stock`): the stock screens this core lists and
     /// clones. Absent with no web build.
     stock_ui_dir: PathBuf,
@@ -631,6 +636,8 @@ pub async fn run(
         db,
         secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),
         bot_sources: Arc::new(Mutex::new(HashMap::new())),
+        bot_generations: Arc::new(Mutex::new(HashMap::new())),
+        bot_rounds: Arc::new(Mutex::new(HashSet::new())),
         memory_root,
         stock_ui_dir: options.web_dist_dir.join("stock-ui"),
         default_cwd: effective_cwd,

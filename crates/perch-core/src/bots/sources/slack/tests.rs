@@ -2,6 +2,7 @@
 //! 127.0.0.1 with a random port, as Slack's own SDKs test theirs (python-slack-sdk's mock web API and socket mode
 //! servers). The answers are Slack's documented shapes with obviously fake ids and tokens.
 use super::*;
+use crate::bots::source::captured_logs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::AtomicUsize;
@@ -1391,28 +1392,6 @@ fn a_long_reply_goes_as_several_messages_and_a_truncation_is_not_called_posted()
         "{refused:?}"
     );
     assert_eq!(sent, 1);
-}
-
-/// Every `log` record of this test process, as text.
-fn captured_logs() -> &'static Mutex<String> {
-    static LOGS: OnceLock<Mutex<String>> = OnceLock::new();
-    struct Capture;
-    impl log::Log for Capture {
-        fn enabled(&self, _: &log::Metadata) -> bool {
-            true
-        }
-        fn log(&self, record: &log::Record) {
-            let line = format!("{} {}\n", record.target(), record.args());
-            captured_logs().lock().unwrap().push_str(&line);
-        }
-        fn flush(&self) {}
-    }
-    LOGS.get_or_init(|| {
-        if log::set_boxed_logger(Box::new(Capture)).is_ok() {
-            log::set_max_level(log::LevelFilter::Trace);
-        }
-        Mutex::new(String::new())
-    })
 }
 
 #[test]

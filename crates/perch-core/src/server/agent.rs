@@ -290,7 +290,7 @@ pub(super) async fn spawn(
     match sub_sessions::SpawnRequest::parse(&body) {
         // Leads that may not start without asking put the task in front of the person instead.
         Ok(request) if asks_first(&state, &identity.session_id) => {
-            answer(suggestions::suggest_spawn(&state, &identity, request))
+            answer(suggestions::suggest_spawn(&state, &identity, request).await)
         }
         Ok(request) => answer(sub_sessions::spawn(&state, &identity, request).await),
         Err(failure) => answer(Err(failure)),
@@ -306,7 +306,7 @@ pub(super) async fn suggest(
     Json(body): Json<Value>,
 ) -> Response {
     match authorize(&state, &peer, &headers, &body) {
-        Ok(identity) => answer(suggestions::suggest(&state, &identity, &body)),
+        Ok(identity) => answer(suggestions::suggest(&state, &identity, &body).await),
         Err((status, error)) => refuse(status, error),
     }
 }

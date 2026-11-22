@@ -193,11 +193,15 @@ fn a_field_a_schedule_does_not_know_is_neither_kept_nor_listed() {
 #[test]
 fn a_connector_is_kept_per_bot_except_the_schedule_adapter() {
     let kept = Mutex::new(HashMap::new());
+    let generations = Mutex::new(HashMap::new());
     let make = |_: &str| Some(Arc::new(FakeSource::new()) as Arc<dyn Source>);
-    let first = connector(&kept, "b", "fake", make).unwrap();
-    let again = connector(&kept, "b", "fake", |_| panic!("kept, not made again")).unwrap();
+    let (first, _) = connector(&kept, &generations, "b", "fake", make).unwrap();
+    let (again, _) = connector(&kept, &generations, "b", "fake", |_| {
+        panic!("kept, not made again")
+    })
+    .unwrap();
     assert!(Arc::ptr_eq(&first, &again));
-    assert!(connector(&kept, "b", KIND, make).is_some());
+    assert!(connector(&kept, &generations, "b", KIND, make).is_some());
     assert_eq!(
         kept.lock().unwrap().len(),
         1,
