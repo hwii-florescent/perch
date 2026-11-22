@@ -13,8 +13,9 @@ import { jsx as _jsx } from "react/jsx-runtime";
 import { useEffect } from "react";
 import { runCommand, useGitReview } from "@perch/sdk";
 import { WorkspaceGitReview } from "./review.js";
-/** `canOpenAsTab`: the host shows this copy in the side panel, which offers its review as a tab of its own. */
-export default function Review({ workspaceId, canOpenAsTab }) {
+/** `canOpenAsTab`: the host shows this copy in the side panel, which offers its review as a tab of its own.
+ * `focus`: a changed file the host asks this copy to show (`perch open --diff <path>`). */
+export default function Review({ workspaceId, canOpenAsTab, focus }) {
     const review = useGitReview(workspaceId);
     const { ready, actions } = review;
     // A review restored before its host offers Git (a reload) asks once the offer arrives; asked earlier, every
@@ -49,6 +50,7 @@ export default function Review({ workspaceId, canOpenAsTab }) {
         currentRevision: review.currentRevision,
         actions: actions,
         onAskAgent: review.askAgent,
-        onOpenAsTab: canOpenAsTab ? () => runCommand("review.open", { workspaceId }) : undefined
+        onOpenAsTab: canOpenAsTab ? () => runCommand("review.open", { workspaceId }) : undefined,
+        focus: focus
     }));
 }

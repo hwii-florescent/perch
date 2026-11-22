@@ -330,6 +330,10 @@ pub struct Workspace {
     files: crate::files::Files,
     /// The workspace the drawer's Files or Git tab was opened on, for when no tab on screen names one.
     explorer_workspace: Option<String>,
+    /// The changed file `perch open --diff <path>` asked each workspace's review to show, and the request's
+    /// number, while that review tab is on screen.
+    review_focus: HashMap<String, (String, u64)>,
+    review_seq: u64,
     /// Context Bridge: the terminal's Ask agent menu, the capture being asked about and its send.
     bridge: context_bridge::Bridge,
     suggestions: suggestions::Suggestions,
@@ -463,6 +467,8 @@ impl Workspace {
             browsing: Default::default(),
             files: crate::files::Files::new(files_live),
             explorer_workspace: None,
+            review_focus: HashMap::new(),
+            review_seq: 0,
             bridge: Default::default(),
             suggestions: Default::default(),
             _subscriptions: vec![opened, failed, observed],
@@ -2710,6 +2716,10 @@ impl Workspace {
         self.project_home = None;
         self.keep_in_bounds(cx);
         self.note_shown();
+        // A file asked of a review is shown once its tab is: a tab opened later starts at the top.
+        let shown = self.tabs.shown();
+        self.review_focus
+            .retain(|workspace, _| shown.contains(&review::review_tab_id(workspace)));
         let target = self.tabs.active().and_then(|id| {
             let open = &self.panes.get(id)?.open;
             Some((

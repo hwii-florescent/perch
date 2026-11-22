@@ -27,8 +27,22 @@ pub fn review_tab_id(workspace_id: &str) -> String {
 pub enum OpenTarget<'a> {
     /// A file of the workspace, by its path from the workspace's folder.
     File { workspace: &'a str, path: &'a str },
-    /// The workspace's changes.
-    Changes { workspace: &'a str },
+    /// The workspace's changes, and the changed file to show when the request names one.
+    Changes {
+        workspace: &'a str,
+        path: Option<&'a str>,
+    },
+}
+
+/// What a review tab's screen is told: its workspace and, for the tab an `open.request` named a file of,
+/// that file (`seq` tells a new request from the last).
+fn review_props(workspace_id: &str, focus: Option<&(String, u64)>) -> Value {
+    match focus {
+        Some((path, seq)) => {
+            json!({ "workspaceId": workspace_id, "focus": { "path": path, "seq": seq } })
+        }
+        None => json!({ "workspaceId": workspace_id }),
+    }
 }
 
 /// The target of an `open.request`, `None` for any other message. The line a request names is
@@ -45,8 +59,9 @@ pub fn open_target(message: &perch_core::protocol::ServerMessage) -> Option<Open
         return None;
     };
     match (path.as_deref(), diff.unwrap_or(false)) {
-        (_, true) => Some(OpenTarget::Changes {
+        (path, true) => Some(OpenTarget::Changes {
             workspace: workspace_id,
+            path,
         }),
         (Some(path), false) => Some(OpenTarget::File {
             workspace: workspace_id,
@@ -66,7 +81,20 @@ impl Workspace {
     ) {
         match open_target(message) {
             Some(OpenTarget::File { workspace, path }) => self.open_file(workspace, path, true, cx),
-            Some(OpenTarget::Changes { workspace }) => self.open_review(workspace, cx),
+            Some(OpenTarget::Changes { workspace, path }) => {
+                // The file waits in the review's props until its diff holds it.
+                match path {
+                    Some(path) => {
+                        self.review_seq += 1;
+                        self.review_focus
+                            .insert(workspace.to_string(), (path.to_string(), self.review_seq));
+                    }
+                    None => {
+                        self.review_focus.remove(workspace);
+                    }
+                }
+                self.open_review(workspace, cx)
+            }
             None => {}
         }
     }
@@ -102,7 +130,7 @@ impl Workspace {
                 want(
                     "review",
                     format!("review#{id}"),
-                    json!({ "workspaceId": workspace_id }),
+                    review_props(workspace_id, self.review_focus.get(workspace_id)),
                 );
             }
         }
@@ -156,12 +184,31 @@ mod tests {
         );
         assert_eq!(
             open_target(&request(Some("src/a.rs"), Some(true))),
-            Some(OpenTarget::Changes { workspace: "w1" })
+            Some(OpenTarget::Changes {
+                workspace: "w1",
+                path: Some("src/a.rs")
+            }),
+            "the file a diff request names is carried, not dropped"
         );
         assert_eq!(
             open_target(&request(None, Some(true))),
-            Some(OpenTarget::Changes { workspace: "w1" })
+            Some(OpenTarget::Changes {
+                workspace: "w1",
+                path: None
+            })
         );
+        assert_ne!(
+            open_target(&request(Some("src/a.rs"), Some(true))),
+            open_target(&request(None, Some(true))),
+            "a targeted and an untargeted request differ"
+        );
+        // The review tab's screen is told the file, and nothing extra when none was named.
+        let focus = ("src/a.rs".to_string(), 2);
+        assert_eq!(
+            review_props("w1", Some(&focus)),
+            json!({ "workspaceId": "w1", "focus": { "path": "src/a.rs", "seq": 2 } })
+        );
+        assert_eq!(review_props("w1", None), json!({ "workspaceId": "w1" }));
         assert_eq!(open_target(&request(None, None)), None);
         assert_eq!(open_target(&ServerMessage::ModsChanged {}), None);
     }

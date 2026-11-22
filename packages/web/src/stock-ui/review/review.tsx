@@ -134,6 +134,20 @@ export interface WorkspaceGitReviewProps {
   onAskAgent?: (source: ContextSource) => void;
   /** Offered in the header by the side panel: shows this workspace's review as a tab (or the one already open). */
   onOpenAsTab?: () => void;
+  /** A file the host asks the review to show (`perch open --diff <path>`): selected and scrolled to once the diff holds it. */
+  focus?: ReviewFocus;
+}
+
+/** A host's request to show one changed file; a new `seq` is a new request. */
+export interface ReviewFocus {
+  path: string;
+  seq: number;
+}
+
+/** The file `focus` names once `files` holds it, unless that request was already shown (`shownSeq`). */
+export function focusedFile(focus: ReviewFocus | undefined, shownSeq: number, files: GitDiffFile[]): string | undefined {
+  if (!focus || focus.seq === shownSeq) return undefined;
+  return files.some((file) => filePath(file) === focus.path) ? focus.path : undefined;
 }
 
 type ConfirmAction =
@@ -540,6 +554,7 @@ export function WorkspaceGitReview({
   actions,
   onAskAgent,
   onOpenAsTab,
+  focus,
 }: WorkspaceGitReviewProps) {
   const [target, setTarget] = useResourceState<GitDiffTarget>(`review:${workspaceId}:target`, { kind: "workingTree" });
   // Which named preset produced a `compare` target, so the selector can tell
@@ -791,6 +806,14 @@ export function WorkspaceGitReview({
 
   const selectedCount = selectedPaths.size;
   const selectedFile = activeFile && diffFiles.some((file) => filePath(file) === activeFile) ? activeFile : undefined;
+  // A file the host asked for waits for the diff to hold it, then is shown once.
+  const shownFocus = useRef(0);
+  const focused = focusedFile(focus, shownFocus.current, diffFiles);
+  useEffect(() => {
+    if (!focus || focused === undefined) return;
+    shownFocus.current = focus.seq;
+    revealFile(focused);
+  }, [focus, focused]);
 
   function chooseTarget(value: string) {
     if (value === "compare") {

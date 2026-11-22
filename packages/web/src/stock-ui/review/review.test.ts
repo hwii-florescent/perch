@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import type { GitDiffFile, GitDiffLine } from "@perch/sdk";
-import { allFilesLabel, fileSignature, headerTitle, isAgentSession, sessionLabel, treeWindow } from "./review";
+import { allFilesLabel, fileSignature, focusedFile, headerTitle, isAgentSession, sessionLabel, treeWindow } from "./review";
 
 /** A 50,000-line file whose lines count every read of their text. */
 function bigFile(): { file: GitDiffFile; reads: () => number } {
@@ -68,4 +68,19 @@ it("the header's tooltip names the workspace and the chosen session, never an id
   expect(headerTitle("perch", { id: "1dfaaee1-a03c", title: "Fix the build", agent: "claude" })).toBe("perch · Fix the build · claude");
   expect(headerTitle("perch")).toBe("perch");
   expect(headerTitle(undefined)).toBe("Workspace");
+});
+
+it("shows the file a host asked for once the diff holds it, and only once per request", () => {
+  const changed = (path: string): GitDiffFile => ({ oldPath: path, newPath: path, status: "modified", isBinary: false, hunks: [] });
+  const files = [changed("src/a.rs"), changed("src/b.rs")];
+  const focus = { path: "src/b.rs", seq: 1 };
+  // The diff has not arrived: nothing yet, and the request is not spent.
+  expect(focusedFile(focus, 0, [])).toBeUndefined();
+  expect(focusedFile(focus, 0, files)).toBe("src/b.rs");
+  // Shown: a diff refresh does not scroll back to it; a new request for the same file does.
+  expect(focusedFile(focus, 1, files)).toBeUndefined();
+  expect(focusedFile({ ...focus, seq: 2 }, 1, files)).toBe("src/b.rs");
+  // No request, or a file that did not change: nothing to show.
+  expect(focusedFile(undefined, 0, files)).toBeUndefined();
+  expect(focusedFile({ path: "src/c.rs", seq: 3 }, 0, files)).toBeUndefined();
 });

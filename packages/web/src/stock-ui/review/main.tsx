@@ -10,10 +10,11 @@
 //! beside it (docs/MOD-SDK.md).
 import { useEffect } from "react";
 import { runCommand, useGitReview } from "@perch/sdk";
-import { WorkspaceGitReview } from "./review";
+import { WorkspaceGitReview, type ReviewFocus } from "./review";
 
-/** `canOpenAsTab`: the host shows this copy in the side panel, which offers its review as a tab of its own. */
-export default function Review({ workspaceId, canOpenAsTab }: { workspaceId: string; canOpenAsTab?: boolean }) {
+/** `canOpenAsTab`: the host shows this copy in the side panel, which offers its review as a tab of its own.
+ * `focus`: a changed file the host asks this copy to show (`perch open --diff <path>`). */
+export default function Review({ workspaceId, canOpenAsTab, focus }: { workspaceId: string; canOpenAsTab?: boolean; focus?: ReviewFocus }) {
   const review = useGitReview(workspaceId);
   const { ready, actions } = review;
   // A review restored before its host offers Git (a reload) asks once the offer arrives; asked earlier, every
@@ -45,6 +46,7 @@ export default function Review({ workspaceId, canOpenAsTab }: { workspaceId: str
       actions={actions}
       onAskAgent={review.askAgent}
       onOpenAsTab={canOpenAsTab ? () => runCommand("review.open", { workspaceId }) : undefined}
+      focus={focus}
     />
   );
 }

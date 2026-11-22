@@ -103,6 +103,12 @@ const BANNER_INFO = `${BOXED_NOTE} text-accent`;
 const BANNER_WARNING = `${BOXED_NOTE} text-yellow`;
 const TURN_SUMMARY = "m-0 px-[0.7rem] py-[0.4rem] text-[0.72rem] text-[color:var(--git-muted)]";
 const STATUS_NOTE = "px-[0.7rem] py-[0.55rem] text-[0.7rem] text-subtext-0";
+/** The file `focus` names once `files` holds it, unless that request was already shown (`shownSeq`). */
+export function focusedFile(focus, shownSeq, files) {
+    if (!focus || focus.seq === shownSeq)
+        return undefined;
+    return files.some((file) => filePath(file) === focus.path) ? focus.path : undefined;
+}
 function targetKey(target) {
     return target.kind === "compare" ? `compare:${target.base}:${target.head ?? ""}` : target.kind;
 }
@@ -518,7 +524,7 @@ function EmptyDiffState({ state, error }) {
         ]
     }));
 }
-export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, lastAgentTurn, agentSessionId, status, statusState, statusError, actionError, diff, diffState, diffError, comments, refs = [], batchDelivery, sessions: offered = [], currentRevision, actions, onAskAgent, onOpenAsTab, }) {
+export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, lastAgentTurn, agentSessionId, status, statusState, statusError, actionError, diff, diffState, diffError, comments, refs = [], batchDelivery, sessions: offered = [], currentRevision, actions, onAskAgent, onOpenAsTab, focus, }) {
     const [target, setTarget] = useResourceState(`review:${workspaceId}:target`, { kind: "workingTree" });
     // Which named preset produced a `compare` target, so the selector can tell
     // "Workspace start" from "Last agent turn" — both are compare targets.
@@ -776,6 +782,15 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     }
     const selectedCount = selectedPaths.size;
     const selectedFile = activeFile && diffFiles.some((file) => filePath(file) === activeFile) ? activeFile : undefined;
+    // A file the host asked for waits for the diff to hold it, then is shown once.
+    const shownFocus = useRef(0);
+    const focused = focusedFile(focus, shownFocus.current, diffFiles);
+    useEffect(() => {
+        if (!focus || focused === undefined)
+            return;
+        shownFocus.current = focus.seq;
+        revealFile(focused);
+    }, [focus, focused]);
     function chooseTarget(value) {
         if (value === "compare") {
             setCompareOpen(true);
