@@ -50,3 +50,33 @@ test("rules are narrowed per tag and class list, not per id: a list of rows with
   assert.ok(sources[0].some((s) => s.includes("#only")) && sources[0].includes("row"));
   assert.ok(!sources[0].some((s) => s.includes(":root")));
 });
+
+test("a state change restyles what lies below only when a rule may read that state on the element", async () => {
+  const { StyleSheet } = await import("../css.mjs");
+  const { HostElement, readStatesWith } = await import("../dom.mjs");
+  const sheet = new StyleSheet({ rules: [
+    [".list .row", null, 0, [["color", "red"]]],
+    [".group:focus-within .mark", null, 0, [["color", "blue"]]],
+    [".card:not(:hover) .tip", null, 0, [["opacity", "0"]]],
+  ] });
+  const el = (className) => new HostElement("div", { className });
+  // An ancestor's class is read, not its focus: a list taking the focus leaves its rows' styles alone.
+  assert.equal(sheet.readsStateAbove(el("list"), ["focus", "focus-visible", "focus-within"]), false);
+  assert.equal(sheet.readsStateAbove(el("group"), ["focus-within"]), true);
+  assert.equal(sheet.readsStateAbove(el("group"), ["hover"]), false);
+  assert.equal(sheet.readsStateAbove(el("card"), ["hover"]), true, "inside :not() too");
+  // A compound with no class may be any element.
+  const loose = new StyleSheet({ rules: [["div:focus .x", null, 0, [["color", "red"]]]] });
+  assert.equal(loose.readsStateAbove(el("list"), ["focus"]), true);
+  // The element is styled again either way; what lies below it only when a rule reads the state.
+  readStatesWith((element, states) => sheet.readsStateAbove(element, states));
+  try {
+    const list = el("list");
+    const group = el("group");
+    list.touchState(["focus-within"]);
+    group.touchState(["focus-within"]);
+    assert.deepEqual([list.version, list.attrStamp > 0, group.version, group.attrStamp > 0], [1, false, 1, true]);
+  } finally {
+    readStatesWith(null);
+  }
+});

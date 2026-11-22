@@ -46,8 +46,8 @@ fn transcript(turns: usize, revision: u64, tail: &str) -> Value {
     let mut blocks = vec![];
     let mut subagents = vec![];
     for n in 0..turns {
-        // A code block in every fourth answer. The fixture stays under the script budget: a press in a window of 120 rich
-        // blocks can take a render past 50 ms, and the chat that is stopped then starts afresh at its newest messages.
+        // A code block in every fourth answer (a press in a window of 120 rich blocks: `chat_press` in
+        // `screen_engine_measure`).
         let code = if n % 4 == 1 {
             format!("\n\n```ts\nconst n = {n};\n```")
         } else {

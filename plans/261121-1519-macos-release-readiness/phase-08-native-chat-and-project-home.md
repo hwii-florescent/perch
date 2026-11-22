@@ -74,6 +74,23 @@ empty start page, and the chat-related "Open in Perch" hand-offs go nowhere (led
       messages, an update 107 ms (script render 10.5 ms), unchanged. `tests/chat_scroll_window.rs`: 0 script calls over
       50 wheel steps away from the edges (150 without the host path), 10 (one request and its renders) for the step
       that reaches the page above, the row in view stays within 4 px, 0 for 120 steps against the top.
+- [x] A press in a long, rich window (2026-11-22; `chat_press` in `screen_engine_measure`, `PERCH_MEASURE=chat` or
+      `chat-press`, release): 80 turns with a run, a code block and a table per answer and a subagent roster every other
+      turn, scrolled until 120 blocks are drawn, then a run's summary opened and folded 6 times. Before: the first press
+      took one script render of 27.3 ms and 249 ms of script (the event and its two full re-describes, 100 ms each);
+      later presses 8 ms. A slower Mac or a debug build put that render past 50 ms, so the chat was stopped and started
+      again at its newest messages (`chat_click_place` failed in a debug build). Profiled cause, two parts. (1) The press
+      moved the focus into the chat root (`pressFocus`), and a focus change bumped every ancestor's `attrStamp`, so all
+      613 elements whose rules read any ancestor (mostly ancestor classes, `[&_pre]:`) were described again as new
+      nodes and none could be kept; now a state change restyles what lies below only when a rule may read that state on
+      that element (`StyleSheet.readsStateAbove`, `HostElement.touchState`). (2) A frame that kept the whole transcript
+      column (one `kit.reuse`) left its 559 descendants out of the next build's map, since a copied subtree's new ids
+      are not returned to script, so the next change inside rebuilt all of them; now a subtree over 64 nodes is built
+      shallowly around its kept children (`KEPT_WHOLE` in `gpui.mjs`). The suspected scroll areas were ruled out: 3
+      areas in use of 8, 8 nodes left unkept. After: slowest press render 7.5 to 8.1 ms, the first press 21 to 22 ms of
+      script; first draw, updates and wheel bursts unchanged (first draw 310 ms, 40 messages; burst from the end 5
+      calls; at most 80 messages drawn). `chat_click_place` passes in release and debug; `chat_scroll_window`: 0 calls
+      over 50 wheel steps away from the edges.
 - [x] Window tests: `chat_window` (no core) and `chat_live_window` (haiku, `PERCH_LIVE_AGENT=1`: send, queue,
       question card, Terminal and back), 4dc20849. Live passed 4 of the last 4 runs, about 35 s each.
 - [x] B4 rest: the hand-offs are gone (2eb29b1d); those pages say they are in the web app.

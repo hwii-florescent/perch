@@ -9,12 +9,14 @@
 //! ceilings that catch a regression. The owner's targets are printed as met or missed.
 //!
 //! Then the chat's (`chat_budget`): 500 turns and a 2,000-line tool output in a tab whose view is Chat, first draw and
-//! a streamed update, each script render under 50 ms. `PERCH_MEASURE=chat` measures only that.
+//! a streamed update, each script render under 50 ms; then a press (a run summary opened and folded) in a window of
+//! 120 rich blocks (runs, subagent rosters, code blocks, tables), each script render under 30 ms (`chat_press`).
+//! `PERCH_MEASURE=chat` measures only that, `PERCH_MEASURE=chat-press` only the press.
 
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    point, px, size, AppContext as _, HeadlessAppContext, PlatformInput, ScrollDelta, ScrollEvent, Window,
-    WindowHandle,
+    point, px, size, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, Window, WindowHandle,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
@@ -182,12 +184,8 @@ fn transcript(turns: usize, output_lines: usize, tick: usize, stamp: Option<usiz
            "transcript": {"blocks": blocks}})
 }
 
-/// The chat's budget with a long transcript: 500 turns and a 2,000-line tool output, in a tab whose view is Chat.
-/// Prints the first draw and a streamed update, both as the feed sends it (only the entry that changed) and with
-/// every entry new (the whole transcript re-sent, as before), and asserts each script render stays under 50 ms.
-fn chat_budget(rig: &mut Rig, sessions: usize) {
-    const TURNS: usize = 500;
-    const LINES: usize = 2_000;
+/// A tab of session `s2` whose view is Chat, drawn.
+fn chat_open(rig: &mut Rig, sessions: usize) {
     let mut state = state(sessions, 0);
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
@@ -202,6 +200,15 @@ fn chat_budget(rig: &mut Rig, sessions: usize) {
     });
     rig.ws(|ws, _, cx| ws.show_session("s2", cx)).unwrap();
     rig.settle();
+}
+
+/// The chat's budget with a long transcript: 500 turns and a 2,000-line tool output, in a tab whose view is Chat.
+/// Prints the first draw and a streamed update, both as the feed sends it (only the entry that changed) and with
+/// every entry new (the whole transcript re-sent, as before), and asserts each script render stays under 50 ms.
+fn chat_budget(rig: &mut Rig, sessions: usize) {
+    const TURNS: usize = 500;
+    const LINES: usize = 2_000;
+    chat_open(rig, sessions);
     let feed = |rig: &mut Rig, snapshot: Value| {
         rig.cx.update(|cx| {
             let perch = cx.global::<WindowMods>().perch.clone();
@@ -263,6 +270,191 @@ fn chat_budget(rig: &mut Rig, sessions: usize) {
     }
     let _ = whole_slowest;
     wheel_bursts(rig);
+    chat_press(rig);
+}
+
+/// A rich transcript of `turns` turns: each a question, a folded run of two tool calls, and an answer with a code
+/// block, every other one a table too; a roster of subagents after every other run.
+fn rich_transcript(turns: usize) -> Value {
+    let mut messages = vec![];
+    let mut blocks = vec![];
+    let mut subagents = vec![];
+    for n in 0..turns {
+        let table = if n % 2 == 0 {
+            "\n\n| File | Change | Lines |\n| --- | --- | --- |\n| `src/lib.rs` | moved two functions | 42 |\n| `src/main.rs` | new flag | 7 |\n| `README.md` | docs | 3 |"
+        } else {
+            ""
+        };
+        let answer = format!(
+            "Turn {n}: the change is in `src/lib.rs`, **two** functions moved.\n\n```rust\nfn part_{n}() -> usize {{\n    let x = {n};\n    x * 2\n}}\n```{table}\n\nThat is all for part {n}."
+        );
+        messages.push(json!({"id": format!("u{n}"), "role": "user", "text": format!("Please look at part {n} of the code"), "thinking": "", "tools": []}));
+        messages.push(json!({"id": format!("a{n}"), "role": "assistant", "text": answer, "thinking": "", "tools": []}));
+        blocks.push(json!({"kind": "message", "id": format!("u{n}"), "turn": format!("u{n}")}));
+        blocks.push(json!({"kind": "run", "id": format!("r{n}"), "turn": format!("u{n}"), "summary": format!("Ran 2 commands ({n})"), "calls": 2, "failed": 0,
+            "steps": (0..2).map(|s| json!({"id": format!("r{n}-{s}"), "kind": "tool", "label": format!("Ran step {s}"), "body": "",
+                "tool": {"category": "command", "state": "completed", "output": "one\ntwo\nthree\nfour"}})).collect::<Vec<_>>()}));
+        blocks.push(json!({"kind": "message", "id": format!("a{n}"), "turn": format!("u{n}")}));
+        if n % 2 == 0 {
+            subagents.push(json!({"turn": format!("u{n}"), "after": format!("r{n}"), "working": false, "headline": "Ran 2 subagents",
+                "verdictState": "completed", "verdict": "2 done", "agents": [
+                    {"id": format!("s{n}-1"), "label": "Scout the files", "state": "completed", "stateLabel": "Done"},
+                    {"id": format!("s{n}-2"), "label": "Run the tests", "state": "completed", "stateLabel": "Done"}]}));
+        }
+    }
+    json!({"version": 1, "revision": 1, "pid": 1, "providerSessionId": "p-rich", "cwd": "/code/project-2",
+           "model": "claude-haiku-4-5", "running": false, "messages": messages, "truncated": false,
+           "transcript": {"blocks": blocks, "subagents": subagents}})
+}
+
+/// A press in a long, rich window: the transcript of `rich_transcript`, scrolled up until the drawn window holds 120
+/// blocks, then a run's summary in the middle of the view opened and folded a few times (the first press also moves
+/// the focus into the chat). Prints the slowest script render of a press and asserts it stays well under the 50 ms
+/// budget, so the chat is not stopped and started afresh at its newest messages (a jump).
+fn chat_press(rig: &mut Rig) {
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_chat("s2", "claude", rich_transcript(80));
+        perch.flush(cx);
+    });
+    rig.settle();
+    let records = rig.settle();
+    let list = records
+        .iter()
+        .find(|r| r.name == "native-cli-chat" || r.name.ends_with(":native-cli-chat"))
+        .expect("the chat is drawn")
+        .bounds;
+    // Run summaries: a release build draws without parity names, as the app does, so a summary is the full-width
+    // pressable row 25.5 px high (a roster's headline under it is 24 px).
+    let summaries = |rig: &mut Rig| {
+        rig.settle()
+            .into_iter()
+            .filter(|r| {
+                r.name.starts_with("~n")
+                    && !r.name.contains(':')
+                    && r.bounds.size.width > px(600.)
+                    && r.bounds.size.height > px(25.)
+                    && r.bounds.size.height < px(26.)
+            })
+            .collect::<Vec<_>>()
+    };
+    // Up through the history until 40 turns (120 blocks) are drawn.
+    for _ in 0..20 {
+        if summaries(rig).len() >= 40 {
+            break;
+        }
+        for _ in 0..10 {
+            wheel(rig, list.center(), 150.);
+        }
+    }
+    // Back into the middle of what is drawn.
+    for _ in 0..4 {
+        wheel(rig, list.center(), -150.);
+    }
+    let drawn = summaries(rig).len();
+    let mut slowest = Duration::ZERO;
+    let mut worst = String::new();
+    let mut busiest = Duration::ZERO;
+    for press in 0..6 {
+        let mid = f32::from(list.center().y);
+        let run = summaries(rig)
+            .into_iter()
+            .filter(|r| {
+                r.bounds.origin.y > list.origin.y + px(40.)
+                    && r.bounds.origin.y < list.origin.y + list.size.height - px(200.)
+            })
+            .min_by(|a, b| {
+                (f32::from(a.bounds.origin.y) - mid)
+                    .abs()
+                    .total_cmp(&(f32::from(b.bounds.origin.y) - mid).abs())
+            })
+            .expect("a run in view");
+        let at = run.bounds.center();
+        let before = rig.metrics();
+        let t = Instant::now();
+        // The engine's slowest render is the run's, not the press's: each frame's script render time is read instead
+        // (a frame renders the chat at most once).
+        let mut frame_worst = Duration::ZERO;
+        let mut step = |rig: &mut Rig, f: &dyn Fn(&mut Rig)| {
+            let was = rig.metrics();
+            f(rig);
+            let spent = rig.metrics().since(&was);
+            frame_worst = frame_worst.max(spent.script_render_time());
+        };
+        for input in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            step(rig, &|rig| {
+                rig.cx
+                    .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+                        window.dispatch_event(input.clone(), cx);
+                    })
+                    .unwrap()
+            });
+            step(rig, &|rig| {
+                rig.cx.advance_clock(POLL);
+                rig.cx.run_until_parked();
+            });
+            step(rig, &|rig| rig.draw_frame(false));
+        }
+        for _ in 0..4 {
+            step(rig, &|rig| {
+                rig.cx.advance_clock(POLL);
+                rig.cx.run_until_parked();
+            });
+            step(rig, &|rig| rig.draw_frame(false));
+        }
+        let spent = rig.metrics().since(&before);
+        println!(
+            "chat press {press} ({}): {} in all, {} script calls, script {}, {} script renders taking {} (slowest {})",
+            if press % 2 == 0 { "open" } else { "fold" },
+            ms(t.elapsed()),
+            spent.script_calls(),
+            ms(spent.script_time()),
+            spent.script_renders(),
+            ms(spent.script_render_time()),
+            ms(frame_worst)
+        );
+        busiest = busiest.max(spent.script_time());
+        if frame_worst > slowest {
+            slowest = frame_worst;
+            worst = format!("press {press}");
+        }
+        let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
+        assert_eq!(
+            error, None,
+            "a press in a rich window stays within the shipped budgets"
+        );
+    }
+    println!(
+        "chat press, {drawn} runs (of 80) drawn: slowest script render {} ({worst}); most script in one press {}",
+        ms(slowest),
+        ms(busiest)
+    );
+    // The budget is 50 ms; 30 leaves room for a slower Mac. Before a focus change stopped restyling every row and a
+    // kept transcript stopped being rebuilt whole, the first press took 27 ms to render and 250 ms of script.
+    assert!(
+        slowest <= Duration::from_millis(30),
+        "a press in a rich window took a script render of {} (budget 50 ms, target 30 ms)",
+        ms(slowest)
+    );
+    assert!(
+        busiest <= Duration::from_millis(100),
+        "a press in a rich window took {} of script",
+        ms(busiest)
+    );
 }
 
 /// One wheel step of `dy` pixels (positive is towards older messages) over the transcript, then a frame.
@@ -419,6 +611,13 @@ fn main() {
         }
     }
     let first = started.elapsed();
+    // `PERCH_MEASURE=chat-press`: only the press in a rich window (`chat_press`).
+    if std::env::var("PERCH_MEASURE").as_deref() == Ok("chat-press") {
+        chat_open(&mut rig, sessions);
+        chat_press(&mut rig);
+        let _ = std::fs::remove_dir_all(&scratch);
+        return;
+    }
     // `PERCH_MEASURE=chat`: only the chat's budget, in this window with its sidebar loaded.
     if std::env::var("PERCH_MEASURE").as_deref() == Ok("chat") {
         chat_budget(&mut rig, sessions);

@@ -526,6 +526,30 @@ function ancestorStateClasses(steps, out) {
   visit(steps, true);
 }
 
+/** `state:class` for every compound other than the subject that reads an interaction state (inside `:not()` too), and
+ * `state:*` for one that carries no class: an element whose state changes restyles its descendants only when one of
+ * these may be it (`StyleSheet.readsStateAbove`). Such a compound is an ancestor: sibling combinators are not read. */
+function stateReadsAbove(steps, out) {
+  const states = (compound, into = new Set()) => {
+    for (const p of compound.pseudos) {
+      if (INTERACTION.has(p.name)) into.add(p.name);
+      for (const inner of p.list ?? []) for (const step of inner) states(step.compound, into);
+    }
+    return into;
+  };
+  const visit = (list, isSubjectList) => {
+    list.forEach(({ compound }, k) => {
+      if (isSubjectList && k === list.length - 1) {
+        for (const p of compound.pseudos) for (const inner of p.list ?? []) visit(inner, true);
+        return;
+      }
+      const classes = compoundClasses(compound);
+      for (const state of states(compound)) for (const cls of classes.length ? classes : ["*"]) out.add(`${state}:${cls}`);
+    });
+  };
+  visit(steps, true);
+}
+
 /**
  * The compiled stylesheet, ready to match. `table` is what `build.mjs` writes: `rules` as `[selector, media, layer,
  * decls]` (`media`: the media query lists the rule sits in, all of which must hold, or null; `layer`: the cascade
@@ -541,6 +565,8 @@ export class StyleSheet {
     this.index = new Map();
     /** `state:class` pairs whose element's interaction state a descendant's rule reads (`hover:group/row`). */
     this.trackedStates = new Set();
+    /** `state:class` (or `state:*`) pairs some rule may read on an element other than its subject (`stateReadsAbove`). */
+    this.stateReads = new Set();
     this.dependsCache = new Map();
     this.candidateCache = new Map();
     /** Every attribute name a selector reads, on any element (`describe.mjs` keys a shared part on their values). */
@@ -566,6 +592,7 @@ export class StyleSheet {
           const states = statesOf(steps);
           collectAttrs(steps, this.selectorAttrs);
           ancestorStateClasses(steps, this.trackedStates);
+          stateReadsAbove(steps, this.stateReads);
           const pseudo = steps[steps.length - 1].compound.pseudoElement;
           const entry = { steps, media, layer, origin, order: order++, specificity: specificity(steps), decls, states, pseudo, own: ownOnly(steps), assumed: readsAssumed(steps), above: classesAbove(steps), source: origin === 0 ? `ua:${steps[steps.length - 1].compound.tag ?? "*"}` : sourceName(part, steps) };
           this.rules.push(entry);
@@ -644,6 +671,16 @@ export class StyleSheet {
   /** Whether a rule that may match `element` reads interaction `state` on one of its ancestors (`group-hover:`). */
   readsAncestor(element, state) {
     return this.candidates(element).some((rule) => rule.states.ancestor.has(state));
+  }
+
+  /** Whether a rule may read one of the interaction `states` of `element` from another element (an ancestor's
+   * `group-hover:`, `group-focus-within:`): only then does a change of them restyle what lies below it. */
+  readsStateAbove(element, states) {
+    for (const state of states) {
+      if (this.stateReads.has(`${state}:*`)) return true;
+      for (const cls of element.classList) if (this.stateReads.has(`${state}:${cls}`)) return true;
+    }
+    return false;
   }
 
   /** Whether `element` carries a class whose interaction state some rule reads on an ancestor. */

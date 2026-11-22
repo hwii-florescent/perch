@@ -12,9 +12,12 @@ import Reconciler from "react-reconciler";
 import { unstable_recoverFromCut } from "scheduler";
 import { ConcurrentRoot, DefaultEventPriority, DiscreteEventPriority, NoEventPriority } from "react-reconciler/constants";
 import { createElement } from "react";
-import { HostElement, HostText, fromMarkup, installGlobals, isTextField, submits } from "./dom.mjs";
+import { HostElement, HostText, fromMarkup, installGlobals, isTextField, readStatesWith, submits } from "./dom.mjs";
 import { describe, documentEvents } from "./describe.mjs";
 import { styleSheet } from "./sheet.mjs";
+
+// A state change restyles what lies below the element only when the app's rules may read that state on it.
+readStatesWith((element, states) => styleSheet().readsStateAbove(element, states));
 
 let currentPriority = NoEventPriority;
 
@@ -458,7 +461,7 @@ export function mount(perch, Component, options = {}) {
       const node = byId(id);
       if (!node || node.state.hover === on) return;
       node.state.hover = on;
-      node.touch();
+      node.touchState(["hover"]);
       render();
     },
     focus(id) {
@@ -495,7 +498,7 @@ export function mount(perch, Component, options = {}) {
       if (!node || node === document.activeElement) return;
       handle.focus(node.id);
       node.state.pointerFocus = true;
-      node.touch();
+      node.touchState(["focus-visible"]);
       render();
     },
     /** The engine is drawing the latest description: the boxes measured in this frame's layout are the tree's.

@@ -85,6 +85,14 @@ export class HostElement extends Target {
   }
   /** Its props, attributes or state changed. */
   touch() { this.version++; this.attrStamp = tick(); this.mark(); }
+  /** Its interaction `states` changed (`focus`, `hover`, ...): it is styled again, and what lies below it only when a
+   * rule may read those states on it (`readsStateAbove`, given by the renderer). A focus moving into a long list
+   * then restyles the few elements on its way, not every row that reads an ancestor's class. */
+  touchState(states) {
+    this.version++;
+    if (!readsStateAbove || readsStateAbove(this, states)) this.attrStamp = tick();
+    this.mark();
+  }
   /** Its subtree changed: it and its ancestors are described again (their styles are kept unless they changed). */
   mark() {
     const at = tick();
@@ -382,9 +390,17 @@ export class MemoryStorage {
   clear() { this.map.clear(); }
 }
 
-/** An element and its ancestors changed (`:focus-within` reads the focused element's whole chain). */
+/** Whether a rule may read interaction `states` of an element from elsewhere (`StyleSheet.readsStateAbove`); none set:
+ * every state change restyles what lies below. */
+let readsStateAbove = null;
+export function readStatesWith(reads) {
+  readsStateAbove = reads;
+}
+
+/** The focus came to or left `element`: its `:focus` and `:focus-visible`, and `:focus-within` on its whole chain. */
 function touchChain(element) {
-  for (let n = element; n instanceof HostElement; n = n.parentElement) n.touch();
+  element.touchState(["focus", "focus-visible", "focus-within"]);
+  for (let n = element.parentElement; n; n = n.parentElement) n.touchState(["focus-within"]);
 }
 
 export class HostDocument extends Target {

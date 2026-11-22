@@ -219,6 +219,24 @@ let retain = null;
 const retainKey = (node, unseen, color, text, rowItem, hoverIcon, snapped) =>
   `${+unseen}|${color}|${text.text_size}|${text.line_height}|${text.whitespace}|${text.text_ellipsis}|${+rowItem}|${hoverIcon ? `${hoverIcon.group}|${hoverIcon.color}` : ""}|${+UNDER_POINTER.has(node)}|${+IN_SCROLL.has(node)}|${+IN_DROP.has(node)}|${snapped.get(node)?.flex_basis ?? ""}`;
 
+/** The largest subtree (in nodes) kept whole. A kept subtree's elements get new ids in the copy (`kit.reuse`), which the
+ * script does not learn, so a node under one cannot be kept on its own in the next build: a larger node is built on its
+ * own each time, around its kept children, and a change deep in a long list (a run opened in the chat's transcript, after
+ * a frame that kept the whole transcript) builds again at most one such subtree, not the list.
+ * ponytail: a bound, not a fix; gpui-kit's copy keeping the ids it copies (an origin id per element) would let a kept
+ * subtree be split later at any depth. */
+const KEPT_WHOLE = 64;
+const SIZES = new WeakMap();
+function subtreeSize(node) {
+  let size = SIZES.get(node);
+  if (size === undefined) {
+    size = 1;
+    for (const child of node.children ?? []) if (child.kind !== "text") size += subtreeSize(child);
+    SIZES.set(node, size);
+  }
+  return size;
+}
+
 /** Whether `node` or a node under it is a scroll area, which keeps per-build state on the handle (`scrollIntoView`). */
 const SCROLLERS = new WeakMap();
 function holdsScroller(node) {
@@ -256,7 +274,7 @@ function sameValues(a, b) {
  * description, and nothing under it is built again. The handlers it keeps read only that node, which is unchanged. */
 export function toGpui(node, kit, handle, files, overlay = false, unseen = false, color = null, text = {}, rowItem = false, snapped = new Map(), hoverIcon = null) {
   if (node.kind === "text") return snapped.get(node)?.text ?? node.text;
-  const key = retain && !overlay && !holdsScroller(node) && !revealing?.has(node.id) ? retainKey(node, unseen, color, text, rowItem, hoverIcon, snapped) : null;
+  const key = retain && !overlay && !holdsScroller(node) && !revealing?.has(node.id) && subtreeSize(node) <= KEPT_WHOLE ? retainKey(node, unseen, color, text, rowItem, hoverIcon, snapped) : null;
   if (key !== null && retain.clean.has(node)) {
     const was = retain.from.get(node);
     const kept = was?.key === key ? kit.reuse(was.id, retain.generation) : null;
