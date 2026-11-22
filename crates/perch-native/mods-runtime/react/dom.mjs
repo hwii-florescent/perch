@@ -220,8 +220,12 @@ export class HostElement extends Target {
   get selectionStart() { return this.selectedAll ? 0 : this.value.length; }
   get selectionEnd() { return this.value.length; }
   /** Asks the scroll area around this element to show it (`toGpui`, on the next frame: the engine scrolls by the
-   * fewest pixels, as `{ inline: "nearest", block: "nearest" }`, whatever the options). */
-  scrollIntoView() { if (this.ownerDocument) this.ownerDocument.scrollTarget = this; }
+   * fewest pixels, as `{ inline: "nearest", block: "nearest" }`, or centres it for `block: "center"`). */
+  scrollIntoView(options) {
+    if (!this.ownerDocument) return;
+    this.ownerDocument.scrollTarget = this;
+    this.ownerDocument.scrollBlock = options?.block === "center" ? "center" : "nearest";
+  }
   /** `element.style`: a write (`el.style.transform = ...`, `setProperty`) is kept on the element over its props'
    * `style` until the source writes that property again, and the next frame draws it, as in a page; a read is the
    * written value, else the props'. */

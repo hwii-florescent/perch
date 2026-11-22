@@ -2198,7 +2198,7 @@ impl CodeBlock {
         // the scrolled content so it holds its corner.
         let lang_label = self
             .lang()
-            .filter(|lang| !lang.is_empty() && node_cx.code_block_actions.is_none())
+            .filter(|lang| !lang.is_empty() && node_cx.code_block_actions.is_none() && style.code_block_bar().is_none())
             .map(|lang| {
                 div()
                     .absolute()
@@ -2249,6 +2249,33 @@ impl CodeBlock {
                 .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
                 .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len())),
             );
+        // PERCH: a bar over the code: its language and its actions (`with_code_block_bar`).
+        if let Some(bar_style) = style.code_block_bar() {
+            let bar = div()
+                .id("bar")
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_color(style.muted_foreground())
+                .refine_style(bar_style)
+                .child(self.lang().filter(|lang| !lang.is_empty()).unwrap_or_else(|| "text".into()))
+                .children(node_cx.code_block_actions.clone().map(|actions| actions(&self, window, cx)));
+            let card = div()
+                .id(block_element_id("codeblock", self.span, options.ix))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .bg(style.code_background())
+                .refine_style(&StyleRefinement {
+                    corner_radii: style.code_block().corner_radii.clone(),
+                    ..Default::default()
+                })
+                .child(bar)
+                .child(block);
+            return gapped(card.into_any_element(), if options.is_last { rems(0.) } else { style.paragraph_gap() });
+        }
         let actions = node_cx.code_block_actions.clone().map(|actions| {
             div()
                 .id("actions")
@@ -3385,7 +3412,7 @@ impl BlockNode {
                     .w_full()
                     .min_w_0()
                     // Items breathe a little apart, less than paragraphs do.
-                    .when(ix > 0, |this| this.pt(body * 0.25))
+                    .when(ix > 0, |this| this.pt(body * node_cx.style.list_item_gap()))
                     .when(*spread, |this| this.child(div()))
                     .children({
                         let mut items: Vec<Div> = Vec::with_capacity(children.len());
@@ -3745,12 +3772,38 @@ impl BlockNode {
         let row_count = table.children.len();
         let [top_left, top_right, bottom_left, bottom_right] =
             Self::table_row_corner_radii(style, window);
+        // PERCH: a table as wide as its content (`with_table_fit`): each cell its column's content
+        // width, no slack or dividers, the rows ruled in the cell border colour.
+        let fit = style.table_fit();
+        let rule = style.table_cell().border_color.unwrap_or(style.border());
+        let fit_w: f32 = columns.iter().map(|column| column.max).sum();
         let mut rows = Vec::with_capacity(row_count);
         let mut cell_ordinal = 0;
         for (row_ix, row) in table.children.iter().enumerate() {
             let mut cells = Vec::with_capacity(col_count * 2);
             for (ix, column) in columns.iter().enumerate() {
                 let is_last_col = ix + 1 == col_count;
+                if fit {
+                    let content = row.children.get(ix).map(|cell| {
+                        let fade_key = table
+                            .span
+                            .map(|span| TextLeafKey::table_cell(span.start, cell_ordinal));
+                        cell_ordinal += 1;
+                        cell.children.render(fade_key, node_cx, window, cx)
+                    });
+                    cells.push(
+                        div()
+                            .flex_none()
+                            .w(px(column.max))
+                            .overflow_hidden()
+                            .px_3()
+                            .py(px(7.))
+                            .refine_style(&style.table_cell())
+                            .children(content)
+                            .into_any_element(),
+                    );
+                    continue;
+                }
                 let align = table.column_align(ix);
                 let content = row.children.get(ix).map(|cell| {
                     let fade_key = table
@@ -3794,9 +3847,10 @@ impl BlockNode {
             }
             rows.push(
                 div()
-                    .w_full()
+                    .when(!fit, |this| this.w_full())
+                    .when(fit, |this| this.w(px(fit_w)))
                     .when(row_ix < row_count - 1, |this| this.border_b_1())
-                    .border_color(style.border())
+                    .border_color(if fit { rule } else { style.border() })
                     .flex()
                     .flex_row()
                     // The first row is the header, as everywhere else that
@@ -3806,12 +3860,12 @@ impl BlockNode {
                         this.bg(style.code_background())
                             .text_color(style.foreground())
                             .when_some(top_left, |this, radius| this.rounded_tl(radius))
-                            .when_some(top_right, |this, radius| this.rounded_tr(radius))
+                            .when_some(top_right.filter(|_| !fit), |this, radius| this.rounded_tr(radius))
                             .refine_style(&style.table_head())
                     })
                     .when(row_ix + 1 == row_count, |this| {
                         this.when_some(bottom_left, |this, radius| this.rounded_bl(radius))
-                            .when_some(bottom_right, |this, radius| this.rounded_br(radius))
+                            .when_some(bottom_right.filter(|_| !fit), |this, radius| this.rounded_br(radius))
                     })
                     .children(cells)
                     .into_any_element(),

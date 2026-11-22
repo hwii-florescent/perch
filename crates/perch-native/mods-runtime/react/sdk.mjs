@@ -17,7 +17,7 @@ import { GHOST_BUTTON, ICON_BUTTON } from "../../../../packages/web/src/componen
 import { CloseIcon, EllipsisIcon, GearIcon, PlusIcon } from "../../../../packages/web/src/components/ui/icons.tsx";
 import { HostStateDot } from "../../../../packages/web/src/components/HostStateDot.tsx";
 import StockDialog from "../../../../packages/web/src/stock-ui/dialog/main.tsx";
-import { FILE_PREVIEW_MAX_CHARS, previewSource } from "./markdown.mjs";
+import { FILE_PREVIEW_MAX_CHARS, previewSource, trailingMargin } from "./markdown.mjs";
 import { host } from "./bound.mjs";
 import StockSelect from "../../../../packages/web/src/stock-ui/select/main.tsx";
 import StockEditorMenu from "../../../../packages/web/src/stock-ui/editor-menu/main.tsx";
@@ -418,7 +418,8 @@ export function Markdown({ text }) {
   const key = useMemo(() => `chat-markdown-${++chatMarkdownKeys}`, []);
   useLayoutEffect(() => { markdown?.show(key, text ?? ""); }, [key, text]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => markdown?.release(key), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return createElement("div", { className: "message__markdown min-w-0", "data-testid": "chat-markdown", "data-perch-engine": "chat-markdown", "data-perch-key": key });
+  const after = trailingMargin(text);
+  return createElement("div", { className: "message__markdown min-w-0", "data-testid": "chat-markdown", "data-perch-engine": "chat-markdown", "data-perch-key": key, style: after ? { marginBottom: `${after}em` } : undefined });
 }
 let markdownKeys = 0;
 /** The rendered preview of the live draft, in the web's box: the window's Markdown engine (`perch-markdown`, the

@@ -135,8 +135,9 @@ let layoutGroups = new Set();
 /** The nodes from a scroll area down to the element `scrollIntoView()` asked for, while the area's children are built
  * (see the area): none of them is the last build's element, so the element is built and shown. */
 let revealing = null;
-/** The handle of the scroll area `revealing` leads through. */
+/** The handle of the scroll area `revealing` leads through, and where the element is put (`scrollIntoView`'s block). */
 let revealIn = null;
+let revealBlock = "nearest";
 /** How many scroll areas a screen keeps a position for at once (`kit.scrolls`, made in the view's `init`: a handle
  * cannot be made while drawing). */
 export const SCROLL_AREAS = 8;
@@ -312,7 +313,7 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   if (node.measure) el = el.measure(node.measure);
   if (revealing?.has(node.id) && !(node.children ?? []).some((child) => revealing.has(child.id))) {
     revealing = null;
-    el = el.reveal_in(revealIn);
+    el = el.reveal_in(revealIn, revealBlock);
   }
   // More parity names for the same element (two of the page's selectors find it).
   if (node.name && el.also_named) for (const name of node.also ?? []) el = el.also_named(name);
@@ -346,6 +347,7 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
       handle.document.scrollTarget = null;
       revealing = new Set(pathTo(node, target.id).map((on) => on.id));
       revealIn = scroll;
+      revealBlock = handle.document.scrollBlock;
     }
     el = el.track_scroll(scroll);
     // Where the engine laid its children out, for `getBoundingClientRect` (a menu anchored to one, opened by a key).

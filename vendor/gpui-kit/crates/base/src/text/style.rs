@@ -30,6 +30,14 @@ pub struct TextViewStyle {
     /// show that surface.
     table_background: Option<Hsla>,
     is_dark: bool,
+    /// PERCH: a bar over each code block (its language, then its actions), styled by this
+    /// refinement, as a page's code card draws one; `None` keeps the language in the corner.
+    code_block_bar: Option<StyleRefinement>,
+    /// PERCH: the space between list items, in ems of the body text (0.25 by default).
+    list_item_gap: f32,
+    /// PERCH: tables as wide as their content (a page's `display: block` table), the frame
+    /// still filling the column; rows ruled in the cell border colour, no column dividers.
+    table_fit: bool,
 }
 
 impl PartialEq for TextViewStyle {
@@ -49,6 +57,9 @@ impl PartialEq for TextViewStyle {
             && self.inline_code == other.inline_code
             && self.table_background == other.table_background
             && self.is_dark == other.is_dark
+            && self.code_block_bar == other.code_block_bar
+            && self.list_item_gap == other.list_item_gap
+            && self.table_fit == other.table_fit
     }
 }
 
@@ -92,6 +103,9 @@ impl TextViewStyle {
             },
             table_background: None,
             is_dark,
+            code_block_bar: None,
+            list_item_gap: 0.25,
+            table_fit: false,
         }
     }
 
@@ -186,6 +200,41 @@ impl TextViewStyle {
     pub fn with_table_head(mut self, style: StyleRefinement) -> Self {
         self.table_head = style;
         self
+    }
+
+    /// PERCH: draws a bar over each code block, styled by `style`: the block's language
+    /// (`text` without one) and, where `TextView::code_block_actions` gives them, its actions.
+    pub fn with_code_block_bar(mut self, style: StyleRefinement) -> Self {
+        self.code_block_bar = Some(style);
+        self
+    }
+
+    /// PERCH: the bar over each code block, if one is drawn.
+    pub fn code_block_bar(&self) -> Option<&StyleRefinement> {
+        self.code_block_bar.as_ref()
+    }
+
+    /// PERCH: tables as wide as their content, rows ruled in `table_cell`'s border colour and no
+    /// column dividers (a page's `display: block` table).
+    pub fn with_table_fit(mut self, fit: bool) -> Self {
+        self.table_fit = fit;
+        self
+    }
+
+    /// PERCH: the space between list items, in ems of the body text (a page's `li` margin).
+    pub fn with_list_item_gap(mut self, ems: f32) -> Self {
+        self.list_item_gap = ems;
+        self
+    }
+
+    /// PERCH: the space between list items, in ems of the body text.
+    pub fn list_item_gap(&self) -> f32 {
+        self.list_item_gap
+    }
+
+    /// PERCH: whether tables are as wide as their content.
+    pub fn table_fit(&self) -> bool {
+        self.table_fit
     }
 
     /// Sets the style refinement for each table cell.

@@ -15,3 +15,13 @@ test("a field's caret is at the end of its text, and a full selection starts at 
   field.setSelectionRange(0, 3);
   assert.deepEqual([field.selectionStart, field.selectionEnd], [0, 3]);
 });
+
+test("a message's last block leaves the bottom margin a page lets out of its Markdown", async () => {
+  const { trailingMargin } = await import("../markdown.mjs");
+  assert.equal(trailingMargin("Done.\n\n- a\n- b"), 0.5);
+  assert.equal(trailingMargin("| a |\n| - |\n| b |"), 0.5);
+  assert.equal(trailingMargin("> quoted"), 0.4);
+  assert.equal(trailingMargin("Text\n\n---"), 0.75);
+  assert.equal(trailingMargin("- a\n\nNothing else."), 0);
+  assert.equal(trailingMargin("```\n- not a list\n```"), 0);
+});

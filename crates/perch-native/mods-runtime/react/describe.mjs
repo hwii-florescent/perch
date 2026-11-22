@@ -873,16 +873,14 @@ function describeNode(element, entry, ctx, anc, flags) {
     kids.push(described);
   }
   // A summary that is a list item (WebKit's default; `list-none` or another display takes it away) starts with its
-  // disclosure marker, inside its line as WebKit draws it: a triangle, pointing down while its details is open, and a
-  // space, in the summary's own font.
+  // disclosure marker inside its line, as WebKit's list marker draws it: a triangle, pointing down while its details is
+  // open, in a box as wide as WebKit's (the triangle, (ascent x 2/3 + 1) / 2, and 9 px of the marker's margins).
   if (tag === "summary" && computed.values.display === "list-item" && !/\bnone\b/.test(String(computed.values["list-style-type"] ?? computed.values["list-style"] ?? ""))) {
-    const marker = element.parentElement?.open ? "\u25BE " : "\u25B8 ";
-    if (kids[0]?.kind === "text") {
-      kids[0] = { ...kids[0], text: marker + kids[0].text, ...(kids[0].source !== undefined && { source: marker + kids[0].source }) };
-    } else {
-      kids.unshift({ kind: "text", text: marker });
-      inline = true;
-    }
+    const size = computed.values["font-size"];
+    const marker = { kind: "div", style: { w: Math.round(((ASCENT * size * 2) / 3 + 1) / 2 * 100) / 100 + 9, flex_shrink: 0, text_size: size * 0.6 }, tokens: {}, children: [{ kind: "text", text: element.parentElement?.open ? "\u25BC" : "\u25B6" }] };
+    Object.defineProperty(marker, DISPLAY, { value: "inline-block" });
+    kids.unshift(marker);
+    inline = true;
   }
   // An inline flex box sized by its content (a select's trigger) is as wide as its items' text; its text item (`flex-1 min-w-0
   // truncate`) only shares out the room the box has. The engine sizes the box from items that may shrink to nothing and

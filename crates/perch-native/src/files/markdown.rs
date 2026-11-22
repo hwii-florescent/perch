@@ -184,7 +184,7 @@ fn image_at(s: &str) -> Option<(&str, &str, usize)> {
 
 /// The style of the web's `.message__markdown.file-markdown` (`chat.css`) at `size`, the preview's text size, in the
 /// window's colours.
-fn style(size: f32, rems: f32, line_height: f32, zoom: f32, cx: &App) -> TextViewStyle {
+fn style(size: f32, rems: f32, line_height: f32, zoom: f32, chat: bool, cx: &App) -> TextViewStyle {
     let theme = gpui_base::Theme::global(cx).clone();
     let colors = &theme.tokens.colors;
     // `--surface-0` is the theme's `secondary`, `--overlay-0` its `border` (`mods::theme::apply`).
@@ -234,7 +234,49 @@ fn style(size: f32, rems: f32, line_height: f32, zoom: f32, cx: &App) -> TextVie
         },
         ..Default::default()
     };
-    TextViewStyle::from_theme(&theme)
+    let style = TextViewStyle::from_theme(&theme);
+    // A chat message's code is a card (`CodeBlock.tsx`): a `--surface-1` bar, padded 0.1rem 0.4rem 0.1rem
+    // 0.75rem, with the language in 0.75em `--subtext-0` and a 24 px copy button; its tables are `display: block`
+    // (`chat.css`): as wide as their content on a `--surface-0` card, cells padded 0.35em 0.75em and ruled in
+    // `--surface-1`, no frame or column lines.
+    let style = if chat {
+        let bar_pad = |r: f32| Some(px(r * rem).into());
+        let mut bar = gpui::StyleRefinement::default();
+        bar.background = Some(colors.accent.into());
+        bar.padding = gpui::EdgesRefinement {
+            top: bar_pad(0.1),
+            bottom: bar_pad(0.1),
+            left: bar_pad(0.75),
+            right: bar_pad(0.4),
+        };
+        bar.text.font_size = Some(px(size * 0.75).into());
+        bar.text.font_family = Some(theme.tokens.typography.sans.clone());
+        table.border_widths = gpui::EdgesRefinement {
+            top: Some(px(0.).into()),
+            bottom: Some(px(0.).into()),
+            left: Some(px(0.).into()),
+            right: Some(px(0.).into()),
+        };
+        table.corner_radii = code.corner_radii.clone();
+        let mut cell = gpui::StyleRefinement::default();
+        let (cell_y, cell_x) = (px(0.35 * table_size), px(0.75 * table_size));
+        cell.padding = gpui::EdgesRefinement {
+            top: Some(cell_y.into()),
+            bottom: Some(cell_y.into()),
+            left: Some(cell_x.into()),
+            right: Some(cell_x.into()),
+        };
+        cell.border_color = Some(colors.accent);
+        style
+            .with_code_block_bar(bar)
+            .with_table_fit(true)
+            .with_table_cell(cell)
+            // `li { margin-bottom: 0.2em }`.
+            .with_list_item_gap(0.2)
+    } else {
+        style
+    };
+    style
         .with_table(table)
         .with_table_head(head)
         .with_code_block(code)
@@ -260,6 +302,37 @@ fn style(size: f32, rems: f32, line_height: f32, zoom: f32, cx: &App) -> TextVie
             style.text.font_weight = Some(gpui::FontWeight::BOLD);
             style
         })
+}
+
+/// A chat code card's copy button (`CopyButton` in the web's chat): 24 px, two overlapping squares in
+/// `--subtext-0`, `--surface-1` under the pointer; a press copies the block's code.
+fn copy_button(code: String, zoom: f32, cx: &App) -> AnyElement {
+    let colors = &gpui_base::Theme::global(cx).tokens.colors;
+    let (muted, hover) = (colors.muted_foreground, colors.accent);
+    let square = |x: f32, y: f32| {
+        div()
+            .absolute()
+            .left(px(x * zoom))
+            .top(px(y * zoom))
+            .size(px(8. * zoom))
+            .border_1()
+            .border_color(muted)
+            .rounded(px(2. * zoom))
+    };
+    div()
+        .id("copy-code")
+        .flex_none()
+        .relative()
+        .size(px(24. * zoom))
+        .rounded(px(4. * zoom))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()))
+        })
+        .child(square(9., 6.))
+        .child(square(6., 9.))
+        .into_any_element()
 }
 
 fn open_link(url: &SharedString) {
@@ -293,8 +366,10 @@ fn drawn(
         .try_global::<crate::mods::WindowMods>()
         .map_or(1., |mods| mods.editors.zoom());
     let size = rems * window.rem_size().to_f64() as f32 * zoom;
+    // A chat message (not a file's preview) draws the chat's code cards and tables (`CodeBlock.tsx`, `chat.css`).
+    let chat = !scrolls;
     let view = TextView::markdown(SharedString::from(format!("perch-markdown-{key}")), text)
-        .style(style(size, rems, line_height, zoom, cx))
+        .style(style(size, rems, line_height, zoom, chat, cx))
         .selectable(true)
         // A preview scrolls itself and lays out only the blocks in view: a long document is never laid out whole.
         .scrollable(scrolls)
@@ -306,8 +381,14 @@ fn drawn(
             }))
         })
         .on_link_click(|url, _, _, _| open_link(url))
-        // No language label in a code block's corner: the web's preview draws a plain `pre`.
-        .code_block_actions(|_, _, _| gpui::Empty);
+        // A preview's code is a plain `pre` (no label); a chat message's has a copy button in its bar.
+        .code_block_actions(move |block, _, cx| {
+            if chat {
+                copy_button(block.code().to_string(), zoom, cx)
+            } else {
+                gpui::Empty.into_any_element()
+            }
+        });
     if scrolls {
         div().size_full()
     } else {
