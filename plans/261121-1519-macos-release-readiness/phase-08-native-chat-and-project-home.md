@@ -59,6 +59,21 @@ empty start page, and the chat-related "Open in Perch" hand-offs go nowhere (led
       demand): first draw 309 ms, slowest script render 30.2 ms, 40 messages drawn; an update with one changed
       entry 106 ms median, script render 10.4 ms; every entry new 94 ms, script 10.0 ms. All under the 50 ms render
       budget.
+- [x] Chat scrolling (review finding 5, 2026-11-22; `PERCH_MEASURE=chat`, release, 500 turns, 2,000-line output,
+      a wheel at the transcript). Before: the stock `onScroll` was a wheel handler that called script on every
+      step: a burst of 40 steps of 30 px from the end took 124 script calls and 40 script renders; each crossing of the
+      top added 60 more blocks and none were ever let go, so after 11 pages 560 messages were mounted, a render with
+      that many passed the 50 ms budget (51 to 54 ms, "stopped half-way and starts afresh", the transcript reset) and
+      a burst on the expanded history took 142 to 184 calls, 235 ms to 1.3 s of script. After: the host reads the
+      transcript's position each frame and calls script only when the reader crosses within 200 px of the top or 64 px of
+      the end, or when the drawn window moved (`data-scroll-edges`, `data-keep-place`; `on_scroll_edges`,
+      `keep_place` in gpui-kit); the chat draws a window of at most 120 blocks that slides a page of 30 blocks at a
+      time (`transcript.ts`), and the host keeps the lines in view where they were. The same burst from the end: 5 script
+      calls, 1 render (the one report that the reader left the end); 150 steps of 150 px up through 1,500 blocks: at most
+      80 messages drawn at once, 0 calls once the top is reached, slowest script render 34.9 ms; first draw 302 ms, 40
+      messages, an update 107 ms (script render 10.5 ms), unchanged. `tests/chat_scroll_window.rs`: 0 script calls over
+      50 wheel steps away from the edges (150 without the host path), 10 (one request and its renders) for the step
+      that reaches the page above, the row in view stays within 4 px, 0 for 120 steps against the top.
 - [x] Window tests: `chat_window` (no core) and `chat_live_window` (haiku, `PERCH_LIVE_AGENT=1`: send, queue,
       question card, Terminal and back), 4dc20849. Live passed 4 of the last 4 runs, about 35 s each.
 - [x] B4 rest: the hand-offs are gone (2eb29b1d); those pages say they are in the web app.

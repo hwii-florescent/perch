@@ -351,6 +351,19 @@ test("a box over the page takes the wheel: an overlay root and a pointer-taking 
   assert.equal(wheelOn({ id: 4 }, false), false, "a plain box");
 });
 
+test("a scroll area that asks for `data-scroll-edges` is watched by the host, not called for each wheel step", () => {
+  const built = (attrs) => {
+    const { kit, handlers } = recordingKit();
+    const area = toGpui({ kind: "div", id: 7, children: [], style: { overflow_y: "scroll" }, events: ["scroll"], meta: { tag: "div", attrs } }, kit, { document: null }, files).record;
+    return { keys: [...handlers.keys()].filter((key) => key.endsWith(":on_scroll_wheel") || key.endsWith(":on_scroll_edges")), area };
+  };
+  assert.deepEqual(built({}).keys, ["~7:on_scroll_wheel"], "a plain listener is called for each wheel step");
+  const watched = built({ "data-scroll-edges": "", "data-keep-place": "b12" });
+  assert.deepEqual(watched.keys, ["~7:on_scroll_edges"], "a watched area runs no script per wheel step");
+  assert.deepEqual(watched.area.styles.find(([name]) => name === "keep_place"), ["keep_place", "b12"], "and keeps its place when the token changes");
+  assert.equal(built({}).area.styles.some(([name]) => name === "keep_place"), false);
+});
+
 /** A gpui-kit stand-in with `reuse`: each element has an id, and the elements of the published description can be
  * taken into the next one (`commit` publishes, as the engine's view does). */
 function retainingKit() {

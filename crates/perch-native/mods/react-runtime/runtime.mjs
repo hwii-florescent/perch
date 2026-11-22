@@ -17842,9 +17842,11 @@ function H2(n, a, r, i, s, c, f, d, p, g, b) {
   const w = n.style.overflow_x === "scroll" || n.style.overflow_y === "scroll";
   n.style.overflow_x === "scroll" && n.meta.attrs["data-edge-fades"] !== void 0 && (E = E.edge_fades());
   const h = s && !n.pointer_none || n.blocks_pointer;
-  if ((w && Li.has(n) || h) && (E = E.on_scroll_wheel((C, R) => R.stop_propagation?.())), w && N.has("scroll") && (E = E.on_scroll_wheel((C, R) => {
+  if ((w && Li.has(n) || h) && (E = E.on_scroll_wheel((C, R) => R.stop_propagation?.())), w && N.has("scroll") && (n.meta.attrs["data-scroll-edges"] !== void 0 ? E = E.on_scroll_edges((C) => {
+    r.dispatch(n.id, "scroll", {}), C.notify();
+  }) : E = E.on_scroll_wheel((C, R) => {
     r.dispatch(n.id, "scroll", {}), R.notify();
-  })), w || Li.has(n)) for (const C of n.children ?? []) C.kind !== "text" && Li.add(C);
+  })), w && n.meta.attrs["data-keep-place"] !== void 0 && (E = E.keep_place(String(n.meta.attrs["data-keep-place"]))), w || Li.has(n)) for (const C of n.children ?? []) C.kind !== "text" && Li.add(C);
   n.kind === "input" && !n.disabled && (E = E.on_mouse_down("left", (C, R) => {
     C.bounds && r.setBounds(n.id, C.bounds), r.focus(n.id), R.notify();
   }));

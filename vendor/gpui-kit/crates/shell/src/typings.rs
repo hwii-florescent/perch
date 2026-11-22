@@ -1525,6 +1525,20 @@ const ELEMENT_METHODS: &str = r#"    /**
      */
     edge_fades<Self extends Element>(this: Self, value?: boolean): Self;
     /**
+     * PERCH: on a scroll area tracked with `track_scroll`: `handler(cx)` once each time the area's position
+     * crosses within 200 px of its top or 64 px of its end (either way), and once after its place was kept
+     * (`keep_place`). The host reads the position each frame, so a wheel step, a scrollbar drag and a
+     * `scrollTop` write are all seen, and none runs script unless an edge is crossed.
+     */
+    on_scroll_edges<Self extends Element>(this: Self, handler: (cx: Context) => void): Self;
+    /**
+     * PERCH: on a scroll area tracked with `track_scroll`: when `token` differs from the last frame's, content
+     * was added or removed above the viewport, and the host scrolls by what the area's extent changed so the
+     * same lines stay in view (not while the area is held at its end or an element is being revealed in it).
+     * The token is changed only by a change at the top, never by one at the end.
+     */
+    keep_place<Self extends Element>(this: Self, token: string): Self;
+    /**
      * PERCH: names this element as a hover group: a descendant's
      * `group_hover(name, ...)` styles apply while the pointer is over it.
      */
@@ -4054,6 +4068,7 @@ mod tests {
         "on_mouse_down_out",
         "on_drop",
         "on_scroll_wheel",
+        "on_scroll_edges", // PERCH: a scroll area's edges, reported by the host.
         "on_action",
         "key_context",
         "image",
@@ -4069,6 +4084,7 @@ mod tests {
         "also_named",   // PERCH: one more name a test reads the box by (`probe`).
         "unprobed",     // PERCH: kept out of the probe (`probe`).
         "edge_fades",   // PERCH: a scroll area's edge fades and chevrons.
+        "keep_place",   // PERCH: a scroll area keeps its place when its top changes.
         "on_item_click",
         "on_item_secondary_click",
         "on_change",

@@ -352,7 +352,14 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
   - `vendor/gpui-kit/crates/shell/src/metrics.rs`,
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs` and
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/scheduler.rs`: `script_time`, all time the
-    main thread spent running script, each entry counted once.
+    main thread spent running script, each entry counted once, and `script_calls`, how many
+    entries there were.
+  - `vendor/gpui-kit/crates/shell/src/materialize.rs`,
+    `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs` and
+    `vendor/gpui-kit/crates/shell/src/typings.rs`: `on_scroll_edges` and `keep_place`, a tracked
+    scroll area the host reads each frame: its handler runs once when the position crosses near its
+    top or end, not for each wheel step, and the area scrolls by what its extent changed when its
+    place token does, so the lines in view stay put.
   - `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs`: `collect_between_frames`, a
     collection of the script heap between frames once it has grown by half, with QuickJS's own
     trigger moved past it, so a collection does not use up a render's time budget.

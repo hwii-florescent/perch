@@ -34,9 +34,13 @@ inside `mods/`.
   a 40-session sidebar costs ~20-50 ms. Consequences:
   - no work per pointer move in script: hover, drag following and scrolling must be done by the
     Rust side (GPUI hover styles, `tab_drag.rs`, native scroll) with **zero script renders**
-    (`tests/mods_responsive.rs` asserts hover). One bounded exception: during a tab drag **no
-    screen other than the strip and its ghost re-renders**, and their script stays under 4 ms a
-    move with 20 tabs (`tests/tab_order_window.rs`, release);
+    (`tests/mods_responsive.rs` asserts hover). A plain `onScroll` is a script call per wheel step: use it only
+    where the list must follow every position. A scroll area whose script only needs to know it came near an edge
+    (the chat transcript's older pages) sets `data-scroll-edges`: the host reads the position each frame and calls
+    `onScroll` only when an edge is crossed, and `data-keep-place={token}` keeps the lines in view where they were
+    when content above changes (`tests/chat_scroll_window.rs` counts script calls over a wheel burst: zero away from
+    the edges). One bounded exception: during a tab drag **no screen other than the strip and its ghost
+    re-renders**, and their script stays under 4 ms a move with 20 tabs (`tests/tab_order_window.rs`, release);
   - keep props small and stable; memoise rows; never send a whole store to a screen per tick;
   - measure with `tests/screen_engine_measure.rs` before and after anything on a hot path.
 - The core owns every fact (sessions, their order, state, cwd). Unknown is shown as unknown,

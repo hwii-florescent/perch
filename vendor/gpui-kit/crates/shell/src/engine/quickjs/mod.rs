@@ -4189,6 +4189,28 @@ impl ShellRuntime {
         self.callbacks.borrow().get(id)?.application.as_ref().map(|app| app.id())
     }
 
+    /// PERCH: a scroll area the host watches (`on_scroll_edges`) crossed an edge or changed its place.
+    pub(crate) fn dispatch_scroll_edges(self: &Rc<Self>, id: CallbackId, window: &mut Window, cx: &mut App) {
+        let Some(entry) = self.callbacks.borrow().get(id) else { return };
+        if entry.application.as_ref().is_some_and(|application| !application.is_active()) {
+            return;
+        }
+        let Some(view) = entry.live_view() else { return };
+        let policy = view.as_ref().map(|view| view.read(cx).policy())
+            .unwrap_or_else(crate::policy::default);
+        let (_guard, generation) = scope::enter_with_application(
+            self, window, cx, ScopePhase::Event, view, policy, entry.application.clone(),
+        );
+        let result = self.with_js(|ctx| {
+            let handler = entry.value.clone().restore(ctx)?;
+            handler.call::<_, ()>((context_object(ctx, ContextBinding::Call(generation))?,))
+        });
+        if let Err(error) = result {
+            tracing::error!("error in scroll edges handler: {error}");
+        }
+        scheduler::drain_runtime_jobs(self, window, cx);
+    }
+
     pub(crate) fn dispatch_size_change(
         self: &Rc<Self>,
         id: CallbackId,
@@ -7449,6 +7471,7 @@ impl ShellRuntime {
                 "on_mouse_down_out",
                 "on_drop",
                 "on_scroll_wheel",
+                "on_scroll_edges", // PERCH: a scroll area's edges, reported by the host (`on_scroll_edges`).
                 "on_action",
                 "key_context",
                 "aria_level",
@@ -7459,6 +7482,7 @@ impl ShellRuntime {
                 "also_named",   // PERCH: one more name a test reads the box by (`probe`).
                 "unprobed",     // PERCH: kept out of the probe (`probe`).
                 "edge_fades",   // PERCH: a scroll area's edge fades and chevrons.
+                "keep_place",   // PERCH: a scroll area keeps its place when its top changes (`keep_place`).
                 "on_item_click",
                 "on_item_secondary_click",
                 "on_change",
@@ -8486,6 +8510,7 @@ impl ShellRuntime {
             | "on_mouse_down_out"
             | "on_drop"
             | "on_scroll_wheel"
+            | "on_scroll_edges" // PERCH: a scroll area's edges, reported by the host.
             | "tab_bar"
             | "empty_group"
             | "drop_indicator"
@@ -8552,6 +8577,7 @@ impl ShellRuntime {
             | "also_named" // PERCH: one more test name.
             | "unprobed" // PERCH: kept out of the probe.
             | "edge_fades" // PERCH: a scroll area's edge fades and chevrons.
+            | "keep_place" // PERCH: a scroll area keeps its place when its top changes.
             | "tab_index"
             | "tab_stop"
             | "href"
@@ -8615,6 +8641,7 @@ impl ShellRuntime {
                     "also_named" => "also_named", // PERCH: one more test name.
                     "unprobed" => "unprobed", // PERCH: kept out of the probe.
                     "edge_fades" => "edge_fades", // PERCH: a scroll area's edge fades and chevrons.
+                    "keep_place" => "keep_place", // PERCH: a scroll area keeps its place when its top changes.
                     "tab_index" => "tab_index",
                     "tab_stop" => "tab_stop",
                     "id" => "id",
@@ -10488,6 +10515,7 @@ fn callback_op_name(method: &str) -> Option<&'static str> {
         "on_mouse_down_out" => "on_mouse_down_out",
         "on_drop" => "on_drop",
         "on_scroll_wheel" => "on_scroll_wheel",
+        "on_scroll_edges" => "on_scroll_edges", // PERCH: a scroll area's edges, reported by the host.
         "on_item_click" => "on_item_click",
         "on_item_secondary_click" => "on_item_secondary_click",
         "on_resize" => "on_resize",

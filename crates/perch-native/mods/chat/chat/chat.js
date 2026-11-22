@@ -27,7 +27,7 @@ import { TurnDiffRollup } from "./TurnDiffRollup.js";
 import { OlderHistoryRow } from "./OlderHistoryRow.js";
 import { ModelPicker, OptionLabels } from "./OptionLabels.js";
 import { SubagentRoster } from "./SubagentRoster.js";
-import { blocksOf, extraFor, RENDERED, windowStart } from "./transcript.js";
+import { blocksOf, slid, windowAround, windowOf } from "./transcript.js";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard.js";
 import { ContextRing } from "./ContextRing.js";
 import { FolderIcon } from "./icons.js";
@@ -149,24 +149,28 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         const message = block.kind === "message" ? messages.get(block.id) : undefined;
         return message?.role === "user" ? [{ id: message.id, text: block.kind === "message" && block.sender ? senderTitle(block.sender) : message.text }] : [];
     }), [blocks, messages]);
-    // Only the newest blocks are drawn (`RENDERED`); "Show earlier", or scrolling near the top, draws more above them
-    // and keeps the reader's line where it was.
-    const [extra, setExtra] = useState(0);
-    const from = windowStart(blocks.length, extra);
+    // Only a window of the blocks is drawn (`transcript.ts`): the newest at first; "Show earlier" or scrolling near the top
+    // draws a page more above and, past `WINDOW`, lets go of the far end. The reader's line stays where it was (the web
+    // by the list's height, the native host by `data-keep-place`).
+    const [win, setWin] = useState(null);
+    const { from, to } = windowOf(blocks, win);
+    const atEnd = to >= blocks.length;
     const keepPlace = useRef(null);
     const pendingJump = useRef(null);
-    const showEarlier = () => {
+    const moveWindow = (next) => {
         const el = list.current;
         keepPlace.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
-        setExtra((value) => value + RENDERED);
+        setWin(next);
     };
+    const showEarlier = () => { const next = slid(blocks, { from, to }, { nearTop: true, nearEnd: false, upper: true }); if (next !== undefined)
+        moveWindow(next); };
     const jump = (id) => {
         atBottom.current = false;
-        // A row above the drawn window (an older prompt, a find hit) is drawn first, then scrolled to.
+        // A row outside the drawn window (an older prompt, a find hit) is drawn first, then scrolled to.
         const at = blocks.findIndex((block) => block.id === id);
-        if (at >= 0 && at < from) {
+        if (at >= 0 && (at < from || at >= to)) {
             pendingJump.current = id;
-            setExtra(extraFor(blocks.length, at));
+            setWin(windowAround(blocks, at));
             return;
         }
         list.current?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
@@ -179,9 +183,12 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
             el.scrollTop = before.top + el.scrollHeight - before.height;
         const id = pendingJump.current;
         pendingJump.current = null;
+        // "↓ Bottom" from a window that does not reach the newest messages: the newest are drawn now, scroll to them.
+        if (atBottom.current && !before && !id && el)
+            el.scrollTop = el.scrollHeight;
         if (id)
             list.current?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
-    }, [from]);
+    }, [from, to]);
     useEffect(() => { if (current)
         jump(current); }, [current, findIndex]);
     const optionChange = chat.options ? { enabled: controlling && connected && !exited, busy: chat.options.changing, apply: (option, value) => { if (option === "mode" && value === "full-access")
@@ -238,12 +245,20 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                     _jsx("div", {
                         className: cn("chat__list", CHAT_LIST),
                         ref: list,
-                        onScroll: () => { if (list.current) {
-                            atBottom.current = list.current.scrollHeight - list.current.scrollTop - list.current.clientHeight < 64;
+                        "data-scroll-edges": "",
+                        "data-keep-place": win?.first ?? "end",
+                        // The native host calls this only when the reader came near an edge or the window moved, not for each wheel step.
+                        onScroll: () => {
+                            const el = list.current;
+                            if (!el)
+                                return;
+                            const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+                            atBottom.current = nearEnd && atEnd;
                             setShowBottom(!atBottom.current);
-                            if (from > 0 && list.current.scrollTop < 200 && !keepPlace.current)
-                                showEarlier();
-                        } },
+                            const next = slid(blocks, { from, to }, { nearTop: el.scrollTop < 200, nearEnd, upper: el.scrollTop < (el.scrollHeight - el.clientHeight) / 2 });
+                            if (next !== undefined && !keepPlace.current)
+                                moveWindow(next);
+                        },
                         children: _jsxs("div", {
                             className: cn(CHAT_COLUMN, "gap-3"),
                             children: [
@@ -270,7 +285,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                         "."
                                     ]
                                 }),
-                                blocks.slice(from).map((block) => {
+                                blocks.slice(from, to).map((block) => {
                                     const row = block.kind === "run" ? _jsx(RunRow, {
                                         run: block,
                                         find: mark(block.id)
@@ -296,7 +311,17 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                                 cards: rollups.card
                                             }, `${diff.turn}:rollup`))] }, block.id) : row;
                                 }),
-                                lastTurn && chat.workspaceId && _jsx(ChangedFiles, {
+                                !atEnd && _jsx("div", {
+                                    className: "flex min-h-6 items-center justify-center text-[12px] text-subtext-0",
+                                    children: _jsx("button", {
+                                        type: "button",
+                                        onClick: () => moveWindow(slid(blocks, { from, to }, { nearTop: false, nearEnd: true, upper: false }) ?? null),
+                                        "data-testid": "native-cli-later",
+                                        className: "cursor-pointer rounded-ui bg-transparent px-2 py-0.5 text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg",
+                                        children: "Show later messages"
+                                    })
+                                }),
+                                atEnd && lastTurn && chat.workspaceId && _jsx(ChangedFiles, {
                                     turn: lastTurn,
                                     load: chat.loadTurnDiff
                                 }),
@@ -395,7 +420,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                     showBottom && _jsx("button", {
                         className: cn("scroll-bottom-pill", SCROLL_PILL),
                         type: "button",
-                        onClick: () => { atBottom.current = true; setShowBottom(false); if (list.current)
+                        onClick: () => { atBottom.current = true; setShowBottom(false); if (!atEnd)
+                            setWin(null); if (list.current)
                             list.current.scrollTop = list.current.scrollHeight; },
                         children: "\u2193 Bottom"
                     })

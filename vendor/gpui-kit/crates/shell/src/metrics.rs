@@ -61,9 +61,16 @@ pub struct RuntimeMetrics {
     structure_repeats: u64,
     structure_changes: u64,
     script_time: Duration,
+    script_calls: u64,
 }
 
 impl RuntimeMetrics {
+    /// PERCH: how many times script was entered from outside (a render, an event, a timer, a promise
+    /// continuation); nested entries count once. A scroll the host handles itself adds none.
+    pub fn script_calls(&self) -> u64 {
+        self.script_calls
+    }
+
     /// PERCH: all time spent running script on the main thread, whatever entered it (a render, an
     /// event, a timer, a promise continuation, a call from inside a frame): nested entries count once.
     pub fn script_time(&self) -> Duration {
@@ -216,6 +223,7 @@ impl RuntimeMetrics {
                 .structure_changes
                 .saturating_sub(earlier.structure_changes),
             script_time: self.script_time.saturating_sub(earlier.script_time),
+            script_calls: self.script_calls.saturating_sub(earlier.script_calls),
         }
     }
 }
@@ -244,6 +252,7 @@ pub(crate) struct Metrics {
     structure_repeats: Cell<u64>,
     structure_changes: Cell<u64>,
     script_nanos: Cell<u64>,
+    script_calls: Cell<u64>,
     script_depth: Cell<u32>,
 }
 
@@ -256,6 +265,7 @@ impl Metrics {
         let result = call();
         self.script_depth.set(depth);
         if depth == 0 {
+            self.script_calls.set(self.script_calls.get() + 1);
             self.script_nanos
                 .set(self.script_nanos.get() + elapsed_nanos(started));
         }
@@ -348,6 +358,7 @@ impl Metrics {
             structure_repeats: self.structure_repeats.get(),
             structure_changes: self.structure_changes.get(),
             script_time: Duration::from_nanos(self.script_nanos.get()),
+            script_calls: self.script_calls.get(),
         }
     }
 }

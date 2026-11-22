@@ -12,7 +12,10 @@
 //! a streamed update, each script render under 50 ms. `PERCH_MEASURE=chat` measures only that.
 
 use futures::channel::mpsc::unbounded;
-use gpui::{px, size, AppContext as _, HeadlessAppContext, Window, WindowHandle};
+use gpui::{
+    point, px, size, AppContext as _, HeadlessAppContext, PlatformInput, ScrollDelta, ScrollEvent, Window,
+    WindowHandle,
+};
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
 use perch_native::client::Update;
@@ -259,6 +262,77 @@ fn chat_budget(rig: &mut Rig, sessions: usize) {
         );
     }
     let _ = whole_slowest;
+    wheel_bursts(rig);
+}
+
+/// One wheel step of `dy` pixels (positive is towards older messages) over the transcript, then a frame.
+fn wheel(rig: &mut Rig, at: gpui::Point<gpui::Pixels>, dy: f32) {
+    rig.cx
+        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    rig.cx.advance_clock(POLL);
+    rig.cx.run_until_parked();
+    rig.draw_frame(false);
+}
+
+/// Wheel bursts over the long transcript: from the end, up through the history a long way, and inside the window that
+/// is then drawn. Prints what each burst cost in script (calls into it, time, renders) and how many messages stay
+/// drawn. The host scrolls the transcript itself, so a burst that crosses no edge runs no script; crossing the top
+/// asks for the next page once, and what is drawn stays within the window.
+fn wheel_bursts(rig: &mut Rig) {
+    let at = {
+        let records = probe::records();
+        let chat = records
+            .values()
+            .find(|r| r.name == "native-cli-chat" || r.name.ends_with(":native-cli-chat"))
+            .expect("the chat is drawn");
+        chat.bounds.center()
+    };
+    let drawn = || {
+        probe::records().keys().filter(|k| k.contains("copy-message")).count()
+    };
+    let burst = |rig: &mut Rig, name: &str, steps: usize, dy: f32| {
+        let before = rig.metrics();
+        let t = Instant::now();
+        for _ in 0..steps {
+            wheel(rig, at, dy);
+        }
+        let spent = rig.metrics().since(&before);
+        let took = t.elapsed();
+        rig.settle();
+        println!(
+            "chat wheel burst, {name}: {steps} steps of {dy} px in {}: {} script calls, script {}, {} script renders (slowest {}); {} messages drawn",
+            ms(took),
+            spent.script_calls(),
+            ms(spent.script_time()),
+            spent.script_renders(),
+            ms(spent.slowest_script_render()),
+            drawn()
+        );
+        spent
+    };
+    // The transcript is pinned to its end: a short burst up from there.
+    burst(rig, "from the end", 40, 30.);
+    // Towards older messages for a long way: each page is one request, and what stays drawn is bounded.
+    let mut most = 0;
+    for round in 0..6 {
+        burst(rig, &format!("up through the history, round {round}"), 150, 150.);
+        most = most.max(drawn());
+    }
+    // Back down a good way, then a burst that crosses no edge.
+    burst(rig, "back down", 150, -150.);
+    let spent = burst(rig, "inside the window", 40, 30.);
+    println!("chat wheel burst: {} script calls over 40 wheel steps inside the window; most messages drawn at once {most}", spent.script_calls());
+    assert!(most <= 150, "the drawn window stays bounded ({most} messages drawn)");
 }
 
 fn rss_mb() -> f64 {

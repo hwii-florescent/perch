@@ -377,7 +377,15 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   if ((scroller && IN_SCROLL.has(node)) || covers) el = el.on_scroll_wheel((_event, cx) => cx.stop_propagation?.());
   // `onScroll`: a wheel step over a scroll area that listens is its `scroll` event. The boxes the listener reads
   // (`getBoundingClientRect`) are the last frame's, so they show the area one step behind.
-  if (scroller && events.has("scroll")) el = el.on_scroll_wheel((_event, cx) => { handle.dispatch(node.id, "scroll", {}); cx.notify(); });
+  // `data-scroll-edges` (a long list that only needs to know it came near an edge): the host reads the position each
+  // frame and `scroll` is dispatched only when an edge was crossed or the place was kept, so a wheel burst runs no
+  // script. `data-keep-place={token}`: when the token changes, content above the viewport changed and the host keeps
+  // the lines in view where they were.
+  if (scroller && events.has("scroll")) {
+    if (node.meta.attrs["data-scroll-edges"] !== undefined) el = el.on_scroll_edges((cx) => { handle.dispatch(node.id, "scroll", {}); cx.notify(); });
+    else el = el.on_scroll_wheel((_event, cx) => { handle.dispatch(node.id, "scroll", {}); cx.notify(); });
+  }
+  if (scroller && node.meta.attrs["data-keep-place"] !== undefined) el = el.keep_place(String(node.meta.attrs["data-keep-place"]));
   if (scroller || IN_SCROLL.has(node)) for (const child of node.children ?? []) if (child.kind !== "text") IN_SCROLL.add(child);
 
   // A press on a text field puts the keyboard in it, as a browser does, and keeps its box (a list anchored to it).

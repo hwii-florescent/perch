@@ -25,7 +25,7 @@ import { TurnDiffRollup } from "./TurnDiffRollup";
 import { OlderHistoryRow } from "./OlderHistoryRow";
 import { ModelPicker, OptionLabels, type OptionChange } from "./OptionLabels";
 import { SubagentRoster } from "./SubagentRoster";
-import { blocksOf, extraFor, RENDERED, windowStart } from "./transcript";
+import { blocksOf, slid, windowAround, windowOf, type DrawnWindow } from "./transcript";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard";
 import { ContextRing } from "./ContextRing";
 import { FolderIcon } from "./icons";
@@ -117,22 +117,25 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     const message = block.kind === "message" ? messages.get(block.id) : undefined;
     return message?.role === "user" ? [{ id: message.id, text: block.kind === "message" && block.sender ? senderTitle(block.sender) : message.text }] : [];
   }), [blocks, messages]);
-  // Only the newest blocks are drawn (`RENDERED`); "Show earlier", or scrolling near the top, draws more above them
-  // and keeps the reader's line where it was.
-  const [extra, setExtra] = useState(0);
-  const from = windowStart(blocks.length, extra);
+  // Only a window of the blocks is drawn (`transcript.ts`): the newest at first; "Show earlier" or scrolling near the top
+  // draws a page more above and, past `WINDOW`, lets go of the far end. The reader's line stays where it was (the web
+  // by the list's height, the native host by `data-keep-place`).
+  const [win, setWin] = useState<DrawnWindow | null>(null);
+  const { from, to } = windowOf(blocks, win);
+  const atEnd = to >= blocks.length;
   const keepPlace = useRef<{ height: number; top: number } | null>(null);
   const pendingJump = useRef<string | null>(null);
-  const showEarlier = () => {
+  const moveWindow = (next: DrawnWindow | null) => {
     const el = list.current;
     keepPlace.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
-    setExtra((value) => value + RENDERED);
+    setWin(next);
   };
+  const showEarlier = () => { const next = slid(blocks, { from, to }, { nearTop: true, nearEnd: false, upper: true }); if (next !== undefined) moveWindow(next); };
   const jump = (id: string) => {
     atBottom.current = false;
-    // A row above the drawn window (an older prompt, a find hit) is drawn first, then scrolled to.
+    // A row outside the drawn window (an older prompt, a find hit) is drawn first, then scrolled to.
     const at = blocks.findIndex((block) => block.id === id);
-    if (at >= 0 && at < from) { pendingJump.current = id; setExtra(extraFor(blocks.length, at)); return; }
+    if (at >= 0 && (at < from || at >= to)) { pendingJump.current = id; setWin(windowAround(blocks, at)); return; }
     list.current?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
   };
   useLayoutEffect(() => {
@@ -142,8 +145,10 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     if (before && el) el.scrollTop = before.top + el.scrollHeight - before.height;
     const id = pendingJump.current;
     pendingJump.current = null;
+    // "↓ Bottom" from a window that does not reach the newest messages: the newest are drawn now, scroll to them.
+    if (atBottom.current && !before && !id && el) el.scrollTop = el.scrollHeight;
     if (id) list.current?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
-  }, [from]);
+  }, [from, to]);
   useEffect(() => { if (current) jump(current); }, [current, findIndex]);
   const optionChange: OptionChange | undefined = chat.options ? { enabled: controlling && connected && !exited, busy: chat.options.changing, apply: (option, value) => { if (option === "mode" && value === "full-access") setConfirmFull(true); else void chat.options?.change(option, value); } } : undefined;
   const canCompose = connected && controlling && snapshot !== null;
@@ -167,7 +172,17 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
       onStep={(delta) => setFindIndex((value) => value + delta)} onClose={() => { setFind(null); field.current?.focus(); }} />}
     <div className={cn("chat__list-container", CHAT_LIST_CONTAINER)}>
       <MessageRail prompts={prompts} onJump={jump} />
-      <div className={cn("chat__list", CHAT_LIST)} ref={list} onScroll={() => { if (list.current) { atBottom.current = list.current.scrollHeight - list.current.scrollTop - list.current.clientHeight < 64; setShowBottom(!atBottom.current); if (from > 0 && list.current.scrollTop < 200 && !keepPlace.current) showEarlier(); } }}>
+      <div className={cn("chat__list", CHAT_LIST)} ref={list} data-scroll-edges="" data-keep-place={win?.first ?? "end"}
+        // The native host calls this only when the reader came near an edge or the window moved, not for each wheel step.
+        onScroll={() => {
+          const el = list.current;
+          if (!el) return;
+          const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+          atBottom.current = nearEnd && atEnd;
+          setShowBottom(!atBottom.current);
+          const next = slid(blocks, { from, to }, { nearTop: el.scrollTop < 200, nearEnd, upper: el.scrollTop < (el.scrollHeight - el.clientHeight) / 2 });
+          if (next !== undefined && !keepPlace.current) moveWindow(next);
+        }}>
         <div className={cn(CHAT_COLUMN, "gap-3")}>
         {from > 0 ? <div className="flex min-h-6 items-center justify-center text-[12px] text-subtext-0">
           <button type="button" onClick={showEarlier} data-testid="native-cli-earlier" className="cursor-pointer rounded-ui bg-transparent px-2 py-0.5 text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg">Show earlier messages</button>
@@ -175,7 +190,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
           : snapshot?.canLoadOlder ? <OlderHistoryRow older={chat.older} />
           : snapshot?.truncated && <p className={HINT}>Showing recent messages. The complete conversation remains in the CLI.</p>}
         {snapshot && !snapshot.messages.length && <p className={HINT}>Start a conversation with {PROVIDER_NAME[providerId] ?? "Pi"}.</p>}
-        {blocks.slice(from).map((block) => {
+        {blocks.slice(from, to).map((block) => {
           const row = block.kind === "run" ? <RunRow key={block.id} run={block} find={mark(block.id)} />
             : block.sender && messages.get(block.id) ? <SenderCard key={block.id} envelope={block.sender} blockId={block.id} turn={block.turn} onOpen={chat.openSession} />
             : messages.get(block.id) && <NativeMessage key={block.id} message={messages.get(block.id)!} streaming={!!block.live} turn={block.turn} find={mark(block.id)} fileLinkScope={chat.fileLinks} />;
@@ -184,7 +199,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
           const groups = rosters.get(block.id);
           return diffs?.length || groups?.length ? <Fragment key={block.id}>{row}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}</Fragment> : row;
         })}
-        {lastTurn && chat.workspaceId && <ChangedFiles turn={lastTurn} load={chat.loadTurnDiff} />}
+        {!atEnd && <div className="flex min-h-6 items-center justify-center text-[12px] text-subtext-0"><button type="button" onClick={() => moveWindow(slid(blocks, { from, to }, { nearTop: false, nearEnd: true, upper: false }) ?? null)} data-testid="native-cli-later" className="cursor-pointer rounded-ui bg-transparent px-2 py-0.5 text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg">Show later messages</button></div>}
+        {atEnd && lastTurn && chat.workspaceId && <ChangedFiles turn={lastTurn} load={chat.loadTurnDiff} />}
         <Receipts items={receipts} />
         {chat.ranCommand && !error && <div className={ROW} role="status" data-testid="native-cli-command-ran"><span className="min-w-0 truncate">Ran <code>{chat.ranCommand}</code> in the CLI. Its output is in Terminal.</span>
           <button type="button" className={cn(buttonClass({ size: "sm" }), "ml-auto")} onClick={chat.dismissRanCommand}>Dismiss</button></div>}
@@ -209,7 +225,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         </article>}
         </div>
       </div>
-      {showBottom && <button className={cn("scroll-bottom-pill", SCROLL_PILL)} type="button" onClick={() => { atBottom.current = true; setShowBottom(false); if (list.current) list.current.scrollTop = list.current.scrollHeight; }}>↓ Bottom</button>}
+      {showBottom && <button className={cn("scroll-bottom-pill", SCROLL_PILL)} type="button" onClick={() => { atBottom.current = true; setShowBottom(false); if (!atEnd) setWin(null); if (list.current) list.current.scrollTop = list.current.scrollHeight; }}>↓ Bottom</button>}
     </div>
     {error && <div className="terminal__cli-error" role="alert">{error} {!snapshot && !exited && <button type="button" onClick={chat.reconnect}>Reconnect UI</button>}</div>}
     <div className="shrink-0 px-4 pt-1 pb-3">

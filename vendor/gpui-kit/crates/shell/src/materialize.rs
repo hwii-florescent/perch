@@ -383,6 +383,10 @@ struct Behavior {
     on_drop: Option<CallbackId>,
     /// Wheel and trackpad scrolling over this element.
     on_scroll_wheel: Option<CallbackId>,
+    /// PERCH: a tracked scroll area's edges, read by the host each frame (`on_scroll_edges`).
+    on_scroll_edges: Option<CallbackId>,
+    /// PERCH: a tracked scroll area keeps its place when this token changes (`keep_place`).
+    keep_place: Option<SharedString>,
     /// Handlers for named actions, one entry per action listened for.
     ///
     /// A list because an element that responds to actions usually responds to
@@ -2145,6 +2149,7 @@ fn warn_unhonoured_input(component: &Component, behavior: &Behavior) {
         ("on_mouse_up", !behavior.on_mouse_up.is_empty()),
         ("on_mouse_down_out", behavior.on_mouse_down_out.is_some()),
         ("on_scroll_wheel", behavior.on_scroll_wheel.is_some()),
+        ("on_scroll_edges", behavior.on_scroll_edges.is_some()),
         ("on_action", !behavior.on_action.is_empty()),
         ("key_context", behavior.key_context.is_some()),
     ];
@@ -2269,6 +2274,8 @@ fn flex_element(
         && behavior.on_mouse_up.is_empty()
         && behavior.on_mouse_down_out.is_none()
         && behavior.on_scroll_wheel.is_none()
+        && behavior.on_scroll_edges.is_none()
+        && behavior.keep_place.is_none()
         && behavior.on_action.is_empty()
         && behavior.key_context.is_none()
         && !behavior.scroll_x
@@ -2368,6 +2375,7 @@ fn flex_element(
                 .into_any_element(),
             (false, false) => stateful.into_any_element(),
         };
+        let element = watch_scroll(element, &identity, &behavior, scroll_handle.as_ref(), runtime, window, cx);
         return observe_size(element, identity, behavior.on_size_change, runtime, window, cx);
     }
     // The scroll position lives in window element state under this element's
@@ -2399,11 +2407,127 @@ fn flex_element(
     {
         children.push(fades);
     }
-    let element = observe_size(finish(stateful, refinement, children), identity, behavior.on_size_change, runtime, window, cx);
+    let element = finish(stateful, refinement, children);
+    let element = watch_scroll(element, &identity, &behavior, scroll_handle.as_ref(), runtime, window, cx);
+    let element = observe_size(element, identity, behavior.on_size_change, runtime, window, cx);
     if observed {
         crate::measure::observe(seen, element)
     } else {
         element
+    }
+}
+
+/// PERCH: how near its top (`on_scroll_edges`) and its end the host reports a scroll area, in logical pixels.
+/// ponytail: fixed at the chat transcript's own thresholds; a second user would pass them as arguments.
+const EDGE_TOP: f32 = 200.;
+const EDGE_END: f32 = 64.;
+
+/// What `ScrollWatch` saw last frame.
+#[derive(Clone, PartialEq)]
+struct WatchedScroll {
+    near_top: bool,
+    near_end: bool,
+    place: Option<SharedString>,
+}
+
+/// PERCH: watches a tracked scroll area from the host, so a script is not called for each wheel step
+/// (`on_scroll_edges`, `keep_place`). Each frame, once the area is laid out, it reads the area's position:
+/// when it crossed within `EDGE_TOP` of its top or `EDGE_END` of its end, or its place token changed, the
+/// handler is called once, after the frame. A changed token means content was added or removed above the
+/// viewport: the area scrolls by what its extent changed, so the same lines stay where they were.
+/// ponytail: that correction lands one frame after the content does (the area has laid out by the time it
+/// is known); doing it inside the area's own layout (as `hold_bottom` does) needs a patch to gpui-pre.
+struct ScrollWatch {
+    element: AnyElement,
+    area: crate::entities::PlainScrollHandle,
+    last: Rc<RefCell<Option<WatchedScroll>>>,
+    callback: Option<CallbackId>,
+    place: Option<SharedString>,
+    runtime: Weak<ShellRuntime>,
+}
+
+fn watch_scroll(
+    element: AnyElement, identity: &gpui::ElementId, behavior: &Behavior,
+    area: Option<&crate::entities::PlainScrollHandle>, runtime: &Rc<ShellRuntime>,
+    window: &mut Window, cx: &mut App,
+) -> AnyElement {
+    let Some(area) = area.filter(|_| {
+        !checking() && (behavior.on_scroll_edges.is_some() || behavior.keep_place.is_some())
+    }) else { return element };
+    let last = window
+        .use_keyed_state((identity.clone(), "scroll-watch"), cx, |_, _| Rc::new(RefCell::new(None::<WatchedScroll>)))
+        .read(cx)
+        .clone();
+    ScrollWatch {
+        element, area: area.clone(), last,
+        callback: behavior.on_scroll_edges,
+        place: behavior.keep_place.clone(),
+        runtime: Rc::downgrade(runtime),
+    }.into_any_element()
+}
+
+impl gpui::Element for ScrollWatch {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> { None }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> { None }
+
+    fn request_layout(
+        &mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>,
+        window: &mut Window, cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        (self.element.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App,
+    ) {
+        let handle = &self.area.handle;
+        let extent_before = handle.max_offset().y;
+        let revealed = self.area.revealed.get();
+        self.element.prepaint(window, cx);
+        // Not laid out yet: nothing to read.
+        if handle.bounds().size == gpui::Size::default() {
+            return;
+        }
+        let extent = handle.max_offset().y;
+        let mut last = self.last.borrow_mut();
+        let place_moved = last.as_ref().is_some_and(|seen| seen.place != self.place);
+        // Held at its end, or an element just revealed in it: the area is already where it is to be.
+        if place_moved && extent != extent_before && !handle.holds_bottom() && self.area.revealed.get() == revealed {
+            let offset = handle.offset();
+            handle.set_offset(gpui::point(offset.x, (offset.y - (extent - extent_before)).clamp(-extent, gpui::px(0.))));
+            window.refresh();
+        }
+        let top = -handle.offset().y;
+        let seen = WatchedScroll {
+            near_top: top < gpui::px(EDGE_TOP),
+            near_end: extent - top < gpui::px(EDGE_END),
+            place: self.place.clone(),
+        };
+        let call = match last.replace(seen.clone()) {
+            Some(before) => before != seen,
+            // The first laid-out frame is the baseline: a list's first frames (rows not measured yet, the
+            // script's own scroll to the end still to land) are not the reader arriving at an edge.
+            None => false,
+        };
+        if let (true, Some(callback)) = (call, self.callback) {
+            let runtime = self.runtime.clone();
+            window.defer(cx, move |window, cx| {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.dispatch_scroll_edges(callback, window, cx);
+                }
+            });
+        }
+    }
+
+    fn paint(
+        &mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App,
+    ) {
+        self.element.paint(window, cx);
     }
 }
 
@@ -2930,6 +3054,7 @@ pub(in crate::materialize) fn resolve_ops(
                 "on_mouse_down_out" => behavior.on_mouse_down_out = Some(*id),
                 "on_drop" => behavior.on_drop = Some(*id),
                 "on_scroll_wheel" => behavior.on_scroll_wheel = Some(*id),
+                "on_scroll_edges" => behavior.on_scroll_edges = Some(*id),
                 "on_resize" => behavior.on_resize = Some(*id),
                 "on_size_change" => behavior.on_size_change = Some(*id),
                 "on_change" => behavior.on_change = Some(*id),
@@ -3640,6 +3765,10 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         "unprobed" => behavior.unprobed = flag.unwrap_or(true),
         // PERCH: fades and chevrons at the edges a horizontal scroll area hides (`edge_fades`).
         "edge_fades" => behavior.edge_fades = flag.unwrap_or(true),
+        // PERCH: the place a scroll area keeps when its top changes (`keep_place`).
+        "keep_place" => {
+            behavior.keep_place = args.first().and_then(|value| value.as_str().ok()).map(SharedString::from);
+        }
         // PERCH: one more name for the element's box in tests (`probe`).
         "also_named" => behavior.also_named.extend(
             args.first()
