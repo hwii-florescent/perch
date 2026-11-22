@@ -102,7 +102,7 @@ try {
   const all = readLines(posts);
   if (all.filter((post) => post.threadId === "chat-1").length !== 1) throw new Error(`chat-1 got ${all.length} posts`);
   if (all.some((post) => post.threadId === "dm-666" && !post.refused)) throw new Error("the stranger got a reply");
-  const state = await ask({ type: "inbound.get", sessionId: lead });
+  const state = await ask({ type: "inbound.get", sessionId: lead, bots: true });
   const rows = (state.posts ?? []).map((post: any) => `${post.kind}:${post.state}`);
   say(`chat rows: ${rows.join(", ")}`);
   if (!rows.includes("reply:posted") || !rows.includes("refusal:posted")) throw new Error("the chat rows are missing");
