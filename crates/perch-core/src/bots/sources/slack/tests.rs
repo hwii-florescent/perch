@@ -24,6 +24,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 
 #[derive(Clone, Debug)]
 struct Call {
+    at: Instant,
     method: String,
     token: String,
     form: HashMap<String, String>,
@@ -33,6 +34,8 @@ struct Call {
 enum Reply {
     Json(Value),
     Status(u16),
+    /// HTTP 429 with this Retry-After.
+    Throttled(u64),
     /// Read the request, close without an answer.
     Drop,
     /// Read the request, never answer.
@@ -131,6 +134,7 @@ fn serve(
         return;
     }
     let call = Call {
+        at: Instant::now(),
         method: path.strip_prefix("/api/").unwrap_or("upload").to_string(),
         token,
         form: parse_form(&body),
@@ -151,6 +155,12 @@ fn serve(
             let _ = write!(
                 stream,
                 "HTTP/1.1 {status} Nope\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+        Reply::Throttled(seconds) => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {seconds}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
         }
         Reply::Drop => {}
@@ -210,20 +220,33 @@ struct MockSocket {
     url: String,
     acks: Arc<Mutex<Vec<String>>>,
     opened: Arc<AtomicUsize>,
+    /// Connections whose client closed or went away while the mock held them.
+    closed: Arc<AtomicUsize>,
+    /// The request target of each handshake.
+    paths: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
 }
 
 impl MockSocket {
     fn start(scripts: Vec<Vec<Step>>) -> Self {
+        Self::with_ticket(scripts, "fake-ticket")
+    }
+
+    // tungstenite's handshake callback returns its own (large) error type.
+    #[allow(clippy::result_large_err)]
+    fn with_ticket(scripts: Vec<Vec<Step>>, ticket: &str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!(
-            "ws://127.0.0.1:{}/link/?ticket=fake-ticket",
+            "ws://127.0.0.1:{}/link/?ticket={ticket}",
             listener.local_addr().unwrap().port()
         );
         let acks: Arc<Mutex<Vec<String>>> = Arc::default();
         let opened = Arc::new(AtomicUsize::new(0));
+        let closed = Arc::new(AtomicUsize::new(0));
+        let paths: Arc<Mutex<Vec<String>>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         let (kept, count, stopped) = (acks.clone(), opened.clone(), stop.clone());
+        let (gone, targets) = (closed.clone(), paths.clone());
         listener.set_nonblocking(true).unwrap();
         std::thread::spawn(move || {
             for script in scripts {
@@ -240,7 +263,15 @@ impl MockSocket {
                 stream
                     .set_read_timeout(Some(Duration::from_millis(50)))
                     .unwrap();
-                let Ok(mut socket) = tungstenite::accept(stream) else {
+                let target = targets.clone();
+                let Ok(mut socket) = tungstenite::accept_hdr(
+                    stream,
+                    move |request: &tungstenite::handshake::server::Request,
+                          response: tungstenite::handshake::server::Response| {
+                        target.lock().unwrap().push(request.uri().to_string());
+                        Ok(response)
+                    },
+                ) else {
                     continue;
                 };
                 count.fetch_add(1, Ordering::SeqCst);
@@ -275,7 +306,14 @@ impl MockSocket {
                                 }
                             }
                         }
-                        Step::Hold => while !stopped.load(Ordering::SeqCst) && pump(&mut socket) {},
+                        Step::Hold => {
+                            while !stopped.load(Ordering::SeqCst) {
+                                if !pump(&mut socket) {
+                                    gone.fetch_add(1, Ordering::SeqCst);
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
                 let _ = socket.close(None);
@@ -290,6 +328,8 @@ impl MockSocket {
             url,
             acks,
             opened,
+            closed,
+            paths,
             stop,
         }
     }
@@ -337,6 +377,67 @@ fn base_answers(call: &Call) -> Option<Reply> {
         )),
         _ => None,
     }
+}
+
+/// Whether the latest gap is read to its end.
+fn caught_up(source: &SlackSource) -> bool {
+    let live = source.inner.live.lock().unwrap();
+    let catch = source.inner.catch.lock().unwrap();
+    live.gaps > 0
+        && catch.gap == live.gaps
+        && catch.page.is_none()
+        && catch.conversations.values().all(|c| c.done)
+}
+
+/// A source for the catch-up alone: no socket, one gap open, its catch-up running from `cursor`.
+fn catching_up(api: &MockApi, cursor: &str) -> SlackSource {
+    let mut source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    Arc::get_mut(&mut source.inner).unwrap().socket = false;
+    source.inner.live.lock().unwrap().gaps = 1;
+    source
+        .inner
+        .start_threads(&serde_json::from_str(cursor).unwrap());
+    source
+}
+
+/// A poll as the engine makes it when the commit works: fetch, then keep.
+fn poll(source: &SlackSource, cursor: &mut Option<String>) -> Vec<Event> {
+    let fetched = source.fetch(cursor.as_deref()).unwrap();
+    let ids: HashSet<_> = fetched.events.iter().map(|e| e.event_id.clone()).collect();
+    assert_eq!(
+        ids.len(),
+        fetched.events.len(),
+        "one fetch has each message once"
+    );
+    source.kept(fetched.cursor.as_deref());
+    *cursor = fetched.cursor;
+    fetched.events
+}
+
+fn cursor_of(text: &Option<String>) -> Cursor {
+    serde_json::from_str(text.as_deref().unwrap()).unwrap()
+}
+
+fn ids(events: &[Event]) -> Vec<&str> {
+    events.iter().map(|event| event.event_id.as_str()).collect()
+}
+
+/// Slack's replies of one thread: its first message, then what is after `oldest`.
+fn thread(root: &Value, replies: &[Value], oldest: &str) -> Value {
+    let mut found = vec![root.clone()];
+    found.extend(
+        replies
+            .iter()
+            .filter(|reply| ts_key(reply["ts"].as_str().unwrap()) > ts_key(oldest))
+            .cloned(),
+    );
+    json!(found)
 }
 
 #[test]
@@ -404,38 +505,28 @@ fn socket_mode_events_are_acknowledged_and_a_reconnect_catches_up_from_history()
         Duration::from_secs(5),
     );
 
-    let first = source.fetch(None).unwrap();
-    assert!(first.events.is_empty(), "a new bot starts from now");
-    let mut cursor = first.cursor;
-    assert_eq!(
-        serde_json::from_str::<Cursor>(cursor.as_deref().unwrap())
-            .unwrap()
-            .since,
-        "1700000000.000000"
+    let mut cursor = None;
+    assert!(
+        poll(&source, &mut cursor).is_empty(),
+        "a new bot starts from now"
     );
-    // What the engine keeps: each event id once.
+    assert_eq!(cursor_of(&cursor).since, "1700000000.000000");
+    // What the engine keeps: each event id once (the live message and the first gap's history overlap).
     let mut kept_events: BTreeMap<String, Event> = BTreeMap::new();
     let mut fetch = |cursor: &mut Option<String>| {
-        let fetched = source.fetch(cursor.as_deref()).unwrap();
-        let ids: HashSet<_> = fetched
-            .events
-            .iter()
-            .map(|event| event.event_id.clone())
-            .collect();
-        assert_eq!(
-            ids.len(),
-            fetched.events.len(),
-            "one fetch has each message once"
-        );
-        *cursor = fetched.cursor;
-        for event in fetched.events {
+        for event in poll(&source, cursor) {
             kept_events.entry(event.event_id.clone()).or_insert(event);
         }
         kept_events.clone()
     };
-    wait_until("the live mention and direct message", || {
-        fetch(&mut cursor).len() == 2 && socket.acks.lock().unwrap().len() == 5
-    });
+    wait_until(
+        "the live mention and direct message, and the first gap read",
+        || {
+            fetch(&mut cursor).len() == 2
+                && socket.acks.lock().unwrap().len() == 5
+                && caught_up(&source)
+        },
+    );
     let events = fetch(&mut cursor);
     let mention = &events["C1:1700000100.000100"];
     assert_eq!(
@@ -458,6 +549,11 @@ fn socket_mode_events_are_acknowledged_and_a_reconnect_catches_up_from_history()
         ["e1", "e2", "e3", "e4", "e5"],
         "every envelope is acknowledged once"
     );
+    let seen = cursor_of(&cursor).seen;
+    assert_eq!(
+        (seen["C1"].as_str(), seen["D1"].as_str()),
+        ("1700000100.000100", "1700000101.000000")
+    );
 
     // While the socket is away, someone mentions the bot; Socket Mode drops it, the history has it.
     history.lock().unwrap().get_mut("C1").unwrap().extend([
@@ -467,7 +563,7 @@ fn socket_mode_events_are_acknowledged_and_a_reconnect_catches_up_from_history()
     let before = api.calls("conversations.history").len();
     disconnect.store(true, Ordering::SeqCst);
     wait_until("the reconnect's catch-up", || {
-        fetch(&mut cursor).contains_key("C1:1700000200.000000")
+        fetch(&mut cursor).contains_key("C1:1700000200.000000") && caught_up(&source)
     });
     assert_eq!(
         socket.opened.load(Ordering::SeqCst),
@@ -482,17 +578,18 @@ fn socket_mode_events_are_acknowledged_and_a_reconnect_catches_up_from_history()
         .map(|call| (call.form["channel"].clone(), call.form["oldest"].clone()))
         .collect();
     assert!(
-        caught.contains(&("C1".into(), "1700000100.000100".into())),
-        "from the last ts seen there: {caught:?}"
+        caught.contains(&("C1".into(), ts_back("1700000100.000100", LOOKBACK))),
+        "from a day before the last ts seen there: {caught:?}"
     );
     assert!(
-        caught.contains(&("D1".into(), "1700000101.000000".into())),
+        caught.contains(&("D1".into(), ts_back("1700000101.000000", LOOKBACK))),
         "{caught:?}"
     );
-    let seen = serde_json::from_str::<Cursor>(cursor.as_deref().unwrap())
-        .unwrap()
-        .seen;
-    assert_eq!(seen["C1"], "1700000200.000000");
+    assert_eq!(
+        cursor_of(&cursor).seen["C1"],
+        "1700000201.000000",
+        "the gap is read up to the newest message there"
+    );
 
     let calls = api.calls.lock().unwrap().clone();
     assert!(calls
@@ -506,16 +603,325 @@ fn socket_mode_events_are_acknowledged_and_a_reconnect_catches_up_from_history()
         };
         assert_eq!(call.token, token, "{} uses the right token", call.method);
     }
+    assert_eq!(socket.closed.load(Ordering::SeqCst), 0);
     drop(source);
-    wait_until("the socket to close", || {
-        socket.opened.load(Ordering::SeqCst) == 2
+    wait_until("the client to close the socket it held", || {
+        socket.closed.load(Ordering::SeqCst) == 1
     });
 }
 
 #[test]
+fn a_message_both_held_live_and_in_the_history_is_offered_once() {
+    let mention = message("C1", "U1", "1700000100.000000", "<@UBOT> once");
+    let in_history = mention.clone();
+    let api = MockApi::start(move |call| {
+        if let Some(reply) = base_answers(call) {
+            return reply;
+        }
+        match call.method.as_str() {
+            "users.conversations" => ok(json!({ "channels": [{ "id": "C1" }] })),
+            "conversations.history" => ok(json!({ "messages": [in_history.clone()] })),
+            _ => Reply::Json(json!({ "ok": false, "error": "unknown_method" })),
+        }
+    });
+    let mut source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    Arc::get_mut(&mut source.inner).unwrap().socket = false;
+    source.inner.hold(&envelope("e1", mention));
+    source.inner.live.lock().unwrap().gaps = 1;
+    let cursor = json!({ "since": "1700000000.000000" }).to_string();
+    source
+        .inner
+        .start_threads(&serde_json::from_str(&cursor).unwrap());
+    wait_until("the catch-up", || caught_up(&source));
+    assert_eq!(
+        source.inner.live.lock().unwrap().queue.len(),
+        2,
+        "held live and caught up alike"
+    );
+    let fetched = source.fetch(Some(&cursor)).unwrap();
+    assert_eq!(ids(&fetched.events), ["C1:1700000100.000000"]);
+}
+
+#[test]
+fn a_fetch_whose_commit_failed_is_offered_again_with_what_came_after() {
+    let api = MockApi::start(move |call| {
+        if let Some(reply) = base_answers(call) {
+            return reply;
+        }
+        match call.method.as_str() {
+            "users.conversations" => ok(json!({ "channels": [{ "id": "C1" }] })),
+            "conversations.history" => ok(json!({ "messages": after(
+                &[message("C1", "U1", "1700000100.000000", "<@UBOT> missed while away")],
+                &call.form["oldest"],
+            ) })),
+            _ => Reply::Json(json!({ "ok": false, "error": "unknown_method" })),
+        }
+    });
+    let stored = json!({ "since": "1700000000.000000" }).to_string();
+    let source = catching_up(&api, &stored);
+    wait_until("the catch-up", || caught_up(&source));
+
+    let first = source.fetch(Some(&stored)).unwrap();
+    assert_eq!(ids(&first.events), ["C1:1700000100.000000"]);
+    // The engine's commit fails: nothing is kept, the stored cursor stays. A newer message arrives.
+    source.inner.hold(&envelope(
+        "e2",
+        message("C1", "U1", "1700000200.000000", "<@UBOT> and now"),
+    ));
+    let second = source.fetch(Some(&stored)).unwrap();
+    assert_eq!(
+        ids(&second.events),
+        ["C1:1700000100.000000", "C1:1700000200.000000"],
+        "the uncommitted one again, before the newer"
+    );
+    source.kept(first.cursor.as_deref());
+    assert_eq!(
+        source.inner.live.lock().unwrap().queue.len(),
+        2,
+        "keeping a fetch that was not the last lets nothing go"
+    );
+    source.kept(second.cursor.as_deref());
+    let third = source.fetch(second.cursor.as_deref()).unwrap();
+    assert!(third.events.is_empty(), "{:?}", third.events);
+    assert_eq!(cursor_of(&third.cursor).seen["C1"], "1700000200.000000");
+    assert_eq!(
+        api.calls("conversations.history").len(),
+        1,
+        "the gap was read once; what it found waited for the commit"
+    );
+}
+
+#[test]
+fn a_reconnect_reads_new_replies_in_threads_older_than_the_cursor() {
+    let floor = "1699990000.000000";
+    let old_root = json!({ "type": "message", "user": "U1", "ts": "1699500000.000000", "thread_ts": "1699500000.000000", "text": "<@UBOT> look into this", "reply_count": 3, "latest_reply": "1699995000.000000" });
+    let old_reply = json!({ "type": "message", "user": "U1", "ts": "1699995000.000000", "thread_ts": "1699500000.000000", "text": "<@UBOT> are you there" });
+    let recent_root = json!({ "type": "message", "user": "U2", "ts": "1699950000.000000", "thread_ts": "1699950000.000000", "text": "a thread the bot is not in", "reply_count": 1, "latest_reply": "1699996000.000000" });
+    let recent_reply = json!({ "type": "message", "user": "U1", "ts": "1699996000.000000", "thread_ts": "1699950000.000000", "text": "<@UBOT> and here" });
+    let (histories, replies) = (
+        HashMap::from([
+            ("C1", vec![old_root.clone()]),
+            ("C2", vec![recent_root.clone()]),
+        ]),
+        HashMap::from([
+            ("1699500000.000000", (old_root, old_reply)),
+            ("1699950000.000000", (recent_root, recent_reply)),
+        ]),
+    );
+    let api = MockApi::start(move |call| {
+        if let Some(reply) = base_answers(call) {
+            return reply;
+        }
+        match call.method.as_str() {
+            "users.conversations" => ok(json!({ "channels": [{ "id": "C1" }, { "id": "C2" }] })),
+            "conversations.history" => ok(json!({ "messages": after(
+                &histories[call.form["channel"].as_str()],
+                &call.form["oldest"],
+            ) })),
+            "conversations.replies" => match replies.get(call.form["ts"].as_str()) {
+                Some((root, reply)) => ok(
+                    json!({ "messages": thread(root, std::slice::from_ref(reply), &call.form["oldest"]) }),
+                ),
+                None => Reply::Json(json!({ "ok": false, "error": "thread_not_found" })),
+            },
+            _ => Reply::Json(json!({ "ok": false, "error": "unknown_method" })),
+        }
+    });
+    // The bot answered in the old thread before the outage, and in one older than its horizon.
+    let stored = json!({
+        "since": "1699000000.000000",
+        "seen": { "C1": floor, "C2": floor },
+        "threads": { "C1/1699500000.000000": floor, "C1/1699000100.000000": "1699300000.000000" },
+    })
+    .to_string();
+    let source = catching_up(&api, &stored);
+    wait_until("the catch-up", || caught_up(&source));
+    let fetched = source.fetch(Some(&stored)).unwrap();
+    let got: Vec<(&str, &str, &str)> = fetched
+        .events
+        .iter()
+        .map(|e| (e.event_id.as_str(), e.thread_id.as_str(), e.text.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "C1:1699995000.000000",
+                "C1/1699500000.000000",
+                "are you there"
+            ),
+            ("C2:1699996000.000000", "C2/1699950000.000000", "and here"),
+        ],
+        "a thread the bot took part in, and one started the day before its last seen message"
+    );
+    let read: Vec<(String, String)> = api
+        .calls("conversations.replies")
+        .iter()
+        .map(|call| (call.form["ts"].clone(), call.form["oldest"].clone()))
+        .collect();
+    assert_eq!(
+        read.len(),
+        2,
+        "the thread past the horizon is not read: {read:?}"
+    );
+    assert!(read.iter().all(|(_, oldest)| oldest == floor), "{read:?}");
+    let next = cursor_of(&fetched.cursor);
+    assert_eq!(
+        next.threads.keys().collect::<Vec<_>>(),
+        ["C1/1699500000.000000", "C2/1699950000.000000"],
+        "the thread past the horizon is forgotten"
+    );
+    assert_eq!(next.seen["C2"], "1699996000.000000");
+}
+
+#[test]
+fn one_failing_conversation_and_a_rate_limit_leave_live_delivery_and_the_rest_going() {
+    let socket = MockSocket::start(vec![vec![
+        Step::Send(json!({ "type": "hello", "num_connections": 1 })),
+        Step::Send(envelope(
+            "e1",
+            message("C1", "U1", "1700000100.000000", "<@UBOT> live here"),
+        )),
+        Step::Send(envelope(
+            "e2",
+            message("C2", "U1", "1700000101.000000", "<@UBOT> live there"),
+        )),
+        Step::Hold,
+    ]]);
+    let throttled = Arc::new(AtomicBool::new(false));
+    let (url, once) = (socket.url.clone(), throttled.clone());
+    let api = MockApi::start(move |call| {
+        if let Some(reply) = base_answers(call) {
+            return reply;
+        }
+        let page = call.form.get("cursor").map(String::as_str);
+        match (
+            call.method.as_str(),
+            call.form.get("channel").map(String::as_str),
+        ) {
+            ("apps.connections.open", _) => ok(json!({ "url": url })),
+            ("users.conversations", _) => {
+                ok(json!({ "channels": [{ "id": "C1" }, { "id": "C2" }, { "id": "C3" }] }))
+            }
+            // The history has the live message too, as Slack's does.
+            ("conversations.history", Some("C1")) => ok(json!({
+                "messages": [message("C1", "U1", "1700000100.000000", "<@UBOT> live here")],
+            })),
+            ("conversations.history", Some("C2")) => {
+                Reply::Json(json!({ "ok": false, "error": "channel_not_found" }))
+            }
+            ("conversations.history", Some("C3")) if page.is_none() => ok(json!({
+                "messages": [message("C3", "U1", "1700000050.000000", "<@UBOT> newer, first page")],
+                "response_metadata": { "next_cursor": "p2" },
+            })),
+            ("conversations.history", Some("C3")) if !once.swap(true, Ordering::SeqCst) => {
+                Reply::Throttled(1)
+            }
+            ("conversations.history", Some("C3")) => ok(json!({
+                "messages": [message("C3", "U1", "1700000040.000000", "<@UBOT> older, second page")],
+            })),
+            ("conversations.history", _) => ok(json!({ "messages": [] })),
+            _ => Reply::Json(json!({ "ok": false, "error": "unknown_method" })),
+        }
+    });
+    let source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    let mut cursor = Some(json!({ "since": "1700000000.000000" }).to_string());
+    // (fetch number, event id), as the engine would keep them.
+    let mut got: Vec<(usize, String)> = Vec::new();
+    let mut fetches = 0;
+    wait_until("every message", || {
+        let started = Instant::now();
+        let events = poll(&source, &mut cursor);
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "a fetch never waits on the catch-up"
+        );
+        fetches += 1;
+        for event in events {
+            // The engine keeps each event id once.
+            if !got.iter().any(|(_, id)| *id == event.event_id) {
+                got.push((fetches, event.event_id));
+            }
+        }
+        got.len() == 4
+    });
+    let at = |id: &str| {
+        got.iter()
+            .find(|(_, got)| got == id)
+            .map(|(n, _)| *n)
+            .unwrap()
+    };
+    assert!(
+        at("C1:1700000100.000000") < at("C3:1700000040.000000")
+            && at("C2:1700000101.000000") < at("C3:1700000040.000000"),
+        "live messages go while the catch-up waits out Slack: {got:?}"
+    );
+    let c3: Vec<Call> = api
+        .calls("conversations.history")
+        .into_iter()
+        .filter(|call| call.form["channel"] == "C3")
+        .collect();
+    let pages: Vec<Option<&str>> = c3
+        .iter()
+        .map(|call| call.form.get("cursor").map(String::as_str))
+        .collect();
+    assert_eq!(
+        pages,
+        [None, Some("p2"), Some("p2")],
+        "resumed at the page Slack throttled, not from the first"
+    );
+    assert!(
+        c3[2].at.duration_since(c3[1].at) >= Duration::from_millis(900),
+        "Retry-After is honoured"
+    );
+    wait_until("C2 to fail again or stay failed", || {
+        source.problem().is_some()
+    });
+    assert_eq!(
+        source.problem().as_deref(),
+        Some("Perch could not yet read what Slack sent while it was away: Slack refused conversations.history: channel_not_found")
+    );
+    poll(&source, &mut cursor);
+    let seen = cursor_of(&cursor).seen;
+    assert_eq!(seen["C1"], "1700000100.000000");
+    assert_eq!(seen["C3"], "1700000050.000000");
+    assert_eq!(
+        seen.get("C2"),
+        None,
+        "a live message does not carry the cursor past a gap not yet read"
+    );
+    assert!(!caught_up(&source));
+}
+
+#[test]
+fn a_full_queue_drops_a_live_message_and_opens_a_gap() {
+    let mut live = Live::default();
+    let raw = Raw {
+        channel: "C1".into(),
+        dm: false,
+        message: json!({}),
+    };
+    for _ in 0..MAX_QUEUE {
+        assert!(live.hold(raw.clone()));
+    }
+    assert!(!live.hold(raw));
+    assert_eq!((live.queue.len(), live.gaps), (MAX_QUEUE, 1));
+}
+
+#[test]
 fn a_catch_up_reads_every_conversation_and_new_thread_replies_and_keeps_only_whats_for_the_bot() {
-    let failing = Arc::new(AtomicBool::new(true));
-    let fail = failing.clone();
     let api = MockApi::start(move |call| {
         if let Some(reply) = base_answers(call) {
             return reply;
@@ -531,9 +937,6 @@ fn a_catch_up_reads_every_conversation_and_new_thread_replies_and_keeps_only_wha
             ("users.conversations", _) => ok(
                 json!({ "channels": [{ "id": "G1", "is_private": true }, { "id": "C2" }], "response_metadata": { "next_cursor": "" } }),
             ),
-            ("conversations.history", Some("C1")) if fail.load(Ordering::SeqCst) => {
-                Reply::Json(json!({ "ok": false, "error": "ratelimited" }))
-            }
             ("conversations.history", Some("C1")) => ok(json!({ "messages": after(&[
                 json!({ "type": "message", "user": "U1", "ts": "1700000095.000000", "text": "a thread", "thread_ts": "1700000095.000000", "reply_count": 2, "latest_reply": "1700000120.000000" }),
                 json!({ "type": "message", "user": "U1", "ts": "1700000096.000000", "text": "<@UBOT|perch> please" }),
@@ -552,21 +955,10 @@ fn a_catch_up_reads_every_conversation_and_new_thread_replies_and_keeps_only_wha
             _ => Reply::Json(json!({ "ok": false, "error": "unknown_method" })),
         }
     });
-    let mut source = SlackSource::new(
-        &api.base,
-        APP.into(),
-        BOT.into(),
-        clock(),
-        Duration::from_secs(5),
-    );
-    Arc::get_mut(&mut source.inner).unwrap().socket = false;
-    source.inner.live.lock().unwrap().hellos = 1;
     let cursor =
         json!({ "since": "1700000000.000000", "seen": { "C1": "1700000090.000000" } }).to_string();
-
-    let error = source.fetch(Some(&cursor)).unwrap_err();
-    assert_eq!(error, "Slack refused conversations.history: ratelimited");
-    failing.store(false, Ordering::SeqCst);
+    let source = catching_up(&api, &cursor);
+    wait_until("the catch-up", || caught_up(&source));
     let fetched = source.fetch(Some(&cursor)).unwrap();
     let got: Vec<(&str, &str, &str)> = fetched
         .events
@@ -597,12 +989,13 @@ fn a_catch_up_reads_every_conversation_and_new_thread_replies_and_keeps_only_wha
         .iter()
         .map(|call| (call.form["channel"].clone(), call.form["oldest"].clone()))
         .collect();
-    assert_eq!(oldest["C1"], "1700000090.000000");
+    assert_eq!(oldest["C1"], ts_back("1700000090.000000", LOOKBACK));
     assert_eq!(
-        oldest["G1"], "1700000000.000000",
+        oldest["G1"],
+        ts_back("1700000000.000000", LOOKBACK),
         "a conversation not seen yet starts from since"
     );
-    assert_eq!(oldest["C2"], "1700000000.000000");
+    assert_eq!(oldest["C2"], ts_back("1700000000.000000", LOOKBACK));
     let replies = api.calls("conversations.replies");
     assert_eq!(replies.len(), 1);
     assert_eq!(
@@ -616,14 +1009,16 @@ fn a_catch_up_reads_every_conversation_and_new_thread_replies_and_keeps_only_wha
     assert_eq!(next.since, "1700000000.000000");
     assert_eq!(next.seen["C1"], "1700000120.000000");
     assert_eq!(next.seen["G1"], "1700000050.000000");
+    source.kept(fetched.cursor.as_deref());
 
     let histories = api.calls("conversations.history").len();
     let again = source.fetch(fetched.cursor.as_deref()).unwrap();
     assert!(again.events.is_empty());
+    std::thread::sleep(TICK * 2);
     assert_eq!(
         api.calls("conversations.history").len(),
         histories,
-        "one catch-up per hello"
+        "one catch-up per gap"
     );
     assert!(source.fetch(Some("not json")).is_err());
 }
@@ -642,7 +1037,11 @@ fn posts_go_to_their_thread_and_an_uncertain_one_is_told_from_a_failed_one() {
                 Reply::Json(json!({ "ok": false, "error": "invalid <auth> see https://x.test/" }))
             }
             "server" => Reply::Status(500),
-            "throttled" => Reply::Status(429),
+            "throttled" => Reply::Throttled(30),
+            "internal" => Reply::Json(json!({ "ok": false, "error": "internal_error" })),
+            "fatal" => Reply::Json(json!({ "ok": false, "error": "fatal_error" })),
+            "no ok" => Reply::Json(json!({ "channel": "C1" })),
+            "ok as text" => Reply::Json(json!({ "ok": "true" })),
             "dropped" => Reply::Drop,
             "hang" => Reply::Hang,
             _ => ok(json!({ "channel": "C1", "ts": "1700000300.000000" })),
@@ -683,36 +1082,65 @@ fn posts_go_to_their_thread_and_an_uncertain_one_is_told_from_a_failed_one() {
         "the refusal is shown only to its sender"
     );
 
-    let outcomes = ["refused", "odd", "throttled", "server", "dropped", "hang"]
-        .map(|text| source.post("C1", text, None));
+    let outcomes = [
+        "refused",
+        "odd",
+        "server",
+        "dropped",
+        "hang",
+        "internal",
+        "fatal",
+        "no ok",
+        "ok as text",
+        "throttled",
+    ]
+    .map(|text| source.post("C1", text, None));
     assert_eq!(
         outcomes[0],
         Posted::Failed("Slack refused chat.postMessage: channel_not_found".into())
     );
     assert_eq!(
         outcomes[1],
-        Posted::Failed("Slack refused chat.postMessage: invalidauthseehttpsxtest".into())
+        Posted::Failed("Slack refused chat.postMessage: an error Perch does not know".into()),
+        "only codes Perch knows are passed on"
+    );
+    for (outcome, what) in outcomes[2..9].iter().zip([
+        "a 5xx",
+        "a dropped answer",
+        "a timeout",
+        "internal_error",
+        "fatal_error",
+        "an answer without ok",
+        "an ok that is not a boolean",
+    ]) {
+        assert!(
+            matches!(outcome, Posted::Unknown(_)),
+            "{what} may have posted: {outcome:?}"
+        );
+    }
+    assert_eq!(
+        outcomes[5],
+        Posted::Unknown(
+            "Slack answered chat.postMessage with internal_error, so it may have been done".into()
+        )
     );
     assert_eq!(
-        outcomes[2],
-        Posted::Failed("Slack refused chat.postMessage (HTTP 429)".into())
+        outcomes[9],
+        Posted::Failed("Slack asked Perch to slow down on chat.postMessage".into())
     );
-    assert!(
-        matches!(outcomes[3], Posted::Unknown(_)),
-        "a 5xx may have posted: {:?}",
-        outcomes[3]
+    assert_eq!(
+        source.post("C1", "hello", None),
+        Posted::Failed("Slack asked Perch to wait before calling chat.postMessage again".into()),
+        "a method Slack throttled waits its Retry-After, sending nothing"
     );
-    assert!(
-        matches!(outcomes[4], Posted::Unknown(_)),
-        "a dropped answer may have posted: {:?}",
-        outcomes[4]
+    assert_eq!(
+        api.calls("chat.postMessage")
+            .iter()
+            .filter(|call| call.form["text"] == "hello")
+            .count(),
+        2
     );
-    assert!(
-        matches!(outcomes[5], Posted::Unknown(_)),
-        "a timeout may have posted: {:?}",
-        outcomes[5]
-    );
-    for text in ["server", "dropped", "hang"] {
+    for text in ["server", "dropped", "hang", "internal", "fatal", "no ok"] {
         let sent = api
             .calls("chat.postMessage")
             .iter()
@@ -759,6 +1187,16 @@ fn a_file_is_uploaded_then_shared_in_the_thread_with_the_text() {
         ),
         "upload" if fails.load(Ordering::SeqCst) => Reply::Status(500),
         "upload" => Reply::Json(json!("OK")),
+        "files.completeUploadExternal"
+            if call.form.get("initial_comment").map(String::as_str) == Some("internal") =>
+        {
+            Reply::Json(json!({ "ok": false, "error": "internal_error" }))
+        }
+        "files.completeUploadExternal"
+            if call.form.get("initial_comment").map(String::as_str) == Some("no ok") =>
+        {
+            Reply::Json(json!({ "files": [] }))
+        }
         "files.completeUploadExternal" => ok(json!({ "files": [{ "id": "F0FAKE" }] })),
         _ => Reply::Json(json!({ "ok": false, "error": "unknown_method" })),
     });
@@ -804,6 +1242,13 @@ fn a_file_is_uploaded_then_shared_in_the_thread_with_the_text() {
         ("C1", "1700000100.000100", "here it is")
     );
 
+    for text in ["internal", "no ok"] {
+        assert!(
+            matches!(source.post("C1", text, Some(&path)), Posted::Unknown(_)),
+            "a completion answered with {text} may have shared the file"
+        );
+    }
+
     upload_fails.store(true, Ordering::SeqCst);
     assert_eq!(
         source.post("C1", "again", Some(&path)),
@@ -811,7 +1256,7 @@ fn a_file_is_uploaded_then_shared_in_the_thread_with_the_text() {
     );
     assert_eq!(
         api.calls("files.completeUploadExternal").len(),
-        1,
+        3,
         "an upload not completed shares nothing"
     );
     assert!(matches!(
@@ -866,6 +1311,160 @@ fn ts_compare_as_numbers_and_threads_split() {
     );
     assert_eq!(split_thread("C1/1.2"), ("C1", Some("1.2")));
     assert_eq!(split_thread("D1"), ("D1", None));
+    assert_eq!(
+        ts_back("1700000100.000100", Duration::from_secs(100)),
+        "1700000000.000100"
+    );
+}
+
+#[test]
+fn a_long_reply_goes_as_several_messages_and_a_truncation_is_not_called_posted() {
+    let api = MockApi::start(|call| match call.form.get("text").map(String::as_str) {
+        Some("cut") => ok(json!({ "warning": "superfluous_charset,message_truncated" })),
+        Some("cut too") => {
+            ok(json!({ "response_metadata": { "warnings": ["message_truncated"] } }))
+        }
+        Some("FAIL") => Reply::Json(json!({ "ok": false, "error": "channel_not_found" })),
+        _ => ok(json!({ "ts": "1700000300.000000" })),
+    });
+    let source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    let posts = || api.calls("chat.postMessage");
+    let at_limit = "é".repeat(MAX_TEXT);
+    assert_eq!(source.post("C1/1.2", &at_limit, None), Posted::Posted);
+    assert_eq!(posts().len(), 1, "a reply at the limit is one message");
+    assert_eq!(posts()[0].form["text"], at_limit);
+
+    let over = format!("{at_limit}é");
+    assert_eq!(source.post("C1/1.2", &over, None), Posted::Posted);
+    let sent: Vec<Call> = posts()[1..].to_vec();
+    assert_eq!(sent.len(), 2, "one character over is two messages");
+    assert!(sent.iter().all(
+        |call| call.form["text"].chars().count() <= MAX_TEXT && call.form["thread_ts"] == "1.2"
+    ));
+    assert_eq!(
+        sent.iter()
+            .map(|call| call.form["text"].as_str())
+            .collect::<String>(),
+        over
+    );
+    let lines = format!("{}\n{}", "x".repeat(MAX_TEXT - 10), "y".repeat(20));
+    assert_eq!(
+        pieces(&lines, MAX_TEXT)[0],
+        format!("{}\n", "x".repeat(MAX_TEXT - 10))
+    );
+
+    for text in ["cut", "cut too"] {
+        assert_eq!(
+            source.post("C1", text, None),
+            Posted::Unknown(
+                "Slack cut the text short (message_truncated), so only part of it was posted"
+                    .into()
+            )
+        );
+    }
+    assert_eq!(
+        source.post("C1", &format!("{}FAIL", "a".repeat(MAX_TEXT)), None),
+        Posted::Unknown(
+            "Slack took 1 of the 2 messages of this reply, then: Slack refused chat.postMessage: channel_not_found"
+                .into()
+        ),
+        "a reply partly posted is not called failed"
+    );
+}
+
+/// Every `log` record of this test process, as text.
+fn captured_logs() -> &'static Mutex<String> {
+    static LOGS: OnceLock<Mutex<String>> = OnceLock::new();
+    struct Capture;
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            let line = format!("{} {}\n", record.target(), record.args());
+            captured_logs().lock().unwrap().push_str(&line);
+        }
+        fn flush(&self) {}
+    }
+    LOGS.get_or_init(|| {
+        if log::set_boxed_logger(Box::new(Capture)).is_ok() {
+            log::set_max_level(log::LevelFilter::Trace);
+        }
+        Mutex::new(String::new())
+    })
+}
+
+#[test]
+fn the_socket_ticket_never_reaches_a_log_or_an_error() {
+    let ticket = "SYNTHETIC-TICKET-7f3a";
+    captured_logs();
+    let socket = MockSocket::with_ticket(
+        vec![vec![
+            Step::Send(json!({ "type": "hello", "num_connections": 1 })),
+            Step::Hold,
+        ]],
+        ticket,
+    );
+    let url = socket.url.clone();
+    let api = MockApi::start(move |call| match call.method.as_str() {
+        "apps.connections.open" => ok(json!({ "url": url })),
+        _ => ok(json!({ "user_id": "UBOT" })),
+    });
+    let source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    source.fetch(None).unwrap();
+    wait_until("the hello", || source.connected());
+    assert!(
+        socket.paths.lock().unwrap()[0].contains(ticket),
+        "the ticket was sent to the socket"
+    );
+    let logs = captured_logs().lock().unwrap().clone();
+    assert!(
+        logs.contains("tungstenite"),
+        "the capture hears the socket library: {logs}"
+    );
+    for secret in [ticket, APP, BOT] {
+        assert!(!logs.contains(secret), "{secret} reached a log");
+    }
+    assert_eq!(source.problem(), None);
+}
+
+#[test]
+fn a_closed_source_fetches_and_posts_nothing() {
+    let api = MockApi::start(|_| ok(json!({})));
+    let source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    source.close();
+    assert_eq!(source.fetch(None), Err(CLOSED.to_string()));
+    assert_eq!(
+        source.post("C1", "hello", None),
+        Posted::Failed(CLOSED.into())
+    );
+    assert_eq!(
+        source.refuse("C1", "U9", "no"),
+        Posted::Failed(CLOSED.into())
+    );
+    std::thread::sleep(TICK * 2);
+    assert!(
+        api.calls.lock().unwrap().is_empty(),
+        "nothing reached Slack"
+    );
 }
 
 /// The live check against a real Slack app, skipped unless asked: `PERCH_SLACK_LIVE_SECRETS` names the

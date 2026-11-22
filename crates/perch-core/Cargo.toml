@@ -61,3 +61,6 @@ tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 # a command line, where `ps` would show them.
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
+
+[dev-dependencies]
+log = "0.4"

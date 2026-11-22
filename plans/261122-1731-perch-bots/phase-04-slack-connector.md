@@ -47,8 +47,50 @@ A bot reachable from Slack: a mention in a channel, a direct message, replies in
   every message from a person. Bots' own messages, edits, joins and deletions are dropped.
 - UI: `packages/web/src/stock-ui/settings-bots/sources/slack.tsx` (manifest named for the bot, Copy manifest, where
   each token comes from), one line in `main.tsx`.
-- Known ceilings (`ponytail:` in the code): a catch-up reads at most 10 pages per listing; a mention in a thread
-  whose first message predates the outage is not found by the catch-up.
+- Known ceilings: see the discovery horizon under Review fixes.
+
+## Review fixes
+
+From plans/reports/code-review-261122-pi-bots-slack.md (at 4cb2ca8f); each has a test in
+`crates/perch-core/src/bots/sources/slack/tests.rs` unless named otherwise.
+
+- Held until committed: `Source::kept(cursor)` (default no-op) is called by `bot_engine::poll` after
+  `record_bot_events` commits. Slack's socket and catch-up messages sit in one queue and leave it only when the fetch
+  that offered them is kept; a failed commit gets them offered again by the next fetch, ahead of newer ones
+  (`a_fetch_whose_commit_failed_is_offered_again_with_what_came_after`; engine:
+  `a_source_hears_a_fetch_was_kept_only_once_it_is_committed` in `server/bot_engine/tests.rs`). A core crash after
+  an ACK still loses the in-memory message; the next start's catch-up reads it back from history within the horizon
+  below.
+- Thread discovery horizon: the cursor keeps `threads` (`<channel>/<root ts>` → last ts), every thread the bot was
+  offered a message in, at most 200, each for 7 days after its last message. Every catch-up reads each conversation's
+  history from 24 hours before its `seen` (not from `seen`), reads the replies of every thread whose
+  `latest_reply` is after `seen`, and reads the tracked threads whose root that window did not show. Not found: a
+  first mention, during an outage, in a thread the bot never took part in whose root is more than 24 hours older than
+  the conversation's last seen message, or in a tracked thread idle for over 7 days
+  (`a_reconnect_reads_new_replies_in_threads_older_than_the_cursor`).
+- Live never waits on catch-up: the catch-up runs on its own thread, one Web API call at a time, per conversation,
+  resuming at the page it stopped on. A conversation that fails is retried with a backoff (2 s doubling to 5 min) and
+  is the source's `problem()`; `seen` of a conversation whose gap is not yet read never moves, even for a live
+  message there. HTTP 429's `Retry-After` (or `ratelimited`) makes that method wait, without a sleep anywhere and
+  without a request; a post to a waiting method fails as not sent. The queue holds at most 1,000 messages; past it a
+  live message is dropped and opens a new gap for the history to fill
+  (`one_failing_conversation_and_a_rate_limit_leave_live_delivery_and_the_rest_going`,
+  `a_full_queue_drops_a_live_message_and_opens_a_gap`). Ceiling (`ponytail:`): 25 history pages (5,000 messages)
+  per conversation per catch-up, 5 pages per thread.
+- Uncertain writes: an answer without a boolean `ok`, or `ok:false` with `internal_error`, `fatal_error`,
+  `request_timeout` or `service_unavailable`, is `Unknown` (unconfirmed) for posts, refusals and file completion.
+- No ticket in logs: the Socket Mode handshake is Perch's own (`open_socket`), so tungstenite never sees or logs the
+  ticketed URL (`the_socket_ticket_never_reaches_a_log_or_an_error` captures every `log` record; `log` is a
+  dev-dependency for it). Slack's error text is one of a fixed list of known codes, else "an error Perch does not
+  know".
+- Long replies: text past `MAX_TEXT` (39,000 characters) is split into several messages to the same thread, at a
+  line break in a piece's second half when there is one; a file goes with the last. A `message_truncated` warning,
+  or a later piece that fails after an earlier one posted, is `Unknown` with the reason, never `Posted`.
+- Reconnect tests: one fetch returns a message both held live and in the history once
+  (`a_message_both_held_live_and_in_the_history_is_offered_once`), and the mock socket counts a client close or EOF
+  on a held connection.
+- For the merge (High 4, Medium 3): `Source::close()` (default no-op) stops Slack's threads and makes every later
+  fetch, post and refusal do nothing; `Source::problem()` now also carries a stuck catch-up.
 
 ## Taken from
 

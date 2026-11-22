@@ -87,6 +87,8 @@ pub(super) fn poll(
     let fresh = db
         .record_bot_events(&bot.id, kind, &fetched.events, fetched.cursor.as_deref())
         .map_err(failed)?;
+    // Only a commit lets the source forget what it fetched: a failed one gets it offered again.
+    source.kept(fetched.cursor.as_deref());
     let mut polled = Polled {
         fresh,
         ..Polled::default()

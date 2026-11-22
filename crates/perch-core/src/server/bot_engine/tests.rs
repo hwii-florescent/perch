@@ -467,3 +467,57 @@ fn a_post_that_times_out_shows_retry_and_is_not_sent_again_alone() {
     let db = HistoryDb::open(&path).unwrap();
     assert_eq!(db.mark_posting_bot_posts_unconfirmed().unwrap(), 1);
 }
+
+/// A source that says which fetches the engine told it were kept.
+struct Keeping {
+    source: FakeSource,
+    kept: std::sync::Mutex<Vec<Option<String>>>,
+}
+
+impl Source for Keeping {
+    fn fetch(&self, cursor: Option<&str>) -> Result<crate::bots::source::Fetched, String> {
+        self.source.fetch(cursor)
+    }
+    fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted {
+        self.source.post(thread_id, text, file)
+    }
+    fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted {
+        self.source.refuse(thread_id, sender_id, note)
+    }
+    fn kept(&self, cursor: Option<&str>) {
+        self.kept.lock().unwrap().push(cursor.map(str::to_string));
+    }
+}
+
+#[test]
+fn a_source_hears_a_fetch_was_kept_only_once_it_is_committed() {
+    let bot = bot("now");
+    let source = Keeping {
+        source: FakeSource::new(),
+        kept: Default::default(),
+    };
+    source.source.push(event("e1", "t1", "42", "first"));
+    // The commit fails after the fetch: the cursor cannot be written.
+    let other = rusqlite::Connection::open(&bot.path).unwrap();
+    other
+        .execute_batch(
+            "CREATE TRIGGER no_cursor BEFORE INSERT ON bot_cursors BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    assert!(poll(&bot.db, &bot.bot, "fake", &source).is_err());
+    assert!(source.kept.lock().unwrap().is_empty(), "nothing is let go");
+    assert!(bot
+        .db
+        .bot_events_in_state(&bot.bot.id, "new")
+        .unwrap()
+        .is_empty());
+
+    other.execute_batch("DROP TRIGGER no_cursor;").unwrap();
+    source.source.push(event("e2", "t1", "42", "second"));
+    let polled = poll(&bot.db, &bot.bot, "fake", &source).unwrap();
+    assert_eq!(
+        polled.fresh, 2,
+        "the first is offered again with the newer one"
+    );
+    assert_eq!(*source.kept.lock().unwrap(), [Some("2".to_string())]);
+}
