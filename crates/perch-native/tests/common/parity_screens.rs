@@ -830,7 +830,10 @@ fn run_steps(
                 );
             }
         } else if let Some(key) = step.get("key") {
-            let spec = web_key(key["key"].as_str().unwrap_or_default());
+            let mut spec = web_key(key["key"].as_str().unwrap_or_default());
+            if key["meta"] == true {
+                spec = format!("cmd-{spec}");
+            }
             press(
                 cx,
                 window,
@@ -879,6 +882,52 @@ fn fixture_browser(fixture: &ScreenFixture, state: &str) -> perch_native::mods::
             "parent": listing["parent"],
             "entries": listing["entries"].as_array().cloned().unwrap_or_default(),
         })));
+        rx
+    })
+}
+
+/// The chat's core as the web reference's page stands it in (`chatCore` in the harness): the
+/// state's `core` answers by request type, the family, suggestions and inbound answer empty and the
+/// CLI's line is empty unless the state says otherwise; anything else is never answered. The
+/// transcript itself is the window's chat feed (`Perch::set_chat`), not an answer.
+fn fixture_chat(fixture: &ScreenFixture, state: &str) -> perch_native::mods::perch::Asker {
+    let props = fixture.props(state).unwrap_or_default();
+    let session = props["sessionId"].as_str().unwrap_or_default().to_string();
+    let provider = props["providerId"].as_str().unwrap_or_default().to_string();
+    let given = fixture.state(state)["core"].clone();
+    let snapshot = fixture.state(state)["snapshot"].clone();
+    let unanswered = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    std::rc::Rc::new(move |_kind: &str, frame: &Value| {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let kind = frame["type"].as_str().unwrap_or_default();
+        let answer = match (given.get(kind), kind) {
+            (Some(answer), _) => Some(answer.clone()),
+            (None, "crew.get") => {
+                Some(json!({"type": "crew.state", "sessionId": session, "rows": []}))
+            }
+            (None, "suggestions.get") => {
+                Some(json!({"type": "suggestions.state", "sessionId": session, "cards": []}))
+            }
+            (None, "inbound.get") => Some(
+                json!({"type": "inbound.state", "sessionId": session, "mode": "accept", "held": []}),
+            ),
+            (None, "agent.ui.draft") => {
+                Some(json!({"type": "agent.ui.drafted", "sessionId": session}))
+            }
+            (None, "agent.ui.get") => {
+                Some(json!({"type": "agent.ui.snapshot", "sessionId": session,
+                "providerId": provider, "snapshot": snapshot}))
+            }
+            _ => None,
+        };
+        match answer {
+            Some(mut answer) => {
+                answer["requestId"] = frame["requestId"].clone();
+                let _ = tx.send(Ok(answer));
+            }
+            // Kept, so the request is never answered and never fails.
+            None => unanswered.borrow_mut().push(tx),
+        }
         rx
     })
 }
@@ -1275,6 +1324,29 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
         "folder-browser" => perch.set_asker(fixture_browser(fixture, capture.state)),
         "instructions" => perch.set_asker(fixture_answers(fixture, capture.state)),
         "worktree" => perch.set_asker(fixture_worktree(fixture, capture.state)),
+        // The chat's transcript as the tab's terminal hands it over, its terminal attached with
+        // this window holding the input, and the rest of its core the fixture's.
+        "chat" => {
+            let props = fixture
+                .props(capture.state)
+                .expect("a chat state has props");
+            let session = props["sessionId"].as_str().expect("a session");
+            let provider = props["providerId"].as_str().expect("a provider");
+            let snapshot = &fixture.state(capture.state)["snapshot"];
+            perch.set_chat(session, provider, snapshot.clone());
+            let lifecycle = if snapshot["running"] == true {
+                "working"
+            } else {
+                "idle"
+            };
+            perch.set_chat_view(
+                session,
+                json!({"live": true, "controlling": true, "inputElsewhere": false, "canTakeControl": true,
+                    "taking": false, "exited": false, "lifecycle": lifecycle}),
+            );
+            perch.set_asker(fixture_chat(fixture, capture.state));
+            perch.hold_clock(FIXTURE_NOW_MS);
+        }
         // The workspace's files as the window's store would give them (`view.files`).
         "files" => {
             let view = &fixture.state(capture.state)["view"];
@@ -1361,10 +1433,14 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
     } else {
         (width, height)
     };
-    let backdrop = floating.then(|| {
-        let hex = tokens["backdrop"].as_str().unwrap();
-        gpui::Rgba::try_from(&hex[..7]).unwrap().into()
-    });
+    // A floating screen over the window's backdrop; an in-flow one in its card, on the card's fill
+    // (as the reference's card is).
+    let backdrop = {
+        let hex = tokens[if floating { "backdrop" } else { "card-bg" }]
+            .as_str()
+            .unwrap();
+        Some(gpui::Rgba::try_from(&hex[..7]).unwrap().into())
+    };
     let window = cx
         .open_window(size(px(window_size.0), px(window_size.1)), |window, cx| {
             let view = host.view_keyed(screen.id, &key, window, cx);
@@ -1386,6 +1462,15 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
     })
     .unwrap();
     run_steps(cx, handle, screen_id, &fixture.steps(capture.state));
+    // What the screen asks for a while after it settles (the chat's last turn), as the web page
+    // waits for it.
+    if let Some(wait) = fixture.state(capture.state)["wait"].as_u64() {
+        // The screens' timers run on the app's clock, which a headless app moves only when told.
+        for _ in 0..wait.div_ceil(20) {
+            cx.advance_clock(std::time::Duration::from_millis(20));
+            draw(cx, handle);
+        }
+    }
     cx.update_window(handle, |_, window: &mut Window, cx| {
         window.dispatch_event(
             PlatformInput::MouseMove(MouseMoveEvent {

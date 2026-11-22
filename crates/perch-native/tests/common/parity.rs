@@ -328,6 +328,8 @@ pub fn elements(
     let mut list: Vec<(String, Option<String>, Option<usize>, ProbeRecord)> = records
         .into_iter()
         .filter(|r| !r.name.starts_with('~'))
+        // The window's own id for an in-flow screen's box (its keyboard), not an element of the screen.
+        .filter(|r| &*r.name != "screen-root")
         .map(|r| {
             let (name, key) = match r.name.split_once(':') {
                 Some((name, key)) => (name.to_string(), Some(key.to_string())),

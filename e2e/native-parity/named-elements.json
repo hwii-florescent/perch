@@ -3228,6 +3228,304 @@
           "description": "The composer pinned below the diff once lines are selected."
         }
       ]
+    },
+    "chat": {
+      "root": "[data-testid=\"native-cli-chat\"]",
+      "scope": "[data-parity-card]",
+      "minElements": 6,
+      "elements": [
+        {
+          "name": "chat-root",
+          "selector": "[data-testid=\"native-cli-chat\"]",
+          "description": "The whole chat: the box every other box is measured against."
+        },
+        {
+          "name": "chat-toolbar",
+          "selector": ".native-cli-chat > .terminal__toolbar",
+          "description": "The status line over the transcript."
+        },
+        {
+          "name": "chat-status",
+          "selector": ".native-cli-chat > .terminal__toolbar > [role=\"status\"]",
+          "description": "How the CLI stands: Ready, Working, Waiting for you.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-list",
+          "selector": ".chat__list",
+          "description": "The transcript's scroll surface."
+        },
+        {
+          "name": "chat-empty",
+          "selector": ".chat__list > div > p",
+          "description": "The hint line of an empty or truncated conversation.",
+          "text": true
+        },
+        {
+          "name": "chat-user",
+          "selector": ".message--user",
+          "description": "A person's message: the bubble at the right."
+        },
+        {
+          "name": "chat-assistant",
+          "selector": ".message--assistant",
+          "description": "The agent's message: full width, unboxed."
+        },
+        {
+          "name": "chat-markdown",
+          "selector": "[data-testid=\"chat-markdown\"]",
+          "description": "An agent message's markdown: on the native client, the Markdown engine's slot by its box (its text is compared by pixels only)."
+        },
+        {
+          "name": "chat-run",
+          "selector": "[data-testid=\"native-cli-run\"]",
+          "description": "A folded run of thinking and tool calls."
+        },
+        {
+          "name": "chat-run-summary",
+          "selector": "[data-testid=\"native-cli-run\"] > summary",
+          "description": "The run's sentence, with its chevron; a click opens it.",
+          "text": true
+        },
+        {
+          "name": "chat-run-step",
+          "selector": "[data-testid=\"native-cli-run\"] [data-native-step]",
+          "description": "One step of an opened run."
+        },
+        {
+          "name": "chat-diff-card",
+          "selector": "[data-testid=\"native-cli-diff-card\"]",
+          "description": "An edit's file card in an opened run."
+        },
+        {
+          "name": "chat-diff-toggle",
+          "selector": "[data-testid=\"native-cli-diff-card\"] button[aria-expanded]",
+          "description": "The card's head: verb, file, +n −m and chevron; a click opens its rows."
+        },
+        {
+          "name": "chat-diff-rows",
+          "selector": "[data-testid=\"native-cli-diff-rows\"]",
+          "description": "The card's rows."
+        },
+        {
+          "name": "chat-diff-row",
+          "selector": "[data-testid=\"native-cli-diff-rows\"] > div",
+          "description": "One row of the card: gutter, sign and text (a gap is one row)."
+        },
+        {
+          "name": "chat-turn-rollup",
+          "selector": "[data-testid=\"native-cli-turn-rollup\"]",
+          "description": "A turn's rollup of the files its edits changed."
+        },
+        {
+          "name": "chat-changed-files",
+          "selector": "[data-testid=\"native-cli-changed-files\"]",
+          "description": "Git's changed-files card under the newest settled turn."
+        },
+        {
+          "name": "chat-changed-file",
+          "selector": "[data-testid=\"native-cli-changed-files\"] summary",
+          "description": "One changed file's row in that card.",
+          "text": true
+        },
+        {
+          "name": "chat-working",
+          "selector": "[data-testid=\"native-cli-working\"]",
+          "description": "The live activity line while a turn runs.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-request",
+          "selector": "[data-testid=\"native-cli-request\"]",
+          "description": "The question or plan card the CLI waits on."
+        },
+        {
+          "name": "chat-request-detail",
+          "selector": "[data-testid=\"native-cli-request-detail\"]",
+          "description": "The card's detail (the command, the plan)."
+        },
+        {
+          "name": "chat-request-option",
+          "selector": "[data-testid^=\"native-cli-request-option-\"]",
+          "description": "One numbered choice of the card.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "native-cli-request-option-"
+          }
+        },
+        {
+          "name": "chat-outbox",
+          "selector": "[data-native-outbox]",
+          "description": "A message sent while a turn runs, until the transcript shows it."
+        },
+        {
+          "name": "chat-sender-card",
+          "selector": "[data-testid=\"native-cli-sender-card\"]",
+          "description": "A message another session or Perch sent, as a card."
+        },
+        {
+          "name": "chat-sender-title",
+          "selector": "[data-testid=\"native-cli-sender-title\"]",
+          "description": "Who sent it.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-sender-body",
+          "selector": "[data-testid=\"native-cli-sender-body\"]",
+          "description": "What it says."
+        },
+        {
+          "name": "chat-rail",
+          "selector": "[data-testid=\"native-cli-rail\"]",
+          "description": "The prompt rail at the right of the transcript."
+        },
+        {
+          "name": "chat-rail-tick",
+          "selector": "[data-testid=\"native-cli-rail\"] > button",
+          "description": "One prompt's tick on the rail."
+        },
+        {
+          "name": "chat-find",
+          "selector": "[data-testid=\"native-cli-find\"]",
+          "description": "The find bar under the toolbar."
+        },
+        {
+          "name": "chat-find-field",
+          "selector": "[aria-label=\"Find in chat\"]",
+          "description": "The find bar's field.",
+          "text": true
+        },
+        {
+          "name": "chat-find-count",
+          "selector": "[data-testid=\"native-cli-find-count\"]",
+          "description": "Which match of how many.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-tasks",
+          "selector": "[data-testid=\"native-cli-tasks\"]",
+          "description": "The agent's to-do list docked above the composer."
+        },
+        {
+          "name": "chat-inbound",
+          "selector": "[data-testid=\"native-cli-inbound\"]",
+          "description": "The card of messages held for this session."
+        },
+        {
+          "name": "chat-held",
+          "selector": "[data-testid=\"native-cli-held\"]",
+          "description": "One held message.",
+          "key": {
+            "self": true,
+            "attr": "data-held"
+          }
+        },
+        {
+          "name": "chat-suggestions",
+          "selector": "[data-testid=\"native-cli-suggestion-card\"]",
+          "description": "A card of tasks the agent suggested."
+        },
+        {
+          "name": "chat-suggestion",
+          "selector": "[data-testid=\"native-cli-suggestion\"]",
+          "description": "One suggested task with its buttons.",
+          "key": {
+            "self": true,
+            "attr": "data-suggestion"
+          }
+        },
+        {
+          "name": "chat-family",
+          "selector": "[data-testid=\"native-cli-family\"]",
+          "description": "The family strip: the lead's sub-sessions."
+        },
+        {
+          "name": "chat-family-headline",
+          "selector": "[data-testid=\"native-cli-family-headline\"]",
+          "description": "The strip's counts.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-family-row",
+          "selector": "[data-testid=\"native-cli-family-row\"]",
+          "description": "One sub-session's row (head, actions, latest message, report).",
+          "key": {
+            "self": true,
+            "attr": "data-session"
+          }
+        },
+        {
+          "name": "chat-family-state",
+          "selector": "[data-testid=\"native-cli-family-state\"]",
+          "description": "A row's state word.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-composer-box",
+          "selector": ".chat__input",
+          "description": "The composer card."
+        },
+        {
+          "name": "chat-composer",
+          "selector": "[data-testid=\"native-cli-composer\"]",
+          "description": "The composer's field.",
+          "text": true
+        },
+        {
+          "name": "chat-add",
+          "selector": "[data-testid=\"native-cli-add\"]",
+          "description": "The composer's + button."
+        },
+        {
+          "name": "chat-folder",
+          "selector": "[data-testid=\"native-cli-folder\"]",
+          "description": "The folder the chat runs in.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-mode",
+          "selector": "[data-testid=\"native-cli-permission-mode\"]",
+          "description": "The permission mode, as the CLI last reported it.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-model",
+          "selector": ".native-cli-chat__model",
+          "description": "The model.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "chat-context",
+          "selector": "[data-testid=\"native-cli-context\"]",
+          "description": "The context ring."
+        },
+        {
+          "name": "chat-send",
+          "selector": ".chat__input button[type=\"submit\"]",
+          "description": "Send, Queue or Stop."
+        },
+        {
+          "name": "chat-menu",
+          "selector": "[data-testid=\"native-cli-menu\"]",
+          "description": "The slash or @file menu over the composer."
+        },
+        {
+          "name": "chat-menu-option",
+          "selector": "[data-testid=\"native-cli-menu\"] > [role=\"option\"]",
+          "description": "One row of that menu.",
+          "text": true
+        }
+      ]
     }
   }
 }

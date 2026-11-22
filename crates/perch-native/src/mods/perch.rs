@@ -881,7 +881,12 @@ impl Perch {
                 let frame = args.get(1).map(from_host).unwrap_or(Value::Null);
                 let terminal = matches!(args.get(2), Some(HostValue::Bool(true)));
                 let frame = crate::client::exchange_frame(&frame, terminal).map_err(HostError::new)?;
-                let answer = exchanger.bridge(move |ws, cx| ws.chat_exchange(&session_id, frame, terminal, cx))?;
+                // A test's fixture answers in place of the window's core, as it does the other screens' questions.
+                let asker = exchanger.0.asker.borrow().clone();
+                let answer = match asker {
+                    Some(asker) => asker("chat.exchange", &frame),
+                    None => exchanger.bridge(move |ws, cx| ws.chat_exchange(&session_id, frame, terminal, cx))?,
+                };
                 Ok(async move {
                     match answer.await {
                         Ok(Ok(reply)) => Ok(to_host(&reply)),

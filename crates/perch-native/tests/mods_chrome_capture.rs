@@ -12,7 +12,7 @@ mod parity_screens;
 use parity_screens::ScreenFixture;
 use std::time::Instant;
 
-const SCREENS: [&str; 12] = [
+const SCREENS: [&str; 13] = [
     "tabs",
     "status",
     "pane-header",
@@ -25,6 +25,7 @@ const SCREENS: [&str; 12] = [
     "settings",
     "review",
     "files",
+    "chat",
 ];
 
 fn main() {

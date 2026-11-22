@@ -27,11 +27,12 @@ import { applyTheme } from "../../../packages/web/src/themes";
 import { BrowserIcon, FileIcon } from "../../../packages/web/src/stock-ui/tabs/icons";
 // The app registers its SDK with the package loader before anything renders (App.tsx); a stock source needs it.
 import "../../../packages/web/src/sdk";
+import { installCore } from "./ws-stub";
 import { SessionMenu, useAgentChoices, useHosts, useKeybindings, useNavigation, useNotifications, usePaneLook, usePlanUsage, useStatusLine, useWorkspaceTabs, useZoom } from "@perch/sdk";
 
 type Json = Record<string, unknown>;
-interface Step { type?: { selector: string; text: string }; key?: { selector?: string; key: string }; click?: string; scroll?: { selector: string; y: number } }
-interface State { id: string; title?: string; view?: Json; patch?: Json; props?: Json; size?: { width: number; height: number }; window?: { width: number; height: number }; via?: string; steps?: Step[] }
+interface Step { type?: { selector: string; text: string }; key?: { selector?: string; key: string; meta?: boolean }; click?: string; scroll?: { selector: string; y: number } }
+interface State { id: string; title?: string; view?: Json; patch?: Json; props?: Json; size?: { width: number; height: number }; window?: { width: number; height: number }; via?: string; steps?: Step[]; snapshot?: Json; core?: Record<string, Json>; wait?: number }
 interface Fixture {
   size: { width: number; height: number };
   /** The fixture whose `data` this one starts from (the sidebar's sessions, workspaces and hosts, so every screen speaks of the same ones). */
@@ -191,6 +192,33 @@ function AgentControlDemo({ Control, ac }: { Control: ComponentType<Json>; ac: C
 function PropsProbe({ props }: { props: Json }) {
   record({ props });
   return null;
+}
+
+/**
+ * The core a chat state talks to: its `snapshot` is the transcript (`agent.ui.get`), its CLI's terminal opens with
+ * nobody typing and this view's ask for the input is granted (the native window's tab holds it the same way), and
+ * `core` answers by request type. The family, suggestions and inbound answer empty and the CLI's line is empty unless
+ * the state says otherwise; anything else not listed is never answered.
+ */
+function chatCore(state: State, props: Json) {
+  const sessionId = String(props.sessionId);
+  const providerId = String(props.providerId);
+  const now = 1_800_000_000_000;
+  const status = { key: { workspaceId: "w-perch-main", sessionId, agentId: providerId }, providerId, resumable: true, state: state.snapshot?.running ? "working" : "idle", reason: "", lastTransitionMs: now, lastActivityMs: now, revision: 1, transitionSequence: 1 };
+  const answers: Record<string, Json> = {
+    "crew.get": { type: "crew.state", sessionId, rows: [] },
+    "suggestions.get": { type: "suggestions.state", sessionId, cards: [] },
+    "inbound.get": { type: "inbound.state", sessionId, mode: "accept", held: [] },
+    "agent.ui.draft": { type: "agent.ui.drafted", sessionId },
+    "agent.ui.get": { type: "agent.ui.snapshot", sessionId, providerId, snapshot: state.snapshot ?? null },
+    ...state.core,
+  };
+  return (frame: { type: string; requestId?: string } & Json): Json | null => {
+    if (frame.type === "agent.terminal.open") return { type: "agent.terminal.opened", requestId: frame.requestId, terminalId: `terminal-${sessionId}`, status, replay: "" };
+    if (frame.type === "agent.control.acquire") return { type: "agent.control", requestId: frame.requestId, sessionId, agentId: frame.agentId, channel: frame.channel, lease: { clientId: "parity", deviceId: "local", generation: 1, acquiredAtMs: now, lastActivityMs: now } };
+    const answer = answers[frame.type];
+    return answer ? { ...answer, requestId: frame.requestId } : null;
+  };
 }
 
 const SCREENS: Record<string, Screen> = {
@@ -396,6 +424,14 @@ const SCREENS: Record<string, Screen> = {
     mount: "card",
     Probe: PropsProbe,
   },
+  chat: {
+    // The core the chat talks to is the fixture's (`chatCore`): the transcript, the CLI's terminal (this view takes its
+    // input) and each request's answer.
+    load: () => import("../../../packages/web/src/stock-ui/chat/main"),
+    mount: "card",
+    clock: 1_800_000_000_000,
+    Probe: PropsProbe,
+  },
   "agent-control": {
     load: async () => {
       const { default: Control } = await import("../../../packages/web/src/stock-ui/agent-control/main");
@@ -495,6 +531,7 @@ useBrowserPages.setState({ pages: browserPages ?? {} });
 // A state's `null` unsets a prop its fixture sets (an absent prop is not the same as a null one to a component).
 const props = Object.fromEntries(Object.entries({ ...(fixture.props ?? {}), ...(state.props ?? {}) }).filter(([, value]) => value !== null));
 if (screen.clock !== undefined) { const now = screen.clock; Date.now = () => now; }
+if (screenName === "chat") installCore(chatCore(state, props));
 const { default: Component } = await screen.load(state.via);
 await screen.ready?.(state.view ?? {});
 const { Probe } = screen;
@@ -536,14 +573,17 @@ for (const step of state.steps ?? []) {
     // the text goes in again until it stays.
     for (let tries = 0; tries < 20; tries++) {
       const input = (await found<HTMLInputElement>(step.type.selector, "type")) as HTMLInputElement;
+      // A person types into a field they clicked: it has the keyboard (the native steps click it).
+      if (document.activeElement !== input) input.focus();
       if (input.value === step.type.text) break;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, step.type.text);
+      const field = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(field, "value")!.set!.call(input, step.type.text);
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await frames();
     }
   } else if (step.key) {
     const target = await found(step.key.selector, "key");
-    target.dispatchEvent(new KeyboardEvent("keydown", { key: step.key.key, bubbles: true, cancelable: true }));
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: step.key.key, metaKey: !!step.key.meta, bubbles: true, cancelable: true }));
   } else if (step.click) {
     ((await found<HTMLElement>(step.click, "click")) as HTMLElement).click();
   } else if (step.scroll) {
@@ -556,7 +596,7 @@ if (screen.after) {
   extra = screen.after();
   Object.assign((window as unknown as { __PARITY_SDK__: Json }).__PARITY_SDK__, JSON.parse(JSON.stringify(extra)));
 }
-await new Promise<void>((resolve) => setTimeout(resolve, 250));
+await new Promise<void>((resolve) => setTimeout(resolve, 250 + (state.wait ?? 0)));
 // The file editor (CodeMirror) is loaded with the first file opened: a state showing one waits for it (its text's
 // font is measured), at most a few seconds.
 for (let waited = 0; waited < 5000 && document.querySelector('[data-testid="workspace-file-editor-area"]') && !document.querySelector('[data-testid="workspace-file-editor-area"] .cm-scroller'); waited += 50) {

@@ -73,6 +73,8 @@ function measure({ rootSelector, scopeSelector, overflowSelectors, defs, tokens 
     for (let n: Element | null = el; n && n !== root.parentElement; n = n.parentElement) {
       const cs = getComputedStyle(n);
       if (cs.opacity === "0" || cs.visibility === "hidden" || cs.display === "none") return true;
+      // A closed `<details>` draws only its summary; WebKit still gives the rest boxes.
+      if (n.parentElement instanceof HTMLDetailsElement && !n.parentElement.open && n.tagName !== "SUMMARY") return true;
     }
     return false;
   };
