@@ -415,7 +415,7 @@ async fn a_post_is_never_claimed_through_a_connector_retired_before_the_claim() 
     core.plant(&id, "telegram", &fresh);
     let (app, bot_id, post_id) = (core.app.clone(), id.clone(), post.clone());
     let claimed = blocking(move || {
-        let fence = Fence::live(&app, &bot_id, "telegram", generation);
+        let fence = Fence::live(&app, &bot_id, vec![("telegram".into(), generation)]);
         send_in(&app.db, source.as_ref(), &fence, &post_id)
     })
     .await;

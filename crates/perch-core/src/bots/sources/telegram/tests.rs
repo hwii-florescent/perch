@@ -137,7 +137,7 @@ impl Mock {
         self.seen.lock().unwrap().clone()
     }
 
-    fn source(&self) -> TelegramSource {
+    pub(crate) fn source(&self) -> TelegramSource {
         self.source_with(Box::new(|| Ok(Some(TOKEN.to_string()))))
     }
 
@@ -1026,12 +1026,23 @@ fn a_retry_after_a_reply_stopped_partway_sends_only_the_parts_not_sent() {
 }
 
 #[test]
-fn a_schedules_chat_is_posted_to_without_a_reply_through_the_bot_set_now() {
+fn a_schedules_chat_is_posted_to_without_a_reply_only_once_bound_to_its_bot() {
     let mock = Mock::start(vec![ok("send_message.json"), ok("send_message.json")]);
     let source = mock.source();
-    assert_eq!(source.post("chat:-100777", "Digest", None), Posted::Posted);
+    // A chat with no Telegram bot kept is never sent through whichever token is set now.
+    for unbound in ["chat:-100777", "chat:-100777:9"] {
+        assert!(matches!(
+            source.post(unbound, "Digest", None),
+            Posted::Failed(reason) if reason.contains("has not kept which Telegram bot")
+        ));
+    }
+    assert!(mock.seen().is_empty());
     assert_eq!(
-        source.post("chat:-100777:9", "Digest", None),
+        source.post("123456/chat:-100777", "Digest", None),
+        Posted::Posted
+    );
+    assert_eq!(
+        source.post("123456/chat:-100777:9", "Digest", None),
         Posted::Posted
     );
     let seen: Vec<Value> = mock.seen().iter().map(Seen::json).collect();
@@ -1067,7 +1078,7 @@ fn a_token_not_of_telegrams_shape_is_never_shown_and_nothing_is_asked() {
     let source = mock.source_with(Box::new(move || Ok(Some(synthetic.to_string()))));
     let posts = [
         source.post("123456/4242:11", "Yes.", None),
-        source.post("chat:42", "Digest", None),
+        source.post("123456/chat:42", "Digest", None),
         source.refuse("123456/-100:310", "5151", "ask the owner"),
     ];
     for post in &posts {

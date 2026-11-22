@@ -110,11 +110,20 @@ impl<'a> Fence<'a> {
         }
     }
 
-    fn live(app: &'a AppState, bot_id: &str, kind: &str, generation: u64) -> Self {
-        let key = format!("{bot_id}/{kind}");
+    /// Current while each of `bot_id`'s sources named (by kind, with the generation its connector was made in)
+    /// is still at that generation: a schedule's reply is fenced on its schedule and on its target.
+    fn live(app: &'a AppState, bot_id: &str, kinds: Vec<(String, u64)>) -> Self {
+        let keys: Vec<(String, u64)> = kinds
+            .into_iter()
+            .map(|(kind, generation)| (format!("{bot_id}/{kind}"), generation))
+            .collect();
         Self {
             lock: Some(super::bots::bot_lock(app, bot_id)),
-            current: Box::new(move || generation_of(&app.bot_generations, &key) == generation),
+            current: Box::new(move || {
+                keys.iter().all(|(key, generation)| {
+                    generation_of(&app.bot_generations, key) == *generation
+                })
+            }),
         }
     }
 
@@ -287,6 +296,11 @@ pub(super) fn send_in(
             if bound == post.thread_id {
                 return Ok(bound);
             }
+            // Parts that went before Perch kept a route (a post kept before routes were) went through a bot
+            // nobody recorded: the rest is never bound to the one set now, which could take it to another chat.
+            if post.parts_sent > 0 {
+                return Err(UNBOUND_PARTS.to_string());
+            }
             match db.bind_bot_post_thread(post_id, &bound) {
                 Ok(true) => Ok(bound),
                 _ => {
@@ -338,6 +352,20 @@ pub(super) fn send_in(
     Some(state.to_string())
 }
 
+/// Why the rest of a post whose first parts went with no route kept is not sent.
+const UNBOUND_PARTS: &str = "Perch sent part of this before it kept which bot it goes through, so it does not send the rest: the bot set now could take it to another chat.";
+
+/// The source a schedule's reply posts to (`<kind>:<thread>`), none for any other post.
+fn schedule_target(post: &BotPostRow) -> Option<&str> {
+    if post.source != schedules::KIND {
+        return None;
+    }
+    post.thread_id
+        .split_once(':')
+        .map(|(target, _)| target)
+        .filter(|target| *target != schedules::KIND)
+}
+
 /// Whether `post` may still go: its source, and for a schedule's reply the source it posts to, is still
 /// one of its bot's, with every token that source needs set. A post queued, held or retried before the
 /// person took the source off or cleared its token is then failed with the reason, and nothing is sent.
@@ -347,9 +375,7 @@ pub(super) fn sendable(db: &HistoryDb, post: &BotPostRow) -> Result<(), String> 
         .map_err(failed)?
         .ok_or("Its bot no longer exists, so Perch did not send it.")?;
     let mut kinds = vec![post.source.as_str()];
-    if post.source == schedules::KIND {
-        kinds.extend(post.thread_id.split_once(':').map(|(target, _)| target));
-    }
+    kinds.extend(schedule_target(post));
     for kind in kinds {
         if !bot.bot.sources.iter().any(|source| source.kind == kind) {
             return Err(format!(
@@ -1081,7 +1107,26 @@ pub(super) fn send_now(app: &AppState, bot: &BotRow, post_id: &str) {
                 .move_bot_post(post_id, &["queued"], "failed", &reason, None);
             break;
         };
-        let fence = Fence::live(app, &bot.id, &post.source, generation);
+        let mut fenced = vec![(post.source.clone(), generation)];
+        // A schedule's reply goes through its target's connector, found now and fenced with the claim: its bind
+        // and every part go through that one, never one found later.
+        let source = match schedule_target(&post) {
+            Some(kind) => {
+                let Some((target, target_generation)) = kept_source(app, &bot.id, kind) else {
+                    let reason = format!("Perch cannot post to {kind} yet");
+                    let _ = app
+                        .db
+                        .move_bot_post(post_id, &["queued"], "failed", &reason, None);
+                    break;
+                };
+                fenced.push((kind.to_string(), target_generation));
+                Arc::new(schedules::ScheduleSource::new(schedules::Through::new(
+                    kind, target,
+                ))) as Arc<dyn Source>
+            }
+            None => source,
+        };
+        let fence = Fence::live(app, &bot.id, fenced);
         send_in(&app.db, source.as_ref(), &fence, post_id);
         let queued = app
             .db
@@ -1357,7 +1402,7 @@ fn poll_now(app: &AppState, bot: &BotRow, kind: &str) {
     let Some((source, generation)) = kept_source(app, &bot.id, kind) else {
         return;
     };
-    let fence = Fence::live(app, &bot.id, kind, generation);
+    let fence = Fence::live(app, &bot.id, vec![(kind.to_string(), generation)]);
     match poll_in(&app.db, bot, kind, source.as_ref(), &fence) {
         Ok(polled) => {
             if polled.queued > 0 {

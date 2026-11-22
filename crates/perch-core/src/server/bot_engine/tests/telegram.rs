@@ -230,3 +230,85 @@ fn a_pending_reply_after_a_malformed_token_never_carries_the_value() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The schedule host of a bot whose Telegram source is gone when a reply is bound and back when it is sent: the
+/// interleaving of a Telegram source removed and restored around a claim.
+struct Back(Mutex<usize>, Arc<TelegramSource>);
+
+impl Host for Back {
+    fn schedules(&self) -> Result<Vec<Schedule>, String> {
+        Ok(Vec::new())
+    }
+    fn running(&self) -> bool {
+        true
+    }
+    fn target(&self, kind: &str) -> Option<Arc<dyn Source>> {
+        let mut asked = self.0.lock().unwrap();
+        *asked += 1;
+        (kind == "telegram" && *asked > 1).then(|| self.1.clone() as Arc<dyn Source>)
+    }
+}
+
+/// A schedule's Telegram target with no connector when the reply's first attempt binds it sends nothing, even with
+/// one back before the send: a reply never goes through a bot its route did not keep.
+#[test]
+fn a_schedules_reply_whose_telegram_target_is_gone_at_its_bind_sends_nothing() {
+    let bot = bot("now");
+    with_telegram(&bot, &["schedule", "telegram"]);
+    let mock = Mock::start(vec![ok("send_message.json")]);
+    let telegram = Arc::new(mock.source());
+    let source = ScheduleSource::new(Back(Mutex::new(0), telegram.clone()));
+    let post = queued(&bot, "schedule", "telegram:42", "queued", "Digest");
+
+    assert_eq!(send(&bot.db, &source, &post.id).as_deref(), Some("failed"));
+    let row = bot.db.bot_post(&post.id).unwrap().unwrap();
+    assert_eq!((row.thread_id.as_str(), row.parts_sent), ("telegram:42", 0));
+    assert!(row.reason.contains("no telegram source"), "{}", row.reason);
+    assert!(
+        mock.seen().is_empty(),
+        "nothing went through the bot set later"
+    );
+    // The one request scripted is for the check that a bound chat still goes.
+    assert_eq!(
+        telegram.post("123456/chat:42", "Digest", None),
+        Posted::Posted
+    );
+}
+
+/// A schedule's reply that sent part of itself before Perch kept its route (a core from before routes were) is
+/// refused in plain words, at every Retry: the rest is never guessed onto the bot whose token is set now.
+#[test]
+fn a_partial_schedule_reply_with_no_route_kept_is_never_finished_through_the_bot_set_now() {
+    let bot = bot("now");
+    with_telegram(&bot, &["schedule", "telegram"]);
+    let mock = Mock::start(vec![]);
+    let source = ScheduleSource::new(Chats(Arc::new(mock.source())));
+    let long = format!("{}\n{}", "a".repeat(3000), "b".repeat(3000));
+    let post = queued(&bot, "schedule", "telegram:42", "queued", &long);
+    assert!(bot
+        .db
+        .move_bot_post(&post.id, &["queued"], "posting", "", None)
+        .unwrap());
+    bot.db
+        .finish_bot_post(&post.id, "unconfirmed", "the core stopped", 1)
+        .unwrap();
+
+    for _ in 0..2 {
+        let retry = act(&bot.db, &bot.bot.id, &post.id, "retry_post", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(send(&bot.db, &source, &retry).as_deref(), Some("failed"));
+        let row = bot.db.bot_post(&post.id).unwrap().unwrap();
+        assert_eq!((row.thread_id.as_str(), row.parts_sent), ("telegram:42", 1));
+        assert!(
+            row.reason
+                .contains("sent part of this before it kept which bot"),
+            "{}",
+            row.reason
+        );
+    }
+    assert!(
+        mock.seen().is_empty(),
+        "no part went through the bot set now"
+    );
+}

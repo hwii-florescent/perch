@@ -332,6 +332,35 @@ fn target_thread(kind: &str, id: &str) -> String {
     }
 }
 
+/// A host that is one connector: a schedule's reply sent through the target connector its claim was fenced
+/// with (`server/bot_engine.rs` `send_now`), so its bind and every part go through that one connector and
+/// none found later. It reads no schedules and runs nothing.
+pub struct Through {
+    kind: String,
+    source: Arc<dyn Source>,
+}
+
+impl Through {
+    pub fn new(kind: &str, source: Arc<dyn Source>) -> Self {
+        Self {
+            kind: kind.to_string(),
+            source,
+        }
+    }
+}
+
+impl Host for Through {
+    fn schedules(&self) -> Result<Vec<Schedule>, String> {
+        Ok(Vec::new())
+    }
+    fn running(&self) -> bool {
+        false
+    }
+    fn target(&self, kind: &str) -> Option<Arc<dyn Source>> {
+        (kind == self.kind).then(|| self.source.clone())
+    }
+}
+
 /// The `schedule` source of one bot.
 pub struct ScheduleSource<H: Host> {
     host: H,
@@ -387,13 +416,17 @@ impl<H: Host> Source for ScheduleSource<H> {
     }
 
     /// The target's own route now (`<kind>:<its bound thread>`): a Telegram chat bound to the Telegram bot set
-    /// at the reply's first attempt, so its Retry goes through that bot or not at all.
+    /// at the reply's first attempt, so its Retry goes through that bot or not at all. A target the bot has no
+    /// connector for now binds nothing and sends nothing: it is never bound later, at the send, by another.
     fn bind(&self, thread_id: &str) -> Result<String, String> {
-        let Some((kind, thread)) = thread_id.split_once(':') else {
+        let Some((kind, thread)) = thread_id.split_once(':').filter(|(kind, _)| *kind != KIND)
+        else {
             return Ok(thread_id.to_string());
         };
-        let Some(source) = self.host.target(kind).filter(|_| kind != KIND) else {
-            return Ok(thread_id.to_string());
+        let Some(source) = self.host.target(kind) else {
+            return Err(format!(
+                "This bot has no {kind} source to post to, so Perch did not send it."
+            ));
         };
         let target = target_thread(kind, thread);
         let bound = source.bind(&target)?;

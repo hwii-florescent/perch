@@ -875,17 +875,19 @@ impl TelegramSource {
         }
     }
 
-    /// The Telegram bot `thread` came to, or a schedule's chat is bound to (`None`: a chat not bound yet, through
-    /// the bot set now): `Err` for a message's thread kept before Perch recorded it.
-    fn bot_of(thread: &Thread) -> Result<Option<&str>, Posted> {
-        if thread.message.is_none() {
-            return Ok(thread.bot.as_deref());
-        }
-        thread.bot.as_deref().map(Some).ok_or_else(|| {
-            Posted::Failed(
+    /// The Telegram bot `thread` came to, or a schedule's chat was bound to (`Source::bind`): `Err` for a thread
+    /// with no bot kept (a message's thread kept before Perch recorded it, a schedule's chat not bound), so
+    /// nothing goes through whichever bot's token is set now.
+    fn bot_of(thread: &Thread) -> Result<&str, Posted> {
+        match (&thread.bot, thread.message) {
+            (Some(bot), _) => Ok(bot),
+            (None, Some(_)) => Err(Posted::Failed(
                 "Perch kept this before it recorded which Telegram bot the message came to, so it does not send it: another bot's token could take it to another chat.".into(),
-            )
-        })
+            )),
+            (None, None) => Err(Posted::Failed(
+                "Perch has not kept which Telegram bot this chat goes through, so it does not send it: another bot's token could take it to another chat.".into(),
+            )),
+        }
     }
 }
 
@@ -992,7 +994,7 @@ impl Source for TelegramSource {
         };
         self.posted(
             self.send_to(
-                bot,
+                Some(bot),
                 thread.chat,
                 Some(&thread),
                 text,
@@ -1033,6 +1035,7 @@ impl Source for TelegramSource {
             Ok(bot) => bot,
             Err(refused) => return refused,
         };
+        let bot = Some(bot);
         let in_thread = || {
             let sent = self.send_to(
                 bot,
