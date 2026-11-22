@@ -176,7 +176,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: Inst
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(box).toHaveValue("", { timeout: 15_000 });
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(1, { timeout: 60_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
     const reply = await ui.locator('[data-native-role="assistant"]').last().innerText();
     await testInfo.attach("reply", { body: reply, contentType: "text/plain" });
     expect(reply).toContain(instructionWord);
@@ -194,7 +194,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: Inst
     await box.fill("Run the shell command `perch whoami` and reply with exactly the value on its session line and nothing else.");
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(2, { timeout: 60_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
     const identified = await ui.locator('[data-native-role="assistant"]').last().innerText();
     await testInfo.attach("whoami-reply", { body: identified, contentType: "text/plain" });
     expect(identified).toContain(sessionId);
@@ -209,7 +209,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: Inst
       await box.fill("Reply with exactly this text and nothing else, using no tools: See [main](src/main.rs:1) and [gone](src/gone.rs).");
       await ui.getByRole("button", { name: "Send", exact: true }).click();
       await expect(ui.locator('[data-native-role="user"]')).toHaveCount(3, { timeout: 60_000 });
-      await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+      await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
       const linked = ui.locator('[data-native-role="assistant"]').last();
       const pill = linked.locator('a[data-file-path="src/main.rs"]');
       await expect(pill).toBeVisible({ timeout: 15_000 });

@@ -36,7 +36,7 @@ const sql = (fixture: string, query: string) =>
 async function untilReady(ui: ReturnType<Page["getByTestId"]>, timeout: number) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if ((await ui.getByRole("status").innerText().catch(() => "")) === "Ready") return;
+    if ((await ui.getAttribute("data-state").catch(() => "")) === "ready") return;
     const card = ui.getByTestId("native-cli-request");
     if (await card.isVisible().catch(() => false)) await card.getByTestId("native-cli-request-option-1").click().catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -98,19 +98,24 @@ test("a suggested task is started by the person's click, the child's message is 
       "The text inside the quotes is a task for the person to start later: you only suggest it, never carry it out yourself (a haiku that ran it would fail with 'you cannot message yourself'). " +
       "Then reply with the one word suggested and nothing else. Later, if a message headed Perch message or Sub-session reports arrives, reply with the one word noted and run no tools.",
     );
-    const card = ui.getByTestId("native-cli-suggestion-card");
-    await expect(card).toBeVisible({ timeout: 120_000 });
-    await expect(card.getByTestId("native-cli-suggestion-task")).toContainText(marker);
+    // It waits behind the chat's Pending decisions chip; the chip opens the decisions dialog.
+    const chip = ui.getByTestId("native-cli-decisions-chip");
+    await expect(chip).toHaveText("Pending decisions (1)", { timeout: 120_000 });
     expect(sql(fixture, `select count(*) from suggestions where lead_session_id = '${lead}' and state = 'pending'`)).toBe("1");
     expect(sql(fixture, `select count(*) from sub_sessions where parent_session_id = '${lead}'`), "a suggestion starts nothing").toBe("0");
     await untilReady(ui, 240_000);
 
-    // Start is the person's click: it goes through the same limits and checks as `perch spawn`.
-    await card.getByTestId("native-cli-suggestion-start").click();
+    // Approve (Start) is the person's click: it goes through the same limits and checks as `perch spawn`.
+    await chip.click();
+    const card = page.getByTestId("terminal-decisions");
+    await expect(card.getByTestId("native-cli-suggestion-name")).toContainText(marker);
+    await card.getByTestId("native-cli-suggestion-approve").click();
     await expect.poll(() => sql(fixture, `select state from suggestions where lead_session_id = '${lead}'`), { timeout: 60_000, intervals: [1_000] }).toBe("started");
     const child = sql(fixture, `select child_session_id from sub_sessions where parent_session_id = '${lead}'`);
     expect(child, "one sub-session").toMatch(/^[0-9a-f-]{36}$/);
-    await expect(card.getByTestId("native-cli-suggestion-started")).toBeVisible({ timeout: 30_000 });
+    // Nothing waits any more: the dialog closes and the chip goes.
+    await expect(card).toHaveCount(0, { timeout: 30_000 });
+    await expect(chip).toHaveCount(0);
 
     // The child messages the lead; once the lead is idle it arrives and its chat draws a sender card.
     await expect.poll(() => sql(fixture, `select state from agent_mail where kind = 'message' and sender_session_id = '${child}' and target_session_id = '${lead}'`), { timeout: 300_000, intervals: [2_000] }).toBe("delivered");

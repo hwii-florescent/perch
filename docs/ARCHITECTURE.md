@@ -703,8 +703,9 @@ contract the tests hold it to.
   wake-limit control. Notifications already marked `undelivered` remain so; an update never replays them.
 
 **Family strip and notes folder** (`crew.rs` read model, `server/crew.rs`, `packages/web/src/crew.ts`,
-`views/nativeChat/FamilyStrip.tsx`; slice 6). The read model sends, stops and approves nothing; the
-strip's actions are the next section.
+slice 6). The read model sends, stops and approves nothing. Since 2026-11-21 the chat draws no strip: sub-sessions
+live in the sidebar, nested under their lead with a state dot, as in Terminal mode, and `useNativeChat().family` keeps
+the rows for a clone. The actions (next section) stay the core's, with no button in the chat.
 
 - *Protocol.* `crew.get {sessionId}` answered by `crew.state {rows}` (capability `crew.v1`, local
   sessions only; the hub does not relay it), and the optional `SessionSummary.parentSessionId` that the
@@ -858,7 +859,8 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   the lead stays on the card. **Dismiss** answers one task or the card. A Start in flight when the core stops
   is `started` at boot if its sub-session was recorded, else waits again.
 - *The card* is read from these rows (a card whose tasks are all answered and whose sub-sessions are not live
-  leaves), shown above the family strip, and follows a started task's sub-session state. It is not in the
+  leaves). The chat answers them in its Pending decisions dialog (`DecisionsDialog`, the `stock:terminal-decisions`
+  source, with Do it here), opened from the chip on the composer's edge. It is not in the
   provider's transcript. Cards go with their lead when it is deleted.
 - *A lead shown as its terminal* has no chat on screen, so `PersistentAgentTerminal` draws
   `nativeChat/TerminalSuggestions.tsx`: nothing when no task waits, else a small count over the terminal that
@@ -886,9 +888,10 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   buttons today.
 
 **Inbound control** (`agent_mail::{InboundMode, gate}`, `sessions.inbound_mode`, `db/agent_mail.rs`, `server/inbound.rs`,
-`inbound.get|state|act|act.result|changed`, capability `inbound.v1`, web `HeldMessages.tsx`, the session row menu; slice
+`inbound.get|state|act|act.result|changed`, capability `inbound.v1`, the chat's Pending decisions dialog, the session row menu; slice
 9d). Each session says what it does with messages other sessions send it: **accept** (default), **hold** for its
-person's approval, or **refuse**. It is the person's setting, in the session's row menu and on the card in its chat.
+person's approval, or **refuse**. It is the person's setting, in the session's row menu; held messages wait in the chat's Pending decisions dialog
+(Deliver, Discard, Deliver all), counted in its chip.
 
 - *Where it applies.* An agent's `perch send` and `perch steer` to the session. **Never** a person's own text through
   the family strip (any kind), and not Perch's status notes from a child to its lead (Perch's own words, not an

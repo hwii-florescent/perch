@@ -229,17 +229,13 @@ Useful existing coverage (not a claim of a fresh passing run):
   from` user rows, then the lead messages the idle child, which acts on it (its `perch report` carries
   the marker). Assertions read the core's SQLite file; nothing may be left `delivering` or `unconfirmed`.
   The same run checks slice 6: the sidebar row of the child is nested under its lead's (`data-sub-session`)
-  and the family strip above the composer shows the child's state, `Reported: <marker>` (its own report)
-  and `You wrote` or `It wrote` for the newest message between them. Verified (haiku child, ~30 s each run; re-run
+  and the lead's chat draws no sub-session block (they live in the sidebar, DECISIONS 2026-11-21) and labels
+  Perch's status of its sub-sessions as their claim. Verified (haiku child, ~30 s each run; re-run
   2026-11-21 after the note step moved to the child's `perch report`); Codex, Pi and OMP receivers
   were not run live, nor a child waiting on a person (jsdom and a booted-core WebSocket test cover it).
-- `family-actions.spec.ts` (same config; needs `perch` beside the core): a haiku lead starts a haiku child with a
-  slow four-`sleep` task; from the lead's open chat the person steers it mid-turn (`Steer confirmed` needs
-  Claude's transcript to show the text absorbed into the turn, which waits for the running tool call), messages
-  it once idle (queued, delivered as the person's, no wake), interrupts a second slow turn (confirmed, session
-  kept) and stops it after a confirm step. Four haiku turns. Run it outside a Perch shell (as the native specs).
-  Not covered live: Codex, Pi and OMP steer or interrupt, and a lead's own `perch steer`/`perch interrupt`
-  (unit and HTTP tests in `crew_actions.rs`, `server/crew_actions.rs`, `native_ui`).
+- `family-actions.spec.ts` was retired on 2026-11-21: the chat's family strip, whose Message, Steer, Interrupt and
+  Stop it drove, left the chat (DECISIONS 2026-11-21). The core's actions keep their unit and HTTP tests
+  (`crew_actions.rs`, `server/crew_actions.rs`, `native_ui`).
 - `agent-mods.spec.ts` (same config; needs `perch` beside the core): a haiku lead is asked to make Perch show a todo
   list; it reads `perch guide`, `perch mod api` and `perch mod examples`, writes a mod, enables it and opens it. The
   test asserts the mod's `main.js` in the core's folder, then that the page draws the heading, an input and a button

@@ -88,7 +88,7 @@ for (const provider of Object.keys(COMMANDS)) test(`${provider}: built-in slash 
       await expect(ui.getByTestId("native-cli-command-ran")).toContainText(command, { timeout: 15_000 });
       await expect(box).toHaveValue("");
       await expect(ui.locator("[data-native-role], [data-native-outbox]")).toHaveCount(0);
-      await expect(ui.getByRole("status").first()).toHaveText("Ready");
+      await expect(ui).toHaveAttribute("data-state", "ready");
       await setChatMode(page, "cli");
       await expect(cli).toBeVisible();
       // The real terminal is the proof the command ran, and the CLI was never made to answer it.

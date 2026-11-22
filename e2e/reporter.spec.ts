@@ -35,7 +35,7 @@ const sql = (fixture: string, query: string) =>
 async function untilReady(ui: ReturnType<Page["getByTestId"]>, timeout: number) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if ((await ui.getByRole("status").first().innerText().catch(() => "")) === "Ready") return;
+    if ((await ui.getAttribute("data-state").catch(() => "")) === "ready") return;
     const card = ui.getByTestId("native-cli-request");
     if (await card.isVisible().catch(() => false)) await card.getByTestId("native-cli-request-option-1").click().catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -106,14 +106,17 @@ test("a child that finishes without reporting is summarised by haiku for its lea
     // One call, priced by the CLI's own accounting.
     expect(sql(fixture, `select provider || '|' || model || '|' || (input > 0) from reporter_runs where session_id = '${child}'`)).toBe(`claude|${CHEAP_CLAUDE_MODEL}|1`);
 
-    // The lead's note carries it, in Perch's words with the model named, and the strip shows it.
+    // The lead's note carries it, in Perch's words with the model named, and the lead's chat shows it as a folded
+    // row labelled as a claim.
     await expect.poll(() => sql(fixture, `select count(*) from agent_mail where kind = 'note' and target_session_id = '${lead}' and body like '%Summary by ${CHEAP_CLAUDE_MODEL}%finished its turn%' or (kind = 'note' and target_session_id = '${lead}' and body like '%finished its turn%Summary by ${CHEAP_CLAUDE_MODEL}%')`), { timeout: 60_000, intervals: [2_000] }).not.toBe("0");
     const note = sql(fixture, `select body from agent_mail where kind = 'note' and target_session_id = '${lead}' and body like '%Summary by%' order by created_at desc limit 1`);
     expect(note).toContain(text.slice(0, 30));
-    const row = page.locator(`[data-testid="native-cli-family-row"][data-session="${child}"]`);
-    await expect(row.getByTestId("native-cli-family-report")).toContainText(`Summary by ${CHEAP_CLAUDE_MODEL}`, { timeout: 30_000 });
+    const row = ui.locator('[data-testid="native-cli-sender-card"]:is([data-kind="note"], [data-sender="perch"])').last();
+    await expect(row).toBeVisible({ timeout: 120_000 });
+    await expect(row.getByTestId("native-cli-sender-claim")).toHaveText("its claim");
+    await row.getByTestId("native-cli-sender-toggle").click();
+    await expect(row.getByTestId("native-cli-sender-body")).toContainText(`Summary by ${CHEAP_CLAUDE_MODEL}`);
   } catch (error) {
-    await testInfo.attach("family", { body: await page.getByTestId("native-cli-family").innerText({ timeout: 5_000 }).catch(() => "unavailable"), contentType: "text/plain" });
     await testInfo.attach("chat", { body: await ui.innerText({ timeout: 5_000 }).catch(() => "unavailable"), contentType: "text/plain" });
     await testInfo.attach("core-log", { body: fs.readFileSync(path.join(fixture, "core.log"), "utf8").slice(-6000), contentType: "text/plain" });
     await testInfo.attach("summaries", { body: sql(fixture, "select session_id, source, model, status, substr(text, 1, 200) from session_summaries").slice(0, 3000), contentType: "text/plain" });

@@ -40,7 +40,7 @@ const sql = (fixture: string, query: string) =>
 async function untilReady(ui: ReturnType<Page["getByTestId"]>, timeout: number) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if ((await ui.getByRole("status").innerText().catch(() => "")) === "Ready") return;
+    if ((await ui.getAttribute("data-state").catch(() => "")) === "ready") return;
     const card = ui.getByTestId("native-cli-request");
     if (await card.isVisible().catch(() => false)) await card.getByTestId("native-cli-request-option-1").click().catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -136,16 +136,10 @@ test("a child's message and status reach an idle lead, and the lead's message re
     await untilReady(ui, 180_000);
     // In the sidebar the child sits with its lead's family: its dot (compact) or row (list) is marked a sub-session.
     await expect(page.locator(`[data-testid="workspace-session-${child}"][data-sub-session], [data-sub-session] > [data-testid="workspace-session-${child}"]`)).toHaveCount(1);
-    // The family strip above the composer names the child with four separate lines: Perch's own state, what
-    // the lead wrote and its receipt, and the child's own report labelled as its claim.
-    const family = page.locator(`[data-testid="native-cli-family-row"][data-session="${child}"]`);
-    await expect(family).toBeVisible({ timeout: 30_000 });
-    await expect(family.getByTestId("native-cli-family-state")).toHaveText(/^(Idle|Finished its turn)$/, { timeout: 30_000 });
-    await expect(family.getByTestId("native-cli-family-report")).toContainText(`Reported: ${downMarker}`);
-    // The latest line is the newest message between the two, whoever sent it (a child may answer with a message of its
-    // own after the lead's); notes are Perch's words and never the latest line.
-    const newest = sql(fixture, `select sender_session_id from agent_mail where kind = 'message' and ((sender_session_id = '${lead}' and target_session_id = '${child}') or (sender_session_id = '${child}' and target_session_id = '${lead}')) order by created_at desc limit 1`);
-    await expect(family.getByTestId("native-cli-family-latest")).toContainText(newest === lead ? "You wrote" : "It wrote");
+    // Sub-sessions live in the sidebar, as in Terminal mode: the lead's chat draws no block of them (DECISIONS
+    // 2026-11-21). What the children reported reaches it as a folded row labelled as their claim.
+    await expect(ui.getByTestId("native-cli-family")).toHaveCount(0);
+    await expect(ui.getByTestId("native-cli-sender-card").filter({ hasText: "Status from your sub-sessions" }).first().getByTestId("native-cli-sender-claim")).toHaveText("its claim");
     // No message was written twice and none was left half-handled.
     expect(sql(fixture, "select count(*) from agent_mail where state in ('delivering', 'unconfirmed')")).toBe("0");
     const everywhere = [await ui.innerText(), execFileSync("ps", ["-axo", "command"], { encoding: "utf8" }), fs.readFileSync(path.join(fixture, "core.log"), "utf8")].join("\n");

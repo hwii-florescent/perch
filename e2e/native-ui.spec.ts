@@ -94,7 +94,7 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ui.getByTestId("native-cli-composer")).toHaveValue("", { timeout: 15_000 });
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText(token, { timeout: 90_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 20_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 20_000 });
     expect(actions).toHaveLength(1);
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(1);
     if (provider === "opencode") { nativeId = await ui.getAttribute("data-native-session"); expect(nativeId).toMatch(/^ses/); }
@@ -147,7 +147,7 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
     }
     await setChatMode(page, "ui");
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(2, { timeout: 30_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 90_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 90_000 });
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText(token);
     await expect(ui).toHaveAttribute("data-native-pid", pid!);
     await expect(ui).toHaveAttribute("data-native-session", nativeId!);
@@ -176,7 +176,7 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
     const mobile = phone.getByTestId("native-cli-chat");
     await expect(mobile).toHaveAttribute("data-native-pid", pid!);
     await expect(mobile.getByTestId("native-cli-composer")).toBeDisabled();
-    await expect(mobile).toContainText("Another view is typing in this agent");
+    await expect(mobile).toContainText(/another view is typing in this agent/i);
     await mobile.getByRole("button", { name: "Take control", exact: true }).click();
     await expect(mobile.getByTestId("native-cli-composer")).toBeEnabled();
     await expect(ui.getByTestId("native-cli-composer")).toBeDisabled();
@@ -184,7 +184,7 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
     await mobile.getByTestId("native-cli-composer").fill("Reply with that same token once more, and nothing else.");
     await mobile.getByRole("button", { name: "Send", exact: true }).click();
     await expect(mobile.locator('[data-native-role="user"]')).toHaveCount(3);
-    await expect(mobile.getByRole("status")).toHaveText("Ready", { timeout: 90_000 });
+    await expect(mobile).toHaveAttribute("data-state", "ready", { timeout: 90_000 });
     await expect(mobile.locator('[data-native-role="assistant"]').last()).toContainText(token);
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(3);
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText(token);
@@ -196,12 +196,12 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
     await expect(mobile.locator('[data-native-role="assistant"] details').filter({ has: phone.locator("summary", { hasText: /^(bash|shell)$/i }) }).last()).toContainText("sleep 20", { timeout: 90_000 });
     const cancelStarted = Date.now();
     await mobile.getByRole("button", { name: "Cancel turn", exact: true }).click();
-    await expect(mobile.getByRole("status")).toHaveText("Ready", { timeout: 10_000 });
+    await expect(mobile).toHaveAttribute("data-state", "ready", { timeout: 10_000 });
     expect(Date.now() - cancelStarted).toBeLessThan(15_000);
     await expect(mobile.locator(".message__markdown")).not.toContainText(["slow_turn_finished"]);
-    await expect(ui.getByRole("status")).toHaveText("Ready");
+    await expect(ui).toHaveAttribute("data-state", "ready");
     await ui.getByRole("button", { name: "Take control", exact: true }).click();
-    await expect(mobile).toContainText("Another view is typing in this agent");
+    await expect(mobile).toContainText(/another view is typing in this agent/i);
     expect(unexpectedErrors()).toEqual([]);
     await phoneContext.close(); phoneContext = undefined;
     await setChatMode(page, "cli");
@@ -220,7 +220,7 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
       await ui.getByTestId("native-cli-composer").fill(firstPrompt);
       await ui.getByRole("button", { name: "Send", exact: true }).click();
       await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText(token, { timeout: 90_000 });
-      await expect(ui.getByRole("status")).toHaveText("Ready");
+      await expect(ui).toHaveAttribute("data-state", "ready");
       await expect(ui.locator('[data-native-role="user"]')).toHaveCount(1);
       if (provider === "opencode") { expect(await ui.getAttribute("data-native-session")).toMatch(/^ses/); expect(await ui.getAttribute("data-native-session")).not.toBe(nativeId); }
       await setChatMode(page, "cli");

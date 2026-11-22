@@ -37,8 +37,8 @@ async function freePort(): Promise<number> {
 async function untilReady(ui: ReturnType<Page["getByTestId"]>, timeout: number) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    // The chat may hold other live notes too ("Ran … in the CLI"): Ready is one of its status lines.
-    if (await ui.getByRole("status").filter({ hasText: /^Ready$/ }).count()) return;
+    // The chat's root says how the CLI stands (the now line says nothing while it is ready).
+    if ((await ui.getAttribute("data-state").catch(() => "")) === "ready") return;
     const card = ui.getByTestId("native-cli-request");
     if (await card.isVisible().catch(() => false)) await card.getByTestId("native-cli-request-option-1").click();
     await new Promise((resolve) => setTimeout(resolve, 1000));

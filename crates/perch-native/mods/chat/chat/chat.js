@@ -194,6 +194,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         // `/name` only means a command at the start of a message, so the shortcut needs an empty draft.
         ...(menu.slashCommands ? [{ id: "slash", label: "Slash commands", detail: text ? "Clear the message to start with /" : "Commands and skills", disabled: text !== "", run: () => { nextCaret.current = 1; chat.edit("/"); setCaret(1); field.current?.focus(); } }] : []),
     ];
+    // How the CLI stands, for tests and clones to read off the root: what the toolbar status said before the now line.
+    const state = !connected ? "reconnecting" : exited ? "exited" : !snapshot ? "connecting" : waiting ? "waiting" : snapshot.running ? "working" : "ready";
     const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
     // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
     const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
@@ -201,6 +203,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     return _jsxs("div", {
         className: "native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]",
         "data-testid": "native-cli-chat",
+        "data-state": state,
         "data-provider": providerId,
         "data-native-pid": snapshot?.pid,
         "data-native-session": snapshot?.providerSessionId,

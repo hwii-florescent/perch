@@ -231,7 +231,7 @@ test("a paired phone switches Chat/UI ↔ CLI and sends a review packet from the
     await ui.getByTestId("native-cli-composer").fill(`Reply with exactly ${token}. Do not use tools or modify files.`);
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText(token, { timeout: 120_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
 
     // 5. Back to CLI: same terminal, same conversation, no second process.
     await setChatMode(page, "cli");

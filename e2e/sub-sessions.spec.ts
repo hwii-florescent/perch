@@ -38,7 +38,7 @@ const sql = (fixture: string, query: string) =>
 async function untilReady(ui: ReturnType<Page["getByTestId"]>, timeout: number) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if ((await ui.getByRole("status").innerText().catch(() => "")) === "Ready") return;
+    if ((await ui.getAttribute("data-state").catch(() => "")) === "ready") return;
     const card = ui.getByTestId("native-cli-request");
     if (await card.isVisible().catch(() => false)) await card.getByTestId("native-cli-request-option-1").click().catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, 1000));

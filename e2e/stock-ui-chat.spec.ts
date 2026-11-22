@@ -102,7 +102,7 @@ test("the chat runs from its stock package; a clone in its place keeps the unsen
     expect(await modsSet(page, { id: "stock:chat", op: "use", target: "" })).toBeNull();
     const stock = view("stock:chat").getByTestId("native-cli-chat");
     await expect(stock.locator('[data-native-role="user"]')).toHaveCount(1, { timeout: 60_000 });
-    await expect(stock.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+    await expect(stock).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
     await expect(stock.locator('[data-native-role="assistant"]').last()).toContainText("STOCK_CHAT_OK");
     expect(prompts.filter((prompt) => prompt.includes("STOCK_CHAT_OK"))).toHaveLength(1);
     await expect(composer("stock:chat")).toHaveAttribute("placeholder", "Message this CLI…");

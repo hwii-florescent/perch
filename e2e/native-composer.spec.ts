@@ -105,7 +105,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: @fil
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(box).toHaveValue("", { timeout: 15_000 });
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(before + 1, { timeout: 60_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
     return (await ui.locator('[data-native-role="assistant"]').last().innerText());
   }
   try {
@@ -220,7 +220,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: @fil
         : `Use the ${tool} tool to ask me which colour I like, with options Red, Blue and Green. Then reply with only my choice.`);
       await ui.getByRole("button", { name: "Send", exact: true }).click();
       await expect(card).toBeVisible({ timeout: 90_000 });
-      await expect(ui.getByRole("status")).toHaveText("Waiting for you");
+      await expect(ui).toHaveAttribute("data-state", "waiting");
       if (provider === "codex") {
         await expect(card.getByTestId("native-cli-request-detail")).toContainText("touch approved.txt");
         await card.getByTestId("native-cli-request-option-1").click();
@@ -231,7 +231,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: @fil
       }
       await expect(card).toHaveCount(0, { timeout: 30_000 });
       await expect(ui.getByTestId("native-cli-receipts")).toContainText("Answered");
-      await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+      await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
       if (provider === "codex") expect(fs.existsSync(path.join(fixture, "approved.txt"))).toBe(true);
       else expect((await ui.locator('[data-native-role="assistant"]').last().innerText()).toLowerCase()).toContain("blue");
     });
@@ -256,7 +256,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: @fil
       await expect(changed).toContainText("changed.txt");
       await changed.locator("summary", { hasText: "changed.txt" }).click();
       await expect(changed.getByTestId("native-cli-turn-diff")).toContainText("hello perch");
-      await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+      await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
       // The core's projection of that turn: one run whose call names the file, settled and paired with
       // its output, in the turn the prompt opened; and nothing left on the live line.
       const run = ui.getByTestId("native-cli-run").last();
@@ -300,9 +300,10 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: @fil
     if (provider === "claude") await check("task list", async () => {
       await box.fill("Use your task-tracking tools to record two tasks: 'Read the notes' as completed and 'Write the summary' as in_progress. Then reply with only the word ok.");
       await sendAndWait();
+      // The agent's tasks are one chip on the composer's edge; its popover is the list.
       const tasks = ui.getByTestId("native-cli-tasks");
-      await expect(tasks).toBeVisible({ timeout: 15_000 });
-      await expect(tasks).toContainText("1 of 2 completed");
+      await expect(tasks.getByTestId("native-cli-tasks-chip")).toHaveAttribute("aria-label", "Tasks, 1 of 2 completed", { timeout: 15_000 });
+      await tasks.getByTestId("native-cli-tasks-chip").click();
       await expect(tasks.getByRole("listitem")).toHaveCount(2);
       await expect(tasks.getByRole("listitem").first()).toContainText("Read the notes");
       // The call itself reads as what it changed, not as raw input.
@@ -346,7 +347,7 @@ for (const provider of ["claude", "codex", "omp", "pi"]) test(`${provider}: @fil
       await box.fill("Reply with only the word ok.");
       await ui.getByRole("button", { name: "Send", exact: true }).click();
       await expect(ui.locator('[data-native-role="user"]').last()).toHaveText("Reply with only the word ok.", { timeout: 60_000 });
-      await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+      await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
       await setChatMode(page, "cli");
       expect(await cli.locator(".xterm-rows").innerText()).not.toContain("half typed in terminal");
       await setChatMode(page, "ui");

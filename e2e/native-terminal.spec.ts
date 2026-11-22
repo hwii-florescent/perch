@@ -77,7 +77,7 @@ for (const provider of ["pi", "claude"]) test(`${provider}: typed in a Terminal 
       fs.writeFileSync(`/tmp/nt-fail-${provider}.txt`, `FRAMES\n${frames.join("\n")}\n\nCHAT\n${chat}\n\nTERMINAL\n${screen}\n`);
       throw error;
     });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 150_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 150_000 });
     expect(await ui.locator('[data-native-role="assistant"]').last().innerText()).toContain(token);
     // Same shell, same agent: CLI view shows the real TUI the chat was driving.
     await setChatMode(page, "cli");

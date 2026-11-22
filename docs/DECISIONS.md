@@ -7,6 +7,34 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-21 — The Chat (UI) view reads as a conversation (owner)
+
+Approved from [the chat redesign proposal](../plans/261121-1940-chat-ui-redesign/proposal.md) (owner answers D1–D6).
+Amends 2026-11-07 (suggested-task cards in the chat) and the 2026-11-21 Pending decisions entry ("the chat view's cards
+are unchanged"). Built once in `stock-ui/chat`, which both clients run.
+
+- **Sub-sessions (D1): same as Terminal mode.** The chat draws no sub-session block, chip or popover; the family strip
+  left the chat. Sub-sessions live in the sidebar, nested under their lead with a state dot. To message, steer or stop
+  one, open it from the sidebar.
+- **Pending decisions (D2, D3).** Suggested tasks and messages other sessions sent that this session holds are answered
+  in the Terminal view's dialog (`stock:terminal-decisions`, `@perch/sdk` `DecisionsDialog` 1.15), opened from a
+  "Pending decisions (N)" chip right-aligned on the composer's top edge; N counts both. In the chat it adds a "Messages
+  waiting for you" section (Deliver, Discard, Deliver all, Discard all) and Do it here in a task's details. The inbound
+  mode is set only in the session's menu. The Terminal view's chip and dialog are unchanged.
+- **No toolbar status (D4).** The send button carries the state; a 12 px "now" line at the end of the transcript says
+  Working (with the core's activity), Waiting for you, Connecting, Reconnecting or CLI exited, the last two as an
+  alert. Nothing while ready. Without the input lease a control bar ("Viewing", Take control) replaces the composer's
+  controls.
+- **Sender rows (D5).** A message from another session or Perch is one folded row (sender, faint first line, time,
+  Open); a click opens the text, its full-text file and Copy. A report and Perch's status of the sub-sessions carry
+  "its claim".
+- **Tasks.** The agent's to-do list is one "Tasks n/m" chip (the task in progress while one runs); its popover is the list.
+- **Places reserved, not built (D6).** Queue actions (Send now, Edit, Remove) go on the queued message once Perch can
+  read the CLI's queue back; Rewind goes beside Copy on the person's message.
+- The request card is the one real card: a fill, no outline, "<agent> asks"; the key hint is its description. Receipts
+  and a command that ran are rows in the transcript. Acceptance: with 11 children, 2 suggestions, 1 held message and a
+  task list, the transcript is 85% of a 900 px pane (`fixtures/chat.json` `busy-lead`, checked by the parity spec).
+
 ## 2026-11-21 — The tab strip behaves like a browser's (owner)
 
 - Tabs share the strip's width and shrink evenly (at most 16rem each). A name too long for its tab is cut short;
@@ -35,7 +63,8 @@ bottom of the pane), which the owner found confusing, hard to use and too tall.
   under the terminal: a small chip "Pending decisions (N)" (N = the tasks it suggested that wait), right-aligned, one row
   high. Its height is reserved, so the terminal's last row is never covered; at 0 nothing is drawn and nothing is
   reserved. It shows only in the pane of the lead that made the suggestions: never in another tab, a split pane showing a
-  different session, or the drawer. The chat view's cards are unchanged.
+  different session, or the drawer. The chat view's cards are unchanged. *Amended 2026-11-21 (chat redesign): the chat
+  answers them in this same dialog, from its own chip.*
 - The chip opens a dialog (the `Dialog` shell, Perch's Select and button tokens) with one row per waiting task: its name
   (the first line of the task), agent, model and effort, with Approve (Start) and Cancel (Dismiss), which keep the same
   `suggestion.act` records and limits. A press on a row shows its details: the full task and the agent, model, effort and
@@ -1194,7 +1223,8 @@ subsessions and so on and we should be good".
 Closes the gaps against Claude desktop's sub-sessions (desktop doc: "Work across sessions",
 "Start a task that Claude suggests").
 
-- **Suggested-task cards.** `perch suggest` puts a card in the lead's chat with **Start**,
+- **Suggested-task cards.** *(Amended 2026-11-21: the chat shows a Pending decisions chip and dialog instead of
+  cards.)* `perch suggest` puts a card in the lead's chat with **Start**,
   **Do it here** (sends the task to the lead as a message), **Options** (provider, model,
   worktree, permissions) and **Start all** for several. A setting "Let leads start
   sub-sessions without asking" decides whether `perch spawn` starts directly (on a
@@ -1220,6 +1250,9 @@ the 2026-11-05 allowance ("reporters default to Haiku 5.5"): Perch still never p
 assigns or retries work.
 
 ## 2026-11-07 — Family strip actions: Message, Stop, Steer, Interrupt (owner)
+
+*Superseded in the chat on 2026-11-21 (chat redesign, D1): the family strip left the chat; a sub-session is messaged,
+steered or stopped from its own tab, opened from the sidebar.*
 
 - Each child row in the lead's family strip gets **Message**, **Stop**, **Steer** and
   **Interrupt**. Message is the default and keeps the slice 5 rule: queued, delivered only

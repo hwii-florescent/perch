@@ -128,3 +128,13 @@ it("restores the draft and its operation id after the page reloads", async () =>
   // The retry is the same operation, so the core can never deliver it twice.
   expect(fake.prompts.map((prompt) => prompt.operationId)).toEqual([firstId, firstId]);
 });
+
+it("a ready chat is the transcript and the composer: no toolbar status, no sub-session block, no chips, no now line", async () => {
+  const host = await mount();
+  const root = host.querySelector<HTMLElement>("[data-testid=native-cli-chat]")!;
+  expect(root.dataset.state).toBe("ready");
+  for (const gone of [".terminal__toolbar", "[data-testid=native-cli-family]", "[data-testid=native-cli-chips]", "[data-testid=native-cli-now]", "[data-testid=native-cli-control-bar]"]) {
+    expect(host.querySelector(gone), gone).toBeNull();
+  }
+  await unmount(host);
+});

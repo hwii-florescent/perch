@@ -96,7 +96,7 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
     await ui.getByTestId("native-cli-composer").fill("Reply READY only. Do not use tools or modify files.");
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText("READY", { timeout: 90_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready");
+    await expect(ui).toHaveAttribute("data-state", "ready");
     const nativeId = await ui.getAttribute("data-native-session");
     expect(nativeId).not.toBe("");
     await openWorkspaceTool(page, workspaceId, "gitReview");
@@ -135,7 +135,7 @@ for (const provider of ["pi", "omp", "claude", "codex", "opencode"]) test(`${pro
     await phone.getByTestId("git-review-send").click();
     await expect(phone.getByTestId("git-review-delivery")).toHaveText("Agent received the review packet.", { timeout: 20_000 });
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText(`ACCEPTED_${token}`, { timeout: 90_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready");
+    await expect(ui).toHaveAttribute("data-state", "ready");
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(2);
     await phone.getByTestId("git-review-send").click();
     await expect(phone.getByTestId("git-review-delivery")).toHaveText("Agent received the review packet.");

@@ -145,7 +145,7 @@ test("installed OMP and Pi run in separate persistent panes", async ({ page, con
     expect(pids[0]).not.toBe(pids[1]);
     await ompUi.getByTestId("native-cli-composer").fill(`Reply only ${replyTokens.omp}.`);
     await ompUi.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(ompUi.getByRole("status")).toHaveText("Working");
+    await expect(ompUi).toHaveAttribute("data-state", "working");
     await piUi.getByTestId("native-cli-composer").fill(`Use your bash tool to run sleep 3, then reply only ${replyTokens.pi}.`);
     await piUi.getByRole("button", { name: "Send", exact: true }).click();
     await ompUi.getByTestId("native-cli-composer").click();
@@ -153,7 +153,7 @@ test("installed OMP and Pi run in separate persistent panes", async ({ page, con
     await expect.poll(() => activeSession).toBe(ompKey[1].sessionId);
     for (const [ui, provider] of [[ompUi, "omp"], [piUi, "pi"]] as const) {
       await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText(replyTokens[provider], { timeout: 90_000 });
-      await expect(ui.getByRole("status")).toHaveText("Ready");
+      await expect(ui).toHaveAttribute("data-state", "ready");
       await expect(ui.locator('[data-native-role="user"]')).toHaveCount(1);
     }
     expect(backgroundReplies.has("pi"), "unrequested reply reached the secondary Pi session").toBe(true);

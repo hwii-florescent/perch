@@ -110,7 +110,7 @@ test("an unwatched idle CLI agent hibernates and resumes the same session", asyn
     const ui = page.getByTestId("native-cli-chat");
     // An assistant-only row and Ready status cannot match the echoed prompt.
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText("PERCH_READY", { timeout: 90_000 });
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
     const originalPid = await ui.getAttribute("data-native-pid");
     expect(originalPid).toMatch(/^\d+$/);
     await setChatMode(page, "cli");
@@ -172,7 +172,7 @@ test("an unwatched idle CLI agent hibernates and resumes the same session", asyn
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ui.locator('[data-native-role="user"]')).toHaveCount(beforeRecall + 1);
     await expect.poll(() => ui.locator('[data-native-role="assistant"]').count(), { timeout: 90_000 }).toBeGreaterThan(beforeAnswers);
-    await expect(ui.getByRole("status")).toHaveText("Ready", { timeout: 90_000 });
+    await expect(ui).toHaveAttribute("data-state", "ready", { timeout: 90_000 });
     await expect(ui.locator('[data-native-role="assistant"]').last()).toContainText("PERCH_READY");
     await page.screenshot({ path: testInfo.outputPath("hibernation-resumed.png"), fullPage: true });
     await observerContext.close();
