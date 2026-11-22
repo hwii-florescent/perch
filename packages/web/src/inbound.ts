@@ -53,10 +53,11 @@ function ask(sessionId: string): Promise<InboundState | null> {
 
 export interface InboundAction {
   sessionId: string;
-  action: "set_mode" | "deliver" | "discard" | "deliver_all" | "discard_all" | "post" | "discard_post" | "retry_post";
+  action: "set_mode" | "deliver" | "discard" | "deliver_all" | "discard_all" | "post" | "discard_post" | "retry_post" | "deliver_again" | "dismiss_post";
   mode?: InboundModeName;
   messageId?: string;
-  /** A bot's post (`post`, `discard_post`, `retry_post`), and the edited text for `post`. */
+  /** A bot's post (`post`, `discard_post`, `retry_post`, and for a message that is unresolved `deliver_again` or
+   * `dismiss_post`), and the edited text for `post`. */
   postId?: string;
   text?: string;
   /** The chat's input lease; deliver and discard need it, the mode does not. */

@@ -1744,8 +1744,6 @@ fn spawn_agent_turn_state_task(state: AppState, mut open_turns: attention::OpenT
                         .and_then(|bridge| bridge.latest());
                     reporter::summarise_turn(&worker, &child, snapshot.as_ref(), ended_ms).await;
                 });
-                // A bot's lead answered a message: its reply goes back where the message came from.
-                tokio::spawn(bot_engine::on_turn_finished(state.clone(), key.clone()));
             }
             let running = match transition.to {
                 // Repainting a completed terminal is output, not a new turn.

@@ -1612,7 +1612,8 @@ export interface InboundActMessage {
   messageId?: string;
   generation?: number;
   /** A bot's lead (capability `bots.v1`): `post` (from the outbox, with `text` when edited), `discard_post` or
-   * `retry_post`, each naming `postId`, under the lease. */
+   * `retry_post`, each naming `postId`, under the lease; for a message Perch cannot show reached the bot (a post of
+   * kind `delivery`, state `unresolved`), `deliver_again` or `dismiss_post`. */
   postId?: string;
   text?: string;
 }
@@ -1632,7 +1633,9 @@ export interface HeldMessage {
 /** One post of a bot, for the bot's chat (capability `bots.v1`): a reply, a job's report or the note a stranger was
  * sent, with its receipt. `kind`: `reply`, `report` or `refusal`. `state`: `held` (in the outbox: Post, Edit,
  * Discard), `queued`, `posting`, `posted`, `failed`, `unconfirmed` (may have been posted; Retry), `discarded` or
- * `empty` (the turn left no reply). `mailId` is the message it answers, whose banner the transcript shows. */
+ * `empty` (the turn left no reply). `kind` `delivery`: a message handed to the bot that Perch cannot show it read,
+ * `unresolved` until the person delivers it again (`redelivered`) or dismisses it (`dismissed`). `mailId` is the message
+ * it answers, whose banner the transcript shows. */
 export interface BotPost {
   id: string;
   source: string;

@@ -1,5 +1,5 @@
 // BotPosts.tsx of Perch's stock screen "stock:chat", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
-import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { useState } from "react";
 import { buttonClass as button, cn, CopyButton } from "@perch/sdk";
 import { ROW } from "./look.js";
@@ -12,6 +12,13 @@ export function postPlace(post) {
 export function postLine(post) {
     const place = postPlace(post);
     const what = post.kind === "report" ? "Report" : "Reply";
+    if (post.kind === "delivery") {
+        if (post.state === "redelivered")
+            return `Message from ${place} delivered again`;
+        if (post.state === "dismissed")
+            return `Message from ${place} not confirmed: dismissed`;
+        return `Message from ${place} not confirmed: the bot may not have read it`;
+    }
     if (post.kind === "refusal") {
         if (post.state === "posted")
             return `Refused ${place}: not on this bot's list; told to ask you`;
@@ -33,7 +40,11 @@ export function postLine(post) {
 }
 /** Whether a post's row offers Retry: a failed or unconfirmed one, which Perch never sends again by itself. */
 export function canRetry(post) {
-    return post.state === "failed" || post.state === "unconfirmed";
+    return post.kind !== "delivery" && (post.state === "failed" || post.state === "unconfirmed");
+}
+/** Whether a row is a message Perch cannot show reached the bot: the person delivers it again or dismisses it. */
+export function isUnresolved(post) {
+    return post.kind === "delivery" && post.state === "unresolved";
 }
 /** One of a bot's posts as a quiet row in its chat: what became of it, and Retry when it failed or is unconfirmed. A
  * click opens the text that was (or was to be) posted. */
@@ -41,12 +52,12 @@ export function BotPostRow({ post, canAct, act }) {
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState("");
-    const alert = canRetry(post) || (post.kind === "refusal" && post.state !== "posted");
-    const retry = async () => {
+    const alert = canRetry(post) || isUnresolved(post) || (post.kind === "refusal" && post.state !== "posted");
+    const answer = async (action) => {
         setBusy(true);
         setNote("");
         try {
-            const result = await act({ action: "retry_post", postId: post.id });
+            const result = await act({ action, postId: post.id });
             if (result.outcome === "refused")
                 setNote(result.reason || "Perch refused");
         }
@@ -94,10 +105,25 @@ export function BotPostRow({ post, canAct, act }) {
                         type: "button",
                         disabled: !canAct || busy,
                         "data-testid": "native-cli-bot-post-retry",
-                        onClick: () => void retry(),
+                        onClick: () => void answer("retry_post"),
                         className: button({ size: "sm" }),
                         children: "Retry"
-                    })
+                    }),
+                    isUnresolved(post) && _jsxs(_Fragment, { children: [_jsx("button", {
+                                type: "button",
+                                disabled: !canAct || busy,
+                                "data-testid": "native-cli-bot-post-dismiss",
+                                onClick: () => void answer("dismiss_post"),
+                                className: button({ size: "sm" }),
+                                children: "Dismiss"
+                            }), _jsx("button", {
+                                type: "button",
+                                disabled: !canAct || busy,
+                                "data-testid": "native-cli-bot-post-deliver-again",
+                                onClick: () => void answer("deliver_again"),
+                                className: button({ size: "sm" }),
+                                children: "Deliver again"
+                            })] })
                 ]
             }),
             note && _jsx("div", {

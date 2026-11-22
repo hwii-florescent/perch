@@ -139,7 +139,10 @@ fn act(
         return Err("Take control of this chat before answering a held message".into());
     }
     // A bot's post: the outbox's Post (as edited) and Discard, and Retry.
-    if matches!(action, "post" | "discard_post" | "retry_post") {
+    if matches!(
+        action,
+        "post" | "discard_post" | "retry_post" | "deliver_again" | "dismiss_post"
+    ) {
         let post = on.post_id.as_deref().ok_or("say which post")?;
         return super::bot_engine::act_for_lead(app, session_id, post, action, on.text.as_deref());
     }

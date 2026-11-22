@@ -55,3 +55,19 @@ it("Retry asks the core once for that post and shows a refusal in its words; wit
   await act(async () => q("native-cli-bot-post-toggle")!.click());
   expect(q("native-cli-bot-post-text")!.textContent).toBe("Done: the build is green.");
 });
+
+it("a message Perch cannot show reached the bot offers Deliver again and Dismiss, never Retry", async () => {
+  const unresolved = post({ kind: "delivery", state: "unresolved", text: "" });
+  expect(postLine(unresolved)).toBe("Message from Telegram · Ana not confirmed: the bot may not have read it");
+  expect(canRetry(unresolved)).toBe(false);
+  const act_ = vi.fn().mockResolvedValue({ outcome: "done" });
+  act(() => root.render(<BotPostRow post={unresolved} canAct act={act_} />));
+  expect(q("native-cli-bot-post-retry")).toBeNull();
+  await act(async () => q("native-cli-bot-post-deliver-again")!.click());
+  expect(act_).toHaveBeenCalledWith({ action: "deliver_again", postId: "p1" });
+  await act(async () => q("native-cli-bot-post-dismiss")!.click());
+  expect(act_).toHaveBeenCalledWith({ action: "dismiss_post", postId: "p1" });
+  act(() => root.render(<BotPostRow post={{ ...unresolved, state: "redelivered" }} canAct act={act_} />));
+  expect(q("native-cli-bot-post-deliver-again")).toBeNull();
+  expect(postLine({ ...unresolved, state: "redelivered" })).toBe("Message from Telegram · Ana delivered again");
+});

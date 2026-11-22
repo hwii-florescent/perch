@@ -614,7 +614,9 @@ pub struct SuggestionResult {
 /// report or the note a stranger was sent, with its receipt. `kind`: `reply`, `report` or `refusal`.
 /// `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
 /// `unconfirmed` (may have been posted; Retry), `discarded` or `empty` (the turn left no reply).
-/// `mailId` is the message it answers, whose banner the transcript shows.
+/// `kind` `delivery`: a message handed to the bot that Perch cannot show it read, `unresolved` until
+/// the person delivers it again (`redelivered`) or dismisses it (`dismissed`). `mailId` is the
+/// message it answers, whose banner the transcript shows.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BotPost {
@@ -1765,7 +1767,9 @@ pub enum ClientMessage {
     /// `deliver_all` or `discard_all`. Delivering and discarding need the chat's input lease
     /// (`generation`), as typing in it does; the mode does not. Answered with `inbound.act.result`.
     /// A bot's lead also answers its posts (capability `bots.v1`): `post` (from the outbox, with
-    /// `text` when edited), `discard_post` or `retry_post`, each naming `post_id`, under the lease.
+    /// `text` when edited), `discard_post` or `retry_post`, each naming `post_id`, under the lease;
+    /// for a message Perch cannot show reached the bot (a post of kind `delivery`, state
+    /// `unresolved`), `deliver_again` or `dismiss_post`.
     #[serde(rename = "inbound.act", rename_all = "camelCase")]
     InboundAct {
         request_id: String,

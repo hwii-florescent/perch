@@ -1655,13 +1655,14 @@ declare module "@perch/sdk" {
   export type InboundModeName = "accept" | "hold" | "refuse";
   /** One post of a bot (a reply, a job's report or the note a stranger was sent) with its receipt, for the bot's chat
    * (`bots.v1`). `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
-   * `unconfirmed` (may have been posted; Retry), `discarded` or `empty`. `mailId`: the message it answers. */
+   * `unconfirmed` (may have been posted; Retry), `discarded` or `empty`. `kind` `delivery`: a message Perch cannot
+   * show reached the bot, `unresolved` until the person answers it (Deliver again, Dismiss). `mailId`: the message it answers. */
   export interface BotPost { id: string; source: string; threadId: string; senderName: string; kind: string; text: string; file?: string; state: string; reason?: string; mailId?: string; at: number }
   /** What a session holds for its person; a bot's lead also has its bot's latest posts. */
   export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
   export interface InboundOutcome { outcome: string; reason?: string; count?: number }
   export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" }
-    | { action: "post"; postId: string; text?: string } | { action: "discard_post" | "retry_post"; postId: string };
+    | { action: "post"; postId: string; text?: string } | { action: "discard_post" | "retry_post" | "deliver_again" | "dismiss_post"; postId: string };
   export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
   export interface SuggestionOutcome { outcome: string; reason?: string; results?: SuggestionResult[] }
 

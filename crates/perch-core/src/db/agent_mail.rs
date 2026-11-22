@@ -189,11 +189,11 @@ impl HistoryDb {
         // Text from outside the run (the person's, or a bot's message from outside Perch).
         let from_person =
             new.sender_session_id == crate::crew_actions::PERSON || kind == MailKind::External;
-        let target_run = run_of(&tx, new.target_session_id)?;
+        let target_run = run_of(tx, new.target_session_id)?;
         let sender_run = if from_person {
             target_run.clone()
         } else {
-            run_of(&tx, new.sender_session_id)?
+            run_of(tx, new.sender_session_id)?
         };
         if from_person && target_run.is_none() {
             // A session in no run: there is nobody to write to.
@@ -221,7 +221,7 @@ impl HistoryDb {
         if let Some(existing) = existing {
             return Ok(Enqueued::Existing(existing));
         }
-        let incarnation = live_incarnation_of(&tx, new.target_session_id)?;
+        let incarnation = live_incarnation_of(tx, new.target_session_id)?;
         // What an agent of the run sent counts, a person's does not.
         let run_messages: i64 = tx.query_row(
             "SELECT COUNT(*) FROM agent_mail
@@ -241,13 +241,13 @@ impl HistoryDb {
                 run_messages as usize
             },
             max_messages: self.limits().messages as usize,
-            target_pending: pending_for(&tx, new.target_session_id)?,
+            target_pending: pending_for(tx, new.target_session_id)?,
         };
         if let Err(refusal) = agent_mail::admit_send(&context) {
             return Ok(Enqueued::Refused(refusal));
         }
         // The receiver's own say over what other sessions send it (never a person's text).
-        let mode = inbound_mode_of(&tx, new.target_session_id)?;
+        let mode = inbound_mode_of(tx, new.target_session_id)?;
         let (state, reason) = match agent_mail::gate(mode, kind, from_person) {
             Gate::Pass => (state, ""),
             Gate::Hold => (MailState::Held, agent_mail::HELD_REASON),

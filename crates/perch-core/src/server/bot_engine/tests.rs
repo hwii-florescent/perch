@@ -175,13 +175,22 @@ impl Bot {
         }
     }
 
-    /// End the lead's turn as it answered with `reply`, and post what is to go now.
-    fn end_turn(&self, reply: &str) -> TurnEnd {
-        let ended = turn_ended(&self.db, &self.bot, Some(&self.answered(reply)), false).unwrap();
-        if let TurnEnd::Answered(post) = &ended {
+    /// Settle the lead's open messages from `snapshot`, the lead idle for `idle`, its whole transcript.
+    fn settle(&self, snapshot: &NativeUiSnapshot, idle: Option<u64>) -> Settled {
+        settle(&self.db, &self.bot, Some(snapshot), idle, true).unwrap()
+    }
+
+    /// End the lead's turn as it answered with `reply`, the lead settled, and post what is to go now.
+    fn end_turn(&self, reply: &str) -> Option<BotPostRow> {
+        let post = self
+            .settle(&self.answered(reply), Some(SETTLE_MS))
+            .answered
+            .into_iter()
+            .next();
+        if let Some(post) = &post {
             send(&self.db, &self.source, &post.id);
         }
-        ended
+        post
     }
 
     fn posts(&self) -> Vec<(String, String)> {
@@ -193,10 +202,25 @@ impl Bot {
     }
 }
 
-fn answered_post(ended: TurnEnd) -> BotPostRow {
-    match ended {
-        TurnEnd::Answered(post) => *post,
-        other => panic!("expected an answer, got {other:?}"),
+fn answered_post(ended: Option<BotPostRow>) -> BotPostRow {
+    ended.expect("the turn was answered")
+}
+
+/// A transcript of `(role, text)` messages.
+fn transcript_of(messages: &[(&str, &str)], running: bool) -> NativeUiSnapshot {
+    NativeUiSnapshot {
+        messages: messages
+            .iter()
+            .enumerate()
+            .map(|(n, (role, text))| NativeUiMessage {
+                id: format!("m{n}"),
+                role: (*role).into(),
+                text: (*text).into(),
+                ..Default::default()
+            })
+            .collect(),
+        running,
+        ..Default::default()
     }
 }
 
@@ -293,7 +317,9 @@ fn perch_reply_is_refused_to_a_session_that_is_not_the_bot_or_its_sub_session() 
     bot.poll();
     bot.deliver();
     // The lead starts a job for this message; another session has a child of its own.
-    remember_job(&bot.db, "lead", "job");
+    let banner = bot.lead.written.borrow()[0].clone();
+    let current = current_turn(&transcript_of(&[("user", &banner)], true));
+    remember_job(&bot.db, "lead", &current, "job");
     for (child, parent) in [("job", "lead"), ("stray", "other")] {
         bot.db
             .reserve_sub_session(&crate::db::SubSessionSpec {
@@ -309,14 +335,14 @@ fn perch_reply_is_refused_to_a_session_that_is_not_the_bot_or_its_sub_session() 
             })
             .unwrap();
     }
-    remember_job(&bot.db, "other", "stray");
+    remember_job(&bot.db, "other", &current, "stray");
     for session in ["other", "stray", "nobody"] {
-        let refused = reply(&bot.db, session, "hello", None).unwrap_err();
+        let refused = reply(&bot.db, session, &current, "hello", None).unwrap_err();
         assert_eq!(refused, NOT_A_BOT, "{session}");
     }
     assert!(bot.source.posts().is_empty());
-    let (_, from_lead) = reply(&bot.db, "lead", "on it", None).unwrap();
-    let (_, from_job) = reply(&bot.db, "job", "found it", None).unwrap();
+    let (_, from_lead) = reply(&bot.db, "lead", &current, "on it", None).unwrap();
+    let (_, from_job) = reply(&bot.db, "job", &Current::Ordinary, "found it", None).unwrap();
     for post in [&from_lead, &from_job] {
         assert_eq!(post.thread_id, "t1");
         send(&bot.db, &bot.source, &post.id);
@@ -366,24 +392,216 @@ fn a_busy_bot_answers_two_threads_each_in_its_own() {
         ]
     );
     // Its end read again (a late duplicate turn end) posts nothing more.
-    assert_eq!(bot.end_turn("answer B"), TurnEnd::Nothing);
+    assert_eq!(bot.end_turn("answer B"), None);
     assert_eq!(bot.posts().len(), 2);
 }
 
+/// A message handed over whose turn the lead's whole transcript never shows, while the lead sits
+/// idle: unresolved, a receipt for the person, and never sent again by Perch. The gate opens for the
+/// next message, and the person's Deliver again queues it once more, once.
 #[test]
-fn a_turn_the_transcript_does_not_show_yet_is_waited_for_then_said_to_have_no_reply() {
+fn an_unconfirmed_message_with_no_banner_is_unresolved_and_never_sent_again() {
     let bot = bot("now");
     bot.source.push(event("a", "t", "42", "hi"));
     bot.poll();
-    bot.deliver();
+    let Pass::Sent { ids, .. } = pass(&bot.db, &bot.lead, "lead", 0) else {
+        panic!("handed over");
+    };
+    bot.db
+        .settle_mail(&ids, MailState::Unconfirmed, "no confirmation")
+        .unwrap();
     let empty = NativeUiSnapshot::default();
+    // Working, or not idle long enough, or the transcript may go further back: wait.
+    for (idle, whole) in [
+        (None, true),
+        (Some(SETTLE_MS), true),
+        (Some(UNSEEN_MS), false),
+    ] {
+        let settled = settle(&bot.db, &bot.bot, Some(&empty), idle, whole).unwrap();
+        assert_eq!((settled.answered.len(), settled.unresolved), (0, 0));
+        assert_eq!(settled.older, idle == Some(UNSEEN_MS) && !whole);
+    }
+    // Only a lead idle well after the handover, whose whole transcript lacks the banner, is unresolved.
+    bot.db
+        .execute_batch_for_test("UPDATE agent_mail SET updated_at = 0;");
+    let settled = bot.settle(&empty, Some(UNSEEN_MS));
+    assert_eq!((settled.answered.len(), settled.unresolved), (0, 1));
+    let receipt = bot.db.bot_posts(&bot.bot.id, 10).unwrap().pop().unwrap();
     assert_eq!(
-        turn_ended(&bot.db, &bot.bot, Some(&empty), false).unwrap(),
-        TurnEnd::NotYet
+        (receipt.kind.as_str(), receipt.state.as_str()),
+        ("delivery", "unresolved")
     );
-    let post = answered_post(turn_ended(&bot.db, &bot.bot, Some(&empty), true).unwrap());
-    assert_eq!(post.state, "empty");
     assert!(bot.source.posts().is_empty());
+    assert_eq!(bot.deliver(), 0, "never sent again alone");
+    assert_eq!(bot.settle(&empty, Some(UNSEEN_MS)).unresolved, 0);
+    // The person's Deliver again: queued once more, under a new key, once.
+    assert_eq!(
+        act(&bot.db, &bot.bot.id, &receipt.id, "deliver_again", None).unwrap(),
+        None
+    );
+    assert!(act(&bot.db, &bot.bot.id, &receipt.id, "deliver_again", None).is_err());
+    assert_eq!(bot.poll().queued, 1);
+    assert_eq!(bot.deliver(), 1);
+    assert_eq!(bot.lead.written.borrow().len(), 2);
+}
+
+/// The core stopped after the lead's turn ended and before its reply was taken; the mail's
+/// confirmation can also come after the turn ended. Either way the next look answers it once.
+#[test]
+fn a_turn_end_missed_by_a_restart_or_a_late_confirmation_is_still_answered() {
+    let mut bot = bot("now");
+    bot.source.push(event("a", "t-a", "42", "first"));
+    bot.poll();
+    assert_eq!(bot.deliver(), 1);
+    // The turn ended while no core was watching.
+    drop(bot.db);
+    bot.db = HistoryDb::open(&bot.path).unwrap();
+    bot.db.mark_delivering_mail_unconfirmed().unwrap();
+    answered_post(bot.end_turn("answer A"));
+    assert_eq!(bot.end_turn("answer A"), None, "once");
+
+    bot.source.push(event("b", "t-b", "42", "second"));
+    bot.poll();
+    let Pass::Sent { ids, .. } = pass(&bot.db, &bot.lead, "lead", 0) else {
+        panic!("handed over");
+    };
+    // Its turn ended, but the mail is still being confirmed: nothing is decided yet.
+    assert_eq!(bot.end_turn("answer B"), None);
+    bot.db.settle_mail(&ids, MailState::Delivered, "").unwrap();
+    answered_post(bot.end_turn("answer B"));
+    assert_eq!(
+        bot.posts(),
+        vec![
+            ("t-a".to_string(), "answer A".to_string()),
+            ("t-b".into(), "answer B".into())
+        ]
+    );
+}
+
+/// A slow turn for a message from outside that follows an ordinary one is answered from its own
+/// turn when it ends, never marked empty while it runs or before the transcript shows it.
+#[test]
+fn a_slow_outside_turn_after_an_ordinary_one_is_answered_from_its_own_turn() {
+    let bot = bot("now");
+    bot.source.push(event("a", "t", "42", "slow question"));
+    bot.poll();
+    bot.deliver();
+    let banner = bot.lead.written.borrow()[0].clone();
+    let ordinary = [
+        ("user", "the person asks"),
+        ("assistant", "ordinary answer"),
+    ];
+    // The ordinary turn ended; the transcript does not show the banner yet; the lead looks idle.
+    let before = transcript_of(&ordinary, false);
+    for idle in [None, Some(SETTLE_MS), Some(UNSEEN_MS)] {
+        let settled = bot.settle(&before, idle);
+        assert_eq!((settled.answered.len(), settled.unresolved), (0, 0));
+    }
+    // The outside turn runs, however long the lead's state has looked idle.
+    let mut running: Vec<(&str, &str)> = ordinary.to_vec();
+    running.extend([("user", banner.as_str()), ("assistant", "working on it")]);
+    for idle in [None, Some(UNSEEN_MS)] {
+        assert!(bot
+            .settle(&transcript_of(&running, true), idle)
+            .answered
+            .is_empty());
+    }
+    running.push(("assistant", "the slow answer"));
+    let post = answered_post(
+        bot.settle(&transcript_of(&running, false), Some(SETTLE_MS))
+            .answered
+            .into_iter()
+            .next(),
+    );
+    assert_eq!(post.text, "the slow answer");
+}
+
+/// An ordinary turn that starts while the previous outside turn waits to be settled answers no
+/// message: `perch reply` and a job started in it are not bound to the outside thread, which is
+/// still answered from its own turn.
+#[test]
+fn an_ordinary_turn_during_an_outside_turns_settlement_answers_no_message() {
+    let bot = bot("now");
+    bot.source.push(event("a", "t", "42", "question"));
+    bot.poll();
+    bot.deliver();
+    let banner = bot.lead.written.borrow()[0].clone();
+    let snapshot = transcript_of(
+        &[
+            ("user", &banner),
+            ("assistant", "the outside answer"),
+            ("user", "the person asks something else"),
+        ],
+        true,
+    );
+    let current = current_turn(&snapshot);
+    assert_eq!(current, Current::Ordinary);
+    assert!(reply(&bot.db, "lead", &current, "leak", None).is_err());
+    remember_job(&bot.db, "lead", &current, "job");
+    assert!(bot.db.bot_job_event("job").unwrap().is_none());
+    // The outside turn ended (a later turn began), so it is answered whatever the lead does now.
+    let post = answered_post(bot.settle(&snapshot, None).answered.into_iter().next());
+    assert_eq!(post.text, "the outside answer");
+    send(&bot.db, &bot.source, &post.id);
+    assert_eq!(bot.posts(), vec![("t".into(), "the outside answer".into())]);
+}
+
+/// A finished turn longer than the transcript's default window: its banner is before the window,
+/// so the reply is not judged from the window; read back, the turn's own final reply is posted.
+#[tokio::test]
+async fn a_turn_longer_than_the_window_is_read_back_before_it_is_judged() {
+    let bot = bot("now");
+    bot.source.push(event("a", "t", "42", "long job"));
+    bot.poll();
+    bot.deliver();
+    let banner = bot.lead.written.borrow()[0].clone();
+    let steps: Vec<String> = (0..300).map(|n| format!("step {n}")).collect();
+    let mut whole: Vec<(&str, &str)> = vec![("user", "earlier"), ("user", &banner)];
+    whole.extend(steps.iter().map(|step| ("assistant", step.as_str())));
+    whole.push(("assistant", "the final reply"));
+    let full = transcript_of(&whole, false);
+    let mut window = full.clone();
+    window.messages = window.messages.split_off(window.messages.len() - 128);
+    window.truncated = true;
+    let settled = settle(&bot.db, &bot.bot, Some(&window), Some(SETTLE_MS), false).unwrap();
+    assert!(settled.older && settled.answered.is_empty() && settled.unresolved == 0);
+
+    let paged = std::cell::Cell::new(false);
+    let mail = bot.db.bot_events_in_state(&bot.bot.id, "queued").unwrap()[0]
+        .mail_id
+        .clone()
+        .unwrap();
+    let (snapshot, complete) = read_back(
+        || {
+            Some(if paged.get() {
+                full.clone()
+            } else {
+                window.clone()
+            })
+        },
+        || {
+            paged.set(true);
+            std::future::ready(crate::protocol::OlderPageOutcome::Applied)
+        },
+        |snapshot| turn_of(snapshot, &mail) == Turn::Absent,
+    )
+    .await;
+    assert!(complete && paged.get());
+    let snapshot = snapshot.unwrap();
+    let post = answered_post(
+        settle(
+            &bot.db,
+            &bot.bot,
+            Some(&snapshot),
+            Some(SETTLE_MS),
+            complete,
+        )
+        .unwrap()
+        .answered
+        .into_iter()
+        .next(),
+    );
+    assert_eq!(post.text, "the final reply");
 }
 
 #[test]
@@ -457,8 +675,12 @@ fn a_post_that_times_out_shows_retry_and_is_not_sent_again_alone() {
         bot.source.push(event("b", "t", "42", "again"));
         bot.poll();
         bot.deliver();
-        let ended = turn_ended(&bot.db, &bot.bot, Some(&bot.answered("late")), false).unwrap();
-        let stuck = answered_post(ended);
+        let stuck = answered_post(
+            bot.settle(&bot.answered("late"), Some(SETTLE_MS))
+                .answered
+                .into_iter()
+                .next(),
+        );
         assert!(bot
             .db
             .move_bot_post(&stuck.id, &["queued"], "posting", "", None)
@@ -510,7 +732,14 @@ fn a_decision_that_fails_halfway_leaves_the_event_as_it_was() {
     bot.db.execute_batch_for_test(
         "CREATE TRIGGER fail_post BEFORE INSERT ON bot_posts BEGIN SELECT RAISE(ABORT, 'injected'); END;",
     );
-    assert!(turn_ended(&bot.db, &bot.bot, Some(&bot.answered("answer")), false).is_err());
+    assert!(settle(
+        &bot.db,
+        &bot.bot,
+        Some(&bot.answered("answer")),
+        Some(SETTLE_MS),
+        true
+    )
+    .is_err());
     assert_eq!(
         bot.db
             .bot_events_in_state(&bot.bot.id, "queued")

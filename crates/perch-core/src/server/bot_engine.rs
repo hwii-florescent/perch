@@ -9,8 +9,12 @@
 //! (`server/agent_mail.rs`), which hands it over only to an idle lead, so each turn answers one message.
 //!
 //! Out: the turn a message started is found in the lead's transcript by the message id its banner
-//! carries; when it ends, its final reply is posted to that message's thread, or held in the outbox
-//! (a Pending decision: Post, Edit, Discard) when the bot's posting is `outbox`. A job's
+//! carries, never as "the latest open message"; every round (`settle`) a turn that ended is read
+//! from the lead's transcript and lifecycle, so a restart, a lost turn-end signal or a late
+//! confirmation still answers it once. Its final reply is posted to that message's thread, or held in
+//! the outbox (a Pending decision: Post, Edit, Discard) when the bot's posting is `outbox`. A message
+//! handed over that the lead's whole transcript never shows is `unresolved`: a receipt with the
+//! person's Deliver again or Dismiss, never a resend. A job's
 //! `perch report` goes to the thread of the message it was started for (`bot_jobs`), and
 //! `perch reply` posts mid-turn, only from the bot's lead or its sub-sessions. Every post, refusal and
 //! failure is a `bot_posts` row; one is claimed for one attempt, and a failed or unconfirmed one is
@@ -227,21 +231,23 @@ fn keep_post(
         .map_err(failed)
 }
 
-/// What a turn's end came to.
+/// Where a lead's transcript has the turn a message from outside started, found by the message id
+/// its banner carries.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum TurnEnd {
-    /// No message from outside waits for an answer.
-    Nothing,
-    /// The transcript does not show the turn's end yet: look again.
-    NotYet,
-    /// The message was answered: this post holds the reply, or says there was none.
-    Answered(Box<BotPostRow>),
+pub(super) enum Turn {
+    /// The banner is not in this snapshot: not written yet, or before the snapshot's window.
+    Absent,
+    Running,
+    /// It ended: the last text the agent wrote in it (empty when none). `last`: no turn came after it,
+    /// so a transcript that trails the turn's end may not hold its final text yet.
+    Ended {
+        reply: String,
+        last: bool,
+    },
 }
 
-/// The final reply of the turn that `mail_id`'s banner started, from the lead's transcript: `None`
-/// while that turn is not there or still runs, else the last text the agent wrote in it (empty when
-/// it wrote none).
-pub(super) fn reply_of_turn(snapshot: &NativeUiSnapshot, mail_id: &str) -> Option<String> {
+/// The turn `mail_id`'s banner started in `snapshot`.
+pub(super) fn turn_of(snapshot: &NativeUiSnapshot, mail_id: &str) -> Turn {
     let projected = transcript::project(snapshot);
     let text_of = |id: &str| {
         snapshot
@@ -250,7 +256,7 @@ pub(super) fn reply_of_turn(snapshot: &NativeUiSnapshot, mail_id: &str) -> Optio
             .find(|message| message.id == id)
             .map(|message| (message.role.as_str(), message.text.as_str()))
     };
-    let turn = projected.blocks.iter().find_map(|block| match block {
+    let Some(turn) = projected.blocks.iter().find_map(|block| match block {
         NativeUiBlock::Message {
             id,
             turn,
@@ -263,12 +269,12 @@ pub(super) fn reply_of_turn(snapshot: &NativeUiSnapshot, mail_id: &str) -> Optio
             Some(turn.clone())
         }
         _ => None,
-    })?;
-    let last_turn = projected.blocks.last().map(|block| match block {
-        NativeUiBlock::Message { turn, .. } | NativeUiBlock::Run { turn, .. } => turn.clone(),
-    });
-    if snapshot.running && last_turn.as_deref() == Some(turn.as_str()) {
-        return None;
+    }) else {
+        return Turn::Absent;
+    };
+    let last = projected.blocks.last().map(block_turn) == Some(turn.as_str());
+    if snapshot.running && last {
+        return Turn::Running;
     }
     let reply = projected
         .blocks
@@ -282,54 +288,173 @@ pub(super) fn reply_of_turn(snapshot: &NativeUiSnapshot, mail_id: &str) -> Optio
         })
         .next_back()
         .unwrap_or_default();
-    Some(reply.to_string())
-}
-
-/// The lead of `bot` ended a turn: answer the message it was answering from `snapshot`. `last_try`
-/// says the transcript will not be read again, so a turn it still does not show is answered with
-/// "no reply" rather than waited for.
-pub(super) fn turn_ended(
-    db: &HistoryDb,
-    bot: &BotRow,
-    snapshot: Option<&NativeUiSnapshot>,
-    last_try: bool,
-) -> Result<TurnEnd, String> {
-    let Some(event) = db.open_bot_event(&bot.id).map_err(failed)? else {
-        return Ok(TurnEnd::Nothing);
-    };
-    let mail_id = event.mail_id.clone().unwrap_or_default();
-    let reply = snapshot.and_then(|snapshot| reply_of_turn(snapshot, &mail_id));
-    let reply = match reply {
-        Some(reply) if !reply.is_empty() => reply,
-        // The transcript trails the hook that ended the turn.
-        _ if !last_try => return Ok(TurnEnd::NotYet),
-        _ => String::new(),
-    };
-    let post = if reply.is_empty() {
-        NewBotPost {
-            bot_id: &bot.id,
-            event: &event,
-            kind: "reply",
-            text: "",
-            file: None,
-            state: "empty",
-            reason: "The turn ended without a reply, so nothing was posted.",
-        }
-    } else {
-        new_post(bot, &event, "reply", &reply, None)
-    };
-    match db
-        .settle_bot_event(&["queued"], "answered", &post)
-        .map_err(failed)?
-    {
-        Some(post) => Ok(TurnEnd::Answered(Box::new(post))),
-        None => Ok(TurnEnd::Nothing),
+    Turn::Ended {
+        reply: reply.to_string(),
+        last,
     }
 }
 
+fn block_turn(block: &NativeUiBlock) -> &str {
+    match block {
+        NativeUiBlock::Message { turn, .. } | NativeUiBlock::Run { turn, .. } => turn,
+    }
+}
+
+/// What the lead's latest turn in `snapshot` answers.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Current {
+    /// The message from outside whose banner opened it.
+    Message(String),
+    /// Something else opened it (the person, another session), or there is no turn.
+    Ordinary,
+    /// Its start is before the snapshot's window.
+    Unknown,
+}
+
+pub(super) fn current_turn(snapshot: &NativeUiSnapshot) -> Current {
+    let projected = transcript::project(snapshot);
+    let Some(turn) = projected.blocks.last().map(block_turn) else {
+        return Current::Ordinary;
+    };
+    let opener = projected.blocks.iter().find_map(|block| match block {
+        NativeUiBlock::Message { id, sender, .. } if id == turn => Some(sender),
+        _ => None,
+    });
+    match opener {
+        Some(Some(sender)) if sender.kind == "external" => sender
+            .message_id
+            .clone()
+            .map_or(Current::Ordinary, Current::Message),
+        Some(_) => Current::Ordinary,
+        None if snapshot.truncated => Current::Unknown,
+        None => Current::Ordinary,
+    }
+}
+
+/// How long the lead must have been idle before a turn that is the transcript's last is read as
+/// ended: the transcript trails the hook that ended it.
+pub(super) const SETTLE_MS: u64 = 3_000;
+/// How long a handed-over message may be missing from an idle lead's whole transcript before it is
+/// unresolved.
+pub(super) const UNSEEN_MS: u64 = 30_000;
+
+/// What one look at a lead's open messages did.
+#[derive(Debug, Default)]
+pub(super) struct Settled {
+    /// Answered now: each post holds the reply, or says there was none.
+    pub answered: Vec<BotPostRow>,
+    /// Marked unresolved: Perch cannot show the lead read them.
+    pub unresolved: usize,
+    /// A banner may be before the snapshot's window: read further back and look again.
+    pub older: bool,
+}
+
+/// The receipt of a message Perch cannot show reached the bot's agent. Never sent again by Perch:
+/// the person chooses (`deliver_again`, `dismiss_post`).
+const UNRESOLVED: &str =
+    "Perch handed this message over but cannot tell whether the bot read it; it was not sent again";
+
+/// Settle the messages from outside that `bot`'s lead `lead` was handed and has not answered, each
+/// from its own turn in `snapshot` (the lead's transcript) and the lead's lifecycle (`idle_for_ms`:
+/// how long it has been idle, `None` while it works or its state is unknown), never from whichever
+/// turn is latest. A turn that ended is answered with its final reply; a running one is left; a
+/// message whose turn cannot be found in the `whole` transcript of a lead idle for long enough, or
+/// whose lead is gone, is unresolved: a receipt for the person, never a resend. Runs at boot, every
+/// round and after a turn ends, so a lost turn-end signal, a late confirmation or a reattach is
+/// caught up.
+pub(super) fn settle(
+    db: &HistoryDb,
+    bot: &BotRow,
+    snapshot: Option<&NativeUiSnapshot>,
+    idle_for_ms: Option<u64>,
+    whole: bool,
+) -> Result<Settled, String> {
+    let mut settled = Settled::default();
+    let now = crate::agent_fleet::now_millis();
+    for open in db.open_bot_events(&bot.id).map_err(failed)? {
+        let event = &open.event;
+        let mail_id = event.mail_id.clone().unwrap_or_default();
+        let unresolved = || NewBotPost {
+            bot_id: &bot.id,
+            event,
+            kind: "delivery",
+            text: "",
+            file: None,
+            state: "unresolved",
+            reason: UNRESOLVED,
+        };
+        let Some(mail) = open
+            .mail
+            .as_ref()
+            .filter(|mail| bot.lead_session_id.as_deref() == Some(mail.target_session_id.as_str()))
+        else {
+            // Its mail or its lead is gone: there is no transcript left to read it from.
+            if db
+                .settle_bot_event(&["queued"], "unresolved", &unresolved())
+                .map_err(failed)?
+                .is_some()
+            {
+                settled.unresolved += 1;
+            }
+            continue;
+        };
+        if mail.state == "delivering" {
+            continue;
+        }
+        let Some(snapshot) = snapshot else {
+            continue;
+        };
+        let settled_lead = idle_for_ms.is_some_and(|idle| idle >= SETTLE_MS);
+        let reply = match turn_of(snapshot, &mail_id) {
+            Turn::Running => continue,
+            Turn::Ended { last: true, .. } if !settled_lead => continue,
+            Turn::Ended { reply, .. } => reply,
+            Turn::Absent if !settled_lead => continue,
+            Turn::Absent if !whole => {
+                settled.older = true;
+                continue;
+            }
+            Turn::Absent => {
+                let quiet = idle_for_ms.is_some_and(|idle| idle >= UNSEEN_MS)
+                    && now.saturating_sub(mail.updated_at.max(0) as u64) >= UNSEEN_MS;
+                if quiet
+                    && db
+                        .settle_bot_event(&["queued"], "unresolved", &unresolved())
+                        .map_err(failed)?
+                        .is_some()
+                {
+                    settled.unresolved += 1;
+                }
+                continue;
+            }
+        };
+        let post = if reply.is_empty() {
+            NewBotPost {
+                bot_id: &bot.id,
+                event,
+                kind: "reply",
+                text: "",
+                file: None,
+                state: "empty",
+                reason: "The turn ended without a reply, so nothing was posted.",
+            }
+        } else {
+            new_post(bot, event, "reply", &reply, None)
+        };
+        if let Some(post) = db
+            .settle_bot_event(&["queued"], "answered", &post)
+            .map_err(failed)?
+        {
+            settled.answered.push(post);
+        }
+    }
+    Ok(settled)
+}
+
 /// A person's answer to one of a bot's posts: `post` (from the outbox, with `text` when they edited
-/// it), `discard_post` (from the outbox), `retry_post` (a failed or unconfirmed one, once). Returns
-/// the post to send now, if any.
+/// it), `discard_post` (from the outbox), `retry_post` (a failed or unconfirmed one, once), and for a
+/// message that is unresolved, `deliver_again` (queued once more, for the next turn) or
+/// `dismiss_post`. Returns the post to send now, if any.
 pub(super) fn act(
     db: &HistoryDb,
     bot_id: &str,
@@ -347,6 +472,21 @@ pub(super) fn act(
         Some(text) => Some(clean_text(text)),
         None => None,
     };
+    if post.state == "unresolved" || matches!(action, "deliver_again" | "dismiss_post") {
+        return match action {
+            // The person, never Perch, hands a message that may not have arrived over once more.
+            "deliver_again" if db.redeliver_bot_event(post_id).map_err(failed)? => Ok(None),
+            "dismiss_post"
+                if db
+                    .move_bot_post(post_id, &["unresolved"], "dismissed", "", None)
+                    .map_err(failed)? =>
+            {
+                Ok(None)
+            }
+            "deliver_again" | "dismiss_post" => Err("that message was already answered".into()),
+            _ => Err("a message Perch cannot show arrived is delivered again or dismissed".into()),
+        };
+    }
     let (from, to): (&[&str], &str) = match action {
         "post" => (&["held"], "queued"),
         "discard_post" => (&["held"], "discarded"),
@@ -381,12 +521,13 @@ pub(super) const NOT_A_BOT: &str =
 pub(super) fn reply(
     db: &HistoryDb,
     caller_session: &str,
+    current: &Current,
     text: &str,
     file: Option<&str>,
 ) -> Result<(BotRow, BotPostRow), String> {
     let (bot, event) = match db.bot_for_lead(caller_session).map_err(failed)? {
         Some(bot) => {
-            let event = db.open_bot_event(&bot.id).map_err(failed)?.ok_or(
+            let event = answering(db, &bot, current)?.ok_or(
                 "there is no message to reply to: perch reply answers the message this turn \
                  started from",
             )?;
@@ -446,13 +587,30 @@ pub(super) fn job_report(
     Ok(Some((bot, post)))
 }
 
-/// A bot's lead started a job (`key`: the sub-session, or the card that may start one) while
-/// answering a message: remember the message for the job's report and `perch reply`.
-pub(super) fn remember_job(db: &HistoryDb, lead: &str, key: &str) {
+/// The message `bot`'s lead is answering in the turn `current` names: one handed to it whose turn
+/// has not been settled. Never the latest open message: a turn the person or another session
+/// started answers none.
+fn answering(
+    db: &HistoryDb,
+    bot: &BotRow,
+    current: &Current,
+) -> Result<Option<BotEventRow>, String> {
+    let Current::Message(mail_id) = current else {
+        return Ok(None);
+    };
+    Ok(db
+        .bot_event_by_mail(mail_id)
+        .map_err(failed)?
+        .filter(|event| event.bot_id == bot.id && event.state == "queued"))
+}
+
+/// A bot's lead started a job (`key`: the sub-session, or the card that may start one) in the turn
+/// `current` names: remember the message that turn answers for the job's report and `perch reply`.
+pub(super) fn remember_job(db: &HistoryDb, lead: &str, current: &Current, key: &str) {
     let Ok(Some(bot)) = db.bot_for_lead(lead) else {
         return;
     };
-    if let Ok(Some(event)) = db.open_bot_event(&bot.id) {
+    if let Ok(Some(event)) = answering(db, &bot, current) {
         if let Err(error) = db.remember_bot_job(key, &bot.id, &event.id) {
             tracing::warn!(%error, "could not remember which message a bot's job answers");
         }
@@ -562,26 +720,136 @@ pub(super) fn act_for_lead(
     Ok(1)
 }
 
-/// `perch reply` from `caller`, posted now or held. Blocking.
-pub(super) fn reply_now(
+/// The key, bridge and lifecycle of `session`'s agent, as the bot engine reads them.
+fn lead_key(app: &AppState, session: &str) -> Option<AgentKey> {
+    let provider = app
+        .db
+        .get_session(session)
+        .ok()
+        .flatten()?
+        .cli_provider_id?;
+    super::sub_sessions::key_of(app, session, &provider).ok()
+}
+
+/// How long the agent of `key` has been idle: `None` while it works, or when its state or its
+/// transcript's says otherwise or cannot be read.
+fn idle_for(app: &AppState, key: &AgentKey, snapshot: Option<&NativeUiSnapshot>) -> Option<u64> {
+    use crate::agent_fleet::AgentState;
+    let lifecycle = app.agent_runtime.snapshot(key).ok()?;
+    if !matches!(lifecycle.state, AgentState::Idle | AgentState::Done)
+        || snapshot.is_none_or(|snapshot| snapshot.running)
+    {
+        return None;
+    }
+    Some(crate::agent_fleet::now_millis().saturating_sub(lifecycle.last_transition_ms))
+}
+
+/// The transcript `latest` has, read further back (`older`) while `more` says what is looked for
+/// may be before its window. The flag: it is the whole transcript Perch can read.
+pub(super) async fn read_back<O, F>(
+    latest: impl Fn() -> Option<NativeUiSnapshot>,
+    mut older: O,
+    more: impl Fn(&NativeUiSnapshot) -> bool,
+) -> (Option<NativeUiSnapshot>, bool)
+where
+    O: FnMut() -> F,
+    F: std::future::Future<Output = crate::protocol::OlderPageOutcome>,
+{
+    use crate::protocol::OlderPageOutcome;
+    loop {
+        let Some(snapshot) = latest() else {
+            return (None, false);
+        };
+        if !snapshot.truncated {
+            return (Some(snapshot), true);
+        }
+        if !more(&snapshot) {
+            return (Some(snapshot), false);
+        }
+        match older().await {
+            OlderPageOutcome::Applied => continue,
+            OlderPageOutcome::Exhausted => return (latest().or(Some(snapshot)), true),
+            _ => return (Some(snapshot), false),
+        }
+    }
+}
+
+/// The transcript of `key`'s agent, read back while `more` asks.
+async fn transcript_of(
+    app: &AppState,
+    key: &AgentKey,
+    more: impl Fn(&NativeUiSnapshot) -> bool,
+) -> (Option<NativeUiSnapshot>, bool) {
+    let Some(bridge) = app.native_bridge(key) else {
+        return (None, false);
+    };
+    read_back(|| bridge.latest(), || bridge.load_older(), more).await
+}
+
+/// What the turn `lead` runs now answers, from its transcript.
+async fn current_of(app: &AppState, lead: &str) -> Current {
+    let Some(key) = lead_key(app, lead) else {
+        return Current::Ordinary;
+    };
+    match transcript_of(app, &key, |snapshot| {
+        current_turn(snapshot) == Current::Unknown
+    })
+    .await
+    {
+        (Some(snapshot), _) => current_turn(&snapshot),
+        (None, _) => Current::Ordinary,
+    }
+}
+
+/// What the turn `lead` runs now answers, from its transcript as it is, never read back.
+/// ponytail: a turn whose start has left the window answers nothing here (`Current::Unknown`); the
+/// async callers read back instead (`current_of`).
+pub(super) fn current_latest(app: &AppState, lead: &str) -> Current {
+    lead_key(app, lead)
+        .and_then(|key| app.native_bridge(&key))
+        .and_then(|bridge| bridge.latest())
+        .map_or(Current::Ordinary, |snapshot| current_turn(&snapshot))
+}
+
+/// `remember_job` for a lead's job, from the turn it runs now.
+pub(super) async fn remember_job_now(app: &AppState, lead: &str, key: &str) {
+    if !super::sub_sessions::leads_a_bot(app, lead) {
+        return;
+    }
+    let current = current_of(app, lead).await;
+    remember_job(&app.db, lead, &current, key);
+}
+
+/// `perch reply` from `caller`, posted now or held.
+pub(super) async fn reply_now(
     app: &AppState,
     caller: &str,
-    text: &str,
-    file: Option<&str>,
+    text: String,
+    file: Option<String>,
 ) -> Result<BotPost, String> {
-    let (bot, post) = reply(&app.db, caller, text, file)?;
-    if post.state == "queued" {
-        send_now(app, &bot, &post.id);
+    let current = if super::sub_sessions::leads_a_bot(app, caller) {
+        current_of(app, caller).await
     } else {
-        announce(app, &bot);
-    }
-    Ok(app
-        .db
-        .bot_post(&post.id)
-        .ok()
-        .flatten()
-        .map(|row| post_info(&row))
-        .unwrap_or_else(|| post_info(&post)))
+        Current::Ordinary
+    };
+    let (app, caller) = (app.clone(), caller.to_string());
+    tokio::task::spawn_blocking(move || {
+        let (bot, post) = reply(&app.db, &caller, &current, &text, file.as_deref())?;
+        if post.state == "queued" {
+            send_now(&app, &bot, &post.id);
+        } else {
+            announce(&app, &bot);
+        }
+        Ok(app
+            .db
+            .bot_post(&post.id)
+            .ok()
+            .flatten()
+            .map(|row| post_info(&row))
+            .unwrap_or_else(|| post_info(&post)))
+    })
+    .await
+    .map_err(|_| "Perch could not post the reply".to_string())?
 }
 
 /// A sub-session reported: post it to its job's thread when it was started for a message. Blocking.
@@ -594,66 +862,88 @@ pub(super) fn on_report(app: &AppState, child_session: &str, text: &str) {
     }
 }
 
-/// A turn of `key` ended: when it leads a bot, answer the message the turn was for. The transcript
-/// trails the hook that ended the turn, so it is read a few times before Perch says no reply.
-pub(super) async fn on_turn_finished(app: AppState, key: AgentKey) {
-    let lookup = app.clone();
-    let session = key.session_id.clone();
-    let bot = tokio::task::spawn_blocking(move || lookup.db.bot_for_lead(&session))
+/// Settle what `bot`'s lead was handed and has not answered (`settle`), from its transcript, read
+/// back when a banner may be before its window, and its lifecycle; then post or hold each answer.
+async fn settle_lead(app: &AppState, bot: &BotRow) {
+    let (db, id) = (app.clone(), bot.id.clone());
+    let open = tokio::task::spawn_blocking(move || db.db.open_bot_events(&id))
         .await
         .ok()
         .and_then(Result::ok)
-        .flatten();
-    let Some(bot) = bot else {
-        return;
-    };
-    for (attempt, wait_ms) in [1500u64, 3000, 6000].into_iter().enumerate() {
-        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
-        let snapshot = app.native_bridge(&key).and_then(|bridge| bridge.latest());
-        let (worker, bot) = (app.clone(), bot.clone());
-        let ended = tokio::task::spawn_blocking(move || {
-            let outcome = turn_ended(&worker.db, &bot, snapshot.as_ref(), attempt == 2);
-            if let Ok(TurnEnd::Answered(post)) = &outcome {
-                if post.state == "queued" {
-                    send_now(&worker, &bot, &post.id);
-                } else {
-                    announce(&worker, &bot);
-                }
-            }
-            outcome
-        })
-        .await;
-        match ended {
-            Ok(Ok(TurnEnd::NotYet)) => continue,
-            Ok(Err(error)) => tracing::warn!(%error, "could not answer a bot's message"),
-            _ => {}
-        }
+        .unwrap_or_default();
+    if open.is_empty() {
         return;
     }
+    let key = bot
+        .lead_session_id
+        .as_deref()
+        .and_then(|lead| lead_key(app, lead));
+    let (snapshot, whole, idle) = match &key {
+        Some(key) => {
+            let latest = app.native_bridge(key).and_then(|bridge| bridge.latest());
+            let idle = idle_for(app, key, latest.as_ref());
+            // Only an idle lead's transcript is read back: a banner missing while it works is not
+            // written yet.
+            let mail: Vec<String> = open
+                .iter()
+                .filter_map(|open| open.event.mail_id.clone())
+                .collect();
+            let (snapshot, whole) = transcript_of(app, key, |snapshot| {
+                idle.is_some_and(|idle| idle >= SETTLE_MS)
+                    && mail
+                        .iter()
+                        .any(|mail| turn_of(snapshot, mail) == Turn::Absent)
+            })
+            .await;
+            (snapshot, whole, idle)
+        }
+        None => (None, false, None),
+    };
+    let (worker, bot) = (app.clone(), bot.clone());
+    let _ = tokio::task::spawn_blocking(move || {
+        match settle(&worker.db, &bot, snapshot.as_ref(), idle, whole) {
+            Ok(settled) => {
+                for post in &settled.answered {
+                    if post.state == "queued" {
+                        send_now(&worker, &bot, &post.id);
+                    }
+                }
+                if !settled.answered.is_empty() || settled.unresolved > 0 {
+                    announce(&worker, &bot);
+                    // The bot's next message may go now.
+                    worker.mail_notify.notify_one();
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not answer a bot's message"),
+        }
+    })
+    .await;
 }
 
 /// Read every bot's sources: what is new is kept and decided, and the delivery loop is woken when
 /// something was queued. A source that fails is tried again on the next round, from the same cursor.
+/// Then each lead's open messages are settled from its transcript (`settle_lead`), every round, so
+/// a turn's end is read however its signal was lost.
 pub(super) async fn run_bot_sources(app: AppState) {
     loop {
         tokio::time::sleep(POLL_INTERVAL).await;
         let worker = app.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        let bots = tokio::task::spawn_blocking(move || {
             let Ok(bots) = worker.db.bots() else {
-                return;
+                return Vec::new();
             };
-            for bot in bots {
+            for bot in &bots {
                 for kind in bot.bot.sources.iter().map(|source| source.kind.clone()) {
                     let Some(source) = source_for(&worker, &bot.id, &kind) else {
                         continue;
                     };
-                    match poll(&worker.db, &bot, &kind, source.as_ref()) {
+                    match poll(&worker.db, bot, &kind, source.as_ref()) {
                         Ok(polled) => {
                             if polled.queued > 0 {
                                 worker.mail_notify.notify_one();
                             }
                             if polled.queued > 0 || !polled.refused.is_empty() {
-                                announce(&worker, &bot);
+                                announce(&worker, bot);
                                 if let Some(lead) = &bot.lead_session_id {
                                     notify_session_updated(&worker, lead);
                                 }
@@ -665,8 +955,13 @@ pub(super) async fn run_bot_sources(app: AppState) {
                     }
                 }
             }
+            bots
         })
-        .await;
+        .await
+        .unwrap_or_default();
+        for bot in &bots {
+            settle_lead(&app, bot).await;
+        }
     }
 }
 

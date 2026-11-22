@@ -8,7 +8,8 @@ use crate::protocol::{BotAllowEntry, BotDraft, BotSource};
 /// One message a bot's source delivered, kept once per (bot, source, the source's own id), so a
 /// restart or a catch-up that fetches it again changes nothing. `state`: `new` (not yet decided),
 /// `queued` (its mail, `mail_id`, waits for or reached the lead), `answered` (the turn it started
-/// ended and its reply was taken) or `refused` (the sender is not on the allowlist).
+/// ended and its reply was taken), `refused` (the sender is not on the allowlist) or `unresolved`
+/// (handed over, but Perch cannot show the lead read it: a receipt waits for the person).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotEventRow {
     pub id: String,
@@ -26,7 +27,8 @@ pub struct BotEventRow {
 /// One post a bot made or holds, and its receipt: a reply, a job's report or a refusal note.
 /// `state`: `held` (in the outbox), `queued`, `posting` (claimed for one attempt), `posted`,
 /// `failed` (certainly not posted), `unconfirmed` (may have been), `discarded` or `empty` (the turn
-/// left no reply to post). Only a person's Retry moves a failed or unconfirmed post again.
+/// left no reply to post). Only a person's Retry moves a failed or unconfirmed post again. A
+/// `delivery` receipt is `unresolved` until the person answers it: `redelivered` or `dismissed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotPostRow {
     pub id: String,
@@ -55,6 +57,21 @@ pub struct NewBotPost<'a> {
     pub file: Option<&'a str>,
     pub state: &'a str,
     pub reason: &'a str,
+}
+
+/// A message handed to a bot's lead whose turn is not settled (`HistoryDb::open_bot_events`).
+#[derive(Debug, Clone)]
+pub struct OpenBotEvent {
+    pub event: BotEventRow,
+    pub mail: Option<OpenMail>,
+}
+
+/// What the mail of an open event says.
+#[derive(Debug, Clone)]
+pub struct OpenMail {
+    pub target_session_id: String,
+    pub state: String,
+    pub updated_at: i64,
 }
 
 /// What became of queueing an event's message (`HistoryDb::queue_bot_event_mail`).
@@ -599,16 +616,63 @@ impl HistoryDb {
         )?)
     }
 
-    /// The message the bot's lead is answering now: the newest one whose mail reached it (or may
-    /// have) and whose turn has not ended.
-    pub fn open_bot_event(&self, bot_id: &str) -> anyhow::Result<Option<BotEventRow>> {
-        Ok(self
-            .bot_events_where(
-                "bot_id = ?1 AND state = 'queued' AND mail_id IN
-                    (SELECT id FROM agent_mail WHERE state IN ('delivered', 'unconfirmed'))",
-                &[&bot_id],
-            )?
-            .pop())
+    /// The messages handed to `bot_id`'s lead (or being, or that may have been) whose turn is not
+    /// settled, oldest first, each with what its mail says; `mail` is `None` when the mail is gone
+    /// (its lead was deleted).
+    pub fn open_bot_events(&self, bot_id: &str) -> anyhow::Result<Vec<OpenBotEvent>> {
+        let conn = self.conn.lock().unwrap();
+        let columns = EVENT_COLUMNS
+            .split(',')
+            .map(|column| format!("e.{}", column.trim()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut statement = conn.prepare(&format!(
+            "SELECT {columns}, m.id, m.target_session_id, m.state, m.updated_at
+             FROM bot_events e LEFT JOIN agent_mail m ON m.id = e.mail_id
+             WHERE e.bot_id = ?1 AND e.state = 'queued'
+               AND (m.id IS NULL OR m.state IN ('delivering', 'delivered', 'unconfirmed'))
+             ORDER BY e.created_at, e.rowid"
+        ))?;
+        let rows = statement
+            .query_map(params![bot_id], |row| {
+                let event = event_of(row)?;
+                let mail = match row.get::<_, Option<String>>(12)? {
+                    Some(_) => Some(OpenMail {
+                        target_session_id: row.get(13)?,
+                        state: row.get(14)?,
+                        updated_at: row.get(15)?,
+                    }),
+                    None => None,
+                };
+                Ok(OpenBotEvent { event, mail })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// A person's Deliver again for a message that is unresolved: its receipt is answered and the
+    /// event is new again under its next attempt, in one transaction, so it is queued once for the
+    /// lead's next turn. False: either was answered already.
+    pub fn redeliver_bot_event(&self, post_id: &str) -> anyhow::Result<bool> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let now = now_millis();
+        let moved = tx.execute(
+            "UPDATE bot_posts SET state = 'redelivered', updated_at = ?2
+             WHERE id = ?1 AND state = 'unresolved'",
+            params![post_id, now],
+        )?;
+        let requeued = tx.execute(
+            "UPDATE bot_events SET state = 'new', mail_id = NULL, attempt = attempt + 1,
+                updated_at = ?2
+             WHERE state = 'unresolved' AND id = (SELECT event_row FROM bot_posts WHERE id = ?1)",
+            params![post_id, now],
+        )?;
+        if moved != 1 || requeued != 1 {
+            return Ok(false);
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Whether `lead` is answering a message from outside: one was handed to it (or is being) and

@@ -12,6 +12,11 @@ export function postPlace(post: Pick<BotPost, "source" | "senderName">): string 
 export function postLine(post: BotPost): string {
   const place = postPlace(post);
   const what = post.kind === "report" ? "Report" : "Reply";
+  if (post.kind === "delivery") {
+    if (post.state === "redelivered") return `Message from ${place} delivered again`;
+    if (post.state === "dismissed") return `Message from ${place} not confirmed: dismissed`;
+    return `Message from ${place} not confirmed: the bot may not have read it`;
+  }
   if (post.kind === "refusal") {
     if (post.state === "posted") return `Refused ${place}: not on this bot's list; told to ask you`;
     if (post.state === "failed" || post.state === "unconfirmed") return `Refused ${place}: not on this bot's list; the note was not confirmed`;
@@ -31,7 +36,12 @@ export function postLine(post: BotPost): string {
 
 /** Whether a post's row offers Retry: a failed or unconfirmed one, which Perch never sends again by itself. */
 export function canRetry(post: BotPost): boolean {
-  return post.state === "failed" || post.state === "unconfirmed";
+  return post.kind !== "delivery" && (post.state === "failed" || post.state === "unconfirmed");
+}
+
+/** Whether a row is a message Perch cannot show reached the bot: the person delivers it again or dismisses it. */
+export function isUnresolved(post: BotPost): boolean {
+  return post.kind === "delivery" && post.state === "unresolved";
 }
 
 /** One of a bot's posts as a quiet row in its chat: what became of it, and Retry when it failed or is unconfirmed. A
@@ -40,12 +50,12 @@ export function BotPostRow({ post, canAct, act }: { post: BotPost; canAct: boole
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const alert = canRetry(post) || (post.kind === "refusal" && post.state !== "posted");
-  const retry = async () => {
+  const alert = canRetry(post) || isUnresolved(post) || (post.kind === "refusal" && post.state !== "posted");
+  const answer = async (action: "retry_post" | "deliver_again" | "dismiss_post") => {
     setBusy(true);
     setNote("");
     try {
-      const result = await act({ action: "retry_post", postId: post.id });
+      const result = await act({ action, postId: post.id });
       if (result.outcome === "refused") setNote(result.reason || "Perch refused");
     } finally { setBusy(false); }
   };
@@ -57,7 +67,11 @@ export function BotPostRow({ post, canAct, act }: { post: BotPost; canAct: boole
         <span className={cn("min-w-0 truncate", alert && "text-yellow")} data-testid="native-cli-bot-post-line">{postLine(post)}</span>
         {post.reason && <span className="min-w-0 truncate text-subtext-0 opacity-75" data-testid="native-cli-bot-post-reason">{post.reason}</span>}
       </button>
-      {canRetry(post) && <button type="button" disabled={!canAct || busy} data-testid="native-cli-bot-post-retry" onClick={() => void retry()} className={button({ size: "sm" })}>Retry</button>}
+      {canRetry(post) && <button type="button" disabled={!canAct || busy} data-testid="native-cli-bot-post-retry" onClick={() => void answer("retry_post")} className={button({ size: "sm" })}>Retry</button>}
+      {isUnresolved(post) && <>
+        <button type="button" disabled={!canAct || busy} data-testid="native-cli-bot-post-dismiss" onClick={() => void answer("dismiss_post")} className={button({ size: "sm" })}>Dismiss</button>
+        <button type="button" disabled={!canAct || busy} data-testid="native-cli-bot-post-deliver-again" onClick={() => void answer("deliver_again")} className={button({ size: "sm" })}>Deliver again</button>
+      </>}
     </div>
     {note && <div className="ml-[1.375rem] text-[12px] text-yellow" role="status">{note}</div>}
     {open && post.text && <div className="ml-[1.375rem] flex min-w-0 flex-col gap-1 py-1 text-[0.88rem]">

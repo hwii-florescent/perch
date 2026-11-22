@@ -161,7 +161,12 @@ pub(super) fn suggest(
     let fresh = matches!(added, Added::New(_));
     if let Added::New(rows) = &added {
         for row in rows {
-            super::bot_engine::remember_job(&app.db, &caller.session_id, &row.id);
+            super::bot_engine::remember_job(
+                &app.db,
+                &caller.session_id,
+                &super::bot_engine::current_latest(app, &caller.session_id),
+                &row.id,
+            );
         }
     }
     let answer = added_json(added)?;
@@ -195,7 +200,12 @@ pub(super) fn suggest_spawn(
     let fresh = matches!(added, Added::New(_));
     if let Added::New(rows) = &added {
         for row in rows {
-            super::bot_engine::remember_job(&app.db, &caller.session_id, &row.id);
+            super::bot_engine::remember_job(
+                &app.db,
+                &caller.session_id,
+                &super::bot_engine::current_latest(app, &caller.session_id),
+                &row.id,
+            );
         }
     }
     let answer = added_json(added)?;

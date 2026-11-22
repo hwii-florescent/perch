@@ -509,19 +509,11 @@ pub(super) async fn reply(
         .as_str()
         .filter(|file| !file.is_empty())
         .map(str::to_string);
-    let posted = tokio::task::spawn_blocking(move || {
-        super::bot_engine::reply_now(&state, &identity.session_id, &text, file.as_deref())
-    })
-    .await;
-    match posted {
-        Ok(Ok(post)) => Json(json!({ "id": post.id, "state": post.state, "reason": post.reason }))
+    match super::bot_engine::reply_now(&state, &identity.session_id, text, file).await {
+        Ok(post) => Json(json!({ "id": post.id, "state": post.state, "reason": post.reason }))
             .into_response(),
-        Ok(Err(why)) if why == super::bot_engine::NOT_A_BOT => refuse(StatusCode::FORBIDDEN, &why),
-        Ok(Err(why)) => refuse(StatusCode::CONFLICT, &why),
-        Err(_) => refuse(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Perch could not post the reply",
-        ),
+        Err(why) if why == super::bot_engine::NOT_A_BOT => refuse(StatusCode::FORBIDDEN, &why),
+        Err(why) => refuse(StatusCode::CONFLICT, &why),
     }
 }
 

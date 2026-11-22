@@ -281,7 +281,7 @@ pub(super) async fn start(
         task: &request.task,
     };
     // A bot's job remembers the message it was started for (its report and `perch reply` go there).
-    super::bot_engine::remember_job(&app.db, &caller.session_id, &child_id);
+    super::bot_engine::remember_job_now(app, &caller.session_id, &child_id).await;
     let row = match app
         .db
         .reserve_sub_session(&spec)
