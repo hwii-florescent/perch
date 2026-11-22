@@ -82,7 +82,7 @@ impl Source for Paused {
         })
     }
     fn post(&self, thread_id: &str, text: &str, file: Option<&std::path::Path>) -> Posted {
-        self.post_reporting(thread_id, text, file, 0, &|_| {}).0
+        self.post_reporting(thread_id, text, file, 0, &|_| true).0
     }
     fn refuse(&self, _: &str, _: &str, _: &str) -> Posted {
         Posted::Failed("not in this test".into())
@@ -93,7 +93,7 @@ impl Source for Paused {
         _: &str,
         _: Option<&std::path::Path>,
         sent: usize,
-        confirmed: &dyn Fn(usize),
+        confirmed: &dyn Fn(usize) -> bool,
     ) -> (Posted, usize) {
         self.started_at.lock().unwrap().push(sent);
         let mut confirmed_parts = sent;
@@ -113,7 +113,9 @@ impl Source for Paused {
                 .unwrap()
                 .push(format!("part {}", part + 1));
             confirmed_parts = part + 1;
-            confirmed(confirmed_parts);
+            if !confirmed(confirmed_parts) && confirmed_parts < self.parts {
+                return (Posted::Unknown("not kept".into()), confirmed_parts);
+            }
         }
         (Posted::Posted, confirmed_parts)
     }

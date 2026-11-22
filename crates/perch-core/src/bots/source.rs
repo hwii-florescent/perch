@@ -43,6 +43,9 @@ pub struct Fetched {
     pub cursor: Option<String>,
 }
 
+/// Why a post in parts stopped when Perch could not keep how many of its parts went (`Source::post_reporting`).
+pub const NOT_KEPT: &str = "Perch could not keep how much of it was sent, so it sent no more of it";
+
 /// How a post ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Posted {
@@ -81,15 +84,17 @@ pub trait Source: Send + Sync {
     }
     /// `post_from`, calling `confirmed` with how many parts are sent in all each time the source has one more
     /// confirmed, before it begins the next, so the engine can keep the count should the core stop partway
-    /// (a Retry then begins after the parts already taken). A source that posts in one part says nothing
-    /// before it returns: the default.
+    /// (a Retry then begins after the parts already taken). `confirmed` answers whether the count is kept:
+    /// when it is not, the source asks for no further part and ends `Unknown` ([`NOT_KEPT`]), so a Retry is the
+    /// person's to make, never one that repeats a part Perch knew was taken. A source that posts in one part
+    /// says nothing before it returns: the default.
     fn post_reporting(
         &self,
         thread_id: &str,
         text: &str,
         file: Option<&Path>,
         sent: usize,
-        _confirmed: &dyn Fn(usize),
+        _confirmed: &dyn Fn(usize) -> bool,
     ) -> (Posted, usize) {
         self.post_from(thread_id, text, file, sent)
     }

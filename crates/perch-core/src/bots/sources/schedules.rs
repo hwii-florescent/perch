@@ -412,7 +412,7 @@ impl<H: Host> Source for ScheduleSource<H> {
         file: Option<&Path>,
         sent: usize,
     ) -> (Posted, usize) {
-        self.post_reporting(thread_id, text, file, sent, &|_| {})
+        self.post_reporting(thread_id, text, file, sent, &|_| true)
     }
 
     /// The target's own route now (`<kind>:<its bound thread>`): a Telegram chat bound to the Telegram bot set
@@ -446,7 +446,7 @@ impl<H: Host> Source for ScheduleSource<H> {
         text: &str,
         file: Option<&Path>,
         sent: usize,
-        confirmed: &dyn Fn(usize),
+        confirmed: &dyn Fn(usize) -> bool,
     ) -> (Posted, usize) {
         let Some((kind, thread)) = thread_id.split_once(':') else {
             let none = "a schedule's reply has no chat or channel to go to";

@@ -1467,7 +1467,7 @@ impl Source for SlackSource {
         file: Option<&Path>,
         sent: usize,
     ) -> (Posted, usize) {
-        self.post_reporting(thread_id, text, file, sent, &|_| {})
+        self.post_reporting(thread_id, text, file, sent, &|_| true)
     }
 
     /// Text past [`MAX_TEXT`] goes as several messages, the file (if any) with the last. Once one has gone, a
@@ -1480,7 +1480,7 @@ impl Source for SlackSource {
         text: &str,
         file: Option<&Path>,
         sent: usize,
-        confirmed: &dyn Fn(usize),
+        confirmed: &dyn Fn(usize) -> bool,
     ) -> (Posted, usize) {
         let (channel, thread) = split_thread(thread_id);
         let pieces = pieces(text, MAX_TEXT);
@@ -1488,7 +1488,17 @@ impl Source for SlackSource {
         for (done, piece) in pieces.into_iter().enumerate().skip(sent) {
             let last = done + 1 == count;
             match self.post_one(channel, thread, piece, file.filter(|_| last)) {
-                Posted::Posted => confirmed(done + 1),
+                Posted::Posted if !confirmed(done + 1) && done + 1 < count => {
+                    return (
+                        Posted::Unknown(format!(
+                            "Slack took {} of the {count} messages of this reply, then: {}",
+                            done + 1,
+                            crate::bots::source::NOT_KEPT
+                        )),
+                        done + 1,
+                    )
+                }
+                Posted::Posted => {}
                 outcome if done == 0 => return (outcome, 0),
                 Posted::Failed(reason) if done == sent => {
                     return (

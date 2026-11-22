@@ -971,7 +971,7 @@ fn live_check() {
             None,
             true,
             0,
-            &|_| {},
+            &|_| true,
         );
         assert_eq!(source.posted(sent, 0).0, Posted::Posted);
     }
@@ -1149,7 +1149,8 @@ fn a_request_in_flight_at_close_finishes_and_its_outcome_stands() {
         std::thread::spawn(move || {
             let confirmed = Mutex::new(Vec::new());
             let ended = source.post_reporting("123456/4242:11", "Yes.", None, 0, &|parts| {
-                confirmed.lock().unwrap().push(parts)
+                confirmed.lock().unwrap().push(parts);
+                true
             });
             (ended, confirmed.into_inner().unwrap())
         })
@@ -1192,7 +1193,8 @@ fn each_part_telegram_confirms_is_reported_before_the_next_is_sent() {
     let source = mock.source();
     let reported = Mutex::new(Vec::new());
     let (ended, sent) = source.post_reporting("123456/4242:11", &long, None, 0, &|parts| {
-        reported.lock().unwrap().push((parts, mock.seen().len()))
+        reported.lock().unwrap().push((parts, mock.seen().len()));
+        true
     });
     assert!(matches!(ended, Posted::Unknown(_)), "{ended:?}");
     assert_eq!(sent, 2);

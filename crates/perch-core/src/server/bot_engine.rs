@@ -343,9 +343,13 @@ fn attempt(db: &HistoryDb, source: &dyn Source, mut post: BotPostRow) -> Option<
             &post.text,
             post.file.as_deref().map(Path::new),
             post.parts_sent,
-            &|sent| {
-                if let Err(error) = db.checkpoint_bot_post(post_id, sent) {
+            &|sent| match db.checkpoint_bot_post(post_id, sent) {
+                Ok(true) => true,
+                // Not kept: the source stops before its next part, and the post ends unconfirmed.
+                Ok(false) => false,
+                Err(error) => {
                     tracing::error!(%error, "could not keep how much of a bot's post was sent");
+                    false
                 }
             },
         )

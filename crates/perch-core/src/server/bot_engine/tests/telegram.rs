@@ -312,3 +312,36 @@ fn a_partial_schedule_reply_with_no_route_kept_is_never_finished_through_the_bot
         "no part went through the bot set now"
     );
 }
+
+/// A part's count Perch could not keep (the write fails) stops the reply before its next part: Telegram is asked
+/// for nothing more, the post is unconfirmed with the part it took counted, and no Retry happens by itself.
+#[test]
+fn a_part_whose_count_is_not_kept_stops_the_reply_before_the_next_part() {
+    let bot = bot("now");
+    with_telegram(&bot, &["telegram"]);
+    let mock = Mock::start(vec![ok("send_message.json")]);
+    let telegram = mock.source();
+    let long = format!("{}\n{}", "a".repeat(3000), "b".repeat(3000));
+    let post = queued(&bot, "telegram", "123456/4242:11", "queued", &long);
+    bot.db.execute_batch_for_test(
+        "CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF parts_sent ON bot_posts
+         WHEN NEW.state = 'posting' BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+
+    assert_eq!(
+        send(&bot.db, &telegram, &post.id).as_deref(),
+        Some("unconfirmed")
+    );
+    assert_eq!(
+        mock.seen().len(),
+        1,
+        "no second part after a count not kept"
+    );
+    let row = bot.db.bot_post(&post.id).unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.parts_sent), ("unconfirmed", 1));
+    assert!(
+        row.reason.contains("could not keep how much"),
+        "{}",
+        row.reason
+    );
+}

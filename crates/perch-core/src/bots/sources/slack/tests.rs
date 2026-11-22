@@ -1598,7 +1598,8 @@ fn a_close_mid_reply_lets_the_message_in_flight_stand_and_sends_no_more() {
         std::thread::spawn(move || {
             let confirmed = Mutex::new(Vec::new());
             let ended = source.post_reporting("C1/1.2", &long, None, 0, &|parts| {
-                confirmed.lock().unwrap().push(parts)
+                confirmed.lock().unwrap().push(parts);
+                true
             });
             (ended, confirmed.into_inner().unwrap())
         })
@@ -1649,9 +1650,30 @@ fn each_message_slack_confirms_is_reported_before_the_next_is_sent() {
         reported
             .lock()
             .unwrap()
-            .push((parts, api.calls("chat.postMessage").len()))
+            .push((parts, api.calls("chat.postMessage").len()));
+        true
     });
     assert!(matches!(ended, Posted::Unknown(_)), "{ended:?}");
     assert_eq!(sent, 2);
     assert_eq!(reported.into_inner().unwrap(), [(1, 1), (2, 2)]);
+}
+
+#[test]
+fn a_message_whose_count_is_not_kept_stops_the_reply_before_the_next() {
+    let api = MockApi::start(|_| ok(json!({ "ts": "1700000300.000000" })));
+    let source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(5),
+    );
+    let text = format!("{}{}c", "a".repeat(MAX_TEXT), "b".repeat(MAX_TEXT));
+    let (ended, sent) = source.post_reporting("C1", &text, None, 0, &|_| false);
+    assert!(
+        matches!(&ended, Posted::Unknown(reason) if reason.contains("could not keep how much")),
+        "{ended:?}"
+    );
+    assert_eq!(sent, 1);
+    assert_eq!(api.calls("chat.postMessage").len(), 1, "no second message");
 }

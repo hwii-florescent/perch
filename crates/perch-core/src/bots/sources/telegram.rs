@@ -778,7 +778,7 @@ impl TelegramSource {
         file: Option<&Path>,
         may_wait: bool,
         from: usize,
-        confirmed: &dyn Fn(usize),
+        confirmed: &dyn Fn(usize) -> bool,
     ) -> Result<usize, (usize, usize, CallError)> {
         let (_, bot) = self
             .token_for(bot)
@@ -833,7 +833,10 @@ impl TelegramSource {
                 match answer {
                     Ok(_) => {
                         self.hold_chat(chat, chat_gap_ms(chat));
-                        confirmed(sent + 1);
+                        if !confirmed(sent + 1) && sent + 1 < parts {
+                            let not_kept = CallError::NotSent(crate::bots::source::NOT_KEPT.into());
+                            return Err((sent + 1, parts, not_kept));
+                        }
                         break;
                     }
                     Err(CallError::Refused {
@@ -971,7 +974,7 @@ impl Source for TelegramSource {
         file: Option<&Path>,
         sent: usize,
     ) -> (Posted, usize) {
-        self.post_reporting(thread_id, text, file, sent, &|_| {})
+        self.post_reporting(thread_id, text, file, sent, &|_| true)
     }
 
     /// A long reply goes in parts; one that stopped partway is resumed at its first part not sent. Each part
@@ -982,7 +985,7 @@ impl Source for TelegramSource {
         text: &str,
         file: Option<&Path>,
         sent: usize,
-        confirmed: &dyn Fn(usize),
+        confirmed: &dyn Fn(usize) -> bool,
     ) -> (Posted, usize) {
         let Some(thread) = parse_thread(thread_id) else {
             let refused = format!("{thread_id:?} is not a Telegram chat and message");
@@ -1045,7 +1048,7 @@ impl Source for TelegramSource {
                 None,
                 false,
                 0,
-                &|_| {},
+                &|_| true,
             );
             self.posted(sent, 0).0
         };
@@ -1054,7 +1057,7 @@ impl Source for TelegramSource {
             Ok(person) if person != thread.chat => person,
             _ => return in_thread(),
         };
-        match self.send_to(bot, person, None, note, None, false, 0, &|_| {}) {
+        match self.send_to(bot, person, None, note, None, false, 0, &|_| true) {
             // Telegram lets a bot write first only to someone who started a chat with it.
             Err((0, _, error)) if cannot_write_first(&error) => in_thread(),
             sent => self.posted(sent, 0).0,
