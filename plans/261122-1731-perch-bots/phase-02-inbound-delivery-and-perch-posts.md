@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Inbound delivery and Perch posts"
-status: pending
+status: done
 priority: P1
 effort: "4-5d"
 dependencies: [1]
@@ -41,13 +41,31 @@ agent's reply goes back to the thread it came from, with the outbox and Retry. T
 
 | Path | Priority |
 |---|---|
-| Duplicate event ids and a restart mid-catch-up deliver once | critical |
-| A stranger's event never reaches the agent | critical |
-| `perch reply` from a session that is not the bot or its sub-session is refused | critical |
-| Busy agent: two messages from two threads; each reply goes to its own thread | high |
-| Outbox: Edit changes what is posted; Discard posts nothing | high |
-| A post that times out shows Retry and is not re-sent | high |
+| [x] Duplicate event ids and a restart mid-catch-up deliver once | critical |
+| [x] A stranger's event never reaches the agent | critical |
+| [x] `perch reply` from a session that is not the bot or its sub-session is refused | critical |
+| [x] Busy agent: two messages from two threads; each reply goes to its own thread | high |
+| [x] Outbox: Edit changes what is posted; Discard posts nothing | high |
+| [x] A post that times out shows Retry and is not re-sent | high |
 
 ## Success criteria
 
 Engine tests with a fake source pass; a haiku bot answers through the fake source end to end in an isolated core.
+
+## Outcome
+
+- [x] Source seam `bots/source.rs` (`Source`: fetch after a cursor, post, refuse) and `FakeSource` (in memory, or a
+  folder under `PERCH_BOTS_FAKE_DIR` for probes). The `fake` kind is offered only when that variable is set.
+- [x] Cursors and seen events in `bot_cursors`/`bot_events` (unique per bot, source and event id; cursor moved in the
+  same transaction), keyed by the bot, not its lead session.
+- [x] Allowlist: a stranger's event is a `refused` row and a refusal post; nothing reaches the agent.
+- [x] `MailKind::External` through `pass()`: one message per turn, only to an idle lead with no earlier outside turn open,
+  banner `──── Perch external from <source> "<name>" ────`; the turn is found again by the banner's message id.
+- [x] Turn end posts the final reply (`posting: outbox` holds it as a Pending decision: Post, Edit, Discard); a job's
+  `perch report` posts to its thread; `perch reply [--file]` only from the bot or its sub-sessions.
+- [x] Receipts, refusals and failures as rows in the bot's chat; failed or unconfirmed shows Retry, never re-sent alone;
+  a post in flight when the core stopped is unconfirmed at boot.
+- [x] Tests: `server/bot_engine/tests.rs` (the matrix above), `bots/source.rs`, `agent_mail.rs` banner, perchd
+  `perch reply` parsing, `stock-ui/chat/BotPosts.test.tsx`, `stock-ui/terminal-decisions/main.test.tsx` (outbox).
+- [x] End to end: `e2e/bots-fake-source.probe.ts` (isolated core, claude-haiku-4-5): an allowed sender's question is
+  answered in its thread once, a duplicate event is ignored, a stranger is refused.
