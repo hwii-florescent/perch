@@ -666,6 +666,7 @@ mod tests {
         address: SocketAddr,
         db: Arc<HistoryDb>,
         socket: Socket,
+        token: String,
         root: std::path::PathBuf,
         nest: std::path::PathBuf,
         project: String,
@@ -693,6 +694,7 @@ mod tests {
             address,
             db,
             socket,
+            token,
             root,
             nest,
             project: project.id,
@@ -1344,6 +1346,52 @@ mod tests {
             core.db.project_session_ids(&core.project).unwrap(),
             sessions
         );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// `bots.changed` reaches only a connection that asked for bots: across one save, the one that
+    /// listed them hears it, and an older client that never did is sent nothing it does not know.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bots_changed_reaches_only_connections_that_listed_bots() {
+        let mut core = core().await;
+        let (mut legacy, _) = tokio_tungstenite::connect_async(
+            crate::hub::socket_request(&format!("ws://{}/ws", core.address), Some(&core.token))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        core.ask(json!({"type": "bots.list", "requestId": "l"}), "bots.state")
+            .await;
+        core.save(json!({"name": "Night", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !core
+            .seen
+            .iter()
+            .any(|frame| frame.contains("\"bots.changed\""))
+        {
+            let next = tokio::time::timeout_at(deadline, core.socket.next())
+                .await
+                .expect("the connection that listed bots hears bots.changed")
+                .unwrap()
+                .unwrap();
+            if let tokio_tungstenite::tungstenite::Message::Text(text) = next {
+                core.seen.push(text.to_string());
+            }
+        }
+        let quiet = tokio::time::Instant::now() + Duration::from_millis(800);
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(quiet, legacy.next()).await {
+            if let tokio_tungstenite::tungstenite::Message::Text(text) = frame {
+                let kind: Value = serde_json::from_str(&text).unwrap();
+                assert!(
+                    !kind["type"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .starts_with("bots."),
+                    "an older client was sent {text}"
+                );
+            }
+        }
         let _ = std::fs::remove_dir_all(&core.root);
     }
 

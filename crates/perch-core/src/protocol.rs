@@ -3166,7 +3166,8 @@ pub enum ServerMessage {
         error: Option<String>,
     },
 
-    /// Broadcast when a bot was saved, started, stopped or deleted; clients showing bots ask again.
+    /// Sent when a bot was saved, started, stopped or deleted, only to a connection that sent
+    /// `bots.list` (an older client is sent nothing new); it asks again.
     #[serde(rename = "bots.changed")]
     BotsChanged {},
 

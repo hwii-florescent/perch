@@ -2337,6 +2337,9 @@ struct ConnState {
     /// Mod formats this page said it loads in its last `mods.list` (`accepts`); empty for an older
     /// page, which is then never shown a package (`mods::state_message`).
     mod_formats: Mutex<Vec<String>>,
+    /// This connection asked for bots (`bots.list`), so it is sent `bots.changed`; an older client
+    /// that never did is sent no message it does not know (capability `bots.v1`).
+    bots_subscribed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2508,6 +2511,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         released_agent_views: Mutex::new(std::collections::VecDeque::new()),
         agent_input_leases: Mutex::new(HashMap::new()),
         mod_formats: Mutex::new(Vec::new()),
+        bots_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     // Subscribed before the snapshots below are read: a change made between the
@@ -2659,6 +2663,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     // Spawn a task that forwards hub broadcast events (host.info, remote
     // session.list / session.updated, relayed chat frames, …) to this connection.
     let hub_out_tx = state.out_tx.clone();
+    let hub_bots = state.bots_subscribed.clone();
     let hub_app = app.clone();
     let hub_conn_id = conn_id.clone();
     let hub_task = tokio::spawn(async move {
@@ -2682,7 +2687,10 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                                 .observes(session, agent, &hub_conn_id)
                         })
                     };
-                    if !forward {
+                    if !forward
+                        || (matches!(&*msg, ServerMessage::BotsChanged {})
+                            && !hub_bots.load(std::sync::atomic::Ordering::Relaxed))
+                    {
                         continue;
                     }
                     // `session.list` from the hub is the *remote-only*

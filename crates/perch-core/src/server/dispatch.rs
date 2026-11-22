@@ -296,7 +296,13 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             generation,
             text,
         ),
-        ClientMessage::BotsList { request_id } => super::bots::handle_list(state, request_id),
+        ClientMessage::BotsList { request_id } => {
+            // Asking for bots opts this connection in to `bots.changed`.
+            state
+                .bots_subscribed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            super::bots::handle_list(state, request_id)
+        }
         ClientMessage::BotsSave { request_id, bot } => {
             super::bots::handle_save(state, request_id, bot)
         }
