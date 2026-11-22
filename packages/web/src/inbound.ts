@@ -47,7 +47,9 @@ function ask(sessionId: string): Promise<InboundState | null> {
   return new Promise((resolve) => {
     pending.set(requestId, resolve);
     setTimeout(() => { if (pending.delete(requestId)) resolve(null); }, TIMEOUT_MS);
-    socket.send({ type: "inbound.get", requestId, sessionId });
+    // A bot lead's posts are asked for only from a core that has bots.
+    const bots = usePerchStore.getState().serverInfo?.capabilities?.includes("bots.v1") ?? false;
+    socket.send({ type: "inbound.get", requestId, sessionId, ...(bots ? { bots: true } : {}) });
   });
 }
 

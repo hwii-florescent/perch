@@ -1760,6 +1760,10 @@ pub enum ClientMessage {
     InboundGet {
         request_id: String,
         session_id: String,
+        /// A client that knows bots (capability `bots.v1`) asks for a bot lead's posts with it; a
+        /// connection that listed bots gets them too. Anyone else is sent none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bots: bool,
     },
 
     /// A person's action on a session's inbound control (capability `inbound.v1`): `set_mode` (with
@@ -3132,7 +3136,8 @@ pub enum ServerMessage {
         held: Vec<HeldMessage>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
-        /// For a bot's lead (capability `bots.v1`): the bot's latest posts, oldest first.
+        /// For a bot's lead (capability `bots.v1`), when the request or its connection opted in: the
+        /// bot's latest posts and every one still waiting for the person, oldest first.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         posts: Vec<BotPost>,
     },

@@ -1597,6 +1597,9 @@ export interface InboundGetMessage {
   type: "inbound.get";
   requestId: string;
   sessionId: string;
+  /** A client that knows bots (capability `bots.v1`) asks for a bot lead's posts with it; without it (and without a
+   * `bots.list` on the connection) none are sent. */
+  bots?: boolean;
 }
 
 /** A person's action on a session's inbound control: `set_mode` (with `mode`: `accept`, `hold` or `refuse`),

@@ -770,6 +770,69 @@ mod tests {
         }
     }
 
+    /// A bot lead's posts go in `inbound.state` only to a request or connection that opted in under
+    /// `bots.v1`: an older client's usual `inbound.get` on the same lead gets none.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn inbound_state_carries_a_bots_posts_only_for_those_that_opted_in() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Triage", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        core.db
+            .create_session_in_workspace("lead", &core.workspace, &core.nest.to_string_lossy())
+            .unwrap();
+        core.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let event = crate::bots::source::Event {
+            event_id: "e".into(),
+            thread_id: "t".into(),
+            sender_id: "42".into(),
+            sender_name: "Ana".into(),
+            text: "hi".into(),
+        };
+        core.db
+            .record_bot_events(&id, "fake", &[event], None)
+            .unwrap();
+        let event = core.db.bot_events_in_state(&id, "new").unwrap().remove(0);
+        core.db
+            .add_bot_post(&crate::db::NewBotPost {
+                bot_id: &id,
+                event: &event,
+                kind: "reply",
+                text: "the reply",
+                file: None,
+                state: "posted",
+                reason: "",
+            })
+            .unwrap();
+        let (legacy, _) = tokio_tungstenite::connect_async(
+            crate::hub::socket_request(&format!("ws://{}/ws", core.address), Some(&core.token))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        // The older client's request, then a new one, on a connection that never listed bots.
+        let listing = std::mem::replace(&mut core.socket, legacy);
+        let get = |id: &str, bots: Option<bool>| {
+            let mut message = json!({"type": "inbound.get", "requestId": id, "sessionId": "lead"});
+            if let Some(bots) = bots {
+                message["bots"] = json!(bots);
+            }
+            message
+        };
+        let old = core.ask(get("old", None), "inbound.state").await;
+        assert_eq!(old["posts"], Value::Null, "{old}");
+        let new = core.ask(get("new", Some(true)), "inbound.state").await;
+        assert_eq!(new["posts"][0]["text"], "the reply", "{new}");
+        // A connection that listed bots opted in for all its requests.
+        core.socket = listing;
+        core.ask(json!({"type": "bots.list", "requestId": "l"}), "bots.state")
+            .await;
+        let listed = core.ask(get("listed", None), "inbound.state").await;
+        assert_eq!(listed["posts"][0]["text"], "the reply", "{listed}");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
     /// A token goes in over the socket and is kept in the store, but no frame the core sends, no
     /// refusal and no listing carries it, and deleting the bot removes it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

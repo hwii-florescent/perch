@@ -51,8 +51,13 @@ fn held_message(row: &crate::db::MailRow) -> HeldMessage {
     }
 }
 
-/// `inbound.get`.
-pub(super) fn handle_get(state: &Arc<ConnState>, request_id: String, session_id: String) {
+/// `inbound.get`; a bot lead's posts only when `bots` (the request or the connection opted in).
+pub(super) fn handle_get(
+    state: &Arc<ConnState>,
+    request_id: String,
+    session_id: String,
+    bots: bool,
+) {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let local = state
@@ -62,7 +67,7 @@ pub(super) fn handle_get(state: &Arc<ConnState>, request_id: String, session_id:
             .ok()
             .flatten()
             .is_some_and(|row| is_local(&row));
-        let posts = if local {
+        let posts = if local && bots {
             super::bot_engine::posts_for_lead(&state.app, &session_id)
         } else {
             Vec::new()

@@ -2186,7 +2186,7 @@ Error generating stack: ` + o.message + `
         var e = ir.current;
         Mn ? t._currentValue = e : t._currentValue2 = e, k(ir);
       }
-      function Ut(t, e, l) {
+      function qt(t, e, l) {
         for (; t !== null; ) {
           var o = t.alternate;
           if ((t.childLanes & e) !== e ? (t.childLanes |= e, o !== null && (o.childLanes |= e)) : o !== null && (o.childLanes & e) !== e && (o.childLanes |= e), t === l) break;
@@ -2205,7 +2205,7 @@ Error generating stack: ` + o.message + `
               m = u;
               for (var Z = 0; Z < e.length; Z++)
                 if (O.context === e[Z]) {
-                  m.lanes |= l, O = m.alternate, O !== null && (O.lanes |= l), Ut(
+                  m.lanes |= l, O = m.alternate, O !== null && (O.lanes |= l), qt(
                     m.return,
                     l,
                     t
@@ -2216,7 +2216,7 @@ Error generating stack: ` + o.message + `
             }
           } else if (u.tag === 18) {
             if (w = u.return, w === null) throw Error(s(341));
-            w.lanes |= l, m = w.alternate, m !== null && (m.lanes |= l), Ut(w, l, t), w = null;
+            w.lanes |= l, m = w.alternate, m !== null && (m.lanes |= l), qt(w, l, t), w = null;
           } else w = u.child;
           if (w !== null) w.return = u;
           else
@@ -4465,7 +4465,7 @@ Error generating stack: ` + o.message + `
       function Fu(t, e, l) {
         t.lanes |= e;
         var o = t.alternate;
-        o !== null && (o.lanes |= e), Ut(t.return, e, l);
+        o !== null && (o.lanes |= e), qt(t.return, e, l);
       }
       function qs(t, e, l, o, u, m) {
         var w = t.memoizedState;
@@ -16056,10 +16056,10 @@ function Lx(n) {
     Sc.delete(n), a();
   };
 }
-function qt(n) {
+function Ut(n) {
   return B.useSyncExternalStore(Lx, () => n(eh()));
 }
-qt.getState = eh;
+Ut.getState = eh;
 //! The native `agentTerminals.ts`: the chat does not open a terminal of its own. It rides on the one its tab already
 //! attached (`perch.chatView`: attached, who holds the input), so switching between the tab's Chat and Terminal opens,
 //! releases and resizes nothing, and typing in either is one input lease (the window fills a frame's `generation`).
@@ -16355,7 +16355,7 @@ function kw({ text: n, caret: a, sessionId: i, providerId: r, enabled: s }) {
   gt(() => {
     c || d(null);
   }, [c]);
-  const y = c && f !== c.token.start ? c : null, g = qt((K) => K.sessions.find((W) => W.id === i)), v = qt((K) => K.sessionCommands[i]), k = qt((K) => K.fetchCommands), T = g?.hostId ?? "local", z = qt((K) => T === "local" ? K.serverInfo?.capabilities : K.workspaceCapabilitiesByHost[T]);
+  const y = c && f !== c.token.start ? c : null, g = Ut((K) => K.sessions.find((W) => W.id === i)), v = Ut((K) => K.sessionCommands[i]), k = Ut((K) => K.fetchCommands), T = g?.hostId ?? "local", z = Ut((K) => T === "local" ? K.serverInfo?.capabilities : K.workspaceCapabilitiesByHost[T]);
   gt(() => {
     y?.kind === "command" && k(i);
   }, [y?.kind, i, k]);
@@ -16385,7 +16385,7 @@ function kw({ text: n, caret: a, sessionId: i, providerId: r, enabled: s }) {
   };
 }
 //! The native `gitReviewStore.ts` for the chat: only whether a workspace's Git can be asked (`useLastTurnChanges`).
-function Sw(n, a = qt.getState()) {
+function Sw(n, a = Ut.getState()) {
   const i = a.sessions.find((s) => s.workspaceId === n)?.hostId ?? "local", r = i === "local" ? a.serverInfo?.capabilities : a.workspaceCapabilitiesByHost[i];
   return a.connected && r?.includes("git.status") === !0;
 }
@@ -16490,7 +16490,9 @@ function jw(n) {
   return new Promise((i) => {
     vl.set(a, i), setTimeout(() => {
       vl.delete(a) && i(null);
-    }, Mw), Qt.send({ type: "inbound.get", requestId: a, sessionId: n });
+    }, Mw);
+    const r = Ut.getState().serverInfo?.capabilities?.includes("bots.v1") ?? !1;
+    Qt.send({ type: "inbound.get", requestId: a, sessionId: n, ...r ? { bots: !0 } : {} });
   });
 }
 function Ow(n) {
@@ -16502,10 +16504,10 @@ function Ow(n) {
   });
 }
 function Rw() {
-  return qt((n) => n.serverInfo?.capabilities?.includes(Cw) === !0);
+  return Ut((n) => n.serverInfo?.capabilities?.includes(Cw) === !0);
 }
 function Dw(n) {
-  const a = qt((b) => b.connected), i = qt((b) => (b.sessions.find((y) => y.id === n)?.hostId ?? "local") === "local"), r = Rw(), [s, c] = B.useState({ sessionId: n, state: Vm }), f = a && i && r, d = B.useRef(!0);
+  const a = Ut((b) => b.connected), i = Ut((b) => (b.sessions.find((y) => y.id === n)?.hostId ?? "local") === "local"), r = Rw(), [s, c] = B.useState({ sessionId: n, state: Vm }), f = a && i && r, d = B.useRef(!0);
   gt(() => (d.current = !0, () => {
     d.current = !1;
   }), []);
@@ -16568,7 +16570,7 @@ function Yw(n, a) {
   return JSON.stringify(n.filter((s) => s.id === r || s.parentSessionId === r).map((s) => [s.id, s.status, s.blocked ?? !1, s.unseen ?? !1, s.title]));
 }
 function Vw(n) {
-  const a = qt((g) => g.connected), i = qt((g) => (g.sessions.find((v) => v.id === n)?.hostId ?? "local") === "local"), r = qt((g) => g.serverInfo?.capabilities?.includes(Bw) === !0), s = qt((g) => g.sessions), c = B.useMemo(() => Yw(s, n), [s, n]), [f, d] = B.useState({ sessionId: n, rows: [] }), p = a && i && r, b = B.useRef(!0);
+  const a = Ut((g) => g.connected), i = Ut((g) => (g.sessions.find((v) => v.id === n)?.hostId ?? "local") === "local"), r = Ut((g) => g.serverInfo?.capabilities?.includes(Bw) === !0), s = Ut((g) => g.sessions), c = B.useMemo(() => Yw(s, n), [s, n]), [f, d] = B.useState({ sessionId: n, rows: [] }), p = a && i && r, b = B.useRef(!0);
   gt(() => (b.current = !0, () => {
     b.current = !1;
   }), []);
@@ -16628,7 +16630,7 @@ function Jw(n) {
   });
 }
 function Ww(n) {
-  const a = qt((y) => y.connected), i = qt((y) => (y.sessions.find((g) => g.id === n)?.hostId ?? "local") === "local"), r = qt((y) => y.serverInfo?.capabilities?.includes(Kw) === !0), s = qt((y) => JSON.stringify(y.sessions.filter((g) => g.parentSessionId === n).map((g) => [g.id, g.status, g.blocked ?? !1]))), [c, f] = B.useState({ sessionId: n, cards: [] }), d = a && i && r, p = B.useRef(!0);
+  const a = Ut((y) => y.connected), i = Ut((y) => (y.sessions.find((g) => g.id === n)?.hostId ?? "local") === "local"), r = Ut((y) => y.serverInfo?.capabilities?.includes(Kw) === !0), s = Ut((y) => JSON.stringify(y.sessions.filter((g) => g.parentSessionId === n).map((g) => [g.id, g.status, g.blocked ?? !1]))), [c, f] = B.useState({ sessionId: n, cards: [] }), d = a && i && r, p = B.useRef(!0);
   gt(() => (p.current = !0, () => {
     p.current = !1;
   }), []);
@@ -16702,13 +16704,13 @@ async function Qm(n, a) {
   if (i.type !== "agent.ui.result" || !i.accepted) throw new Error(a);
 }
 function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r = 0, listRef: s, find: c = null }) {
-  const f = qt((it) => it.connected), d = Yx(n), p = f && d, b = Wx(), y = hw(n, a), g = gw(y), { text: v, images: k } = g.draft, T = g.outbox, [z, A] = B.useState(0), G = B.useRef(v);
+  const f = Ut((it) => it.connected), d = Yx(n), p = f && d, b = Wx(), y = hw(n, a), g = gw(y), { text: v, images: k } = g.draft, T = g.outbox, [z, A] = B.useState(0), G = B.useRef(v);
   G.current = v;
   const N = B.useRef(k);
   N.current = k;
-  const D = B.useRef(null), K = B.useRef(null), W = qt((it) => it.sessions.find((_t) => _t.id === n)), P = qt((it) => it.activeHostId), _ = W?.hostId ?? P, h = W?.workspaceId, x = W?.cwd, E = qt((it) => W?.cwd ? it.workspaceProjects.some((vt) => vt.id === W.projectId && Iw(vt)) ? "Quickchat" : W.cwd.replace(/\/+$/, "").split("/").pop() || W.cwd : ""), S = qt((it) => _ === "local" ? it.serverInfo?.capabilities : it.workspaceCapabilitiesByHost[_]), M = S?.includes("fs.links") === !0, H = S?.includes("agent.ui.options") === !0, { rows: $, refresh: F } = Vw(n), C = qt((it) => it.serverInfo?.capabilities?.includes("crew.actions.v1") === !0), { cards: R } = Ww(n), { state: J } = Dw(n), L = B.useMemo(() => M && h ? { workspaceId: h, hostId: _ } : void 0, [M, h, _]), [q, j] = B.useState(null), [Q, at] = B.useState(null), [lt, ut] = B.useState(!1), [ft, St] = B.useState(!1), [$t, bt] = B.useState(!1), [on, cn] = B.useState(!1), [Ee, Ne] = B.useState(!1), je = B.useRef(null);
+  const D = B.useRef(null), K = B.useRef(null), W = Ut((it) => it.sessions.find((_t) => _t.id === n)), P = Ut((it) => it.activeHostId), _ = W?.hostId ?? P, h = W?.workspaceId, x = W?.cwd, E = Ut((it) => W?.cwd ? it.workspaceProjects.some((vt) => vt.id === W.projectId && Iw(vt)) ? "Quickchat" : W.cwd.replace(/\/+$/, "").split("/").pop() || W.cwd : ""), S = Ut((it) => _ === "local" ? it.serverInfo?.capabilities : it.workspaceCapabilitiesByHost[_]), M = S?.includes("fs.links") === !0, H = S?.includes("agent.ui.options") === !0, { rows: $, refresh: F } = Vw(n), C = Ut((it) => it.serverInfo?.capabilities?.includes("crew.actions.v1") === !0), { cards: R } = Ww(n), { state: J } = Dw(n), L = B.useMemo(() => M && h ? { workspaceId: h, hostId: _ } : void 0, [M, h, _]), [q, j] = B.useState(null), [Q, at] = B.useState(null), [lt, ut] = B.useState(!1), [ft, St] = B.useState(!1), [$t, bt] = B.useState(!1), [on, cn] = B.useState(!1), [Ee, Ne] = B.useState(!1), je = B.useRef(null);
   je.current = q;
-  const [ha, un] = B.useState(null), Fe = ha ?? g.error, Ut = B.useCallback((it) => {
+  const [ha, un] = B.useState(null), Fe = ha ?? g.error, qt = B.useCallback((it) => {
     un(it), it === null && yw(y);
   }, [y]), [El, dn] = B.useState(null), [qa, xn] = B.useState(0), [Pt, ga] = B.useState(!1), ba = B.useRef(null), wn = B.useRef(null), ze = () => wn.current ? Gx(wn.current) : void 0;
   gt(() => {
@@ -16717,7 +16719,7 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
       return;
     }
     let it = !1, _t = !1;
-    j(null), Ut(null), ut(!1), St(!1), bt(!1), ga(!1);
+    j(null), qt(null), ut(!1), St(!1), bt(!1), ga(!1);
     const vt = Kx(n, a, (Zt) => {
       it || j(Zt);
     }), Lt = Vx(
@@ -16736,20 +16738,20 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
     );
     ba.current = Lt;
     const Sn = Qt.onMessage((Zt) => {
-      Zt.type === "terminal.exit" && Zt.terminalId === wn.current && !it && (ga(!0), ut(!1), j(null), Ut("The CLI exited. Switch to CLI view to restart it."));
+      Zt.type === "terminal.exit" && Zt.terminalId === wn.current && !it && (ga(!0), ut(!1), j(null), qt("The CLI exited. Switch to CLI view to restart it."));
     });
     return Lt.ready.then(async () => {
       if (it) return;
       const Zt = Ln({ type: "agent.ui.get", requestId: Kt(), sessionId: n, providerId: a });
       _t && await Lt.takeControl().catch((Ie) => {
-        it || Ut(Ie.message);
+        it || qt(Ie.message);
       }), await Zt;
     }).catch((Zt) => {
-      it || Ut(Zt.message);
+      it || qt(Zt.message);
     }), () => {
       it = !0, vt(), Sn(), Lt.release(), ba.current = null, wn.current = null;
     };
-  }, [p, n, a, i, qa, Ut]), gt(() => {
+  }, [p, n, a, i, qa, qt]), gt(() => {
     T && T.phase !== "sending" && Gm(q, T.text) > T.baseline && nc(y, T.operationId);
   }, [q, T, y]), gt(() => {
     if (T?.phase !== "delivered") return;
@@ -16781,16 +16783,16 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
   async function Nl(it) {
     if (it.length) {
       if (_ !== "local") {
-        Ut("Attachments work for sessions on this computer only.");
+        qt("Attachments work for sessions on this computer only.");
         return;
       }
-      Ut(null), A((_t) => _t + it.length);
+      qt(null), A((_t) => _t + it.length);
       for (const _t of it)
         try {
           const vt = await Fw(n, _t);
           _n(G.current, [...N.current, { ...vt, file: _t }]);
         } catch (vt) {
-          Ut(vt.message);
+          qt(vt.message);
         } finally {
           A((vt) => vt - 1);
         }
@@ -16798,11 +16800,11 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
   }
   async function os() {
     if (!(!ba.current || ft)) {
-      St(!0), Ut(null);
+      St(!0), qt(null);
       try {
         await ba.current.takeControl();
       } catch (it) {
-        Ut(it.message);
+        qt(it.message);
       } finally {
         St(!1);
       }
@@ -16811,7 +16813,7 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
   async function Ei(it = !1) {
     const _t = ze();
     if (_t === void 0 || ft || T?.phase === "sending" || !p || z || !G.current.trim() && !N.current.length) return;
-    Ut(null), dn(null);
+    qt(null), dn(null);
     const vt = await bw(y, {
       sessionId: n,
       providerId: a,
@@ -16835,11 +16837,11 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
   async function zl(it) {
     const _t = je.current?.request, vt = ze();
     if (!(!_t || vt === void 0 || on || !p)) {
-      cn(!0), Ut(null);
+      cn(!0), qt(null);
       try {
         await Qm(Ln({ type: "agent.ui.answer", requestId: Kt(), sessionId: n, providerId: a, generation: vt, promptId: _t.id, key: it }), "The CLI did not accept this answer."), xw(y, { id: `${_t.id}:${Date.now()}`, title: _t.title, label: _t.options.find((Lt) => Lt.key === it)?.label ?? it });
       } catch (Lt) {
-        Ut(Lt.message);
+        qt(Lt.message);
       } finally {
         cn(!1);
       }
@@ -16848,13 +16850,13 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
   async function La(it, _t) {
     const vt = ze();
     if (!(vt === void 0 || Ee || !p)) {
-      Ne(!0), Ut(null);
+      Ne(!0), qt(null);
       try {
         const Lt = await Ln({ type: "agent.ui.option", requestId: Kt(), sessionId: n, providerId: a, generation: vt, option: it, value: _t });
         if (Lt.type !== "agent.ui.option.result") throw new Error("The CLI did not answer.");
-        Lt.outcome === "unconfirmed" && Ut("Sent, but the CLI did not show the change. Check it in CLI view.");
+        Lt.outcome === "unconfirmed" && qt("Sent, but the CLI did not show the change. Check it in CLI view.");
       } catch (Lt) {
-        Ut(Lt.message);
+        qt(Lt.message);
       } finally {
         Ne(!1);
       }
@@ -16863,11 +16865,11 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
   async function Ni() {
     const it = ze();
     if (!(it === void 0 || $t || !p)) {
-      bt(!0), Ut(null);
+      bt(!0), qt(null);
       try {
         await Qm(Ln({ type: "agent.ui.cancel", requestId: Kt(), sessionId: n, providerId: a, generation: it }), "The CLI did not accept this action.");
       } catch (_t) {
-        Ut(_t.message);
+        qt(_t.message);
       } finally {
         bt(!1);
       }
@@ -16880,7 +16882,7 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
     exited: Pt,
     snapshot: q,
     error: Fe,
-    setError: Ut,
+    setError: qt,
     inputElsewhere: !!Q?.inputOwner && !lt,
     canTakeControl: !!Q && p && !ft && !Pt,
     takingControl: ft,
@@ -16897,7 +16899,7 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
     edit: _n,
     send: Ei,
     attach: Nl,
-    restoreUnconfirmed: () => vw(y) ? (Ut(null), !0) : !1,
+    restoreUnconfirmed: () => vw(y) ? (qt(null), !0) : !1,
     dismissOutbox: (it) => nc(y, it),
     ranCommand: El,
     dismissRanCommand: () => dn(null),
@@ -16930,7 +16932,7 @@ function Pw({ sessionId: n, providerId: a, terminalProviderId: i = a, caret: r =
     loadTurnDiff: _i,
     older: Si,
     findHits: ss,
-    openSession: (it) => qt.getState().switchSession(it)
+    openSession: (it) => Ut.getState().switchSession(it)
   };
 }
 const t4 = 1500;

@@ -229,7 +229,15 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
         ClientMessage::InboundGet {
             request_id,
             session_id,
-        } => super::inbound::handle_get(state, request_id, session_id),
+            bots,
+        } => {
+            // A bot's posts only for a request or a connection that opted in under `bots.v1`.
+            let bots = bots
+                || state
+                    .bots_subscribed
+                    .load(std::sync::atomic::Ordering::Relaxed);
+            super::inbound::handle_get(state, request_id, session_id, bots)
+        }
         ClientMessage::InboundAct {
             request_id,
             session_id,
