@@ -577,6 +577,7 @@ async fn start_one(
         effort: picked.effort.clone(),
         worktree: picked.worktree,
         quiet_after: picked.quiet_after,
+        card: Some(row.id.clone()),
     };
     let settle = |state: SuggestionState, child: Option<&str>, reason: &str| {
         if let Err(error) =

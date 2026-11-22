@@ -261,14 +261,22 @@ impl HistoryDb {
                 updated_at INTEGER NOT NULL
              );
              CREATE INDEX IF NOT EXISTS bot_posts_bot ON bot_posts(bot_id, created_at);
-             -- The message a job (a sub-session, or the card that may start one) was started for.
+             -- The message a job (a sub-session, or the card that may start one) was started for
+             -- (`event_row` empty: none), and the lead it was started under.
              CREATE TABLE IF NOT EXISTS bot_jobs (
                 key TEXT PRIMARY KEY,
                 bot_id TEXT NOT NULL,
                 event_row TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                lead_session_id TEXT NOT NULL DEFAULT ''
              );",
         )?;
+        if !Self::has_column(conn, "bot_jobs", "lead_session_id")? {
+            conn.execute(
+                "ALTER TABLE bot_jobs ADD COLUMN lead_session_id TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -694,36 +702,66 @@ impl HistoryDb {
             .is_some())
     }
 
-    /// Remember that the job `key` (a sub-session, or a card that may start one) was started for
-    /// the message `event_row`. The first answer stays.
-    pub fn remember_bot_job(&self, key: &str, bot_id: &str, event_row: &str) -> anyhow::Result<()> {
+    /// Remember that the job `key` (a sub-session, or a card that may start one), which `lead`
+    /// started, was started for the message `event_row` (empty: for none). The first answer stays.
+    pub fn remember_bot_job(
+        &self,
+        key: &str,
+        bot_id: &str,
+        event_row: &str,
+        lead: &str,
+    ) -> anyhow::Result<()> {
         self.conn.lock().unwrap().execute(
-            "INSERT OR IGNORE INTO bot_jobs (key, bot_id, event_row, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![key, bot_id, event_row, now_millis()],
+            "INSERT OR IGNORE INTO bot_jobs (key, bot_id, event_row, created_at, lead_session_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![key, bot_id, event_row, now_millis(), lead],
         )?;
         Ok(())
     }
 
-    /// The message a sub-session's job was started for: remembered against it, or against the card
-    /// it was started from.
-    pub fn bot_job_event(&self, child_session_id: &str) -> anyhow::Result<Option<BotEventRow>> {
-        let row: Option<String> = self
+    /// A sub-session about to be started from the card `card` by `lead` takes the card's message as
+    /// it was when the card was made, or none when the card had none, before it is launched: what is
+    /// open when the person approves the card never decides where its job's report goes.
+    pub fn inherit_bot_job(&self, card: &str, child: &str, lead: &str) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let inherited = conn.execute(
+            "INSERT OR IGNORE INTO bot_jobs (key, bot_id, event_row, created_at, lead_session_id)
+             SELECT ?2, bot_id, event_row, ?3, ?4 FROM bot_jobs WHERE key = ?1",
+            params![card, child, now_millis(), lead],
+        )?;
+        if inherited == 0 {
+            conn.execute(
+                "INSERT OR IGNORE INTO bot_jobs (key, bot_id, event_row, created_at, lead_session_id)
+                 SELECT ?1, id, '', ?2, ?3 FROM bots WHERE lead_session_id = ?3 LIMIT 1",
+                params![child, now_millis(), lead],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The bot and message of the job `child_session_id`, only while it is still a sub-session of the
+    /// lead that started it: a promoted or moved session is no longer the bot's job. `None` also for a
+    /// job started for no message.
+    pub fn bot_job(&self, child_session_id: &str) -> anyhow::Result<Option<(String, BotEventRow)>> {
+        let row: Option<(String, String, String)> = self
             .conn
             .lock()
             .unwrap()
             .query_row(
-                "SELECT event_row FROM bot_jobs WHERE key = ?1
-                    OR key IN (SELECT id FROM suggestions WHERE child_session_id = ?1)
-                 ORDER BY created_at LIMIT 1",
+                "SELECT j.bot_id, j.event_row, j.lead_session_id FROM bot_jobs j
+                 JOIN sessions s ON s.id = j.key AND s.parent_session_id = j.lead_session_id
+                 WHERE j.key = ?1",
                 params![child_session_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        match row {
-            Some(id) => self.bot_event(&id),
-            None => Ok(None),
-        }
+        let Some((bot_id, event_row, _)) = row else {
+            return Ok(None);
+        };
+        Ok(self
+            .bot_event(&event_row)?
+            .filter(|event| event.bot_id == bot_id)
+            .map(|event| (bot_id, event)))
     }
 
     pub fn add_bot_post(&self, new: &NewBotPost<'_>) -> anyhow::Result<BotPostRow> {

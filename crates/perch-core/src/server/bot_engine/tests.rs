@@ -538,7 +538,7 @@ fn an_ordinary_turn_during_an_outside_turns_settlement_answers_no_message() {
     assert_eq!(current, Current::Ordinary);
     assert!(reply(&bot.db, "lead", &current, "leak", None).is_err());
     remember_job(&bot.db, "lead", &current, "job");
-    assert!(bot.db.bot_job_event("job").unwrap().is_none());
+    assert!(bot.db.bot_job("job").unwrap().is_none());
     // The outside turn ended (a later turn began), so it is answered whatever the lead does now.
     let post = answered_post(bot.settle(&snapshot, None).answered.into_iter().next());
     assert_eq!(post.text, "the outside answer");
@@ -750,4 +750,64 @@ fn a_decision_that_fails_halfway_leaves_the_event_as_it_was() {
     bot.db.execute_batch_for_test("DROP TRIGGER fail_post;");
     answered_post(bot.end_turn("answer"));
     assert_eq!(bot.source.posts().len(), 2);
+}
+
+/// A card the lead made while answering thread A is approved while it answers B: the job takes A,
+/// before it is launched, so a report that comes before Start returns goes to A. A card made in an
+/// ordinary turn takes no thread. Once promoted (its lead let it go), a job posts nothing.
+#[test]
+fn a_job_follows_its_cards_thread_and_a_promoted_one_posts_nothing() {
+    let bot = bot("now");
+    let workspace = bot.db.list_workspaces("local", None).unwrap().remove(0);
+    let reserve = |child: &str| {
+        bot.db
+            .reserve_sub_session(&crate::db::SubSessionSpec {
+                child_session_id: child,
+                parent_session_id: "lead",
+                parent_incarnation: "run",
+                workspace: &workspace,
+                cwd: "/tmp/perch-bot-engine-nest",
+                provider_id: "codex",
+                model: None,
+                spawn_key: child,
+                task: "t",
+            })
+            .unwrap();
+    };
+    bot.source.push(event("a", "thread-a", "42", "A"));
+    bot.source.push(event("b", "thread-b", "42", "B"));
+    bot.poll();
+    bot.deliver();
+    let banner_a = bot.lead.written.borrow()[0].clone();
+    remember_job(
+        &bot.db,
+        "lead",
+        &current_turn(&transcript_of(&[("user", &banner_a)], true)),
+        "card-a",
+    );
+    remember_job(&bot.db, "lead", &Current::Ordinary, "card-none");
+    answered_post(bot.end_turn("answer A"));
+    assert_eq!(bot.deliver(), 1, "B is open now");
+    let banner_b = bot.lead.written.borrow()[1].clone();
+    let during_b = current_turn(&transcript_of(&[("user", &banner_b)], true));
+    // Approved during B: the reservation takes the card's thread before the launch.
+    for (card, child) in [("card-a", "job-a"), ("card-none", "job-none")] {
+        bot.db.inherit_bot_job(card, child, "lead").unwrap();
+        remember_job(&bot.db, "lead", &during_b, child);
+        reserve(child);
+    }
+    let (_, report) = job_report(&bot.db, "job-a", "done").unwrap().unwrap();
+    assert_eq!(report.thread_id, "thread-a");
+    assert!(job_report(&bot.db, "job-none", "done").unwrap().is_none());
+    assert_eq!(
+        reply(&bot.db, "job-none", &Current::Ordinary, "x", None).unwrap_err(),
+        NOT_A_BOT
+    );
+    // Promoted: an ordinary session now, whose old mapping posts nothing.
+    bot.db.detach_children("lead").unwrap();
+    assert!(job_report(&bot.db, "job-a", "later").unwrap().is_none());
+    assert_eq!(
+        reply(&bot.db, "job-a", &Current::Ordinary, "later", None).unwrap_err(),
+        NOT_A_BOT
+    );
 }

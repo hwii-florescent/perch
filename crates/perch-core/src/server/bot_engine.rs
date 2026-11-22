@@ -533,21 +533,7 @@ pub(super) fn reply(
             )?;
             (bot, event)
         }
-        None => {
-            let event = db
-                .bot_job_event(caller_session)
-                .map_err(failed)?
-                .ok_or(NOT_A_BOT)?;
-            let bot = db
-                .bot(&event.bot_id)
-                .map_err(failed)?
-                .ok_or("that bot no longer exists")?;
-            // A job is its bot's while it is a sub-session of the bot's lead, current or not.
-            if db.parent_of(caller_session).map_err(failed)?.is_none() {
-                return Err(NOT_A_BOT.into());
-            }
-            (bot, event)
-        }
+        None => job_of(db, caller_session)?.ok_or(NOT_A_BOT)?,
     };
     let text = agent_mail::check_body(text).map_err(|_| {
         "a reply is plain text of at most 64 KiB: perch reply [--file <path>] <text>".to_string()
@@ -571,16 +557,23 @@ pub(super) fn reply(
     Ok((bot, post))
 }
 
+/// The bot and message of the job `child_session`, the one check `perch reply` and a report share:
+/// a job is its bot's only while it is still a sub-session of the lead that started it, and only
+/// for the message it was started for.
+fn job_of(db: &HistoryDb, child_session: &str) -> Result<Option<(BotRow, BotEventRow)>, String> {
+    let Some((bot_id, event)) = db.bot_job(child_session).map_err(failed)? else {
+        return Ok(None);
+    };
+    Ok(db.bot(&bot_id).map_err(failed)?.map(|bot| (bot, event)))
+}
+
 /// A job's `perch report`: a post to the thread of the message it was started for, when it was one.
 pub(super) fn job_report(
     db: &HistoryDb,
     child_session: &str,
     text: &str,
 ) -> Result<Option<(BotRow, BotPostRow)>, String> {
-    let Some(event) = db.bot_job_event(child_session).map_err(failed)? else {
-        return Ok(None);
-    };
-    let Some(bot) = db.bot(&event.bot_id).map_err(failed)? else {
+    let Some((bot, event)) = job_of(db, child_session)? else {
         return Ok(None);
     };
     let post = keep_post(db, &bot, &event, "report", &clean_text(text), None)?;
@@ -611,7 +604,7 @@ pub(super) fn remember_job(db: &HistoryDb, lead: &str, current: &Current, key: &
         return;
     };
     if let Ok(Some(event)) = answering(db, &bot, current) {
-        if let Err(error) = db.remember_bot_job(key, &bot.id, &event.id) {
+        if let Err(error) = db.remember_bot_job(key, &bot.id, &event.id, lead) {
             tracing::warn!(%error, "could not remember which message a bot's job answers");
         }
     }

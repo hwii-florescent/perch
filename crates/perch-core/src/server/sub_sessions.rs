@@ -145,6 +145,9 @@ pub(super) struct SpawnRequest {
     pub worktree: bool,
     /// Minutes of silence before `perch list` marks the child quiet; `None` = the default.
     pub quiet_after: Option<u32>,
+    /// The suggested-task card a person started this from: a bot's job then answers the card's
+    /// message (or none), never the one open at approval.
+    pub card: Option<String>,
 }
 
 impl SpawnRequest {
@@ -190,6 +193,7 @@ impl SpawnRequest {
             key,
             worktree: body["worktree"].as_bool().unwrap_or(false),
             quiet_after,
+            card: None,
         })
     }
 }
@@ -280,8 +284,16 @@ pub(super) async fn start(
         spawn_key: &request.key,
         task: &request.task,
     };
-    // A bot's job remembers the message it was started for (its report and `perch reply` go there).
-    super::bot_engine::remember_job_now(app, &caller.session_id, &child_id).await;
+    // A bot's job remembers the message it was started for (its report and `perch reply` go there),
+    // before it is reserved and launched: a report can come before this call returns.
+    match &request.card {
+        Some(card) => {
+            if let Err(error) = app.db.inherit_bot_job(card, &child_id, &caller.session_id) {
+                tracing::warn!(%error, "could not carry a card's message over to its job");
+            }
+        }
+        None => super::bot_engine::remember_job_now(app, &caller.session_id, &child_id).await,
+    }
     let row = match app
         .db
         .reserve_sub_session(&spec)
