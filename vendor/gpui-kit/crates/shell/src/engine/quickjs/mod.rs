@@ -5900,11 +5900,12 @@ globalThis.__gpui = (() => {
   };
   // PERCH: the scroll area (a `ScrollHandle` it tracks) that shows this element once it is laid
   // out, scrolled just enough (`scrollIntoView({ block: "nearest" })`). Checked as `track_scroll` is.
-  methods.reveal_in = function (handle) {
+  // `block` "center" centres it instead (`scrollIntoView({ block: "center" })`).
+  methods.reveal_in = function (handle, block) {
     if (typeof handle?.__handle !== "number") {
       throw new TypeError("reveal_in(handle) expects a ScrollHandle");
     }
-    __apply(this.__id, "reveal_in", [handle.__handle]);
+    __apply(this.__id, "reveal_in", block === "center" ? [handle.__handle, "center"] : [handle.__handle]);
     return this;
   };
   // The second handle a combobox root needs: the one the keyboard moves to when

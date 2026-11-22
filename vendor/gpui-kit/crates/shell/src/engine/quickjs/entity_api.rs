@@ -1176,6 +1176,7 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                 .entities().scroll(handle)
                 .ok_or_else(|| Exception::throw_type(&ctx, "this scroll handle has been released"))?;
             scroll.pending.set(Some(index));
+            scroll.handle.release_bottom();
             Ok(())
         }),
     )?;
@@ -1213,7 +1214,8 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                 .entities()
                 .scroll(handle)
                 .ok_or_else(|| Exception::throw_type(&ctx, "this scroll handle has been released"))?;
-            let handle = &scroll.handle;            Ok(vec![
+            let handle = &scroll.handle;
+            Ok(vec![
                 -f32::from(handle.offset().y),
                 f32::from(handle.max_offset().y),
                 f32::from(handle.bounds().size.height),
@@ -1230,7 +1232,16 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                 .entities()
                 .scroll(handle)
                 .ok_or_else(|| Exception::throw_type(&ctx, "this scroll handle has been released"))?;
-            let offset = scroll.handle.offset();            scroll.handle.set_offset(gpui::point(offset.x, gpui::px(-(top.max(0.) as f32))));
+            let offset = scroll.handle.offset();
+            scroll.handle.set_offset(gpui::point(offset.x, gpui::px(-(top.max(0.) as f32))));
+            // To the end (`scrollTop = scrollHeight`): the area keeps its end while content still
+            // being laid out (an engine slot's text) grows it, as a page's settled layout would
+            // have it, until it resizes, the person scrolls or an element is revealed.
+            if top > 0. && top >= f64::from(scroll.handle.max_offset().y) {
+                scroll.handle.hold_bottom();
+            } else {
+                scroll.handle.release_bottom();
+            }
             Ok(())
         }),
     )?;

@@ -1746,9 +1746,9 @@ const ELEMENT_METHODS: &str = r#"    /**
     /**
      * PERCH: once laid out, the scroll area tracking `handle` scrolls just enough
      * to show this element (none when it is in view), as the web's
-     * `scrollIntoView({ block: "nearest" })`.
+     * `scrollIntoView({ block: "nearest" })`; with `block` "center", centred in the area.
      */
-    reveal_in<Self extends Element>(this: Self, handle: import("gpui-base").ScrollHandle): Self;
+    reveal_in<Self extends Element>(this: Self, handle: import("gpui-base").ScrollHandle, block?: "nearest" | "center"): Self;
     /**
      * Which item a virtual list measures to infer its size across the axis it
      * scrolls: a vertical list takes its width from this item, a horizontal
@@ -3063,7 +3063,8 @@ const BASE: &str = r#"  /** A row. */
     item_bounds(index: number): { x: number; y: number; width: number; height: number } | null;
     /** PERCH: how far down the area is scrolled, the most it can be, and the area's height, as last laid out. */
     scroll_top(): { top: number; max: number; height: number };
-    /** PERCH: scrolls the area to `top` (clamped to its content on the next layout). */
+    /** PERCH: scrolls the area to `top` (clamped to its content on the next layout); to its end, it stays at its end
+     * as its content grows, until a wheel step, `scroll_to_item` or a reveal. */
     set_scroll_top(top: number): void;
     /** Releases the handle. Using it afterwards throws. */
     release(): boolean;

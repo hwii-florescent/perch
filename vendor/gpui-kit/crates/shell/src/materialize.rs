@@ -488,6 +488,9 @@ struct Behavior {
     virtual_scroll: Option<crate::entities::EntityHandle>,
     /// PERCH: the scroll area that shows this element once it is laid out (`reveal_in`).
     reveal: Option<crate::entities::EntityHandle>,
+    /// PERCH: `reveal_in(handle, "center")`: the element is centred in the area, as
+    /// `scrollIntoView({ block: "center" })`, not scrolled just enough to show it.
+    reveal_center: bool,
     /// PERCH: a horizontal scroll area that fades and offers a chevron at each edge it hides
     /// content past (`edge_fades`).
     edge_fades: bool,
@@ -2313,12 +2316,14 @@ fn flex_element(
     // ponytail: the box is reported by a canvas child, which comes before the script's children; a
     // revealed element that is itself a tracked scroll area would see its item indices shift by one.
     if let Some(area) = behavior.reveal.and_then(|handle| runtime.entities().scroll(handle)) {
+        let center = behavior.reveal_center;
         stateful = stateful.on_prepaint(move |bounds, window, _| {
             // Once per place: a target that moved in the content or an area that resized is shown
             // again, the same target where it was is not (a chevron or the wheel scrolled away).
             let place = (bounds.origin - area.handle.offset(), bounds.size, area.handle.bounds().size);
-            if area.revealed.get() != Some(place) && reveal(&area.handle, bounds, window) {
+            if area.revealed.get() != Some(place) && reveal(&area.handle, bounds, center, window) {
                 area.revealed.set(Some(place));
+                area.handle.release_bottom();
             }
         });
     }
@@ -2610,7 +2615,7 @@ fn warn_ignored_key(behavior: &Behavior, component: &str) {
 /// all when it is in view, its start to the area's start when it is before the view or larger than
 /// it, else its end to the end. The area laid this frame's children out already, so the new
 /// position is drawn by the next frame.
-fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, window: &mut Window) -> bool {
+fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, center: bool, window: &mut Window) -> bool {
     let view = area.bounds();
     if view.size.width <= gpui::px(0.) || view.size.height <= gpui::px(0.) {
         return false;
@@ -2630,7 +2635,11 @@ fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, window: &mut Window
     let inset = if area.max_offset().x > gpui::px(0.) && view.size.width > fade * 4. { fade } else { gpui::px(0.) };
     let shift = gpui::point(
         nearest(target.left(), target.right(), view.left() + inset, view.right() - inset),
-        nearest(target.top(), target.bottom(), view.top(), view.bottom()),
+        if center {
+            (view.top() + view.bottom()) / 2. - (target.top() + target.bottom()) / 2.
+        } else {
+            nearest(target.top(), target.bottom(), view.top(), view.bottom())
+        },
     );
     if shift == gpui::Point::default() {
         return true;
@@ -3771,6 +3780,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
                 }
                 _ => None,
             };
+            behavior.reveal_center = matches!(args.get(1), Some(Bridged::Str(block)) if block == "center");
         }
         "with_item_to_measure_index" => {
             behavior.item_to_measure_index = args

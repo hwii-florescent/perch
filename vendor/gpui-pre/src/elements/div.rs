@@ -2550,6 +2550,16 @@ impl Interactivity {
             if let Some(scroll_handle_state) = tracked_scroll_handle.as_deref_mut() {
                 scroll_handle_state.overflow = style.overflow;
                 scroll_to_bottom = mem::take(&mut scroll_handle_state.scroll_to_bottom);
+                // PERCH: held at the bottom as the content changes; a page keeps its scroll top when
+                // the area itself resizes, so a new size lets it go.
+                if let Some(view) = scroll_handle_state.hold_bottom {
+                    if view == Size::default() || view == bounds.size {
+                        scroll_handle_state.hold_bottom = Some(bounds.size);
+                        scroll_to_bottom = true;
+                    } else {
+                        scroll_handle_state.hold_bottom = None;
+                    }
+                }
             }
 
             let rem_size = window.rem_size();
@@ -4321,6 +4331,8 @@ struct ScrollHandleState {
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
+    /// PERCH: held at its bottom while the area keeps this size (zero: the size of its next layout).
+    hold_bottom: Option<Size<Pixels>>,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -4486,6 +4498,23 @@ impl ScrollHandle {
     pub fn scroll_to_bottom(&self) {
         let mut state = self.0.borrow_mut();
         state.scroll_to_bottom = true;
+    }
+
+    /// PERCH: keeps the area at its bottom through every layout while it keeps its present size
+    /// (or, not laid out yet, the size of its first layout), as its content grows or shrinks.
+    pub fn hold_bottom(&self) {
+        let mut state = self.0.borrow_mut();
+        state.hold_bottom = Some(state.bounds.size);
+    }
+
+    /// PERCH: stops holding the area at its bottom.
+    pub fn release_bottom(&self) {
+        self.0.borrow_mut().hold_bottom = None;
+    }
+
+    /// PERCH: whether the area is held at its bottom.
+    pub fn holds_bottom(&self) -> bool {
+        self.0.borrow().hold_bottom.is_some()
     }
 
     /// Set the offset explicitly. The offset is the distance from the top left of the
