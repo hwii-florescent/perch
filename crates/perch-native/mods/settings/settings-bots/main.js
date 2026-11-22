@@ -17,6 +17,7 @@ import { useState } from "react";
 import TelegramSource from "./sources/telegram.js";
 import ScheduleFields from "./sources/schedules.js";
 import GithubSource from "./sources/github.js";
+import LinearSource from "./sources/linear.js";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState } from "@perch/sdk";
 import { SlackSetup } from "./sources/slack.js";
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
@@ -235,6 +236,10 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                             }),
                             has(kind) && kind === "telegram" && _jsx(TelegramSource, { bot: saved }),
                             has(kind) && kind === "github" && _jsx(GithubSource, {
+                                draft: draft,
+                                setDraft: setDraft
+                            }),
+                            has(kind) && kind === "linear" && _jsx(LinearSource, {
                                 draft: draft,
                                 setDraft: setDraft
                             }),

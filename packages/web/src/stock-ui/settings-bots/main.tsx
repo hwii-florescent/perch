@@ -15,6 +15,7 @@ import { useState } from "react";
 import TelegramSource from "./sources/telegram";
 import ScheduleFields from "./sources/schedules";
 import GithubSource from "./sources/github";
+import LinearSource from "./sources/linear";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 import { SlackSetup } from "./sources/slack";
 
@@ -141,6 +142,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
         </SettingRow>
         {has(kind) && kind === "telegram" && <TelegramSource bot={saved} />}
         {has(kind) && kind === "github" && <GithubSource draft={draft} setDraft={setDraft} />}
+        {has(kind) && kind === "linear" && <LinearSource draft={draft} setDraft={setDraft} />}
         {has(kind) && idHint && <SettingRow title={`Who can ask on ${label}`} description={`${idHint}, separated by commas. Anyone else gets a short note to ask you.`}>
           <input type="text" className={inputWide} aria-label={`Who can ask on ${label}`} data-testid={`bot-allow-${kind}`} value={idText[kind] ?? ""} onChange={(event) => setIds(kind, event.target.value)} />
         </SettingRow>}

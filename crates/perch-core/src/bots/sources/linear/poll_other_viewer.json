@@ -1,0 +1,46 @@
+{
+  "data": {
+    "viewer": {
+      "id": "u-new",
+      "name": "New Bot",
+      "displayName": "newbot"
+    },
+    "teams": {
+      "nodes": [
+        {
+          "id": "t-1",
+          "key": "ENG"
+        }
+      ]
+    },
+    "issues": {
+      "nodes": [
+        {
+          "id": "i-9",
+          "identifier": "ENG-9",
+          "title": "Old",
+          "description": null,
+          "url": "https://linear.app/acme/issue/ENG-9/old",
+          "updatedAt": "2026-11-22T20:09:00.000Z",
+          "creator": {
+            "id": "u-zed",
+            "name": "Zed Roe",
+            "displayName": "zed"
+          },
+          "assignee": {
+            "id": "u-new"
+          },
+          "labels": {
+            "nodes": []
+          },
+          "history": {
+            "nodes": []
+          }
+        }
+      ]
+    },
+    "comments": {
+      "nodes": []
+    }
+  }
+}

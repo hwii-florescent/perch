@@ -71,6 +71,7 @@ pub fn allowed(bot: &BotDraft, source: &str, sender_id: &str) -> bool {
 fn config_fields(source: &str) -> &'static [&'static str] {
     match source {
         sources::github::KIND => sources::github::CONFIG_FIELDS,
+        sources::linear::KIND => sources::linear::CONFIG_FIELDS,
         _ => &[],
     }
 }
@@ -144,6 +145,9 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
         }
         if source.kind == sources::github::KIND {
             sources::github::check_config(fields)?;
+        }
+        if source.kind == sources::linear::KIND {
+            sources::linear::settings_of(&config)?;
         }
         if config.to_string().len() > MAX_CONFIG_BYTES {
             return Err(format!(

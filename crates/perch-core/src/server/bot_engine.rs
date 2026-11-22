@@ -677,6 +677,13 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
                 bot_id,
             ))
         }
+        crate::bots::sources::linear::KIND => {
+            Arc::new(crate::bots::sources::linear::LinearSource::for_bot(
+                app.secrets.clone(),
+                app.db.clone(),
+                bot_id,
+            ))
+        }
         _ => return None,
     };
     sources.insert(key, made.clone());

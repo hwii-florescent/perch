@@ -1,0 +1,23 @@
+{
+  "data": {
+    "viewer": {
+      "id": "u-bot",
+      "name": "Perch Bot",
+      "displayName": "perchbot"
+    },
+    "teams": {
+      "nodes": [
+        {
+          "id": "t-1",
+          "key": "ENG"
+        }
+      ]
+    },
+    "issues": {
+      "nodes": []
+    },
+    "comments": {
+      "nodes": []
+    }
+  }
+}
