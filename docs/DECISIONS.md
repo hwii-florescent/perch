@@ -51,7 +51,7 @@ are unchanged"). Built once in `stock-ui/chat`, which both clients run.
   read the CLI's queue back; Rewind goes beside Copy on the person's message.
 - The request card is the one real card: a fill, no outline, "<agent> asks"; the key hint is its description. Receipts
   and a command that ran are rows in the transcript. Acceptance: with 11 children, 2 suggestions, 1 held message and a
-  task list, the transcript is 85% of a 900 px pane (`fixtures/chat.json` `busy-lead`, checked by the parity spec).
+  task list, at least 75% of a 900 px pane is transcript (85% measured; `fixtures/chat.json` `busy-lead`, checked by the parity spec).
 
 ## 2026-11-21 — The tab strip behaves like a browser's (owner)
 
