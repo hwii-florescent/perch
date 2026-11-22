@@ -2227,6 +2227,50 @@ impl AgentLifecycleRegistry {
         Ok(WakePlan { transition, action })
     }
 
+    /// [`Self::wake`] for an agent whose process ended instead of sleeping: a person's explicit Start
+    /// of a bot (`server/bots.rs`), once the caller has had perchd confirm that no process is left.
+    /// The record keeps its provider continuation and goes through `Exited` to the `Reconnecting` a
+    /// wake leaves, so the attach resumes that conversation and never starts a fresh one. A sleeping
+    /// record is woken as [`Self::wake`] does.
+    pub fn wake_after_exit(&self, key: &AgentKey, at_ms: u64) -> Result<WakePlan, LifecycleError> {
+        let mut inner = self.inner.lock().unwrap();
+        let record = inner
+            .agents
+            .get_mut(key)
+            .ok_or_else(|| LifecycleError::NotFound(key.clone()))?;
+        if record.state == AgentState::Sleeping {
+            drop(inner);
+            return self.wake(key, at_ms);
+        }
+        if !record.resumable {
+            return Err(LifecycleError::NotResumable(key.clone()));
+        }
+        let provider_session_id = record
+            .provider_session_id
+            .clone()
+            .ok_or_else(|| LifecycleError::MissingResumeIdentity(key.clone()))?;
+        if record.state != AgentState::Exited {
+            transition_record(
+                record,
+                AgentState::Exited,
+                "perchd confirms the process ended".to_string(),
+                at_ms,
+                self.history_limit,
+            )?;
+        }
+        let transition = transition_record(
+            record,
+            AgentState::Reconnecting,
+            "wake requested".to_string(),
+            at_ms,
+            self.history_limit,
+        )?;
+        Ok(WakePlan {
+            transition,
+            action: ResumeAction::ExistingSession(provider_session_id),
+        })
+    }
+
     /// Restore snapshots after a runtime restart.  Transient working/blocked
     /// states become `Reconnecting`, all connection-scoped ownership/focus is
     /// cleared, and durable provider/session identity is retained.  This is a

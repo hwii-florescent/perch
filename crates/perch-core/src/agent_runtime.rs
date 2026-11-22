@@ -1499,7 +1499,59 @@ impl AgentRuntimeAdapter {
         at_ms: u64,
     ) -> Result<RuntimeAttach, RuntimeAdapterError> {
         let snapshot = self.lifecycle.get(key)?;
-        let WakePlan { action, .. } = self.lifecycle.wake(key, at_ms)?;
+        let plan = self.lifecycle.wake(key, at_ms)?;
+        self.attach_woken(
+            key, snapshot, plan, cwd, client, cols, rows, extra_args, on_data, on_exit, at_ms,
+        )
+    }
+
+    /// Wake an agent whose process is gone in its own conversation: a sleeping one as
+    /// [`Self::wake_cli_with_args`] does, or one that exited (a bot's Start after its Stop or a quit).
+    /// Refused while perchd does not confirm the process gone; like wake, it needs the record's
+    /// provider continuation and never starts a fresh conversation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resume_cli(
+        &self,
+        key: &AgentKey,
+        cwd: impl AsRef<Path>,
+        client: ClientIdentity,
+        cols: u16,
+        rows: u16,
+        extra_args: &[String],
+        on_data: TerminalDataListener,
+        on_exit: TerminalExitListener,
+        at_ms: u64,
+    ) -> Result<RuntimeAttach, RuntimeAdapterError> {
+        if self.runtime_alive(key)
+            || crate::daemon::session_state(&terminal_key(key))
+                != crate::daemon::RuntimeState::Exited
+        {
+            return Err(RuntimeAdapterError::Process(anyhow::anyhow!(
+                "perchd does not confirm that the agent's process ended"
+            )));
+        }
+        let snapshot = self.lifecycle.get(key)?;
+        let plan = self.lifecycle.wake_after_exit(key, at_ms)?;
+        self.attach_woken(
+            key, snapshot, plan, cwd, client, cols, rows, extra_args, on_data, on_exit, at_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attach_woken(
+        &self,
+        key: &AgentKey,
+        snapshot: AgentSnapshot,
+        WakePlan { action, .. }: WakePlan,
+        cwd: impl AsRef<Path>,
+        client: ClientIdentity,
+        cols: u16,
+        rows: u16,
+        extra_args: &[String],
+        on_data: TerminalDataListener,
+        on_exit: TerminalExitListener,
+        at_ms: u64,
+    ) -> Result<RuntimeAttach, RuntimeAdapterError> {
         let provider_session_id = match action {
             ResumeAction::ExistingSession(id) => id,
             ResumeAction::FreshSession { .. } => {
@@ -2783,6 +2835,67 @@ mod tests {
             crate::daemon::session_state(&terminal_key(&wrapped)),
             crate::daemon::RuntimeState::Alive,
             "the wrapped agent quit too, but its shell keeps the PTY"
+        );
+    }
+
+    /// An agent whose process ended (a bot's Stop, or its quit) is woken in its own conversation:
+    /// the record's provider id goes to the resume flag. Nothing starts while perchd says the
+    /// process may still run.
+    #[test]
+    fn an_exited_agent_resumes_its_own_conversation() {
+        let adapter = adapter();
+        let key = key();
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![key.clone()],
+        };
+        let noop_data: TerminalDataListener = Arc::new(|_, _| {});
+        let noop_exit: TerminalExitListener = Arc::new(|_, _| {});
+        adapter
+            .attach_cli(
+                AgentRegistration {
+                    key: key.clone(),
+                    provider_id: "fixture".into(),
+                    provider_session_id: Some("conversation-1".into()),
+                    resumable: true,
+                    now_ms: 1,
+                },
+                "/tmp",
+                client("desktop"),
+                80,
+                24,
+                noop_data.clone(),
+                noop_exit.clone(),
+            )
+            .unwrap();
+        let resume = || {
+            adapter.resume_cli(
+                &key,
+                "/tmp",
+                client("desktop"),
+                80,
+                24,
+                &[],
+                noop_data.clone(),
+                noop_exit.clone(),
+                now_millis(),
+            )
+        };
+        assert!(resume().is_err(), "a running agent is not started again");
+        adapter.stop_confirmed(&key).unwrap();
+        let attach = resume().unwrap();
+        assert_eq!(
+            attach.handle.provider_session_id.as_deref(),
+            Some("conversation-1")
+        );
+        assert!(adapter.runtime_alive(&key));
+        assert_eq!(
+            adapter
+                .snapshot(&key)
+                .unwrap()
+                .provider_session_id
+                .as_deref(),
+            Some("conversation-1")
         );
     }
 

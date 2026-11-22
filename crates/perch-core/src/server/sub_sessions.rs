@@ -579,16 +579,7 @@ pub(super) fn launch_agent(
         .get(provider)
         .ok_or_else(|| failure(format!("unknown agent {provider}")))?;
 
-    let mut extra: Vec<String> = Vec::new();
-    if let Some(model) = model {
-        extra.extend(["--model".into(), model.to_string()]);
-    }
-    if let Some(effort) = effort {
-        // Checked against the harness's own levels when it was asked for; checked again here.
-        if sub_sessions::check_effort(provider, effort).is_ok() {
-            extra.extend(sub_sessions::effort_args(provider, effort));
-        }
-    }
+    let mut extra = model_args(provider, model, effort);
     let provider_session_id = if provider == "claude" {
         let id = Uuid::new_v4().to_string();
         app.db
@@ -599,19 +590,7 @@ pub(super) fn launch_agent(
     } else {
         None
     };
-    let paths = crate::native_ui::prepare(&key, provider, true)
-        .map_err(|error| failure(error.to_string()))?;
-    if provider != "codex" {
-        extra.extend([
-            if provider == "claude" {
-                "--settings"
-            } else {
-                "--extension"
-            }
-            .into(),
-            paths.extension.to_string_lossy().into_owned(),
-        ]);
-    }
+    extra.extend(bridge_args(&key, provider, true).map_err(|error| failure(error.to_string()))?);
     // The task is the last argument: the agent reads it as its first message.
     extra.push(first_message);
 
@@ -657,8 +636,124 @@ pub(super) fn launch_agent(
             |_, _| {},
         )
         .map_err(|error| failure(error.to_string()))?;
+    launched(app, &key, &client);
+    Ok(())
+}
+
+/// Wake `provider`'s agent of `session_id` again in its own conversation, `provider_session_id`,
+/// with nobody viewing it: a bot's Start of the lead it already has (`server/bots.rs`). Through the
+/// runtime's resume path (`resume_cli`, a wake), never a fresh conversation. Blocking.
+pub(super) fn resume_agent(
+    app: &AppState,
+    session_id: &str,
+    provider: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    cwd: &str,
+    provider_session_id: &str,
+) -> Result<(), LaunchFailure> {
+    let key = key_of(app, session_id, provider).map_err(|(_, message)| LaunchFailure {
+        message,
+        confirmed_absent: true,
+    })?;
+    let terminal = crate::agent_runtime::terminal_key(&key);
+    let failure = |message: String| LaunchFailure {
+        message,
+        confirmed_absent: crate::daemon::session_state(&terminal)
+            == crate::daemon::RuntimeState::Exited
+            && !app.agent_runtime.runtime_alive(&key),
+    };
+    let manifest = app
+        .agent_runtime
+        .providers()
+        .get(provider)
+        .ok_or_else(|| failure(format!("unknown agent {provider}")))?;
+    let mut extra = model_args(provider, model, effort);
+    extra.extend(bridge_args(&key, provider, false).map_err(|error| failure(error.to_string()))?);
+    {
+        let _guard = app.foundation_lock.lock().unwrap();
+        let lifecycle = app.agent_runtime.lifecycle();
+        let kept = match lifecycle.get(&key) {
+            Ok(_) => lifecycle
+                .set_provider_session_id(&key, Some(provider_session_id.to_string()))
+                .map(|_| ()),
+            Err(_) => lifecycle
+                .register(AgentRegistration {
+                    key: key.clone(),
+                    provider_id: provider.to_string(),
+                    provider_session_id: Some(provider_session_id.to_string()),
+                    resumable: manifest.supports_capability(
+                        crate::agent_fleet::AgentMode::Cli,
+                        ProviderCapability::Resume,
+                    ),
+                    now_ms: now_millis(),
+                })
+                .map(|_| ()),
+        };
+        kept.map_err(|error| failure(error.to_string()))?;
+        app.db
+            .set_cli_provider(session_id, provider)
+            .map_err(|error| failure(error.to_string()))?;
+        persist_agent_runtime(app, &key).map_err(|error| failure(error.to_string()))?;
+    }
+    let client = service_client().map_err(|(_, message)| failure(message))?;
+    let on_data: crate::terminal::TerminalDataListener = Arc::new(|_, _| {});
+    let on_exit: crate::terminal::TerminalExitListener = Arc::new(|_, _| {});
+    app.agent_runtime
+        .resume_cli(
+            &key,
+            cwd,
+            client.clone(),
+            120,
+            32,
+            &extra,
+            on_data,
+            on_exit,
+            now_millis(),
+        )
+        .map_err(|error| failure(error.to_string()))?;
+    launched(app, &key, &client);
+    Ok(())
+}
+
+/// `--model` and the effort flags of a launch.
+fn model_args(provider: &str, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    let mut extra: Vec<String> = Vec::new();
+    if let Some(model) = model {
+        extra.extend(["--model".into(), model.to_string()]);
+    }
+    if let Some(effort) = effort {
+        // Checked against the harness's own levels when it was asked for; checked again here.
+        if sub_sessions::check_effort(provider, effort).is_ok() {
+            extra.extend(sub_sessions::effort_args(provider, effort));
+        }
+    }
+    extra
+}
+
+/// The native bridge's arguments (`fresh`: a new conversation's bridge files).
+fn bridge_args(key: &AgentKey, provider: &str, fresh: bool) -> anyhow::Result<Vec<String>> {
+    let paths = crate::native_ui::prepare(key, provider, fresh)?;
+    if provider == "codex" {
+        return Ok(Vec::new());
+    }
+    let flag = if provider == "claude" {
+        "--settings"
+    } else {
+        "--extension"
+    };
+    Ok(vec![
+        flag.into(),
+        paths.extension.to_string_lossy().into_owned(),
+    ])
+}
+
+/// After a launch or a resume nobody views: the launcher lets go, the chat is observed and the
+/// session is listed.
+fn launched(app: &AppState, key: &AgentKey, client: &ClientIdentity) {
+    let session_id = key.session_id.as_str();
     // Nobody views a child; the agent keeps running in perchd without the launcher.
-    let _ = app.agent_runtime.detach(&key, &client);
+    let _ = app.agent_runtime.detach(key, client);
     if let Err(error) = native_ui::observe(app, key.clone()) {
         tracing::warn!(%error, "native UI observation unavailable for a sub-session");
     }
@@ -670,11 +765,10 @@ pub(super) fn launch_agent(
             .unwrap()
             .insert(session_id.to_string());
     }
-    if let Err(error) = persist_agent_runtime(app, &key) {
+    if let Err(error) = persist_agent_runtime(app, key) {
         tracing::warn!(%error, "could not checkpoint a sub-session");
     }
     notify_session_updated(app, session_id);
-    Ok(())
 }
 
 /// A member's report, always a claim: its own `perch report` of the latest turn, else (for a child

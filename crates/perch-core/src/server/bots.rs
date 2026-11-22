@@ -1,13 +1,15 @@
 //! `bots.*` on the core (capability `bots.v1`): list, save, set a secret, start, stop and delete a
 //! bot. The record's rules are `crate::bots`, the table `db/bots.rs`, the tokens `crate::secrets`.
 //!
-//! A bot's lead is an ordinary local session. Start launches it as a sub-session is launched
-//! (`sub_sessions::launch_agent`), with the bot's agent, model, effort and first message; Stop is a
-//! confirmed stop with the lead's sub-sessions kept or closed (`sub_sessions::stop_lead`). Nothing
+//! A bot's lead is an ordinary local session. Start resumes it: its own session again, its agent woken
+//! in its own conversation (`sub_sessions::resume_agent`); only a bot with no session to resume gets a
+//! new one, launched as a sub-session is (`sub_sessions::launch_agent`) with the bot's agent, model,
+//! effort and first message. Stop is a confirmed stop with the lead's sub-sessions kept or closed, by
+//! the lead's close guard. Nothing
 //! here starts a bot on its own: a lead that exited, or whose state perchd cannot give, is listed
 //! `stopped` or `unknown` and waits for a person's Start. A secret goes in and never comes out:
 //! replies say only whether a slot is set, and errors never repeat a value.
-use super::sub_sessions::{key_of, launch_agent, LaunchFailure};
+use super::sub_sessions::{key_of, launch_agent, resume_agent, LaunchFailure};
 use super::*;
 use crate::db::BotRow;
 use crate::protocol::{BotDraft, BotInfo, BotSecretSlot};
@@ -328,17 +330,35 @@ pub(super) fn handle_start(state: &Arc<ConnState>, request_id: String, bot_id: S
     });
 }
 
-/// One launch of a bot's lead: its agent in `session_id`, `first_message` its first message.
+/// One launch of a bot's lead: its agent in `session_id`, woken in its own conversation `resume`, or
+/// (with none to resume) a fresh one with `first_message` its first message.
 pub(super) struct BotLaunch<'a> {
     pub session_id: &'a str,
     pub agent: &'a str,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub cwd: &'a str,
+    pub resume: Option<String>,
     pub first_message: String,
 }
 
 fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
+    if let Some(conversation) = &launch.resume {
+        return resume_agent(
+            app,
+            launch.session_id,
+            launch.agent,
+            launch.model,
+            launch.effort,
+            launch.cwd,
+            conversation,
+        );
+    }
+    // A fresh agent in a session that had one: its record (an exit, confirmed by Start's state
+    // read under the bot's lock) gives way to the new launch's.
+    if let Ok(key) = key_of(app, launch.session_id, launch.agent) {
+        let _ = app.agent_runtime.lifecycle().remove(&key);
+    }
     launch_agent(
         app,
         launch.session_id,
@@ -350,7 +370,30 @@ fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailu
     )
 }
 
-/// Start the bot's lead in a new session of its Project's own Workspace. Returns that session.
+/// The conversation of `agent` in the lead session `row` that a Start resumes, if it has one.
+fn conversation_of(
+    app: &AppState,
+    lead: &str,
+    row: &crate::db::SessionRow,
+    agent: &str,
+) -> Option<String> {
+    match agent {
+        // A conversation Claude no longer has cannot be resumed (`terminal.rs` decides the same).
+        "claude" => row
+            .claude_session_id
+            .clone()
+            .filter(|id| super::terminal::claude_conversation_exists(id) != Some(false)),
+        "codex" => row.codex_thread_id.clone(),
+        _ => key_of(app, lead, agent)
+            .ok()
+            .and_then(|key| app.agent_runtime.snapshot(&key).ok())
+            .and_then(|snapshot| snapshot.provider_session_id),
+    }
+}
+
+/// Start the bot's lead: its own session again when it still has one (the same lead, its agent
+/// woken in its own conversation, as the sleeping banner's Resume agent does), else a new session
+/// of its Project's own Workspace. Returns the lead's session.
 pub(super) fn start(app: &AppState, bot_id: &str) -> Result<String, String> {
     start_with(app, bot_id, launch_for_real)
 }
@@ -401,18 +444,38 @@ pub(super) fn start_with(
             bot.bot.agent
         ));
     }
-    let session_id = Uuid::new_v4().to_string();
-    app.db
-        .create_session_in_workspace(&session_id, workspace, &workspace.path)
-        .map_err(|error| error.to_string())?;
-    if let Err(error) = app.db.set_title_override(&session_id, &bot.bot.name) {
-        tracing::warn!(%error, "could not name a bot's lead");
-    }
-    if let Err(error) = app.db.set_bot_lead(bot_id, Some(&session_id)) {
-        // Nothing was launched: the session made for it goes again.
-        let _ = app.db.delete_session(&session_id);
-        return Err(error.to_string());
-    }
+    // The bot's own session, while it exists and runs the bot's agent (another agent cannot take up
+    // its conversation): Start resumes it. A new session only when there is none.
+    let reused = match &bot.lead_session_id {
+        Some(lead) => app
+            .db
+            .get_session(lead)
+            .map_err(|error| error.to_string())?
+            .filter(|row| lead_agent(row, &bot) == bot.bot.agent)
+            .map(|row| (lead.clone(), row)),
+        None => None,
+    };
+    let (session_id, cwd, resume) = match reused {
+        Some((lead, row)) => {
+            let resume = conversation_of(app, &lead, &row, &bot.bot.agent);
+            (lead, row.cwd, resume)
+        }
+        None => {
+            let session_id = Uuid::new_v4().to_string();
+            app.db
+                .create_session_in_workspace(&session_id, workspace, &workspace.path)
+                .map_err(|error| error.to_string())?;
+            if let Err(error) = app.db.set_title_override(&session_id, &bot.bot.name) {
+                tracing::warn!(%error, "could not name a bot's lead");
+            }
+            if let Err(error) = app.db.set_bot_lead(bot_id, Some(&session_id)) {
+                // Nothing was launched: the session made for it goes again.
+                let _ = app.db.delete_session(&session_id);
+                return Err(error.to_string());
+            }
+            (session_id, workspace.path.clone(), None)
+        }
+    };
     // The lead stays set whatever the launch comes to: an outcome Perch cannot tell is not an
     // exit, so the bot is `unknown` and the next Start waits rather than launching a second lead.
     let launched = launch(
@@ -422,7 +485,8 @@ pub(super) fn start_with(
             agent: &bot.bot.agent,
             model: bot.bot.model.as_deref(),
             effort: bot.bot.effort.as_deref(),
-            cwd: &workspace.path,
+            cwd: &cwd,
+            resume,
             first_message: crate::bots::first_message(
                 &bot.bot.name,
                 bot.bot.instructions_file.as_deref(),
@@ -1148,6 +1212,56 @@ mod tests {
             None,
             "kept as an ordinary session"
         );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Stop then Start resumes the bot's own lead: the same session, and its agent woken in the
+    /// same conversation. Only a lead whose session is gone gets a new session.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_after_a_stop_resumes_the_same_lead_and_conversation() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Night", "projectId": core.project, "agent": "codex"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let seen = std::sync::Mutex::new(Vec::<(String, Option<String>)>::new());
+        // Launches nothing, so the bot is stopped again at once; a fresh launch leaves a conversation.
+        let record = |app: &AppState, launch: &BotLaunch| {
+            seen.lock()
+                .unwrap()
+                .push((launch.session_id.to_string(), launch.resume.clone()));
+            if launch.resume.is_none() {
+                app.db
+                    .set_codex_thread_id(launch.session_id, "thread-1")
+                    .unwrap();
+            }
+            Ok(())
+        };
+        let first = start_with(&app, &id, record).unwrap();
+        let again = start_with(&app, &id, record).unwrap();
+        assert_eq!(again, first, "the same lead session");
+        assert_eq!(
+            core.db
+                .bot(&id)
+                .unwrap()
+                .unwrap()
+                .lead_session_id
+                .as_deref(),
+            Some(first.as_str())
+        );
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            vec![
+                (first.clone(), None),
+                (first.clone(), Some("thread-1".into()))
+            ]
+        );
+        // Its session gone, a Start makes a new one.
+        core.db.delete_session(&first).unwrap();
+        let fresh = start_with(&app, &id, record).unwrap();
+        assert_ne!(fresh, first);
+        assert_eq!(seen.lock().unwrap().last().unwrap().1, None);
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
