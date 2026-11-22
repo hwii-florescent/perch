@@ -16,6 +16,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { useState } from "react";
 import TelegramSource from "./sources/telegram.js";
 import ScheduleFields from "./sources/schedules.js";
+import GithubSource from "./sources/github.js";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState } from "@perch/sdk";
 import { SlackSetup } from "./sources/slack.js";
 /** The sources a bot can have, in the decision's order, and the tokens each needs. */
@@ -25,7 +26,7 @@ export const SOURCES = [
     { kind: "telegram", label: "Telegram", slots: [{ slot: "botToken", label: "Bot token" }], idHint: "Telegram user ids" },
     { kind: "slack", label: "Slack", slots: [{ slot: "appToken", label: "App-level token" }, { slot: "botToken", label: "Bot token" }], idHint: "Slack member ids" },
     { kind: "schedule", label: "Schedule", slots: [], idHint: "" },
-    { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub user ids" },
+    { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub logins" },
     { kind: "linear", label: "Linear", slots: [{ slot: "apiKey", label: "API key" }], idHint: "Linear user ids" },
 ];
 const APPROVALS = [
@@ -233,6 +234,10 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                                 })
                             }),
                             has(kind) && kind === "telegram" && _jsx(TelegramSource, { bot: saved }),
+                            has(kind) && kind === "github" && _jsx(GithubSource, {
+                                draft: draft,
+                                setDraft: setDraft
+                            }),
                             has(kind) && idHint && _jsx(SettingRow, {
                                 title: `Who can ask on ${label}`,
                                 description: `${idHint}, separated by commas. Anyone else gets a short note to ask you.`,

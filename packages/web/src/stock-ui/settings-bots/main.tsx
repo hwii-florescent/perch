@@ -14,6 +14,7 @@
 import { useState } from "react";
 import TelegramSource from "./sources/telegram";
 import ScheduleFields from "./sources/schedules";
+import GithubSource from "./sources/github";
 import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 import { SlackSetup } from "./sources/slack";
 
@@ -25,7 +26,7 @@ export const SOURCES: { kind: string; label: string; slots: { slot: string; labe
   { kind: "telegram", label: "Telegram", slots: [{ slot: "botToken", label: "Bot token" }], idHint: "Telegram user ids" },
   { kind: "slack", label: "Slack", slots: [{ slot: "appToken", label: "App-level token" }, { slot: "botToken", label: "Bot token" }], idHint: "Slack member ids" },
   { kind: "schedule", label: "Schedule", slots: [], idHint: "" },
-  { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub user ids" },
+  { kind: "github", label: "GitHub", slots: [{ slot: "token", label: "Access token" }], idHint: "GitHub logins" },
   { kind: "linear", label: "Linear", slots: [{ slot: "apiKey", label: "API key" }], idHint: "Linear user ids" },
 ];
 const APPROVALS = [
@@ -139,6 +140,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
           </label>
         </SettingRow>
         {has(kind) && kind === "telegram" && <TelegramSource bot={saved} />}
+        {has(kind) && kind === "github" && <GithubSource draft={draft} setDraft={setDraft} />}
         {has(kind) && idHint && <SettingRow title={`Who can ask on ${label}`} description={`${idHint}, separated by commas. Anyone else gets a short note to ask you.`}>
           <input type="text" className={inputWide} aria-label={`Who can ask on ${label}`} data-testid={`bot-allow-${kind}`} value={idText[kind] ?? ""} onChange={(event) => setIds(kind, event.target.value)} />
         </SettingRow>}

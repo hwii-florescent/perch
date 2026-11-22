@@ -1,0 +1,52 @@
+[
+  {
+    "number": 14,
+    "title": "Crash on start",
+    "body": "@perch-bot triage this, please",
+    "user": {
+      "login": "alice",
+      "id": 11,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    },
+    "state": "open",
+    "labels": [],
+    "html_url": "https://github.com/octo/app/issues/14",
+    "created_at": "2026-11-22T10:04:00Z",
+    "updated_at": "2026-11-22T10:04:00Z"
+  },
+  {
+    "number": 13,
+    "title": "Fix the flaky test",
+    "body": "Fixes #12",
+    "user": {
+      "login": "alice",
+      "id": 11,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    },
+    "state": "open",
+    "html_url": "https://github.com/octo/app/pull/13",
+    "pull_request": {
+      "url": "https://api.github.com/repos/octo/app/pulls/13",
+      "html_url": "https://github.com/octo/app/pull/13"
+    },
+    "created_at": "2026-11-22T10:03:00Z",
+    "updated_at": "2026-11-22T10:03:00Z"
+  },
+  {
+    "number": 12,
+    "title": "Flaky test",
+    "body": "",
+    "user": {
+      "login": "alice",
+      "id": 11,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    },
+    "state": "open",
+    "html_url": "https://github.com/octo/app/issues/12",
+    "created_at": "2026-11-21T09:00:00Z",
+    "updated_at": "2026-11-22T10:00:00Z"
+  }
+]

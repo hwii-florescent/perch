@@ -670,6 +670,13 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
             app: app.clone(),
             bot_id: bot_id.into(),
         })),
+        crate::bots::sources::github::KIND => {
+            Arc::new(crate::bots::sources::github::GithubSource::for_bot(
+                app.secrets.clone(),
+                app.db.clone(),
+                bot_id,
+            ))
+        }
         _ => return None,
     };
     sources.insert(key, made.clone());

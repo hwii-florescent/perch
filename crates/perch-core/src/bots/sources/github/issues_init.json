@@ -1,0 +1,17 @@
+[
+  {
+    "number": 12,
+    "title": "Flaky test",
+    "body": "",
+    "user": {
+      "login": "alice",
+      "id": 11,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    },
+    "state": "open",
+    "html_url": "https://github.com/octo/app/issues/12",
+    "created_at": "2026-11-21T09:00:00Z",
+    "updated_at": "2026-11-22T10:00:00Z"
+  }
+]

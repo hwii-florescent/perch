@@ -1,0 +1,18 @@
+[
+  {
+    "id": 500,
+    "event": "closed",
+    "actor": {
+      "login": "alice",
+      "id": 11,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    },
+    "created_at": "2026-11-22T09:00:00Z",
+    "issue": {
+      "number": 9,
+      "title": "Old",
+      "html_url": "https://github.com/octo/app/issues/9"
+    }
+  }
+]
