@@ -139,7 +139,7 @@ fn stamp(path: &Path) -> String {
 }
 /// Claude keeps each subagent beside the session's transcript: `<session>/subagents/agent-<id>.meta.json`
 /// (description, type, the spawn call's id, `finished`) and `agent-<id>.jsonl` (its own messages).
-/// Undocumented, read best effort (probed on 2.1.319, 2026-11-06); a file that does not read as
+/// Undocumented, read best effort (probed on 2.1.319, 2026-11-06; 2.1.330 adds the handback ending); a file that does not read as
 /// expected is skipped, never guessed at.
 fn subagents_dir(transcript: &Path) -> Option<PathBuf> {
     Some(
@@ -247,16 +247,43 @@ fn subagent_transcript(path: &Path, finished: bool) -> (Option<i64>, Option<i64>
         .iter()
         .rev()
         .find_map(|row| iso_ms(row["timestamp"].as_str()?));
-    let ended = rows
-        .iter()
-        .rev()
-        .find(|row| row["type"] == "assistant")
-        .is_some_and(|row| row["message"]["stop_reason"] == "end_turn");
+    let last_reply = rows.iter().rposition(|row| row["type"] == "assistant");
+    let ended = last_reply.is_some_and(|at| {
+        let reply = &rows[at];
+        reply["message"]["stop_reason"] == "end_turn" || handed_back(reply, &rows[at + 1..])
+    });
     (started, settled, ended)
 }
 
+/// Claude 2.1.330 ends many children not with an `end_turn` reply but with a `SubagentHandback`
+/// tool call, whose result is the report delivered to the lead (probed 2026-11-21). The child
+/// ended when that call's own result row, marked `toolEndsTurn`, follows without an error; a
+/// handback that was never answered, or was refused, proves nothing.
+fn handed_back(reply: &Value, after: &[Value]) -> bool {
+    let Some(calls) = reply["message"]["content"].as_array() else {
+        return false;
+    };
+    calls
+        .iter()
+        .filter(|call| call["type"] == "tool_use" && call["name"] == "SubagentHandback")
+        .filter_map(|call| call["id"].as_str())
+        .any(|id| {
+            after.iter().any(|row| {
+                row["type"] == "user"
+                    && row["toolEndsTurn"] == true
+                    && row["message"]["content"].as_array().is_some_and(|blocks| {
+                        blocks.iter().any(|block| {
+                            block["type"] == "tool_result"
+                                && block["tool_use_id"] == id
+                                && block["is_error"] != true
+                        })
+                    })
+            })
+        })
+}
+
 /// The children Claude recorded for this session, oldest first. `finished` is Claude's own mark that
-/// the child ended: it counts as completed only when its last reply ended its turn, otherwise
+/// the child ended: it counts as completed only when its last reply ended its turn (or an answered handback), otherwise
 /// its outcome is unknown. An unfinished child is working unless its files have been still for ten
 /// minutes (lost contact is not exit, and not progress either).
 fn subagent_roster(transcript: &Path, now: SystemTime) -> Vec<crate::protocol::NativeUiSubagent> {
@@ -1179,6 +1206,81 @@ mod tests {
                 .zip(child.started_at)
                 .map(|(end, start)| end - start),
             Some(1_435)
+        );
+        let _ = fs::remove_dir_all(transcript.parent().unwrap());
+    }
+
+    /// Rows of a finished `web-fetch` child as Claude 2.1.330 wrote them (probed 2026-11-21, report
+    /// text and ids redacted): it ends on a `SubagentHandback` call, not on `end_turn`.
+    fn handback_rows(answer: serde_json::Value) -> String {
+        [
+            json!({"type": "user", "isSidechain": true, "timestamp": "2026-11-21T19:54:56.000Z",
+                "message": {"role": "user", "content": "<task prompt>"}}),
+            json!({"type": "assistant", "isSidechain": true, "timestamp": "2026-11-21T19:55:39.152Z",
+                "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+                    {"type": "tool_use", "id": "toolu_handback", "name": "SubagentHandback",
+                     "input": {"message": "<report>"}}]}}),
+            json!({"type": "attachment", "timestamp": "2026-11-21T19:55:39.204Z",
+                "attachment": {"hookName": "PreToolUse:SubagentHandback"}}),
+            answer,
+            json!({"type": "attachment", "timestamp": "2026-11-21T19:55:39.424Z",
+                "attachment": {"hookName": "PostToolUse:SubagentHandback"}}),
+        ]
+        .map(|row| row.to_string())
+        .join("\n")
+    }
+
+    #[test]
+    fn a_child_that_ended_on_an_answered_handback_is_completed_and_an_unanswered_one_is_not() {
+        let meta = json!({"agentType": "web-fetch", "description": "Summarize READMEs",
+            "toolUseId": "toolu_agent", "finished": true});
+        let answered = json!({"type": "user", "isSidechain": true, "timestamp": "2026-11-21T19:55:39.425Z",
+            "toolEndsTurn": true, "toolUseResult": {"success": true},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_handback",
+                "content": [{"type": "text", "text": "{\"success\":true}"}]}]}});
+        let refused = json!({"type": "user", "isSidechain": true, "timestamp": "2026-11-21T19:55:39.425Z",
+            "toolEndsTurn": true,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_handback",
+                "is_error": true, "content": "denied"}]}});
+        let other_call = json!({"type": "user", "isSidechain": true, "timestamp": "2026-11-21T19:55:39.425Z",
+            "toolEndsTurn": true,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_other",
+                "content": "ok"}]}});
+        let transcript = session_with_children(&[
+            ("ok", meta.clone(), &[]),
+            ("refused", meta.clone(), &[]),
+            ("other", meta.clone(), &[]),
+            ("none", meta, &[]),
+        ]);
+        let dir = transcript
+            .parent()
+            .unwrap()
+            .join("aa4ebb17-b406-482d-887d-77e4da113b53/subagents");
+        for (id, answer) in [
+            ("ok", answered),
+            ("refused", refused),
+            ("other", other_call),
+        ] {
+            fs::write(dir.join(format!("agent-{id}.jsonl")), handback_rows(answer)).unwrap();
+        }
+        let unanswered: Vec<String> =
+            handback_rows(json!({"type": "attachment", "timestamp": "2026-11-21T19:55:39.425Z"}))
+                .lines()
+                .map(Into::into)
+                .collect();
+        fs::write(dir.join("agent-none.jsonl"), unanswered.join("\n")).unwrap();
+        let states: Vec<_> = subagent_roster(&transcript, SystemTime::now())
+            .into_iter()
+            .map(|child| (child.id, child.state, child.settled_at.is_some()))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("none".into(), "unverifiable".into(), true),
+                ("ok".into(), "completed".into(), true),
+                ("other".into(), "unverifiable".into(), true),
+                ("refused".into(), "unverifiable".into(), true),
+            ]
         );
         let _ = fs::remove_dir_all(transcript.parent().unwrap());
     }
