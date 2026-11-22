@@ -311,6 +311,11 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
     `vendor/gpui-kit/crates/shell/src/typings.rs`: `window_layer`, an element painted over the
     whole window from its top left wherever its parent sits, for what a screen in a region of the
     window portals (CSS `position: fixed`).
+  - `vendor/gpui-kit/crates/shell/src/gesture.rs` (new), the `gesture` module in
+    `vendor/gpui-kit/crates/shell/src/lib.rs` and its hooks in
+    `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs`: the person's input a script is
+    handling (a key press, a file drop and its paths, a mouse press or click), so a host grants
+    the clipboard, dropped files or a file picker only on a real gesture, as a browser does.
   - `vendor/gpui-kit/crates/shell/src/measure.rs` (new), the `measure` module in
     `vendor/gpui-kit/crates/shell/src/lib.rs`, `vendor/gpui-kit/crates/shell/src/materialize.rs`,
     `vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs` and
