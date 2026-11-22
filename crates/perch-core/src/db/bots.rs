@@ -336,11 +336,14 @@ impl HistoryDb {
         }
     }
 
+    /// Point the bot at its lead. A bot that is gone is an error, never a silent no-op: a lead
+    /// launched for it would be tracked by nothing.
     pub fn set_bot_lead(&self, id: &str, session_id: Option<&str>) -> anyhow::Result<()> {
-        self.conn.lock().unwrap().execute(
+        let changed = self.conn.lock().unwrap().execute(
             "UPDATE bots SET lead_session_id = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, session_id, now_millis()],
         )?;
+        anyhow::ensure!(changed == 1, "That bot no longer exists.");
         Ok(())
     }
 

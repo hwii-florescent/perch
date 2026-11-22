@@ -7,7 +7,7 @@
 //! here starts a bot on its own: a lead that exited, or whose state perchd cannot give, is listed
 //! `stopped` or `unknown` and waits for a person's Start. A secret goes in and never comes out:
 //! replies say only whether a slot is set, and errors never repeat a value.
-use super::sub_sessions::{key_of, launch_agent, stop_lead};
+use super::sub_sessions::{key_of, launch_agent, stop_lead, LaunchFailure};
 use super::*;
 use crate::db::BotRow;
 use crate::protocol::{BotDraft, BotInfo, BotSecretSlot};
@@ -144,6 +144,38 @@ fn answer(
     });
 }
 
+/// The lock of one bot. Every change to a bot's lifecycle (Start, Stop, Delete), its sources or its
+/// tokens holds it from its first read to its last write, so two Starts cannot both launch a lead, a
+/// Start and a Delete cannot leave a lead nobody tracks, and a token written as its bot or source
+/// goes is not left behind in the store.
+// ponytail: one small entry per bot id touched since the core started stays in the map; a map
+// keyed by live bots would need removal racing a waiter, which this avoids.
+fn bot_lock(app: &AppState, id: &str) -> Arc<Mutex<()>> {
+    app.bot_locks
+        .lock()
+        .unwrap()
+        .entry(id.to_string())
+        .or_default()
+        .clone()
+}
+
+/// Remove every token `source` of `bot_id` can hold, whether its flag says one is kept or not: the
+/// store, not the flags, is what must end up empty. A slot's flag goes once the store confirms.
+fn clear_source(app: &AppState, bot_id: &str, source: &str) -> Result<(), String> {
+    for slot in crate::bots::slots_of(source).unwrap_or_default() {
+        clear_slot(app, bot_id, source, slot)?;
+    }
+    Ok(())
+}
+
+fn clear_slot(app: &AppState, bot_id: &str, source: &str, slot: &str) -> Result<(), String> {
+    app.secrets
+        .clear(&crate::secrets::account(bot_id, source, slot))
+        .map_err(|error| format!("Perch could not remove the {source} token: {error}"))?;
+    let _ = app.db.set_bot_secret_flag(bot_id, source, slot, false);
+    Ok(())
+}
+
 fn bot_or_refuse(app: &AppState, id: &str) -> Result<BotRow, String> {
     app.db
         .bot(id)
@@ -171,25 +203,32 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
     if !local {
         return Err("That Project is not on this computer.".into());
     }
+    let lock = bot.id.as_deref().map(|id| bot_lock(app, id));
+    let _held = lock.as_ref().map(|lock| lock.lock().unwrap());
     let existing = match &bot.id {
         Some(id) => Some(bot_or_refuse(app, id)?),
         None => None,
     };
     if let Some(existing) = &existing {
-        for (source, slot) in &existing.secrets_set {
-            if bot.sources.iter().any(|kept| &kept.kind == source) {
-                continue;
-            }
-            app.secrets
-                .clear(&crate::secrets::account(&existing.id, source, slot))
-                .map_err(|error| {
-                    format!(
-                        "Perch could not remove the {source} token, so nothing was saved: {error}"
-                    )
-                })?;
-            let _ = app
-                .db
-                .set_bot_secret_flag(&existing.id, source, slot, false);
+        // Every source it had (and any its flags name) that it no longer has: all its slots.
+        let mut gone: Vec<&str> = existing
+            .bot
+            .sources
+            .iter()
+            .map(|source| source.kind.as_str())
+            .chain(
+                existing
+                    .secrets_set
+                    .iter()
+                    .map(|(source, _)| source.as_str()),
+            )
+            .filter(|kind| !bot.sources.iter().any(|kept| kept.kind == *kind))
+            .collect();
+        gone.sort_unstable();
+        gone.dedup();
+        for source in gone {
+            clear_source(app, &existing.id, source)
+                .map_err(|error| format!("{error}, so nothing was saved."))?;
         }
     }
     let id = app.db.save_bot(&bot).map_err(|error| error.to_string())?;
@@ -240,6 +279,8 @@ pub(super) fn set_secret(
     slot: &str,
     value: Option<&str>,
 ) -> Result<bool, String> {
+    let lock = bot_lock(app, bot_id);
+    let _held = lock.lock().unwrap();
     let bot = bot_or_refuse(app, bot_id)?;
     if !bot.bot.sources.iter().any(|kept| kept.kind == source) {
         return Err(format!(
@@ -265,9 +306,17 @@ pub(super) fn set_secret(
             false
         }
     };
-    app.db
-        .set_bot_secret_flag(bot_id, source, slot, set)
-        .map_err(|error| format!("Perch kept the change but could not record it: {error}"))?;
+    if let Err(error) = app.db.set_bot_secret_flag(bot_id, source, slot, set) {
+        // An unrecorded token would be one nothing lists or deletes: take it back out.
+        if set && app.secrets.clear(&account).is_ok() {
+            return Err(format!(
+                "Perch could not record the token, so it was not kept: {error}"
+            ));
+        }
+        return Err(format!(
+            "Perch changed the token but could not record it: {error}. Clear it and try again."
+        ));
+    }
     announce(app);
     Ok(set)
 }
@@ -278,8 +327,43 @@ pub(super) fn handle_start(state: &Arc<ConnState>, request_id: String, bot_id: S
     });
 }
 
+/// One launch of a bot's lead: its agent in `session_id`, `first_message` its first message.
+pub(super) struct BotLaunch<'a> {
+    pub session_id: &'a str,
+    pub agent: &'a str,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    pub cwd: &'a str,
+    pub first_message: String,
+}
+
+fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
+    launch_agent(
+        app,
+        launch.session_id,
+        launch.agent,
+        launch.model,
+        launch.effort,
+        launch.first_message.clone(),
+        launch.cwd,
+    )
+}
+
 /// Start the bot's lead in a new session of its Project's own Workspace. Returns that session.
 pub(super) fn start(app: &AppState, bot_id: &str) -> Result<String, String> {
+    start_with(app, bot_id, launch_for_real)
+}
+
+/// [`start`] with its launcher. The bot's lock is held from the state read to the launch's outcome:
+/// a second Start waits and then finds it running (or its lead set), a Delete waits and then stops it.
+/// The launcher is `sub_sessions::launch_agent` in the core and a held fake in tests. Blocking.
+pub(super) fn start_with(
+    app: &AppState,
+    bot_id: &str,
+    launch: impl Fn(&AppState, &BotLaunch) -> Result<(), LaunchFailure>,
+) -> Result<String, String> {
+    let lock = bot_lock(app, bot_id);
+    let _held = lock.lock().unwrap();
     let bot = bot_or_refuse(app, bot_id)?;
     match state_of(app, &bot) {
         "running" => return Err("This bot is already running.".into()),
@@ -323,17 +407,26 @@ pub(super) fn start(app: &AppState, bot_id: &str) -> Result<String, String> {
     if let Err(error) = app.db.set_title_override(&session_id, &bot.bot.name) {
         tracing::warn!(%error, "could not name a bot's lead");
     }
-    app.db
-        .set_bot_lead(bot_id, Some(&session_id))
-        .map_err(|error| error.to_string())?;
-    let launched = launch_agent(
+    if let Err(error) = app.db.set_bot_lead(bot_id, Some(&session_id)) {
+        // Nothing was launched: the session made for it goes again.
+        let _ = app.db.delete_session(&session_id);
+        return Err(error.to_string());
+    }
+    // The lead stays set whatever the launch comes to: an outcome Perch cannot tell is not an
+    // exit, so the bot is `unknown` and the next Start waits rather than launching a second lead.
+    let launched = launch(
         app,
-        &session_id,
-        &bot.bot.agent,
-        bot.bot.model.as_deref(),
-        bot.bot.effort.as_deref(),
-        crate::bots::first_message(&bot.bot.name, bot.bot.instructions_file.as_deref()),
-        &workspace.path,
+        &BotLaunch {
+            session_id: &session_id,
+            agent: &bot.bot.agent,
+            model: bot.bot.model.as_deref(),
+            effort: bot.bot.effort.as_deref(),
+            cwd: &workspace.path,
+            first_message: crate::bots::first_message(
+                &bot.bot.name,
+                bot.bot.instructions_file.as_deref(),
+            ),
+        },
     );
     announce(app);
     launched.map_err(|failure| {
@@ -356,12 +449,14 @@ pub(super) fn handle_stop(
     stop_sub_sessions: bool,
 ) {
     answer(state, request_id, move |app| {
+        let lock = bot_lock(app, &bot_id);
+        let _held = lock.lock().unwrap();
         let bot = bot_or_refuse(app, &bot_id)?;
         stop(app, &bot, stop_sub_sessions).map(|_| None)
     });
 }
 
-/// Stop the bot's lead, confirmed. Its live sub-sessions stop too with `stop_sub_sessions`, else
+/// Stop the bot's lead, confirmed; the caller holds the bot's lock. Its live sub-sessions stop too with `stop_sub_sessions`, else
 /// they stay as ordinary sessions. A bot already stopped is left as it is.
 fn stop(app: &AppState, bot: &BotRow, stop_sub_sessions: bool) -> Result<(), String> {
     let Some(lead) = &bot.lead_session_id else {
@@ -405,15 +500,25 @@ pub(super) fn handle_delete(
 
 /// Stop the bot, remove its tokens, then forget it. Any step that is not confirmed leaves the bot.
 pub(super) fn delete(app: &AppState, bot_id: &str, stop_sub_sessions: bool) -> Result<(), String> {
+    let lock = bot_lock(app, bot_id);
+    let _held = lock.lock().unwrap();
     let bot = bot_or_refuse(app, bot_id)?;
     stop(app, &bot, stop_sub_sessions)
         .map_err(|error| format!("{error} The bot was not deleted."))?;
+    // Every slot any source can hold, not only those flagged: a write the flags missed goes too.
+    let mut kinds: Vec<&str> = crate::bots::SOURCES
+        .iter()
+        .map(|(kind, _)| *kind)
+        .chain([crate::bots::source::FAKE])
+        .collect();
+    kinds.extend(bot.bot.sources.iter().map(|source| source.kind.as_str()));
+    for kind in kinds {
+        clear_source(app, bot_id, kind)
+            .map_err(|error| format!("{error}, so the bot was not deleted."))?;
+    }
     for (source, slot) in &bot.secrets_set {
-        app.secrets
-            .clear(&crate::secrets::account(bot_id, source, slot))
-            .map_err(|error| {
-                format!("Perch could not remove the {source} token, so the bot was not deleted: {error}")
-            })?;
+        clear_slot(app, bot_id, source, slot)
+            .map_err(|error| format!("{error}, so the bot was not deleted."))?;
     }
     app.db
         .delete_bot(bot_id)
@@ -696,6 +801,223 @@ mod tests {
         assert_eq!(
             core.db.project_session_ids(&core.project).unwrap(),
             sessions
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A launcher that waits for `release` before it starts anything, then runs a real process in
+    /// perchd where the lead's agent would be, so the bot is `running`. It counts launches at once.
+    struct HeldLauncher {
+        release: std::sync::Mutex<bool>,
+        released: std::sync::Condvar,
+        inside: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+        launches: std::sync::atomic::AtomicUsize,
+        terminals: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl HeldLauncher {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                release: std::sync::Mutex::new(false),
+                released: std::sync::Condvar::new(),
+                inside: Default::default(),
+                most: Default::default(),
+                launches: Default::default(),
+                terminals: Default::default(),
+            })
+        }
+
+        fn launch(&self, app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = self.inside.fetch_add(1, SeqCst) + 1;
+            self.most.fetch_max(now, SeqCst);
+            self.launches.fetch_add(1, SeqCst);
+            let mut open = self.release.lock().unwrap();
+            while !*open {
+                open = self.released.wait(open).unwrap();
+            }
+            drop(open);
+            let key = key_of(app, launch.session_id, launch.agent).unwrap();
+            let terminal = crate::agent_runtime::terminal_key(&key);
+            crate::daemon::client()
+                .unwrap()
+                .create(
+                    &terminal,
+                    vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+                    None,
+                    vec![],
+                    80,
+                    24,
+                )
+                .unwrap();
+            self.terminals.lock().unwrap().push(terminal);
+            self.inside.fetch_sub(1, SeqCst);
+            Ok(())
+        }
+
+        fn open(&self) {
+            *self.release.lock().unwrap() = true;
+            self.released.notify_all();
+        }
+
+        fn clean(&self) {
+            for terminal in self.terminals.lock().unwrap().iter() {
+                crate::daemon::terminate(terminal);
+            }
+        }
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Two Starts at once launch one lead: the second waits for the first's outcome and then finds
+    /// the bot running. One session is made, one agent runs, and the bot points at it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn overlapping_starts_launch_one_lead() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Night", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let sessions = core.db.project_session_ids(&core.project).unwrap().len();
+        let held = HeldLauncher::new();
+        let start = |app: AppState, id: String, held: Arc<HeldLauncher>| {
+            std::thread::spawn(move || {
+                start_with(&app, &id, |app, launch| held.launch(app, launch))
+            })
+        };
+        let first = start(app.clone(), id.clone(), held.clone());
+        wait_until("the first launch", || {
+            held.launches.load(std::sync::atomic::Ordering::SeqCst) == 1
+        });
+        let second = start(app.clone(), id.clone(), held.clone());
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            held.launches.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the second Start waits for the first"
+        );
+        held.open();
+        let first = first.join().unwrap().unwrap();
+        let second = second.join().unwrap();
+        assert_eq!(second.unwrap_err(), "This bot is already running.");
+        assert_eq!(held.most.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            core.db.project_session_ids(&core.project).unwrap().len(),
+            sessions + 1,
+            "one lead session"
+        );
+        assert_eq!(
+            core.db
+                .bot(&id)
+                .unwrap()
+                .unwrap()
+                .lead_session_id
+                .as_deref(),
+            Some(first.as_str())
+        );
+        held.clean();
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A Delete during a Start waits for the launch, then stops the lead it made before forgetting
+    /// the bot: no agent is left running for a bot that is gone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_delete_during_a_start_stops_the_lead_it_launched() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Night", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let held = HeldLauncher::new();
+        let starting = {
+            let (app, id, held) = (app.clone(), id.clone(), held.clone());
+            std::thread::spawn(move || {
+                start_with(&app, &id, |app, launch| held.launch(app, launch))
+            })
+        };
+        wait_until("the launch", || {
+            held.launches.load(std::sync::atomic::Ordering::SeqCst) == 1
+        });
+        let deleting = {
+            let (app, id) = (app.clone(), id.clone());
+            std::thread::spawn(move || delete(&app, &id, false))
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!deleting.is_finished(), "Delete waits for the Start");
+        assert!(core.db.bot(&id).unwrap().is_some());
+        held.open();
+        let lead = starting.join().unwrap().unwrap();
+        deleting.join().unwrap().unwrap();
+        assert!(core.db.bot(&id).unwrap().is_none());
+        let terminal = held.terminals.lock().unwrap()[0].clone();
+        assert_eq!(
+            crate::daemon::session_state(&terminal),
+            crate::daemon::RuntimeState::Exited,
+            "the lead {lead} was stopped before its bot was forgotten"
+        );
+        held.clean();
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A token write waits for a Delete that holds the bot (and is refused after it), and Delete
+    /// clears every slot the bot's sources have, not only those its flags list.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_token_write_racing_delete_leaves_no_secret_behind() {
+        let mut core = core().await;
+        let saved = core
+            .save(
+                json!({"name": "Triage", "projectId": core.project, "agent": "claude",
+                "sources": [{"kind": "telegram"}, {"kind": "slack"}]}),
+            )
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let store = core.root.join(crate::secrets::FILE_NAME);
+        let kept = || std::fs::read_to_string(&store).unwrap_or_default();
+        // A token in the store that no flag lists (a write whose record was lost).
+        app.secrets
+            .set(
+                &crate::secrets::account(&id, "slack", "appToken"),
+                "xapp-unlisted",
+            )
+            .unwrap();
+
+        let lock = bot_lock(&app, &id);
+        let held = lock.lock().unwrap();
+        let writing = {
+            let (app, id) = (app.clone(), id.clone());
+            std::thread::spawn(move || {
+                set_secret(&app, &id, "telegram", "botToken", Some("123:late"))
+            })
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            !kept().contains("123:late"),
+            "the write waits for the bot's lock"
+        );
+        let deleting = {
+            let (app, id) = (app.clone(), id.clone());
+            std::thread::spawn(move || delete(&app, &id, false))
+        };
+        drop(held);
+        let written = writing.join().unwrap();
+        deleting.join().unwrap().unwrap();
+        assert!(core.db.bot(&id).unwrap().is_none());
+        assert!(
+            !kept().contains(&id),
+            "no token of a deleted bot is left (write: {written:?})"
         );
         let _ = std::fs::remove_dir_all(&core.root);
     }
