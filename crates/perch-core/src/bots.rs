@@ -9,6 +9,7 @@
 use crate::protocol::{BotAllowEntry, BotDraft, BotSource};
 
 pub mod source;
+pub mod sources;
 
 pub const APPROVALS: [&str; 2] = ["ask", "start"];
 pub const POSTINGS: [&str; 2] = ["now", "outbox"];

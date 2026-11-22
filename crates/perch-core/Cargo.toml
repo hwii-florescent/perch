@@ -50,6 +50,12 @@ tower = { version = "0.5", features = ["util"] }
 # Used only for CLI-attached terminal blocked-state (approval-prompt)
 # detection in server.rs — see `blocked_patterns`/`strip_ansi`.
 regex = "1"
+# The bots' HTTP sources (`bots/sources/`): blocking calls, run off the async runtime by the engine.
+# TLS is rustls with ring and the webpki roots, as the relay's.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "multipart", "rustls-no-provider", "form"] }
+webpki-roots = "0.26"
+# The Slack source's Socket Mode, a blocking WebSocket on its own thread: the tungstenite under tokio-tungstenite.
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 
 # The bots' secret store (`secrets.rs`) keeps tokens in the login Keychain without passing them on
 # a command line, where `ps` would show them.

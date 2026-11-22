@@ -491,6 +491,9 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
             std::fs::create_dir_all(&dir).ok()?;
             Arc::new(FakeSource::in_dir(dir))
         }
+        crate::bots::sources::slack::KIND => Arc::new(
+            crate::bots::sources::slack::SlackSource::from_secrets(&app.secrets, bot_id)?,
+        ),
         _ => return None,
     };
     sources.insert(key, made.clone());
