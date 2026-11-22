@@ -848,6 +848,8 @@ export class Cascade {
       const value = element.getAttribute(name);
       if (value !== null) attrs += `${name}=${value}\u0001`;
     }
+    // A details' `open` is also what a click on its summary made it, with or without an `open` prop to read it from.
+    if (element.tagName === "details" && !("open" in (element.props ?? {})) && this.sheet.selectorAttrs.has("open") && element.getAttribute("open") !== null) attrs += "open=\u0001";
     const s = element.state;
     const props = element.props ?? {};
     const own = `${this.signature(parent)}\u0000${element.tagName} ${element.className}#${element.getAttribute?.("id") ?? ""}[${attrs}]` +

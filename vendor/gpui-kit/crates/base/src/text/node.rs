@@ -36,7 +36,7 @@ use crate::{
 
 use super::{
     SelectionFormat, TextViewStyle,
-    utils::{data_url_image, list_item_prefix, ordered_list_ordinal},
+    utils::{bullet_across, data_url_image, list_item_prefix, ordered_list_ordinal},
 };
 
 const CHECK_SVG_LIGHT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="m3.25 8.25 3 3 6.5-7" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
@@ -3319,7 +3319,33 @@ impl BlockNode {
             .relative()
             .items_start()
             .content_start()
-            .when(!options.todo && checked.is_none(), |this| {
+            // PERCH: a bullet as a page's list draws it (`with_list_bullets`): a disc, a ring, a square by depth, as
+            // WebKit sizes them ((ascent x 2/3 + 1) / 2 across) in the text colour, centred on the line.
+            .when(
+                !options.todo && checked.is_none() && !options.ordered && style.list_bullets(),
+                |this| {
+                    let body = indent / 1.4;
+                    let across = px(bullet_across(f32::from(body)));
+                    let mut shape = div().size(across).flex_none();
+                    shape = match options.depth {
+                        0 => shape.rounded_full().bg(style.foreground()),
+                        1 => shape.rounded_full().border_1().border_color(style.foreground()),
+                        _ => shape.bg(style.foreground()),
+                    };
+                    this.child(
+                        div()
+                            .flex_none()
+                            .w(indent)
+                            .h(line_height)
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .pr(body * 0.98)
+                            .child(shape),
+                    )
+                },
+            )
+            .when(!options.todo && checked.is_none() && (options.ordered || !style.list_bullets()), |this| {
                 // The marker hangs in an indent column, right-aligned against
                 // the text like an outside list marker, and steps back in
                 // color so the item text leads.

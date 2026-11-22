@@ -74,7 +74,7 @@ const EVENTS = {
   click: ["onClick", "onClickCapture"], double_click: ["onDoubleClick"], context_menu: ["onContextMenu"],
   mouse_down: ["onPointerDown", "onMouseDown", "onPointerDownCapture", "onMouseDownCapture"], mouse_up: ["onPointerUp", "onMouseUp", "onPointerCancel"],
   mouse_move: ["onPointerMove", "onMouseMove"], key_down: ["onKeyDown", "onKeyUp"], focus: ["onFocus", "onBlur"], input: ["onChange", "onInput"],
-  scroll: ["onScroll"],
+  scroll: ["onScroll"], drop: ["onDrop"],
 };
 const EVENT_NAMES = Object.keys(EVENTS);
 /** Each event prop's bit, by its event's place in `EVENT_NAMES` (`ownOf`). */
@@ -710,6 +710,31 @@ function pseudoBoxes(element, computed, inheritedText, ctx) {
   return boxes;
 }
 
+/** The chevron a `::before` draws as two borders of a turned square (`size-[0.4rem] border-r border-b rotate(-45deg)`:
+ * pointing right; `rotate(45deg)`: down), as an svg box, or null for any other `::before`. The square keeps its layout
+ * size (the turn does not change it); the polyline, up to √2 wider than the square, hangs out of it, as the page's does.
+ * ponytail: only a turn by a multiple of 45° about the square's centre; another box with a `::before` draws nothing. */
+function cornerChevron(element, computed, ctx) {
+  if (!ctx.cascade.matching(element, new Set(), "before").length) return null;
+  const v = ctx.cascade.compute(element, computed, new Set(), "before").values;  if (["none", "normal", undefined].includes(String(v.content).trim())) return null;
+  const px = (name) => (v[name]?.px ?? 0);
+  const turn = /^rotate\((-?[\d.]+)deg\)$/.exec(String(v.transform ?? "").trim());
+  const side = px("width");
+  const stroke = px("border-right-width");
+  if (!turn || !side || !stroke || stroke !== px("border-bottom-width") || px("border-top-width") || px("border-left-width")) return null;
+  const half = side / 2;
+  const inset = half - stroke / 2; // the border's centre line
+  const angle = (Number(turn[1]) * Math.PI) / 180;
+  // The square's top right, bottom right and bottom left corners, turned about its centre (screen y points down).
+  const points = [[inset, -inset], [inset, inset], [-inset, inset]].map(([x, y]) => [x * Math.cos(angle) - y * Math.sin(angle), x * Math.sin(angle) + y * Math.cos(angle)]);
+  const extent = half * Math.SQRT2 + stroke;
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-extent} ${-extent} ${2 * extent} ${2 * extent}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linejoin="miter"><polyline points="${points.map(([x, y]) => `${+x.toFixed(3)},${+y.toFixed(3)}`).join(" ")}"/></svg>`;
+  const overhang = extent - half;
+  const node = { kind: "svg", markup, tokens: {}, meta: { tag: "::before", classes: [], attrs: {} }, style: { w: 2 * extent, h: 2 * extent, ml: -overhang, mr: -overhang, flex_shrink: 0 } };
+  Object.defineProperty(node, DISPLAY, { value: "block" });
+  return node;
+}
+
 /** The engine's name for the hover group `element` is (one per element, as CSS reads the hovered element itself). */
 const groupName = (element) => `~g${element.id}`;
 
@@ -881,6 +906,12 @@ function describeNode(element, entry, ctx, anc, flags) {
     Object.defineProperty(marker, DISPLAY, { value: "inline-block" });
     kids.unshift(marker);
     inline = true;
+  }
+  // A summary's `::before` that is a square with a right and a bottom border, turned by `rotate`, is a chevron (a
+  // page's disclosure arrow): drawn as a polyline, as the web's `Chevron`, since the engine has no transform.
+  if (tag === "summary") {
+    const chevron = cornerChevron(element, computed, ctx);
+    if (chevron) kids.unshift(chevron);
   }
   // An inline flex box sized by its content (a select's trigger) is as wide as its items' text; its text item (`flex-1 min-w-0
   // truncate`) only shares out the room the box has. The engine sizes the box from items that may shrink to nothing and

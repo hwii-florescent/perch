@@ -3277,6 +3277,12 @@
           "text": true
         },
         {
+          "name": "chat-run-label",
+          "selector": "[data-testid=\"native-cli-run\"] > summary",
+          "description": "The run's words (the text nodes only): they start after its chevron, so a chevron that is not drawn moves them left by its 12.8 px.",
+          "textRange": true
+        },
+        {
           "name": "chat-run-step",
           "selector": "[data-testid=\"native-cli-run\"] [data-native-step]",
           "description": "One step of an opened run."

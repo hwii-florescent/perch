@@ -35,6 +35,9 @@ pub struct TextViewStyle {
     code_block_bar: Option<StyleRefinement>,
     /// PERCH: the space between list items, in ems of the body text (0.25 by default).
     list_item_gap: f32,
+    /// PERCH: bullets drawn as a page's list draws them (a disc, a ring, a square, in the text colour) instead of
+    /// the `•` glyph stepped back in the muted colour.
+    list_bullets: bool,
     /// PERCH: tables as wide as their content (a page's `display: block` table), the frame
     /// still filling the column; rows ruled in the cell border colour, no column dividers.
     table_fit: bool,
@@ -59,6 +62,7 @@ impl PartialEq for TextViewStyle {
             && self.is_dark == other.is_dark
             && self.code_block_bar == other.code_block_bar
             && self.list_item_gap == other.list_item_gap
+            && self.list_bullets == other.list_bullets
             && self.table_fit == other.table_fit
     }
 }
@@ -105,6 +109,7 @@ impl TextViewStyle {
             is_dark,
             code_block_bar: None,
             list_item_gap: 0.25,
+            list_bullets: false,
             table_fit: false,
         }
     }
@@ -225,6 +230,17 @@ impl TextViewStyle {
     pub fn with_list_item_gap(mut self, ems: f32) -> Self {
         self.list_item_gap = ems;
         self
+    }
+
+    /// PERCH: bullets as a page's list draws them (a disc, a ring, a square, in the text colour).
+    pub fn with_list_bullets(mut self, drawn: bool) -> Self {
+        self.list_bullets = drawn;
+        self
+    }
+
+    /// PERCH: whether bullets are drawn as a page's list draws them.
+    pub fn list_bullets(&self) -> bool {
+        self.list_bullets
     }
 
     /// PERCH: the space between list items, in ems of the body text.

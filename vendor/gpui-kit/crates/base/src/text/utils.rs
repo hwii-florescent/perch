@@ -15,6 +15,12 @@ pub(super) fn ordered_list_ordinal(start: Option<u32>, ix: usize) -> u32 {
         .saturating_add(u32::try_from(ix).unwrap_or(u32::MAX))
 }
 
+/// PERCH: the width of a disc bullet beside text of `body` px, as WebKit sizes it: (ascent x 2/3 + 1) / 2, the ascent
+/// being 0.9521 of the size (SF Pro).
+pub(super) fn bullet_across(body: f32) -> f32 {
+    (body * 0.9521 * 2. / 3. + 1.) / 2.
+}
+
 /// Returns the prefix for a list item.
 pub(super) fn list_item_prefix(
     ix: usize,

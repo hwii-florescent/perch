@@ -298,6 +298,8 @@ fn style(
         style
     };
     style
+        // A page's list draws a disc, not the `•` glyph.
+        .with_list_bullets(true)
         .with_table(table)
         .with_table_head(head)
         .with_code_block(code)
@@ -510,5 +512,17 @@ mod tests {
         let shown = placeholder("", &url);
         assert_eq!(shown.chars().count(), "[image] ".len() + 200 + 1);
         assert!(shown.ends_with('…'));
+    }
+
+    /// A list's bullet is the page's disc, not the engine's `•` glyph in the muted colour (the web draws it full size in
+    /// the text colour): every Markdown view in the app sets it.
+    #[gpui::test]
+    fn the_preview_draws_a_pages_bullets(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            for chat in [false, true] {
+                assert!(style(15.2, 15.2, 1.6, 1., chat, 2., cx).list_bullets(), "chat: {chat}");
+            }
+        });
     }
 }

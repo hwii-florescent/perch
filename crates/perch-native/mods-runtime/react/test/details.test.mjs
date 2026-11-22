@@ -2,7 +2,9 @@
 //! browser's does, and its `open` prop wins again when it changes (the chat's folded runs, `RunRow`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadSidebar } from "./support.mjs";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+import { loadSidebar, repo } from "./support.mjs";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const texts = (node, out = []) => {
@@ -41,5 +43,28 @@ test("a details element folds and unfolds by its summary", async () => {
     setLive(true);
     await settle();
     assert.match(shown(handle), /tool output/, "the open prop opens it again");
+  } finally { handle.unmount?.(); }
+});
+
+test("a summary's `::before` chevron (the chat's folded rows) is drawn, pointing right closed and down open", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  // The class string the stock chat gives its folded rows, as exported.
+  const { WORKED_FOR } = await import(pathToFileURL(path.join(repo, "crates/perch-native/mods/chat/chat/look.js")).href);
+  const perch = { isMac: true, render() {}, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, () => h("details", { className: `message__worked-for ${WORKED_FOR}` }, h("summary", null, "Edited rows.tsx"), h("pre", null, "x")), { container: { width: 300, height: 200 } });
+  try {
+    await settle();
+    const chevron = () => {
+      const find = (node) => (node?.kind === "svg" ? node : (node?.children ?? []).map(find).find(Boolean));
+      return /points="([^"]+)"/.exec(find(handle.description.root)?.markup ?? "")?.[1];
+    };
+    // It is not the summary's text: a box with no `meta` is taken for the text a named range measures.
+    const kinds = (node, out = []) => { if (node?.kind === "svg") out.push(node.meta?.tag); for (const c of node?.children ?? []) kinds(c, out); return out; };
+    assert.deepEqual(kinds(handle.description.root), ["::before"]);
+    assert.match(chevron() ?? "", /^0,-3\.\d+ 3\.\d+,0 0,3\.\d+$/, "closed: a '>' (tip at the right)");
+    handle.dispatch(handle.globals.document.querySelector("summary"), "click", { button: 0 });
+    await settle();
+    assert.match(chevron() ?? "", /^3\.\d+,0 0,3\.\d+ -3\.\d+,0$/, "open: a 'v' (tip at the bottom)");
   } finally { handle.unmount?.(); }
 });
