@@ -24,6 +24,7 @@ it("the Telegram source says how to set it up and shows what its last read found
   act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click());
   const q = (id: string) => host.querySelector(`[data-testid="${id}"]`);
   expect(q("bot-telegram-help")?.textContent).toContain("@BotFather");
+  expect(q("bot-telegram-help")?.textContent).toContain("Privacy Mode");
   expect(q("bot-problem-telegram")).toBeNull();
   const webhook = "This bot token has a webhook set, so Telegram sends its messages there and Perch cannot read them.";
   act(() => root.render(<BotsSettings {...props([bot({ sourceProblems: { telegram: webhook } })])} />));

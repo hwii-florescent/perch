@@ -52,6 +52,41 @@ A bot reachable from Telegram: direct messages and mentions in groups.
 - Errors: `reqwest` errors lose their URL (`without_url`) and every text has the token replaced by `<token>`; nothing
   in the connector logs.
 
+## Review fixes
+
+From `plans/reports/code-review-261122-pi-bots-telegram.md` (at `ad105adb`), each with a test in
+`telegram/tests.rs` that fails without it. High 1 (native `STOCK` list) and Medium 6 (native Settings refresh on
+`bots.changed`) are left for the merge, once for every source.
+
+- **Mentions** are Telegram's `mention` entities (`entities`, or `caption_entities` for a caption): checked UTF-16
+  spans of the original text, matched against the ASCII username. A handle Telegram did not mark (inside a link) is not
+  a mention; a span that does not fit the text or splits a character is ignored, never a panic. Test: a mixed
+  Unicode/case group update, a link, bad spans and a valid update after them; exact text and cursor.
+- **Route bound to its Telegram bot**: a thread is `<telegram bot id>/<chat>:<message>[:<topic>]`. A post or refusal
+  whose bot differs from the current token's is `Failed` before any request (a rotated token for the same bot sends);
+  a thread from before (no bot id) fails closed. No schema change. Test: held reply and refusal across a token swap.
+- **One reader per Telegram bot**: an in-core lease (5 min, released when the source is dropped). A second Perch bot on
+  the same Telegram bot shows "Another of your Perch bots already reads this Telegram bot…" and does not call
+  `getUpdates`. Setup help says no other program may read the token. Test: two Perch bots on one mock inbox.
+- **Stale offset**: the cursor is `<bot>:<offset>:<ms kept>`; an offset kept more than 24 h ago (or before the time
+  was kept) is not sent. Local dedup is unchanged. Test: a high offset, 25 h later a lower fresh id with no offset sent.
+- **Flood control**: a failed read holds the source off for `retry_after`, else a backoff of 2 s doubling to 60 s,
+  by skipping it on later rounds (the shared scan never sleeps). A post paces each chat (1 s, 3 s in a group) and
+  waits out a 429 (at most 60 s, three times a part) inside the post, sending again only the refused part; a longer
+  wait ends the post (`Failed` if nothing went, else `Unknown` with what went). A refusal, sent from the scan, never
+  waits: it is `Failed` with "Retry sends it". Tests on an injectable clock.
+- **Group refusal** only when Telegram says the bot cannot write first (403 "can't initiate conversation" or
+  "bot was blocked by the user"); a 429 or no connection is not a reason. Test with a 429 and a closed port.
+- **Envelope**: `ok:true` counts only with a 2xx and a result of the method's shape (a message, a list, a user);
+  `ok:false` only with a 4xx is a refusal. Anything else is `Unknown` for a post and an error for a read. Tests for
+  `sendMessage`, `sendDocument` and `getUpdates`.
+- **No redirects, no `Referer`** on the Bot API client. Test: a cross-origin 302 with a fake token; the other origin
+  sees nothing.
+- **No blank parts**: `split_message` drops pieces of only white space. Test: a long space run, then the rest and
+  the document still go.
+- **Privacy Mode** in the setup help: for bare mentions in a group, turn it off in @BotFather (/setprivacy), then
+  remove and re-add the bot; replies arrive either way. Still to verify with the owner's test bot in both modes.
+
 ## Taken from
 
 - **OpenClaw** (docs.openclaw.ai channels/telegram, transports, access-control, messaging): long polling as the

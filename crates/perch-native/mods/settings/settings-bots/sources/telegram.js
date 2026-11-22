@@ -9,7 +9,7 @@ export default function TelegramSource({ bot }) {
     return _jsx(SettingRow, {
         testId: "bot-telegram-help",
         title: "Telegram setup",
-        description: "Make a bot with @BotFather and give Perch its token. People message it directly, or mention it or reply to it in a group it was added to. To find someone's user id, have them message the bot: Perch turns them away and the bot's chat shows their id.",
+        description: "Make a bot with @BotFather and give Perch its token, and let no other program read that token. People message it directly, or mention it or reply to it in a group it was added to. In a group, Telegram's Privacy Mode (on for a new bot) holds back messages that only mention the bot: for mentions to arrive, turn it off in @BotFather (/setprivacy, Disable), then remove the bot from the group and add it again. Replies to the bot arrive either way. To find someone's user id, have them message the bot: Perch turns them away and the bot's chat shows their id.",
         children: problem && _jsx("span", {
             className: cn(muted, "max-w-[18rem] text-[0.75rem] text-red"),
             role: "alert",
