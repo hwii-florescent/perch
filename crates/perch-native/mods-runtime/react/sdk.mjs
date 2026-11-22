@@ -17,6 +17,7 @@ import { GHOST_BUTTON, ICON_BUTTON } from "../../../../packages/web/src/componen
 import { CloseIcon, EllipsisIcon, GearIcon, PlusIcon } from "../../../../packages/web/src/components/ui/icons.tsx";
 import { HostStateDot } from "../../../../packages/web/src/components/HostStateDot.tsx";
 import StockDialog from "../../../../packages/web/src/stock-ui/dialog/main.tsx";
+import StockDecisions from "../../../../packages/web/src/stock-ui/terminal-decisions/main.tsx";
 import { FILE_PREVIEW_MAX_CHARS, previewSource, edgeMargins } from "./markdown.mjs";
 import { host } from "./bound.mjs";
 import StockSelect from "../../../../packages/web/src/stock-ui/select/main.tsx";
@@ -235,6 +236,8 @@ export const InstructionsDialog = overlay("instructions");
 export const MemoryDialog = overlay("memory");
 /** The app's own stock dialog: drawn from the screen's children in the overlay layer (`document.body`). */
 export const Dialog = StockDialog;
+/** The Pending decisions dialog, as the chat opens it from its chip (the Terminal's opens the screen in its own layer). */
+export const DecisionsDialog = StockDecisions;
 
 /** A git folder's worktree menu: the stock `worktree` screen drawn in place, from the copy the screen drawing it
  * carries (the sidebar's `main.js` sets it), with the folder's worktrees and every operation the core's `worktree.*`

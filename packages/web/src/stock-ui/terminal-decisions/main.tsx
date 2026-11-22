@@ -13,7 +13,7 @@
 //! `perch mod clone stock:terminal-decisions` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useRef, useState } from "react";
-import { buttonClass as button, cn, Dialog, Select, type SuggestionAction, type SuggestionCard, type SuggestionItem, type SuggestionOutcome } from "@perch/sdk";
+import { buttonClass as button, cn, Dialog, Select, type HeldMessage, type InboundClick, type InboundOutcome, type InboundState, type SuggestionAction, type SuggestionCard, type SuggestionItem, type SuggestionOutcome } from "@perch/sdk";
 
 /** What a click asks of the core for one card; the window adds the terminal and its input lease. */
 export type SuggestionClick = Omit<SuggestionAction, "sessionId" | "generation" | "cardId">;
@@ -24,6 +24,10 @@ export interface TerminalDecisionsProps {
   canAct: boolean;
   onAct: (cardId: string, click: SuggestionClick) => Promise<SuggestionOutcome>;
   onClose: () => void;
+  /** The messages held for this session's person and how to answer them (the chat's dialog; the Terminal's has none). */
+  inbound?: { state: InboundState; act: (click: InboundClick) => Promise<InboundOutcome>; onOpen: (sessionId: string) => void };
+  /** Sends a task to the lead as the person's own message (the chat's Do it here). */
+  onSendHere?: (task: string) => Promise<{ ok: boolean; reason?: string }>;
 }
 
 const AGENTS = ["claude", "codex", "pi", "omp"].map((name) => ({ value: name, label: name }));
@@ -33,6 +37,11 @@ const NO_LEASE = "Another view holds this terminal's input. Take control of the 
 /** What the task will run with, as the person would read it. */
 export function optionsLine(item: Pick<SuggestionItem, "agent" | "model" | "effort" | "worktree">): string {
   return [item.agent, item.model, item.effort ? `effort ${item.effort}` : undefined, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
+}
+
+/** Who a held message is from. */
+export function senderLine(message: Pick<HeldMessage, "fromProvider" | "fromLabel">): string {
+  return [message.fromProvider, message.fromLabel && `“${message.fromLabel}”`].filter(Boolean).join(" ") || "another session";
 }
 
 /** A task's name in the list: the first line of its text. */
@@ -45,7 +54,7 @@ export function rowsOf(cards: readonly SuggestionCard[]): { card: SuggestionCard
   return cards.flatMap((card) => card.items.filter((item) => item.state === "pending").map((item) => ({ card, item })));
 }
 
-function Details({ card, item, canAct, back, run }: { card: SuggestionCard; item: SuggestionItem; canAct: boolean; back: () => void; run: (click: SuggestionClick) => void }) {
+function Details({ card, item, canAct, back, run, here }: { card: SuggestionCard; item: SuggestionItem; canAct: boolean; back: () => void; run: (click: SuggestionClick) => void; here?: () => void }) {
   const efforts = card.efforts ?? {};
   const [agent, setAgent] = useState(item.agent);
   const [model, setModel] = useState(item.model ?? "");
@@ -66,21 +75,59 @@ function Details({ card, item, canAct, back, run }: { card: SuggestionCard; item
     </div>
     <div className="flex justify-end gap-2">
       <button type="button" data-testid="native-cli-suggestion-back" onClick={back} className={button({ size: "sm" })}>Back</button>
+      {here && <button type="button" disabled={!canAct} data-testid="native-cli-suggestion-here" onClick={here} className={button({ size: "sm" })}>Do it here</button>}
       <button type="button" disabled={!canAct} data-testid="native-cli-suggestion-cancel" onClick={() => run({ action: "dismiss" })} className={button({ size: "sm" })}>Cancel</button>
       <button type="button" disabled={!canAct} data-testid="native-cli-suggestion-approve" onClick={() => run({ action: "start", agent, model: model.trim(), effort: efforts[agent]?.includes(effort) ? effort : "", worktree })} className={button({ size: "sm", variant: "soft" })}>Approve</button>
     </div>
   </div>;
 }
 
-export default function TerminalDecisions({ cards, canAct, onAct, onClose }: TerminalDecisionsProps) {
+/** The held messages' section: each with its sender, text, Open, Deliver and Discard, and both for all when several wait.
+ * The core decides and says why it refused. */
+function Held({ held, canAct, act, onOpen }: { held: readonly HeldMessage[]; canAct: boolean; act: (click: InboundClick) => Promise<InboundOutcome>; onOpen: (sessionId: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const off = !canAct || busy;
+  const answer = async (click: InboundClick) => {
+    setBusy(true);
+    setNote("");
+    try {
+      const result = await act(click);
+      if (result.outcome === "refused") setNote(result.reason || "Perch refused");
+    } finally { setBusy(false); }
+  };
+  return <section aria-label="Messages waiting for you" className="grid gap-1" data-testid="native-cli-inbound">
+    <h3 className="m-0 text-[0.8rem] font-semibold text-subtext-0">Messages waiting for you</h3>
+    <ul className="m-0 grid max-h-[40vh] list-none gap-1 overflow-y-auto p-0">
+      {held.map((message) => <li key={message.id} className="grid gap-1 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem]" data-testid="native-cli-held" data-held={message.id}>
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-subtext-0" data-testid="native-cli-held-from">{senderLine(message)}</span>
+          <button type="button" data-testid="native-cli-held-open" onClick={() => onOpen(message.fromSessionId)} className={button({ size: "sm" })}>Open</button>
+          <button type="button" disabled={off} data-testid="native-cli-held-deliver" onClick={() => void answer({ action: "deliver", messageId: message.id })} className={button({ size: "sm", variant: "soft" })}>Deliver</button>
+          <button type="button" disabled={off} data-testid="native-cli-held-discard" onClick={() => void answer({ action: "discard", messageId: message.id })} className={button({ size: "sm" })}>Discard</button>
+        </div>
+        <p className="m-0 max-h-24 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="native-cli-held-text">{message.text}{message.truncated ? " …" : ""}</p>
+      </li>)}
+    </ul>
+    {note && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-inbound-note">{note}</div>}
+    {held.length > 1 && <div className="flex justify-end gap-2">
+      <button type="button" disabled={off} data-testid="native-cli-held-discard-all" onClick={() => void answer({ action: "discard_all" })} className={button({ size: "sm" })}>Discard all</button>
+      <button type="button" disabled={off} data-testid="native-cli-held-deliver-all" onClick={() => void answer({ action: "deliver_all" })} className={button({ size: "sm", variant: "soft" })}>Deliver all ({held.length})</button>
+    </div>}
+  </section>;
+}
+
+export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbound, onSendHere }: TerminalDecisionsProps) {
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const rowRefs = useRef<(HTMLElement | null)[]>([]);
   const rows = rowsOf(cards);
   const open = rows.find((row) => row.item.id === selected);
+  const held = inbound?.state.held ?? [];
+  const count = rows.length + held.length;
   // Nothing waits any more: the dialog has nothing left to say.
-  useEffect(() => { if (!rows.length) onClose(); }, [rows.length, onClose]);
+  useEffect(() => { if (!count) onClose(); }, [count, onClose]);
   const off = !canAct || busy;
   const say = (key: string, result: SuggestionOutcome) => {
     const ok = result.outcome === "started" || result.outcome === "dismissed" || result.outcome === "handed";
@@ -103,12 +150,24 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose }: Ter
       setNotes((now) => ({ ...now, all: refused }));
     } finally { setBusy(false); }
   };
-  return <Dialog title={open ? "Pending decision" : `Pending decisions (${rows.length})`} onClose={onClose} testId="terminal-decisions">
+  // Sent first and recorded after: a task that did not reach the lead stays waiting, with the reason.
+  const here = async (cardId: string, item: SuggestionItem) => {
+    if (!onSendHere) return;
+    setBusy(true);
+    try {
+      const sent = await onSendHere(item.task);
+      if (!sent.ok) setNotes((all) => ({ ...all, [item.id]: sent.reason || "The message was not sent" }));
+      else say(item.id, await onAct(cardId, { action: "handed", suggestionId: item.id }));
+    } finally { setBusy(false); }
+  };
+  return <Dialog title={open ? "Pending decision" : `Pending decisions (${count})`} onClose={onClose} testId="terminal-decisions">
     {!canAct && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-suggestion-lease">{NO_LEASE}</div>}
     {open ? <>
       {notes[open.item.id] && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-suggestion-note">{notes[open.item.id]}</div>}
-      <Details key={open.item.id} card={open.card} item={open.item} canAct={!off} back={() => setSelected(null)} run={(click) => void act(open.item.id, open.card.id, { ...click, suggestionId: open.item.id })} />
+      <Details key={open.item.id} card={open.card} item={open.item} canAct={!off} back={() => setSelected(null)} run={(click) => void act(open.item.id, open.card.id, { ...click, suggestionId: open.item.id })}
+        here={onSendHere ? () => void here(open.card.id, open.item) : undefined} />
     </> : <>
+      {rows.length > 0 && <>
       <ul className="m-0 grid max-h-[50vh] list-none gap-1 overflow-y-auto p-0" aria-label="Pending decisions">
         {rows.map(({ card, item }, index) => <li key={item.id} ref={(el) => { rowRefs.current[index] = el; }} tabIndex={0} autoFocus={index === 0} data-testid="native-cli-suggestion" data-suggestion={item.id}
           className="flex items-center gap-2 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem] focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg"
@@ -132,6 +191,8 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose }: Ter
         <button type="button" disabled={off} data-testid="native-cli-suggestion-cancel-all" onClick={() => void all({ action: "dismiss" })} className={button({ size: "sm" })}>Cancel all</button>
         <button type="button" disabled={off} data-testid="native-cli-suggestion-approve-all" onClick={() => void all({ action: "start_all" })} className={button({ size: "sm", variant: "soft" })}>Approve all</button>
       </div>
+      </>}
+      {inbound && held.length > 0 && <Held held={held} canAct={canAct} act={inbound.act} onOpen={inbound.onOpen} />}
     </>}
   </Dialog>;
 }

@@ -631,6 +631,20 @@ declare module "@perch/sdk" {
   /** A modal: dimmed page, one panel, Escape or a click outside closes it. It is the `stock:dialog` screen, or the
    * person's package chosen for it (1.7). */
   export function Dialog(props: DialogProps): ReactElement;
+  /** What the Pending decisions dialog is given (1.15): the waiting suggested tasks and, from a chat, the messages held
+   * for this session's person and Do it here. `canAct`: this view holds the session's input lease. */
+  export interface DecisionsDialogProps {
+    cards: readonly SuggestionCard[];
+    canAct: boolean;
+    onAct(cardId: string, click: Omit<SuggestionAction, "sessionId" | "generation" | "cardId">): Promise<SuggestionOutcome>;
+    onClose(): void;
+    inbound?: { state: InboundState; act(click: InboundClick): Promise<InboundOutcome>; onOpen(sessionId: string): void };
+    onSendHere?(task: string): Promise<{ ok: boolean; reason?: string }>;
+  }
+  /** The Pending decisions dialog (`stock:terminal-decisions`): each waiting task with Approve and Cancel, its details,
+   * Approve all and Cancel all, and with `inbound` a "Messages waiting for you" section (Deliver, Discard, Deliver all).
+   * The core decides what each click does; it closes itself when nothing waits (1.15). */
+  export function DecisionsDialog(props: DecisionsDialogProps): ReactElement;
   /** A confirmation before something that cannot be undone. `busy`: it is running and can no longer be cancelled. */
   /** What a confirmation is given (`ConfirmDialog`, and the `stock:confirm` screen or a package chosen in its place). */
   export interface ConfirmProps {

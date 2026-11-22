@@ -1,8 +1,9 @@
 // chat.tsx of Perch's stock screen "stock:chat", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
-import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
-//! The native chat's presentation (`stock:chat`): the toolbar, find, the message list (messages, run rows, sender
-//! cards, subagent rosters, turn diffs, the changed files, receipts, request cards, the pending send), the docked
-//! tasks, held messages, suggestion cards, the family strip and the composer (autocomplete, attachments, recall,
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+//! The native chat's presentation (`stock:chat`): find, the message list (messages, run rows, sender rows, subagent
+//! rosters, turn diffs, the changed files, receipt rows, the "now" line, request cards, the pending send), the chip row
+//! (the agent's tasks; Pending decisions, which opens the decisions dialog with suggested tasks and held messages), the
+//! control bar without the input lease and the composer (autocomplete, attachments, recall,
 //! the add menu, folder, mode/model/effort pickers, context ring, send/stop). The chat itself is Perch's
 //! (`useNativeChat`): the transcript, the CLI's input lease, the draft and its operation id, the send in flight,
 //! answers, option changes and stop all have one owner there, so a reload or a clone of this screen never drops a
@@ -10,8 +11,8 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! What is this view's own (the caret, recall, find, the scroll position, the full-access confirmation) starts
 //! over when it is remounted.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { cn, ConfirmDialog, CopyButton, Markdown, SlashPopover, useNativeChat } from "@perch/sdk";
-import { CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look.js";
+import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, SlashPopover, useNativeChat } from "@perch/sdk";
+import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look.js";
 import { sentPrompts, stepRecall } from "./recall.js";
 import { sendState } from "./sendState.js";
 import { AddMenu } from "./AddMenu.js";
@@ -19,11 +20,9 @@ import { Attachments } from "./Attachments.js";
 import { ChangedFiles } from "./ChangedFiles.js";
 import { FIND_MARK, RunRow } from "./RunRow.js";
 import { FindBar, MessageRail } from "./FindBar.js";
-import { DockedTasks } from "./DockedTasks.js";
-import { FamilyStrip } from "./FamilyStrip.js";
+import { ChipRow } from "./ChipRow.js";
+import { nowLine } from "./nowLine.js";
 import { SenderCard, senderTitle } from "./SenderCard.js";
-import { HeldMessages } from "./HeldMessages.js";
-import { SuggestionCards } from "./SuggestionCards.js";
 import { TurnDiffRollup } from "./TurnDiffRollup.js";
 import { OlderHistoryRow } from "./OlderHistoryRow.js";
 import { ModelPicker, OptionLabels } from "./OptionLabels.js";
@@ -76,6 +75,8 @@ export const NativeMessage = memo(function NativeMessage({ message, streaming, t
     });
 }, (before, after) => before.streaming === after.streaming && before.turn === after.turn && before.find === after.find && before.fileLinkScope?.workspaceId === after.fileLinkScope?.workspaceId && before.fileLinkScope?.hostId === after.fileLinkScope?.hostId && (before.message === after.message || JSON.stringify(before.message) === JSON.stringify(after.message)));
 const PROVIDER_NAME = { omp: "OMP", claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+/** Who asks, in a request card's heading. */
+const ASKER = { omp: "OMP", claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
 /** `providerId` is the agent being shown; `terminalProviderId` is what owns the PTY and leases when
  * that differs: an agent typed into a Terminal tab runs under the tab's own `terminal` runtime. */
 export function NativeCliChat({ sessionId, providerId, terminalProviderId = providerId }) {
@@ -93,6 +94,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     const atBottom = useRef(true);
     const [showBottom, setShowBottom] = useState(false);
     const [confirmFull, setConfirmFull] = useState(false);
+    const [decisions, setDecisions] = useState(false);
     useEffect(() => { if (atBottom.current && list.current)
         list.current.scrollTop = list.current.scrollHeight; }, [snapshot, outbox]);
     useEffect(() => {
@@ -192,7 +194,10 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         // `/name` only means a command at the start of a message, so the shortcut needs an empty draft.
         ...(menu.slashCommands ? [{ id: "slash", label: "Slash commands", detail: text ? "Clear the message to start with /" : "Commands and skills", disabled: text !== "", run: () => { nextCaret.current = 1; chat.edit("/"); setCaret(1); field.current?.focus(); } }] : []),
     ];
-    const label = !connected ? "Reconnecting…" : exited ? "CLI exited" : !snapshot ? "Connecting to CLI…" : waiting ? "Waiting for you" : snapshot.running ? "Working" : "Ready";
+    const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
+    // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
+    const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
+    const decisionCount = waitingTasks + chat.inbound.state.held.length;
     return _jsxs("div", {
         className: "native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]",
         "data-testid": "native-cli-chat",
@@ -205,22 +210,6 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
             setFind((value) => value ?? "");
         } },
         children: [
-            _jsxs("div", {
-                className: "terminal__toolbar flex-wrap",
-                children: [
-                    _jsx("span", {
-                        role: "status",
-                        children: label
-                    }),
-                    !controlling && _jsx("button", {
-                        type: "button",
-                        className: "ml-auto",
-                        disabled: !chat.canTakeControl,
-                        onClick: () => void chat.takeControl(),
-                        children: "Take control"
-                    })
-                ]
-            }),
             find !== null && _jsx(FindBar, {
                 query: find,
                 onQuery: (value) => { setFind(value); setFindIndex(0); },
@@ -268,7 +257,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     children: [
                                         "Start a conversation with ",
                                         PROVIDER_NAME[providerId] ?? "Pi",
-                                        ". You can switch to CLI at any time."
+                                        "."
                                     ]
                                 }),
                                 blocks.slice(from).map((block) => {
@@ -297,23 +286,65 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                                 cards: rollups.card
                                             }, `${diff.turn}:rollup`))] }, block.id) : row;
                                 }),
-                                snapshot?.transcript?.working && _jsx("div", {
-                                    className: cn(HINT, "px-1"),
-                                    "aria-live": "polite",
-                                    "data-testid": "native-cli-working",
-                                    children: snapshot.transcript.working
-                                }),
                                 lastTurn && chat.workspaceId && _jsx(ChangedFiles, {
                                     turn: lastTurn,
                                     load: chat.loadTurnDiff
                                 }),
                                 _jsx(Receipts, { items: receipts }),
+                                chat.ranCommand && !error && _jsxs("div", {
+                                    className: ROW,
+                                    role: "status",
+                                    "data-testid": "native-cli-command-ran",
+                                    children: [
+                                        _jsxs("span", {
+                                            className: "min-w-0 truncate",
+                                            children: [
+                                                "Ran ",
+                                                _jsx("code", { children: chat.ranCommand }),
+                                                " in the CLI. Its output is in Terminal."
+                                            ]
+                                        }),
+                                        _jsx("button", {
+                                            type: "button",
+                                            className: cn(buttonClass({ size: "sm" }), "ml-auto"),
+                                            onClick: chat.dismissRanCommand,
+                                            children: "Dismiss"
+                                        })
+                                    ]
+                                }),
+                                now && _jsxs("div", {
+                                    className: cn("flex min-w-0 items-center gap-1.5 px-1.5 text-[12px]", now.tone === "needs" ? "text-yellow" : now.tone === "alert" ? "text-red" : "text-subtext-0"),
+                                    role: now.tone === "alert" ? "alert" : "status",
+                                    "aria-live": now.tone === "alert" ? undefined : "polite",
+                                    "data-testid": "native-cli-now",
+                                    "data-tone": now.tone,
+                                    children: [
+                                        _jsx("span", {
+                                            "aria-hidden": true,
+                                            className: cn("size-1.5 shrink-0 rounded-full", now.tone === "needs" ? "bg-yellow" : now.tone === "alert" ? "bg-red" : "bg-accent")
+                                        }),
+                                        _jsx("span", {
+                                            className: "shrink-0",
+                                            children: now.text
+                                        }),
+                                        now.detail && _jsxs(_Fragment, { children: [_jsx("span", {
+                                                    "aria-hidden": true,
+                                                    className: "opacity-60",
+                                                    children: "\u00B7"
+                                                }), _jsx("span", {
+                                                    className: "min-w-0 truncate",
+                                                    "data-testid": "native-cli-working",
+                                                    children: now.detail
+                                                })] })
+                                    ]
+                                }),
                                 snapshot?.request ? _jsx(RequestCard, {
                                     request: snapshot.request,
                                     canAnswer: controlling && connected,
                                     answering: chat.answering,
                                     onAnswer: (key) => void chat.answer(key),
-                                    keepFocus: text.length > 0
+                                    keepFocus: text.length > 0,
+                                    asker: ASKER[providerId] ?? "The CLI"
                                 })
                                     : waiting && _jsx(WaitingNotice, {}),
                                 outbox && !(outbox.phase === "sending" && outbox.text.trimStart().startsWith("/")) && _jsxs("article", {
@@ -360,21 +391,6 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                     })
                 ]
             }),
-            chat.ranCommand && !error && _jsxs("div", {
-                className: cn(HINT, "flex flex-wrap items-center gap-2 px-3 py-1"),
-                role: "status",
-                "data-testid": "native-cli-command-ran",
-                children: [
-                    "Ran ",
-                    _jsx("code", { children: chat.ranCommand }),
-                    " in the CLI. Its output is in CLI view.",
-                    _jsx("button", {
-                        type: "button",
-                        onClick: chat.dismissRanCommand,
-                        children: "Dismiss"
-                    })
-                ]
-            }),
             error && _jsxs("div", {
                 className: "terminal__cli-error",
                 role: "alert",
@@ -388,219 +404,230 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                     })
                 ]
             }),
-            snapshot?.transcript?.tasks && _jsx(DockedTasks, { list: snapshot.transcript.tasks }),
-            _jsx(HeldMessages, {
-                state: chat.inbound.state,
-                canAct: controlling && connected,
-                onOpen: chat.openSession,
-                onAct: chat.inbound.act
-            }),
-            _jsx(SuggestionCards, {
-                cards: chat.suggestions.cards,
-                canAct: controlling && connected,
-                onOpen: chat.openSession,
-                onSendHere: chat.suggestions.sendHere,
-                onAct: chat.suggestions.act
-            }),
-            _jsx(FamilyStrip, {
-                rows: chat.family.rows,
-                onRefresh: chat.family.refresh,
-                onOpen: chat.openSession,
-                onAct: chat.family.act,
-                unavailable: controlling && connected ? undefined : "Take control of this chat to act on a sub-session"
-            }),
-            _jsx("div", {
+            _jsxs("div", {
                 className: "shrink-0 px-4 pt-1 pb-3",
-                children: _jsxs("form", {
-                    className: cn("chat__input relative", CHAT_COLUMN, CHAT_INPUT),
-                    onSubmit: (event) => { event.preventDefault(); if (sendable.action === "stop")
-                        void chat.stop();
-                    else
-                        void chat.send(); },
-                    onDragOver: (event) => { if (event.dataTransfer.types.includes("Files"))
-                        event.preventDefault(); },
-                    onDrop: (event) => { if (event.dataTransfer.files.length) {
-                        event.preventDefault();
-                        void chat.attach(Array.from(event.dataTransfer.files));
-                    } },
-                    children: [
-                        menu.open && _jsx(SlashPopover, {
-                            items: menu.items,
-                            active: menu.active,
-                            label: menu.label,
-                            optionId: menuOptionId,
-                            onPick: pickMenu,
-                            onHover: menu.setActive
-                        }),
-                        _jsx(Attachments, {
-                            items: images,
-                            onRemove: (id) => chat.edit(text, images.filter((image) => image.id !== id))
-                        }),
-                        _jsx("textarea", {
-                            ref: field,
-                            className: NATIVE_TEXTAREA,
-                            "aria-label": "Message CLI",
-                            "data-testid": "native-cli-composer",
-                            value: text,
-                            disabled: !connected || !controlling || !snapshot,
-                            placeholder: controlling ? "Message this CLI…" : "Take control to send a message",
-                            rows: 1,
-                            role: "combobox",
-                            "aria-autocomplete": "list",
-                            "aria-haspopup": "listbox",
-                            "aria-expanded": menu.open,
-                            "aria-activedescendant": menu.open ? menuOptionId(menu.active) : undefined,
-                            onChange: (event) => { chat.edit(event.target.value); setCaret(event.target.selectionStart); },
-                            onSelect: (event) => setCaret(event.currentTarget.selectionStart),
-                            onPaste: (event) => { if (event.clipboardData.files.length) {
-                                event.preventDefault();
-                                void chat.attach(Array.from(event.clipboardData.files));
-                            } },
-                            onKeyDown: (event) => {
-                                if (event.nativeEvent.isComposing)
-                                    return;
-                                if (menu.open) {
-                                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                                        event.preventDefault();
-                                        menu.move(event.key === "ArrowDown" ? 1 : -1);
-                                        return;
-                                    }
-                                    if (event.key === "Enter" || event.key === "Tab") {
-                                        event.preventDefault();
-                                        pickMenu(menu.active);
-                                        return;
-                                    }
-                                    if (event.key === "Escape") {
-                                        event.preventDefault();
-                                        menu.dismiss();
-                                        return;
-                                    }
-                                }
-                                if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
-                                    const back = event.key === "ArrowUp";
-                                    const { selectionStart, selectionEnd } = event.currentTarget;
-                                    // A recalled multi-line prompt keeps its arrows for the caret until the caret is on the edge.
-                                    const onEdge = selectionStart === selectionEnd && (back ? selectionStart === 0 : selectionStart === text.length);
-                                    const step = (!text || onEdge) && stepRecall({ direction: back ? "back" : "forward", prompts: sentPrompts(snapshot?.messages ?? []), position: recall.current, draft: text });
-                                    if (step) {
-                                        event.preventDefault();
-                                        recall.current = step.position;
-                                        nextCaret.current = step.draft.length;
-                                        chat.edit(step.draft);
-                                        setCaret(step.draft.length);
-                                        return;
-                                    }
-                                }
-                                if (event.key === "Enter" && !event.shiftKey) {
+                children: [
+                    _jsx(ChipRow, {
+                        tasks: snapshot?.transcript?.tasks,
+                        decisions: decisionCount,
+                        onDecisions: () => setDecisions(true)
+                    }),
+                    _jsxs("form", {
+                        className: cn("chat__input relative", CHAT_COLUMN, CHAT_INPUT),
+                        onSubmit: (event) => { event.preventDefault(); if (sendable.action === "stop")
+                            void chat.stop();
+                        else
+                            void chat.send(); },
+                        onDragOver: (event) => { if (event.dataTransfer.types.includes("Files"))
+                            event.preventDefault(); },
+                        onDrop: (event) => { if (event.dataTransfer.files.length) {
+                            event.preventDefault();
+                            void chat.attach(Array.from(event.dataTransfer.files));
+                        } },
+                        children: [
+                            menu.open && _jsx(SlashPopover, {
+                                items: menu.items,
+                                active: menu.active,
+                                label: menu.label,
+                                optionId: menuOptionId,
+                                onPick: pickMenu,
+                                onHover: menu.setActive
+                            }),
+                            _jsx(Attachments, {
+                                items: images,
+                                onRemove: (id) => chat.edit(text, images.filter((image) => image.id !== id))
+                            }),
+                            _jsx("textarea", {
+                                ref: field,
+                                className: NATIVE_TEXTAREA,
+                                "aria-label": "Message CLI",
+                                "data-testid": "native-cli-composer",
+                                value: text,
+                                disabled: !connected || !controlling || !snapshot,
+                                placeholder: controlling ? "Message this CLI…" : "Take control to send a message",
+                                rows: 1,
+                                role: "combobox",
+                                "aria-autocomplete": "list",
+                                "aria-haspopup": "listbox",
+                                "aria-expanded": menu.open,
+                                "aria-activedescendant": menu.open ? menuOptionId(menu.active) : undefined,
+                                onChange: (event) => { chat.edit(event.target.value); setCaret(event.target.selectionStart); },
+                                onSelect: (event) => setCaret(event.currentTarget.selectionStart),
+                                onPaste: (event) => { if (event.clipboardData.files.length) {
                                     event.preventDefault();
-                                    if (!sendable.disabled && sendable.action !== "stop")
-                                        void chat.send(event.altKey);
+                                    void chat.attach(Array.from(event.clipboardData.files));
+                                } },
+                                onKeyDown: (event) => {
+                                    if (event.nativeEvent.isComposing)
+                                        return;
+                                    if (menu.open) {
+                                        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                                            event.preventDefault();
+                                            menu.move(event.key === "ArrowDown" ? 1 : -1);
+                                            return;
+                                        }
+                                        if (event.key === "Enter" || event.key === "Tab") {
+                                            event.preventDefault();
+                                            pickMenu(menu.active);
+                                            return;
+                                        }
+                                        if (event.key === "Escape") {
+                                            event.preventDefault();
+                                            menu.dismiss();
+                                            return;
+                                        }
+                                    }
+                                    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+                                        const back = event.key === "ArrowUp";
+                                        const { selectionStart, selectionEnd } = event.currentTarget;
+                                        // A recalled multi-line prompt keeps its arrows for the caret until the caret is on the edge.
+                                        const onEdge = selectionStart === selectionEnd && (back ? selectionStart === 0 : selectionStart === text.length);
+                                        const step = (!text || onEdge) && stepRecall({ direction: back ? "back" : "forward", prompts: sentPrompts(snapshot?.messages ?? []), position: recall.current, draft: text });
+                                        if (step) {
+                                            event.preventDefault();
+                                            recall.current = step.position;
+                                            nextCaret.current = step.draft.length;
+                                            chat.edit(step.draft);
+                                            setCaret(step.draft.length);
+                                            return;
+                                        }
+                                    }
+                                    if (event.key === "Enter" && !event.shiftKey) {
+                                        event.preventDefault();
+                                        if (!sendable.disabled && sendable.action !== "stop")
+                                            void chat.send(event.altKey);
+                                    }
+                                    else if (event.key === "Escape" && snapshot?.running && controlling) {
+                                        event.preventDefault();
+                                        void chat.stop();
+                                    }
                                 }
-                                else if (event.key === "Escape" && snapshot?.running && controlling) {
-                                    event.preventDefault();
-                                    void chat.stop();
-                                }
-                            }
-                        }),
-                        _jsxs("div", {
-                            className: "flex items-center gap-2 px-2 pt-1 pb-2",
-                            children: [
-                                _jsx("input", {
-                                    ref: picker,
-                                    type: "file",
-                                    multiple: true,
-                                    hidden: true,
-                                    "data-testid": "native-cli-file-input",
-                                    onChange: (event) => { void chat.attach(Array.from(event.target.files ?? [])); event.target.value = ""; }
-                                }),
-                                _jsx(AddMenu, {
-                                    entries: addEntries,
-                                    disabled: !canCompose
-                                }),
-                                chat.folder && _jsxs("span", {
-                                    className: "flex min-w-0 max-w-[9rem] items-center gap-1 px-1 text-[12px] text-subtext-0",
-                                    title: chat.folder.path,
-                                    "data-testid": "native-cli-folder",
+                            }),
+                            !controlling ? _jsxs("div", {
+                                className: "flex min-h-10 items-center gap-2 px-4 pt-1 pb-2 text-[12px] text-subtext-0",
+                                "data-testid": "native-cli-control-bar",
+                                children: [
+                                    _jsx("span", {
+                                        className: "min-w-0 flex-1 truncate",
+                                        children: chat.inputElsewhere ? "Viewing · another view is typing in this agent" : "Viewing"
+                                    }),
+                                    _jsx("button", {
+                                        type: "button",
+                                        className: buttonClass({ size: "sm", variant: "soft" }),
+                                        disabled: !chat.canTakeControl,
+                                        onClick: () => void chat.takeControl(),
+                                        children: "Take control"
+                                    })
+                                ]
+                            })
+                                : _jsxs("div", {
+                                    className: "flex items-center gap-2 px-2 pt-1 pb-2",
                                     children: [
-                                        _jsx(FolderIcon, {
-                                            size: 13,
-                                            className: "shrink-0"
+                                        _jsx("input", {
+                                            ref: picker,
+                                            type: "file",
+                                            multiple: true,
+                                            hidden: true,
+                                            "data-testid": "native-cli-file-input",
+                                            onChange: (event) => { void chat.attach(Array.from(event.target.files ?? [])); event.target.value = ""; }
+                                        }),
+                                        _jsx(AddMenu, {
+                                            entries: addEntries,
+                                            disabled: !canCompose
+                                        }),
+                                        chat.folder && _jsxs("span", {
+                                            className: "flex min-w-0 max-w-[9rem] items-center gap-1 px-1 text-[12px] text-subtext-0",
+                                            title: chat.folder.path,
+                                            "data-testid": "native-cli-folder",
+                                            children: [
+                                                _jsx(FolderIcon, {
+                                                    size: 13,
+                                                    className: "shrink-0"
+                                                }),
+                                                _jsx("span", {
+                                                    className: "truncate",
+                                                    children: chat.folder.name
+                                                })
+                                            ]
+                                        }),
+                                        _jsx(OptionLabels, {
+                                            options: snapshot?.options,
+                                            change: optionChange,
+                                            only: "mode"
                                         }),
                                         _jsx("span", {
-                                            className: "truncate",
-                                            children: chat.folder.name
+                                            className: cn(HINT, "min-w-0 flex-1 truncate"),
+                                            children: chat.uploading ? "Uploading…" : ""
+                                        }),
+                                        snapshot?.model && (optionChange && snapshot.options?.pickers?.some((option) => option.id === "model")
+                                            ? _jsx("span", {
+                                                className: "native-cli-chat__model",
+                                                "data-model": snapshot.model,
+                                                children: _jsx(ModelPicker, {
+                                                    options: snapshot.options,
+                                                    change: optionChange
+                                                })
+                                            })
+                                            : _jsx("span", {
+                                                className: "native-cli-chat__model max-w-[14rem] truncate text-[12px] text-subtext-0",
+                                                title: snapshot.model,
+                                                "data-model": snapshot.model,
+                                                children: snapshot.options?.model ?? snapshot.model
+                                            })),
+                                        _jsx(OptionLabels, {
+                                            options: snapshot?.options,
+                                            change: optionChange,
+                                            only: "effort"
+                                        }),
+                                        snapshot?.context && _jsx(ContextRing, { context: snapshot.context }),
+                                        _jsx("button", {
+                                            type: "submit",
+                                            className: sendable.action === "stop" || sendable.action === "stopping" ? SEND_BUTTON_STOP : SEND_BUTTON_GO,
+                                            "aria-label": sendable.label,
+                                            title: sendable.reason ?? sendable.label,
+                                            disabled: sendable.disabled,
+                                            onMouseDown: (event) => event.preventDefault(),
+                                            children: sendable.action === "stop" || sendable.action === "stopping"
+                                                ? _jsx("svg", {
+                                                    width: "12",
+                                                    height: "12",
+                                                    viewBox: "0 0 12 12",
+                                                    fill: "currentColor",
+                                                    "aria-hidden": "true",
+                                                    children: _jsx("rect", {
+                                                        x: "2",
+                                                        y: "2",
+                                                        width: "8",
+                                                        height: "8",
+                                                        rx: "1.5"
+                                                    })
+                                                })
+                                                : _jsx("svg", {
+                                                    width: "14",
+                                                    height: "14",
+                                                    viewBox: "0 0 16 16",
+                                                    fill: "none",
+                                                    stroke: "currentColor",
+                                                    strokeWidth: "1.8",
+                                                    strokeLinecap: "round",
+                                                    strokeLinejoin: "round",
+                                                    "aria-hidden": "true",
+                                                    children: _jsx("path", { d: "M8 13V3M3.5 7.5 8 3l4.5 4.5" })
+                                                })
                                         })
                                     ]
-                                }),
-                                _jsx(OptionLabels, {
-                                    options: snapshot?.options,
-                                    change: optionChange,
-                                    only: "mode"
-                                }),
-                                _jsx("span", {
-                                    className: cn(HINT, "min-w-0 flex-1 truncate"),
-                                    children: controlling ? (chat.uploading ? "Uploading…" : "") : chat.inputElsewhere ? "Another view is typing in this agent" : "Viewing agent"
-                                }),
-                                snapshot?.model && (optionChange && snapshot.options?.pickers?.some((option) => option.id === "model")
-                                    ? _jsx("span", {
-                                        className: "native-cli-chat__model",
-                                        "data-model": snapshot.model,
-                                        children: _jsx(ModelPicker, {
-                                            options: snapshot.options,
-                                            change: optionChange
-                                        })
-                                    })
-                                    : _jsx("span", {
-                                        className: "native-cli-chat__model max-w-[14rem] truncate text-[12px] text-subtext-0",
-                                        title: snapshot.model,
-                                        "data-model": snapshot.model,
-                                        children: snapshot.options?.model ?? snapshot.model
-                                    })),
-                                _jsx(OptionLabels, {
-                                    options: snapshot?.options,
-                                    change: optionChange,
-                                    only: "effort"
-                                }),
-                                snapshot?.context && _jsx(ContextRing, { context: snapshot.context }),
-                                _jsx("button", {
-                                    type: "submit",
-                                    className: sendable.action === "stop" || sendable.action === "stopping" ? SEND_BUTTON_STOP : SEND_BUTTON_GO,
-                                    "aria-label": sendable.label,
-                                    title: sendable.reason ?? sendable.label,
-                                    disabled: sendable.disabled,
-                                    onMouseDown: (event) => event.preventDefault(),
-                                    children: sendable.action === "stop" || sendable.action === "stopping"
-                                        ? _jsx("svg", {
-                                            width: "12",
-                                            height: "12",
-                                            viewBox: "0 0 12 12",
-                                            fill: "currentColor",
-                                            "aria-hidden": "true",
-                                            children: _jsx("rect", {
-                                                x: "2",
-                                                y: "2",
-                                                width: "8",
-                                                height: "8",
-                                                rx: "1.5"
-                                            })
-                                        })
-                                        : _jsx("svg", {
-                                            width: "14",
-                                            height: "14",
-                                            viewBox: "0 0 16 16",
-                                            fill: "none",
-                                            stroke: "currentColor",
-                                            strokeWidth: "1.8",
-                                            strokeLinecap: "round",
-                                            strokeLinejoin: "round",
-                                            "aria-hidden": "true",
-                                            children: _jsx("path", { d: "M8 13V3M3.5 7.5 8 3l4.5 4.5" })
-                                        })
                                 })
-                            ]
-                        })
-                    ]
-                })
+                        ]
+                    })
+                ]
+            }),
+            decisions && decisionCount > 0 && _jsx(DecisionsDialog, {
+                cards: chat.suggestions.cards,
+                canAct: controlling && connected,
+                onAct: chat.suggestions.act,
+                onClose: () => { setDecisions(false); field.current?.focus(); },
+                inbound: { state: chat.inbound.state, act: chat.inbound.act, onOpen: chat.openSession },
+                onSendHere: chat.suggestions.sendHere
             }),
             confirmFull && _jsx(ConfirmDialog, {
                 message: "Full access lets the agent edit any file and run commands, with network access, without asking you. It applies to this session only.",

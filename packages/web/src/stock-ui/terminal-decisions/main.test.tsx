@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { SuggestionCard } from "@perch/shared";
-import TerminalDecisions, { nameOf, rowsOf } from "./main";
+import type { HeldMessage } from "@perch/shared";
+import TerminalDecisions, { nameOf, rowsOf, senderLine } from "./main";
 import { chooseDropdown } from "../../components/ui/selectTesting";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -92,4 +93,61 @@ it("without the input lease nothing can be answered and the dialog says why", ()
     expect(t.q(id).hasAttribute("disabled")).toBe(true);
   }
   t.done();
+});
+
+const held = (id: string, text = `text ${id}`): HeldMessage => ({ id, fromSessionId: "lead", fromProvider: "claude", fromLabel: "the lead", text, at: 0 });
+
+it("from a chat: the held messages wait in their own section, with their sender, Deliver, Discard and both for all", async () => {
+  expect(senderLine(held("a"))).toBe("claude “the lead”");
+  const act2 = vi.fn().mockResolvedValue({ outcome: "done", count: 1 });
+  const onOpen = vi.fn();
+  const t = mount({ cards: [], inbound: { state: { mode: "hold", held: [held("a", "please run the tests"), held("b")] }, act: act2, onOpen } });
+  expect(document.querySelector('[role="dialog"]')!.getAttribute("aria-label")).toBe("Pending decisions (2)");
+  expect(t.q("native-cli-inbound").textContent).toContain("Messages waiting for you");
+  expect(t.all("native-cli-held").length).toBe(2);
+  expect(t.q("native-cli-held-text").textContent).toBe("please run the tests");
+  expect(t.q("native-cli-held-from").textContent).toBe("claude “the lead”");
+  await act(async () => t.q("native-cli-held-deliver").click());
+  expect(act2).toHaveBeenLastCalledWith({ action: "deliver", messageId: "a" });
+  await act(async () => t.q("native-cli-held-discard").click());
+  expect(act2).toHaveBeenLastCalledWith({ action: "discard", messageId: "a" });
+  await act(async () => t.q("native-cli-held-deliver-all").click());
+  expect(act2).toHaveBeenLastCalledWith({ action: "deliver_all" });
+  await act(async () => t.q("native-cli-held-discard-all").click());
+  expect(act2).toHaveBeenLastCalledWith({ action: "discard_all" });
+  await act(async () => t.q("native-cli-held-open").click());
+  expect(onOpen).toHaveBeenCalledWith("lead");
+  expect(t.onClose).not.toHaveBeenCalled();
+  t.done();
+});
+
+it("a held message's refusal is in the core's words; without the lease nothing is answered; tasks and messages count together", async () => {
+  const refused = vi.fn().mockResolvedValue({ outcome: "refused", reason: "Take control of this chat before answering a held message" });
+  const t = mount({ cards: [one], inbound: { state: { mode: "hold", held: [held("a")] }, act: refused, onOpen: () => {} } });
+  expect(document.querySelector('[role="dialog"]')!.getAttribute("aria-label")).toBe("Pending decisions (2)");
+  await act(async () => t.q("native-cli-held-deliver").click());
+  expect(t.q("native-cli-inbound-note").textContent).toContain("Take control of this chat");
+  t.done();
+  const u = mount({ cards: [], canAct: false, inbound: { state: { mode: "hold", held: [held("a")] }, act: refused, onOpen: () => {} } });
+  expect((u.q("native-cli-held-deliver") as HTMLButtonElement).disabled).toBe(true);
+  u.done();
+});
+
+it("from a chat a task's details offer Do it here: sent first, recorded as handed after; a send that failed stays", async () => {
+  const onSendHere = vi.fn().mockResolvedValue({ ok: false, reason: "The CLI is not ready" });
+  const t = mount({ onSendHere });
+  await act(async () => t.q("native-cli-suggestion-open").click());
+  await act(async () => t.q("native-cli-suggestion-here").click());
+  expect(onSendHere).toHaveBeenCalledWith("Task s0\nmore of it");
+  expect(t.onAct).not.toHaveBeenCalled();
+  expect(t.q("native-cli-suggestion-note").textContent).toBe("The CLI is not ready");
+  onSendHere.mockResolvedValue({ ok: true });
+  await act(async () => t.q("native-cli-suggestion-here").click());
+  expect(t.onAct).toHaveBeenCalledWith("c1", { action: "handed", suggestionId: "s0" });
+  t.done();
+  // The Terminal's dialog has no Do it here.
+  const u = mount();
+  await act(async () => u.q("native-cli-suggestion-open").click());
+  expect(u.q("native-cli-suggestion-here")).toBeNull();
+  u.done();
 });

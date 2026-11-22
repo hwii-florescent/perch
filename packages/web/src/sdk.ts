@@ -23,6 +23,7 @@ import { HostStateDot } from "./components/HostStateDot";
 import { InstructionsDialog } from "./components/InstructionsDialog";
 import { MemoryDialog } from "./components/MemoryDialog";
 import { SlashPopover } from "./components/SlashPopover";
+import DecisionsDialog from "./stock-ui/terminal-decisions/main";
 import { StatusDot } from "./components/StatusDot";
 import { WorktreeMenu as HostWorktreeMenu } from "./components/WorktreeMenu";
 import { button } from "./components/ui/button";
@@ -605,6 +606,8 @@ export function Layout({ node }: { node: Sdk.LayoutNode }): ReactElement {
 export { AgentIcon, CloseIcon, cn, ConfirmDialog, Dialog, HostStateDot, InstructionsDialog, MemoryDialog, menuPanel, PageIcon, TabDragLayer, useDismissOnOutsideClick, useZoom };
 // 1.9: the composer's autocomplete list (`stock:slash-popover`), as the chat draws it.
 export { SlashPopover };
+// 1.15: the Pending decisions dialog (`stock:terminal-decisions`), as the chat opens it from its chip.
+export { DecisionsDialog };
 export { nestSessions, pickFolder, useAddProject, useAddProjectRequest, useHosts, useNavigation, useSessionFolders };
 export { SDK_VERSION as version } from "./mod-runtime";
 // 1.8 settings: BEGIN (the Settings pages' shared parts, `sdkSettings.ts`)
@@ -639,7 +642,7 @@ export function sdkSurface(): typeof Sdk {
   terminals: terminalRecords, useTerminals, readTerminal, fetchTerminal, sendToTerminal, layoutTree, focus: focusInfo, useModData,
   useNotifications, iconButton: ICON_BUTTON, useAgentChoices, shortcutFor, menuDividerClass: menuDivider,
   useWorkspaceFiles, CodeEditor, FileAsset: WorkspaceFileAsset, MarkdownPreview: WorkspaceMarkdownPreview, FileEntryMenu, Chevron, assetKind, shortcutLabel, tip,
-  useNativeChat, Markdown: ChatMarkdown, CopyButton, Layout, useBrowserPages, BrowserPage, SlashPopover,
+  useNativeChat, Markdown: ChatMarkdown, CopyButton, Layout, useBrowserPages, BrowserPage, SlashPopover, DecisionsDialog,
   glassClass: glass, tapButtonClass: TAP_BUTTON, GearIcon, PlusIcon, EllipsisIcon,
   // 1.8 settings: BEGIN
   ...settingsSurface,

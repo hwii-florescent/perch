@@ -197,14 +197,14 @@ The command fails when any copy of the current revision failed.
 - The core keeps the last 256 reports and 16 open questions. Past that it drops
   the oldest. A screen's reports go when it disconnects.
 
-## API reference (1.14)
+## API reference (1.15)
 
 The full signatures and field docs are in `perch-sdk.d.ts`; this lists what each
 export is for.
 
 ### `version: string`
 
-This page's SDK version, as semver (`"1.14.0"`). 1.1 added `assetUrl`,
+This page's SDK version, as semver (`"1.15.0"`). 1.1 added `assetUrl`,
 `useInstance` and `useInstanceState`; 1.2 the status bar, tab strip and pane
 header surface; 1.3 navigation (the sidebar); 1.4 resources (the Git review,
 `useResourceState`, and the terminal, layout and focus queries); 1.5 files, the
@@ -222,7 +222,8 @@ pin or this device's order changes (`terminal.pin`, `terminal.order`), so a copy
 screens' props, with no export added: the header gets `onOpenTools`, the switcher `chatMode`, `onChatMode` and `onOpenSettings`, the
 panes `session` (`content` is now the drawer's tool), and the files screen is always given its `explorer`; 1.11
 adds `Submenu`, a menu row that opens a list of choices beside the menu (hover, click or keyboard). 1.12 adds
-the review's diff (`DiffView`). 1.13 adds `tip(label, command)`. 1.14 adds `formatPath(path, max?, home?)` and `useHome(hostId?)`.
+the review's diff (`DiffView`). 1.13 adds `tip(label, command)`. 1.14 adds `formatPath(path, max?, home?)` and `useHome(hostId?)`. 1.15 adds `DecisionsDialog`, the Pending decisions dialog
+(`stock:terminal-decisions`) the chat opens from its chip, with held messages and Do it here.
 
 ### `useKeybindings(): KeybindEntry[]`
 
@@ -582,6 +583,10 @@ the phone-size notice are stock screens: `stock:start`, `stock:editor-menu`,
 - `SlashPopover(props: SlashPopoverProps)`: the composer's autocomplete list,
   as the chat draws it. It is the route, so a copy of `stock:chat` uses the
   person's chosen popover too.
+- `DecisionsDialog(props: DecisionsDialogProps)` (1.15): the Pending decisions
+  dialog, as the chat opens it: waiting suggested tasks (Approve, Cancel, their
+  details, Approve all, Cancel all), and with `inbound` the messages held for the
+  session's person (Deliver, Discard, Deliver all). The core decides each answer.
 - What each does stays Perch's whatever copy shows:
   - **Start** (`kind`: `connecting`, `home`, `workspace`, `cli`): a session
     starts on the right host, in the chosen place or this session resumed in

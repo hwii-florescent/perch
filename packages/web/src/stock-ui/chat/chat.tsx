@@ -1,6 +1,7 @@
-//! The native chat's presentation (`stock:chat`): the toolbar, find, the message list (messages, run rows, sender
-//! cards, subagent rosters, turn diffs, the changed files, receipts, request cards, the pending send), the docked
-//! tasks, held messages, suggestion cards, the family strip and the composer (autocomplete, attachments, recall,
+//! The native chat's presentation (`stock:chat`): find, the message list (messages, run rows, sender rows, subagent
+//! rosters, turn diffs, the changed files, receipt rows, the "now" line, request cards, the pending send), the chip row
+//! (the agent's tasks; Pending decisions, which opens the decisions dialog with suggested tasks and held messages), the
+//! control bar without the input lease and the composer (autocomplete, attachments, recall,
 //! the add menu, folder, mode/model/effort pickers, context ring, send/stop). The chat itself is Perch's
 //! (`useNativeChat`): the transcript, the CLI's input lease, the draft and its operation id, the send in flight,
 //! answers, option changes and stop all have one owner there, so a reload or a clone of this screen never drops a
@@ -8,8 +9,8 @@
 //! What is this view's own (the caret, recall, find, the scroll position, the full-access confirmation) starts
 //! over when it is remounted.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { cn, ConfirmDialog, CopyButton, Markdown, SlashPopover, useNativeChat, type NativeUiMessage, type NativeUiSubagentGroup, type NativeUiTurnDiff } from "@perch/sdk";
-import { CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look";
+import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, SlashPopover, useNativeChat, type NativeUiMessage, type NativeUiSubagentGroup, type NativeUiTurnDiff } from "@perch/sdk";
+import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look";
 import { sentPrompts, stepRecall, type RecallPosition } from "./recall";
 import { sendState } from "./sendState";
 import { AddMenu, type AddMenuEntry } from "./AddMenu";
@@ -17,11 +18,9 @@ import { Attachments } from "./Attachments";
 import { ChangedFiles } from "./ChangedFiles";
 import { FIND_MARK, RunRow, type FindMark } from "./RunRow";
 import { FindBar, MessageRail } from "./FindBar";
-import { DockedTasks } from "./DockedTasks";
-import { FamilyStrip } from "./FamilyStrip";
+import { ChipRow } from "./ChipRow";
+import { nowLine } from "./nowLine";
 import { SenderCard, senderTitle } from "./SenderCard";
-import { HeldMessages } from "./HeldMessages";
-import { SuggestionCards } from "./SuggestionCards";
 import { TurnDiffRollup } from "./TurnDiffRollup";
 import { OlderHistoryRow } from "./OlderHistoryRow";
 import { ModelPicker, OptionLabels, type OptionChange } from "./OptionLabels";
@@ -49,6 +48,8 @@ export const NativeMessage = memo(function NativeMessage({ message, streaming, t
 }, (before, after) => before.streaming === after.streaming && before.turn === after.turn && before.find === after.find && before.fileLinkScope?.workspaceId === after.fileLinkScope?.workspaceId && before.fileLinkScope?.hostId === after.fileLinkScope?.hostId && (before.message === after.message || JSON.stringify(before.message) === JSON.stringify(after.message)));
 
 const PROVIDER_NAME: Record<string, string> = { omp: "OMP", claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+/** Who asks, in a request card's heading. */
+const ASKER: Record<string, string> = { omp: "OMP", claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
 
 /** `providerId` is the agent being shown; `terminalProviderId` is what owns the PTY and leases when
  * that differs: an agent typed into a Terminal tab runs under the tab's own `terminal` runtime. */
@@ -67,6 +68,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   const atBottom = useRef(true);
   const [showBottom, setShowBottom] = useState(false);
   const [confirmFull, setConfirmFull] = useState(false);
+  const [decisions, setDecisions] = useState(false);
   useEffect(() => { if (atBottom.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [snapshot, outbox]);
   useEffect(() => {
     const el = field.current;
@@ -147,13 +149,12 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     // `/name` only means a command at the start of a message, so the shortcut needs an empty draft.
     ...(menu.slashCommands ? [{ id: "slash", label: "Slash commands", detail: text ? "Clear the message to start with /" : "Commands and skills", disabled: text !== "", run: () => { nextCaret.current = 1; chat.edit("/"); setCaret(1); field.current?.focus(); } }] : []),
   ];
-  const label = !connected ? "Reconnecting…" : exited ? "CLI exited" : !snapshot ? "Connecting to CLI…" : waiting ? "Waiting for you" : snapshot.running ? "Working" : "Ready";
+  const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
+  // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
+  const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
+  const decisionCount = waitingTasks + chat.inbound.state.held.length;
   return <div className="native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]" data-testid="native-cli-chat" data-provider={providerId} data-native-pid={snapshot?.pid} data-native-session={snapshot?.providerSessionId} tabIndex={-1}
     onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") { event.preventDefault(); setFind((value) => value ?? ""); } }}>
-    <div className="terminal__toolbar flex-wrap">
-      <span role="status">{label}</span>
-      {!controlling && <button type="button" className="ml-auto" disabled={!chat.canTakeControl} onClick={() => void chat.takeControl()}>Take control</button>}
-    </div>
     {find !== null && <FindBar query={find} onQuery={(value) => { setFind(value); setFindIndex(0); }} count={hits.length} index={hits.length ? ((findIndex % hits.length) + hits.length) % hits.length : 0}
       onStep={(delta) => setFindIndex((value) => value + delta)} onClose={() => { setFind(null); field.current?.focus(); }} />}
     <div className={cn("chat__list-container", CHAT_LIST_CONTAINER)}>
@@ -165,7 +166,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         </div>
           : snapshot?.canLoadOlder ? <OlderHistoryRow older={chat.older} />
           : snapshot?.truncated && <p className={HINT}>Showing recent messages. The complete conversation remains in the CLI.</p>}
-        {snapshot && !snapshot.messages.length && <p className={HINT}>Start a conversation with {PROVIDER_NAME[providerId] ?? "Pi"}. You can switch to CLI at any time.</p>}
+        {snapshot && !snapshot.messages.length && <p className={HINT}>Start a conversation with {PROVIDER_NAME[providerId] ?? "Pi"}.</p>}
         {blocks.slice(from).map((block) => {
           const row = block.kind === "run" ? <RunRow key={block.id} run={block} find={mark(block.id)} />
             : block.sender && messages.get(block.id) ? <SenderCard key={block.id} envelope={block.sender} blockId={block.id} turn={block.turn} onOpen={chat.openSession} />
@@ -175,11 +176,21 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
           const groups = rosters.get(block.id);
           return diffs?.length || groups?.length ? <Fragment key={block.id}>{row}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}</Fragment> : row;
         })}
-        {snapshot?.transcript?.working && <div className={cn(HINT, "px-1")} aria-live="polite" data-testid="native-cli-working">{snapshot.transcript.working}</div>}
         {lastTurn && chat.workspaceId && <ChangedFiles turn={lastTurn} load={chat.loadTurnDiff} />}
         <Receipts items={receipts} />
-        {snapshot?.request ? <RequestCard request={snapshot.request} canAnswer={controlling && connected} answering={chat.answering} onAnswer={(key) => void chat.answer(key)} keepFocus={text.length > 0} />
+        {chat.ranCommand && !error && <div className={ROW} role="status" data-testid="native-cli-command-ran"><span className="min-w-0 truncate">Ran <code>{chat.ranCommand}</code> in the CLI. Its output is in Terminal.</span>
+          <button type="button" className={cn(buttonClass({ size: "sm" }), "ml-auto")} onClick={chat.dismissRanCommand}>Dismiss</button></div>}
+        {/* How the CLI stands now; nothing while it is ready (the send button says so). */}
+        {now && <div className={cn("flex min-w-0 items-center gap-1.5 px-1.5 text-[12px]", now.tone === "needs" ? "text-yellow" : now.tone === "alert" ? "text-red" : "text-subtext-0")}
+          role={now.tone === "alert" ? "alert" : "status"} aria-live={now.tone === "alert" ? undefined : "polite"} data-testid="native-cli-now" data-tone={now.tone}>
+          <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", now.tone === "needs" ? "bg-yellow" : now.tone === "alert" ? "bg-red" : "bg-accent")} />
+          <span className="shrink-0">{now.text}</span>
+          {now.detail && <><span aria-hidden className="opacity-60">·</span><span className="min-w-0 truncate" data-testid="native-cli-working">{now.detail}</span></>}
+        </div>}
+        {snapshot?.request ? <RequestCard request={snapshot.request} canAnswer={controlling && connected} answering={chat.answering} onAnswer={(key) => void chat.answer(key)} keepFocus={text.length > 0} asker={ASKER[providerId] ?? "The CLI"} />
           : waiting && <WaitingNotice />}
+        {/* The outbox is where queue actions (Send now, Edit, Remove) go once Perch can read the CLI's queue back
+            (ROADMAP "queue cards"); a person's message's hover actions, beside Copy, are where Rewind goes. Neither is built. */}
         {/* A slash draft may be a terminal command rather than a message: show it only once the reply says it was a message (Orca suppresses these bubbles too). */}
         {outbox && !(outbox.phase === "sending" && outbox.text.trimStart().startsWith("/")) && <article className={messageClass("user", outbox.phase === "unconfirmed" ? "opacity-70" : undefined)} data-native-outbox={outbox.phase}>
           <div className="message__text">{outbox.text}</div>
@@ -192,15 +203,9 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
       </div>
       {showBottom && <button className={cn("scroll-bottom-pill", SCROLL_PILL)} type="button" onClick={() => { atBottom.current = true; setShowBottom(false); if (list.current) list.current.scrollTop = list.current.scrollHeight; }}>↓ Bottom</button>}
     </div>
-    {chat.ranCommand && !error && <div className={cn(HINT, "flex flex-wrap items-center gap-2 px-3 py-1")} role="status" data-testid="native-cli-command-ran">Ran <code>{chat.ranCommand}</code> in the CLI. Its output is in CLI view.
-      <button type="button" onClick={chat.dismissRanCommand}>Dismiss</button></div>}
     {error && <div className="terminal__cli-error" role="alert">{error} {!snapshot && !exited && <button type="button" onClick={chat.reconnect}>Reconnect UI</button>}</div>}
-    {snapshot?.transcript?.tasks && <DockedTasks list={snapshot.transcript.tasks} />}
-    <HeldMessages state={chat.inbound.state} canAct={controlling && connected} onOpen={chat.openSession} onAct={chat.inbound.act} />
-    <SuggestionCards cards={chat.suggestions.cards} canAct={controlling && connected} onOpen={chat.openSession} onSendHere={chat.suggestions.sendHere} onAct={chat.suggestions.act} />
-    <FamilyStrip rows={chat.family.rows} onRefresh={chat.family.refresh} onOpen={chat.openSession} onAct={chat.family.act}
-      unavailable={controlling && connected ? undefined : "Take control of this chat to act on a sub-session"} />
     <div className="shrink-0 px-4 pt-1 pb-3">
+    <ChipRow tasks={snapshot?.transcript?.tasks} decisions={decisionCount} onDecisions={() => setDecisions(true)} />
     <form className={cn("chat__input relative", CHAT_COLUMN, CHAT_INPUT)} onSubmit={(event) => { event.preventDefault(); if (sendable.action === "stop") void chat.stop(); else void chat.send(); }}
       onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
       onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); void chat.attach(Array.from(event.dataTransfer.files)); } }}>
@@ -229,12 +234,16 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (!sendable.disabled && sendable.action !== "stop") void chat.send(event.altKey); }
           else if (event.key === "Escape" && snapshot?.running && controlling) { event.preventDefault(); void chat.stop(); }
         }} />
-      <div className="flex items-center gap-2 px-2 pt-1 pb-2">
+      {!controlling ? <div className="flex min-h-10 items-center gap-2 px-4 pt-1 pb-2 text-[12px] text-subtext-0" data-testid="native-cli-control-bar">
+        <span className="min-w-0 flex-1 truncate">{chat.inputElsewhere ? "Viewing · another view is typing in this agent" : "Viewing"}</span>
+        <button type="button" className={buttonClass({ size: "sm", variant: "soft" })} disabled={!chat.canTakeControl} onClick={() => void chat.takeControl()}>Take control</button>
+      </div>
+      : <div className="flex items-center gap-2 px-2 pt-1 pb-2">
         <input ref={picker} type="file" multiple hidden data-testid="native-cli-file-input" onChange={(event) => { void chat.attach(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
         <AddMenu entries={addEntries} disabled={!canCompose} />
         {chat.folder && <span className="flex min-w-0 max-w-[9rem] items-center gap-1 px-1 text-[12px] text-subtext-0" title={chat.folder.path} data-testid="native-cli-folder"><FolderIcon size={13} className="shrink-0" /><span className="truncate">{chat.folder.name}</span></span>}
         <OptionLabels options={snapshot?.options} change={optionChange} only="mode" />
-        <span className={cn(HINT, "min-w-0 flex-1 truncate")}>{controlling ? (chat.uploading ? "Uploading…" : "") : chat.inputElsewhere ? "Another view is typing in this agent" : "Viewing agent"}</span>
+        <span className={cn(HINT, "min-w-0 flex-1 truncate")}>{chat.uploading ? "Uploading…" : ""}</span>
         {snapshot?.model && (optionChange && snapshot.options?.pickers?.some((option) => option.id === "model")
           ? <span className="native-cli-chat__model" data-model={snapshot.model}><ModelPicker options={snapshot.options} change={optionChange} /></span>
           : <span className="native-cli-chat__model max-w-[14rem] truncate text-[12px] text-subtext-0" title={snapshot.model} data-model={snapshot.model}>{snapshot.options?.model ?? snapshot.model}</span>)}
@@ -246,9 +255,11 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
             ? <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>
             : <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>}
         </button>
-      </div>
+      </div>}
     </form>
     </div>
+    {decisions && decisionCount > 0 && <DecisionsDialog cards={chat.suggestions.cards} canAct={controlling && connected} onAct={chat.suggestions.act} onClose={() => { setDecisions(false); field.current?.focus(); }}
+      inbound={{ state: chat.inbound.state, act: chat.inbound.act, onOpen: chat.openSession }} onSendHere={chat.suggestions.sendHere} />}
     {confirmFull && <ConfirmDialog message="Full access lets the agent edit any file and run commands, with network access, without asking you. It applies to this session only." confirmLabel="Allow full access"
       onCancel={() => setConfirmFull(false)} onConfirm={() => { setConfirmFull(false); void chat.options?.change("mode", "full-access"); }} />}
   </div>;

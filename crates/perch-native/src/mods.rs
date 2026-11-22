@@ -176,6 +176,10 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/chat/chat/chat.js"),
     ),
     (
+        "chat/chat/ChipRow.js",
+        include_str!("../mods/chat/chat/ChipRow.js"),
+    ),
+    (
         "chat/chat/ContextRing.js",
         include_str!("../mods/chat/chat/ContextRing.js"),
     ),
@@ -184,24 +188,12 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/chat/chat/DiffCard.js"),
     ),
     (
-        "chat/chat/DockedTasks.js",
-        include_str!("../mods/chat/chat/DockedTasks.js"),
-    ),
-    (
         "chat/chat/editRows.js",
         include_str!("../mods/chat/chat/editRows.js"),
     ),
     (
-        "chat/chat/FamilyStrip.js",
-        include_str!("../mods/chat/chat/FamilyStrip.js"),
-    ),
-    (
         "chat/chat/FindBar.js",
         include_str!("../mods/chat/chat/FindBar.js"),
-    ),
-    (
-        "chat/chat/HeldMessages.js",
-        include_str!("../mods/chat/chat/HeldMessages.js"),
     ),
     (
         "chat/chat/icons.js",
@@ -214,6 +206,10 @@ pub const STOCK: &[(&str, &str)] = &[
     (
         "chat/chat/main.js",
         include_str!("../mods/chat/chat/main.js"),
+    ),
+    (
+        "chat/chat/nowLine.js",
+        include_str!("../mods/chat/chat/nowLine.js"),
     ),
     (
         "chat/chat/OlderHistoryRow.js",
@@ -246,10 +242,6 @@ pub const STOCK: &[(&str, &str)] = &[
     (
         "chat/chat/SubagentRoster.js",
         include_str!("../mods/chat/chat/SubagentRoster.js"),
-    ),
-    (
-        "chat/chat/SuggestionCards.js",
-        include_str!("../mods/chat/chat/SuggestionCards.js"),
     ),
     (
         "chat/chat/transcript.js",

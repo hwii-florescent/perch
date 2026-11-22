@@ -35,6 +35,9 @@ export const WORKED_FOR =
   "[&>summary]:before:inline-block [&>summary]:before:size-[0.4rem] [&>summary]:before:shrink-0 [&>summary]:before:[border-right:1.3px_solid_currentColor] [&>summary]:before:[border-bottom:1.3px_solid_currentColor] [&>summary]:before:[transform:rotate(-45deg)] [&>summary]:before:content-[''] [&>summary]:before:[transition:transform_0.15s_ease] " +
   "[&[open]>summary]:before:[transform:rotate(45deg)] " +
   "[&_pre]:m-[0.2rem_0_0.3rem_1.2rem] [&_pre]:max-h-72 [&_pre]:overflow-auto [&_pre]:rounded-ui [&_pre]:bg-surface-0 [&_pre]:p-2 [&_pre]:text-[0.78rem] [&_pre]:text-fg";
+/** One quiet row of the transcript (a sender, a receipt, a command that ran): 13 px on a 24 px line, muted until
+ * hovered (DECISIONS 2026-11-21, chat redesign). */
+export const ROW = "flex min-h-6 min-w-0 items-center gap-2 rounded-ui px-1.5 text-[13px] text-subtext-0";
 /** `NativeCliChat`'s composer textarea: borderless, inherits the font, marks keyboard focus inside its box. */
 export const NATIVE_TEXTAREA = "box-border max-h-[30vh] min-h-[2.5rem] w-full resize-none overflow-y-auto rounded-soft bg-transparent px-4 pt-3 pb-1 text-inherit [border:0] [font:inherit] focus:outline-none";
 /** The composer's one round button: Send / Queue (accent) or Stop (neutral), in the same place. */

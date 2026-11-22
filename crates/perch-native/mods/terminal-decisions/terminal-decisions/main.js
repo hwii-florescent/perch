@@ -23,6 +23,10 @@ const NO_LEASE = "Another view holds this terminal's input. Take control of the 
 export function optionsLine(item) {
     return [item.agent, item.model, item.effort ? `effort ${item.effort}` : undefined, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
 }
+/** Who a held message is from. */
+export function senderLine(message) {
+    return [message.fromProvider, message.fromLabel && `“${message.fromLabel}”`].filter(Boolean).join(" ") || "another session";
+}
 /** A task's name in the list: the first line of its text. */
 export function nameOf(item) {
     return item.task.trim().split("\n")[0] || "Task";
@@ -31,7 +35,7 @@ export function nameOf(item) {
 export function rowsOf(cards) {
     return cards.flatMap((card) => card.items.filter((item) => item.state === "pending").map((item) => ({ card, item })));
 }
-function Details({ card, item, canAct, back, run }) {
+function Details({ card, item, canAct, back, run, here }) {
     const efforts = card.efforts ?? {};
     const [agent, setAgent] = useState(item.agent);
     const [model, setModel] = useState(item.model ?? "");
@@ -126,6 +130,14 @@ function Details({ card, item, canAct, back, run }) {
                         className: button({ size: "sm" }),
                         children: "Back"
                     }),
+                    here && _jsx("button", {
+                        type: "button",
+                        disabled: !canAct,
+                        "data-testid": "native-cli-suggestion-here",
+                        onClick: here,
+                        className: button({ size: "sm" }),
+                        children: "Do it here"
+                    }),
                     _jsx("button", {
                         type: "button",
                         disabled: !canAct,
@@ -147,16 +159,130 @@ function Details({ card, item, canAct, back, run }) {
         ]
     });
 }
-export default function TerminalDecisions({ cards, canAct, onAct, onClose }) {
+/** The held messages' section: each with its sender, text, Open, Deliver and Discard, and both for all when several wait.
+ * The core decides and says why it refused. */
+function Held({ held, canAct, act, onOpen }) {
+    const [busy, setBusy] = useState(false);
+    const [note, setNote] = useState("");
+    const off = !canAct || busy;
+    const answer = async (click) => {
+        setBusy(true);
+        setNote("");
+        try {
+            const result = await act(click);
+            if (result.outcome === "refused")
+                setNote(result.reason || "Perch refused");
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    return _jsxs("section", {
+        "aria-label": "Messages waiting for you",
+        className: "grid gap-1",
+        "data-testid": "native-cli-inbound",
+        children: [
+            _jsx("h3", {
+                className: "m-0 text-[0.8rem] font-semibold text-subtext-0",
+                children: "Messages waiting for you"
+            }),
+            _jsx("ul", {
+                className: "m-0 grid max-h-[40vh] list-none gap-1 overflow-y-auto p-0",
+                children: held.map((message) => _jsxs("li", {
+                    className: "grid gap-1 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem]",
+                    "data-testid": "native-cli-held",
+                    "data-held": message.id,
+                    children: [
+                        _jsxs("div", {
+                            className: "flex items-center gap-2",
+                            children: [
+                                _jsx("span", {
+                                    className: "min-w-0 flex-1 truncate text-subtext-0",
+                                    "data-testid": "native-cli-held-from",
+                                    children: senderLine(message)
+                                }),
+                                _jsx("button", {
+                                    type: "button",
+                                    "data-testid": "native-cli-held-open",
+                                    onClick: () => onOpen(message.fromSessionId),
+                                    className: button({ size: "sm" }),
+                                    children: "Open"
+                                }),
+                                _jsx("button", {
+                                    type: "button",
+                                    disabled: off,
+                                    "data-testid": "native-cli-held-deliver",
+                                    onClick: () => void answer({ action: "deliver", messageId: message.id }),
+                                    className: button({ size: "sm", variant: "soft" }),
+                                    children: "Deliver"
+                                }),
+                                _jsx("button", {
+                                    type: "button",
+                                    disabled: off,
+                                    "data-testid": "native-cli-held-discard",
+                                    onClick: () => void answer({ action: "discard", messageId: message.id }),
+                                    className: button({ size: "sm" }),
+                                    children: "Discard"
+                                })
+                            ]
+                        }),
+                        _jsxs("p", {
+                            className: "m-0 max-h-24 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]",
+                            "data-testid": "native-cli-held-text",
+                            children: [
+                                message.text,
+                                message.truncated ? " …" : ""
+                            ]
+                        })
+                    ]
+                }, message.id))
+            }),
+            note && _jsx("div", {
+                className: "text-[0.8rem] text-yellow",
+                role: "status",
+                "data-testid": "native-cli-inbound-note",
+                children: note
+            }),
+            held.length > 1 && _jsxs("div", {
+                className: "flex justify-end gap-2",
+                children: [
+                    _jsx("button", {
+                        type: "button",
+                        disabled: off,
+                        "data-testid": "native-cli-held-discard-all",
+                        onClick: () => void answer({ action: "discard_all" }),
+                        className: button({ size: "sm" }),
+                        children: "Discard all"
+                    }),
+                    _jsxs("button", {
+                        type: "button",
+                        disabled: off,
+                        "data-testid": "native-cli-held-deliver-all",
+                        onClick: () => void answer({ action: "deliver_all" }),
+                        className: button({ size: "sm", variant: "soft" }),
+                        children: [
+                            "Deliver all (",
+                            held.length,
+                            ")"
+                        ]
+                    })
+                ]
+            })
+        ]
+    });
+}
+export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbound, onSendHere }) {
     const [busy, setBusy] = useState(false);
     const [notes, setNotes] = useState({});
     const [selected, setSelected] = useState(null);
     const rowRefs = useRef([]);
     const rows = rowsOf(cards);
     const open = rows.find((row) => row.item.id === selected);
+    const held = inbound?.state.held ?? [];
+    const count = rows.length + held.length;
     // Nothing waits any more: the dialog has nothing left to say.
-    useEffect(() => { if (!rows.length)
-        onClose(); }, [rows.length, onClose]);
+    useEffect(() => { if (!count)
+        onClose(); }, [count, onClose]);
     const off = !canAct || busy;
     const say = (key, result) => {
         const ok = result.outcome === "started" || result.outcome === "dismissed" || result.outcome === "handed";
@@ -188,8 +314,24 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose }) {
             setBusy(false);
         }
     };
+    // Sent first and recorded after: a task that did not reach the lead stays waiting, with the reason.
+    const here = async (cardId, item) => {
+        if (!onSendHere)
+            return;
+        setBusy(true);
+        try {
+            const sent = await onSendHere(item.task);
+            if (!sent.ok)
+                setNotes((all) => ({ ...all, [item.id]: sent.reason || "The message was not sent" }));
+            else
+                say(item.id, await onAct(cardId, { action: "handed", suggestionId: item.id }));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
     return _jsxs(Dialog, {
-        title: open ? "Pending decision" : `Pending decisions (${rows.length})`,
+        title: open ? "Pending decision" : `Pending decisions (${count})`,
         onClose: onClose,
         testId: "terminal-decisions",
         children: [
@@ -209,102 +351,108 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose }) {
                         item: open.item,
                         canAct: !off,
                         back: () => setSelected(null),
-                        run: (click) => void act(open.item.id, open.card.id, { ...click, suggestionId: open.item.id })
-                    }, open.item.id)] }) : _jsxs(_Fragment, { children: [_jsx("ul", {
-                        className: "m-0 grid max-h-[50vh] list-none gap-1 overflow-y-auto p-0",
-                        "aria-label": "Pending decisions",
-                        children: rows.map(({ card, item }, index) => _jsxs("li", {
-                            ref: (el) => { rowRefs.current[index] = el; },
-                            tabIndex: 0,
-                            autoFocus: index === 0,
-                            "data-testid": "native-cli-suggestion",
-                            "data-suggestion": item.id,
-                            className: "flex items-center gap-2 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem] focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg",
-                            onKeyDown: (event) => {
-                                if (event.nativeEvent.isComposing)
-                                    return;
-                                if (event.key === "Enter" && event.target === event.currentTarget && !off) {
-                                    event.preventDefault();
-                                    void act(item.id, card.id, { action: "start", suggestionId: item.id });
-                                }
-                                else if (event.key === "ArrowDown") {
-                                    event.preventDefault();
-                                    rowRefs.current[index + 1]?.focus();
-                                }
-                                else if (event.key === "ArrowUp") {
-                                    event.preventDefault();
-                                    rowRefs.current[index - 1]?.focus();
-                                }
-                            },
-                            children: [
-                                _jsxs("button", {
-                                    type: "button",
-                                    title: item.task,
-                                    "data-testid": "native-cli-suggestion-open",
-                                    onClick: () => setSelected(item.id),
-                                    className: "grid min-w-0 flex-1 gap-0.5 text-left text-inherit [background:none] [border:0] [font:inherit]",
+                        run: (click) => void act(open.item.id, open.card.id, { ...click, suggestionId: open.item.id }),
+                        here: onSendHere ? () => void here(open.card.id, open.item) : undefined
+                    }, open.item.id)] }) : _jsxs(_Fragment, { children: [rows.length > 0 && _jsxs(_Fragment, { children: [_jsx("ul", {
+                                className: "m-0 grid max-h-[50vh] list-none gap-1 overflow-y-auto p-0",
+                                "aria-label": "Pending decisions",
+                                children: rows.map(({ card, item }, index) => _jsxs("li", {
+                                    ref: (el) => { rowRefs.current[index] = el; },
+                                    tabIndex: 0,
+                                    autoFocus: index === 0,
+                                    "data-testid": "native-cli-suggestion",
+                                    "data-suggestion": item.id,
+                                    className: "flex items-center gap-2 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem] focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg",
+                                    onKeyDown: (event) => {
+                                        if (event.nativeEvent.isComposing)
+                                            return;
+                                        if (event.key === "Enter" && event.target === event.currentTarget && !off) {
+                                            event.preventDefault();
+                                            void act(item.id, card.id, { action: "start", suggestionId: item.id });
+                                        }
+                                        else if (event.key === "ArrowDown") {
+                                            event.preventDefault();
+                                            rowRefs.current[index + 1]?.focus();
+                                        }
+                                        else if (event.key === "ArrowUp") {
+                                            event.preventDefault();
+                                            rowRefs.current[index - 1]?.focus();
+                                        }
+                                    },
                                     children: [
-                                        _jsx("span", {
-                                            className: "truncate",
-                                            "data-testid": "native-cli-suggestion-name",
-                                            children: nameOf(item)
+                                        _jsxs("button", {
+                                            type: "button",
+                                            title: item.task,
+                                            "data-testid": "native-cli-suggestion-open",
+                                            onClick: () => setSelected(item.id),
+                                            className: "grid min-w-0 flex-1 gap-0.5 text-left text-inherit [background:none] [border:0] [font:inherit]",
+                                            children: [
+                                                _jsx("span", {
+                                                    className: "truncate",
+                                                    "data-testid": "native-cli-suggestion-name",
+                                                    children: nameOf(item)
+                                                }),
+                                                notes[item.id] ? _jsx("span", {
+                                                    className: "truncate text-yellow",
+                                                    role: "status",
+                                                    "data-testid": "native-cli-suggestion-note",
+                                                    children: notes[item.id]
+                                                })
+                                                    : _jsx("span", {
+                                                        className: "truncate text-subtext-0",
+                                                        "data-testid": "native-cli-suggestion-options",
+                                                        children: optionsLine(item)
+                                                    })
+                                            ]
                                         }),
-                                        notes[item.id] ? _jsx("span", {
-                                            className: "truncate text-yellow",
-                                            role: "status",
-                                            "data-testid": "native-cli-suggestion-note",
-                                            children: notes[item.id]
+                                        _jsx("button", {
+                                            type: "button",
+                                            disabled: off,
+                                            "data-testid": "native-cli-suggestion-approve",
+                                            onClick: () => void act(item.id, card.id, { action: "start", suggestionId: item.id }),
+                                            className: button({ size: "sm", variant: "soft" }),
+                                            children: "Approve"
+                                        }),
+                                        _jsx("button", {
+                                            type: "button",
+                                            disabled: off,
+                                            "data-testid": "native-cli-suggestion-cancel",
+                                            onClick: () => void act(item.id, card.id, { action: "dismiss", suggestionId: item.id }),
+                                            className: button({ size: "sm" }),
+                                            children: "Cancel"
                                         })
-                                            : _jsx("span", {
-                                                className: "truncate text-subtext-0",
-                                                "data-testid": "native-cli-suggestion-options",
-                                                children: optionsLine(item)
-                                            })
                                     ]
-                                }),
-                                _jsx("button", {
-                                    type: "button",
-                                    disabled: off,
-                                    "data-testid": "native-cli-suggestion-approve",
-                                    onClick: () => void act(item.id, card.id, { action: "start", suggestionId: item.id }),
-                                    className: button({ size: "sm", variant: "soft" }),
-                                    children: "Approve"
-                                }),
-                                _jsx("button", {
-                                    type: "button",
-                                    disabled: off,
-                                    "data-testid": "native-cli-suggestion-cancel",
-                                    onClick: () => void act(item.id, card.id, { action: "dismiss", suggestionId: item.id }),
-                                    className: button({ size: "sm" }),
-                                    children: "Cancel"
-                                })
-                            ]
-                        }, item.id))
-                    }), notes.all && _jsx("div", {
-                        className: "text-[0.8rem] text-yellow",
-                        role: "status",
-                        "data-testid": "native-cli-suggestion-note",
-                        children: notes.all
-                    }), _jsxs("div", {
-                        className: "flex justify-end gap-2",
-                        children: [
-                            _jsx("button", {
-                                type: "button",
-                                disabled: off,
-                                "data-testid": "native-cli-suggestion-cancel-all",
-                                onClick: () => void all({ action: "dismiss" }),
-                                className: button({ size: "sm" }),
-                                children: "Cancel all"
-                            }),
-                            _jsx("button", {
-                                type: "button",
-                                disabled: off,
-                                "data-testid": "native-cli-suggestion-approve-all",
-                                onClick: () => void all({ action: "start_all" }),
-                                className: button({ size: "sm", variant: "soft" }),
-                                children: "Approve all"
-                            })
-                        ]
+                                }, item.id))
+                            }), notes.all && _jsx("div", {
+                                className: "text-[0.8rem] text-yellow",
+                                role: "status",
+                                "data-testid": "native-cli-suggestion-note",
+                                children: notes.all
+                            }), _jsxs("div", {
+                                className: "flex justify-end gap-2",
+                                children: [
+                                    _jsx("button", {
+                                        type: "button",
+                                        disabled: off,
+                                        "data-testid": "native-cli-suggestion-cancel-all",
+                                        onClick: () => void all({ action: "dismiss" }),
+                                        className: button({ size: "sm" }),
+                                        children: "Cancel all"
+                                    }),
+                                    _jsx("button", {
+                                        type: "button",
+                                        disabled: off,
+                                        "data-testid": "native-cli-suggestion-approve-all",
+                                        onClick: () => void all({ action: "start_all" }),
+                                        className: button({ size: "sm", variant: "soft" }),
+                                        children: "Approve all"
+                                    })
+                                ]
+                            })] }), inbound && held.length > 0 && _jsx(Held, {
+                        held: held,
+                        canAct: canAct,
+                        act: inbound.act,
+                        onOpen: inbound.onOpen
                     })] })
         ]
     });

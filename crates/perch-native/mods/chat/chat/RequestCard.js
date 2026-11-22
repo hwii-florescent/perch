@@ -1,12 +1,18 @@
 // RequestCard.tsx of Perch's stock screen "stock:chat", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
-import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
-import { useEffect, useRef, useState } from "react";
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@perch/sdk";
-const CARD = "flex flex-col gap-2 rounded-soft bg-surface-0 p-3 text-[0.85rem] outline-1 outline-solid outline-accent focus:outline-2";
-const OPTION = "flex w-full cursor-pointer items-baseline gap-2 rounded-ui bg-surface-1 px-2 py-1.5 text-left text-fg [border:0] [font:inherit] hover:bg-overlay-0 disabled:cursor-not-allowed disabled:opacity-50";
+import { CheckIcon } from "./icons.js";
+import { ROW } from "./look.js";
+// The one real card of the chat: a fill, no outline (it blocks the agent, so it earns a card; DECISIONS 2026-11-21).
+const CARD = "flex flex-col gap-2 rounded-soft bg-surface-0 p-3 text-[0.85rem] focus:outline-none";
+const OPTION = "flex w-full cursor-pointer items-baseline gap-2 rounded-ui bg-transparent px-2 py-1.5 text-left text-fg [border:0] [font:inherit] hover:bg-surface-1 disabled:cursor-not-allowed disabled:opacity-50";
+/** How to answer from the keyboard: the card's description and tooltip, not a visible line. */
+export const KEYS_HINT = "Press a number, or ↑↓ and Enter.";
 /** The permission prompt or question the CLI is waiting on. Number keys choose, or Up/Down then Enter; focus lands here so they work at once. */
-export function RequestCard({ request, canAnswer, answering, onAnswer, keepFocus }) {
+export function RequestCard({ request, canAnswer, answering, onAnswer, keepFocus, asker = "The CLI" }) {
     const card = useRef(null);
+    const hint = useId();
     // A new prompt takes focus, unless the user is mid-sentence in the composer.
     useEffect(() => { if (!keepFocus)
         card.current?.focus(); }, [request.id, keepFocus]);
@@ -21,6 +27,8 @@ export function RequestCard({ request, canAnswer, answering, onAnswer, keepFocus
         "data-request-id": request.id,
         role: "group",
         "aria-label": request.title || "The CLI is asking",
+        "aria-describedby": canAnswer ? hint : undefined,
+        title: canAnswer ? KEYS_HINT : undefined,
         tabIndex: -1,
         onKeyDown: (event) => {
             if (disabled || event.metaKey || event.ctrlKey || event.altKey)
@@ -46,6 +54,18 @@ export function RequestCard({ request, canAnswer, answering, onAnswer, keepFocus
             }
         },
         children: [
+            _jsxs("div", {
+                className: "flex items-center gap-2 text-[12px] text-subtext-0",
+                "data-testid": "native-cli-request-heading",
+                children: [
+                    _jsx("span", {
+                        "aria-hidden": true,
+                        className: "size-1.5 shrink-0 rounded-full bg-yellow"
+                    }),
+                    asker,
+                    " asks"
+                ]
+            }),
             request.title && _jsx("strong", {
                 className: "font-semibold",
                 children: request.title
@@ -59,7 +79,7 @@ export function RequestCard({ request, canAnswer, answering, onAnswer, keepFocus
                 className: "flex flex-col gap-1",
                 children: request.options.map((option, index) => _jsxs("button", {
                     type: "button",
-                    className: cn(OPTION, index === cursor && !disabled && "outline-1 outline-solid outline-accent"),
+                    className: cn(OPTION, index === cursor && !disabled && "bg-surface-1"),
                     "aria-current": index === cursor || undefined,
                     onMouseEnter: () => setCursor(index),
                     disabled: disabled,
@@ -67,7 +87,7 @@ export function RequestCard({ request, canAnswer, answering, onAnswer, keepFocus
                     onClick: () => onAnswer(option.key),
                     children: [
                         _jsx("kbd", {
-                            className: "shrink-0 rounded-[0.25rem] bg-surface-1 px-1.5 text-[0.75rem] text-subtext-0",
+                            className: "shrink-0 rounded-[0.25rem] bg-surface-1 px-1.5 text-[12px] text-subtext-0",
                             children: option.key
                         }),
                         _jsxs("span", {
@@ -83,14 +103,15 @@ export function RequestCard({ request, canAnswer, answering, onAnswer, keepFocus
                     ]
                 }, option.key))
             }),
-            !canAnswer ? _jsx("span", {
+            canAnswer && _jsx("span", {
+                id: hint,
+                className: "sr-only",
+                children: KEYS_HINT
+            }),
+            !canAnswer && _jsx("span", {
                 className: "text-[12px] text-subtext-0",
                 children: "Take control to answer here, or answer in Terminal."
             })
-                : _jsx("span", {
-                    className: "text-[12px] text-subtext-0",
-                    children: "Press a number, or \u2191\u2193 and Enter."
-                })
         ]
     });
 }
@@ -103,14 +124,34 @@ export function WaitingNotice() {
         children: "The CLI is waiting for you. Switch to Terminal to answer."
     });
 }
-/** What the user chose, kept under the transcript once the CLI moves on. */
+/** What the user chose, kept in the transcript as one row each once the CLI moves on. */
 export function Receipts({ items }) {
     if (!items.length)
         return null;
     return _jsx("ul", {
-        className: "m-0 flex list-none flex-col gap-1 p-0 text-[12px] text-subtext-0",
+        className: "m-0 flex list-none flex-col p-0",
         "aria-label": "Answered prompts",
         "data-testid": "native-cli-receipts",
-        children: items.map((item) => _jsxs("li", { children: ["Answered \u201C", item.label, "\u201D", item.title ? ` — ${item.title}` : ""] }, item.id))
+        children: items.map((item) => _jsxs("li", {
+            className: ROW,
+            children: [
+                _jsx(CheckIcon, {
+                    size: 13,
+                    className: "shrink-0 text-green"
+                }),
+                _jsxs("span", {
+                    className: "min-w-0 truncate",
+                    children: [
+                        "Answered \u201C",
+                        item.label,
+                        "\u201D",
+                        item.title && _jsxs(_Fragment, { children: [" \u2014 ", _jsx("span", {
+                                    className: "text-fg",
+                                    children: item.title
+                                })] })
+                    ]
+                })
+            ]
+        }, item.id))
     });
 }
