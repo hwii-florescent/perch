@@ -500,13 +500,22 @@ fn files_and_images_reach_the_core(
         .unwrap_err();
     assert!(refusal.to_string().contains("not a file"), "{refusal:#}");
 
-    // Through the view: dropped with Option held on a terminal the view takes for another
-    // computer's. The core has no such host, says so, and the view types nothing.
+    // Through the view: a terminal the view takes for another computer's is refused while the
+    // window's host list has no SSH host for it (as the web's `agentFileDrop.ts`), and the core
+    // is never asked. With such a host listed and Option held the files go to the core, which
+    // has no such host, says so, and the view types nothing.
     h.wait("the session to be listed", |h| h.attention(&id).is_some());
     h.show_tab(&id);
     h.wait("the shell", |h| h.ready(&id));
     h.view_cx(&id, |v, cx| {
         v.set_host("nowhere");
+        assert!(!v.drop_files(std::slice::from_ref(&file), true, cx));
+        assert!(
+            v.drop_notice().is_some_and(|n| n.contains("configured SSH host")),
+            "{:?}",
+            v.drop_notice()
+        );
+        v.set_scp_host(true);
         assert!(v.drop_files(std::slice::from_ref(&file), true, cx));
     });
     h.wait("the core's answer", |h| {
