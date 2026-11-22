@@ -2,7 +2,7 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { CloseIcon } from "@perch/sdk";
+import { CloseIcon, useAttachmentPreview } from "@perch/sdk";
 /** An object URL that lives exactly as long as the component using it (created and revoked in one effect, so a
  * remount or a double effect run never leaves a revoked URL behind). */
 function useObjectUrl(file) {
@@ -15,8 +15,7 @@ function useObjectUrl(file) {
     return url;
 }
 /** The picture full size over the page. Escape, a click anywhere or Close dismisses it. */
-function Lightbox({ file, name, onClose }) {
-    const url = useObjectUrl(file);
+function Lightbox({ url, name, onClose }) {
     useEffect(() => {
         const onKey = (event) => { if (event.key === "Escape") {
             event.stopPropagation();
@@ -76,11 +75,59 @@ function ImageTile({ item, file, onRemove }) {
                 children: _jsx(CloseIcon, { size: 10 })
             }),
             open && _jsx(Lightbox, {
-                file: file,
+                url: url,
                 name: item.name,
                 onClose: () => setOpen(false)
             })
         ]
+    });
+}
+/** A picture sent with a message, in the person's bubble: a thumbnail that opens in the same lightbox as the composer's. One the core no
+ * longer has is its name, as a file is in the composer. */
+function Picture({ picture }) {
+    const url = useAttachmentPreview(picture.path);
+    const [open, setOpen] = useState(false);
+    if (url === null)
+        return _jsx("li", {
+            className: "flex max-w-[14rem] items-center rounded-ui bg-surface-1 px-2 py-0.5 text-[0.78rem] text-subtext-0",
+            title: picture.path,
+            "data-testid": "chat-message-picture-missing",
+            children: _jsx("span", {
+                className: "min-w-0 truncate",
+                children: picture.name
+            })
+        });
+    return _jsxs("li", {
+        className: "size-20 shrink-0",
+        children: [
+            _jsx("button", {
+                type: "button",
+                className: "size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]",
+                title: `${picture.name}, click to preview`,
+                "aria-label": `Preview ${picture.name}`,
+                "data-testid": "chat-message-picture",
+                onClick: () => setOpen(true),
+                children: url && _jsx("img", {
+                    src: url,
+                    alt: "",
+                    className: "size-full object-cover"
+                })
+            }),
+            open && url && _jsx(Lightbox, {
+                url: url,
+                name: picture.name,
+                onClose: () => setOpen(false)
+            })
+        ]
+    });
+}
+/** The pictures a person sent with a message, above its text. */
+export function MessagePictures({ pictures }) {
+    return _jsx("ul", {
+        className: "m-0 mb-1.5 flex list-none flex-wrap items-center gap-2 p-0",
+        "aria-label": "Pictures",
+        "data-testid": "chat-message-pictures",
+        children: pictures.map((picture) => _jsx(Picture, { picture: picture }, picture.path))
     });
 }
 /** Staged files above the textarea; each is removable until it is sent. Pictures are thumbnails you can open, other files a chip. */

@@ -83,6 +83,31 @@ impl Workspace {
         answer
     }
 
+    /// The picture the core staged at `path` (a sent message's attachment, `NativeUiAttachment::path`), fetched from
+    /// the core's `upload` route into `previews` (the chat's own data folder, the only place outside its folder a
+    /// screen's `<img>` reads): the answer is the file it was written to, or why there is none.
+    pub(crate) fn chat_picture(
+        &mut self,
+        path: String,
+        previews: std::path::PathBuf,
+    ) -> futures::channel::oneshot::Receiver<Result<Value, String>> {
+        let (reply, answer) = futures::channel::oneshot::channel();
+        let Some(core) = self.core() else {
+            let _ = reply.send(Err("Perch cannot reach its core.".into()));
+            return answer;
+        };
+        std::thread::spawn(move || {
+            let _ = reply.send(
+                crate::mods::chat_files::saved_picture(&previews, &path, |max| {
+                    core.fetch_picture(&path, max)
+                })
+                .map(|file| json!(file.to_string_lossy()))
+                .map_err(|error| format!("{error:#}")),
+            );
+        });
+        answer
+    }
+
     /// The chat tab `id` shows instead of its terminal, as the web's `AgentPane` decides: the computer's view is Chat
     /// (`settings.chatMode`), its core can show an agent's conversation (`agent.ui.get`) and the agent in it has one
     /// (`native_ui::supported`, what the core's manifests say). The props of the `chat` screen; None for the terminal.

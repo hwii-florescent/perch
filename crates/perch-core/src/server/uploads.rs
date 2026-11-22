@@ -100,6 +100,43 @@ pub(super) async fn attachment_upload(
         .into_response()
 }
 
+/// `GET {base}upload?path=<absolute path>`: a picture this core staged (an attachment's copy under
+/// `~/.perch/uploads`, or a pasted one under `~/.perch/clipboard-images`), for a message's thumbnail. Same gate as
+/// the upload it answers; anything else, a path outside those two folders included, is 404 and never read.
+pub(super) async fn attachment_preview(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> axum::response::Response {
+    if let Err(status) = authorize_request(&state, &peer, &headers, &params) {
+        return (status, "device access denied").into_response();
+    }
+    let Some(path) = params.get("path") else {
+        return (StatusCode::BAD_REQUEST, "a picture's path is required").into_response();
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    picture_response(std::path::Path::new(&home), path).await
+}
+
+async fn picture_response(home: &std::path::Path, path: &str) -> axum::response::Response {
+    let Some((file, kind)) = crate::uploads::staged_picture(home, path) else {
+        return (StatusCode::NOT_FOUND, "no such staged picture").into_response();
+    };
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => (
+            [
+                (axum::http::header::CONTENT_TYPE, kind),
+                (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
+                (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "no such staged picture").into_response(),
+    }
+}
+
 fn remote_host(
     state: &AppState,
     params: &HashMap<String, String>,
@@ -148,4 +185,32 @@ fn remote_host(
         ));
     }
     Ok(Some(host))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_staged_picture_is_served_with_its_type_and_anything_else_is_not_found() {
+        let home =
+            std::env::temp_dir().join(format!("perch-picture-route-{}", uuid::Uuid::new_v4()));
+        let staged = home.join(".perch/uploads/s1");
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("shot.png"), b"png-bytes").unwrap();
+        std::fs::write(home.join("secret.png"), b"secret").unwrap();
+        let ok = picture_response(&home, &staged.join("shot.png").to_string_lossy()).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(ok.headers()["content-type"], "image/png");
+        assert_eq!(ok.headers()["x-content-type-options"], "nosniff");
+        let body = axum::body::to_bytes(ok.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"png-bytes");
+        for path in [home.join("secret.png"), staged.join("missing.png")] {
+            let denied = picture_response(&home, &path.to_string_lossy()).await;
+            assert_eq!(denied.status(), StatusCode::NOT_FOUND, "{}", path.display());
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

@@ -1145,6 +1145,19 @@ pub struct NativeUiMessage {
     /// `structuredPatch`), which carry true file line numbers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_patch: Option<NativeUiEditPatch>,
+    /// On a `user` message: the pictures the person sent with it, each the file the core staged for it
+    /// (`GET {base}upload?path=` serves it). A picture with no known staged file is not listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<NativeUiAttachment>>,
+}
+
+/// A picture sent with a message: where the core staged it (under `~/.perch/uploads` or
+/// `~/.perch/clipboard-images`) and its file name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUiAttachment {
+    pub path: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

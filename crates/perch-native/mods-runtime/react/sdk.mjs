@@ -411,6 +411,7 @@ export { FileIcon, GitMarker, assetKind };
 // The native chat (`stock:chat`): the web's own `useNativeChat`, on the native `chat/` modules (`build.mjs` maps the
 // web's `ws`, `store`, `nativeUi`, `agentTerminals`, `attachments` and `gitReviewStore` to them).
 export { useNativeChat } from "../../../../packages/web/src/chatSession.ts";
+export { useAttachmentPreview } from "./chat/attachments.mjs";
 export { CopyButton } from "../../../../packages/web/src/views/nativeChat/CopyButton.tsx";
 export { default as SlashPopover } from "../../../../packages/web/src/stock-ui/slash-popover/main.tsx";
 let chatMarkdownKeys = 0;

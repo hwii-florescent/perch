@@ -86,6 +86,7 @@ async fn a_loopback_caller_needs_a_token_on_every_route() {
     for (method, path) in [
         ("POST", "/clipboard-image?ext=png"),
         ("POST", "/upload"),
+        ("GET", "/upload?path=/etc/hosts.png"),
         ("GET", "/workspace-file"),
     ] {
         assert_eq!(http(address, method, path, &[]).await.0, 401, "{path}");
@@ -110,6 +111,14 @@ async fn a_loopback_caller_needs_a_token_on_every_route() {
             415
         );
         assert_eq!(http(address, "POST", "/upload", &headers).await.0, 400);
+        // A staged picture is served by the same route; a path with no picture behind it is not read.
+        assert_eq!(http(address, "GET", "/upload", &headers).await.0, 400);
+        assert_eq!(
+            http(address, "GET", "/upload?path=/etc/hosts.png", &headers)
+                .await
+                .0,
+            404
+        );
         assert_eq!(
             http(address, "GET", "/workspace-file", &headers).await.0,
             400

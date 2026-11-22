@@ -847,7 +847,9 @@ pub async fn run(
         // buffered-extractor default on this route.
         .route(
             &upload_path,
-            post(uploads::attachment_upload).layer(axum::extract::DefaultBodyLimit::disable()),
+            post(uploads::attachment_upload)
+                .layer(axum::extract::DefaultBodyLimit::disable())
+                .get(uploads::attachment_preview),
         )
         .route(&pair_path, get(pair_status).post(pair_claim))
         .route(&format!("{base_path}local-login"), get(local_login))

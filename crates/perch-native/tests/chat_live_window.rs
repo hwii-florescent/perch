@@ -178,6 +178,37 @@ fn texts(h: &mut Harness, session: &str, role: &str) -> Vec<String> {
         .collect()
 }
 
+/// The colour drawn at window point `at`.
+fn pixel(h: &mut Harness, at: gpui::Point<gpui::Pixels>) -> [u8; 3] {
+    h.draw();
+    h.cx.update_window(h.window.into(), |_, window: &mut Window, _| {
+        let scale = window.scale_factor();
+        let image = window.render_to_image().unwrap();
+        let p = image.get_pixel(
+            (f32::from(at.x) * scale) as u32,
+            (f32::from(at.y) * scale) as u32,
+        );
+        [p[0], p[1], p[2]]
+    })
+    .unwrap()
+}
+
+/// Saves the window as `<PERCH_NATIVE_SHOT_DIR>/<name>.png`, when that is set.
+fn shot(h: &mut Harness, name: &str) {
+    let Some(dir) = std::env::var_os("PERCH_NATIVE_SHOT_DIR") else {
+        return;
+    };
+    h.draw();
+    let image =
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, _| {
+            window.render_to_image().unwrap()
+        })
+        .unwrap();
+    image
+        .save(Path::new(&dir).join(format!("{name}.png")))
+        .unwrap();
+}
+
 fn screen_ok(h: &mut Harness) {
     let error = h.ws(|ws, cx| ws.screen_error("chat", cx));
     assert!(error.is_none(), "the chat screen failed: {error:?}");
@@ -401,6 +432,56 @@ fn window(rig: &mut Rig) {
     });
     let asked = texts(&mut h, &session, "user").join("\n");
     assert!(asked.contains("/uploads/"), "the message carries the core's staged paths: {asked}");
+    screen_ok(&mut h);
+    // The person's message shows the picture they sent, not the CLI's "[attachment in CLI]": the core matched the
+    // picture to the file it staged, and the window fetched it from the core's upload route. It is there after the
+    // agent answered, and again after the chat is reopened.
+    let (_, messages) = chat(&mut h, &session);
+    let sent = messages
+        .iter()
+        .find(|m| m["attachments"].is_array())
+        .unwrap_or_else(|| panic!("a message with the picture: {messages:#?}"));
+    let (text, attachments) = (
+        sent["text"].as_str().unwrap_or(""),
+        sent["attachments"].as_array().unwrap(),
+    );
+    assert_eq!(attachments.len(), 1, "{sent:#?}");
+    assert!(
+        attachments[0]["path"]
+            .as_str()
+            .is_some_and(|p| p.contains("/.perch/uploads/") && p.ends_with("/image.png")),
+        "{sent:#?}"
+    );
+    assert!(
+        !text.contains("[attachment in CLI]") && !text.contains("[Image #"),
+        "the CLI's words for the picture are gone: {text}"
+    );
+    assert!(text.starts_with("What single colour"), "{text}");
+    // The thumbnail's box is there at once; the picture is drawn once the window has it from the core.
+    let shown = |h: &mut Harness| {
+        wait_long(h, "the sent picture's thumbnail", |h| {
+            count(h, "chat-message-picture") == 1 && {
+                let at = find(h, "chat-message-picture").unwrap().bounds.center();
+                pixel(h, at) == [230, 20, 20]
+            }
+        });
+    };
+    shown(&mut h);
+    shot(&mut h, "after-live-picture-bubble");
+    h.send(Order::UpdateSettings(json!({"chatMode": "cli"})));
+    h.wait("the terminal", |h| find(h, "chat-composer").is_none());
+    h.send(Order::UpdateSettings(json!({"chatMode": "ui"})));
+    h.wait("the chat again", |h| find(h, "chat-composer").is_some());
+    shown(&mut h);
+    shot(&mut h, "after-live-picture-reopened");
+    click(&mut h, "chat-message-picture");
+    let lightbox = find(&mut h, "native-cli-image-preview").expect("the picture opens full size");
+    assert_eq!(
+        pixel(&mut h, lightbox.bounds.center()),
+        [230, 20, 20],
+        "the enlarged view draws the picture"
+    );
+    h.press("escape");
     screen_ok(&mut h);
     // And the next message goes as usual.
     send(&mut h, "Reply with the single word after and nothing else.");

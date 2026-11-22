@@ -1,5 +1,5 @@
 // chat.tsx of Perch's stock screen "stock:chat", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
-import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+import { jsx as _jsx, Fragment as _Fragment, jsxs as _jsxs } from "react/jsx-runtime";
 //! The native chat's presentation (`stock:chat`): find, the message list (messages, run rows, sender rows, subagent
 //! rosters, turn diffs, the changed files, receipt rows, the "now" line, request cards, the pending send), the chip row
 //! (the agent's tasks; Pending decisions, which opens the decisions dialog with suggested tasks and held messages), the
@@ -16,7 +16,7 @@ import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_C
 import { sentPrompts, stepRecall } from "./recall.js";
 import { sendState } from "./sendState.js";
 import { AddMenu } from "./AddMenu.js";
-import { Attachments } from "./Attachments.js";
+import { Attachments, MessagePictures } from "./Attachments.js";
 import { ChangedFiles } from "./ChangedFiles.js";
 import { FIND_MARK, RunRow } from "./RunRow.js";
 import { FindBar, MessageRail } from "./FindBar.js";
@@ -58,10 +58,10 @@ export const NativeMessage = memo(function NativeMessage({ message, streaming, t
                 streaming: streaming,
                 fileLinks: fileLinkScope
             })
-                : _jsx("div", {
-                    className: "message__text",
-                    children: message.text
-                }),
+                : _jsxs(_Fragment, { children: [message.attachments?.length ? _jsx(MessagePictures, { pictures: message.attachments }) : null, (message.text || !message.attachments?.length) && _jsx("div", {
+                            className: "message__text",
+                            children: message.text
+                        })] }),
             message.error && _jsx("div", {
                 className: cn("message__error", MESSAGE_ERROR),
                 role: "alert",

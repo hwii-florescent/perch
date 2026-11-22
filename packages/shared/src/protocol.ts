@@ -76,6 +76,14 @@ export interface NativeUiMessage {
   isError?: boolean;
   /** On a `toolResult` of a file edit: the provider's resolved hunks (Claude's `structuredPatch`). */
   editPatch?: NativeUiEditPatch;
+  /** On a `user` message: the pictures the person sent with it, each the file the core staged for it
+   * (`GET {base}upload?path=` serves it). A picture with no known staged file is not listed. */
+  attachments?: NativeUiAttachment[];
+}
+/** A picture sent with a message: where the core staged it and its file name. */
+export interface NativeUiAttachment {
+  path: string;
+  name: string;
 }
 export interface NativeUiEditPatch {
   filePath?: string;

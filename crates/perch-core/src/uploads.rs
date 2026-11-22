@@ -26,6 +26,50 @@ fn uploads_root() -> PathBuf {
     Path::new(&home).join(".perch").join("uploads")
 }
 
+const PICTURE_TYPES: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("bmp", "image/bmp"),
+];
+/// The largest picture served back (the clipboard route's cap).
+pub const MAX_PICTURE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// The picture at `path` if it is a file this core staged for an attachment: under `<home>/.perch/uploads` or
+/// `<home>/.perch/clipboard-images` once symlinks and `..` are resolved, with a picture extension (never SVG)
+/// and within [`MAX_PICTURE_BYTES`]. Returns where it is and its media type; None for anything else, so a path
+/// outside those folders is never read.
+pub fn staged_picture(home: &Path, path: &str) -> Option<(PathBuf, &'static str)> {
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return None;
+    }
+    let file = fs::canonicalize(path).ok()?;
+    let kind = file
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .and_then(|ext| {
+            PICTURE_TYPES
+                .iter()
+                .find(|(name, _)| ext.eq_ignore_ascii_case(name))
+        })?
+        .1;
+    let staged = ["uploads", "clipboard-images"]
+        .iter()
+        .filter_map(|folder| fs::canonicalize(home.join(".perch").join(folder)).ok())
+        .any(|root| file.starts_with(root));
+    let metadata = fs::metadata(&file).ok()?;
+    (staged && metadata.is_file() && metadata.len() <= MAX_PICTURE_BYTES).then_some((file, kind))
+}
+
+/// `staged_picture` under this process's `$HOME`.
+pub fn staged_picture_here(path: &str) -> Option<(PathBuf, &'static str)> {
+    let home = std::env::var("HOME").ok()?;
+    staged_picture(Path::new(&home), path)
+}
+
 /// Reduce a client-supplied filename to something safe to join onto a
 /// directory: basename only, `[A-Za-z0-9._-]` kept, everything else folded to
 /// `_`. That removes `/` and neutralizes `..`, so the result can never escape
@@ -230,6 +274,67 @@ mod tests {
         // component are gone before sanitisation even runs.
         assert_eq!(sanitize_filename("a;rm -rf /shot.png"), "shot.png");
         assert_eq!(sanitize_filename("a;rm$(x).png"), "a_rm__x_.png");
+    }
+
+    #[test]
+    fn only_a_picture_in_the_two_staging_folders_is_a_staged_picture() {
+        let home =
+            std::env::temp_dir().join(format!("perch-staged-picture-{}", uuid::Uuid::new_v4()));
+        let (uploads, clips) = (
+            home.join(".perch/uploads/s1"),
+            home.join(".perch/clipboard-images"),
+        );
+        for dir in [&uploads, &clips, &home.join("elsewhere")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let put = |path: PathBuf, bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let upload = put(uploads.join("shot.PNG"), b"png");
+        let clip = put(clips.join("a.jpg"), b"jpg");
+        let canonical = |path: &str| fs::canonicalize(path).unwrap();
+        assert_eq!(
+            staged_picture(&home, &upload),
+            Some((canonical(&upload), "image/png"))
+        );
+        assert_eq!(
+            staged_picture(&home, &clip),
+            Some((canonical(&clip), "image/jpeg"))
+        );
+        // Not a picture, not in the folders, not absolute, not there, or out of them by `..` or a link.
+        assert_eq!(
+            staged_picture(&home, &put(uploads.join("notes.txt"), b"x")),
+            None
+        );
+        assert_eq!(
+            staged_picture(&home, &put(uploads.join("logo.svg"), b"<svg/>")),
+            None
+        );
+        let outside = put(home.join("elsewhere/shot.png"), b"png");
+        assert_eq!(staged_picture(&home, &outside), None);
+        assert_eq!(staged_picture(&home, "s1/shot.PNG"), None);
+        assert_eq!(
+            staged_picture(&home, &uploads.join("gone.png").to_string_lossy()),
+            None
+        );
+        let dotted = format!("{}/../../elsewhere/shot.png", uploads.display());
+        assert_eq!(staged_picture(&home, &dotted), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, clips.join("link.png")).unwrap();
+            assert_eq!(
+                staged_picture(&home, &clips.join("link.png").to_string_lossy()),
+                None
+            );
+        }
+        let big = uploads.join("big.png");
+        fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_PICTURE_BYTES + 1)
+            .unwrap();
+        assert_eq!(staged_picture(&home, &big.to_string_lossy()), None);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[tokio::test]

@@ -243,6 +243,11 @@ Terminal-specific contracts:
   remote cleanup; successful remote files are retained (no remote sweep), and
   a core crash may leave partial remote staging. Never overwrite project files
   or fall back locally when the remote is unavailable.
+  The same `upload` route answers `GET ?path=` with a picture the core staged (under
+  `~/.perch/uploads` or `~/.perch/clipboard-images` after symlinks and `..` resolve; PNG, JPEG, GIF,
+  WebP or BMP up to 10 MiB, never SVG; 404 for anything else): it is a sent message's thumbnail in the
+  Chat (`NativeUiMessage.attachments`, which the core fills only when Claude's own `[Image: source:]`
+  row names a file there for every image of the prompt).
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support

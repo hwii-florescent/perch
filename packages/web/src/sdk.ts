@@ -75,6 +75,7 @@ import { newId } from "./ids";
 import { modData } from "./modData";
 import { useResourceState } from "./resourceState";
 import { useNativeChat } from "./chatSession";
+import { useAttachmentPreview } from "./attachments";
 import { ChatMarkdown } from "./views/nativeChat/ChatMarkdown";
 import { CopyButton } from "./views/nativeChat/CopyButton";
 import { scopeSessionId, workspaceRecord } from "./terminalScope";
@@ -479,7 +480,7 @@ export function useHome(hostId?: string): string | undefined {
 // 1.5: the native chat (`stock:chat`). Its state and actions are `chatSession.ts`'s; agent text goes only through
 // the fixed `Markdown` (DOMPurify, `perch-ui` as data, links that never navigate Perch).
 export { ChatMarkdown as Markdown } from "./views/nativeChat/ChatMarkdown";
-export { CopyButton, useNativeChat };
+export { CopyButton, useNativeChat, useAttachmentPreview };
 
 export { terminalRecords as terminals } from "./modApp";
 /** `terminals()`, again whenever sessions, terminals, hosts, focus, a pin or this device's order change. */
@@ -642,7 +643,7 @@ export function sdkSurface(): typeof Sdk {
   terminals: terminalRecords, useTerminals, readTerminal, fetchTerminal, sendToTerminal, layoutTree, focus: focusInfo, useModData,
   useNotifications, iconButton: ICON_BUTTON, useAgentChoices, shortcutFor, menuDividerClass: menuDivider,
   useWorkspaceFiles, CodeEditor, FileAsset: WorkspaceFileAsset, MarkdownPreview: WorkspaceMarkdownPreview, FileEntryMenu, Chevron, assetKind, shortcutLabel, tip,
-  useNativeChat, Markdown: ChatMarkdown, CopyButton, Layout, useBrowserPages, BrowserPage, SlashPopover, DecisionsDialog,
+  useNativeChat, useAttachmentPreview, Markdown: ChatMarkdown, CopyButton, Layout, useBrowserPages, BrowserPage, SlashPopover, DecisionsDialog,
   glassClass: glass, tapButtonClass: TAP_BUTTON, GearIcon, PlusIcon, EllipsisIcon,
   // 1.8 settings: BEGIN
   ...settingsSurface,

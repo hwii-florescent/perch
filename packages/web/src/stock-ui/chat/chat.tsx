@@ -14,7 +14,7 @@ import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_C
 import { sentPrompts, stepRecall, type RecallPosition } from "./recall";
 import { sendState } from "./sendState";
 import { AddMenu, type AddMenuEntry } from "./AddMenu";
-import { Attachments } from "./Attachments";
+import { Attachments, MessagePictures } from "./Attachments";
 import { ChangedFiles } from "./ChangedFiles";
 import { FIND_MARK, RunRow, type FindMark } from "./RunRow";
 import { FindBar, MessageRail } from "./FindBar";
@@ -41,7 +41,10 @@ export const NativeMessage = memo(function NativeMessage({ message, streaming, t
   if (message.role === "system") return <div className={cn(HINT, "text-center py-1")} data-native-role="system" data-testid="native-cli-status-row" data-native-turn={turn} data-block-id={message.id}>{message.text}</div>;
   return <article className={messageClass(message.role === "user" ? "user" : "assistant", FIND_MARK[find ?? "none"])} data-native-role={message.role} data-native-turn={turn} data-block-id={message.id}>
     {message.role === "assistant" ? <Markdown text={message.text} streaming={streaming} fileLinks={fileLinkScope} />
-      : <div className="message__text">{message.text}</div>}
+      : <>
+        {message.attachments?.length ? <MessagePictures pictures={message.attachments} /> : null}
+        {(message.text || !message.attachments?.length) && <div className="message__text">{message.text}</div>}
+      </>}
     {message.error && <div className={cn("message__error", MESSAGE_ERROR)} role="alert">{message.error}</div>}
     {message.text && !streaming && <CopyButton text={message.text} className={message.role === "user" ? MESSAGE_COPY_USER : MESSAGE_COPY_ASSISTANT} />}
   </article>;

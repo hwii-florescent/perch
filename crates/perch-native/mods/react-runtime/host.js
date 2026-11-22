@@ -506,6 +506,8 @@ export function copyFor(cx, screen) {
     pasteData: () => perch.chatClipboard(),
     droppedFiles: (paths) => perch.chatFiles(paths),
     chatUpload: (session, path) => perch.chatUpload(session, path),
+    // The picture the core staged for a sent message, as a copy the screen's `<img>` reads (`useAttachmentPreview`).
+    chatPicture: (path) => perch.chatPicture(path),
     filesDo: (action, workspaceId, ...args) => perch.filesDo(action, workspaceId, ...args),
     // `useGitReview`: one workspace's review from the window's Git store, read again only when it moved (a diff
     // can be 20,000 lines), and its actions run there. `diff` drives the review's diff engine by key.

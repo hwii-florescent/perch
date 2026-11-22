@@ -12,7 +12,8 @@
 //! injected "[Request interrupted by user]" user row becomes a `system` status row.
 use super::*;
 use crate::protocol::{
-    NativeUiContext, NativeUiEditHunk, NativeUiEditPatch, NativeUiMessage, NativeUiTool,
+    NativeUiAttachment, NativeUiContext, NativeUiEditHunk, NativeUiEditPatch, NativeUiMessage,
+    NativeUiTool,
 };
 use serde_json::Value;
 use std::{
@@ -599,6 +600,34 @@ fn text_only(content: &Value) -> bool {
 }
 
 fn messages(row: &Value) -> Vec<NativeUiMessage> {
+    messages_with(row, &[])
+}
+
+/// A prompt's picture sources, in order: Claude writes each pasted or dropped picture's path out of the prompt
+/// and into the companion row that follows it (`isMeta`, `turnCompanion`), as `[Image: source: <path>]` text.
+fn picture_sources(row: &Value) -> Vec<String> {
+    if row["turnCompanion"] != true {
+        return vec![];
+    }
+    let blocks = row["message"]["content"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    blocks
+        .iter()
+        .filter_map(|block| {
+            block["text"]
+                .as_str()?
+                .strip_prefix("[Image: source: ")?
+                .strip_suffix(']')
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// `messages`, with each image of a user row `pictures[n]` (its staged file, or None when it has none): a known
+/// picture is attached to the message and its `[Image #n]` chip taken out of the text; any other image keeps
+/// the "[attachment in CLI]" line.
+fn messages_with(row: &Value, pictures: &[Option<NativeUiAttachment>]) -> Vec<NativeUiMessage> {
     if row["isSidechain"] == true || row["isMeta"] == true {
         return vec![];
     }
@@ -631,6 +660,7 @@ fn messages(row: &Value) -> Vec<NativeUiMessage> {
     // An edit's input is the change itself, so it has its own room.
     let mut edit_budget = 48 * 1024usize;
     let mut edit_patch = edit_patch(row);
+    let mut picture = 0;
     if let Some(blocks) = raw["content"].as_array() {
         for (index, block) in blocks.iter().enumerate() {
             match block["type"].as_str().unwrap_or_default() {
@@ -672,12 +702,35 @@ fn messages(row: &Value) -> Vec<NativeUiMessage> {
                     edit_patch: edit_patch.take(),
                     ..Default::default()
                 }),
-                "image" | "document" => message.text.push_str("\n[attachment in CLI]"),
+                "image" => {
+                    let known = pictures.get(picture).cloned().flatten();
+                    // Claude numbers the chips of a row's images in order (`imagePasteIds`).
+                    let chip = row["imagePasteIds"].get(picture).and_then(Value::as_u64);
+                    picture += 1;
+                    match known {
+                        Some(known) => {
+                            if let Some(chip) = chip {
+                                message.text =
+                                    message.text.replacen(&format!("[Image #{chip}]"), "", 1);
+                            }
+                            message.attachments.get_or_insert_default().push(known);
+                        }
+                        None => message.text.push_str("\n[attachment in CLI]"),
+                    }
+                }
+                "document" => message.text.push_str("\n[attachment in CLI]"),
                 _ => {}
             }
         }
     }
-    if !message.text.is_empty() || !message.thinking.is_empty() || !message.tools.is_empty() {
+    if message.attachments.is_some() {
+        message.text = message.text.trim().to_string();
+    }
+    if !message.text.is_empty()
+        || !message.thinking.is_empty()
+        || !message.tools.is_empty()
+        || message.attachments.is_some()
+    {
         result.insert(0, message);
     }
     result
@@ -751,6 +804,17 @@ pub(super) const PAGE: usize = 200;
 pub(super) const MAX_WINDOW: usize = WINDOW + 2 * PAGE;
 
 fn transcript(path: &Path, session: &str, window: usize) -> anyhow::Result<History> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    transcript_in(path, session, window, home.as_deref())
+}
+
+/// `transcript`, with the home whose staging folders a sent picture is matched against (`uploads::staged_picture`).
+fn transcript_in(
+    path: &Path,
+    session: &str,
+    window: usize,
+    home: Option<&Path>,
+) -> anyhow::Result<History> {
     let scale = window.div_ceil(WINDOW);
     let max_tail = MAX_TAIL * scale as u64;
     let max_bytes = 192 * 1024 * scale;
@@ -770,6 +834,9 @@ fn transcript(path: &Path, session: &str, window: usize) -> anyhow::Result<Histo
     file.take(max_tail).read_to_end(&mut bytes)?;
     let mut nodes = HashMap::new();
     let mut leaf = String::new();
+    // A prompt's pictures: its user row (kept without the image data) and the sources its companion row names.
+    let mut sent: HashMap<String, (String, Value)> = HashMap::new();
+    let mut sources: HashMap<String, Vec<String>> = HashMap::new();
     for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
         if offset != 0 && index == 0 {
             continue;
@@ -779,6 +846,27 @@ fn transcript(path: &Path, session: &str, window: usize) -> anyhow::Result<Histo
         };
         if row["isSidechain"] == true || row["sessionId"].as_str().is_some_and(|id| id != session) {
             continue;
+        }
+        if let Some(prompt) = row["promptId"].as_str() {
+            let found = picture_sources(&row);
+            if !found.is_empty() {
+                sources.entry(prompt.to_string()).or_default().extend(found);
+            } else if row["type"] == "user"
+                && row["message"]["content"]
+                    .as_array()
+                    .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "image"))
+            {
+                let mut kept = row.clone();
+                if let Some(blocks) = kept["message"]["content"].as_array_mut() {
+                    for block in blocks.iter_mut().filter(|block| block["type"] == "image") {
+                        block["source"] = Value::Null;
+                    }
+                }
+                sent.insert(
+                    row["uuid"].as_str().unwrap_or_default().to_string(),
+                    (prompt.to_string(), kept),
+                );
+            }
         }
         if let Some(id) = row["uuid"].as_str() {
             leaf = id.to_string();
@@ -794,6 +882,32 @@ fn transcript(path: &Path, session: &str, window: usize) -> anyhow::Result<Histo
             );
         } else if let Some(id) = row["leafUuid"].as_str() {
             leaf = id.to_string();
+        }
+    }
+    // Each image of a prompt is its source's staged file. Only a prompt whose sources are as many as its images
+    // is matched, in order; one that is not (or whose file is not one the core staged) keeps today's text.
+    for (uuid, (prompt, row)) in sent {
+        let images = row["message"]["content"].as_array().map_or(0, |blocks| {
+            blocks
+                .iter()
+                .filter(|block| block["type"] == "image")
+                .count()
+        });
+        let Some(listed) = sources.get(&prompt).filter(|listed| listed.len() == images) else {
+            continue;
+        };
+        let pictures: Vec<Option<NativeUiAttachment>> = listed
+            .iter()
+            .map(|source| {
+                let (file, _) = crate::uploads::staged_picture(home?, source)?;
+                Some(NativeUiAttachment {
+                    path: file.to_string_lossy().into_owned(),
+                    name: file.file_name()?.to_string_lossy().into_owned(),
+                })
+            })
+            .collect();
+        if let Some(node) = nodes.get_mut(&uuid) {
+            node.1 = messages_with(&row, &pictures);
         }
     }
     let mut history = Vec::new();
@@ -1833,6 +1947,136 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// Claude 2.1.330's own rows (redacted) for a message sent from the chat with a pasted picture and a dropped
+    /// text file: the picture's path is taken out of the prompt, which keeps an `[Image #1]` chip, and named in the
+    /// companion row that follows; the text file's path stays in the prompt.
+    const PICTURE_AND_FILE: &str = include_str!("fixtures/claude-2.1.330-picture-and-file.jsonl");
+    const PICTURE_SESSION: &str = "00000000-0000-4000-8000-000000000330";
+
+    /// The fixture under a scratch home, with `stage` run on the staging folder first.
+    fn picture_history(
+        stage: impl FnOnce(&std::path::Path),
+        edit_rows: impl FnOnce(String) -> String,
+    ) -> (Removed, Vec<NativeUiMessage>, std::path::PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("perch-claude-picture-{}", uuid::Uuid::new_v4()));
+        // Symlinks resolved (macOS's temp folder is one), as the staged file's own path is.
+        fs::create_dir_all(dir.join("home")).unwrap();
+        let home = fs::canonicalize(dir.join("home")).unwrap();
+        let staging = home.join(".perch/uploads/7176f96d-144c-4d4e-ac17-c03792c28f85");
+        fs::create_dir_all(&staging).unwrap();
+        stage(&staging);
+        let rows = edit_rows(PICTURE_AND_FILE.replace("/Users/me", &home.to_string_lossy()));
+        let path = dir.join(format!("{PICTURE_SESSION}.jsonl"));
+        fs::write(&path, rows).unwrap();
+        let (history, _, _) = transcript_in(&path, PICTURE_SESSION, WINDOW, Some(&home)).unwrap();
+        (Removed(dir), history, staging)
+    }
+
+    #[test]
+    fn a_sent_picture_is_matched_to_the_file_staged_for_it_and_its_chip_goes() {
+        let (_dir, history, staging) = picture_history(
+            |staging| {
+                fs::write(staging.join("image.png"), b"png").unwrap();
+                fs::write(staging.join("notes.txt"), b"zebra-42").unwrap();
+            },
+            |rows| rows,
+        );
+        let sent = history
+            .iter()
+            .find(|m| m.role == "user" && m.attachments.is_some())
+            .expect("the picture's message");
+        assert_eq!(
+            sent.attachments,
+            Some(vec![NativeUiAttachment {
+                path: staging.join("image.png").to_string_lossy().into_owned(),
+                name: "image.png".into(),
+            }])
+        );
+        assert!(
+            sent.text
+                .starts_with("What single colour fills the attached picture"),
+            "{}",
+            sent.text
+        );
+        assert!(
+            sent.text.ends_with("/notes.txt"),
+            "the dropped file's path stays in the prompt: {}",
+            sent.text
+        );
+        assert!(
+            !sent.text.contains("[Image #1]") && !sent.text.contains("[attachment in CLI]"),
+            "{}",
+            sent.text
+        );
+        // The typed-only first prompt and the answers carry none.
+        assert_eq!(
+            history.iter().filter(|m| m.attachments.is_some()).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_sent_picture_with_no_known_staged_file_keeps_the_cli_text() {
+        let keeps = |history: &[NativeUiMessage]| {
+            let sent = history
+                .iter()
+                .find(|m| m.text.contains("What single colour"))
+                .unwrap();
+            assert!(sent.attachments.is_none(), "{sent:?}");
+            assert!(
+                sent.text.starts_with("[Image #1]What single colour"),
+                "{}",
+                sent.text
+            );
+            assert!(
+                sent.text.ends_with("\n[attachment in CLI]"),
+                "{}",
+                sent.text
+            );
+        };
+        // The file is gone (the staging folders are swept), or was never in a staging folder, or is not a picture.
+        keeps(
+            &picture_history(
+                |staging| fs::write(staging.join("notes.txt"), b"x").unwrap(),
+                |rows| rows,
+            )
+            .1,
+        );
+        keeps(
+            &picture_history(
+                |staging| fs::write(staging.join("image.png"), b"png").unwrap(),
+                |rows| {
+                    rows.replace(
+                        "/.perch/uploads/7176f96d-144c-4d4e-ac17-c03792c28f85/image.png]",
+                        "/elsewhere.png]",
+                    )
+                },
+            )
+            .1,
+        );
+        keeps(
+            &picture_history(
+                |staging| fs::write(staging.join("image.png"), b"png").unwrap(),
+                |rows| {
+                    rows.replace(
+                        "/uploads/7176f96d-144c-4d4e-ac17-c03792c28f85/image.png]",
+                        "/uploads/../../../.ssh/image.png]",
+                    )
+                },
+            )
+            .1,
+        );
+        // No companion row to name the source: never guessed.
+        keeps(
+            &picture_history(
+                |staging| fs::write(staging.join("image.png"), b"png").unwrap(),
+                |rows| rows.replace("\"turnCompanion\":true", "\"turnCompanion\":false"),
+            )
+            .1,
+        );
     }
 
     #[test]

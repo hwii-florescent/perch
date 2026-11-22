@@ -4,7 +4,9 @@
 //! connection (`Command::Exchange`); and switching the view to Terminal and back draws the same transcript again at
 //! once, with no new request for it. A picture pasted with Cmd+V and a file dropped from Finder on the transcript are
 //! staged with the core (`chatUpload`) and their staged paths go out with the next message (`agent.ui.prompt`), while
-//! a text paste still pastes text. `PERCH_NATIVE_SHOT_DIR` saves the composer with its attachments.
+//! a text paste still pastes text. A message the person sent with a picture shows it in their bubble (the core staged
+//! it; the window fetches it from the core's upload route) and opens it in the same lightbox as the composer's chip.
+//! `PERCH_NATIVE_SHOT_DIR` saves the composer with its attachments, and the bubble with its picture.
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{
@@ -238,6 +240,7 @@ fn main() {
     assert_eq!(rig.error(), None);
 
     attachments(&mut rig, &scratch);
+    message_pictures(&mut rig);
     println!("chat window: ok");
     let _ = std::fs::remove_dir_all(&scratch);
 }
@@ -334,4 +337,171 @@ fn attachments(rig: &mut Rig, scratch: &std::path::Path) {
         "the prompt carries the typed text and the staged paths, in order"
     );
     println!("chat attachments: ok");
+}
+
+/// A PNG of one colour, `size` pixels square.
+fn solid(size: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(size, size, image::Rgb(rgb))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
+/// A person's message sent with a picture shows the picture in its bubble: the core names the staged file
+/// (`attachments`), the window fetches it from the core's upload route into the chat's own data folder, and the
+/// thumbnail is drawn from that copy; a click opens the lightbox. A picture the core no longer has is its name. The
+/// picture arrives in one render of its own component, and drawing the chat again fetches nothing and runs no script.
+fn message_pictures(rig: &mut Rig) {
+    let fetched = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen = fetched.clone();
+    let unanswered = Rc::new(RefCell::new(Vec::new()));
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_asker(Rc::new(move |kind: &str, args: &Value| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            if kind == "chat.picture" {
+                let path = args["path"].as_str().unwrap().to_string();
+                seen.borrow_mut().push(path.clone());
+                if path.ends_with("/gone.png") {
+                    let _ = tx.send(Err("no such staged picture (404)".to_string()));
+                } else {
+                    // What the core serves: the staged picture, kept where the screen may read it.
+                    let folder = std::path::Path::new(args["previews"].as_str().unwrap())
+                        .join("staged-test");
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let file = folder.join("image.png");
+                    std::fs::write(&file, solid(64, [220, 20, 20])).unwrap();
+                    let _ = tx.send(Ok(json!(file.to_string_lossy())));
+                }
+            } else {
+                unanswered.borrow_mut().push(tx);
+            }
+            rx
+        }));
+        perch.flush(cx);
+    });
+    let sent = |text: &str, attachments: Value| {
+        let mut snapshot = transcript("");
+        snapshot["messages"][0]["text"] = json!(text);
+        if !attachments.is_null() {
+            snapshot["messages"][0]["attachments"] = attachments;
+        }
+        snapshot
+    };
+
+    // What the core sent before: the CLI's own words for a picture.
+    rig.feed(sent(
+        "[Image #1]What colour is it?\n[attachment in CLI]",
+        Value::Null,
+    ));
+    assert_eq!(
+        rig.count("chat-message-picture"),
+        0,
+        "a message with no known picture draws none"
+    );
+    rig.shot("before-chat-picture-text");
+
+    // After: the core names the picture it matched to the message.
+    let metrics = |rig: &mut Rig| rig.cx.update(|cx| cx.global::<WindowMods>().host.metrics());
+    let before = metrics(rig);
+    let picture = json!([{"path": "/staged/alpha/image.png", "name": "image.png"}]);
+    rig.feed(sent("What colour is it?", picture.clone()));
+    let spent = metrics(rig).since(&before);
+    assert_eq!(
+        rig.error(),
+        None,
+        "a picture draws within the chat's budgets"
+    );
+    assert_eq!(
+        fetched.borrow().clone(),
+        ["/staged/alpha/image.png"],
+        "the picture was fetched from the core once"
+    );
+    assert_eq!(
+        rig.count("chat-message-picture"),
+        1,
+        "the bubble has a thumbnail"
+    );
+    let thumb = rig.find("chat-message-picture").unwrap().bounds;
+    assert_eq!(
+        rig.pixel(thumb.center()),
+        [220, 20, 20],
+        "the thumbnail draws the sent picture"
+    );
+    assert!(
+        spent.script_renders() <= 3,
+        "the transcript's new message and the picture arriving cost {} script renders",
+        spent.script_renders()
+    );
+    rig.shot("after-chat-picture-bubble");
+
+    // The same lightbox as the composer's chip.
+    rig.click("chat-message-picture");
+    let lightbox = rig
+        .find("native-cli-image-preview")
+        .expect("the picture opens full size");
+    assert_eq!(
+        rig.pixel(lightbox.bounds.center()),
+        [220, 20, 20],
+        "the enlarged view draws the picture"
+    );
+    rig.shot("after-chat-picture-lightbox");
+    rig.press("escape");
+    assert_eq!(rig.count("native-cli-image-preview"), 0, "Escape closes it");
+
+    // The chat reopened (Terminal and back): the picture is there at once, with no new fetch and no script render
+    // for it beyond the transcript's own redraw.
+    let reopen = |rig: &mut Rig| {
+        rig.show(state("cli"));
+        assert_eq!(
+            rig.count("chat-message-picture"),
+            0,
+            "the terminal is shown"
+        );
+        let before = metrics(rig);
+        rig.show(state("ui"));
+        metrics(rig).since(&before).script_renders()
+    };
+    rig.feed(sent("What colour is it?", Value::Null));
+    let plain = reopen(rig);
+    rig.feed(sent("What colour is it?", picture));
+    let with_picture = reopen(rig);
+    assert_eq!(
+        fetched.borrow().len(),
+        1,
+        "the copy is kept: no second fetch"
+    );
+    let thumb = rig
+        .find("chat-message-picture")
+        .expect("the thumbnail is drawn again")
+        .bounds;
+    assert_eq!(rig.pixel(thumb.center()), [220, 20, 20]);
+    assert!(
+        with_picture <= plain,
+        "a picture costs the reopened chat no script render of its own: {with_picture} against {plain} without it"
+    );
+
+    // A picture the core no longer has is only its name; the message and its text stay.
+    rig.feed(sent(
+        "What colour is it?",
+        json!([{"path": "/staged/alpha/gone.png", "name": "gone.png"}]),
+    ));
+    assert_eq!(rig.error(), None);
+    assert_eq!(
+        rig.count("chat-message-picture-missing"),
+        1,
+        "the name stands where the picture was"
+    );
+    assert_eq!(
+        rig.count("chat-message-picture"),
+        0,
+        "no thumbnail for a picture that is gone"
+    );
+    assert_eq!(
+        rig.count("copy-message"),
+        2,
+        "both messages are still drawn"
+    );
+    println!("chat message pictures: ok");
 }

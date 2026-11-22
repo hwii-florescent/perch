@@ -40,6 +40,11 @@ export function getClipboardImageUploadUrl(ext: string): string {
   return `${window.location.origin}${getBasePath()}clipboard-image?ext=${encodeURIComponent(ext)}`;
 }
 
+/** `GET {base}upload?path=`: a picture the core staged, by the absolute path it gave back (a sent message's attachment). */
+export function getAttachmentPreviewUrl(path: string): string {
+  return `${window.location.origin}${getBasePath()}upload?path=${encodeURIComponent(path)}`;
+}
+
 /** The `{base}upload` HTTP endpoint (see server.rs's `attachment_upload`) —
  * one composer attachment per request, raw file bytes as the body, answering
  * `{"path": "/abs/path", "name": "sanitized.ext"}`. Without hostId, staging

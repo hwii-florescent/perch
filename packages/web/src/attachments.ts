@@ -13,7 +13,8 @@
  * staging file, then transfers it into a private folder on that SSH host.
  * Send the File itself so native fetch can stream it without an ArrayBuffer.
  */
-import { getAttachmentUploadUrl } from "./base";
+import { useEffect, useState } from "react";
+import { getAttachmentPreviewUrl, getAttachmentUploadUrl } from "./base";
 import { isRelayMode } from "./relay/transport";
 
 export interface StagedAttachment {
@@ -30,6 +31,30 @@ export interface StagedAttachment {
 export const MAX_ATTACHMENT_BYTES = 1024 * 1024 * 1024;
 // ponytail: the sealed relay buffers each request; stream its protocol before raising this cap.
 export const MAX_RELAY_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * A picture sent with a message, drawn from the file the core staged for it (`GET {base}upload?path=`, which reads
+ * only the upload and clipboard-image folders). The `<img>` source for `path`: `undefined` while it loads, `null`
+ * when the core has no such picture (it was swept, or is on another computer), else a URL that lives as long as
+ * the component using it.
+ */
+export function useAttachmentPreview(path: string): string | null | undefined {
+  const [url, setUrl] = useState<string | null>();
+  useEffect(() => {
+    let live = true;
+    let made: string | undefined;
+    setUrl(undefined);
+    fetch(getAttachmentPreviewUrl(path))
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        const blob = await res.blob();
+        if (live) { made = URL.createObjectURL(blob); setUrl(made); }
+      })
+      .catch(() => { if (live) setUrl(null); });
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [path]);
+  return url;
+}
 
 export async function uploadAttachment(sessionId: string, file: File, hostId?: string): Promise<StagedAttachment> {
   if (file.size === 0) throw new Error(`${file.name} is empty`);

@@ -6,8 +6,8 @@ import { sdkSurface } from "./sdk";
 describe("@perch/sdk", () => {
   // The public surface is versioned: adding or removing an export means changing this list and SDK_VERSION together
   // (a removal or an incompatible change is a new major), and docs/MOD-SDK.md with them.
-  it("exports exactly the 1.15 surface", async () => {
-    expect(SDK_VERSION).toBe("1.15.0");
+  it("exports exactly the 1.16 surface", async () => {
+    expect(SDK_VERSION).toBe("1.16.0");
     expect(Object.keys(sdkSurface()).sort()).toEqual([
       "AgentIcon", "BrowserPage", "Chevron", "CloseIcon", "CodeEditor", "ConfirmDialog", "CopyButton", "DecisionsDialog", "Dialog", "DiffView",
       "EllipsisIcon", "FileAsset", "FileEntryMenu", "FileIcon", "FolderBrowser", "GearIcon", "GitMarker", "HostStateDot", "InstructionsDialog",
@@ -19,7 +19,7 @@ describe("@perch/sdk", () => {
       "openBrowserTab", "openFileTab", "pickFolder", "readTerminal", "redeemUsageReset", "refreshUsage", "resetZoom",
       "rowActionClass", "runCommand", "segmentClass", "sendToTerminal", "settingsClass", "shortcutFor",
       "shortcutLabel", "startSession", "tabStateClass", "tapButtonClass", "terminals", "tip", "useAddProject", "useAddProjectRequest",
-      "useAgentChoices", "useBrowserPages", "useDismissOnOutsideClick", "useGitReview", "useHome", "useHosts", "useInstance",
+      "useAgentChoices", "useAttachmentPreview", "useBrowserPages", "useDismissOnOutsideClick", "useGitReview", "useHome", "useHosts", "useInstance",
       "useInstanceState", "useKeybindings", "useModData", "useNativeChat", "useNavigation", "useNewTabRequest",
       "useNotifications", "usePaneLook", "usePlanUsage", "useResourceState", "useSessionFolders", "useSettingsQuery",
       "useStatusLine", "useTerminals", "useWorkspaceFiles", "useWorkspaceTabs", "useZoom", "version",

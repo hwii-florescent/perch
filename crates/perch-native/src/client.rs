@@ -283,13 +283,26 @@ impl Core {
     /// `GET {base}workspace-file`: the bytes of `path` in a workspace, read by the core inside the
     /// workspace's confinement, refused past `max` bytes. Blocking: call it off the UI thread.
     pub fn fetch_file(&self, workspace_id: &str, path: &str, max: u64) -> Result<Vec<u8>> {
+        self.get(
+            &format!(
+                "workspace-file?workspaceId={}&path={}",
+                percent_encode(workspace_id),
+                percent_encode(path)
+            ),
+            max,
+        )
+    }
+
+    /// `GET {base}upload?path=`: the picture the core staged at `path` (an attachment's copy or a pasted one,
+    /// the only places it reads), for a message's thumbnail. Blocking: call it off the UI thread.
+    pub fn fetch_picture(&self, path: &str, max: u64) -> Result<Vec<u8>> {
+        self.get(&format!("upload?path={}", percent_encode(path)), max)
+    }
+
+    /// One blocking HTTP/1.1 GET of `target` under the core's base path, refused past `max` bytes.
+    fn get(&self, target: &str, max: u64) -> Result<Vec<u8>> {
         use std::io::{Read, Write};
-        let target = format!(
-            "{}workspace-file?workspaceId={}&path={}",
-            self.base_path,
-            percent_encode(workspace_id),
-            percent_encode(path)
-        );
+        let target = format!("{}{target}", self.base_path);
         let mut stream = std::net::TcpStream::connect(&self.authority)
             .with_context(|| format!("could not reach the core at {}", self.authority))?;
         stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
@@ -3073,6 +3086,27 @@ mod fetch_file_tests {
         .into_bytes();
         out.extend_from_slice(body);
         out
+    }
+
+    #[test]
+    fn fetch_picture_asks_the_upload_route_for_the_staged_path() {
+        let (core, served) = stub(answer("200 OK", b"\x89PNG bytes"));
+        assert_eq!(
+            core.fetch_picture("/home/me/.perch/uploads/s/a b.png", 1024)
+                .unwrap(),
+            b"\x89PNG bytes"
+        );
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with(
+                "GET /base/upload?path=%2Fhome%2Fme%2F.perch%2Fuploads%2Fs%2Fa%20b.png HTTP/1.1\r\n"
+            ),
+            "{request}"
+        );
+        assert!(
+            request.contains("Authorization: Bearer tok\r\n"),
+            "{request}"
+        );
     }
 
     #[test]

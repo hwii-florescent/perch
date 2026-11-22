@@ -1273,6 +1273,14 @@ declare module "@perch/sdk" {
     isError?: boolean;
     /** On a `toolResult` of a file edit: the provider's resolved hunks (Claude's `structuredPatch`). */
     editPatch?: NativeUiEditPatch;
+    /** On a `user` message: the pictures the person sent with it, each the file Perch staged for it. A picture with no
+     * known staged file is not listed (its message keeps the CLI's own text for it). */
+    attachments?: NativeUiAttachment[];
+  }
+  /** A picture sent with a message: where Perch staged it (draw it with `useAttachmentPreview`) and its file name. */
+  export interface NativeUiAttachment {
+    path: string;
+    name: string;
   }
   export interface NativeUiPickerChoice {
     value: string;
@@ -1710,6 +1718,12 @@ declare module "@perch/sdk" {
     findHits: string[];
     openSession(id: string): void;
   }
+  /**
+   * The `<img>` source of a picture sent with a message (`NativeUiAttachment.path`; 1.16): `undefined` while it loads,
+   * `null` when Perch has no such picture any more (staged files are swept), else a URL good for as long as the
+   * component using it. Only the files Perch itself staged for attachments can be drawn.
+   */
+  export function useAttachmentPreview(path: string): string | null | undefined;
   /**
    * A React hook: the native chat of `sessionId` with agent `providerId` (`terminalProviderId`: what owns its terminal,
    * when that differs). Call it once per chat view: it holds the CLI's terminal binding while mounted. `caret` drives

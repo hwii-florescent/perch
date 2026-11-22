@@ -40,8 +40,8 @@ fn media_type(path: &Path) -> &'static str {
     }
 }
 
-/// A new folder of its own under `previews`, after letting go of the copies older than [`KEEP`].
-fn fresh_folder(previews: &Path) -> Option<PathBuf> {
+/// Lets go of the copies under `previews` older than [`KEEP`].
+fn sweep(previews: &Path) {
     if let Ok(entries) = std::fs::read_dir(previews) {
         let now = SystemTime::now();
         for entry in entries.flatten() {
@@ -54,6 +54,40 @@ fn fresh_folder(previews: &Path) -> Option<PathBuf> {
             }
         }
     }
+}
+
+/// The copy under `previews` of the picture the core staged at `path` (a sent message's attachment), for its
+/// thumbnail: the same file every time for a path, so a chat opened again, or drawn again, does not fetch it twice.
+/// `fetch(max)` reads it from the core when there is no copy yet. Errors when the core has no such picture.
+pub fn saved_picture(
+    previews: &Path,
+    path: &str,
+    fetch: impl FnOnce(u64) -> anyhow::Result<Vec<u8>>,
+) -> anyhow::Result<PathBuf> {
+    // FNV-1a: a name for the path that is the same in every run.
+    let key = path.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    let name = Path::new(path)
+        .file_name()
+        .map_or_else(|| "picture".into(), |n| n.to_string_lossy().into_owned());
+    let folder = previews.join(format!("staged-{key:016x}"));
+    let copy = folder.join(name);
+    if copy.is_file() {
+        return Ok(copy);
+    }
+    sweep(previews);
+    let bytes = fetch(MAX_PREVIEW)?;
+    std::fs::create_dir_all(&folder)?;
+    let part = folder.join(".part");
+    std::fs::write(&part, bytes)?;
+    std::fs::rename(&part, &copy)?;
+    Ok(copy)
+}
+
+/// A new folder of its own under `previews`, after letting go of the copies older than [`KEEP`].
+fn fresh_folder(previews: &Path) -> Option<PathBuf> {
+    sweep(previews);
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -120,6 +154,43 @@ pub fn clipboard(cx: &App, previews: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_staged_picture_is_fetched_once_and_kept_under_a_name_that_is_the_same_each_time() {
+        let previews =
+            std::env::temp_dir().join(format!("perch-chat-picture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&previews);
+        let mut asked = 0;
+        let mut fetch = |bytes: &'static [u8]| {
+            asked += 1;
+            move |max: u64| {
+                assert_eq!(max, MAX_PREVIEW);
+                Ok(bytes.to_vec())
+            }
+        };
+        let path = "/home/me/.perch/uploads/s1/shot.png";
+        let first = saved_picture(&previews, path, fetch(b"one")).unwrap();
+        assert!(first.starts_with(&previews) && first.ends_with("shot.png"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        // Again (the chat drawn again, or opened after a restart): the copy, with no new fetch.
+        let again = saved_picture(&previews, path, |_| panic!("fetched twice")).unwrap();
+        assert_eq!(again, first);
+        // Another path (same file name) is another copy; a picture the core does not have leaves nothing behind.
+        let other = saved_picture(
+            &previews,
+            "/home/me/.perch/uploads/s2/shot.png",
+            fetch(b"two"),
+        )
+        .unwrap();
+        assert_ne!(other, first);
+        let gone = saved_picture(&previews, "/home/me/.perch/uploads/s3/gone.png", |_| {
+            anyhow::bail!("no such staged picture")
+        });
+        assert!(gone.is_err());
+        assert_eq!(std::fs::read_dir(&previews).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&previews);
+        assert_eq!(asked, 2);
+    }
 
     #[test]
     fn a_picture_gets_its_type_and_a_preview_copy_and_other_files_neither() {

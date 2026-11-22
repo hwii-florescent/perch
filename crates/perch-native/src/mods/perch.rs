@@ -838,7 +838,8 @@ impl Perch {
         let (viewer, viewer_id) = (self.clone(), id.clone());
         let parts = self.clone();
         let (taker, exchanger) = (self.clone(), self.clone());
-        let (pasted, dropped, uploader) = (self.clone(), self.clone(), self.clone());
+        let (pasted, dropped, uploader, picturer) =
+            (self.clone(), self.clone(), self.clone(), self.clone());
         module
             // A paste's and a drop's files (`chat_files`), and the upload that stages one with the core.
             .function("chatClipboard", move |_| {
@@ -872,6 +873,23 @@ impl Perch {
                         Ok(Ok(staged)) => Ok(to_host(&staged)),
                         Ok(Err(error)) => Err(HostError::new(error)),
                         Err(_) => Err(HostError::new("The upload stopped before the core answered.")),
+                    }
+                })
+            })
+            // The picture the core staged for a sent message, as a file the screen's `<img>` may read.
+            .async_function("chatPicture", move |args| {
+                let path = args.string(0)?.to_string();
+                let previews = picturer.chat_previews();
+                let asker = picturer.0.asker.borrow().clone();
+                let answer = match asker {
+                    Some(asker) => asker("chat.picture", &json!({ "path": path, "previews": previews })),
+                    None => picturer.bridge(move |ws, _| ws.chat_picture(path, previews))?,
+                };
+                Ok(async move {
+                    match answer.await {
+                        Ok(Ok(file)) => Ok(to_host(&file)),
+                        Ok(Err(error)) => Err(HostError::new(error)),
+                        Err(_) => Err(HostError::new("The picture's fetch stopped before the core answered.")),
                     }
                 })
             })
