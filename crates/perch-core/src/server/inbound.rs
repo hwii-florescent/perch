@@ -12,6 +12,13 @@ use super::*;
 use crate::agent_mail::{self, InboundMode};
 use crate::protocol::HeldMessage;
 
+/// What an `inbound.act` names: a held message, or one of a bot's posts and its edited text.
+pub(super) struct ActOn {
+    pub message_id: Option<String>,
+    pub post_id: Option<String>,
+    pub text: Option<String>,
+}
+
 /// Tell every client showing this session that its mode or its held messages changed.
 fn announce(app: &AppState, session_id: &str) {
     let _ = app
@@ -55,6 +62,11 @@ pub(super) fn handle_get(state: &Arc<ConnState>, request_id: String, session_id:
             .ok()
             .flatten()
             .is_some_and(|row| is_local(&row));
+        let posts = if local {
+            super::bot_engine::posts_for_lead(&state.app, &session_id)
+        } else {
+            Vec::new()
+        };
         let (mode, held, error) = if local {
             let mode = state.app.db.inbound_mode(&session_id).unwrap_or_default();
             let held = state
@@ -79,6 +91,7 @@ pub(super) fn handle_get(state: &Arc<ConnState>, request_id: String, session_id:
             mode: mode.as_str().to_string(),
             held,
             error,
+            posts,
         });
     });
 }
@@ -89,9 +102,10 @@ fn act(
     session_id: &str,
     action: &str,
     mode: Option<&str>,
-    message_id: Option<&str>,
+    on: &ActOn,
     generation: Option<u64>,
 ) -> Result<u32, String> {
+    let message_id = on.message_id.as_deref();
     let app = &state.app;
     let row = app
         .db
@@ -123,6 +137,11 @@ fn act(
         .is_some_and(|generation| super::crew_actions::holds_input_lease(state, &key, generation))
     {
         return Err("Take control of this chat before answering a held message".into());
+    }
+    // A bot's post: the outbox's Post (as edited) and Discard, and Retry.
+    if matches!(action, "post" | "discard_post" | "retry_post") {
+        let post = on.post_id.as_deref().ok_or("say which post")?;
+        return super::bot_engine::act_for_lead(app, session_id, post, action, on.text.as_deref());
     }
     let held = app
         .db
@@ -165,7 +184,7 @@ pub(super) fn handle_act(
     session_id: String,
     action: String,
     mode: Option<String>,
-    message_id: Option<String>,
+    on: ActOn,
     generation: Option<u64>,
 ) {
     let state = state.clone();
@@ -175,7 +194,7 @@ pub(super) fn handle_act(
             &session_id,
             &action,
             mode.as_deref(),
-            message_id.as_deref(),
+            &on,
             generation,
         );
         let (outcome, reason, count) = match &result {

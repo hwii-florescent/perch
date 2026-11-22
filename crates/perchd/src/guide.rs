@@ -93,6 +93,12 @@ pub const COMMANDS: &str = "
   perch inbox [--json]    What was sent to you and what you sent, with each receipt. Read-only;
                           it does not mark anything read.
   perch cancel <message>  Take back a message of yours while it is still queued.
+  perch reply [--file <path>] <text>
+                          For a bot and its sub-sessions only: Perch posts the text (and the
+                          file) now to where the message being answered came from; a
+                          sub-session's goes to the message its job was started for. A bot
+                          whose replies are held waits for its person to post it. Your final
+                          reply of a turn is posted without this.
   perch exec --on <host> [--cwd <dir>] [--timeout <seconds>] -- <command> [args...]
                           Run one program on a computer from Settings > Hosts, over that host's
                           ssh login (nothing is installed there), and print exactly its output;

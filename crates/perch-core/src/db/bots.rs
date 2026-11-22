@@ -2,7 +2,105 @@
 //! (`bot_secrets`: flags only; the values are in `crate::secrets`). A bot points at its lead
 //! session; deleting a bot leaves that session and its transcript alone.
 use super::*;
+use crate::bots::source::Event;
 use crate::protocol::{BotAllowEntry, BotDraft, BotSource};
+
+/// One message a bot's source delivered, kept once per (bot, source, the source's own id), so a
+/// restart or a catch-up that fetches it again changes nothing. `state`: `new` (not yet decided),
+/// `queued` (its mail, `mail_id`, waits for or reached the lead), `answered` (the turn it started
+/// ended and its reply was taken) or `refused` (the sender is not on the allowlist).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotEventRow {
+    pub id: String,
+    pub bot_id: String,
+    pub source: String,
+    pub event: Event,
+    pub state: String,
+    pub mail_id: Option<String>,
+    /// How many times it was queued: a mail that went stale with a lead that was replaced is queued
+    /// again for the bot's next lead, under a new key.
+    pub attempt: i64,
+    pub created_at: i64,
+}
+
+/// One post a bot made or holds, and its receipt: a reply, a job's report or a refusal note.
+/// `state`: `held` (in the outbox), `queued`, `posting` (claimed for one attempt), `posted`,
+/// `failed` (certainly not posted), `unconfirmed` (may have been), `discarded` or `empty` (the turn
+/// left no reply to post). Only a person's Retry moves a failed or unconfirmed post again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotPostRow {
+    pub id: String,
+    pub bot_id: String,
+    pub source: String,
+    pub thread_id: String,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub event_row: Option<String>,
+    pub mail_id: Option<String>,
+    pub kind: String,
+    pub text: String,
+    pub file: Option<String>,
+    pub state: String,
+    pub reason: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A post to keep.
+pub struct NewBotPost<'a> {
+    pub bot_id: &'a str,
+    pub event: &'a BotEventRow,
+    pub kind: &'a str,
+    pub text: &'a str,
+    pub file: Option<&'a str>,
+    pub state: &'a str,
+    pub reason: &'a str,
+}
+
+const EVENT_COLUMNS: &str = "id, bot_id, source, event_id, thread_id, sender_id, sender_name, text,
+     state, mail_id, attempt, created_at";
+
+fn event_of(row: &rusqlite::Row) -> rusqlite::Result<BotEventRow> {
+    Ok(BotEventRow {
+        id: row.get(0)?,
+        bot_id: row.get(1)?,
+        source: row.get(2)?,
+        event: Event {
+            event_id: row.get(3)?,
+            thread_id: row.get(4)?,
+            sender_id: row.get(5)?,
+            sender_name: row.get(6)?,
+            text: row.get(7)?,
+        },
+        state: row.get(8)?,
+        mail_id: row.get(9)?,
+        attempt: row.get(10)?,
+        created_at: row.get(11)?,
+    })
+}
+
+const POST_COLUMNS: &str = "p.id, p.bot_id, p.source, p.thread_id, p.sender_id, p.sender_name,
+     p.event_row, e.mail_id, p.kind, p.text, p.file, p.state, p.reason, p.created_at, p.updated_at";
+
+fn post_of(row: &rusqlite::Row) -> rusqlite::Result<BotPostRow> {
+    Ok(BotPostRow {
+        id: row.get(0)?,
+        bot_id: row.get(1)?,
+        source: row.get(2)?,
+        thread_id: row.get(3)?,
+        sender_id: row.get(4)?,
+        sender_name: row.get(5)?,
+        event_row: row.get(6)?,
+        mail_id: row.get(7)?,
+        kind: row.get(8)?,
+        text: row.get(9)?,
+        file: row.get(10)?,
+        state: row.get(11)?,
+        reason: row.get(12)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
+    })
+}
 
 /// One stored bot: the person's settings, its current lead, and the (source, slot) pairs that hold
 /// a secret.
@@ -68,6 +166,55 @@ impl HistoryDb {
                 slot TEXT NOT NULL,
                 set_at INTEGER NOT NULL,
                 PRIMARY KEY (bot_id, source, slot)
+             );
+             -- Where each source of a bot was last read up to.
+             CREATE TABLE IF NOT EXISTS bot_cursors (
+                bot_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                cursor TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (bot_id, source)
+             );
+             CREATE TABLE IF NOT EXISTS bot_events (
+                id TEXT PRIMARY KEY,
+                bot_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                event_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                sender_id TEXT NOT NULL,
+                sender_name TEXT NOT NULL,
+                text TEXT NOT NULL,
+                state TEXT NOT NULL,
+                mail_id TEXT,
+                attempt INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE (bot_id, source, event_id)
+             );
+             CREATE INDEX IF NOT EXISTS bot_events_mail ON bot_events(mail_id);
+             CREATE TABLE IF NOT EXISTS bot_posts (
+                id TEXT PRIMARY KEY,
+                bot_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                sender_id TEXT NOT NULL DEFAULT '',
+                sender_name TEXT NOT NULL DEFAULT '',
+                event_row TEXT,
+                kind TEXT NOT NULL,
+                text TEXT NOT NULL,
+                file TEXT,
+                state TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS bot_posts_bot ON bot_posts(bot_id, created_at);
+             -- The message a job (a sub-session, or the card that may start one) was started for.
+             CREATE TABLE IF NOT EXISTS bot_jobs (
+                key TEXT PRIMARY KEY,
+                bot_id TEXT NOT NULL,
+                event_row TEXT NOT NULL,
+                created_at INTEGER NOT NULL
              );",
         )?;
         Ok(())
@@ -86,7 +233,7 @@ impl HistoryDb {
                 .optional()?
                 .is_some())
         };
-        if !table("sessions")? || table("bots")? {
+        if !table("sessions")? || table("bot_posts")? {
             return Ok(());
         }
         let mut backup = path.as_os_str().to_owned();
@@ -224,7 +371,18 @@ impl HistoryDb {
     pub fn delete_bot(&self, id: &str) -> anyhow::Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM bot_secrets WHERE bot_id = ?1", params![id])?;
+        for table in [
+            "bot_secrets",
+            "bot_cursors",
+            "bot_events",
+            "bot_posts",
+            "bot_jobs",
+        ] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE bot_id = ?1"),
+                params![id],
+            )?;
+        }
         tx.execute("DELETE FROM bots WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(())
@@ -243,6 +401,279 @@ impl HistoryDb {
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    /// The bot whose current lead is `session_id`.
+    pub fn bot_for_lead(&self, session_id: &str) -> anyhow::Result<Option<BotRow>> {
+        Ok(self
+            .bots()?
+            .into_iter()
+            .find(|row| row.lead_session_id.as_deref() == Some(session_id)))
+    }
+
+    /// Where `source` of `bot_id` was last read up to.
+    pub fn bot_cursor(&self, bot_id: &str, source: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT cursor FROM bot_cursors WHERE bot_id = ?1 AND source = ?2",
+                params![bot_id, source],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Keep what a fetch found and move the cursor past it, in one transaction: an event already
+    /// kept (the same source id) is left as it is. Returns how many were new.
+    pub fn record_bot_events(
+        &self,
+        bot_id: &str,
+        source: &str,
+        events: &[Event],
+        cursor: Option<&str>,
+    ) -> anyhow::Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let now = now_millis();
+        let mut fresh = 0;
+        for event in events {
+            fresh += tx.execute(
+                "INSERT OR IGNORE INTO bot_events (id, bot_id, source, event_id, thread_id,
+                    sender_id, sender_name, text, state, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new', ?9, ?9)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    bot_id,
+                    source,
+                    event.event_id,
+                    event.thread_id,
+                    event.sender_id,
+                    event.sender_name,
+                    event.text,
+                    now
+                ],
+            )?;
+        }
+        if let Some(cursor) = cursor {
+            tx.execute(
+                "INSERT INTO bot_cursors (bot_id, source, cursor, updated_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(bot_id, source) DO UPDATE SET cursor = excluded.cursor,
+                    updated_at = excluded.updated_at",
+                params![bot_id, source, cursor, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(fresh)
+    }
+
+    fn bot_events_where(
+        &self,
+        filter: &str,
+        values: &[&dyn rusqlite::ToSql],
+    ) -> anyhow::Result<Vec<BotEventRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM bot_events WHERE {filter} ORDER BY created_at, rowid"
+        ))?;
+        let rows = statement
+            .query_map(values, event_of)?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// The events of `bot_id` in `state`, oldest first.
+    pub fn bot_events_in_state(
+        &self,
+        bot_id: &str,
+        state: &str,
+    ) -> anyhow::Result<Vec<BotEventRow>> {
+        self.bot_events_where("bot_id = ?1 AND state = ?2", &[&bot_id, &state])
+    }
+
+    pub fn bot_event(&self, id: &str) -> anyhow::Result<Option<BotEventRow>> {
+        Ok(self.bot_events_where("id = ?1", &[&id])?.pop())
+    }
+
+    pub fn bot_event_by_mail(&self, mail_id: &str) -> anyhow::Result<Option<BotEventRow>> {
+        Ok(self.bot_events_where("mail_id = ?1", &[&mail_id])?.pop())
+    }
+
+    /// Move one event from `from` to `to` (with its mail, when queued). False: it was not in `from`.
+    pub fn move_bot_event(
+        &self,
+        id: &str,
+        from: &str,
+        to: &str,
+        mail_id: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_events SET state = ?3, mail_id = COALESCE(?4, mail_id), updated_at = ?5
+             WHERE id = ?1 AND state = ?2",
+            params![id, from, to, mail_id, now_millis()],
+        )? == 1)
+    }
+
+    /// Events whose mail went stale before reaching any lead (the lead was replaced, or deleted)
+    /// are new again, for the bot's next lead, under their next attempt. A mail that may have
+    /// reached a lead (delivered, unconfirmed) is never queued again.
+    pub fn requeue_stale_bot_events(&self, bot_id: &str) -> anyhow::Result<usize> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_events SET state = 'new', mail_id = NULL, attempt = attempt + 1,
+                updated_at = ?2
+             WHERE bot_id = ?1 AND state = 'queued'
+               AND mail_id IN (SELECT id FROM agent_mail WHERE state = 'undelivered')",
+            params![bot_id, now_millis()],
+        )?)
+    }
+
+    /// The message the bot's lead is answering now: the newest one whose mail reached it (or may
+    /// have) and whose turn has not ended.
+    pub fn open_bot_event(&self, bot_id: &str) -> anyhow::Result<Option<BotEventRow>> {
+        Ok(self
+            .bot_events_where(
+                "bot_id = ?1 AND state = 'queued' AND mail_id IN
+                    (SELECT id FROM agent_mail WHERE state IN ('delivered', 'unconfirmed'))",
+                &[&bot_id],
+            )?
+            .pop())
+    }
+
+    /// Whether `lead` is answering a message from outside: one was handed to it (or is being) and
+    /// its turn has not ended. The next waits, so each turn answers one message.
+    pub fn bot_turn_open(&self, lead: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT 1 FROM bot_events e JOIN agent_mail m ON m.id = e.mail_id
+                 WHERE m.target_session_id = ?1 AND e.state = 'queued'
+                   AND m.state IN ('delivering', 'delivered', 'unconfirmed')
+                 LIMIT 1",
+                params![lead],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Remember that the job `key` (a sub-session, or a card that may start one) was started for
+    /// the message `event_row`. The first answer stays.
+    pub fn remember_bot_job(&self, key: &str, bot_id: &str, event_row: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "INSERT OR IGNORE INTO bot_jobs (key, bot_id, event_row, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![key, bot_id, event_row, now_millis()],
+        )?;
+        Ok(())
+    }
+
+    /// The message a sub-session's job was started for: remembered against it, or against the card
+    /// it was started from.
+    pub fn bot_job_event(&self, child_session_id: &str) -> anyhow::Result<Option<BotEventRow>> {
+        let row: Option<String> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT event_row FROM bot_jobs WHERE key = ?1
+                    OR key IN (SELECT id FROM suggestions WHERE child_session_id = ?1)
+                 ORDER BY created_at LIMIT 1",
+                params![child_session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match row {
+            Some(id) => self.bot_event(&id),
+            None => Ok(None),
+        }
+    }
+
+    pub fn add_bot_post(&self, new: &NewBotPost<'_>) -> anyhow::Result<BotPostRow> {
+        let id = Uuid::new_v4().to_string();
+        let now = now_millis();
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO bot_posts (id, bot_id, source, thread_id, sender_id, sender_name, event_row,
+                kind, text, file, state, reason, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+            params![
+                id,
+                new.bot_id,
+                new.event.source,
+                new.event.event.thread_id,
+                new.event.event.sender_id,
+                new.event.event.sender_name,
+                new.event.id,
+                new.kind,
+                new.text,
+                new.file,
+                new.state,
+                new.reason,
+                now
+            ],
+        )?;
+        self.bot_post(&id)?
+            .ok_or_else(|| anyhow::anyhow!("the post just kept is gone"))
+    }
+
+    fn bot_posts_where(
+        &self,
+        filter: &str,
+        values: &[&dyn rusqlite::ToSql],
+    ) -> anyhow::Result<Vec<BotPostRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn.prepare(&format!(
+            "SELECT {POST_COLUMNS} FROM bot_posts p LEFT JOIN bot_events e ON e.id = p.event_row
+             WHERE {filter}"
+        ))?;
+        let rows = statement
+            .query_map(values, post_of)?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn bot_post(&self, id: &str) -> anyhow::Result<Option<BotPostRow>> {
+        Ok(self.bot_posts_where("p.id = ?1", &[&id])?.pop())
+    }
+
+    /// The bot's latest `limit` posts, oldest first.
+    pub fn bot_posts(&self, bot_id: &str, limit: usize) -> anyhow::Result<Vec<BotPostRow>> {
+        let mut rows = self.bot_posts_where(
+            "p.bot_id = ?1 ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?2",
+            &[&bot_id, &(limit as i64)],
+        )?;
+        rows.reverse();
+        Ok(rows)
+    }
+
+    /// Move a post from one of `from` to `to`, with its reason, and its text when it was edited.
+    /// False: it was in none of `from` (another answer or attempt got there first).
+    pub fn move_bot_post(
+        &self,
+        id: &str,
+        from: &[&str],
+        to: &str,
+        reason: &str,
+        text: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let from = serde_json::to_string(from)?;
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_posts SET state = ?3, reason = ?4, text = COALESCE(?5, text), updated_at = ?6
+             WHERE id = ?1 AND state IN (SELECT value FROM json_each(?2))",
+            params![id, from, to, reason, text, now_millis()],
+        )? == 1)
+    }
+
+    /// A post claimed when the core stopped may have gone out: it is unconfirmed, for a person's Retry.
+    pub fn mark_posting_bot_posts_unconfirmed(&self) -> anyhow::Result<usize> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_posts SET state = 'unconfirmed',
+                reason = 'Perch stopped while posting it; it may have been posted', updated_at = ?1
+             WHERE state = 'posting'",
+            params![now_millis()],
+        )?)
     }
 }
 
@@ -346,8 +777,11 @@ mod tests {
             let db = HistoryDb::open(&path).unwrap();
             db.create_session("old", "/tmp").unwrap();
             let conn = db.conn.lock().unwrap();
-            conn.execute_batch("DROP TABLE bots; DROP TABLE bot_secrets;")
-                .unwrap();
+            conn.execute_batch(
+                "DROP TABLE bots; DROP TABLE bot_secrets; DROP TABLE bot_cursors;
+                 DROP TABLE bot_events; DROP TABLE bot_posts; DROP TABLE bot_jobs;",
+            )
+            .unwrap();
         }
         let backup = dir.join("history.sqlite.pre-bots.bak");
         assert!(!backup.exists());

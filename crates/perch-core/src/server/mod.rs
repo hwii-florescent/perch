@@ -83,6 +83,7 @@ mod agent_mail;
 mod agent_open;
 mod agents;
 mod attention;
+mod bot_engine;
 mod bots;
 mod browser_history;
 mod browser_suggest;
@@ -290,6 +291,8 @@ struct AppState {
     /// Where bot tokens are kept (`crate::secrets`): the Keychain on macOS, a 0600 file beside the
     /// database elsewhere or with `PERCH_SECRETS=file`.
     secrets: Arc<crate::secrets::SecretStore>,
+    /// Each bot's source connectors, made once (`bot_engine::source_for`), keyed `<bot id>/<source>`.
+    bot_sources: Arc<Mutex<HashMap<String, Arc<dyn crate::bots::source::Source>>>>,
     /// The served web build's `stock-ui/` (`crate::mods::stock`): the stock screens this core lists and
     /// clones. Absent with no web build.
     stock_ui_dir: PathBuf,
@@ -624,6 +627,7 @@ pub async fn run(
     let state = AppState {
         db,
         secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),
+        bot_sources: Arc::new(Mutex::new(HashMap::new())),
         memory_root,
         stock_ui_dir: options.web_dist_dir.join("stock-ui"),
         default_cwd: effective_cwd,
@@ -770,6 +774,10 @@ pub async fn run(
     if let Err(error) = state.db.reconcile_review_packets_with_prompt_operations() {
         tracing::warn!("could not reconcile review packet states: {error}");
     }
+    // A bot's post claimed when the last core stopped may have gone out: it waits for a Retry.
+    if let Err(error) = state.db.mark_posting_bot_posts_unconfirmed() {
+        tracing::error!(%error, "could not mark a bot's interrupted posts unconfirmed");
+    }
     // Mail claimed when the last core stopped may have reached its receiver: never sent again.
     if let Err(error) = state.db.mark_delivering_mail_unconfirmed() {
         tracing::warn!("could not recover mail delivery states: {error}");
@@ -822,6 +830,7 @@ pub async fn run(
     spawn_agent_lifecycle_task(state.clone());
     spawn_agent_turn_state_task(state.clone(), open_turns);
     tokio::spawn(agent_mail::run_deliveries(state.clone()));
+    tokio::spawn(bot_engine::run_bot_sources(state.clone()));
     spawn_agent_hibernation_task(state.clone());
     spawn_filesystem_watch_task(state.clone());
     mods::spawn_watch(state.clone());
@@ -905,6 +914,10 @@ pub async fn run(
         .route(
             &format!("{base_path}agent/send"),
             post(agent::send).layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/reply"),
+            post(agent::reply).layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
         )
         .route(
             &format!("{base_path}agent/steer"),
@@ -1716,6 +1729,8 @@ fn spawn_agent_turn_state_task(state: AppState, mut open_turns: attention::OpenT
                         .and_then(|bridge| bridge.latest());
                     reporter::summarise_turn(&worker, &child, snapshot.as_ref(), ended_ms).await;
                 });
+                // A bot's lead answered a message: its reply goes back where the message came from.
+                tokio::spawn(bot_engine::on_turn_finished(state.clone(), key.clone()));
             }
             let running = match transition.to {
                 // Repainting a completed terminal is output, not a new turn.

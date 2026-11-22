@@ -237,8 +237,20 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             mode,
             message_id,
             generation,
+            post_id,
+            text,
         } => super::inbound::handle_act(
-            state, request_id, session_id, action, mode, message_id, generation,
+            state,
+            request_id,
+            session_id,
+            action,
+            mode,
+            super::inbound::ActOn {
+                message_id,
+                post_id,
+                text,
+            },
+            generation,
         ),
         ClientMessage::SuggestionsGet {
             request_id,

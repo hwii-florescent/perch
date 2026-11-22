@@ -157,6 +157,11 @@ pub(super) fn suggest(
         .add_suggestions(&caller.session_id, &key, &items)
         .map_err(|error| sub_sessions::internal("keep the suggestions", error))?;
     let fresh = matches!(added, Added::New(_));
+    if let Added::New(rows) = &added {
+        for row in rows {
+            super::bot_engine::remember_job(&app.db, &caller.session_id, &row.id);
+        }
+    }
     let answer = added_json(added)?;
     if fresh {
         announce(app, &caller.session_id);
@@ -186,6 +191,11 @@ pub(super) fn suggest_spawn(
         .add_suggestions(&caller.session_id, &request.key, &[item])
         .map_err(|error| sub_sessions::internal("keep the suggestion", error))?;
     let fresh = matches!(added, Added::New(_));
+    if let Added::New(rows) = &added {
+        for row in rows {
+            super::bot_engine::remember_job(&app.db, &caller.session_id, &row.id);
+        }
+    }
     let answer = added_json(added)?;
     if fresh {
         announce(app, &caller.session_id);

@@ -312,11 +312,13 @@ pub(super) trait World {
     fn notes_file(&self, run: &str, name: &str, text: &str) -> anyhow::Result<String>;
     /// Check the receiver again under the delivery lock, call `claim` (once, just before the first
     /// byte) and write `prompt`. `claim` is false when another pass already holds the message.
+    /// With `start_only` it is written only to an idle receiver, as the start of a turn.
     fn deliver(
         &self,
         session: &str,
         delivery_id: &str,
         prompt: &str,
+        start_only: bool,
         claim: &dyn Fn() -> bool,
     ) -> Delivery;
 }
@@ -372,28 +374,61 @@ pub(super) fn pass(db: &HistoryDb, world: &dyn World, target: &str, now_ms: i64)
     };
     // One message per delivery; every waiting note of a lead goes in one roster.
     let batch: Vec<&MailRow> = match first.kind {
-        MailKind::Message | MailKind::Steer => vec![first],
+        MailKind::Message | MailKind::Steer | MailKind::External => vec![first],
         MailKind::Note => owed
             .iter()
             .filter(|item| item.kind == MailKind::Note)
             .collect(),
     };
     let facts = world.facts(target);
-    if let Err(wait) = agent_mail::route(&facts) {
+    // A bot's message from outside starts a turn of its own, so the turn's final reply answers it
+    // alone (`server/bot_engine.rs`): it waits while the bot works rather than joining that turn.
+    let start_only = first.kind == MailKind::External;
+    let routed = agent_mail::route(&facts).and_then(|handoff| {
+        if start_only && handoff != Handoff::Started {
+            Err(Wait::Working)
+        } else {
+            Ok(handoff)
+        }
+    });
+    // The lead's turn for an earlier message from outside has not ended: its reply is not read yet.
+    if start_only && !matches!(db.bot_turn_open(target), Ok(false)) {
+        let reason = "the bot is still answering an earlier message".to_string();
+        let _ = db.set_mail_wait(&all_ids, &reason);
+        return Pass::Waiting(reason);
+    }
+    if let Err(wait) = routed {
         let reason = wait.reason();
         let _ = db.set_mail_wait(&all_ids, &reason);
         return Pass::Waiting(reason);
     }
     let from_person = first.sender_session_id == crate::crew_actions::PERSON;
-    let (prompt, delivery_id) = match first.kind {
-        MailKind::Message | MailKind::Steer => {
+    // Neither the person's text nor a message from outside is an automatic wake of a lead.
+    let outside = from_person || first.kind == MailKind::External;
+    let banner = |body: &BodyText<'_>| match first.kind {
+        MailKind::External => agent_mail::format_external_banner(
+            &first.sender_provider,
+            &first.sender_label,
+            &first.id,
+            first.created_at,
+            body,
+        ),
+        _ if from_person => {
+            agent_mail::format_person_banner(first.kind, &first.id, first.created_at, body)
+        }
+        _ => {
             let sender = Sender {
                 label: &first.sender_label,
                 provider: &first.sender_provider,
                 session: &first.sender_session_id,
             };
-            let body = if agent_mail::fits_inline(&first.body) {
-                BodyText::Whole(&first.body)
+            agent_mail::format_banner(&sender, first.kind, &first.id, first.created_at, body)
+        }
+    };
+    let (prompt, delivery_id) = match first.kind {
+        MailKind::Message | MailKind::Steer | MailKind::External => {
+            if agent_mail::fits_inline(&first.body) {
+                (banner(&BodyText::Whole(&first.body)), first.id.clone())
             } else {
                 let name = format!("message-{}.md", first.id);
                 let path = match world.notes_file(&first.run_id, &name, &first.body) {
@@ -411,38 +446,8 @@ pub(super) fn pass(db: &HistoryDb, world: &dyn World, target: &str, now_ms: i64)
                     chars: first.body.chars().count(),
                     preview: &preview,
                 };
-                let banner = if from_person {
-                    agent_mail::format_person_banner(
-                        first.kind,
-                        &first.id,
-                        first.created_at,
-                        &in_file,
-                    )
-                } else {
-                    agent_mail::format_banner(
-                        &sender,
-                        first.kind,
-                        &first.id,
-                        first.created_at,
-                        &in_file,
-                    )
-                };
-                return deliver_batch(
-                    db,
-                    world,
-                    target,
-                    &facts,
-                    (&batch, &all_ids),
-                    (&first.id, &banner),
-                    from_person,
-                );
-            };
-            let banner = if from_person {
-                agent_mail::format_person_banner(first.kind, &first.id, first.created_at, &body)
-            } else {
-                agent_mail::format_banner(&sender, first.kind, &first.id, first.created_at, &body)
-            };
-            (banner, first.id.clone())
+                (banner(&in_file), first.id.clone())
+            }
         }
         MailKind::Note => {
             let lines: Vec<&str> = batch.iter().map(|item| item.body.as_str()).collect();
@@ -459,11 +464,13 @@ pub(super) fn pass(db: &HistoryDb, world: &dyn World, target: &str, now_ms: i64)
         &facts,
         (&batch, &all_ids),
         (&delivery_id, &prompt),
-        from_person,
+        (outside, start_only),
     )
 }
 
-/// `mail` is the batch and every id waiting for the receiver; `text` the delivery id and prompt.
+/// `mail` is the batch and every id waiting for the receiver; `text` the delivery id and prompt;
+/// `how`: whether it came from outside the run (the person, or a bot's message from outside), and
+/// whether it may only start a turn.
 fn deliver_batch(
     db: &HistoryDb,
     world: &dyn World,
@@ -471,13 +478,14 @@ fn deliver_batch(
     facts: &TargetFacts,
     mail: (&[&MailRow], &[String]),
     text: (&str, &str),
-    from_person: bool,
+    how: (bool, bool),
 ) -> Pass {
     let (batch, all_ids) = mail;
     let (delivery_id, prompt) = text;
+    let (outside, start_only) = how;
     let ids: Vec<String> = batch.iter().map(|item| item.id.clone()).collect();
-    // A person's message is not an automatic wake, so it spends none.
-    let lead = facts.is_lead && !from_person;
+    // A person's message, or one from outside Perch, is not an automatic wake, so it spends none.
+    let lead = facts.is_lead && !outside;
     let claim = || {
         if !db.claim_mail(&ids).unwrap_or(false) {
             return false;
@@ -487,7 +495,7 @@ fn deliver_batch(
         }
         true
     };
-    match world.deliver(target, delivery_id, prompt, &claim) {
+    match world.deliver(target, delivery_id, prompt, start_only, &claim) {
         Delivery::Held(wait) => {
             let reason = wait.reason();
             let _ = db.set_mail_wait(all_ids, &reason);
@@ -619,9 +627,19 @@ impl World for AppWorld<'_> {
         session: &str,
         delivery_id: &str,
         prompt: &str,
+        start_only: bool,
         claim: &dyn Fn() -> bool,
     ) -> Delivery {
         let app = self.0;
+        let route = || {
+            agent_mail::route(&self.facts(session)).and_then(|handoff| {
+                if start_only && handoff != Handoff::Started {
+                    Err(Wait::Working)
+                } else {
+                    Ok(handoff)
+                }
+            })
+        };
         // The same lock Context Bridge holds: no delete, stop or other delivery interleaves.
         let _operation = app.agent_operation_lock.lock().unwrap();
         let Some((key, _)) = self.target_key(session) else {
@@ -635,13 +653,13 @@ impl World for AppWorld<'_> {
             return Delivery::Held(Wait::NotRunning);
         }
         // Looked at again under the lock: what was true a moment ago may not be.
-        if let Err(wait) = agent_mail::route(&self.facts(session)) {
+        if let Err(wait) = route() {
             return Delivery::Held(wait);
         }
         let Some(bridge) = app.native_ui.get(&bridge_key) else {
             return Delivery::Held(Wait::NotReported);
         };
-        let recheck = || agent_mail::route(&self.facts(session));
+        let recheck = route;
         deliver_native(
             app,
             (&key, &bridge_key, &bridge),
@@ -859,7 +877,14 @@ mod tests {
             self.files.borrow_mut().push((name.into(), text.into()));
             Ok(format!("/notes/{run}/{name}"))
         }
-        fn deliver(&self, _: &str, _: &str, prompt: &str, claim: &dyn Fn() -> bool) -> Delivery {
+        fn deliver(
+            &self,
+            _: &str,
+            _: &str,
+            prompt: &str,
+            _: bool,
+            claim: &dyn Fn() -> bool,
+        ) -> Delivery {
             if self.claims_refused.get() || !claim() {
                 return Delivery::Held(Wait::Working);
             }

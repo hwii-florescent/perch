@@ -1338,10 +1338,11 @@ declare module "@perch/sdk" {
   }
   /** A user row that is a banner Perch delivered; the chat draws a card from it instead of the row's text
    * (`agent_mail.rs::parse_envelope`). `sender`: `session` (another agent: `provider`, `label`, `session`),
-   * `person` (the person, through the family strip) or `perch` (a roster of status notes). */
+   * `person` (the person, through the family strip), `perch` (a roster of status notes) or `external` (someone outside
+   * Perch who messaged a bot: `provider` is its source, `label` their name there; `kind` is `external`). */
   export interface NativeUiEnvelope {
-    kind: "message" | "steer" | "note" | "status";
-    sender: "session" | "person" | "perch";
+    kind: "message" | "steer" | "note" | "status" | "external";
+    sender: "session" | "person" | "perch" | "external";
     provider?: string;
     label?: string;
     session?: string;
@@ -1652,9 +1653,15 @@ declare module "@perch/sdk" {
   /** What a family-strip action came to, in the core's words. */
   export interface ActOutcome { outcome: string; reason?: string }
   export type InboundModeName = "accept" | "hold" | "refuse";
-  export interface InboundState { mode: InboundModeName; held: HeldMessage[] }
+  /** One post of a bot (a reply, a job's report or the note a stranger was sent) with its receipt, for the bot's chat
+   * (`bots.v1`). `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
+   * `unconfirmed` (may have been posted; Retry), `discarded` or `empty`. `mailId`: the message it answers. */
+  export interface BotPost { id: string; source: string; threadId: string; senderName: string; kind: string; text: string; file?: string; state: string; reason?: string; mailId?: string; at: number }
+  /** What a session holds for its person; a bot's lead also has its bot's latest posts. */
+  export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
   export interface InboundOutcome { outcome: string; reason?: string; count?: number }
-  export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" };
+  export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" }
+    | { action: "post"; postId: string; text?: string } | { action: "discard_post" | "retry_post"; postId: string };
   export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
   export interface SuggestionOutcome { outcome: string; reason?: string; results?: SuggestionResult[] }
 

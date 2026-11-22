@@ -1277,6 +1277,57 @@ fn exec(args: &[String]) -> Result<(), String> {
     }
 }
 
+const REPLY_USAGE: &str = "usage: perch reply [--file <path>] <text>";
+
+/// What `perch reply` was asked: the text, and the file as an absolute path.
+fn parse_reply(args: &[String]) -> Result<(Option<String>, String), String> {
+    let mut file = None;
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--file" if file.is_none() => {
+                let path = rest.next().ok_or(REPLY_USAGE)?;
+                let path = std::fs::canonicalize(path)
+                    .map_err(|_| format!("there is no file at {path}"))?;
+                file = Some(path.display().to_string());
+            }
+            _ => words.push(word.clone()),
+        }
+    }
+    Ok((file, words.join(" ")))
+}
+
+fn reply(args: &[String]) -> Result<(), String> {
+    let (file, mut text) = parse_reply(args)?;
+    if text.trim().is_empty() && !std::io::stdin().is_terminal() {
+        let mut limited = String::new();
+        std::io::stdin()
+            .take(64 * 1024 + 1)
+            .read_to_string(&mut limited)
+            .map_err(|_| "could not read the reply from standard input".to_string())?;
+        text = limited;
+    }
+    if text.trim().is_empty() {
+        return Err(format!("a reply needs text. {REPLY_USAGE}"));
+    }
+    let answer = ask("reply", json!({ "text": text.trim(), "file": file }))?;
+    let id = answer["id"].as_str().unwrap_or_default();
+    let reason = answer["reason"].as_str().unwrap_or_default();
+    println!(
+        "reply {id}: {}",
+        match answer["state"].as_str().unwrap_or_default() {
+            "posted" => "posted".to_string(),
+            "held" => "held for the person to post, edit or discard".into(),
+            "unconfirmed" =>
+                format!("sent but not confirmed ({reason}); it will not be sent again"),
+            "failed" => format!("not posted: {reason}"),
+            other => other.to_string(),
+        }
+    );
+    Ok(())
+}
+
 fn cancel(args: &[String]) -> Result<(), String> {
     let [message] = args else {
         return Err("usage: perch cancel <message>".into());
@@ -1965,6 +2016,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
         "send" => send(args),
         "inbox" => inbox(args.iter().any(|arg| arg == "--json")),
         "cancel" => cancel(args),
+        "reply" => reply(args),
         "steer" => steer(args),
         "exec" => exec(args),
         "interrupt" => interrupt(args),
@@ -2104,6 +2156,7 @@ mod tests {
             "send",
             "inbox",
             "cancel",
+            "reply",
             "steer",
             "interrupt",
             "open",
@@ -2810,5 +2863,36 @@ mod tests {
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(binary_beside(&exe), Some(cli));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reply_takes_its_file_as_an_absolute_path_and_the_rest_as_text() {
+        let dir = temp("reply");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("log.txt");
+        std::fs::write(&file, "x").unwrap();
+        let args: Vec<String> = ["done,", "--file", &file.display().to_string(), "see", "log"]
+            .iter()
+            .map(|word| word.to_string())
+            .collect();
+        let (path, text) = parse_reply(&args).unwrap();
+        assert_eq!(text, "done, see log");
+        assert_eq!(
+            path.as_deref(),
+            Some(
+                std::fs::canonicalize(&file)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .as_str()
+            )
+        );
+        assert!(parse_reply(&["--file".to_string()]).is_err());
+        assert!(
+            parse_reply(&["--file".to_string(), dir.join("none").display().to_string()])
+                .unwrap_err()
+                .contains("no file")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

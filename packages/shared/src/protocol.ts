@@ -171,8 +171,10 @@ export type NativeUiBlock =
  * (`agent_mail.rs::parse_envelope`). `sender`: `session` (another agent: `provider`, `label`, `session`),
  * `person` (the person, through the family strip) or `perch` (a roster of status notes). */
 export interface NativeUiEnvelope {
-  kind: "message" | "steer" | "note" | "status";
-  sender: "session" | "person" | "perch";
+  /** `external`: a message someone outside Perch sent a bot (`bots.v1`). */
+  kind: "message" | "steer" | "note" | "status" | "external";
+  /** `external`: `provider` is the bot's source (`telegram`, ...) and `label` the sender's name there. */
+  sender: "session" | "person" | "perch" | "external";
   provider?: string;
   label?: string;
   session?: string;
@@ -1609,6 +1611,10 @@ export interface InboundActMessage {
   mode?: string;
   messageId?: string;
   generation?: number;
+  /** A bot's lead (capability `bots.v1`): `post` (from the outbox, with `text` when edited), `discard_post` or
+   * `retry_post`, each naming `postId`, under the lease. */
+  postId?: string;
+  text?: string;
 }
 
 /** A message another session sent that this session's person has not answered. `text` is cut to a preview
@@ -1623,7 +1629,26 @@ export interface HeldMessage {
   at: number;
 }
 
-/** Reply to `inbound.get`: the session's mode (`accept`, `hold`, `refuse`) and what it holds, oldest first. */
+/** One post of a bot, for the bot's chat (capability `bots.v1`): a reply, a job's report or the note a stranger was
+ * sent, with its receipt. `kind`: `reply`, `report` or `refusal`. `state`: `held` (in the outbox: Post, Edit,
+ * Discard), `queued`, `posting`, `posted`, `failed`, `unconfirmed` (may have been posted; Retry), `discarded` or
+ * `empty` (the turn left no reply). `mailId` is the message it answers, whose banner the transcript shows. */
+export interface BotPost {
+  id: string;
+  source: string;
+  threadId: string;
+  senderName: string;
+  kind: string;
+  text: string;
+  file?: string;
+  state: string;
+  reason?: string;
+  mailId?: string;
+  at: number;
+}
+
+/** Reply to `inbound.get`: the session's mode (`accept`, `hold`, `refuse`) and what it holds, oldest first. A bot's
+ * lead also gets the bot's latest posts, oldest first (`bots.v1`). */
 export interface InboundStateMessage {
   type: "inbound.state";
   requestId: string;
@@ -1631,6 +1656,7 @@ export interface InboundStateMessage {
   mode: string;
   held: HeldMessage[];
   error?: string;
+  posts?: BotPost[];
 }
 
 /** Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why); `count` is

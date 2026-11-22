@@ -610,6 +610,30 @@ pub struct SuggestionResult {
     pub child_session_id: Option<String>,
 }
 
+/// One post of a bot, for the bot's chat (capability `bots.v1`, in `inbound.state`): a reply, a job's
+/// report or the note a stranger was sent, with its receipt. `kind`: `reply`, `report` or `refusal`.
+/// `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
+/// `unconfirmed` (may have been posted; Retry), `discarded` or `empty` (the turn left no reply).
+/// `mailId` is the message it answers, whose banner the transcript shows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotPost {
+    pub id: String,
+    pub source: String,
+    pub thread_id: String,
+    pub sender_name: String,
+    pub kind: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_id: Option<String>,
+    pub at: i64,
+}
+
 /// A message another session sent that this session's person has not answered (`inbound.state`).
 /// `text` is the message, cut to a preview when it was long (`truncated`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1740,6 +1764,8 @@ pub enum ClientMessage {
     /// `mode`: `accept`, `hold` or `refuse`), `deliver` or `discard` (one held message, `message_id`),
     /// `deliver_all` or `discard_all`. Delivering and discarding need the chat's input lease
     /// (`generation`), as typing in it does; the mode does not. Answered with `inbound.act.result`.
+    /// A bot's lead also answers its posts (capability `bots.v1`): `post` (from the outbox, with
+    /// `text` when edited), `discard_post` or `retry_post`, each naming `post_id`, under the lease.
     #[serde(rename = "inbound.act", rename_all = "camelCase")]
     InboundAct {
         request_id: String,
@@ -1751,6 +1777,10 @@ pub enum ClientMessage {
         message_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         generation: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
 
     /// This core's bots (capability `bots.v1`). Answered with `bots.state`.
@@ -3088,6 +3118,9 @@ pub enum ServerMessage {
         held: Vec<HeldMessage>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// For a bot's lead (capability `bots.v1`): the bot's latest posts, oldest first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        posts: Vec<BotPost>,
     },
 
     /// Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why).

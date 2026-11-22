@@ -228,7 +228,9 @@ pub(super) async fn report(
                 let (app, text, outcome) =
                     (state.clone(), text.to_string(), outcome.map(str::to_string));
                 let _ = tokio::task::spawn_blocking(move || {
-                    super::agent_mail::note_report(&app, &child, &text, outcome.as_deref(), &files)
+                    super::agent_mail::note_report(&app, &child, &text, outcome.as_deref(), &files);
+                    // A bot's job: its report goes to the thread of the message it was started for.
+                    super::bot_engine::on_report(&app, &child.session_id, &text);
                 })
                 .await;
             }
@@ -480,6 +482,39 @@ pub(super) async fn send(
         Err((status, error)) => return refuse(status, error),
     };
     answer(agent_mail::send(&state, &identity, &body))
+}
+
+/// `POST {base}agent/reply`: `perch reply [--file <path>] <text>`, a bot's post to the thread the
+/// caller answers. Only a bot's lead or its sub-sessions (`bot_engine::reply`).
+pub(super) async fn reply(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let identity = match authorize(&state, &peer, &headers, &body) {
+        Ok(identity) => identity,
+        Err((status, error)) => return refuse(status, error),
+    };
+    let text = body["text"].as_str().unwrap_or_default().to_string();
+    let file = body["file"]
+        .as_str()
+        .filter(|file| !file.is_empty())
+        .map(str::to_string);
+    let posted = tokio::task::spawn_blocking(move || {
+        super::bot_engine::reply_now(&state, &identity.session_id, &text, file.as_deref())
+    })
+    .await;
+    match posted {
+        Ok(Ok(post)) => Json(json!({ "id": post.id, "state": post.state, "reason": post.reason }))
+            .into_response(),
+        Ok(Err(why)) if why == super::bot_engine::NOT_A_BOT => refuse(StatusCode::FORBIDDEN, &why),
+        Ok(Err(why)) => refuse(StatusCode::CONFLICT, &why),
+        Err(_) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Perch could not post the reply",
+        ),
+    }
 }
 
 /// `POST {base}agent/inbox`: what was sent to the caller and what it sent, with receipts.

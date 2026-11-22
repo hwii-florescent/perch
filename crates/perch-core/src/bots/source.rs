@@ -1,0 +1,254 @@
+//! The one seam between a bot and the places people message it from (docs/DECISIONS.md "2026-11-22 —
+//! Perch bots"). A source fetches what arrived after a stored cursor, posts text or a file to a
+//! thread, and turns someone away with a note. Everything else (who may ask, what reaches the agent,
+//! which reply goes where, the outbox, receipts and Retry) is the source-independent engine,
+//! `server/bot_engine.rs`, so each connector (Telegram, Slack, a schedule, GitHub, Linear) is only
+//! these three calls. Kept to what all of them share: reactions, edits and formatting stay per source.
+//!
+//! A connector holds its own token, read by the core from `crate::secrets`; nothing here carries
+//! one. Every call may block (a connector does network I/O), so the engine calls it off the async
+//! runtime, and each call bounds its own time: a post whose outcome it cannot tell is
+//! [`Posted::Unknown`], which the engine never repeats by itself.
+//!
+//! [`FakeSource`] is the source the engine's tests and the isolated end-to-end probe use. It is
+//! never offered to a person: a bot can have the `fake` source only in a test build or a core
+//! started with `PERCH_BOTS_FAKE_DIR` (`fake_dir`).
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// One thing someone sent a bot. `event_id` is the source's own id for it, unique per source, so
+/// an event fetched twice (a restart, a catch-up) is recognised.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub event_id: String,
+    /// Where a reply goes back to: a chat, a channel thread, an issue.
+    pub thread_id: String,
+    /// The sender's stable id there, which the allowlist names.
+    pub sender_id: String,
+    pub sender_name: String,
+    pub text: String,
+}
+
+/// What a fetch found, and the cursor to fetch after next time (`None`: keep the current one).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fetched {
+    pub events: Vec<Event>,
+    pub cursor: Option<String>,
+}
+
+/// How a post ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Posted {
+    Posted,
+    /// Certainly not posted (refused before anything was sent): the reason.
+    Failed(String),
+    /// It may have been posted (a timeout, a dropped connection): the reason. Never repeated alone.
+    Unknown(String),
+}
+
+pub trait Source: Send + Sync {
+    /// Events that arrived after `cursor` (`None`: from where the source starts a new bot).
+    fn fetch(&self, cursor: Option<&str>) -> Result<Fetched, String>;
+    /// Post `text`, and `file` when there is one, to `thread_id`.
+    fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted;
+    /// Tell `sender_id`, who wrote in `thread_id`, that this bot does not take their messages:
+    /// privately where the source can.
+    fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted;
+}
+
+/// The `fake` source's kind.
+pub const FAKE: &str = "fake";
+
+/// The folder fake sources live under, when this core may have them: a test build, or
+/// `PERCH_BOTS_FAKE_DIR` (an isolated probe). Never in a person's ordinary core.
+pub fn fake_dir() -> Option<PathBuf> {
+    match std::env::var_os("PERCH_BOTS_FAKE_DIR") {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ if cfg!(test) => Some(std::env::temp_dir().join("perch-bots-fake")),
+        _ => None,
+    }
+}
+
+/// One post a fake source took, as a probe reads it back from `posts.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FakePost {
+    pub thread_id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// For a refusal: whom it was for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// A source with nothing behind it. In memory (`FakeSource::new`), events are what a test
+/// [`push`](FakeSource::push)es and posts are kept in [`posts`](FakeSource::posts); in a folder
+/// (`FakeSource::in_dir`), events are the lines of `events.jsonl` (a probe appends them) and each
+/// post is appended to `posts.jsonl`. The cursor is how many events were read. A test can make the
+/// next posts fail or time out ([`outcome`](FakeSource::outcome)).
+#[derive(Default)]
+pub struct FakeSource {
+    dir: Option<PathBuf>,
+    events: Mutex<Vec<Event>>,
+    posts: Mutex<Vec<FakePost>>,
+    outcomes: Mutex<VecDeque<Posted>>,
+}
+
+impl FakeSource {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn in_dir(dir: PathBuf) -> Self {
+        Self {
+            dir: Some(dir),
+            ..Self::default()
+        }
+    }
+
+    pub fn push(&self, event: Event) {
+        self.events.lock().unwrap().push(event);
+    }
+
+    /// What the next post or refusal comes to, instead of `Posted`.
+    pub fn outcome(&self, outcome: Posted) {
+        self.outcomes.lock().unwrap().push_back(outcome);
+    }
+
+    /// Everything posted so far, refusals included, oldest first.
+    pub fn posts(&self) -> Vec<FakePost> {
+        match &self.dir {
+            Some(dir) => read_lines(&dir.join("posts.jsonl")),
+            None => self.posts.lock().unwrap().clone(),
+        }
+    }
+
+    fn take(&self, post: FakePost) -> Posted {
+        let outcome = self
+            .outcomes
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Posted::Posted);
+        // A failed post sent nothing; an unknown one may have, as a real timeout may.
+        if outcome == Posted::Posted || matches!(outcome, Posted::Unknown(_)) {
+            match &self.dir {
+                Some(dir) => {
+                    if let Err(error) = append_line(&dir.join("posts.jsonl"), &post) {
+                        return Posted::Failed(format!("the fake source could not write: {error}"));
+                    }
+                }
+                None => self.posts.lock().unwrap().push(post),
+            }
+        }
+        outcome
+    }
+}
+
+fn read_lines<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+fn append_line(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{}", serde_json::to_string(value).unwrap_or_default())
+}
+
+impl Source for FakeSource {
+    fn fetch(&self, cursor: Option<&str>) -> Result<Fetched, String> {
+        let events = match &self.dir {
+            Some(dir) => read_lines(&dir.join("events.jsonl")),
+            None => self.events.lock().unwrap().clone(),
+        };
+        let from = match cursor {
+            Some(cursor) => cursor
+                .parse::<usize>()
+                .map_err(|_| format!("the fake source cannot read the cursor {cursor:?}"))?,
+            None => 0,
+        };
+        Ok(Fetched {
+            events: events.iter().skip(from).cloned().collect(),
+            cursor: Some(events.len().max(from).to_string()),
+        })
+    }
+
+    fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted {
+        self.take(FakePost {
+            thread_id: thread_id.into(),
+            text: text.into(),
+            file: file.map(|path| path.display().to_string()),
+            refused: None,
+        })
+    }
+
+    fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted {
+        self.take(FakePost {
+            thread_id: thread_id.into(),
+            text: note.into(),
+            file: None,
+            refused: Some(sender_id.into()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(id: &str) -> Event {
+        Event {
+            event_id: id.into(),
+            thread_id: "t".into(),
+            sender_id: "42".into(),
+            sender_name: "Ana".into(),
+            text: "hi".into(),
+        }
+    }
+
+    #[test]
+    fn a_fake_source_fetches_after_its_cursor_and_keeps_what_it_posts() {
+        let dir = std::env::temp_dir().join(format!("perch-fake-source-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for source in [FakeSource::new(), FakeSource::in_dir(dir.clone())] {
+            match &source.dir {
+                Some(dir) => {
+                    for id in ["a", "b"] {
+                        append_line(&dir.join("events.jsonl"), &event(id)).unwrap();
+                    }
+                }
+                None => {
+                    source.push(event("a"));
+                    source.push(event("b"));
+                }
+            }
+            let first = source.fetch(None).unwrap();
+            assert_eq!(first.events.len(), 2);
+            let again = source.fetch(first.cursor.as_deref()).unwrap();
+            assert!(again.events.is_empty());
+            assert_eq!(again.cursor.as_deref(), Some("2"));
+            assert!(source.fetch(Some("x")).is_err());
+
+            source.outcome(Posted::Failed("no".into()));
+            assert_eq!(source.post("t", "one", None), Posted::Failed("no".into()));
+            assert_eq!(source.post("t", "two", None), Posted::Posted);
+            assert_eq!(source.refuse("t", "7", "ask the owner"), Posted::Posted);
+            let posts = source.posts();
+            assert_eq!(posts.len(), 2, "a failed post sent nothing");
+            assert_eq!(posts[0].text, "two");
+            assert_eq!(posts[1].refused.as_deref(), Some("7"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
