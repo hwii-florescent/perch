@@ -816,6 +816,7 @@ mod tests {
             allowlist: vec![BotAllowEntry {
                 source: "telegram".into(),
                 user_id: "42".into(),
+                name: None,
             }],
             sources: vec![
                 BotSource {

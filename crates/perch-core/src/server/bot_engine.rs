@@ -87,6 +87,9 @@ pub(super) fn poll(
     let fresh = db
         .record_bot_events(&bot.id, kind, &fetched.events, fetched.cursor.as_deref())
         .map_err(failed)?;
+    if let Some(cursor) = &fetched.cursor {
+        source.committed(cursor);
+    }
     let mut polled = Polled {
         fresh,
         ..Polled::default()

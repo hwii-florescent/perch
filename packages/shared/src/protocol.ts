@@ -1683,6 +1683,9 @@ export interface InboundChangedMessage {
 export interface BotAllowEntry {
   source: string;
   userId: string;
+  /** The person's name there, only to show: on GitHub the login the account had when it was added (`userId` is its
+   * numeric id). */
+  name?: string;
 }
 
 /** One source of a bot (`telegram`, `slack`, `schedule`, `github`, `linear`) with its non-secret settings.

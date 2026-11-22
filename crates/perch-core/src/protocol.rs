@@ -504,12 +504,16 @@ pub struct SuggestionItem {
 }
 
 /// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
-/// a Slack member id, a GitHub or Linear login id), never a display name (capability `bots.v1`).
+/// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BotAllowEntry {
     pub source: String,
     pub user_id: String,
+    /// The person's name there, only to show: on GitHub the login the account had when it was added
+    /// (`user_id` is its numeric id). Older peers send and read none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One source of a bot: `telegram`, `slack`, `schedule`, `github` or `linear`, with its

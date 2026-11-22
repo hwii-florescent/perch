@@ -86,11 +86,16 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
     sources: on ? [...sources, { kind }] : sources.filter((source) => source.kind !== kind),
     allowlist: on ? draft.allowlist : (draft.allowlist ?? []).filter((entry) => entry.source !== kind),
   });
-  const idsOf = (kind: string) => (draft.allowlist ?? []).filter((entry) => entry.source === kind).map((entry) => entry.userId).join(", ");
+  // An entry is shown by its name when it has one (a GitHub login; the core keeps the account id), and a name typed
+  // again keeps its entry; anything else typed is new, for the core to check on Save.
+  const shown = (entry: { userId: string; name?: string }) => entry.name ?? entry.userId;
+  const idsOf = (kind: string) => (draft.allowlist ?? []).filter((entry) => entry.source === kind).map(shown).join(", ");
+  const [known] = useState(() => draft.allowlist ?? []);
   const [idText, setIdText] = useState<Record<string, string>>(() => Object.fromEntries(SOURCES.map(({ kind }) => [kind, idsOf(kind)])));
   const setIds = (kind: string, text: string) => {
     setIdText({ ...idText, [kind]: text });
-    setDraft({ ...draft, allowlist: [...(draft.allowlist ?? []).filter((entry) => entry.source !== kind), ...parseIds(text).map((userId) => ({ source: kind, userId }))] });
+    const entryOf = (typed: string) => known.find((entry) => entry.source === kind && shown(entry) === typed) ?? { source: kind, userId: typed };
+    setDraft({ ...draft, allowlist: [...(draft.allowlist ?? []).filter((entry) => entry.source !== kind), ...parseIds(text).map(entryOf)] });
   };
   const field = (key: "name" | "model" | "effort" | "instructionsFile", label: string, description: string, placeholder = "") =>
     <SettingRow title={label} description={description}>
@@ -136,7 +141,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
             <span>Use</span>
           </label>
         </SettingRow>
-        {has(kind) && kind === "github" && <GithubSource draft={draft} setDraft={setDraft} />}
+        {has(kind) && kind === "github" && <GithubSource draft={draft} setDraft={setDraft} saved={saved} />}
         {has(kind) && idHint && <SettingRow title={`Who can ask on ${label}`} description={`${idHint}, separated by commas. Anyone else gets a short note to ask you.`}>
           <input type="text" className={inputWide} aria-label={`Who can ask on ${label}`} data-testid={`bot-allow-${kind}`} value={idText[kind] ?? ""} onChange={(event) => setIds(kind, event.target.value)} />
         </SettingRow>}

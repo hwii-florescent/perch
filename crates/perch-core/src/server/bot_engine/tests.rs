@@ -94,6 +94,7 @@ fn draft(project: &str, posting: &str) -> BotDraft {
         allowlist: vec![BotAllowEntry {
             source: "fake".into(),
             user_id: "42".into(),
+            name: None,
         }],
         sources: vec![BotSource {
             kind: "fake".into(),

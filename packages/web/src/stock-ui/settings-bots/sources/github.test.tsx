@@ -48,6 +48,30 @@ it("the GitHub source keeps its repositories, label and failed checks in the bot
   host.remove();
 });
 
+it("GitHub people are shown by login, kept by the core's account id, and a login saved before ids is named to add again", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const actions = { save: vi.fn().mockResolvedValue({}), setSecret: vi.fn(), start: vi.fn(), stop: vi.fn(), remove: vi.fn(), refresh: vi.fn() };
+  const allowlist = [{ source: "github", userId: "11", name: "alice" }, { source: "github", userId: "bob" }];
+  const props: BotsSettingsProps = {
+    connected: true, available: true, bots: [bot({ allowlist })], error: null, projects: [{ id: "p1", name: "perch" }], agents: [{ id: "claude", label: "Claude" }], actions,
+  };
+  act(() => root.render(<BotsSettings {...props} />));
+  act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click());
+  const q = <T extends HTMLElement>(id: string) => host.querySelector<T>(`[data-testid="${id}"]`)!;
+  expect(q<HTMLInputElement>("bot-allow-github").value).toBe("alice, bob");
+  expect(q("bot-github-legacy").textContent).toContain("bob: saved before Perch kept GitHub account ids");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(q("bot-allow-github"), "alice, bob, carol");
+    q("bot-allow-github").dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => q("bot-save").click());
+  expect(actions.save.mock.calls[0]![0].allowlist).toEqual([...allowlist, { source: "github", userId: "carol" }]);
+  act(() => root.unmount());
+  host.remove();
+});
+
 it("repositories are split on commas and spaces", () => {
   expect(parseRepositories(" octo/app,octo/site  octo/x ,")).toEqual(["octo/app", "octo/site", "octo/x"]);
 });

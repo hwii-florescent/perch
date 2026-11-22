@@ -21,7 +21,12 @@
         "html_url": "https://github.com/alice"
       },
       "pull_requests": [],
-      "html_url": "https://github.com/octo/app/actions/runs/900"
+      "html_url": "https://github.com/octo/app/actions/runs/900",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
     }
   ]
 }

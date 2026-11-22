@@ -3,33 +3,46 @@
 //! answering with a comment. It polls the REST API from the last point it saw (no webhook, no
 //! inbound port) with a fine-grained token the owner gives for the repositories they choose.
 //!
-//! In, per repository, at most once per [`READ_INTERVAL`]:
-//! - issue and pull request comments since the newest one seen (`issues/comments?since=`), oldest
-//!   first, a page per round, so a catch-up after sleep is the same query run until it is current;
-//! - new issues and pull requests by number (their opening text), the issue events by id (a
-//!   `labeled` with the bot's label), and failed workflow runs by id (when checks are on), each
-//!   newest first and paged back to the last one seen.
+//! In, per repository (named in lower case: GitHub's names do not tell case apart), at most once per
+//! [`READ_INTERVAL`]:
+//! - issue and pull request comments since the boundary (`issues/comments?since=`), oldest first.
+//!   GitHub's `since` includes the boundary's own time, so the boundary is that time and the ids
+//!   already seen at it; a read pages on while pages are full, so comments sharing one time across
+//!   pages are all read. The first read takes the newest time and every comment at it as the
+//!   boundary, so nothing from before the bot passes;
+//! - new issues and pull requests by number (their opening text) and the issue events by id (a
+//!   `labeled` with the bot's label), newest first and paged back to the last one seen;
+//! - failed workflow runs (when checks are on) created in the last [`RUN_WINDOW`], each failing
+//!   attempt once (`<run id>:<attempt>`): a slow run that fails after a newer one is still seen, and a
+//!   rerun that fails again is a new job.
 //!
-//! A comment or an opening text passes when it mentions the token's own login (taken out of the
-//! text); a comment Perch posted carries [`MARKER`] and is never read back. A label passes whoever
-//! put it on; the engine's allowlist then decides. A failed run passes only when the person who
-//! started it is on the bot's list: the refusal note is a public comment, and a stranger's red CI is
-//! not a question to the bot. The first read of a repository only notes where it is: nothing from
-//! before the bot passes.
+//! Who asked is GitHub's numeric account id (a login can be renamed and taken by someone else); the
+//! login is only shown. Settings takes logins: the core looks each new one up when the bot is saved
+//! ([`resolve_allowlist`]). A comment or an opening text passes when it mentions the token's own login
+//! (taken out of the text); a comment Perch posted carries [`MARKER`] and is never read back. A label
+//! passes whoever put it on; the engine's allowlist then decides. A failed run passes only when the
+//! person who started that attempt (`triggering_actor`) is on the bot's list: the refusal note is a
+//! public comment, and a stranger's red CI is not a question to the bot. A pull request's run is
+//! answered on its one pull request in the watched repository, a push's (or a schedule's or a manual
+//! run's) on its commit; a run Perch cannot place says so and posts nothing.
 //!
 //! The rate limit: a page that did not change is asked with its ETag and answered 304, which GitHub
-//! does not count. An ETag is used only after the engine kept the cursor the read returned, so a
-//! read whose events were not kept is asked again in full. A spent limit
-//! (`x-ratelimit-remaining: 0`, `retry-after`) waits until GitHub says.
+//! does not count. A read's ETags are used only once the engine says it kept that read's cursor
+//! (`Source::committed`), so a read whose events were not kept is asked again in full. A spent
+//! limit (`x-ratelimit-remaining: 0`, `retry-after`) waits until GitHub says; a secondary limit with
+//! neither (a 403 that says so, or a 429) waits a minute, longer each time it repeats. Reads and new
+//! posts both wait; a post refused by the limit is not tried again by Perch.
 //!
 //! Out: a post is an issue or pull request comment (`owner/name#12`) or a commit comment
 //! (`owner/name@<sha>`). GitHub's API takes no file in a comment, so a file is named, not attached.
-//! A post is `Failed` only when GitHub certainly made nothing; a timeout, a dropped connection or a
-//! server error is `Unknown`, never repeated alone.
+//! A write never follows a redirect, and is `Posted` only on a 201 that names the new comment. A post
+//! is `Failed` only when GitHub certainly made nothing (a refusal, a redirect); a timeout, a dropped
+//! connection, a server error or any other answer is `Unknown`, never repeated alone.
 //!
 //! The token is read from the core's secret store on each read and post, sent only in the
 //! `Authorization` header, and taken out of every error text; nothing here logs.
 use crate::bots::source::{Event, Fetched, Posted, Source};
+use crate::protocol::BotAllowEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -53,21 +66,40 @@ pub const READ_INTERVAL: Duration = Duration::from_secs(30);
 /// How long one call may take before its outcome is unknown.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const PAGE: usize = 100;
-/// How far back a newest-first list is paged in one read.
+/// How far one list is paged in one read.
 // ponytail: past 10 pages (1000 new issues, events or failed runs between two reads) the oldest are
 // skipped; a per-list "continue from" cursor would close it if a bot ever watches that busy a repository.
+// Comments sharing one time do go on from the last page at the next read.
 const MAX_PAGES: usize = 10;
+/// How far back failed runs are looked at on each read.
+// ponytail: a run that fails more than 3 days after it was created (a long queue, or a rerun of an older
+// run) is not seen; following each run until it completes would close it.
+const RUN_WINDOW: Duration = Duration::from_secs(72 * 3600);
+/// The least wait after a secondary rate limit that names no time, doubled each time it comes again.
+const SECONDARY_WAIT: Duration = Duration::from_secs(60);
+const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
+/// The events whose run belongs to a pull request.
+const PULL_EVENTS: &[&str] = &[
+    "pull_request",
+    "pull_request_target",
+    "pull_request_review",
+    "pull_request_review_comment",
+];
+/// The events whose run is about one commit, so it is answered on that commit.
+const COMMIT_EVENTS: &[&str] = &["push", "schedule", "workflow_dispatch"];
+/// How GitHub's tokens begin (personal, OAuth, user-to-server, server-to-server, refresh, fine-grained).
+const TOKEN_PREFIXES: &[&str] = &["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
 
 /// What the bot asks this source for, read with its token on each round.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
-    /// `owner/name` each.
+    /// `owner/name` each, in lower case, each once.
     pub repositories: Vec<String>,
     /// The label that asks the bot, when there is one.
     pub label: Option<String>,
     /// Whether a failed workflow run asks the bot.
     pub checks: bool,
-    /// The logins on the bot's list for this source.
+    /// The GitHub account ids on the bot's list for this source.
     pub allowed: Vec<String>,
 }
 
@@ -80,6 +112,34 @@ fn repository_ok(repo: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     };
     matches!(repo.split_once('/'), Some((owner, name)) if part(owner, 39) && part(name, 100) && name != "." && name != "..")
+}
+
+/// The repositories as Perch keys them: in lower case (GitHub's names do not tell case apart), each once.
+fn canonical(repos: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for repo in repos {
+        let repo = repo.to_ascii_lowercase();
+        if !kept.contains(&repo) {
+            kept.push(repo);
+        }
+    }
+    kept
+}
+
+/// Whether `text` has a word shaped like one of GitHub's tokens.
+fn looks_like_token(text: &str) -> bool {
+    text.split(char::is_whitespace).any(|word| {
+        TOKEN_PREFIXES
+            .iter()
+            .any(|prefix| word.starts_with(prefix) && word.len() >= prefix.len() + 20)
+    })
+}
+
+/// Whether `login` is written as a GitHub login: letters, digits and hyphens, at most 39.
+fn login_ok(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= 39
+        && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// Whether `config` is a GitHub source's settings. The refusal never repeats a value: a token
@@ -110,6 +170,12 @@ pub fn check_config(config: &Map<String, Value>) -> Result<(), String> {
         if !ok {
             return Err("A GitHub label is one line of at most 50 characters.".into());
         }
+        if label.as_str().is_some_and(looks_like_token) {
+            return Err(
+                "That GitHub label looks like a token. Tokens go in the token field, which Perch keeps in its secret store."
+                    .into(),
+            );
+        }
     }
     if config
         .get("checks")
@@ -120,18 +186,19 @@ pub fn check_config(config: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// The settings in a bot's GitHub source `config`, with its `allowed` logins.
+/// The settings in a bot's GitHub source `config`, with the account ids `allowed`.
 pub fn settings_of(config: Option<&Value>, allowed: Vec<String>) -> Settings {
     let config = config.cloned().unwrap_or_else(|| json!({}));
     Settings {
-        repositories: config["repositories"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|repo| repository_ok(repo))
-            .map(str::to_string)
-            .collect(),
+        repositories: canonical(
+            config["repositories"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|repo| repository_ok(repo))
+                .map(str::to_string),
+        ),
         label: config["label"]
             .as_str()
             .map(str::trim)
@@ -142,23 +209,122 @@ pub fn settings_of(config: Option<&Value>, allowed: Vec<String>) -> Settings {
     }
 }
 
+/// Whether `entry` names a GitHub account by its id: kept with the login it had when it was added.
+/// An entry kept by login alone (saved before Perch kept ids) names no one: a login can be renamed and
+/// taken by someone else.
+pub fn by_id(entry: &BotAllowEntry) -> bool {
+    entry.name.is_some() && entry.user_id.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The bot's list as it is kept, its GitHub entries by account id. An entry already kept by its id
+/// stays; an entry kept by login alone (`kept` has it the same) stays as it was, matching no one,
+/// and is never looked up again on its own (Settings says to add it again); any other GitHub entry is a
+/// login typed in Settings, looked up now with `lookup` (its id and its login as GitHub spells it).
+pub fn resolve_allowlist(
+    kept: &[BotAllowEntry],
+    entries: Vec<BotAllowEntry>,
+    mut lookup: impl FnMut(&str) -> Result<(u64, String), String>,
+) -> Result<Vec<BotAllowEntry>, String> {
+    let mut resolved: Vec<BotAllowEntry> = Vec::new();
+    for entry in entries {
+        let entry = if entry.source != KIND || by_id(&entry) || kept.contains(&entry) {
+            entry
+        } else if entry.name.is_some() {
+            return Err("A GitHub account on the list is kept by its number.".into());
+        } else if !login_ok(&entry.user_id) {
+            return Err(
+                "A GitHub login is letters, digits and hyphens, at most 39 characters.".into(),
+            );
+        } else {
+            let (id, login) = lookup(&entry.user_id)?;
+            BotAllowEntry {
+                source: KIND.into(),
+                user_id: id.to_string(),
+                name: Some(login),
+            }
+        };
+        if !resolved
+            .iter()
+            .any(|kept| kept.source == entry.source && kept.user_id == entry.user_id)
+        {
+            resolved.push(entry);
+        }
+    }
+    Ok(resolved)
+}
+
+/// The account id and login GitHub has for the person `login`, asked at `api` with `token`.
+pub fn lookup_login(api: &str, token: &str, login: &str) -> Result<(u64, String), String> {
+    let given = token.to_string();
+    let source = GithubSource::new(
+        api,
+        Box::new(move || Ok(Some(given.clone()))),
+        Box::new(|| Ok(Settings::default())),
+    );
+    let token = source.token()?;
+    let unreadable = || format!("GitHub's answer about {login} could not be read.");
+    match source.get(&token, &format!("/users/{login}"), false, &mut Vec::new()) {
+        Ok(Some(user)) => {
+            if user["type"].as_str() != Some("User") {
+                return Err(format!("{login} is not a person's GitHub account."));
+            }
+            match (user["id"].as_u64(), user["login"].as_str()) {
+                (Some(id), Some(name)) => Ok((id, name.to_string())),
+                _ => Err(unreadable()),
+            }
+        }
+        Ok(None) => Err(unreadable()),
+        Err(CallError::Refused { status: 404, .. }) => {
+            Err(format!("GitHub has no account {login}."))
+        }
+        Err(error) => Err(format!(
+            "Perch could not look up the GitHub login {login}: {}",
+            GithubSource::read_error(&error)
+        )),
+    }
+}
+
 /// Where the token comes from: the secret store in the running core, a fixed fake one in tests.
 pub type TokenFn = dyn Fn() -> Result<Option<String>, String> + Send + Sync;
 /// Where the settings come from: the bot's record in the running core, fixed ones in tests.
 pub type SettingsFn = dyn Fn() -> Result<Settings, String> + Send + Sync;
 
-/// Where one repository was read up to. `None`: not read yet, so the next read only notes it.
+/// Where one repository's comments were read up to: the newest `updated_at` seen (empty: there were
+/// none), and the ids seen at exactly that time, which GitHub's `since` still returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct CommentCursor {
+    since: String,
+    #[serde(default)]
+    ids: Vec<u64>,
+    /// The page the next read starts from (asked again, in case a comment moved) when the last read
+    /// stopped at its page limit inside comments sharing the boundary's time; 0 for the first.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    page: usize,
+}
+
+fn is_zero(page: &usize) -> bool {
+    *page == 0
+}
+
+/// The failing attempts already seen in the run window, `<run id>:<attempt>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct RunCursor {
+    #[serde(default)]
+    seen: Vec<String>,
+}
+
+/// Where one repository was read up to. A list with `None` was not read yet, so the next read only
+/// notes where it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct RepoCursor {
-    /// The newest comment's `updated_at` (empty: there were none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    comments: Option<String>,
+    comments: Option<CommentCursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     issue: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     event: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    run: Option<u64>,
+    runs: Option<RunCursor>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,40 +332,53 @@ struct Cursor {
     repos: BTreeMap<String, RepoCursor>,
 }
 
-/// ETags by request path. A read's new ones wait in `pending` until the engine shows it kept the
-/// cursor that read returned (`returned`); only then are they used.
+/// ETags by request path. A read's new ones wait in `pending` with the cursor it returned until the
+/// engine says it kept that cursor; only then are they used.
 #[derive(Default)]
 struct Tags {
     active: HashMap<String, String>,
-    pending: Vec<(String, String)>,
-    returned: Option<String>,
+    pending: Option<(String, Vec<(String, String)>)>,
+}
+
+/// The wait GitHub's limits asked for, shared by reads and posts.
+#[derive(Default)]
+struct Cooldown {
+    until: Option<Instant>,
+    /// Secondary limits with no time named, one after another.
+    strikes: u32,
 }
 
 pub struct GithubSource {
     api: String,
     token: Box<TokenFn>,
     settings: Box<SettingsFn>,
-    http: OnceLock<Result<reqwest::blocking::Client, String>>,
+    /// Reads (which follow a moved repository's redirect) and writes (which never follow one).
+    http: OnceLock<Result<(reqwest::blocking::Client, reqwest::blocking::Client), String>>,
     timeout: Duration,
     interval: Duration,
     /// The token's own login, by a hash of the token it was asked with.
     login: Mutex<Option<(u64, String)>>,
     tags: Mutex<Tags>,
     next_read: Mutex<Option<Instant>>,
+    cooldown: Mutex<Cooldown>,
     problem: Mutex<Option<String>>,
 }
 
-/// How an API call ended.
+/// How an API call ended, when it did not end in an answer.
 #[derive(Debug)]
 enum CallError {
     /// Nothing reached GitHub.
     NotSent(String),
     /// GitHub answered and refused: nothing was made.
     Refused { status: u16, message: String },
-    /// The rate limit is spent: nothing was made; ask again after this long.
+    /// A rate limit: nothing was made; ask again after this long.
     Limited(Duration),
     /// It may have been done: a timeout, a dropped connection, a server error, an unreadable answer.
     Unknown(String),
+}
+
+fn minutes(wait: Duration) -> u64 {
+    wait.as_secs().div_ceil(60).max(1)
 }
 
 impl CallError {
@@ -209,10 +388,17 @@ impl CallError {
             Self::Refused { status, message } => format!("GitHub refused it ({status}: {message})"),
             Self::Limited(wait) => format!(
                 "GitHub's rate limit for this token is spent; Perch asks again in {} min.",
-                wait.as_secs().div_ceil(60).max(1)
+                minutes(*wait)
             ),
         }
     }
+}
+
+/// A call GitHub answered without refusing: its status, its body when it was JSON, its ETag.
+struct Answer {
+    status: u16,
+    body: Option<Value>,
+    etag: Option<String>,
 }
 
 /// `text` with every copy of `token` taken out.
@@ -229,6 +415,42 @@ fn hash_of(text: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
+}
+
+/// `text` as one query value.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// `secs` since 1970 as GitHub writes a time (UTC, to the second).
+fn utc_time(secs: u64) -> String {
+    // Howard Hinnant's days-to-civil.
+    let days = (secs / 86_400) as i64 + 719_468;
+    let (era, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year_of_era = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day_of_year = day - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let date = day_of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let rest = secs % 86_400;
+    format!(
+        "{year:04}-{month:02}-{date:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// `text` without `@login` (any case) when it mentions it: the text left, else `None`.
@@ -257,11 +479,12 @@ fn without_mention(text: &str, login: &str) -> Option<String> {
     None
 }
 
-/// A reply's place: an issue or pull request, or a commit.
+/// A reply's place: an issue or pull request, a commit, or a run Perch could not place.
 #[derive(Debug, PartialEq, Eq)]
 enum Thread<'a> {
     Issue { repo: &'a str, number: u64 },
     Commit { repo: &'a str, sha: &'a str },
+    Unplaced,
 }
 
 fn parse_thread(thread: &str) -> Option<Thread<'_>> {
@@ -269,25 +492,29 @@ fn parse_thread(thread: &str) -> Option<Thread<'_>> {
         let number = number.parse().ok()?;
         return repository_ok(repo).then_some(Thread::Issue { repo, number });
     }
+    if let Some((repo, _)) = thread.split_once('!') {
+        return repository_ok(repo).then_some(Thread::Unplaced);
+    }
     let (repo, sha) = thread.split_once('@')?;
     (repository_ok(repo) && !sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit()))
         .then_some(Thread::Commit { repo, sha })
 }
 
-/// How the bot's lead names a job's worktree for this thread: a branch named for the issue.
+/// How the bot's lead names a job's worktree for this thread: a branch named for the issue, its number
+/// first so a long repository name cut at the branch's length keeps it.
 fn job_hint(repo: &str, tail: &str) -> String {
     let name = repo.rsplit('/').next().unwrap_or(repo);
     format!(
-        "\n\nFor a job on this, start it with `perch spawn --name gh-{name}-{tail}` so its worktree's branch is named for it."
+        "\n\nFor a job on this, start it with `perch spawn --name gh-{tail}-{name}` so its worktree's branch is named for it."
     )
 }
 
-/// A person's login: `None` for an app's bot account.
-fn login_of(user: &Value) -> Option<&str> {
+/// A person's account id and login: `None` for an app's bot account.
+fn person_of(user: &Value) -> Option<(String, &str)> {
     if user["type"].as_str() == Some("Bot") {
         return None;
     }
-    user["login"].as_str()
+    Some((user["id"].as_u64()?.to_string(), user["login"].as_str()?))
 }
 
 fn comment_event(repo: &str, comment: &Value, login: &str) -> Option<Event> {
@@ -295,7 +522,7 @@ fn comment_event(repo: &str, comment: &Value, login: &str) -> Option<Event> {
     if body.contains(MARKER) {
         return None;
     }
-    let sender = login_of(&comment["user"])?;
+    let (sender_id, sender) = person_of(&comment["user"])?;
     let text = without_mention(body, login)?;
     let number: u64 = comment["issue_url"]
         .as_str()?
@@ -307,7 +534,7 @@ fn comment_event(repo: &str, comment: &Value, login: &str) -> Option<Event> {
     Some(Event {
         event_id: format!("{repo}:comment:{}", comment["id"].as_u64()?),
         thread_id: format!("{repo}#{number}"),
-        sender_id: sender.into(),
+        sender_id,
         sender_name: sender.into(),
         text: format!(
             "{text}\n\n(A comment on {repo}#{number}: {url}){}",
@@ -325,7 +552,7 @@ fn kind_of(issue: &Value) -> &'static str {
 }
 
 fn issue_event(repo: &str, issue: &Value, login: &str) -> Option<Event> {
-    let sender = login_of(&issue["user"])?;
+    let (sender_id, sender) = person_of(&issue["user"])?;
     let body = issue["body"].as_str().unwrap_or_default();
     if body.contains(MARKER) {
         return None;
@@ -337,7 +564,7 @@ fn issue_event(repo: &str, issue: &Value, login: &str) -> Option<Event> {
     Some(Event {
         event_id: format!("{repo}:issue:{number}"),
         thread_id: format!("{repo}#{number}"),
-        sender_id: sender.into(),
+        sender_id,
         sender_name: sender.into(),
         text: format!(
             "{title}\n\n{text}\n\n(A new {} {repo}#{number}: {url}){}",
@@ -354,7 +581,7 @@ fn label_event(repo: &str, event: &Value, label: &str) -> Option<Event> {
     if event["event"].as_str() != Some("labeled") || !named {
         return None;
     }
-    let sender = login_of(&event["actor"])?;
+    let (sender_id, sender) = person_of(&event["actor"])?;
     let issue = &event["issue"];
     let number = issue["number"].as_u64()?;
     let title = issue["title"].as_str().unwrap_or_default();
@@ -368,7 +595,7 @@ fn label_event(repo: &str, event: &Value, label: &str) -> Option<Event> {
     Some(Event {
         event_id: format!("{repo}:event:{}", event["id"].as_u64()?),
         thread_id: format!("{repo}#{number}"),
-        sender_id: sender.into(),
+        sender_id,
         sender_name: sender.into(),
         text: format!(
             "Labelled \"{label}\": {title}{body}\n\n(The {} {repo}#{number}: {url}){}",
@@ -378,37 +605,25 @@ fn label_event(repo: &str, event: &Value, label: &str) -> Option<Event> {
     })
 }
 
-fn run_event(repo: &str, run: &Value, allowed: &[String]) -> Option<Event> {
-    let actor = if run["triggering_actor"].is_object() {
-        &run["triggering_actor"]
-    } else {
-        &run["actor"]
-    };
-    let sender = login_of(actor)?;
-    if !allowed.iter().any(|login| login == sender) {
-        return None;
-    }
-    let sha = run["head_sha"].as_str()?;
-    let (thread_id, tail) = match run["pull_requests"][0]["number"].as_u64() {
-        Some(number) => (format!("{repo}#{number}"), number.to_string()),
-        None => (format!("{repo}@{sha}"), sha.chars().take(7).collect()),
-    };
-    let name = run["name"].as_str().unwrap_or("A workflow");
-    let branch = run["head_branch"].as_str().unwrap_or_default();
-    let url = run["html_url"].as_str().unwrap_or_default();
-    Some(Event {
-        event_id: format!("{repo}:run:{}", run["id"].as_u64()?),
-        thread_id,
-        sender_id: sender.into(),
-        sender_name: sender.into(),
-        text: format!(
-            "Check failed: {name} on {branch} in {repo}.\n\n({url}){}",
-            job_hint(repo, &tail)
-        ),
-    })
+/// A failing attempt's key: `<run id>:<attempt>`.
+fn run_key(run: &Value) -> Option<String> {
+    Some(format!(
+        "{}:{}",
+        run["id"].as_u64()?,
+        run["run_attempt"].as_u64().unwrap_or(1)
+    ))
 }
 
-/// How long the response's rate-limit headers say to wait, when the limit is spent.
+/// Where a failed run is answered.
+#[derive(Debug, PartialEq, Eq)]
+enum RunPlace {
+    Pull(u64),
+    Commit(String),
+    /// Nowhere Perch can tell: why.
+    Unknown(String),
+}
+
+/// How long the response's rate-limit headers say to wait, when they say.
 fn limit_wait(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let header = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<u64>().ok();
     if let Some(seconds) = header("retry-after") {
@@ -436,6 +651,7 @@ impl GithubSource {
             login: Mutex::new(None),
             tags: Mutex::new(Tags::default()),
             next_read: Mutex::new(None),
+            cooldown: Mutex::new(Cooldown::default()),
             problem: Mutex::new(None),
         }
     }
@@ -466,7 +682,7 @@ impl GithubSource {
                 let allowed = bot
                     .allowlist
                     .iter()
-                    .filter(|entry| entry.source == KIND)
+                    .filter(|entry| entry.source == KIND && by_id(entry))
                     .map(|entry| entry.user_id.clone())
                     .collect();
                 Ok(settings_of(
@@ -501,55 +717,87 @@ impl GithubSource {
     }
 
     /// Built on first use, inside a call: the blocking client must not be made on the async runtime.
-    fn http(&self) -> Result<&reqwest::blocking::Client, String> {
+    fn http(&self) -> Result<&(reqwest::blocking::Client, reqwest::blocking::Client), String> {
         self.http
             .get_or_init(|| {
-                let provider = Arc::new(rustls::crypto::ring::default_provider());
-                let mut roots = rustls::RootCertStore::empty();
-                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                let tls = rustls::ClientConfig::builder_with_provider(provider)
-                    .with_safe_default_protocol_versions()
-                    .map_err(|error| error.to_string())?
-                    .with_root_certificates(roots)
-                    .with_no_client_auth();
-                reqwest::blocking::Client::builder()
-                    .tls_backend_preconfigured(tls)
-                    .user_agent("perch-bots")
-                    .connect_timeout(Duration::from_secs(10))
-                    .timeout(self.timeout)
-                    .build()
-                    .map_err(|error| {
-                        format!(
-                            "Perch could not set up its GitHub client: {}",
-                            error.without_url()
-                        )
-                    })
+                let client = |redirects: reqwest::redirect::Policy| {
+                    let provider = Arc::new(rustls::crypto::ring::default_provider());
+                    let mut roots = rustls::RootCertStore::empty();
+                    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                    let tls = rustls::ClientConfig::builder_with_provider(provider)
+                        .with_safe_default_protocol_versions()
+                        .map_err(|error| error.to_string())?
+                        .with_root_certificates(roots)
+                        .with_no_client_auth();
+                    reqwest::blocking::Client::builder()
+                        .tls_backend_preconfigured(tls)
+                        .user_agent("perch-bots")
+                        .connect_timeout(Duration::from_secs(10))
+                        .timeout(self.timeout)
+                        .redirect(redirects)
+                        .build()
+                        .map_err(|error| {
+                            format!(
+                                "Perch could not set up its GitHub client: {}",
+                                error.without_url()
+                            )
+                        })
+                };
+                Ok((
+                    client(reqwest::redirect::Policy::default())?,
+                    client(reqwest::redirect::Policy::none())?,
+                ))
             })
             .as_ref()
             .map_err(Clone::clone)
     }
 
-    /// One call: `Ok(None)` when a conditional GET came back unchanged (304), else the answer, or
-    /// how it failed, with the token taken out of every word. A conditional GET's new ETag goes in
-    /// `tags`.
+    /// How long reads and posts still wait for GitHub's limit, if they do.
+    fn cooling(&self) -> Option<Duration> {
+        let until = self.cooldown.lock().unwrap().until?;
+        until
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+    }
+
+    /// A rate limit was hit: wait `named`, or (a secondary limit that names no time) a minute, twice as
+    /// long each time it comes again before a call goes through.
+    fn slow_down(&self, named: Option<Duration>) -> Duration {
+        let mut cooldown = self.cooldown.lock().unwrap();
+        let wait = named.unwrap_or_else(|| {
+            cooldown.strikes += 1;
+            SECONDARY_WAIT
+                .saturating_mul(1 << (cooldown.strikes - 1).min(10))
+                .min(MAX_BACKOFF)
+        });
+        let until = Instant::now() + wait;
+        cooldown.until = Some(cooldown.until.map_or(until, |kept| kept.max(until)));
+        wait
+    }
+
+    /// One call: the answer, or how it failed, with the token taken out of every word. A read follows
+    /// a redirect (a renamed repository); a write never does, so its method is never changed.
     fn call(
         &self,
         token: &str,
         method: reqwest::Method,
         path: &str,
         body: Option<&Value>,
-        tags: Option<&mut Vec<(String, String)>>,
-    ) -> Result<Option<Value>, CallError> {
-        let http = self.http().map_err(CallError::NotSent)?;
+        if_none_match: Option<String>,
+    ) -> Result<Answer, CallError> {
+        let (reads, writes) = self.http().map_err(CallError::NotSent)?;
+        let http = if method == reqwest::Method::GET {
+            reads
+        } else {
+            writes
+        };
         let mut request = http
             .request(method, format!("{}{path}", self.api))
             .bearer_auth(token)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28");
-        if tags.is_some() {
-            if let Some(tag) = self.tags.lock().unwrap().active.get(path) {
-                request = request.header("If-None-Match", tag);
-            }
+        if let Some(tag) = if_none_match {
+            request = request.header("If-None-Match", tag);
         }
         if let Some(body) = body {
             request = request.json(body);
@@ -563,71 +811,100 @@ impl GithubSource {
                 CallError::Unknown(format!("GitHub did not answer in time: {reason}"))
             }
         })?;
-        let status = response.status();
-        if status == reqwest::StatusCode::NOT_MODIFIED {
-            return Ok(None);
-        }
+        let status = response.status().as_u16();
         let headers = response.headers().clone();
-        if matches!(status.as_u16(), 403 | 429) {
-            if let Some(wait) = limit_wait(&headers) {
-                return Err(CallError::Limited(wait));
+        let answer: Option<Value> = response.json().ok();
+        let message = answer
+            .as_ref()
+            .and_then(|answer| answer["message"].as_str())
+            .unwrap_or("no reason given");
+        if matches!(status, 403 | 429) {
+            let named = limit_wait(&headers);
+            let lower = message.to_ascii_lowercase();
+            // A 403 is a limit only when GitHub says so; otherwise it is the token's permissions.
+            if named.is_some()
+                || status == 429
+                || lower.contains("rate limit")
+                || lower.contains("abuse")
+            {
+                return Err(CallError::Limited(self.slow_down(named)));
             }
         }
-        let answer: Option<Value> = response.json().ok();
-        if status.is_server_error() {
-            return Err(CallError::Unknown(format!(
-                "GitHub failed (HTTP {})",
-                status.as_u16()
-            )));
+        if status >= 500 {
+            return Err(CallError::Unknown(format!("GitHub failed (HTTP {status})")));
         }
-        if !status.is_success() {
-            let message = answer
-                .as_ref()
-                .and_then(|answer| answer["message"].as_str())
-                .unwrap_or("no reason given");
+        if status >= 400 {
             return Err(CallError::Refused {
-                status: status.as_u16(),
+                status,
                 message: redact(message, token),
             });
         }
-        let Some(answer) = answer else {
-            return Err(CallError::Unknown(format!(
-                "GitHub's answer could not be read (HTTP {})",
-                status.as_u16()
-            )));
-        };
-        let etag = headers.get("etag").and_then(|tag| tag.to_str().ok());
-        if let (Some(tags), Some(tag)) = (tags, etag) {
-            tags.push((path.to_string(), tag.to_string()));
-        }
-        Ok(Some(answer))
+        self.cooldown.lock().unwrap().strikes = 0;
+        let etag = headers
+            .get("etag")
+            .and_then(|tag| tag.to_str().ok())
+            .map(str::to_string);
+        Ok(Answer {
+            status,
+            body: answer,
+            etag,
+        })
     }
 
-    /// A GET of a list, asked with its ETag when `conditional`: `None` when unchanged.
-    fn list(
+    /// A GET, asked with its ETag when `conditional`: `None` when unchanged (304). A conditional GET's new
+    /// ETag goes in `tags`.
+    fn get(
         &self,
         token: &str,
         path: &str,
         conditional: bool,
         tags: &mut Vec<(String, String)>,
+    ) -> Result<Option<Value>, CallError> {
+        let tag = conditional
+            .then(|| self.tags.lock().unwrap().active.get(path).cloned())
+            .flatten();
+        let answer = self.call(token, reqwest::Method::GET, path, None, tag)?;
+        if answer.status == 304 {
+            return Ok(None);
+        }
+        let Some(body) = answer.body.filter(|_| (200..300).contains(&answer.status)) else {
+            return Err(CallError::Unknown(format!(
+                "GitHub's answer could not be read (HTTP {})",
+                answer.status
+            )));
+        };
+        if let (true, Some(etag)) = (conditional, answer.etag) {
+            tags.push((path.to_string(), etag));
+        }
+        Ok(Some(body))
+    }
+
+    /// A page of a list, asked with its ETag when `conditional`: `None` when unchanged. With
+    /// `short_only`, an ETag is kept only for a page that held the rest of the list, since a later
+    /// page can change while a full first one does not.
+    fn list(
+        &self,
+        token: &str,
+        path: &str,
+        conditional: bool,
+        short_only: bool,
+        tags: &mut Vec<(String, String)>,
     ) -> Result<Option<Vec<Value>>, CallError> {
-        let answer = self.call(
-            token,
-            reqwest::Method::GET,
-            path,
-            None,
-            conditional.then_some(tags),
-        )?;
-        let Some(answer) = answer else {
+        let mut tag = Vec::new();
+        let Some(answer) = self.get(token, path, conditional, &mut tag)? else {
             return Ok(None);
         };
         // The workflow runs list is wrapped; the others are bare lists.
-        let items = answer.get("workflow_runs").unwrap_or(&answer);
-        items
+        let items = answer
+            .get("workflow_runs")
+            .unwrap_or(&answer)
             .as_array()
             .cloned()
-            .map(Some)
-            .ok_or_else(|| CallError::Unknown("GitHub's answer was not a list".into()))
+            .ok_or_else(|| CallError::Unknown("GitHub's answer was not a list".into()))?;
+        if !short_only || items.len() < PAGE {
+            tags.extend(tag);
+        }
+        Ok(Some(items))
     }
 
     /// The items of the newest-first list at `path` past `last` (by `id_of`), oldest first, and the
@@ -644,7 +921,8 @@ impl GithubSource {
         let mut top = last.unwrap_or(0);
         for page in 1..=MAX_PAGES {
             let path = format!("{path}&per_page={PAGE}&page={page}");
-            let Some(items) = self.list(token, &path, page == 1, tags)? else {
+            let conditional = page == 1 && last.is_some();
+            let Some(items) = self.list(token, &path, conditional, false, tags)? else {
                 break;
             };
             let mut reached = items.len() < PAGE;
@@ -674,11 +952,278 @@ impl GithubSource {
             }
         }
         let user = self
-            .call(token, reqwest::Method::GET, "/user", None, None)?
+            .get(token, "/user", false, &mut Vec::new())?
             .unwrap_or_default();
         let login = user["login"].as_str().unwrap_or_default().to_string();
         *self.login.lock().unwrap() = Some((hash, login.clone()));
         Ok(login)
+    }
+
+    /// The comments past `kept` that mention `login` go in `events`; returns the new boundary. With no
+    /// `kept` (the first read) the boundary is the newest comment's time and every comment at it.
+    fn read_comments(
+        &self,
+        token: &str,
+        login: &str,
+        repo: &str,
+        kept: Option<&CommentCursor>,
+        events: &mut Vec<Event>,
+        tags: &mut Vec<(String, String)>,
+    ) -> Result<CommentCursor, CallError> {
+        let path = format!("/repos/{repo}/issues/comments?sort=updated&per_page={PAGE}");
+        let Some(kept) = kept else {
+            let mut baseline = CommentCursor::default();
+            for page in 1..=MAX_PAGES {
+                let path = format!("{path}&direction=desc&page={page}");
+                let items = self
+                    .list(token, &path, false, false, tags)?
+                    .unwrap_or_default();
+                for item in &items {
+                    let (Some(at), Some(id)) = (item["updated_at"].as_str(), item["id"].as_u64())
+                    else {
+                        continue;
+                    };
+                    if baseline.since.is_empty() {
+                        baseline.since = at.to_string();
+                    }
+                    if at != baseline.since {
+                        return Ok(baseline);
+                    }
+                    baseline.ids.push(id);
+                }
+                if items.len() < PAGE {
+                    break;
+                }
+            }
+            return Ok(baseline);
+        };
+        let since = if kept.since.is_empty() {
+            String::new()
+        } else {
+            format!("&since={}", kept.since)
+        };
+        let mut next = CommentCursor {
+            page: 0,
+            ..kept.clone()
+        };
+        let first = kept.page.max(1);
+        let mut full_to = None;
+        for page in first..first + MAX_PAGES {
+            let path = format!("{path}&direction=asc{since}&page={page}");
+            let Some(items) = self.list(token, &path, page == first, true, tags)? else {
+                return Ok(kept.clone());
+            };
+            for item in &items {
+                let (Some(at), Some(id)) = (item["updated_at"].as_str(), item["id"].as_u64())
+                else {
+                    continue;
+                };
+                if at < kept.since.as_str() || (at == kept.since && kept.ids.contains(&id)) {
+                    continue;
+                }
+                if at > next.since.as_str() {
+                    next.since = at.to_string();
+                    next.ids.clear();
+                }
+                if at == next.since && !next.ids.contains(&id) {
+                    next.ids.push(id);
+                }
+                events.extend(comment_event(repo, item, login));
+            }
+            if items.len() < PAGE {
+                full_to = None;
+                break;
+            }
+            full_to = Some(page);
+        }
+        // Stopped at the page limit inside comments that share the boundary's time: the next read goes
+        // on from there.
+        if let (Some(page), true) = (full_to, next.since == kept.since) {
+            next.page = page;
+        }
+        Ok(next)
+    }
+
+    /// Where the failed `run` is answered: its one pull request in `repo` for a pull request's run
+    /// (a fork's run lists none, so it is looked for by its head), its commit for a push's.
+    fn run_place(&self, token: &str, repo: &str, run: &Value) -> Result<RunPlace, CallError> {
+        let event = run["event"].as_str().unwrap_or_default();
+        let sha = run["head_sha"].as_str().unwrap_or_default();
+        if COMMIT_EVENTS.contains(&event) {
+            let commit = !sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit());
+            return Ok(if commit {
+                RunPlace::Commit(sha.to_string())
+            } else {
+                RunPlace::Unknown("the run names no commit".into())
+            });
+        }
+        if !PULL_EVENTS.contains(&event) {
+            return Ok(RunPlace::Unknown(format!(
+                "a {} run is on no pull request or commit",
+                if event.is_empty() { "workflow" } else { event }
+            )));
+        }
+        let repo_id = run["repository"]["id"].as_u64();
+        let mut numbers: Vec<u64> = run["pull_requests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|pull| repo_id.is_some() && pull["base"]["repo"]["id"].as_u64() == repo_id)
+            .filter(|pull| pull["head"]["sha"].as_str().is_none_or(|head| head == sha))
+            .filter_map(|pull| pull["number"].as_u64())
+            .collect();
+        let owner = run["head_repository"]["owner"]["login"].as_str();
+        let branch = run["head_branch"].as_str();
+        if let (true, Some(owner), Some(branch)) = (numbers.is_empty(), owner, branch) {
+            let path = format!(
+                "/repos/{repo}/pulls?state=all&head={}&per_page={PAGE}",
+                encode(&format!("{owner}:{branch}"))
+            );
+            let pulls = self
+                .list(token, &path, false, false, &mut Vec::new())?
+                .unwrap_or_default();
+            let based: Vec<&Value> = pulls
+                .iter()
+                .filter(|pull| {
+                    pull["base"]["repo"]["full_name"]
+                        .as_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(repo))
+                })
+                .collect();
+            let same: Vec<&&Value> = based
+                .iter()
+                .filter(|pull| pull["head"]["sha"].as_str() == Some(sha))
+                .collect();
+            let chosen: Vec<&Value> = if same.is_empty() {
+                based
+            } else {
+                same.into_iter().copied().collect()
+            };
+            numbers = chosen
+                .iter()
+                .filter_map(|pull| pull["number"].as_u64())
+                .collect();
+        }
+        Ok(match numbers.as_slice() {
+            [number] => RunPlace::Pull(*number),
+            [] => RunPlace::Unknown(format!("no pull request in {repo} matches it")),
+            several => RunPlace::Unknown(format!(
+                "it matches pull requests {}",
+                several
+                    .iter()
+                    .map(|number| format!("#{number}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        })
+    }
+
+    /// The event of a failed `run`, when the person who started this attempt is `allowed`.
+    fn run_event(
+        &self,
+        token: &str,
+        repo: &str,
+        run: &Value,
+        allowed: &[String],
+    ) -> Result<Option<Event>, CallError> {
+        let actor = if run["triggering_actor"].is_object() {
+            &run["triggering_actor"]
+        } else {
+            &run["actor"]
+        };
+        let (Some((sender_id, sender)), Some(id)) = (person_of(actor), run["id"].as_u64()) else {
+            return Ok(None);
+        };
+        if !allowed.contains(&sender_id) {
+            return Ok(None);
+        }
+        let attempt = run["run_attempt"].as_u64().unwrap_or(1);
+        let (thread_id, tail, note) = match self.run_place(token, repo, run)? {
+            RunPlace::Pull(number) => (format!("{repo}#{number}"), number.to_string(), String::new()),
+            RunPlace::Commit(sha) => (
+                format!("{repo}@{sha}"),
+                sha.chars().take(7).collect(),
+                String::new(),
+            ),
+            RunPlace::Unknown(why) => (
+                format!("{repo}!run-{id}"),
+                format!("run-{id}"),
+                format!(
+                    "\n\nPerch could not tell where on GitHub this run belongs ({why}), so a reply to it is not posted there."
+                ),
+            ),
+        };
+        let name = run["name"].as_str().unwrap_or("A workflow");
+        let branch = run["head_branch"].as_str().unwrap_or_default();
+        let url = run["html_url"].as_str().unwrap_or_default();
+        let again = if attempt > 1 {
+            format!(" (attempt {attempt})")
+        } else {
+            String::new()
+        };
+        Ok(Some(Event {
+            event_id: format!("{repo}:run:{id}:{attempt}"),
+            thread_id,
+            sender_id,
+            sender_name: sender.into(),
+            text: format!(
+                "Check failed: {name} on {branch} in {repo}{again}.\n\n({url}){note}{}",
+                job_hint(repo, &tail)
+            ),
+        }))
+    }
+
+    /// The failed runs of the last `RUN_WINDOW` not in `kept` go in `events` (oldest first); returns the
+    /// attempts seen. With no `kept` (the first read) only notes them.
+    fn read_runs(
+        &self,
+        token: &str,
+        repo: &str,
+        allowed: &[String],
+        kept: Option<&RunCursor>,
+        events: &mut Vec<Event>,
+        tags: &mut Vec<(String, String)>,
+    ) -> Result<RunCursor, CallError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        // On the hour, so the page asked (and its ETag) stays the same for an hour.
+        let from = utc_time(now.saturating_sub(RUN_WINDOW.as_secs()) / 3600 * 3600);
+        let path = format!(
+            "/repos/{repo}/actions/runs?status=failure&created=%3E%3D{from}&per_page={PAGE}"
+        );
+        let mut runs = Vec::new();
+        let mut whole = false;
+        for page in 1..=MAX_PAGES {
+            let path = format!("{path}&page={page}");
+            let conditional = page == 1 && kept.is_some();
+            let Some(items) = self.list(token, &path, conditional, true, tags)? else {
+                return Ok(kept.cloned().unwrap_or_default());
+            };
+            let short = items.len() < PAGE;
+            runs.extend(items);
+            if short {
+                whole = true;
+                break;
+            }
+        }
+        let mut seen = Vec::new();
+        for run in runs.iter().rev() {
+            let Some(key) = run_key(run) else { continue };
+            if kept.is_some_and(|kept| !kept.seen.contains(&key)) {
+                events.extend(self.run_event(token, repo, run, allowed)?);
+            }
+            seen.push(key);
+        }
+        // A window read in part keeps what it saw before; a whole one is the window itself.
+        if let (false, Some(kept)) = (whole, kept) {
+            for key in &kept.seen {
+                if !seen.contains(key) {
+                    seen.push(key.clone());
+                }
+            }
+        }
+        Ok(RunCursor { seen })
     }
 
     /// One repository's new events and where it is read up to now.
@@ -694,36 +1239,14 @@ impl GithubSource {
         let mut next = kept.clone();
         let mut events = Vec::new();
         let base = format!("/repos/{repo}");
-        match &kept.comments {
-            None => {
-                let path = format!("{base}/issues/comments?sort=updated&direction=desc&per_page=1");
-                let newest = self.list(token, &path, false, tags)?.unwrap_or_default();
-                let since = newest
-                    .first()
-                    .and_then(|comment| comment["updated_at"].as_str());
-                next.comments = Some(since.unwrap_or_default().to_string());
-            }
-            Some(since) => {
-                let since_query = if since.is_empty() {
-                    String::new()
-                } else {
-                    format!("&since={since}")
-                };
-                // ponytail: one page per read; more than 100 comments with one `updated_at` would hold
-                // the read there. Paging within a timestamp would close it.
-                let path = format!(
-                    "{base}/issues/comments?sort=updated&direction=asc&per_page={PAGE}{since_query}"
-                );
-                for comment in self.list(token, &path, true, tags)?.unwrap_or_default() {
-                    if let Some(updated) = comment["updated_at"].as_str() {
-                        if next.comments.as_deref().is_none_or(|kept| updated > kept) {
-                            next.comments = Some(updated.to_string());
-                        }
-                    }
-                    events.extend(comment_event(repo, &comment, login));
-                }
-            }
-        }
+        next.comments = Some(self.read_comments(
+            token,
+            login,
+            repo,
+            kept.comments.as_ref(),
+            &mut events,
+            tags,
+        )?);
         let (issues, top) = self.newer(
             token,
             &format!("{base}/issues?state=all&sort=created&direction=desc"),
@@ -753,19 +1276,14 @@ impl GithubSource {
             );
         }
         if settings.checks {
-            let (found, top) = self.newer(
+            next.runs = Some(self.read_runs(
                 token,
-                &format!("{base}/actions/runs?status=failure"),
-                kept.run,
-                |run| run["id"].as_u64(),
+                repo,
+                &settings.allowed,
+                kept.runs.as_ref(),
+                &mut events,
                 tags,
-            )?;
-            next.run = Some(top);
-            events.extend(
-                found
-                    .iter()
-                    .filter_map(|run| run_event(repo, run, &settings.allowed)),
-            );
+            )?);
         }
         Ok((events, next))
     }
@@ -786,51 +1304,51 @@ impl GithubSource {
             .lock()
             .unwrap()
             .is_some_and(|at| Instant::now() < at);
-        if waiting {
+        if waiting || self.cooling().is_some() {
             return Ok(Fetched::default());
         }
-        // The ETags of the last read count only once the engine kept the cursor it returned.
+        // A read the engine did not say it kept: its ETags never count, and the older ones are
+        // dropped with them, so everything is asked again in full.
         {
             let mut tags = self.tags.lock().unwrap();
-            let pending = std::mem::take(&mut tags.pending);
-            if tags.returned.is_some() && tags.returned.as_deref() == cursor {
-                tags.active.extend(pending);
-            } else {
+            if tags.pending.take().is_some() {
                 tags.active.clear();
             }
-            tags.returned = None;
         }
-        let mut wait = self.interval;
-        let read = self.read_all(cursor, &mut wait);
-        *self.next_read.lock().unwrap() = Some(Instant::now() + wait);
+        let read = self.read_all(cursor);
+        *self.next_read.lock().unwrap() = Some(Instant::now() + self.interval);
         read
     }
 
-    fn read_all(&self, cursor: Option<&str>, wait: &mut Duration) -> Result<Fetched, String> {
+    fn read_all(&self, cursor: Option<&str>) -> Result<Fetched, String> {
         let settings = (self.settings)()?;
-        if settings.repositories.is_empty() {
+        let repositories = canonical(settings.repositories.iter().cloned());
+        if repositories.is_empty() {
             return Err("Choose the GitHub repositories this bot reads in Settings > Bots.".into());
         }
         let token = self.token()?;
-        let mut state: Cursor = match cursor {
+        let kept: Cursor = match cursor {
             Some(cursor) => serde_json::from_str(cursor)
                 .map_err(|_| "Perch cannot read its GitHub cursor".to_string())?,
             None => Cursor::default(),
         };
-        let failed = |error: CallError, wait: &mut Duration| {
-            if let CallError::Limited(limit) = &error {
-                *wait = (*limit).max(*wait);
+        // One position per repository, however its name was written.
+        let mut state = Cursor::default();
+        for (repo, at) in kept.repos {
+            let repo = repo.to_ascii_lowercase();
+            if repositories.contains(&repo) {
+                state.repos.entry(repo).or_insert(at);
             }
-            Self::read_error(&error)
-        };
-        let login = self.login(&token).map_err(|error| failed(error, wait))?;
+        }
+        let login = self
+            .login(&token)
+            .map_err(|error| Self::read_error(&error))?;
         let mut events = Vec::new();
         let mut problems = Vec::new();
         let mut kept_tags = Vec::new();
-        state
-            .repos
-            .retain(|repo, _| settings.repositories.contains(repo));
-        for repo in &settings.repositories {
+        // Each repository moves on its own: one that fails keeps its position and does not hold back
+        // the others; a rate limit stops the calls but keeps what was read.
+        for repo in &repositories {
             let kept = state.repos.get(repo).cloned().unwrap_or_default();
             let mut tags = Vec::new();
             match self.read_repo(&token, &login, repo, &settings, &kept, &mut tags) {
@@ -839,21 +1357,23 @@ impl GithubSource {
                     state.repos.insert(repo.clone(), next);
                     kept_tags.extend(tags);
                 }
-                // One repository the token cannot see does not stop the others.
                 Err(CallError::Refused {
                     status: 403 | 404, ..
                 }) => problems.push(format!(
-                    "GitHub does not let this token read {repo}. Give the token access to it (Issues, Pull requests and Actions)."
+                    "GitHub does not let this token read {repo}. Give the token access to it (Issues, Pull requests, Contents and Actions)."
                 )),
-                Err(error) => return Err(failed(error, wait)),
+                Err(error @ CallError::Limited(_)) => {
+                    problems.push(Self::read_error(&error));
+                    break;
+                }
+                Err(error) => problems.push(format!(
+                    "Perch could not read {repo}: {}",
+                    Self::read_error(&error)
+                )),
             }
         }
         let cursor = serde_json::to_string(&state).unwrap_or_default();
-        {
-            let mut tags = self.tags.lock().unwrap();
-            tags.pending = kept_tags;
-            tags.returned = Some(cursor.clone());
-        }
+        self.tags.lock().unwrap().pending = Some((cursor.clone(), kept_tags));
         *self.problem.lock().unwrap() = (!problems.is_empty()).then(|| problems.join(" "));
         Ok(Fetched {
             events,
@@ -865,6 +1385,18 @@ impl GithubSource {
         let Some(thread) = parse_thread(thread_id) else {
             return Posted::Failed(format!("{thread_id:?} is not a GitHub issue or commit"));
         };
+        if thread == Thread::Unplaced {
+            return Posted::Failed(
+                "Perch could not tell where on GitHub this run belongs, so nothing was posted."
+                    .into(),
+            );
+        }
+        if let Some(wait) = self.cooling() {
+            return Posted::Failed(format!(
+                "GitHub's rate limit for this token is spent, so nothing was posted. Retry in {} min.",
+                minutes(wait)
+            ));
+        }
         let token = match self.token() {
             Ok(token) => token,
             Err(reason) => return Posted::Failed(reason),
@@ -888,6 +1420,7 @@ impl GithubSource {
         let path = match thread {
             Thread::Issue { repo, number } => format!("/repos/{repo}/issues/{number}/comments"),
             Thread::Commit { repo, sha } => format!("/repos/{repo}/commits/{sha}/comments"),
+            Thread::Unplaced => unreachable!("refused above"),
         };
         let made = self.call(
             &token,
@@ -897,8 +1430,22 @@ impl GithubSource {
             None,
         );
         match made {
-            Ok(_) => Posted::Posted,
+            Ok(Answer {
+                status: 201,
+                body: Some(made),
+                ..
+            }) if made["id"].as_u64().is_some() => Posted::Posted,
+            Ok(Answer { status, .. }) if (300..400).contains(&status) => Posted::Failed(format!(
+                "GitHub answered with a redirect (HTTP {status}), so nothing was posted. The repository may have moved: check its name in Settings > Bots."
+            )),
+            Ok(Answer { status, .. }) => Posted::Unknown(format!(
+                "GitHub answered HTTP {status} without the new comment, so Perch cannot tell whether it was posted."
+            )),
             Err(error @ CallError::Unknown(_)) => Posted::Unknown(error.reason()),
+            Err(CallError::Limited(wait)) => Posted::Failed(format!(
+                "GitHub's rate limit for this token is spent, so nothing was posted. Retry in {} min.",
+                minutes(wait)
+            )),
             Err(error) => Posted::Failed(error.reason()),
         }
     }
@@ -911,6 +1458,19 @@ impl Source for GithubSource {
             *self.problem.lock().unwrap() = Some(error.clone());
         }
         read
+    }
+
+    /// The engine kept `cursor`: when it is the last read's, that read's ETags count from now on.
+    fn committed(&self, cursor: &str) {
+        let mut tags = self.tags.lock().unwrap();
+        if tags
+            .pending
+            .as_ref()
+            .is_some_and(|(returned, _)| returned == cursor)
+        {
+            let (_, new) = tags.pending.take().unwrap_or_default();
+            tags.active.extend(new);
+        }
     }
 
     fn post(&self, thread_id: &str, text: &str, file: Option<&Path>) -> Posted {

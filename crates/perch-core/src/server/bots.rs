@@ -242,7 +242,7 @@ fn check_agent(app: &AppState, agent: &str, model: Option<&str>) -> Result<(), S
 
 /// Keep a bot. A source it no longer has loses its tokens first, so none is left behind.
 pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
-    let bot = crate::bots::validate(draft)?;
+    let mut bot = crate::bots::validate(draft)?;
     check_agent(app, &bot.agent, bot.model.as_deref())?;
     let local = app
         .db
@@ -281,12 +281,38 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
                 .map_err(|error| format!("{error}, so nothing was saved."))?;
         }
     }
+    resolve_github_logins(app, existing.as_ref(), &mut bot)?;
     let id = app.db.save_bot(&bot).map_err(|error| error.to_string())?;
     if let Some(lead) = existing.and_then(|row| row.lead_session_id) {
         notify_session_updated(app, &lead);
     }
     announce(app);
     Ok(id)
+}
+
+/// A GitHub login new on the bot's list is looked up with the bot's own token and kept by GitHub's
+/// account id (`github::resolve_allowlist`); one that cannot be is refused, and nothing is saved.
+fn resolve_github_logins(
+    app: &AppState,
+    existing: Option<&BotRow>,
+    bot: &mut BotDraft,
+) -> Result<(), String> {
+    use crate::bots::sources::github;
+    let kept = existing
+        .map(|row| row.bot.allowlist.as_slice())
+        .unwrap_or_default();
+    let token = || -> Result<String, String> {
+        let unset = "Set the bot's GitHub token first: Perch looks up each GitHub login with it. Save without the new logins, set the token, then add them.";
+        let id = existing.map(|row| row.id.as_str()).ok_or(unset)?;
+        app.secrets
+            .get(&crate::secrets::account(id, github::KIND, "token"))
+            .map_err(|error| format!("Perch could not read the GitHub token: {error}"))?
+            .ok_or_else(|| unset.to_string())
+    };
+    bot.allowlist = github::resolve_allowlist(kept, std::mem::take(&mut bot.allowlist), |login| {
+        github::lookup_login(github::API, &token()?, login)
+    })?;
+    Ok(())
 }
 
 pub(super) fn handle_secret_set(

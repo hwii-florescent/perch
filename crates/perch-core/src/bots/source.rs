@@ -57,6 +57,9 @@ pub trait Source: Send + Sync {
     /// Tell `sender_id`, who wrote in `thread_id`, that this bot does not take their messages:
     /// privately where the source can.
     fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted;
+    /// The engine kept `cursor`, the one the last fetch returned, with its events: what that read
+    /// cached (GitHub's ETags) may be counted on from now. Nothing by default.
+    fn committed(&self, _cursor: &str) {}
 }
 
 /// The `fake` source's kind.
