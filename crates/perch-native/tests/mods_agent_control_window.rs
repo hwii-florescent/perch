@@ -323,8 +323,9 @@ fn main() {
     );
 
     // The shell ends: no banner and no chip. The exit alone deletes nothing; once the core says
-    // the agent exited, the window asks it to delete the session, and the tab waits for the core.
-    let (_to_core, core) = rig.link(agent(AgentState::Idle, true, false));
+    // the agent exited, the tab that holds the keyboard asks the core to end the session over its
+    // own connection (the sidebar's would be refused for the lease), and the tab waits for the core.
+    let (mut to_core, core) = rig.link(agent(AgentState::Idle, true, false));
     rig.say(&core, FromCore::Exited(1));
     let drawn = rig.drawn();
     assert!(drawn.is_empty(), "an exit draws nothing: {drawn:?}");
@@ -339,16 +340,20 @@ fn main() {
         FromCore::Agent(agent(AgentState::Exited, true, false)),
     );
     rig.draw();
-    let asked = rig.asked();
+    let sent: Vec<ToCore> = std::iter::from_fn(|| to_core.try_next().ok().flatten()).collect();
     assert_eq!(
-        asked
-            .iter()
-            .filter(
-                |c| matches!(c, Command::DeleteSession { session_id, .. } if session_id == "alpha")
-            )
+        sent.iter()
+            .filter(|m| matches!(m, ToCore::End { .. }))
             .count(),
         1,
-        "the exited agent's session is deleted once: {asked:?}"
+        "the exited agent's session is ended once, over the terminal's connection: {sent:?}"
+    );
+    let asked = rig.asked();
+    assert!(
+        !asked
+            .iter()
+            .any(|c| matches!(c, Command::DeleteSession { .. })),
+        "not over the sidebar's, which does not hold the keyboard: {asked:?}"
     );
     assert!(
         rig.ws(|ws, _, _| ws.tabs().contains("alpha")),
