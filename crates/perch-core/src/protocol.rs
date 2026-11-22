@@ -584,6 +584,9 @@ pub struct BotInfo {
     pub secrets: Vec<BotSecretSlot>,
     #[serde(default)]
     pub sub_sessions: u32,
+    /// What a source's last read found wrong (a webhook on the token, a refused token), by kind.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_problems: std::collections::BTreeMap<String, String>,
 }
 
 /// The tasks one `perch suggest` put in front of the person.
@@ -624,6 +627,9 @@ pub struct BotPost {
     pub source: String,
     pub thread_id: String,
     pub sender_name: String,
+    /// The sender's stable id there, so a refusal row shows whom to add to the bot's list.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender_id: String,
     pub kind: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

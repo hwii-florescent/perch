@@ -25,6 +25,7 @@ it("says what became of each post, and offers Retry only for a failed or unconfi
   expect(postLine(post({ kind: "report", state: "failed" }))).toBe("Report not posted to Telegram · Ana");
   expect(postLine(post({ state: "unconfirmed" }))).toBe("Reply to Telegram · Ana not confirmed: it may have been posted");
   expect(postLine(post({ kind: "refusal", senderName: "Eve" }))).toBe("Refused Telegram · Eve: not on this bot's list; told to ask you");
+  expect(postLine(post({ kind: "refusal", senderName: "Eve", senderId: "5151" }))).toBe("Refused Telegram · Eve (id 5151): not on this bot's list; told to ask you");
   expect(postLine(post({ state: "empty" }))).toBe("No reply to Telegram · Ana: the turn ended without one");
   expect([post(), post({ state: "failed" }), post({ state: "unconfirmed" }), post({ state: "held" })].map(canRetry)).toEqual([false, true, true, false]);
 });

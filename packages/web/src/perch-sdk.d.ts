@@ -1657,7 +1657,7 @@ declare module "@perch/sdk" {
    * (`bots.v1`). `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
    * `unconfirmed` (may have been posted; Retry), `discarded` or `empty`. `kind` `delivery`: a message Perch cannot
    * show reached the bot, `unresolved` until the person answers it (Deliver again, Dismiss). `mailId`: the message it answers. */
-  export interface BotPost { id: string; source: string; threadId: string; senderName: string; kind: string; text: string; file?: string; state: string; reason?: string; mailId?: string; at: number }
+  export interface BotPost { id: string; source: string; threadId: string; senderName: string; senderId?: string; kind: string; text: string; file?: string; state: string; reason?: string; mailId?: string; at: number }
   /** What a session holds for its person; a bot's lead also has its bot's latest posts. */
   export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
   export interface InboundOutcome { outcome: string; reason?: string; count?: number }
@@ -2388,9 +2388,11 @@ declare module "@perch/sdk" {
     secrets: { source: string; slot: string; set: boolean }[];
     /** The lead's live sub-sessions, for the question Stop and Delete ask. */
     subSessions?: number;
+    /** What a source's last read found wrong (a webhook on the token, a refused token), by kind. */
+    sourceProblems?: Record<string, string>;
   }
   /** What Save sends: a bot without `id` is new. */
-  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
+  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
   /** `stock:settings-bots`: the bots on this computer, each an always-running session with its sources. Every change is
    * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
   export interface BotsSettingsProps {

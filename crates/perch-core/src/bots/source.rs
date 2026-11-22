@@ -57,6 +57,12 @@ pub trait Source: Send + Sync {
     /// Tell `sender_id`, who wrote in `thread_id`, that this bot does not take their messages:
     /// privately where the source can.
     fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted;
+    /// Why the last fetch failed, in words for Settings > Bots (a webhook on the token, a refused
+    /// token), or `None` when it worked. Never carries a token.
+    // TODO(bots-merge): added by the Telegram connector; Slack and the rest may fill it the same way.
+    fn problem(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The `fake` source's kind.
