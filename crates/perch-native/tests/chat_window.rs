@@ -250,6 +250,9 @@ fn main() {
     attachments(&mut rig, &scratch);
     picker(&mut rig, &scratch);
     message_pictures(&mut rig);
+    composer_grows(&mut rig);
+    wide_picture_chip(&mut rig);
+    add_menu_one_active_row(&mut rig);
     terminal_drop(&mut rig);
     decisions(&mut rig);
     println!("chat window: ok");
@@ -378,7 +381,7 @@ fn picker(rig: &mut Rig, scratch: &std::path::Path) {
 
     // Cancelled: the picker opened and nothing came back.
     rig.click("chat-add");
-    rig.click("native-cli-add-attach");
+    rig.click("chat-add-item:attach");
     assert_eq!(rig.error(), None, "the picker opens from the menu without a script error");
     assert_eq!(uploads.borrow().len(), 0, "a cancelled picker stages nothing");
     assert_eq!(rig.count("native-cli-attachment-remove"), before);
@@ -386,7 +389,7 @@ fn picker(rig: &mut Rig, scratch: &std::path::Path) {
     // A file chosen: staged from where it is, one chip for it.
     chosen.borrow_mut().push(report.to_string_lossy().into_owned());
     rig.click("chat-add");
-    rig.click("native-cli-add-attach");
+    rig.click("chat-add-item:attach");
     assert_eq!(rig.error(), None);
     let sources: Vec<String> = uploads.borrow().iter().map(|u| u["path"].as_str().unwrap().to_string()).collect();
     assert_eq!(sources, [report.to_string_lossy()], "the chosen file is uploaded from where it is, as a dropped one is");
@@ -688,4 +691,190 @@ fn message_pictures(rig: &mut Rig) {
         "both messages are still drawn"
     );
     println!("chat message pictures: ok");
+}
+
+/// An asker that stages uploads and accepts prompts, for the composer tests below; every prompt it sees is returned.
+fn accepting(rig: &mut Rig) -> Rc<RefCell<Vec<Value>>> {
+    let prompts = Rc::new(RefCell::new(Vec::<Value>::new()));
+    let seen = prompts.clone();
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_chat_view("alpha", view(true, false));
+        perch.set_asker(Rc::new(move |kind: &str, args: &Value| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            if kind == "chat.upload" {
+                let name = std::path::Path::new(args["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
+                let _ = tx.send(Ok(json!({"path": format!("/staged/alpha/{name}"), "name": name})));
+            } else if args["type"] == "agent.ui.prompt" {
+                seen.borrow_mut().push(args.clone());
+                let _ = tx.send(Ok(json!({"type": "agent.ui.result", "requestId": args["requestId"], "sessionId": args["sessionId"], "accepted": true})));
+            } else {
+                std::mem::forget(tx);
+            }
+            rx
+        }));
+        perch.flush(cx);
+    });
+    rig.draw();
+    prompts
+}
+
+/// Empties the composer (its text and its attachments), as a person would, and leaves the keyboard in it.
+fn bare_composer(rig: &mut Rig) {
+    rig.click("chat-composer");
+    rig.press("cmd-a");
+    rig.press("backspace");
+    while rig.count("native-cli-attachment-remove") > 0 {
+        rig.click("native-cli-attachment-remove");
+    }
+    rig.click("chat-composer");
+}
+
+/// The composer's field is as tall as its text, as the web's is (`el.style.height = scrollHeight`): one line at rest,
+/// five wrapped lines make it taller, a long draft stops at the web's `max-h-[30vh]` and scrolls inside, and sending
+/// brings it back to one line.
+fn composer_grows(rig: &mut Rig) {
+    let prompts = accepting(rig);
+    let height = |rig: &mut Rig| f32::from(rig.find("chat-composer").expect("the composer is drawn").bounds.size.height);
+    bare_composer(rig);
+    let rest = height(rig);
+    let paste = |rig: &mut Rig, text: &str| {
+        rig.click("chat-composer");
+        rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
+        rig.press("cmd-v");
+    };
+
+    // About 450 characters in one paragraph: it wraps in the 46rem column to five or six lines.
+    let five = "the composer wraps a long draft ".repeat(14);
+    paste(rig, &five);
+    assert_eq!(rig.error(), None, "a long draft draws within the chat's budgets");
+    let grown = height(rig);
+    rig.shot("chat-composer-five-lines");
+    assert!(grown >= rest + 3.0 * 20.0, "five wrapped lines grow the field from {rest} px to at least three more lines: {grown} px");
+    let end = rig.find("chat-add").unwrap().bounds;
+    assert!(f32::from(end.bottom()) <= 700.0, "the toolbar under it stays inside the window");
+
+    // A draft of many lines is capped at 30% of the window's height (30vh of 700 px), and the field scrolls inside.
+    let many = (1..=30).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    paste(rig, &many);
+    let capped = height(rig);
+    rig.shot("chat-composer-capped");
+    assert!((capped - 210.0).abs() <= 1.0, "thirty lines stop at the web's max height (30vh = 210 px): {capped} px");
+    let end = rig.find("chat-add").unwrap().bounds;
+    assert!(f32::from(end.bottom()) <= 700.0, "the toolbar under it stays inside the window");
+
+    // Sending empties the draft and the field shrinks back to one line.
+    rig.press("enter");
+    assert_eq!(prompts.borrow().len(), 1, "Enter sends the draft");
+    // The draft goes once the transcript shows the message (the core's confirmation).
+    let mut echoed = transcript("");
+    let text = prompts.borrow()[0]["text"].clone();
+    echoed["messages"].as_array_mut().unwrap().push(json!({"id": "u1", "role": "user", "text": text, "thinking": "", "tools": []}));
+    echoed["transcript"]["blocks"].as_array_mut().unwrap().push(json!({"kind": "message", "id": "u1", "turn": "u1"}));
+    echoed["revision"] = json!(2);
+    rig.feed(echoed);
+    rig.shot("chat-composer-after-send");
+    let after = height(rig);
+    assert!((after - rest).abs() <= 1.0, "after sending the field is one line again: {after} px against {rest} px at rest");
+    println!("chat composer grows: ok");
+}
+
+/// A 16:9 screenshot pasted into the composer is the web's chip: 56 px square (`size-14`), the picture cropped to
+/// fill it (`object-cover`, so its middle shows and no strip of the box is empty), with the remove button on its top
+/// right corner.
+fn wide_picture_chip(rig: &mut Rig) {
+    accepting(rig);
+    rig.click("chat-composer");
+    // 160x90: green bands at both ends, red in the middle 90 columns, which is what a square crop of its middle keeps.
+    let mut wide = image::RgbImage::from_pixel(160, 90, image::Rgb([20, 200, 20]));
+    for x in 35..125 {
+        for y in 0..90 {
+            wide.put_pixel(x, y, image::Rgb([220, 20, 20]));
+        }
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    wide.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner());
+    rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
+    rig.press("cmd-v");
+    assert_eq!(rig.error(), None);
+    rig.shot("chat-wide-picture-chip");
+    let tile = rig.find("native-cli-attachment-preview").expect("the picture is a thumbnail").bounds;
+    let (w, h) = (f32::from(tile.size.width), f32::from(tile.size.height));
+    assert!((w - 56.0).abs() <= 1.0 && (h - 56.0).abs() <= 1.0, "the chip is the web's 56 px square, not a strip: {w} x {h}");
+    for (label, at) in [("top left", (4.0, 4.0)), ("right middle", (w - 5.0, h / 2.0)), ("bottom left", (4.0, h - 5.0)), ("bottom right", (w - 5.0, h - 5.0)), ("centre", (w / 2.0, h / 2.0))] {
+        let point = gpui::point(tile.origin.x + px(at.0), tile.origin.y + px(at.1));
+        let drawn = rig.pixel(point);
+        assert!(drawn.iter().zip([220i32, 20, 20]).all(|(d, w)| (i32::from(*d) - w).abs() <= 3), "the crop fills the chip: its {label} is the picture's middle, not {drawn:?}");
+    }
+    let remove = rig.find("native-cli-attachment-remove").expect("the chip has its remove button").bounds.center();
+    let corner = gpui::point(tile.right(), tile.top());
+    assert!(
+        f32::from((remove.x - corner.x).abs()) <= 8.0 && f32::from((remove.y - corner.y).abs()) <= 8.0,
+        "the x sits on the thumbnail's top right corner: centre {remove:?} against corner {corner:?}"
+    );
+    // Remove it, as the person would, so the next case starts from a bare composer.
+    rig.click("native-cli-attachment-remove");
+    assert_eq!(rig.count("native-cli-attachment-preview"), 0);
+    println!("chat wide picture chip: ok");
+}
+
+/// The `+` menu marks one row at a time, in both themes, as the web's does (`hover:` on a row, the keyboard's focus
+/// ring only for keys): the pointer moves it, a row pressed and left behind by the pointer does not stay lit beside
+/// the one under it, and an arrow key leaves the pointer's row the only one.
+fn add_menu_one_active_row(rig: &mut Rig) {
+    accepting(rig);
+    for theme in ["perch", "catppuccin-latte"] {
+        rig.cx.update(|cx| {
+            let perch = cx.global::<WindowMods>().perch.clone();
+            perch.set_theme(theme);
+            perch.flush(cx);
+        });
+        bare_composer(rig);
+        rig.click("chat-add");
+        let rows = |rig: &mut Rig| {
+            let attach = rig.find("chat-add-item:attach").expect("the first row").bounds;
+            let slash = rig.find("chat-add-item:slash").expect("the second row").bounds;
+            (attach, slash)
+        };
+        let (attach, slash) = rows(rig);
+        // A row is lit when its fill is not the menu's own.
+        let fill = |rig: &mut Rig, row: gpui::Bounds<gpui::Pixels>| rig.pixel(gpui::point(row.origin.x + px(6.0), row.center().y));
+        let panel = rig.pixel(gpui::point(attach.origin.x + px(6.0), attach.origin.y - px(2.0)));
+        let lit = |rig: &mut Rig| {
+            let (attach, slash) = rows(rig);
+            (fill(rig, attach) != panel, fill(rig, slash) != panel)
+        };
+        let move_to = |rig: &mut Rig, at: gpui::Point<gpui::Pixels>| {
+            rig.input(PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Modifiers::default() }));
+        };
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        assert_eq!(lit(rig), (false, false), "{theme}: an opened menu marks no row until the pointer or a key does");
+
+        // The pointer over a row lights that row alone.
+        move_to(rig, slash.center());
+        rig.shot(&format!("chat-add-menu-hover-{theme}"));
+        assert_eq!(lit(rig), (false, true), "{theme}: hover lights the row under the pointer alone");
+
+        // An arrow key does not add a second row: the keys belong to the composer, as in the web, and the pointer's mark
+        // goes quiet until it moves again (the keyboard was the last input).
+        rig.press("down");
+        let (first, second) = lit(rig);
+        assert!(!(first && second), "{theme}: after an arrow key at most one row is lit: first {first}, second {second}");
+        move_to(rig, attach.center());
+
+        // A row pressed and then left by the pointer goes dark when the pointer is over another.
+        rig.input(PlatformInput::MouseDown(MouseDownEvent { button, position: attach.center(), modifiers, click_count: 1, first_mouse: false }));
+        move_to(rig, slash.center());
+        rig.shot(&format!("chat-add-menu-pressed-{theme}"));
+        assert_eq!(lit(rig), (false, true), "{theme}: a pressed row the pointer left is not lit beside the row under it");
+        rig.input(PlatformInput::MouseUp(MouseUpEvent { button, position: slash.center(), modifiers, click_count: 1 }));
+        rig.press("escape");
+    }
+    rig.cx.update(|cx| {
+        let perch = cx.global::<WindowMods>().perch.clone();
+        perch.set_theme("perch");
+        perch.flush(cx);
+    });
+    println!("chat add menu: ok");
 }

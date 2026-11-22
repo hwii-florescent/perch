@@ -286,6 +286,18 @@ struct NodeParts {
 
 /// Whether this component reads its children as descriptions. See
 /// [`ChildSpecs`].
+/// PERCH: a picture's `object_fit` behaviour as GPUI's: `cover` crops to fill the box, `fill` stretches, `none` keeps
+/// the size, `scale-down` is the smaller of that and `contain`; anything else (or nothing) leaves GPUI's `contain`.
+fn object_fit(behavior: &Behavior) -> Option<gpui::ObjectFit> {
+    match behavior.object_fit.as_deref()? {
+        "cover" => Some(gpui::ObjectFit::Cover),
+        "fill" => Some(gpui::ObjectFit::Fill),
+        "none" => Some(gpui::ObjectFit::None),
+        "scale-down" => Some(gpui::ObjectFit::ScaleDown),
+        _ => None,
+    }
+}
+
 fn takes_typed_children(component: &Component) -> bool {
     matches!(component, Component::Resizable(..))
 }
@@ -387,6 +399,8 @@ struct Behavior {
     on_scroll_edges: Option<CallbackId>,
     /// PERCH: a tracked scroll area keeps its place when this token changes (`keep_place`).
     keep_place: Option<SharedString>,
+    /// PERCH: how a picture fills its box (`object_fit`): CSS's `object-fit`; contain when unset.
+    object_fit: Option<SharedString>,
     /// Handlers for named actions, one entry per action listened for.
     ///
     /// A list because an element that responds to actions usually responds to
@@ -1558,6 +1572,9 @@ fn materialize_component(
             match &file.image {
                 Some(picture) => {
                     let mut image = gpui::img(picture.clone()).id(element_id(id, behavior.key.clone()));
+                    if let Some(fit) = object_fit(&behavior) {
+                        image = gpui::StyledImage::object_fit(image, fit);
+                    }
                     image.style().refine(&refinement);
                     image.into_any_element()
                 }
@@ -1576,6 +1593,9 @@ fn materialize_component(
                 *path = crate::AppAssets::cache_key(path);
             }
             let mut image = gpui::img(source).id(element_id(id, behavior.key.clone()));
+            if let Some(fit) = object_fit(&behavior) {
+                image = gpui::StyledImage::object_fit(image, fit);
+            }
             image.style().refine(&refinement);
             image.into_any_element()
         }
@@ -3768,6 +3788,10 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         // PERCH: the place a scroll area keeps when its top changes (`keep_place`).
         "keep_place" => {
             behavior.keep_place = args.first().and_then(|value| value.as_str().ok()).map(SharedString::from);
+        }
+        // PERCH: how a picture fills its box, CSS's `object-fit` (`object_fit`).
+        "object_fit" => {
+            behavior.object_fit = args.first().and_then(|value| value.as_str().ok()).map(SharedString::from);
         }
         // PERCH: one more name for the element's box in tests (`probe`).
         "also_named" => behavior.also_named.extend(

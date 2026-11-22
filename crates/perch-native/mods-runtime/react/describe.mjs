@@ -293,6 +293,9 @@ function boxStyle(computed, report, viewport = null) {
     // `min-w-0` matters: a flex item's automatic minimum is its content, in the engine as in CSS.
     if (out !== "auto") s[key] = out;
   }
+  // A height past `max-height` is the maximum, as in CSS (the engine sizes a flex parent from the height it is given:
+  // a field whose height was set to its content's, over its cap, would leave its card that tall).
+  if (typeof s.h === "number" && typeof s.max_h === "number" && s.h > s.max_h) s.h = s.max_h;
   const sides = ["top", "right", "bottom", "left"];
   for (const side of sides) {
     const short = side[0];
@@ -485,12 +488,15 @@ function reportDeclarations(computed, report) {
       case "outline-style": case "outline-width": case "outline-color":
         if (v["outline-style"] !== "none" && prop === "outline-style") report("unsupported", "outline", `${length(v["outline-width"])}px ${v["outline-style"]} ${colorOut(v["outline-color"])?.value ?? ""}`.trim(), source, "no outline in the engine (no focus ring)");
         break;
+      case "object-fit":
+        // Drawn by the picture itself (`img` below).
+        break;
       case "transform": case "translate":
         // A translation is drawn as a margin or an offset (`shiftByTranslate`), which reports what it cannot do.
         break;
       case "rotate": case "scale": case "animation": case "animation-name": case "filter": case "backdrop-filter":
       case "mask": case "-webkit-mask": case "clip-path": case "content": case "list-style": case "resize": case "appearance": case "-webkit-appearance":
-      case "vertical-align": case "float": case "clear": case "order": case "aspect-ratio": case "object-fit": case "isolation": case "mix-blend-mode":
+      case "vertical-align": case "float": case "clear": case "order": case "aspect-ratio": case "isolation": case "mix-blend-mode":
       case "will-change": case "contain": case "touch-action": case "caret-color": case "scroll-behavior": case "scrollbar-gutter": case "text-wrap":
       case "fill": case "stroke": case "stroke-width": case "grid-template-rows": case "grid-auto-flow": case "grid-column": case "grid-row":
         if (value && value !== "none" && value !== "auto" && value !== "normal" && value !== "initial") report("unsupported", prop, value, source);
@@ -675,11 +681,17 @@ function engineStyles(computed, variants, inheritedText, ctx) {
   const ownText = textStyle(computed, wanted, inheritedText);
   const style = encode({ ...base, ...ownText }, tokens);
   const extra = {};
+  /** What each variant draws, to tell `active` from `hover` (below). */
+  const drawn = {};
   for (const [key, variant] of variants) {
     const vTokens = {};
     const vStyle = encode({ ...boxStyle(variant, () => {}), ...textStyle(variant, textWanted(variant, ctx.measure), inheritedText) }, vTokens);
     if (key === "focus") reportDeclarations(variant, report);
-    const changed = diff(style, vStyle);
+    drawn[key] = vStyle;
+    // The engine draws `active` on top of `hover` while the button is held, and on its own once the pointer has left the
+    // pressed box (as CSS's `:active` stays on it): so `active` holds only what it changes beyond `hover`, or a row
+    // pressed and dragged off would stay lit beside the one now under the pointer.
+    const changed = diff(key === "active" && drawn.hover ? drawn.hover : style, vStyle);
     if (Object.keys(changed).length) {
       extra[key] = changed;
       const changedTokens = Object.fromEntries(Object.entries(vTokens).filter(([k]) => k in changed));
@@ -855,6 +867,9 @@ function describeNode(element, entry, ctx, anc, flags) {
   if (tag === "img") {
     node.kind = "image";
     node.src = element.props.src ?? null;
+    // `object-fit`: how the picture fills its box (the engine's default is `contain`; `fill`, the page's, is not asked for).
+    const fit = String(computed.values["object-fit"] ?? "");
+    if (/^(cover|contain|none|scale-down)$/.test(fit)) node.object_fit = fit;
     // The `width`/`height` attributes are the image's size where its style gives none, as a browser takes them.
     for (const [attr, key] of [["width", "w"], ["height", "h"]]) {
       const value = Number(element.props[attr]);

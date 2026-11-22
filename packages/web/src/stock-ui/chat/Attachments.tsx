@@ -35,7 +35,7 @@ function ImageTile({ item, file, onRemove }: { item: ComposerImage; file: File; 
   const url = useObjectUrl(file);
   const [open, setOpen] = useState(false);
   return <li className="group relative size-14 shrink-0">
-    <button type="button" className="size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" title={`${item.name}, click to preview`} aria-label={`Preview ${item.name}`} data-testid="native-cli-attachment-preview" onClick={() => setOpen(true)}>
+    <button type="button" className="block size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" title={`${item.name}, click to preview`} aria-label={`Preview ${item.name}`} data-testid="native-cli-attachment-preview" onClick={() => setOpen(true)}>
       {url && <img src={url} alt="" className="size-full object-cover" />}
     </button>
     <button type="button" className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-subtext-0 shadow-[0_1px_4px_rgba(0,0,0,0.4)] [border:0] hover:text-fg" aria-label={`Remove ${item.name}`} data-testid="native-cli-attachment-remove" onClick={onRemove}><CloseIcon size={10} /></button>
@@ -50,7 +50,7 @@ function Picture({ picture }: { picture: NativeUiAttachment }) {
   const [open, setOpen] = useState(false);
   if (url === null) return <li className="flex max-w-[14rem] items-center rounded-ui bg-surface-1 px-2 py-0.5 text-[0.78rem] text-subtext-0" title={picture.path} data-testid="chat-message-picture-missing"><span className="min-w-0 truncate">{picture.name}</span></li>;
   return <li className="size-20 shrink-0">
-    <button type="button" className="size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" title={`${picture.name}, click to preview`} aria-label={`Preview ${picture.name}`} data-testid="chat-message-picture" onClick={() => setOpen(true)}>
+    <button type="button" className="block size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" title={`${picture.name}, click to preview`} aria-label={`Preview ${picture.name}`} data-testid="chat-message-picture" onClick={() => setOpen(true)}>
       {url && <img src={url} alt="" className="size-full object-cover" />}
     </button>
     {open && url && <Lightbox url={url} name={picture.name} onClose={() => setOpen(false)} />}

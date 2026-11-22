@@ -192,6 +192,9 @@ export class HostElement extends Target {
   get scrollWidth() { return this.getBoundingClientRect().width; }
   /** A scroll area's content height, once the engine has laid the area out (`scrollArea`); else the box's own. */
   get scrollHeight() {
+    // A text area's content is its text, laid out in its box (`gpui.mjs`): measured like a box, so an effect that
+    // writes its height and then reads this waits for the layout of what it wrote (`measured`).
+    if (this.tagName === "textarea") this.getBoundingClientRect();
     const area = this.ownerDocument?.scrollArea?.(this.id);
     return area ? area.max + area.height : this.getBoundingClientRect().height;
   }

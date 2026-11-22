@@ -1539,6 +1539,12 @@ const ELEMENT_METHODS: &str = r#"    /**
      */
     keep_place<Self extends Element>(this: Self, token: string): Self;
     /**
+     * PERCH: on a picture (`image`): how it fills its box, as CSS's `object-fit`: `"cover"` crops it to fill,
+     * `"fill"` stretches it, `"none"` keeps its size, `"scale-down"` is the smaller of that and the default
+     * `"contain"` (the whole picture, kept in proportion, inside the box).
+     */
+    object_fit<Self extends Element>(this: Self, fit: "cover" | "contain" | "fill" | "none" | "scale-down"): Self;
+    /**
      * PERCH: names this element as a hover group: a descendant's
      * `group_hover(name, ...)` styles apply while the pointer is over it.
      */
@@ -4085,6 +4091,7 @@ mod tests {
         "unprobed",     // PERCH: kept out of the probe (`probe`).
         "edge_fades",   // PERCH: a scroll area's edge fades and chevrons.
         "keep_place",   // PERCH: a scroll area keeps its place when its top changes.
+        "object_fit",   // PERCH: how a picture fills its box.
         "on_item_click",
         "on_item_secondary_click",
         "on_change",

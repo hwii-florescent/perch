@@ -55,7 +55,7 @@ function ImageTile({ item, file, onRemove }) {
         children: [
             _jsx("button", {
                 type: "button",
-                className: "size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]",
+                className: "block size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]",
                 title: `${item.name}, click to preview`,
                 "aria-label": `Preview ${item.name}`,
                 "data-testid": "native-cli-attachment-preview",
@@ -102,7 +102,7 @@ function Picture({ picture }) {
         children: [
             _jsx("button", {
                 type: "button",
-                className: "size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]",
+                className: "block size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]",
                 title: `${picture.name}, click to preview`,
                 "aria-label": `Preview ${picture.name}`,
                 "data-testid": "chat-message-picture",

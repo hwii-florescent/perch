@@ -3265,7 +3265,7 @@
     },
     "chat": {
       "root": "[data-testid=\"native-cli-chat\"]",
-      "scope": "[data-parity-card]",
+      "scope": "body",
       "minElements": 6,
       "elements": [
         {
@@ -3490,6 +3490,23 @@
           "name": "chat-add",
           "selector": "[data-testid=\"native-cli-add\"]",
           "description": "The composer's + button."
+        },
+        {
+          "name": "chat-add-menu",
+          "selector": "[role=\"menu\"][aria-label=\"Add to message\"]",
+          "description": "The + menu, open over the composer: the lighter surface fill with a shadow, anchored to the + button."
+        },
+        {
+          "name": "chat-add-item",
+          "selector": "[role=\"menu\"][aria-label=\"Add to message\"] > button",
+          "description": "One row of it (Add files or photos, Slash commands): filled only while the pointer is on it.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "native-cli-add-"
+          },
+          "text": true,
+          "textSized": true
         },
         {
           "name": "chat-folder",

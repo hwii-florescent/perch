@@ -1054,6 +1054,305 @@
       ]
     },
     {
+      "id": "long-draft",
+      "title": "A long draft wraps and the composer grows with it (the web's field is as tall as its text, up to 30% of the window).",
+      "snapshot": {
+        "version": 1,
+        "revision": 1,
+        "pid": 4242,
+        "providerSessionId": "p-chat",
+        "cwd": "/Users/dev/code/perch",
+        "model": "claude-haiku-4-5",
+        "running": false,
+        "truncated": false,
+        "options": {
+          "model": "Haiku 4.5",
+          "permissionMode": "Accept edits"
+        },
+        "context": {
+          "usedTokens": 84000,
+          "windowTokens": 200000
+        },
+        "messages": [
+          {
+            "id": "u2",
+            "role": "user",
+            "text": "Fix the sidebar flicker and add a test.",
+            "thinking": "",
+            "tools": []
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "text": "Done. The row now shows *Starting* until the first status arrives, and a test covers it.\n\n- `rows.tsx`: a missing state reads as starting.\n- `rows.test.tsx`: renders a session with no state and expects its row.",
+            "thinking": "",
+            "tools": []
+          }
+        ],
+        "transcript": {
+          "blocks": [
+            {
+              "kind": "message",
+              "id": "u2",
+              "turn": "u2"
+            },
+            {
+              "kind": "run",
+              "id": "r2",
+              "turn": "u2",
+              "summary": "Edited rows.tsx and ran 1 command",
+              "calls": 2,
+              "failed": 0,
+              "steps": [
+                {
+                  "id": "r2-1",
+                  "kind": "tool",
+                  "label": "Edited rows.tsx",
+                  "body": "",
+                  "tool": {
+                    "category": "edit",
+                    "state": "completed",
+                    "edit": [
+                      {
+                        "path": "packages/web/src/stock-ui/sidebar/rows.tsx",
+                        "changeKind": "edited",
+                        "added": 3,
+                        "removed": 2,
+                        "lineNumbersKnown": true,
+                        "lines": [
+                          {
+                            "kind": "context",
+                            "text": "export function SessionRow({ session }: { session: SessionSummary }) {",
+                            "oldLineNumber": 41,
+                            "newLineNumber": 41
+                          },
+                          {
+                            "kind": "del",
+                            "text": "  const state = useSessionState(session.id);",
+                            "oldLineNumber": 42
+                          },
+                          {
+                            "kind": "del",
+                            "text": "  if (!state) return null;",
+                            "oldLineNumber": 43
+                          },
+                          {
+                            "kind": "add",
+                            "text": "  // A session that is starting keeps its row: the state arrives a frame later.",
+                            "newLineNumber": 42
+                          },
+                          {
+                            "kind": "add",
+                            "text": "  const state = useSessionState(session.id) ?? \"starting\";",
+                            "newLineNumber": 43
+                          },
+                          {
+                            "kind": "add",
+                            "text": "  const label = stateLabel(state);",
+                            "newLineNumber": 44
+                          },
+                          {
+                            "kind": "context",
+                            "text": "  return <li className={rowClass(state)}>{session.title}</li>;",
+                            "oldLineNumber": 44,
+                            "newLineNumber": 45
+                          },
+                          {
+                            "kind": "gap",
+                            "text": ""
+                          },
+                          {
+                            "kind": "context",
+                            "text": "}",
+                            "oldLineNumber": 60,
+                            "newLineNumber": 61
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "r2-2",
+                  "kind": "tool",
+                  "label": "Ran npm test -- rows",
+                  "body": "",
+                  "tool": {
+                    "category": "command",
+                    "state": "completed",
+                    "output": "✓ rows.test.tsx (3 tests)"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "message",
+              "id": "a2",
+              "turn": "u2"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "type": {
+            "selector": "[data-testid=\"native-cli-composer\"]",
+            "text": "Rename the helper to stateLabel and update its callers, then check that the sidebar rows, the tab strip and the status bar all read the same label. Rename the helper to stateLabel and update its callers, then check that the sidebar rows, the tab strip and the status bar all read the same label. Rename the helper to stateLabel and update its callers, then check that the sidebar rows, the tab strip and the status bar all read the same label."
+          }
+        }
+      ]
+    },
+    {
+      "id": "add-menu",
+      "title": "The composer's + menu open, in a window as big as the pane (the menu is placed from the window's height): one row marked at most, none while the pointer is elsewhere.",
+      "snapshot": {
+        "version": 1,
+        "revision": 1,
+        "pid": 4242,
+        "providerSessionId": "p-chat",
+        "cwd": "/Users/dev/code/perch",
+        "model": "claude-haiku-4-5",
+        "running": false,
+        "truncated": false,
+        "options": {
+          "model": "Haiku 4.5",
+          "permissionMode": "Accept edits"
+        },
+        "context": {
+          "usedTokens": 84000,
+          "windowTokens": 200000
+        },
+        "messages": [
+          {
+            "id": "u2",
+            "role": "user",
+            "text": "Fix the sidebar flicker and add a test.",
+            "thinking": "",
+            "tools": []
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "text": "Done. The row now shows *Starting* until the first status arrives, and a test covers it.\n\n- `rows.tsx`: a missing state reads as starting.\n- `rows.test.tsx`: renders a session with no state and expects its row.",
+            "thinking": "",
+            "tools": []
+          }
+        ],
+        "transcript": {
+          "blocks": [
+            {
+              "kind": "message",
+              "id": "u2",
+              "turn": "u2"
+            },
+            {
+              "kind": "run",
+              "id": "r2",
+              "turn": "u2",
+              "summary": "Edited rows.tsx and ran 1 command",
+              "calls": 2,
+              "failed": 0,
+              "steps": [
+                {
+                  "id": "r2-1",
+                  "kind": "tool",
+                  "label": "Edited rows.tsx",
+                  "body": "",
+                  "tool": {
+                    "category": "edit",
+                    "state": "completed",
+                    "edit": [
+                      {
+                        "path": "packages/web/src/stock-ui/sidebar/rows.tsx",
+                        "changeKind": "edited",
+                        "added": 3,
+                        "removed": 2,
+                        "lineNumbersKnown": true,
+                        "lines": [
+                          {
+                            "kind": "context",
+                            "text": "export function SessionRow({ session }: { session: SessionSummary }) {",
+                            "oldLineNumber": 41,
+                            "newLineNumber": 41
+                          },
+                          {
+                            "kind": "del",
+                            "text": "  const state = useSessionState(session.id);",
+                            "oldLineNumber": 42
+                          },
+                          {
+                            "kind": "del",
+                            "text": "  if (!state) return null;",
+                            "oldLineNumber": 43
+                          },
+                          {
+                            "kind": "add",
+                            "text": "  // A session that is starting keeps its row: the state arrives a frame later.",
+                            "newLineNumber": 42
+                          },
+                          {
+                            "kind": "add",
+                            "text": "  const state = useSessionState(session.id) ?? \"starting\";",
+                            "newLineNumber": 43
+                          },
+                          {
+                            "kind": "add",
+                            "text": "  const label = stateLabel(state);",
+                            "newLineNumber": 44
+                          },
+                          {
+                            "kind": "context",
+                            "text": "  return <li className={rowClass(state)}>{session.title}</li>;",
+                            "oldLineNumber": 44,
+                            "newLineNumber": 45
+                          },
+                          {
+                            "kind": "gap",
+                            "text": ""
+                          },
+                          {
+                            "kind": "context",
+                            "text": "}",
+                            "oldLineNumber": 60,
+                            "newLineNumber": 61
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "r2-2",
+                  "kind": "tool",
+                  "label": "Ran npm test -- rows",
+                  "body": "",
+                  "tool": {
+                    "category": "command",
+                    "state": "completed",
+                    "output": "✓ rows.test.tsx (3 tests)"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "message",
+              "id": "a2",
+              "turn": "u2"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "click": "[data-testid=\"native-cli-add\"]"
+        }
+      ],
+      "window": {
+        "width": 960,
+        "height": 720
+      }
+    },
+    {
       "id": "slash-menu",
       "title": "The slash menu over the composer.",
       "snapshot": {

@@ -292,7 +292,10 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   const regionIndex = region ? region.count++ : -1;
   if (overlay) outside = region;
   let el;
-  if (node.kind === "image" && !node.markup) el = kit.image(node.src);
+  if (node.kind === "image" && !node.markup) {
+    el = kit.image(node.src);
+    if (node.object_fit) el = el.object_fit(node.object_fit);
+  }
   else el = kit.div();
   // An engine slot holds the host's element for its key, filling the box.
   if (node.kind === "engine") el = el.child(files.engine ? files.engine(node.engine, node.key) : kit.div());
@@ -482,6 +485,27 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
     let line = kit.div().whitespace_nowrap().overflow_x_hidden();
     const lineHeight = lineHeightPx(text);
     if (lineHeight) line = line.h(lineHeight);
+    // A text area with text shows it as a browser's does: each line of it wraps in the box's width, so the content is
+    // as tall as the text and `scrollHeight` is the text's height (the chat's composer grows by it), and what is past
+    // the box's height scrolls (the box is a scroll area when its `overflow` says so). The caret ends the last line:
+    // that one is laid out word by word (a wrapping row), so the bar follows the last word onto its line.
+    // ponytail: a word longer than the box is not broken (a browser's textarea breaks it); a paragraph with a caret is
+    // one flex item per word, so a paragraph of thousands of words costs a node each while the field has the keyboard.
+    if (node.input_type === "textarea" && node.value) {
+      const lines = String(node.value).split("\n");
+      el = el.flex().flex_col();
+      lines.forEach((paragraph, at) => {
+        let row = kit.div().flex_none();
+        if (lineHeight) row = row.min_h(lineHeight);
+        if (node.caret && at === lines.length - 1) {
+          const bar = kit.div().w(1).flex_none().bg(color ?? "#ffffff").loop("opacity", { from: 1, to: 0, period: 800, easing: "linear" });
+          row = row.flex().flex_row().flex_wrap();
+          for (const word of paragraph.match(/\S+\s*|\s+/g) ?? []) row = row.child(kit.div().flex_none().child(word));
+          row = row.child(lineHeight ? bar.h(lineHeight) : bar);
+        } else if (paragraph) row = row.child(paragraph);
+        el = el.child(row);
+      });
+    } else {
     if (!node.value && color) line = line.text_color(halfAlpha(color));
     const masked = node.input_type === "password" && node.value ? "•".repeat([...shown].length) : shown;
     if (node.caret) {
@@ -492,6 +516,7 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
       line = node.value ? line.child(masked).child(bar) : shown ? line.child(bar.mr(-1)).child(shown) : line.child(bar.h(lineHeight ?? Math.round((text.text_size ?? 13) * 1.2)));
       el = el.child(line);
     } else if (shown) el = el.child(line.child(masked));
+    }
     // Its width when its content sizes it (`field_w`), as an empty line: a stretched or narrower field is unaffected.
     if (node.field_w) el = el.child(kit.div().w(node.field_w).h(0));
     // A one-line field taller than its line (`h-full`, `h-7`) centres it, as a browser does.

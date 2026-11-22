@@ -7488,6 +7488,7 @@ impl ShellRuntime {
                 "unprobed",     // PERCH: kept out of the probe (`probe`).
                 "edge_fades",   // PERCH: a scroll area's edge fades and chevrons.
                 "keep_place",   // PERCH: a scroll area keeps its place when its top changes (`keep_place`).
+                "object_fit",   // PERCH: how a picture fills its box (`object_fit`).
                 "on_item_click",
                 "on_item_secondary_click",
                 "on_change",
@@ -8583,6 +8584,7 @@ impl ShellRuntime {
             | "unprobed" // PERCH: kept out of the probe.
             | "edge_fades" // PERCH: a scroll area's edge fades and chevrons.
             | "keep_place" // PERCH: a scroll area keeps its place when its top changes.
+            | "object_fit" // PERCH: how a picture fills its box.
             | "tab_index"
             | "tab_stop"
             | "href"
@@ -8647,6 +8649,7 @@ impl ShellRuntime {
                     "unprobed" => "unprobed", // PERCH: kept out of the probe.
                     "edge_fades" => "edge_fades", // PERCH: a scroll area's edge fades and chevrons.
                     "keep_place" => "keep_place", // PERCH: a scroll area keeps its place when its top changes.
+                    "object_fit" => "object_fit", // PERCH: how a picture fills its box.
                     "tab_index" => "tab_index",
                     "tab_stop" => "tab_stop",
                     "id" => "id",
