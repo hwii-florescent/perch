@@ -1,18 +1,38 @@
 //! Files dropped on the terminal, or copied in the file manager, become shell words typed into
-//! it: quoted so the shell reads each path literally, separated by spaces, with no Enter.
-//!
-//! The web terminal uploads a dropped file first and pastes the path of the copy; the native
-//! view has the file itself on this machine and pastes its path. A terminal on another machine
-//! gets the upload too (with Option held, as on the web), and the path of the copy there.
+//! it, as the web's `agentFileDrop.ts`: each file is copied by the core first (its staging
+//! folder, or over SCP to a terminal on another computer) and the path of the copy is quoted so
+//! the shell reads it literally; the words are pasted once, separated by spaces, with no Enter.
+//! The notices are the web's words.
 
-use std::path::PathBuf;
+/// No drop is taken: the terminal is not writable, or its computer cannot take files.
+pub const UNAVAILABLE: &str = "File drops require a connected, writable terminal. Remote drops also require a configured SSH host and an updated Perch server.";
+/// A terminal on another computer takes files only with Option held.
+pub const HOLD_OPTION: &str =
+    "Hold Option (Mac) or Alt while dropping to upload via SCP to this terminal's remote host.";
+/// Only folders were dropped.
+pub const NOT_FOLDERS: &str = "Drop files or images, not folders.";
+/// The terminal stopped being writable while the files were on their way.
+pub const INPUT_CHANGED: &str = "Terminal input changed during upload. No paths were inserted; drop again when the terminal is writable.";
+
+/// What the pane says while `count` files are on their way.
+pub fn uploading(count: usize, remote: bool) -> String {
+    let label = if count == 1 {
+        "file".to_string()
+    } else {
+        format!("{count} files")
+    };
+    format!(
+        "Uploading {label}{}\u{2026}",
+        if remote { " via SCP" } else { "" }
+    )
+}
 
 /// `path` as one literal POSIX shell word. Single quotes by default (which also stop history
 /// expansion), double quotes with the characters they would expand escaped when the setting asks.
 /// A path holding a control character is refused: it could end the paste or type a command.
 pub fn quote_path(path: &str, double_quotes: bool) -> Result<String, String> {
     if path.chars().any(|c| c.is_control()) {
-        return Err("A dropped path has a control character in it".into());
+        return Err("Upload returned an unsafe path".into());
     }
     if !double_quotes {
         return Ok(format!("'{}'", path.replace('\'', "'\\''")));
@@ -33,31 +53,6 @@ pub fn quote_path(path: &str, double_quotes: bool) -> Result<String, String> {
     Ok(word)
 }
 
-/// The text to paste for `paths`: every path quoted, joined by spaces, and a space after the last
-/// so what the person types next is a word of its own.
-pub fn paste_text(paths: &[PathBuf], double_quotes: bool) -> Result<String, String> {
-    let paths: Vec<&str> = paths
-        .iter()
-        .map(|path| {
-            path.to_str()
-                .ok_or_else(|| "A dropped path is not valid text".to_string())
-        })
-        .collect::<Result<_, _>>()?;
-    paste_words(&paths, double_quotes)
-}
-
-/// [`paste_text`] for paths already known as text, such as the copies a core made.
-pub fn paste_words<S: AsRef<str>>(paths: &[S], double_quotes: bool) -> Result<String, String> {
-    let mut words = Vec::with_capacity(paths.len());
-    for path in paths {
-        words.push(quote_path(path.as_ref(), double_quotes)?);
-    }
-    if words.is_empty() {
-        return Err("Nothing was dropped".into());
-    }
-    Ok(format!("{} ", words.join(" ")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,12 +70,8 @@ mod tests {
     }
 
     #[test]
-    fn paths_are_pasted_in_order_with_a_space_after() {
-        let paths = [PathBuf::from("/x/one"), PathBuf::from("/x/two words")];
-        assert_eq!(
-            paste_text(&paths, false).unwrap(),
-            "'/x/one' '/x/two words' "
-        );
-        assert!(paste_text(&[], false).is_err());
+    fn the_notice_counts_the_files_as_the_web_does() {
+        assert_eq!(uploading(1, false), "Uploading file\u{2026}");
+        assert_eq!(uploading(3, true), "Uploading 3 files via SCP\u{2026}");
     }
 }

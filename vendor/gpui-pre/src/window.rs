@@ -6066,6 +6066,10 @@ impl Window {
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // PERCH: a file dragged in from another app moves the pointer too. Left out, a drop right
+            // after typing kept the keyboard modality, so no box counted as hovered and the drop
+            // reached no `on_drop` (a chat, a terminal).
+            PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };

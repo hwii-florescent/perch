@@ -36,7 +36,7 @@ function ImageTile({ item, file, onRemove }: { item: ComposerImage; file: File; 
   const url = useObjectUrl(file);
   const [open, setOpen] = useState(false);
   return <li className="group relative size-14 shrink-0">
-    <button type="button" className="size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" title={`${item.name}, click to preview`} aria-label={`Preview ${item.name}`} onClick={() => setOpen(true)}>
+    <button type="button" className="size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" title={`${item.name}, click to preview`} aria-label={`Preview ${item.name}`} data-testid="native-cli-attachment-preview" onClick={() => setOpen(true)}>
       {url && <img src={url} alt="" className="size-full object-cover" />}
     </button>
     <button type="button" className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-subtext-0 shadow-[0_1px_4px_rgba(0,0,0,0.4)] [border:0] hover:text-fg" aria-label={`Remove ${item.name}`} data-testid="native-cli-attachment-remove" onClick={onRemove}><CloseIcon size={10} /></button>

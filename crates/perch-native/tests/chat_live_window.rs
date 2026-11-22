@@ -4,7 +4,8 @@
 //! that turn short;
 //! the agent's question card is answered by a click; and the tab switched to Terminal and back shows the same
 //! transcript at once, on the same CLI process. A picture pasted with Cmd+V and a file dropped from Finder reach the
-//! agent through the core's upload. The parity map names the composer's field `chat-composer`.
+//! agent through the core's upload, in the chat and in CLI mode's terminal. The parity map names the composer's field
+//! `chat-composer`.
 //!
 //! Real turns spend the owner's quota, so this runs only with `PERCH_LIVE_AGENT=1`:
 //!
@@ -407,6 +408,41 @@ fn window(rig: &mut Rig) {
         idle(h, &session) && texts(h, &session, "assistant").iter().any(|t| t.to_lowercase().contains("after"))
     });
     screen_ok(&mut h);
+
+    // CLI mode, the same agent's terminal: a prompt typed there, then a file dropped on it right after the keys. The
+    // file is uploaded and its staged path pasted after the text (no Enter); Enter sends it, and the agent reads the copy.
+    h.send(Order::UpdateSettings(json!({"chatMode": "cli"})));
+    h.wait("the terminal", |h| find(h, "chat-composer").is_none());
+    let otter = rig.scratch.join("cli note.txt");
+    std::fs::write(&otter, "The code word is otter-77.").unwrap();
+    let at = gpui::point(gpui::px(900.), gpui::px(400.));
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    for input in [
+        PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }),
+        PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }),
+    ] {
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| window.dispatch_event(input, cx)).unwrap();
+    }
+    h.draw();
+    type_in(&mut h, "What is the code word in this file? Reply with just the code word: ");
+    for input in [
+        PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position: at, paths: gpui::ExternalPaths(vec![otter.clone()].into()) }),
+        PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: at }),
+    ] {
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| window.dispatch_event(input, cx)).unwrap();
+        h.draw();
+    }
+    assert_eq!(
+        h.view(&session, |v| v.drop_notice().map(str::to_string)),
+        Some(Some("Uploading file\u{2026}".into())),
+        "the drop reached the terminal"
+    );
+    h.wait("the staged path pasted", |h| h.view(&session, |v| v.drop_notice().is_none()) == Some(true));
+    h.settle();
+    h.press("enter");
+    wait_long(&mut h, "the CLI's answer about the dropped file", |h| {
+        h.rows(&session).join("\n").contains("otter-77")
+    });
 
     h.close();
     // Claude kept this run's transcript under the person's own `~/.claude/projects`, named after the folder.

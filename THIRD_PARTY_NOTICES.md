@@ -387,7 +387,9 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
   `vendor/gpui-pre-macos/src/window.rs`; from macOS 14 upstream's own `CAMetalDisplayLink`
   pause applies); three `map_or_default` calls, unstable on stable Rust, written as
   `map_or_else` (`vendor/gpui-pre-macos/src/window.rs`); the window forgets the pointer when it
-  leaves with no button held, so hover styles clear (`vendor/gpui-pre/src/window.rs`);
+  leaves with no button held, so hover styles clear (`vendor/gpui-pre/src/window.rs`); a file
+  dragged in from another app counts as pointer input, so a drop right after typing reaches its
+  target (`vendor/gpui-pre/src/window.rs`);
   `PERCH_NATIVE_PERF=1` logs each frame request on stderr (`perf_log` in
   `vendor/gpui-pre/src/window.rs`); and `HeadlessAppContext::present`
   (`vendor/gpui-pre/src/app/headless_app_context.rs`), for the offscreen measuring example,

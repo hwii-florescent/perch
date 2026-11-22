@@ -89,6 +89,8 @@ const MATCH_COLOR: Rgb = Rgb(0xff, 0xd3, 0x3d);
 
 /// Dim text for what the terminal says about itself.
 const NOTE_COLOR: u32 = 0x8a8a90;
+/// A file drop that was refused or failed (the web's `terminal__cli-error`).
+const ERROR_COLOR: u32 = 0xf38ba8;
 
 /// Where the terminal is with its session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,10 +325,15 @@ pub struct TerminalView {
     /// Where the pointer last was in that drag, for scrolling under a held pointer.
     drag_at: Option<Point<Pixels>>,
     _autoscroll: Option<Task<()>>,
-    /// Why the last file drop typed nothing, until the next one or the next key.
+    /// What the last file drop or image paste said (the web's `fileDrop` notice), until the next
+    /// one says something else; `drop_error` when it is a refusal or a failure.
     drop_notice: Option<String>,
-    /// Files or an image are on their way to the core; the next waits for them.
-    sending: bool,
+    drop_error: bool,
+    /// Files or an image on their way to the core; a drop while one is running is ignored.
+    upload: Option<Upload>,
+    /// The session's computer takes files over SCP: an enabled SSH host reached through a tunnel
+    /// (the window says so from the host list, [`Self::set_scp_host`]).
+    scp_host: bool,
     /// Wakes the view when a synchronised-output block the program never ends must be shown.
     _hold_wake: Option<Task<()>>,
     epoch: Instant,
@@ -416,7 +423,9 @@ impl TerminalView {
             _autoscroll: None,
             _hold_wake: None,
             drop_notice: None,
-            sending: false,
+            drop_error: false,
+            upload: None,
+            scp_host: false,
             epoch: Instant::now(),
             blink_on: true,
             cursor_blinks: false,
@@ -915,12 +924,12 @@ impl TerminalView {
             FromCore::Ended => cx.emit(TerminalEvent::Ended),
             FromCore::EndRefused(reason) => cx.emit(TerminalEvent::EndRefused(reason)),
             FromCore::Failed(reason) => {
-                self.sending = false;
+                self.upload_lost();
                 self.set_status(Status::Failed(reason), cx)
             }
             FromCore::Disconnected(reason) => {
                 // What was on its way was dropped with the connection.
-                self.sending = false;
+                self.upload_lost();
                 // The screen stays; the shell is not known to have ended.
                 self.input_lease = false;
                 self.resize_lease = false;
@@ -1130,7 +1139,6 @@ impl TerminalView {
         self.vt.scroll_to_bottom();
         self.vt.clear_selection();
         self.blink_on = true;
-        self.drop_notice = None;
         self.send(ToCore::Input(bytes));
         // The size goes where a person types, from another window or a phone, never where a
         // window is merely looked at: two windows of different widths would resize the agent
@@ -1359,86 +1367,89 @@ impl TerminalView {
         }
     }
 
-    /// Files dropped on the pane, or pasted from the file manager: their quoted paths are typed
-    /// as one paste, with no Enter. False, with the reason in [`Self::note`], when nothing was
-    /// typed: the terminal is not writable, or a path cannot be typed safely. A terminal on
-    /// another machine is [`Self::drop_files`]'s.
+    /// Files dropped on the pane, or pasted from the file manager, as the web's `agentFileDrop`:
+    /// each is copied by the core (`POST upload`, its staging folder; over SCP for a terminal on
+    /// another computer) and the quoted paths of the copies, never the originals, are pasted once,
+    /// in order, with no Enter. False, with the reason in [`Self::drop_notice`], when nothing was
+    /// sent; a drop while an upload runs is ignored, as on the web.
     pub fn drop_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) -> bool {
         self.drop_files(paths, false, cx)
     }
 
-    /// [`Self::drop_paths`] with whether Option was held. On a terminal on another machine the
-    /// files are copied there first, as the web does, only on that explicit gesture and from a
-    /// core that does it (`upload.scp.v1`); their paths on that machine are typed once the core
-    /// says they arrived ([`FromCore::Uploaded`]).
+    /// [`Self::drop_paths`] with whether Option was held: a terminal on another computer takes
+    /// files only on that explicit gesture, from a core that sends them (`upload.scp.v1`) to an
+    /// SSH host it reaches through a tunnel.
     pub fn drop_files(
         &mut self,
         paths: &[std::path::PathBuf],
         option_held: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let refusal = if !self.can_type() {
-            Some("File drops need a connected terminal this view may type in".to_string())
-        } else if !self.place.local {
-            match self.send_files(paths, option_held) {
-                Ok(()) => {
-                    self.drop_notice = Some("Sending to this terminal's computer\u{2026}".into());
-                    cx.notify();
-                    return true;
-                }
-                Err(reason) => Some(reason),
-            }
+        if self.upload.is_some() {
+            return false;
+        }
+        let remote = !self.place.local;
+        let refusal = if !self.can_type() || (remote && !self.can_send_elsewhere()) {
+            super::drop::UNAVAILABLE
+        } else if remote && !option_held {
+            super::drop::HOLD_OPTION
+        } else if paths.iter().all(|path| path.is_dir()) {
+            super::drop::NOT_FOLDERS
         } else {
-            match super::drop::paste_text(paths, self.settings.dropped_path_double_quotes) {
-                Ok(text) => {
-                    self.paste(&text, cx);
-                    return true;
-                }
-                Err(reason) => Some(reason),
-            }
+            let files: std::collections::VecDeque<_> = paths.iter().cloned().collect();
+            let host_id = remote.then(|| self.place.host_id.clone());
+            self.say_drop(Some(super::drop::uploading(files.len(), remote)), false, cx);
+            self.send(ToCore::Upload {
+                host_id: host_id.clone(),
+                files: vec![files[0].clone()],
+            });
+            self.upload = Some(Upload {
+                host_id,
+                files,
+                double_quotes: self.settings.dropped_path_double_quotes,
+                words: Vec::new(),
+                errors: Vec::new(),
+            });
+            return true;
         };
-        self.drop_notice = refusal;
-        cx.notify();
+        self.say_drop(Some(refusal.into()), true, cx);
         false
     }
 
-    /// Whether this core copies files to another computer, and nothing is already on its way.
-    fn can_send_elsewhere(&self) -> Result<(), String> {
-        if !self
-            .place
-            .capabilities
-            .iter()
-            .any(|c| c == attach::UPLOAD_SCP)
-        {
-            return Err("Sending a file to another computer needs a newer Perch core".into());
-        }
-        if self.sending {
-            return Err("Still sending the earlier files".into());
-        }
-        Ok(())
+    fn say_drop(&mut self, notice: Option<String>, error: bool, cx: &mut Context<Self>) {
+        self.drop_notice = notice;
+        self.drop_error = error;
+        cx.notify();
     }
 
-    fn send_files(
-        &mut self,
-        files: &[std::path::PathBuf],
-        option_held: bool,
-    ) -> Result<(), String> {
-        self.can_send_elsewhere()?;
-        if !option_held {
-            return Err(
-                "Hold Option while dropping to send the file to this terminal's computer with SCP"
-                    .into(),
-            );
+    /// Whether this core copies files to the session's computer: it does SCP, and the window
+    /// knows that computer as an enabled SSH host.
+    fn can_send_elsewhere(&self) -> bool {
+        self.scp_host
+            && self
+                .place
+                .capabilities
+                .iter()
+                .any(|c| c == attach::UPLOAD_SCP)
+    }
+
+    /// Whether the session's computer is an enabled SSH host reached through a tunnel, from the
+    /// window's host list: only such a host takes dropped files over SCP.
+    pub fn set_scp_host(&mut self, scp_host: bool) {
+        self.scp_host = scp_host;
+    }
+
+    /// The computer the session runs on (`local` for this one).
+    pub fn host_id(&self) -> &str {
+        &self.place.host_id
+    }
+
+    /// The connection went with an upload on its way: nothing will be pasted, and the pane says so.
+    fn upload_lost(&mut self) {
+        if self.upload.take().is_some() {
+            self.drop_notice = Some(super::drop::INPUT_CHANGED.into());
+            self.drop_error = true;
         }
-        if files.is_empty() {
-            return Err("Nothing was dropped".into());
-        }
-        self.sending = true;
-        self.send(ToCore::Upload {
-            host_id: Some(self.place.host_id.clone()),
-            files: files.to_vec(),
-        });
-        Ok(())
     }
 
     /// The clipboard's image, put in a file by the core and its path typed. Only for a terminal on
@@ -1451,48 +1462,75 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) -> bool {
         let refusal = if !self.place.local {
-            Some("A clipboard image pastes into terminals on this computer; save it and drop the file with Option held to send it to another".to_string())
-        } else if self.sending {
-            Some("Still sending the earlier files".to_string())
+            "A clipboard image pastes into terminals on this computer; save it and drop the file with Option held to send it to another"
+        } else if self.upload.is_some() {
+            "Still sending the earlier files"
         } else {
             match clipboard::staged_image(format, bytes) {
                 Some(image) => {
-                    self.sending = true;
+                    self.upload = Some(Upload {
+                        host_id: None,
+                        files: Default::default(),
+                        double_quotes: self.settings.dropped_path_double_quotes,
+                        words: Vec::new(),
+                        errors: Vec::new(),
+                    });
                     self.send(ToCore::StageImage {
                         extension: image.extension,
                         bytes: image.bytes,
                     });
-                    self.drop_notice = Some("Pasting the clipboard image\u{2026}".into());
-                    cx.notify();
+                    self.say_drop(
+                        Some("Pasting the clipboard image\u{2026}".into()),
+                        false,
+                        cx,
+                    );
                     return true;
                 }
-                None => {
-                    Some("The clipboard image is in a format that cannot be pasted".to_string())
-                }
+                None => "The clipboard image is in a format that cannot be pasted",
             }
         };
-        self.drop_notice = refusal;
-        cx.notify();
+        self.say_drop(Some(refusal.into()), true, cx);
         false
     }
 
-    /// The core put these files in place: type their paths if this view can still type, say so
-    /// if not, and say what did not arrive.
+    /// The core answered for the file on its way (or the clipboard image): keep its quoted path,
+    /// send the next while this view can still type, and once all are in paste them as one. If
+    /// the view can no longer type, nothing is pasted and the pane says so, as the web does.
     fn arrived(&mut self, paths: Vec<String>, errors: Vec<String>, cx: &mut Context<Self>) {
-        self.sending = false;
-        let mut said = errors.join("; ");
-        if !paths.is_empty() {
-            if !self.can_type() {
-                said = "Terminal input changed while sending. Nothing was typed; send again when it is writable".into();
-            } else {
-                match super::drop::paste_words(&paths, self.settings.dropped_path_double_quotes) {
-                    Ok(text) => self.paste(&text, cx),
-                    Err(reason) => said = reason,
-                }
+        let Some(mut upload) = self.upload.take() else {
+            return;
+        };
+        let name = upload.files.pop_front().map_or_else(
+            || "clipboard image".to_string(),
+            |file| {
+                file.file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+            },
+        );
+        for path in paths {
+            match super::drop::quote_path(&path, upload.double_quotes) {
+                Ok(word) => upload.words.push(word),
+                Err(reason) => upload.errors.push(format!("{name}: {reason}")),
             }
         }
-        self.drop_notice = (!said.is_empty()).then_some(said);
-        cx.notify();
+        upload.errors.extend(errors);
+        if !self.can_type() {
+            self.say_drop(Some(super::drop::INPUT_CHANGED.into()), true, cx);
+            return;
+        }
+        if let Some(next) = upload.files.front() {
+            self.send(ToCore::Upload {
+                host_id: upload.host_id.clone(),
+                files: vec![next.clone()],
+            });
+            self.upload = Some(upload);
+            return;
+        }
+        if !upload.words.is_empty() {
+            self.paste(&format!("{} ", upload.words.join(" ")), cx);
+        }
+        let failed = !upload.errors.is_empty();
+        self.say_drop(failed.then(|| upload.errors.join("; ")), failed, cx);
     }
 
     /// Where copied and pasted text goes. A view starts with a clipboard of its own, in memory;
@@ -2404,8 +2442,13 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// What the file drop or paste last said on the pane, until the next key: what is being
-    /// sent, or why something was not (the web's `fileDrop` notice).
+    /// What the file drop or paste last said on the pane: what is being uploaded, or why
+    /// something was not (the web's `fileDrop` notice).
+    pub fn drop_error(&self) -> bool {
+        self.drop_error
+    }
+
+    /// The notice itself; [`Self::drop_error`] says whether it is a refusal or a failure.
     pub fn drop_notice(&self) -> Option<&str> {
         self.drop_notice.as_deref()
     }
@@ -3023,6 +3066,20 @@ fn paint_frame(bounds: Bounds<Pixels>, painted: Painted, window: &mut Window, cx
     }
 }
 
+/// A file drop (or a clipboard image) on its way to the core, one file at a time, as the web's
+/// `uploadFiles`.
+struct Upload {
+    /// The computer to copy to over SCP; None for this one.
+    host_id: Option<String>,
+    /// The files still to answer for, in drop order; the first is on its way.
+    files: std::collections::VecDeque<std::path::PathBuf>,
+    /// The quoting the setting asked for when the files were dropped.
+    double_quotes: bool,
+    /// The quoted paths of the copies so far, and a line for each file that did not arrive.
+    words: Vec<String>,
+    errors: Vec<String>,
+}
+
 impl gpui::Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
@@ -3033,6 +3090,11 @@ impl gpui::Render for TerminalView {
         // The agent's chip, error line and sleeping banner are the window's `agent-control`
         // screen over the pane; only what a file drop or paste said is drawn here.
         let notice = self.drop_notice.clone();
+        let notice_color = if self.drop_error {
+            ERROR_COLOR
+        } else {
+            NOTE_COLOR
+        };
         let control = self.agent_control();
         if control != self.drawn_control {
             self.drawn_control = control;
@@ -3144,7 +3206,7 @@ impl gpui::Render for TerminalView {
                     .bottom_2()
                     .right_3()
                     .text_xs()
-                    .text_color(rgb(NOTE_COLOR))
+                    .text_color(rgb(notice_color))
                     .child(notice),
             )
         })

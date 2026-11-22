@@ -164,6 +164,19 @@ impl Rig {
         image.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
     }
 
+    /// The colour drawn at window point `at`.
+    fn pixel(&mut self, at: gpui::Point<gpui::Pixels>) -> [u8; 3] {
+        self.draw();
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, _| {
+                let scale = window.scale_factor();
+                let image = window.render_to_image().unwrap();
+                let p = image.get_pixel((f32::from(at.x) * scale) as u32, (f32::from(at.y) * scale) as u32);
+                [p[0], p[1], p[2]]
+            })
+            .unwrap()
+    }
+
     fn error(&mut self) -> Option<String> {
         self.ws(|ws, _, cx| ws.screen_error("chat", cx))
     }
@@ -265,35 +278,60 @@ fn attachments(rig: &mut Rig, scratch: &std::path::Path) {
     assert_eq!(uploads.borrow().len(), 0, "a text paste attaches nothing");
 
     // A picture on the clipboard (a screenshot) is attached.
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(8, 8, image::Rgb([220, 20, 20])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner());
+    let red = |size: u32, rgb: [u8; 3]| {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(size, size, image::Rgb(rgb)).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        png.into_inner()
+    };
+    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, red(64, [220, 20, 20]));
     rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
     rig.press("cmd-v");
 
-    // A file dropped from Finder anywhere on the chat is attached too.
+    // Files dropped from Finder anywhere on the chat are attached too, right after a key (the keyboard was the last
+    // input, which a drop must not need the pointer to move after): a text file and a picture.
     let notes = scratch.join("notes.txt");
     std::fs::write(&notes, "zebra-42").unwrap();
+    let shot_png = scratch.join("shot.png");
+    std::fs::write(&shot_png, red(64, [20, 20, 220])).unwrap();
     let on_transcript = rig.find("chat-list").expect("the transcript is drawn").bounds.center();
-    rig.input(PlatformInput::FileDrop(FileDropEvent::Entered { position: on_transcript, paths: ExternalPaths(vec![notes.clone()].into()) }));
+    rig.input(PlatformInput::FileDrop(FileDropEvent::Entered { position: on_transcript, paths: ExternalPaths(vec![notes.clone(), shot_png.clone()].into()) }));
     rig.input(PlatformInput::FileDrop(FileDropEvent::Pending { position: on_transcript }));
     rig.input(PlatformInput::FileDrop(FileDropEvent::Submit { position: on_transcript }));
     assert_eq!(rig.error(), None, "pasting and dropping keep the chat within its budgets");
 
     let sources: Vec<String> = uploads.borrow().iter().map(|u| u["path"].as_str().unwrap().to_string()).collect();
-    assert_eq!(sources.len(), 2, "the picture and the file were uploaded: {sources:?}");
+    assert_eq!(sources.len(), 3, "the pictures and the file were uploaded: {sources:?}");
     assert!(sources[0].ends_with("/image.png") && sources[0].contains(".data/chat/attachments"), "the picture is staged from its preview copy: {}", sources[0]);
-    assert_eq!(sources[1], notes.to_string_lossy(), "the dropped file is uploaded from where it is");
+    assert_eq!(sources[1..], [notes.to_string_lossy(), shot_png.to_string_lossy()], "dropped files are uploaded from where they are, in order");
     assert!(uploads.borrow().iter().all(|u| u["sessionId"] == "alpha"));
-    assert_eq!(rig.count("native-cli-attachment-remove"), 2, "a chip for each above the composer, each removable");
+    assert_eq!(rig.count("native-cli-attachment-remove"), 3, "a chip for each above the composer, each removable");
+    assert_eq!(rig.count("native-cli-attachment-preview"), 2, "each picture, pasted or dropped, is a thumbnail; the text file a chip");
     rig.shot("chat-attachments");
 
+    // The thumbnails draw the pictures themselves, and one opens full size over the window until Escape.
+    let tiles: Vec<_> = rig.draw().into_iter().filter(|r| r.name.ends_with(":native-cli-attachment-preview")).map(|r| r.bounds).collect();
+    let mut tiles = tiles;
+    tiles.sort_by(|a, b| f32::from(a.origin.x).total_cmp(&f32::from(b.origin.x)));
+    assert_eq!(rig.pixel(tiles[0].center()), [220, 20, 20], "the pasted picture's thumbnail");
+    assert_eq!(rig.pixel(tiles[1].center()), [20, 20, 220], "the dropped picture's thumbnail");
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    let at = tiles[1].center();
+    rig.input(PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }));
+    rig.input(PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }));
+    let lightbox = rig.find("native-cli-image-preview").expect("the picture opens full size");
+    assert_eq!(rig.pixel(lightbox.bounds.center()), [20, 20, 220], "the enlarged view draws the picture");
+    rig.shot("chat-attachment-lightbox");
+    rig.press("escape");
+    assert_eq!(rig.count("native-cli-image-preview"), 0, "Escape closes it");
+    assert_eq!(rig.count("native-cli-attachment-preview"), 2, "and the draft keeps its pictures");
+
+    rig.click("chat-composer");
     rig.press("enter");
     let sent = prompts.borrow().clone();
     assert_eq!(sent.len(), 1, "Enter sends one message: {sent:#?}");
     assert_eq!(
-        sent[0]["text"], "look at these\n/staged/alpha/image.png\n/staged/alpha/notes.txt",
-        "the prompt carries the typed text and both staged paths"
+        sent[0]["text"], "look at these\n/staged/alpha/image.png\n/staged/alpha/notes.txt\n/staged/alpha/shot.png",
+        "the prompt carries the typed text and the staged paths, in order"
     );
     println!("chat attachments: ok");
 }

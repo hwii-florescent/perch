@@ -398,6 +398,12 @@ impl Workspace {
             let connected = sidebar.read(cx).model().connected;
             this.files_connected(connected, cx);
             this.refresh_bridge(cx);
+            let scp = this.scp_hosts(cx);
+            for view in this.panes.values().filter_map(|pane| pane.view.as_ref()) {
+                view.update(cx, |view, _| {
+                    view.set_scp_host(scp.contains(view.host_id()))
+                });
+            }
             cx.notify()
         });
         // A window opened on a live connection: the store starts connected.
@@ -2353,6 +2359,8 @@ impl Workspace {
             view.set_zoom(zoom, cx);
         });
         view.update(cx, |view, _| view.expect_reconnect(true));
+        let scp = self.scp_hosts(cx).contains(&open.host_id);
+        view.update(cx, |view, _| view.set_scp_host(scp));
         let choices = self.launch_choices(&open.host_id, cx);
         view.update(cx, |view, cx| view.set_choices(choices, cx));
         let id = open.session_id.clone();
@@ -2361,6 +2369,22 @@ impl Workspace {
         })
         .detach();
         Some(view)
+    }
+
+    /// The computers a dropped file can be copied to over SCP, as the web's `agentFileDrop` picks
+    /// them: enabled SSH hosts reached through a tunnel (no direct URL).
+    fn scp_hosts(&self, cx: &App) -> HashSet<String> {
+        self.sidebar
+            .read(cx)
+            .model()
+            .store
+            .host_entries
+            .iter()
+            .filter(|h| {
+                h.enabled && !h.ssh_host.is_empty() && h.direct_url.as_deref().is_none_or(str::is_empty)
+            })
+            .map(|h| h.id.clone())
+            .collect()
     }
 
     /// The providers a session on `host_id` can start with: the list the Navigator and the New
@@ -5746,18 +5770,6 @@ impl gpui::Render for Workspace {
                     cx.stop_propagation();
                 }
             }))
-            // GPUI counts a box as under the pointer only when the last input was the pointer, and a drag
-            // from Finder (`FileDropEvent`) does not count as one: a file dropped right after typing reached
-            // no drop target (a chat, a terminal). The drag's own move, sent again as a pointer move, makes
-            // the pointer the last input before the drop.
-            .on_drag_move::<gpui::ExternalPaths>(|event, window, cx| {
-                if window.last_input_was_keyboard() {
-                    let again = gpui::PlatformInput::MouseMove(event.event.clone());
-                    window.defer(cx, move |window, cx| {
-                        window.dispatch_event(again, cx);
-                    });
-                }
-            })
             .child(
                 div()
                     .flex()

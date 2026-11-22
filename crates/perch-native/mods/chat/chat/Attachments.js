@@ -59,6 +59,7 @@ function ImageTile({ item, file, onRemove }) {
                 className: "size-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]",
                 title: `${item.name}, click to preview`,
                 "aria-label": `Preview ${item.name}`,
+                "data-testid": "native-cli-attachment-preview",
                 onClick: () => setOpen(true),
                 children: url && _jsx("img", {
                     src: url,

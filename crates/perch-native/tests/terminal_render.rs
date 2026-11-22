@@ -1165,20 +1165,35 @@ fn output_far_behind_is_dropped_and_the_terminal_detaches() {
     );
 }
 
-/// Files dropped on the pane, or copied in the file manager and pasted, are typed as quoted
-/// paths without Enter; a terminal on another machine and an unsafe path type nothing.
+/// Files dropped on the pane, or copied in the file manager and pasted, are uploaded by the core
+/// one at a time, in order, and the quoted paths of the copies (never the originals) are pasted
+/// once, without Enter, as the web's `agentFileDrop`. A folder, an unsafe copy path and a
+/// terminal on another machine without SCP paste nothing and say why in the web's words.
 fn dropped_files_type_their_paths() {
+    use perch_native::terminal::drop;
     use std::path::PathBuf;
-    let typed = |h: &mut Harness| -> Vec<u8> {
-        h.sent()
-            .into_iter()
-            .filter_map(|m| match m {
-                ToCore::Input(bytes) => Some(bytes),
-                _ => None,
-            })
-            .flatten()
-            .collect()
+    let sent = |h: &mut Harness| -> (Vec<u8>, Vec<ToCore>) {
+        let mut bytes = Vec::new();
+        let mut rest = Vec::new();
+        for message in h.sent() {
+            match message {
+                ToCore::Input(b) => bytes.extend(b),
+                other => rest.push(other),
+            }
+        }
+        (bytes, rest)
     };
+    let upload = |file: &PathBuf| ToCore::Upload {
+        host_id: None,
+        files: vec![file.clone()],
+    };
+    let arrived = |h: &mut Harness, path: &str| {
+        h.say(FromCore::Uploaded {
+            paths: vec![path.into()],
+            errors: vec![],
+        })
+    };
+    let note = |h: &mut Harness| h.view(|v, _| (v.drop_notice().map(str::to_string), v.drop_error()));
     let mut h = Harness::open(900., 420.);
     let clip = std::rc::Rc::new(MemoryClipboard::new(None));
     h.view(|v, _| {
@@ -1190,17 +1205,34 @@ fn dropped_files_type_their_paths() {
     h.draw();
     h.sent();
 
+    // Two files: the first goes, then the second once the first is in; one paste, in order.
     let files = vec![PathBuf::from("/tmp/a b"), PathBuf::from("/tmp/it's")];
     assert!(h.view(|v, cx| v.drop_paths(&files, cx)));
-    assert_eq!(typed(&mut h), b"'/tmp/a b' '/tmp/it'\\''s' ".to_vec());
+    assert_eq!(sent(&mut h), (Vec::new(), vec![upload(&files[0])]));
+    assert_eq!(note(&mut h), (Some(drop::uploading(2, false)), false));
+    // A drop while one is running is ignored, as on the web.
+    assert!(!h.view(|v, cx| v.drop_paths(&files, cx)));
+    assert_eq!(sent(&mut h), (Vec::new(), Vec::new()));
+    arrived(&mut h, "/up/a b");
+    assert_eq!(sent(&mut h), (Vec::new(), vec![upload(&files[1])]));
+    arrived(&mut h, "/up/it's");
+    assert_eq!(
+        sent(&mut h),
+        (b"'/up/a b' '/up/it'\\''s' ".to_vec(), Vec::new())
+    );
+    assert_eq!(note(&mut h), (None, false));
 
     // Pasted from the file manager: the same, and bracketed when the program asked.
     h.output("\x1b[?2004h");
     clip.write_paths_for_test(files.clone());
     assert!(h.view(|v, cx| v.key_down(&key("cmd-v", None), cx)));
+    assert_eq!(sent(&mut h), (Vec::new(), vec![upload(&files[0])]));
+    arrived(&mut h, "/up/a b");
+    sent(&mut h);
+    arrived(&mut h, "/up/it's");
     assert_eq!(
-        typed(&mut h),
-        b"\x1b[200~'/tmp/a b' '/tmp/it'\\''s' \x1b[201~".to_vec()
+        sent(&mut h).0,
+        b"\x1b[200~'/up/a b' '/up/it'\\''s' \x1b[201~".to_vec()
     );
 
     // The setting picks double quotes.
@@ -1208,27 +1240,36 @@ fn dropped_files_type_their_paths() {
         serde_json::from_str(r#"{"theme":"x"}"#).unwrap();
     data.dropped_path_double_quotes = true;
     h.view(|v, cx| v.apply_core(None, Some(data), cx));
-    assert!(h.view(|v, cx| v.drop_paths(&[PathBuf::from("/tmp/$x")], cx)));
-    assert_eq!(typed(&mut h), b"\x1b[200~\"/tmp/\\$x\" \x1b[201~".to_vec());
+    assert!(h.view(|v, cx| v.drop_paths(&[PathBuf::from("/tmp/x")], cx)));
+    sent(&mut h);
+    arrived(&mut h, "/up/$x");
+    assert_eq!(sent(&mut h).0, b"\x1b[200~\"/up/\\$x\" \x1b[201~".to_vec());
 
-    // A control character in a path types nothing and says why.
-    assert!(!h.view(|v, cx| v.drop_paths(&[PathBuf::from("/tmp/a\nb")], cx)));
-    assert_eq!(typed(&mut h), Vec::<u8>::new());
-    assert!(h
-        .view(|v, _| v.drop_notice().map(str::to_string))
-        .is_some_and(|n| n.contains("control character")));
-    // The next key clears the reason.
+    // A copy path with a control character pastes nothing and says why.
+    assert!(h.view(|v, cx| v.drop_paths(&[PathBuf::from("/tmp/x")], cx)));
+    sent(&mut h);
+    arrived(&mut h, "/up/a\nb");
+    assert_eq!(sent(&mut h), (Vec::new(), Vec::new()));
+    assert_eq!(
+        note(&mut h),
+        (Some("x: Upload returned an unsafe path".into()), true)
+    );
+    // The notice stays while the person types, as the web's does.
     assert!(h.view(|v, cx| v.key_down(&key("a", Some("a")), cx)));
-    assert_eq!(h.view(|v, _| v.drop_notice().map(str::to_string)), None);
-    typed(&mut h);
+    assert!(note(&mut h).0.is_some());
+    sent(&mut h);
 
-    // Another machine's terminal needs a core that sends files there: nothing is typed.
+    // A folder is refused before anything is sent.
+    let folder = std::env::temp_dir();
+    assert!(!h.view(|v, cx| v.drop_paths(&[folder], cx)));
+    assert_eq!(sent(&mut h), (Vec::new(), Vec::new()));
+    assert_eq!(note(&mut h), (Some(drop::NOT_FOLDERS.into()), true));
+
+    // Another machine's terminal needs a core that sends files there: nothing is sent.
     h.view(|v, _| v.set_local(false));
     assert!(!h.view(|v, cx| v.drop_paths(&files, cx)));
-    assert_eq!(typed(&mut h), Vec::<u8>::new());
-    assert!(h
-        .view(|v, _| v.drop_notice().map(str::to_string))
-        .is_some_and(|n| n.contains("newer Perch core")));
+    assert_eq!(sent(&mut h), (Vec::new(), Vec::new()));
+    assert_eq!(note(&mut h), (Some(drop::UNAVAILABLE.into()), true));
 }
 
 /// A key bound to `send:<text>` types exactly that text: not wrapped as a paste, and refused with
@@ -1305,6 +1346,7 @@ fn editing_keys_step_aside_for_the_real_chord() {
 fn files_and_images_are_sent_before_their_paths_are_typed() {
     use gpui::ImageFormat;
     use perch_native::terminal::attach::UPLOAD_SCP;
+    use perch_native::terminal::drop;
     use std::path::PathBuf;
     let typed = |h: &mut Harness| -> (Vec<u8>, Vec<ToCore>) {
         let mut bytes = Vec::new();
@@ -1316,6 +1358,10 @@ fn files_and_images_are_sent_before_their_paths_are_typed() {
             }
         }
         (bytes, rest)
+    };
+    let upload = |file: &PathBuf| ToCore::Upload {
+        host_id: Some("work".into()),
+        files: vec![file.clone()],
     };
     let mut h = Harness::open(900., 420.);
     let clip = std::rc::Rc::new(MemoryClipboard::new(None));
@@ -1334,33 +1380,35 @@ fn files_and_images_are_sent_before_their_paths_are_typed() {
     };
 
     // A core that does not send files elsewhere: refused, and nothing leaves the view.
+    h.view(|v, _| v.set_scp_host(true));
     assert!(!h.view(|v, cx| v.drop_files(&files, true, cx)));
-    assert!(note(&mut h).contains("newer Perch core"));
+    assert_eq!(note(&mut h), drop::UNAVAILABLE);
     assert_eq!(typed(&mut h), (Vec::new(), Vec::new()));
     h.say(FromCore::Capabilities(vec![UPLOAD_SCP.into()]));
+    // Nor to a computer the window does not know as an SSH host it tunnels to.
+    h.view(|v, _| v.set_scp_host(false));
+    assert!(!h.view(|v, cx| v.drop_files(&files, true, cx)));
+    assert_eq!(note(&mut h), drop::UNAVAILABLE);
+    h.view(|v, _| v.set_scp_host(true));
 
     // Without Option it is the same gesture as a local drop and is refused, saying how.
     assert!(!h.view(|v, cx| v.drop_files(&files, false, cx)));
-    assert!(note(&mut h).contains("Hold Option"));
+    assert_eq!(note(&mut h), drop::HOLD_OPTION);
     assert_eq!(typed(&mut h), (Vec::new(), Vec::new()));
 
-    // With Option: one request for all the files, in order, naming the computer; the paths are
-    // not typed until the core answers, and a second drop waits.
+    // With Option: one file at a time, in order, naming the computer; the paths are not typed
+    // until the core has answered for all of them, and a second drop is ignored meanwhile.
     assert!(h.view(|v, cx| v.drop_files(&files, true, cx)));
-    assert_eq!(
-        typed(&mut h),
-        (
-            Vec::new(),
-            vec![ToCore::Upload {
-                host_id: Some("work".into()),
-                files: files.clone()
-            }]
-        )
-    );
+    assert_eq!(note(&mut h), drop::uploading(2, true));
+    assert_eq!(typed(&mut h), (Vec::new(), vec![upload(&files[0])]));
     assert!(!h.view(|v, cx| v.drop_files(&files, true, cx)));
-    assert!(note(&mut h).contains("Still sending"));
     h.say(FromCore::Uploaded {
-        paths: vec!["/home/me/.perch/a b.txt".into(), "/home/me/it's.png".into()],
+        paths: vec!["/home/me/.perch/a b.txt".into()],
+        errors: vec![],
+    });
+    assert_eq!(typed(&mut h), (Vec::new(), vec![upload(&files[1])]));
+    h.say(FromCore::Uploaded {
+        paths: vec!["/home/me/it's.png".into()],
         errors: vec![],
     });
     assert_eq!(
@@ -1374,12 +1422,18 @@ fn files_and_images_are_sent_before_their_paths_are_typed() {
     typed(&mut h);
     h.say(FromCore::Uploaded {
         paths: vec!["/r/ok".into()],
+        errors: vec![],
+    });
+    typed(&mut h);
+    h.say(FromCore::Uploaded {
+        paths: vec![],
         errors: vec!["c.png: the core refused the upload (502): scp failed".into()],
     });
     assert_eq!(typed(&mut h).0, b"'/r/ok' ".to_vec());
     assert!(note(&mut h).contains("scp failed"));
 
-    // The keyboard went to another view while the files were on their way: nothing is typed.
+    // The keyboard went to another view while the files were on their way: the rest is not
+    // sent and nothing is typed.
     assert!(h.view(|v, cx| v.drop_files(&files, true, cx)));
     typed(&mut h);
     h.attach_as(false, true, 80, 24, "$ ");
@@ -1387,8 +1441,17 @@ fn files_and_images_are_sent_before_their_paths_are_typed() {
         paths: vec!["/r/late".into()],
         errors: vec![],
     });
-    assert_eq!(typed(&mut h).0, Vec::<u8>::new());
-    assert!(note(&mut h).contains("Terminal input changed"));
+    let (bytes, asked) = typed(&mut h);
+    assert!(bytes.is_empty() && !asked.iter().any(|m| matches!(m, ToCore::Upload { .. })));
+    assert_eq!(note(&mut h), drop::INPUT_CHANGED);
+    h.attach(80, 24, "$ ");
+    typed(&mut h);
+
+    // The connection went with files on their way: nothing will come, and the pane says so.
+    assert!(h.view(|v, cx| v.drop_files(&files, true, cx)));
+    typed(&mut h);
+    h.say(FromCore::Disconnected("gone".into()));
+    assert_eq!(note(&mut h), drop::INPUT_CHANGED);
     h.attach(80, 24, "$ ");
     typed(&mut h);
 
