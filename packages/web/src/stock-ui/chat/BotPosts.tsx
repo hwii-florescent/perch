@@ -10,9 +10,11 @@ export function postPlace(post: Pick<BotPost, "source" | "senderName">): string 
 
 /** What became of a post, as its row says it. The core decided; this only words it. */
 export function postLine(post: BotPost): string {
-  const place = postPlace(post);
+  let place = postPlace(post);
   const what = post.kind === "report" ? "Report" : "Reply";
   if (post.kind === "refusal") {
+    // The id is what the owner adds to the bot's list to let this person in.
+    if (post.senderId) place = `${place} (id ${post.senderId})`;
     if (post.state === "posted") return `Refused ${place}: not on this bot's list; told to ask you`;
     if (post.state === "failed" || post.state === "unconfirmed") return `Refused ${place}: not on this bot's list; the note was not confirmed`;
     return `Refused ${place}: not on this bot's list`;

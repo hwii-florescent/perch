@@ -465,6 +465,7 @@ pub(super) fn post_info(row: &BotPostRow) -> BotPost {
         source: row.source.clone(),
         thread_id: row.thread_id.clone(),
         sender_name: row.sender_name.clone(),
+        sender_id: row.sender_id.clone(),
         kind: row.kind.clone(),
         text: row.text.clone(),
         file: row.file.clone(),
@@ -491,10 +492,29 @@ pub(super) fn source_for(app: &AppState, bot_id: &str, kind: &str) -> Option<Arc
             std::fs::create_dir_all(&dir).ok()?;
             Arc::new(FakeSource::in_dir(dir))
         }
+        crate::bots::sources::telegram::KIND => Arc::new(
+            crate::bots::sources::telegram::TelegramSource::for_bot(app.secrets.clone(), bot_id),
+        ),
         _ => return None,
     };
     sources.insert(key, made.clone());
     Some(made)
+}
+
+/// What each of `bot_id`'s sources says is wrong with it, by kind, for Settings > Bots.
+// TODO(bots-merge): the Telegram connector's way to show a webhook or a refused token.
+pub(super) fn source_problems(
+    app: &AppState,
+    bot_id: &str,
+    kinds: impl Iterator<Item = String>,
+) -> std::collections::BTreeMap<String, String> {
+    let sources = app.bot_sources.lock().unwrap();
+    kinds
+        .filter_map(|kind| {
+            let problem = sources.get(&format!("{bot_id}/{kind}"))?.problem()?;
+            Some((kind, problem))
+        })
+        .collect()
 }
 
 /// Tell the bot's chat that its posts changed.
@@ -641,12 +661,16 @@ pub(super) async fn run_bot_sources(app: AppState) {
             let Ok(bots) = worker.db.bots() else {
                 return;
             };
+            let mut problems_changed = false;
             for bot in bots {
                 for kind in bot.bot.sources.iter().map(|source| source.kind.clone()) {
                     let Some(source) = source_for(&worker, &bot.id, &kind) else {
                         continue;
                     };
-                    match poll(&worker.db, &bot, &kind, source.as_ref()) {
+                    let problem = source.problem();
+                    let polled = poll(&worker.db, &bot, &kind, source.as_ref());
+                    problems_changed |= source.problem() != problem;
+                    match polled {
                         Ok(polled) => {
                             if polled.queued > 0 {
                                 worker.mail_notify.notify_one();
@@ -663,6 +687,12 @@ pub(super) async fn run_bot_sources(app: AppState) {
                         }
                     }
                 }
+            }
+            if problems_changed {
+                let _ = worker
+                    .hub
+                    .hub_events_tx
+                    .send(Arc::new(ServerMessage::BotsChanged {}));
             }
         })
         .await;

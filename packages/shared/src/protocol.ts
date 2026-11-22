@@ -1638,6 +1638,8 @@ export interface BotPost {
   source: string;
   threadId: string;
   senderName: string;
+  /** The sender's stable id there, so a refusal row shows whom to add to the bot's list. */
+  senderId?: string;
   kind: string;
   text: string;
   file?: string;
@@ -1733,6 +1735,8 @@ export interface BotInfo {
   state: "running" | "stopped" | "unknown";
   secrets: BotSecretSlot[];
   subSessions?: number;
+  /** What a source's last read found wrong (a webhook on the token, a refused token), by kind. */
+  sourceProblems?: Record<string, string>;
 }
 
 /** This core's bots. Answered with `bots.state`. */

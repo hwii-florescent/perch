@@ -1,0 +1,24 @@
+{
+ "ok": true,
+ "result": {
+  "message_id": 14,
+  "from": {
+   "id": 123456,
+   "is_bot": true,
+   "first_name": "Perch Test",
+   "username": "Perch_Test_Bot"
+  },
+  "chat": {
+   "id": 4242,
+   "type": "private"
+  },
+  "date": 1763830110,
+  "document": {
+   "file_name": "report.txt",
+   "mime_type": "text/plain",
+   "file_id": "BQACAgFAKE",
+   "file_unique_id": "AgADFAKE2",
+   "file_size": 6
+  }
+ }
+}

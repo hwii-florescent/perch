@@ -77,6 +77,11 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
             .map(|rows| rows.iter().filter(|row| row.state.is_live()).count() as u32)
             .unwrap_or(0)
     });
+    let source_problems = super::bot_engine::source_problems(
+        app,
+        &bot.id,
+        bot.bot.sources.iter().map(|source| source.kind.clone()),
+    );
     let BotDraft {
         name,
         project_id,
@@ -106,6 +111,7 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
         state,
         secrets,
         sub_sessions,
+        source_problems,
     }
 }
 

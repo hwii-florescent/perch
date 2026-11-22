@@ -1,0 +1,33 @@
+{
+ "ok": true,
+ "result": {
+  "message_id": 12,
+  "from": {
+   "id": 123456,
+   "is_bot": true,
+   "first_name": "Perch Test",
+   "username": "Perch_Test_Bot"
+  },
+  "chat": {
+   "id": 4242,
+   "first_name": "Ana",
+   "type": "private"
+  },
+  "date": 1763830100,
+  "reply_to_message": {
+   "message_id": 11,
+   "from": {
+    "id": 4242,
+    "is_bot": false,
+    "first_name": "Ana"
+   },
+   "chat": {
+    "id": 4242,
+    "type": "private"
+   },
+   "date": 1763830000,
+   "text": "Is the build green?"
+  },
+  "text": "Yes."
+ }
+}
