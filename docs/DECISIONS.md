@@ -46,6 +46,10 @@ on the owner. It is still not Orca's run, task and gate model. Plan: [Perch bots
   be posted" with rows "Reply to <Source> · <name>" and Post, Edit, Discard; the chat's rows say "Reply posted to …",
   "Report not posted to …", "Reply to … not confirmed: it may have been posted", "Refused …: not on this bot's list;
   told to ask you" and "No reply to …: the turn ended without one".
+- **A message Perch cannot show the bot read (owner, 2026-11-22)** is never handed in again by Perch on its own. It is a
+  row in the bot's chat, "Message from <Source> · <name> not confirmed: the bot may not have read it", with **Deliver
+  again** (the person's choice, as Retry is for a post) and **Dismiss**; later "… delivered again" or "… not
+  confirmed: dismissed". Automatic redelivery needs a receipt the agent CLIs do not give, so it stays out.
 
 ## 2026-11-21 — Subagent and sub-session are two words for two things (owner)
 
