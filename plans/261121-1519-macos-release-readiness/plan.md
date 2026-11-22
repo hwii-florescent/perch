@@ -43,13 +43,14 @@ stay the path).
 
 | # | Phase | Owner model | Depends on | Status |
 |---|---|---|---|---|
-| 1 | [UX audit sweep and bug ledger](phase-01-ux-audit-ledger.md) | Opus | none | pending |
-| 2 | [Known bugs: narrow Git view, inline comments, dropdown toggle](phase-02-known-bugs.md) | Sonnet | none | pending |
-| 3 | [Ledger fixes in batches](phase-03-ledger-fixes.md) | Sonnet | 1 | pending |
-| 4 | [Cleanup scan and docs truth](phase-04-cleanup-and-docs.md) | Opus | none (lands after 2) | pending |
+| 1 | [UX audit sweep and bug ledger](phase-01-ux-audit-ledger.md) | Opus | none | done (80088e96) |
+| 2 | [Known bugs: narrow Git view, inline comments, dropdown toggle](phase-02-known-bugs.md) | Sonnet | none | done (c4d06b96..5c906a39) |
+| 3 | [Ledger fixes in batches](phase-03-ledger-fixes.md) | Sonnet | 1 | in progress |
+| 4 | [Cleanup scan and docs truth](phase-04-cleanup-and-docs.md) | Opus | none (lands after 2) | done (8a385103..537344ba) |
 | 5 | [Remote server on a real cloud VM](phase-05-remote-cloud-test.md) | Opus | owner creates the VM | blocked |
-| 6 | [perch CLI learnings from Orca](phase-06-perch-cli-learnings.md) | Sonnet | none | pending |
-| 7 | [README and release build](phase-07-readme-and-release.md) | lead | 2, 3, 4, 5 | pending |
+| 6 | [perch CLI learnings from Orca](phase-06-perch-cli-learnings.md) | Sonnet | none | done (3442c866..340558fa) |
+| 7 | [README and release build](phase-07-readme-and-release.md) | lead | 2, 3, 4, 5, 8 | pending |
+| 8 | [Port the Chat (UI) view and Project home to native](phase-08-native-chat-and-project-home.md) | Opus | 2, 6, Git view budget fix | pending |
 
 Phases 1, 2, 4 and 6 can run at the same time; they touch different files. Phase 2 owns
 `stock-ui/review`, `stock-ui/select`, `components/ui/select*` and the native diff host. Phase 4
