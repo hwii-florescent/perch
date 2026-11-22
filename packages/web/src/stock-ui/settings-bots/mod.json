@@ -1,0 +1,6 @@
+{
+  "name": "Settings: Bots",
+  "description": "the bots on this computer: each an always-running session people message from Telegram, Slack, a schedule, GitHub or Linear",
+  "version": "1.0.0",
+  "api": "^1.16"
+}

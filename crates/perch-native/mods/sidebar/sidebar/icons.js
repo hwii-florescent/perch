@@ -138,3 +138,28 @@ export const OrganizeIcon = () => (_jsx("svg", {
     "aria-hidden": "true",
     children: _jsx("path", { d: "M2.5 4.5h11M4.5 8h7M6.5 11.5h3" })
 }));
+/** The small mark on a bot's lead (`SessionInfo.bot`): a robot's head. Its label names the bot. */
+export const BotMark = ({ name }) => (_jsxs("svg", {
+    className: "h-3 w-3 shrink-0 text-subtext-0",
+    "data-testid": "session-bot-mark",
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: "1.3",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    role: "img",
+    "aria-label": `Bot: ${name}`,
+    focusable: "false",
+    children: [
+        _jsx("title", { children: `Bot: ${name}` }),
+        _jsx("rect", {
+            x: "3",
+            y: "5",
+            width: "10",
+            height: "8",
+            rx: "2"
+        }),
+        _jsx("path", { d: "M8 2.5V5M6 8.5v.5M10 8.5v.5" })
+    ]
+}));

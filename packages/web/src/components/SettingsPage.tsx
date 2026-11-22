@@ -15,7 +15,7 @@ import { ModsSection } from "./ModsSection";
 import { cn } from "../lib/cn";
 import { SettingsQuery } from "./ui/setting-row";
 import { KeybindingsSection } from "./KeybindingsSection";
-import { AppearanceSettings, DevicesSettings, GeneralSettings, HostsSettings, NotificationsSettings, TerminalSettings } from "./settingsRoutes";
+import { AppearanceSettings, BotsSettings, DevicesSettings, GeneralSettings, HostsSettings, NotificationsSettings, TerminalSettings } from "./settingsRoutes";
 import { GHOST_BUTTON } from "./ui/icon-button";
 import { TAP_BUTTON } from "./ui/glass";
 import { disconnectNativeApp, inNativeApp } from "../nativeApp";
@@ -25,12 +25,13 @@ import { isPhoneDevice, useIsMobileWidth } from "../responsive";
 // A full-height column of the shell, as in App.tsx (kept in step by hand: App imports this file).
 const CARD = "flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[12px] bg-[var(--card-bg)]";
 
-type SettingsTab = "general" | "appearance" | "agents" | "mods" | "keyboard" | "terminal" | "notifications" | "hosts" | "devices" | "permissions";
+type SettingsTab = "general" | "appearance" | "agents" | "bots" | "mods" | "keyboard" | "terminal" | "notifications" | "hosts" | "devices" | "permissions";
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "general", label: "General" },
   { id: "appearance", label: "Appearance" },
   { id: "agents", label: "Agents" },
+  { id: "bots", label: "Bots" },
   { id: "mods", label: "Mods" },
   { id: "keyboard", label: "Keyboard" },
   { id: "terminal", label: "Terminal" },
@@ -45,6 +46,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
     case "general": return <GeneralSettings />;
     case "appearance": return <AppearanceSettings />;
     case "agents": return <AgentCatalog />;
+    case "bots": return <BotsSettings />;
     case "mods": return <ModsSection />;
     case "keyboard": return <KeybindingsSection />;
     case "terminal": return <TerminalSettings />;

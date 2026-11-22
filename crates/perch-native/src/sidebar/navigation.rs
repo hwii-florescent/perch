@@ -144,6 +144,9 @@ pub struct SessionInfo {
     pub workspace_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// The bot this session is the lead of (`SessionSummary::bot_name`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     /// `AgentState`: blocked, working, done or idle.
@@ -841,6 +844,7 @@ impl<'a> Builder<'a> {
             workspace_id: session.workspace_id.clone(),
             workspace_label: self.workspace_label(session),
             parent_id: session.parent_session_id.clone(),
+            bot: session.bot_name.clone(),
             provider: provider_of(session).map(str::to_string),
             state: dot_word(dot(session)),
             section: section_key(section),

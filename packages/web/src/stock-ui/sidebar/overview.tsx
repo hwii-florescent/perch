@@ -14,7 +14,7 @@ import {
   pickFolder, rowActionClass, runCommand, segmentClass, Select, SessionDot, SessionMenu, startSession, tip, useAddProject, useAddProjectRequest, useHosts, useNavigation,
   WorktreeMenu, type ProjectInfo, type SessionInfo, type StatusSection, type WorkspaceInfo,
 } from "@perch/sdk";
-import { Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons";
+import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons";
 import {
   BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, RowMenu, saveFlag,
   SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
@@ -896,11 +896,13 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         {/* One line: the name, then what it adds (the workspace, or why it needs you), muted. */}
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="min-w-0 shrink-[2] truncate">{title}</span>
+          {session.bot && <BotMark name={session.bot} />}
           {detail && <span className="min-w-0 flex-1 truncate text-[0.62rem] text-subtext-0" data-testid="status-row-detail">{detail}</span>}
         </span>
       </> : <>
         <SessionDot plain id={session.id} className="h-[18px] w-[18px]" />
         <span className={cn(SESSION_TITLE, lead && "flex-initial")}>{title}</span>
+        {session.bot && <BotMark name={session.bot} />}
         {variant === "list" && session.projectName && <span className="min-w-0 max-w-[35%] truncate text-[0.62rem] text-subtext-0" title={session.projectName}>{session.projectName}</span>}
         {!lead && badge}
       </>}

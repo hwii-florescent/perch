@@ -13,7 +13,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! the row menus serves the keyboard and the phone. The core keeps the order, so every screen shows it.
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { beginReorderDrag, buttonClass, cn, ConfirmDialog, Dialog, FolderBrowser, ghostButton, InstructionsDialog, MemoryDialog, nestSessions, NewSessionMenu, pickFolder, rowActionClass, runCommand, segmentClass, Select, SessionDot, SessionMenu, startSession, tip, useAddProject, useAddProjectRequest, useHosts, useNavigation, WorktreeMenu, } from "@perch/sdk";
-import { Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons.js";
+import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons.js";
 import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, RowMenu, saveFlag, SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
 // Glyph buttons at the end of a row.
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
@@ -1007,6 +1007,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                             className: "min-w-0 shrink-[2] truncate",
                             children: title
                         }),
+                        session.bot && _jsx(BotMark, { name: session.bot }),
                         detail && _jsx("span", {
                             className: "min-w-0 flex-1 truncate text-[0.62rem] text-subtext-0",
                             "data-testid": "status-row-detail",
@@ -1020,7 +1021,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                 }), _jsx("span", {
                     className: cn(SESSION_TITLE, lead && "flex-initial"),
                     children: title
-                }), variant === "list" && session.projectName && _jsx("span", {
+                }), session.bot && _jsx(BotMark, { name: session.bot }), variant === "list" && session.projectName && _jsx("span", {
                     className: "min-w-0 max-w-[35%] truncate text-[0.62rem] text-subtext-0",
                     title: session.projectName,
                     children: session.projectName

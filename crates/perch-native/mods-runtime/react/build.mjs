@@ -93,7 +93,7 @@ export const ALSO = {
   confirm: ["close-guard"],
   "new-session": ["tabs"],
   dialog: ["file-menu"],
-  settings: ["settings-general", "settings-appearance", "settings-agents", "settings-keyboard", "settings-terminal", "settings-notifications", "settings-hosts", "settings-devices"],
+  settings: ["settings-general", "settings-appearance", "settings-agents", "settings-bots", "settings-keyboard", "settings-terminal", "settings-notifications", "settings-hosts", "settings-devices"],
 };
 /** Files under the folders the build writes that it does not write. */
 const HAND_WRITTEN = new Set([`${RUNTIME}/host.js`, `${RUNTIME}/screen.js`, `${RUNTIME}/settings-props.js`, ...FOLDERS.flatMap((id) => [`${id}/main.js`, `${id}/mod.json`])]);

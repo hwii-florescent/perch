@@ -7,7 +7,7 @@
 //
 // Written by hand and shared by the Settings screen (`mods/react-runtime/`); `build.mjs` leaves it alone.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { newId, useAgentChoices, useHostSnapshot } from "@perch/sdk";
+import { newId, useAgentChoices, useHostSnapshot, useNavigation } from "@perch/sdk";
 import { runningHost } from "./host.js";
 
 const host = () => runningHost();
@@ -316,6 +316,50 @@ export function useAgentsProps() {
       setEnabled: (providerId, enabled) => fetchList({ providerId, enabled }),
       setDefault: (providerId) => fetchList({ providerId, isDefault: true }),
       openExternal: (url) => { host().command("link.open", { url }); },
+    },
+  };
+}
+
+// ---- Bots -------------------------------------------------------------------------------------------------------------
+
+/** The web's `BotsSettings` (`settingsRoutes.tsx`): the core's bots (`bots.*`, capability `bots.v1`). Every answer is
+ * the whole list; a token is sent once and only whether one is set comes back. */
+export function useBotsProps() {
+  const connected = useHostSnapshot((perch) => perch.statusLine().connected);
+  const available = useHostSnapshot((perch) => perch.coreCan("bots.v1", "local"));
+  const { projects } = useNavigation();
+  const { choices } = useAgentChoices("local");
+  const [bots, setBots] = useState(null);
+  const [error, setError] = useState(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  // An answer is `bots.state` without its kind and id: the list, and why a change was refused.
+  const settle = useCallback((got) => {
+    if (!mounted.current) return got;
+    if (got && Array.isArray(got.bots)) { setBots(got.bots); setError(got.error ?? null); }
+    else setError(got?.error ?? "Perch did not answer. Look at the list before trying again.");
+    return got;
+  }, []);
+  const refresh = useCallback(() => { if (connected && available) void ask("bots.list").then(settle); }, [connected, available, settle]);
+  useEffect(() => { if (connected && available) refresh(); else setBots(null); }, [connected, available, refresh]);
+  return {
+    connected, available, bots, error,
+    projects: (projects ?? []).filter((project) => (project.hostId ?? "local") === "local").map((project) => ({ id: project.id, name: project.name || project.path })),
+    agents: choices.map((choice) => ({ id: choice.id, label: choice.label })),
+    actions: {
+      save: (bot) => ask("bots.save", { bot }).then((got) => {
+        settle(got);
+        return got && Array.isArray(got.bots) ? { id: got.saved, error: got.error } : { error: got?.error ?? "Perch did not answer." };
+      }),
+      setSecret: (botId, source, slot, value) => ask("bots.secret.set", { botId, source, slot, value }).then((got) => {
+        if (!got || typeof got.set !== "boolean") return { set: false, error: got?.error ?? "Perch did not answer. Look at the token's state before trying again." };
+        if (mounted.current) setBots((was) => was && was.map((bot) => bot.id !== botId ? bot : { ...bot, secrets: bot.secrets.map((entry) => entry.source === source && entry.slot === slot ? { ...entry, set: got.set } : entry) }));
+        return { set: got.set, error: got.error };
+      }),
+      start: (botId) => { void ask("bots.start", { botId }).then(settle); },
+      stop: (botId, stopSubSessions) => { void ask("bots.stop", { botId, stopSubSessions }).then(settle); },
+      remove: (botId, stopSubSessions) => { void ask("bots.delete", { botId, stopSubSessions }).then(settle); },
+      refresh,
     },
   };
 }

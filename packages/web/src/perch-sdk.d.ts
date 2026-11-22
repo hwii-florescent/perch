@@ -451,6 +451,8 @@ declare module "@perch/sdk" {
     workspaceLabel?: string;
     /** A sub-session's lead (`nestSessions` puts it under its lead). */
     parentId?: string;
+    /** The name of the bot this session is the lead of (`bots.v1`); the sidebar marks the row. */
+    bot?: string;
     /** Its agent (`claude`, `codex`, `terminal`, …). */
     provider?: string;
     state: AgentState;
@@ -2354,6 +2356,54 @@ declare module "@perch/sdk" {
       /** What the QR carries for `address` (an address's url) and `code`. */
       pairLink(address: string, code: string): string;
       openExternal(url: string): void;
+    };
+  }
+
+  /** One bot as Settings > Bots shows it (the core's `bots.state`, capability `bots.v1`). A token is never here:
+   * `secrets` says only which are set. `state` is `unknown` when Perch cannot tell; Perch never starts a bot itself. */
+  export interface SettingsBot {
+    id: string;
+    name: string;
+    projectId: string;
+    agent: string;
+    model?: string;
+    effort?: string;
+    instructionsFile?: string;
+    /** `ask`: each job is a Pending decision; `start`: the sub-session limits admit it. */
+    approval: string;
+    /** `now`: replies are posted at once; `outbox`: each waits as a Pending decision. */
+    posting: string;
+    allowlist: { source: string; userId: string }[];
+    sources: { kind: string; config?: Record<string, unknown> }[];
+    leadSessionId?: string;
+    state: "running" | "stopped" | "unknown";
+    secrets: { source: string; slot: string; set: boolean }[];
+    /** The lead's live sub-sessions, for the question Stop and Delete ask. */
+    subSessions?: number;
+  }
+  /** What Save sends: a bot without `id` is new. */
+  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
+  /** `stock:settings-bots`: the bots on this computer, each an always-running session with its sources. Every change is
+   * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
+  export interface BotsSettingsProps {
+    connected: boolean;
+    /** The core runs bots (`bots.v1`). */
+    available: boolean;
+    /** Null until the core answers. */
+    bots: SettingsBot[] | null;
+    projects: { id: string; name: string }[];
+    agents: { id: string; label: string }[];
+    /** Why the last change was refused, in the core's words. */
+    error: string | null;
+    actions: {
+      /** Saves a bot; resolves with its id, or why it was refused. */
+      save(bot: SettingsBotDraft): Promise<{ id?: string; error?: string }>;
+      /** Keeps a token (`value`) or removes it (null); resolves with whether one is set now. */
+      setSecret(botId: string, source: string, slot: string, value: string | null): Promise<{ set: boolean; error?: string }>;
+      start(botId: string): void;
+      stop(botId: string, stopSubSessions: boolean): void;
+      remove(botId: string, stopSubSessions: boolean): void;
+      refresh(): void;
     };
   }
 

@@ -131,7 +131,7 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
     const made: Sdk.SessionInfo = {
       id: session.id, title: session.title ?? "", hostId: session.hostId ?? "local", cwd: session.cwd, createdAt: session.createdAt,
       status: session.status, branch: session.currentBranch, projectId: session.projectId, projectName: owner && projectName(owner),
-      workspaceId: session.workspaceId, workspaceLabel: workspaceLabel(session), parentId: session.parentSessionId,
+      workspaceId: session.workspaceId, workspaceLabel: workspaceLabel(session), parentId: session.parentSessionId, bot: session.botName,
       provider: session.currentProviderId ?? remembered[session.id] ?? session.cliProviderId, state: sessionDotState(session), section,
       needReason: section === "needs" ? (need ? [reasonLabel(need), certaintyNote(need)].filter(Boolean).join(" · ") : "Waiting for you") : undefined,
       blocked: !!session.blocked, unseen: !!session.unseen, active: session.id === sessionId,
@@ -268,7 +268,7 @@ export function useSessionFolders(): { hostId: string; folders: Sdk.SessionFolde
     const section = sectionOf(session, needIds, null);
     return {
       id: session.id, title: session.title ?? "", hostId: session.hostId ?? "local", cwd: session.cwd, createdAt: session.createdAt, status: session.status,
-      branch: session.currentBranch, projectId: session.projectId, workspaceId: session.workspaceId, parentId: session.parentSessionId,
+      branch: session.currentBranch, projectId: session.projectId, workspaceId: session.workspaceId, parentId: session.parentSessionId, bot: session.botName,
       provider: session.currentProviderId ?? remembered[session.id] ?? session.cliProviderId, state: sessionDotState(session), section,
       blocked: !!session.blocked, unseen: !!session.unseen, active: session.id === sessionId,
     };
