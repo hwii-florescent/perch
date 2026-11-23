@@ -115,7 +115,12 @@ pub(crate) fn note(name: SharedString, bounds: Bounds<Pixels>, mask: Bounds<Pixe
 /// Wraps a named node so its layout is recorded. PERCH: public, so a host's native element (an editor drawn in a
 /// script's slot) is recorded under a name too, with the text style it sets on itself.
 pub fn wrap(name: SharedString, style: StyleRefinement, element: AnyElement) -> AnyElement {
-    Probe { name, style: Box::new(style), element }.into_any_element()
+    Probe {
+        name,
+        style: Box::new(style),
+        element,
+    }
+    .into_any_element()
 }
 
 pub(crate) struct Probe {
@@ -123,7 +128,6 @@ pub(crate) struct Probe {
     style: Box<StyleRefinement>,
     element: AnyElement,
 }
-
 
 impl Element for Probe {
     type RequestLayoutState = ();
@@ -172,7 +176,12 @@ impl Element for Probe {
                 .and_then(|fill| fill.color())
                 .and_then(|background| background.as_solid()),
             border_color: style.border_color,
-            border_widths: [px(widths.top), px(widths.right), px(widths.bottom), px(widths.left)],
+            border_widths: [
+                px(widths.top),
+                px(widths.right),
+                px(widths.bottom),
+                px(widths.left),
+            ],
             corner_radii: [
                 px(radii.top_left),
                 px(radii.top_right),

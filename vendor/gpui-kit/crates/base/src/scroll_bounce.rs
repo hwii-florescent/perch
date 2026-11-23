@@ -186,8 +186,6 @@ pub struct ScrollBouncePrepaintState {
     hitbox: Hitbox,
 }
 
-
-
 impl Element for ScrollBounce {
     type RequestLayoutState = ();
     type PrepaintState = ScrollBouncePrepaintState;

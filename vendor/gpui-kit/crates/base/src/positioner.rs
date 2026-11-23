@@ -6,8 +6,8 @@
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, Decorations, Display, Edges, Element, GlobalElementId,
-    Half as _, HitboxBehavior, InspectorElementId, LayoutId, ParentElement, Pixels,
-    Point, Position, Size, Style, Window, point, px,
+    Half as _, HitboxBehavior, InspectorElementId, LayoutId, ParentElement, Pixels, Point,
+    Position, Size, Style, Window, point, px,
 };
 
 use crate::Placement;
@@ -439,8 +439,6 @@ impl Element for Positioner {
         }
     }
 }
-
-
 
 #[cfg(test)]
 mod tests {

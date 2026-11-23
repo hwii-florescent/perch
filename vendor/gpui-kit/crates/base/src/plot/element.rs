@@ -4,8 +4,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, LayoutId, LongPressEvent, MouseMoveEvent, Pixels, Point, Size,
-    Style, TouchPhase, Window,
+    InspectorElementId, LayoutId, LongPressEvent, MouseMoveEvent, Pixels, Point, Size, Style,
+    TouchPhase, Window,
 };
 
 use super::{Plot, PlotAppear, appear::track_appear, hover::track_hover};
@@ -45,8 +45,6 @@ impl<P: Plot + 'static> PlotElement<P> {
         })
     }
 }
-
-
 
 impl<P: Plot + 'static> Element for PlotElement<P> {
     type RequestLayoutState = ();

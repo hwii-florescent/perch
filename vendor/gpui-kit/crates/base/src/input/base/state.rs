@@ -7,8 +7,8 @@ use gpui::{
     Action, App, AppContext, Bounds, ClipboardItem, Context, Edges, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyBinding,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollHandle, ScrollEvent, SharedString, Styled as _, Subscription,
-    UTF16Selection, WeakFocusHandle, Window, actions, div, point, prelude::FluentBuilder as _, px,
+    Render, ScrollEvent, ScrollHandle, SharedString, Styled as _, Subscription, UTF16Selection,
+    WeakFocusHandle, Window, actions, div, point, prelude::FluentBuilder as _, px,
 };
 use ropey::{Rope, RopeSlice};
 use serde::Deserialize;
@@ -126,7 +126,10 @@ actions!(
 #[derive(Clone)]
 pub enum InputEvent {
     Change,
-    PressEnter { secondary: bool, shift: bool },
+    PressEnter {
+        secondary: bool,
+        shift: bool,
+    },
     Focus,
     Blur,
     /// A paste found no text on the clipboard (an image, say): the owner may read it.
@@ -3000,7 +3003,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         let utf16 = self.range_to_utf16(&range);
         self.undo_manager.set_ignoring(true);
         self.emit_events = false;
-        self.with_edits_allowed(|this| this.replace_text_in_range_silent(Some(utf16), text, window, cx));
+        self.with_edits_allowed(|this| {
+            this.replace_text_in_range_silent(Some(utf16), text, window, cx)
+        });
         self.undo_manager.set_ignoring(false);
         self.emit_events = true;
         let delta = text.len() as isize - range.len() as isize;

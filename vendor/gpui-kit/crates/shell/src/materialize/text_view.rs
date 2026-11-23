@@ -40,7 +40,6 @@ struct PolicyTextView {
     policy: Rc<Policy>,
 }
 
-
 impl Element for PolicyTextView {
     type RequestLayoutState = <TextView as Element>::RequestLayoutState;
     type PrepaintState = <TextView as Element>::PrepaintState;

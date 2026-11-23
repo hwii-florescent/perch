@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{
     App, Axis, BorderStyle, Bounds, ContentMask, Edges, Element, ElementId, GlobalElementId,
     Hitbox, Hsla, InteractiveElement as _, IntoElement, IsZero as _, LayoutId, OngoingScroll,
-    PaintQuad, ParentElement as _, Point, Position, ScrollHandle, ScrollEvent,
+    PaintQuad, ParentElement as _, Point, Position, ScrollEvent, ScrollHandle,
     StatefulInteractiveElement as _, Style, StyleRefinement, Styled as _, Window, div, px,
     relative,
 };
@@ -122,8 +122,6 @@ impl RoundedFrameCover {
         self
     }
 }
-
-
 
 impl Element for RoundedFrameCover {
     type RequestLayoutState = ();
@@ -326,8 +324,6 @@ impl<H: ScrollbarHandle + Clone> ScrollableMask<H> {
         self
     }
 }
-
-
 
 impl<H: ScrollbarHandle + Clone> Element for ScrollableMask<H> {
     type RequestLayoutState = ();

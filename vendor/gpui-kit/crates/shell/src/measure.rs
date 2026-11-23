@@ -116,7 +116,6 @@ pub(crate) struct Measure {
     element: AnyElement,
 }
 
-
 impl Element for Measure {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -177,7 +176,6 @@ struct Observe {
     seen: Rc<Cell<Option<Bounds<Pixels>>>>,
     element: AnyElement,
 }
-
 
 impl Element for Observe {
     type RequestLayoutState = ();

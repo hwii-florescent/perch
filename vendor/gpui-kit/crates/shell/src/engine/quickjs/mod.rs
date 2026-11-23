@@ -1067,11 +1067,11 @@ impl Drop for NestedFlushGuard<'_> {
     }
 }
 
+mod code_cache;
 mod dock_api;
 mod entity_api;
 pub(crate) mod host;
 mod host_modules;
-mod code_cache;
 mod overlay;
 pub(crate) mod sandbox;
 mod scheduler;
@@ -2240,11 +2240,19 @@ impl ShellRuntime {
             BTreeMap::new()
         };
 
-        let revision = self.source_revision.borrow().as_ref().and_then(|provider| provider(&root));
+        let revision = self
+            .source_revision
+            .borrow()
+            .as_ref()
+            .and_then(|provider| provider(&root));
         let fingerprint = code_cache::fingerprint(&root, entry, &dependencies, revision);
-        let cached = self.code_cache.borrow().get(&fingerprint)
+        let cached = self
+            .code_cache
+            .borrow()
+            .get(&fingerprint)
             .and_then(|versions| versions.last())
-            .filter(|code| code.sources.current()).cloned();
+            .filter(|code| code.sources.current())
+            .cloned();
         let application = self.new_application_generation();
 
         let code = match cached {
@@ -2253,12 +2261,20 @@ impl ShellRuntime {
                 // Declaration generation also walks source directories. Refresh
                 // once per revision, not once for every copy of that revision.
                 if let Err(error) = self.write_type_declarations(&root) {
-                    tracing::debug!("could not update declarations in {}: {error}", root.display());
+                    tracing::debug!(
+                        "could not update declarations in {}: {error}",
+                        root.display()
+                    );
                 }
                 if let Err(error) = self.dependency_store.link_for_editor(&root, &dependencies) {
-                    tracing::debug!("could not link editor dependencies in {}: {error:#}", root.display());
+                    tracing::debug!(
+                        "could not link editor dependencies in {}: {error:#}",
+                        root.display()
+                    );
                 }
-                let lease = self.app_modules.register_with_dependencies(root.clone(), dependencies);
+                let lease = self
+                    .app_modules
+                    .register_with_dependencies(root.clone(), dependencies);
                 let sources = lease.0.sources.clone();
                 let entry = root.join(entry);
                 sources.record(&entry);
@@ -2269,21 +2285,35 @@ impl ShellRuntime {
                 let result = read_module_source(&entry).and_then(|source| {
                     self.load_source_with_lease(
                         &format!("{}?v={}", entry.to_string_lossy(), lease.generation()),
-                        &source, Some(lease.clone()), Some(code_application.clone()),
-                    ).map(|view_type| code_cache::EvaluatedCode {
-                        class: view_type.value, lease, _application: code_application.clone(),
+                        &source,
+                        Some(lease.clone()),
+                        Some(code_application.clone()),
+                    )
+                    .map(|view_type| code_cache::EvaluatedCode {
+                        class: view_type.value,
+                        lease,
+                        _application: code_application.clone(),
                     })
                 });
-                let cacheable = !sources.transient_failure.get() && result.as_ref().err()
-                    .is_none_or(|error| error.downcast_ref::<CodeError>().is_some_and(|error| error.cacheable));
+                let cacheable = !sources.transient_failure.get()
+                    && result.as_ref().err().is_none_or(|error| {
+                        error
+                            .downcast_ref::<CodeError>()
+                            .is_some_and(|error| error.cacheable)
+                    });
                 if result.is_err() {
                     self.release_application_generation_without_context(&code_application);
                 }
                 let code = Rc::new(code_cache::CachedCode {
-                    result: result.map_err(|error| format!("{error:#}")), sources,
+                    result: result.map_err(|error| format!("{error:#}")),
+                    sources,
                 });
                 if cacheable {
-                    self.code_cache.borrow_mut().entry(fingerprint).or_default().push(code.clone());
+                    self.code_cache
+                        .borrow_mut()
+                        .entry(fingerprint)
+                        .or_default()
+                        .push(code.clone());
                 }
                 code
             }
@@ -2303,8 +2333,11 @@ impl ShellRuntime {
 
     fn new_application_generation(&self) -> Rc<ApplicationGeneration> {
         let generation = self.next_application_generation.get();
-        self.next_application_generation.set(generation.checked_add(1)
-            .expect("a shell runtime exhausted its application generations"));
+        self.next_application_generation.set(
+            generation
+                .checked_add(1)
+                .expect("a shell runtime exhausted its application generations"),
+        );
         ApplicationGeneration::new(generation)
     }
 
@@ -3999,7 +4032,10 @@ impl ShellRuntime {
                     payload.set("secondary", *secondary)?;
                     payload.set("shift", *shift)?;
                 }
-                InputEvent::Change | InputEvent::Focus | InputEvent::Blur | InputEvent::PasteWithoutText => {}
+                InputEvent::Change
+                | InputEvent::Focus
+                | InputEvent::Blur
+                | InputEvent::PasteWithoutText => {}
             }
             handler.call::<_, ()>((
                 payload,
@@ -4187,20 +4223,46 @@ impl ShellRuntime {
     }
 
     pub(crate) fn callback_application_id(&self, id: CallbackId) -> Option<u64> {
-        self.callbacks.borrow().get(id)?.application.as_ref().map(|app| app.id())
+        self.callbacks
+            .borrow()
+            .get(id)?
+            .application
+            .as_ref()
+            .map(|app| app.id())
     }
 
     /// PERCH: a scroll area the host watches (`on_scroll_edges`) crossed an edge or changed its place.
-    pub(crate) fn dispatch_scroll_edges(self: &Rc<Self>, id: CallbackId, window: &mut Window, cx: &mut App) {
-        let Some(entry) = self.callbacks.borrow().get(id) else { return };
-        if entry.application.as_ref().is_some_and(|application| !application.is_active()) {
+    pub(crate) fn dispatch_scroll_edges(
+        self: &Rc<Self>,
+        id: CallbackId,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(entry) = self.callbacks.borrow().get(id) else {
+            return;
+        };
+        if entry
+            .application
+            .as_ref()
+            .is_some_and(|application| !application.is_active())
+        {
             return;
         }
-        let Some(view) = entry.live_view() else { return };
-        let policy = view.as_ref().map(|view| view.read(cx).policy())
+        let Some(view) = entry.live_view() else {
+            return;
+        };
+        let policy = view
+            .as_ref()
+            .map(|view| view.read(cx).policy())
             .unwrap_or_else(crate::policy::default);
         let (_guard, generation) = scope::enter_with_application(
-            self, window, cx, ScopePhase::Event, view, policy, entry.application.clone(),
+            self,
+            window,
+            cx,
+            ScopePhase::Event,
+            view,
+            policy,
+            entry.application.clone(),
         );
         let result = self.with_js(|ctx| {
             let handler = entry.value.clone().restore(ctx)?;
@@ -4219,22 +4281,41 @@ impl ShellRuntime {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some(entry) = self.callbacks.borrow().get(id) else { return };
-        if entry.application.as_ref().is_some_and(|application| !application.is_active()) {
+        let Some(entry) = self.callbacks.borrow().get(id) else {
+            return;
+        };
+        if entry
+            .application
+            .as_ref()
+            .is_some_and(|application| !application.is_active())
+        {
             return;
         }
-        let Some(view) = entry.live_view() else { return };
-        let policy = view.as_ref().map(|view| view.read(cx).policy())
+        let Some(view) = entry.live_view() else {
+            return;
+        };
+        let policy = view
+            .as_ref()
+            .map(|view| view.read(cx).policy())
             .unwrap_or_else(crate::policy::default);
         let (_guard, generation) = scope::enter_with_application(
-            self, window, cx, ScopePhase::Event, view, policy, entry.application.clone(),
+            self,
+            window,
+            cx,
+            ScopePhase::Event,
+            view,
+            policy,
+            entry.application.clone(),
         );
         let result = self.with_js(|ctx| {
             let handler = entry.value.clone().restore(ctx)?;
             let payload = Object::new(ctx.clone())?;
             payload.set("width", f32::from(size.width))?;
             payload.set("height", f32::from(size.height))?;
-            handler.call::<_, ()>((payload, context_object(ctx, ContextBinding::Call(generation))?))
+            handler.call::<_, ()>((
+                payload,
+                context_object(ctx, ContextBinding::Call(generation))?,
+            ))
         });
         if let Err(error) = result {
             tracing::error!("error in size change handler: {error}");
@@ -4317,7 +4398,10 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let _gesture = crate::gesture::hold(crate::gesture::Gesture::Drop(paths.to_vec()));
-        let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
         self.dispatch_simple_event(id, "file drop", window, cx, move |ctx| {
             let payload = Object::new(ctx.clone())?;
             let files = rquickjs::Array::new(ctx.clone())?;
@@ -4552,7 +4636,8 @@ impl ShellRuntime {
             entry.application.clone(),
         );
         // A press is the person's; a release grants nothing.
-        let _gesture = is_held.map(|_| crate::gesture::hold(crate::gesture::Gesture::Key(keystroke.clone())));
+        let _gesture =
+            is_held.map(|_| crate::gesture::hold(crate::gesture::Gesture::Key(keystroke.clone())));
         let result = self.with_js(|ctx| {
             let handler = entry.value.clone().restore(ctx)?;
             let payload = Object::new(ctx.clone())?;
@@ -5234,17 +5319,19 @@ impl ShellRuntime {
         }
         let pending_checkpoint = self.pending_nested.borrow().len();
         sandbox::begin_host_execution();
-        let result = self.metrics.time_script(|| self.context.with(|ctx| {
-            // Restored rather than cleared, because a `with_js` reached from
-            // inside a host call is the case this exists for.
-            let outer = self.active_context.replace(Some(ctx.as_raw()));
-            let produced = match body(&ctx) {
-                Ok(value) => Ok(value),
-                Err(error) => Err(CodeError::capture(&ctx, error).into()),
-            };
-            self.active_context.set(outer);
-            produced
-        }));
+        let result = self.metrics.time_script(|| {
+            self.context.with(|ctx| {
+                // Restored rather than cleared, because a `with_js` reached from
+                // inside a host call is the case this exists for.
+                let outer = self.active_context.replace(Some(ctx.as_raw()));
+                let produced = match body(&ctx) {
+                    Ok(value) => Ok(value),
+                    Err(error) => Err(CodeError::capture(&ctx, error).into()),
+                };
+                self.active_context.set(outer);
+                produced
+            })
+        });
         match result {
             Ok(value) => Ok(value),
             Err(error) => {
@@ -5626,7 +5713,8 @@ impl AppModules {
         for candidate in [joined.clone(), joined.with_extension("js")] {
             application.sources.record(&candidate);
             if let Err(error) = candidate.metadata()
-                && transient_source_io(&error) {
+                && transient_source_io(&error)
+            {
                 application.sources.transient_failure.set(true);
             }
             if candidate.is_file() {
@@ -5707,7 +5795,10 @@ impl Loader for AppModules {
         }
         let source = read_module_source(Path::new(path)).map_err(|error| {
             if let Some(application) = &application
-                && error.downcast_ref::<CodeError>().is_none_or(|error| !error.cacheable) {
+                && error
+                    .downcast_ref::<CodeError>()
+                    .is_none_or(|error| !error.cacheable)
+            {
                 application.sources.transient_failure.set(true);
             }
             Exception::throw_message(ctx, &error.to_string())
@@ -5720,7 +5811,10 @@ fn transient_source_io(error: &std::io::Error) -> bool {
     use std::io::ErrorKind;
     // Windows sharing/lock violations can appear as PermissionDenied mid-save.
     (cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)))
-        || !matches!(error.kind(), ErrorKind::InvalidData | ErrorKind::PermissionDenied | ErrorKind::NotFound)
+        || !matches!(
+            error.kind(),
+            ErrorKind::InvalidData | ErrorKind::PermissionDenied | ErrorKind::NotFound
+        )
 }
 
 #[cfg(test)]
@@ -5747,20 +5841,33 @@ fn read_module_source(path: &Path) -> Result<String> {
             .with_context(|| format!("reading module {}", path.display()))?;
         let size = file.metadata()?.len();
         if size > MAX_MODULE_BYTES {
-            anyhow::bail!("module `{}` is {size} bytes, over the {MAX_MODULE_BYTES}-byte limit", path.display());
+            anyhow::bail!(
+                "module `{}` is {size} bytes, over the {MAX_MODULE_BYTES}-byte limit",
+                path.display()
+            );
         }
         let mut source = String::with_capacity(size as usize);
-        file.by_ref().take(MAX_MODULE_BYTES + 1).read_to_string(&mut source)
+        file.by_ref()
+            .take(MAX_MODULE_BYTES + 1)
+            .read_to_string(&mut source)
             .with_context(|| format!("reading module {}", path.display()))?;
         if source.len() as u64 > MAX_MODULE_BYTES {
-            anyhow::bail!("module `{}` grew over the {MAX_MODULE_BYTES}-byte limit", path.display());
+            anyhow::bail!(
+                "module `{}` grew over the {MAX_MODULE_BYTES}-byte limit",
+                path.display()
+            );
         }
         Ok(source)
     };
-    read().map_err(|error| CodeError {
-        cacheable: !error.downcast_ref::<std::io::Error>().is_some_and(transient_source_io),
-        message: format!("{error:#}"),
-    }.into())
+    read().map_err(|error| {
+        CodeError {
+            cacheable: !error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(transient_source_io),
+            message: format!("{error:#}"),
+        }
+        .into()
+    })
 }
 
 /// Installed once per context. It builds the element prototype from the style
@@ -10677,7 +10784,10 @@ impl CodeError {
     fn capture(ctx: &Ctx<'_>, error: JsError) -> Self {
         if !matches!(error, JsError::Exception) {
             return Self {
-                cacheable: matches!(error, JsError::Resolving { .. } | JsError::DuplicateExports | JsError::InvalidExport),
+                cacheable: matches!(
+                    error,
+                    JsError::Resolving { .. } | JsError::DuplicateExports | JsError::InvalidExport
+                ),
                 message: error.to_string(),
             };
         }
@@ -10687,10 +10797,16 @@ impl CodeError {
         let interrupted = unsafe { rquickjs::qjs::JS_IsUncatchableError(value.as_raw()) };
         let out_of_memory = value.as_exception().is_some_and(|error| {
             error.message().as_deref() == Some("out of memory")
-                && error.as_object().get::<_, String>("name").is_ok_and(|name| name == "InternalError")
+                && error
+                    .as_object()
+                    .get::<_, String>("name")
+                    .is_ok_and(|name| name == "InternalError")
         });
         let cacheable = !value.is_null() && !interrupted && !out_of_memory;
-        Self { message: describe_exception(&value), cacheable }
+        Self {
+            message: describe_exception(&value),
+            cacheable,
+        }
     }
 }
 
@@ -10877,8 +10993,11 @@ export default class Panel extends View { render() { return div(); } }
 
         drop(first);
         drop(second);
-        assert_eq!(runtime.app_modules.registration_count(), 2,
-            "evaluated versions stay registered for reopened copies and dynamic imports");
+        assert_eq!(
+            runtime.app_modules.registration_count(),
+            2,
+            "evaluated versions stay registered for reopened copies and dynamic imports"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -11818,8 +11937,11 @@ export default class Child extends View {
         drop(child_application);
         drop(application);
         context.update(|_, _| {});
-        assert_eq!(runtime.app_modules.registration_count(), 1,
-            "the code cache retains the resolver, not the retired incarnation");
+        assert_eq!(
+            runtime.app_modules.registration_count(),
+            1,
+            "the code cache retains the resolver, not the retired incarnation"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

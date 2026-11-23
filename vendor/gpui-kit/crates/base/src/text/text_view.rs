@@ -483,8 +483,6 @@ impl TextView {
     }
 }
 
-
-
 pub struct TextViewLayoutState {
     state: Entity<TextViewState>,
     element: AnyElement,
@@ -3539,7 +3537,7 @@ mod tests {
 #[cfg(test)]
 mod herdr_html_inline_flows {
     use super::*;
-    use gpui::{div, prelude::*, px, TestAppContext};
+    use gpui::{TestAppContext, div, prelude::*, px};
 
     struct Root(Entity<TextViewState>);
     impl Render for Root {
@@ -3563,7 +3561,8 @@ mod herdr_html_inline_flows {
 <dl>
 <dd>
 "#;
-        let (_root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| TextViewState::markdown(src, cx))));
+        let (_root, cx) =
+            cx.add_window_view(|_, cx| Root(cx.new(|cx| TextViewState::markdown(src, cx))));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }

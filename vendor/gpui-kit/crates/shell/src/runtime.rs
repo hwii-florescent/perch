@@ -747,8 +747,6 @@ impl FailureDetailText {
     }
 }
 
-
-
 impl Element for FailureDetailText {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;

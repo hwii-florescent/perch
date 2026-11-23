@@ -9,11 +9,10 @@ use crate::{
 };
 use gpui::{
     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
-    ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    IsZero, LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, Pixels, Point, Position, ScrollHandle, ScrollEvent, Size, Style,
-    TouchDragEvent, TouchPhase, UniformListScrollHandle, Window, fill, point,
-    prelude::FluentBuilder, px, relative, size,
+    ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero,
+    LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent, TouchPhase,
+    UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1152,8 +1151,6 @@ impl Scrollbar {
     }
 }
 
-
-
 #[doc(hidden)]
 pub struct PrepaintState {
     hitbox: Hitbox,
@@ -1601,36 +1598,39 @@ impl Element for Scrollbar {
 
                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
 
-                    { let _ = hitbox_bounds; window.paint_layer(|cx| {
-                        cx.paint_quad(fill(painted_bounds, painted_track_bg));
+                    {
+                        let _ = hitbox_bounds;
+                        window.paint_layer(|cx| {
+                            cx.paint_quad(fill(painted_bounds, painted_track_bg));
 
-                        cx.paint_quad(PaintQuad {
-                            bounds: painted_bounds,
-                            corner_radii: (0.).into(),
-                            background: gpui::transparent_black().into(),
-                            border_widths: if is_vertical {
-                                Edges {
-                                    top: px(0.),
-                                    right: px(0.),
-                                    bottom: px(0.),
-                                    left: px(0.),
-                                }
-                            } else {
-                                Edges {
-                                    top: px(0.),
-                                    right: px(0.),
-                                    bottom: px(0.),
-                                    left: px(0.),
-                                }
-                            },
-                            border_color: painted_border,
-                            border_style: BorderStyle::default(),
+                            cx.paint_quad(PaintQuad {
+                                bounds: painted_bounds,
+                                corner_radii: (0.).into(),
+                                background: gpui::transparent_black().into(),
+                                border_widths: if is_vertical {
+                                    Edges {
+                                        top: px(0.),
+                                        right: px(0.),
+                                        bottom: px(0.),
+                                        left: px(0.),
+                                    }
+                                } else {
+                                    Edges {
+                                        top: px(0.),
+                                        right: px(0.),
+                                        bottom: px(0.),
+                                        left: px(0.),
+                                    }
+                                },
+                                border_color: painted_border,
+                                border_style: BorderStyle::default(),
+                            });
+
+                            cx.paint_quad(
+                                fill(painted_thumb_bounds, painted_thumb_bg).corner_radii(radius),
+                            );
                         });
-
-                        cx.paint_quad(
-                            fill(painted_thumb_bounds, painted_thumb_bg).corner_radii(radius),
-                        );
-                    }); }
+                    }
 
                     window.on_mouse_event({
                         let state = scrollbar_state.clone();

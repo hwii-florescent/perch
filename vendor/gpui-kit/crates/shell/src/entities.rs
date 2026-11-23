@@ -185,7 +185,15 @@ pub(crate) struct PlainScrollHandle {
     /// PERCH: where the element last shown in the area was (its place in the content, its size and
     /// the area's), so a reveal runs once per place and a person's own scroll is not undone.
     #[allow(clippy::type_complexity)]
-    pub(crate) revealed: Rc<Cell<Option<(gpui::Point<gpui::Pixels>, gpui::Size<gpui::Pixels>, gpui::Size<gpui::Pixels>)>>>,
+    pub(crate) revealed: Rc<
+        Cell<
+            Option<(
+                gpui::Point<gpui::Pixels>,
+                gpui::Size<gpui::Pixels>,
+                gpui::Size<gpui::Pixels>,
+            )>,
+        >,
+    >,
 }
 
 // HERDR: script editor construction options, decoded before retaining any state.
@@ -792,7 +800,10 @@ impl EntityStore {
         &mut self,
         application: Option<Rc<ApplicationGeneration>>,
     ) -> Result<EntityHandle, EntityLimitError> {
-        self.push(Record::Scroll { handle: PlainScrollHandle::default(), application })
+        self.push(Record::Scroll {
+            handle: PlainScrollHandle::default(),
+            application,
+        })
     }
 
     pub(crate) fn scroll(&self, handle: EntityHandle) -> Option<PlainScrollHandle> {
@@ -1313,7 +1324,8 @@ impl InputEventName {
         }
     }
 
-    pub const NAMES: &'static [&'static str] = &["change", "submit", "focus", "blur", "paste_other"];
+    pub const NAMES: &'static [&'static str] =
+        &["change", "submit", "focus", "blur", "paste_other"];
 
     fn matches(self, event: &InputEvent) -> bool {
         matches!(

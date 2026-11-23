@@ -150,7 +150,11 @@ mod tests {
         assert!(get(&mut cache, 1, a).is_some());
         assert!(get(&mut cache, 1, b).is_some());
         assert!(get(&mut cache, 2, b).is_some());
-        assert_eq!(origins, [a, b, b], "built again only for a new origin or key");
+        assert_eq!(
+            origins,
+            [a, b, b],
+            "built again only for a new origin or key"
+        );
     }
 
     #[test]

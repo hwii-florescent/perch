@@ -149,8 +149,6 @@ struct CustomBlockElement {
     state: BlockState,
 }
 
-
-
 impl Element for CustomBlockElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -2198,7 +2196,11 @@ impl CodeBlock {
         // the scrolled content so it holds its corner.
         let lang_label = self
             .lang()
-            .filter(|lang| !lang.is_empty() && node_cx.code_block_actions.is_none() && style.code_block_bar().is_none())
+            .filter(|lang| {
+                !lang.is_empty()
+                    && node_cx.code_block_actions.is_none()
+                    && style.code_block_bar().is_none()
+            })
             .map(|lang| {
                 div()
                     .absolute()
@@ -2258,8 +2260,17 @@ impl CodeBlock {
                 .justify_between()
                 .text_color(style.muted_foreground())
                 .refine_style(bar_style)
-                .child(self.lang().filter(|lang| !lang.is_empty()).unwrap_or_else(|| "text".into()))
-                .children(node_cx.code_block_actions.clone().map(|actions| actions(&self, window, cx)));
+                .child(
+                    self.lang()
+                        .filter(|lang| !lang.is_empty())
+                        .unwrap_or_else(|| "text".into()),
+                )
+                .children(
+                    node_cx
+                        .code_block_actions
+                        .clone()
+                        .map(|actions| actions(&self, window, cx)),
+                );
             let card = div()
                 .id(block_element_id("codeblock", self.span, options.ix))
                 .w_full()
@@ -2274,7 +2285,14 @@ impl CodeBlock {
                 })
                 .child(bar)
                 .child(block);
-            return gapped(card.into_any_element(), if options.is_last { rems(0.) } else { style.paragraph_gap() });
+            return gapped(
+                card.into_any_element(),
+                if options.is_last {
+                    rems(0.)
+                } else {
+                    style.paragraph_gap()
+                },
+            );
         }
         let actions = node_cx.code_block_actions.clone().map(|actions| {
             div()
@@ -3006,9 +3024,7 @@ fn measure_table_columns(
                     && cached.rem_size == rem_size
                     && cached.mono_family == mono_family
                     && cached.inline_code == inline_code
-                    && cached
-                        .text_system
-                        == std::rc::Rc::as_ptr(window.text_system()) as usize
+                    && cached.text_system == std::rc::Rc::as_ptr(window.text_system()) as usize
             })
             .cloned()
     });
@@ -3329,7 +3345,10 @@ impl BlockNode {
                     let mut shape = div().size(across).flex_none();
                     shape = match options.depth {
                         0 => shape.rounded_full().bg(style.foreground()),
-                        1 => shape.rounded_full().border_1().border_color(style.foreground()),
+                        1 => shape
+                            .rounded_full()
+                            .border_1()
+                            .border_color(style.foreground()),
                         _ => shape.bg(style.foreground()),
                     };
                     this.child(
@@ -3345,29 +3364,32 @@ impl BlockNode {
                     )
                 },
             )
-            .when(!options.todo && checked.is_none() && (options.ordered || !style.list_bullets()), |this| {
-                // The marker hangs in an indent column, right-aligned against
-                // the text like an outside list marker, and steps back in
-                // color so the item text leads.
-                this.child(
-                    div()
-                        .flex_none()
-                        .min_w(indent)
-                        .pr(indent * 0.3)
-                        .text_right()
-                        .text_color(style.muted_foreground())
-                        .child(
-                            list_item_prefix(
-                                ix,
-                                options.list_start,
-                                options.ordered,
-                                options.depth,
-                            )
-                            .trim_end()
-                            .to_string(),
-                        ),
-                )
-            })
+            .when(
+                !options.todo && checked.is_none() && (options.ordered || !style.list_bullets()),
+                |this| {
+                    // The marker hangs in an indent column, right-aligned against
+                    // the text like an outside list marker, and steps back in
+                    // color so the item text leads.
+                    this.child(
+                        div()
+                            .flex_none()
+                            .min_w(indent)
+                            .pr(indent * 0.3)
+                            .text_right()
+                            .text_color(style.muted_foreground())
+                            .child(
+                                list_item_prefix(
+                                    ix,
+                                    options.list_start,
+                                    options.ordered,
+                                    options.depth,
+                                )
+                                .trim_end()
+                                .to_string(),
+                            ),
+                    )
+                },
+            )
             .when_some(checked, |this, checked| {
                 // Todo list checkbox
                 let check_svg = if style.is_dark() {
@@ -3886,12 +3908,16 @@ impl BlockNode {
                         this.bg(style.code_background())
                             .text_color(style.foreground())
                             .when_some(top_left, |this, radius| this.rounded_tl(radius))
-                            .when_some(top_right.filter(|_| !fit), |this, radius| this.rounded_tr(radius))
+                            .when_some(top_right.filter(|_| !fit), |this, radius| {
+                                this.rounded_tr(radius)
+                            })
                             .refine_style(&style.table_head())
                     })
                     .when(row_ix + 1 == row_count, |this| {
                         this.when_some(bottom_left, |this, radius| this.rounded_bl(radius))
-                            .when_some(bottom_right.filter(|_| !fit), |this, radius| this.rounded_br(radius))
+                            .when_some(bottom_right.filter(|_| !fit), |this, radius| {
+                                this.rounded_br(radius)
+                            })
                     })
                     .children(cells)
                     .into_any_element(),

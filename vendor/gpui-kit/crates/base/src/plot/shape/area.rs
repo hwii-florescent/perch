@@ -207,7 +207,9 @@ impl<T> Area<T> {
             area
         });
         let line_path = line.get(key, bounds.origin, |origin| {
-            stroke_path.take().unwrap_or_else(|| self.path(&at(origin)).1)
+            stroke_path
+                .take()
+                .unwrap_or_else(|| self.path(&at(origin)).1)
         });
         if let Some(area) = fill_path {
             window.paint_path(area, self.fill);

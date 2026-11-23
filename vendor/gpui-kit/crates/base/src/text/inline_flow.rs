@@ -299,8 +299,6 @@ impl InlineFlow {
     }
 }
 
-
-
 impl Element for InlineFlow {
     type RequestLayoutState = InlineFlowLayoutState;
     type PrepaintState = Vec<(AnyElement, Option<(Bounds<Pixels>, gpui::Hsla)>)>;

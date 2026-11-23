@@ -398,7 +398,8 @@ impl UndoManager {
                 }
                 if before.start >= new.end {
                     let d = change.new_range.len() as isize - change.old_range.len() as isize;
-                    before = before.start.saturating_add_signed(-d)..before.end.saturating_add_signed(-d);
+                    before = before.start.saturating_add_signed(-d)
+                        ..before.end.saturating_add_signed(-d);
                 }
             }
             if !clear {
@@ -457,7 +458,11 @@ impl UndoManager {
 // PERCH: whether an outside edit and a recorded change share text (an insertion strictly inside the other counts).
 fn overlaps(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
     if a.is_empty() || b.is_empty() {
-        let (point, span) = if a.is_empty() { (a.start, b) } else { (b.start, a) };
+        let (point, span) = if a.is_empty() {
+            (a.start, b)
+        } else {
+            (b.start, a)
+        };
         return span.start < point && point < span.end;
     }
     a.start < b.end && b.start < a.end

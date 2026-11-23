@@ -18,11 +18,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("up", SelectUp, Some(CONTEXT)),
         KeyBinding::new("down", SelectDown, Some(CONTEXT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
-        KeyBinding::new(
-            "cmd-enter",
-            Confirm { secondary: true },
-            Some(CONTEXT),
-        ),
+        KeyBinding::new("cmd-enter", Confirm { secondary: true }, Some(CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
     ]);
 }
