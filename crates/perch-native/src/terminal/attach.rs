@@ -318,12 +318,12 @@ async fn run(
     let dropped = loop {
         tokio::select! {
             message = connection.next() => match message {
-                Ok(ServerMessage::TerminalData { terminal_id, data }) if terminal_id == terminal.id => {
+                Ok(ServerMessage::TerminalData { terminal_id, data, .. }) if terminal_id == terminal.id => {
                     if events.unbounded_send(FromCore::Output(data)).is_err() {
                         break None;
                     }
                 }
-                Ok(ServerMessage::TerminalExit { terminal_id, code }) if terminal_id == terminal.id => {
+                Ok(ServerMessage::TerminalExit { terminal_id, code, .. }) if terminal_id == terminal.id => {
                     if events.unbounded_send(FromCore::Exited(code)).is_err() {
                         break None;
                     }

@@ -743,6 +743,10 @@ export interface AgentLifecycleStatus {
   transitionSequence: number;
   inputOwner?: AgentControlLease;
   resizeOwner?: AgentControlLease;
+  /** perchd's id of the process this agent runs in (`runtime.relay.v1`). */
+  runtimeIncarnation?: string;
+  /** Sent on `agent.lifecycle` replies; "unknown" when perchd did not answer. */
+  runtimeState?: "alive" | "exited" | "unknown";
 }
 
 // ---------------------------------------------------------------------------
@@ -941,6 +945,8 @@ export interface WorktreeJob {
   phase: string;
   error?: string;
   startedAt: number;
+  /** Set by a hub on a job relayed from that host (`jobId` is then qualified). */
+  hostId?: string;
 }
 
 /** Git status state for one server-authorized workspace path. */
@@ -1143,6 +1149,10 @@ export interface WorkspaceTerminal {
   backend: string;
   state: string;
   exitCode?: number;
+  /** perchd's id of the shell process (`runtime.relay.v1`). */
+  runtimeIncarnation?: string;
+  /** Set by a hub on a terminal relayed from that host (`id` is then qualified). */
+  hostId?: string;
 }
 export interface TerminalOpenMessage {
   type: "terminal.open";
@@ -1152,11 +1162,16 @@ export interface TerminalOpenMessage {
   viewId: string;
   cols: number;
   rows: number;
+  /** Attach only to this exact process; never start one. */
+  expectedIncarnation?: string;
+  /** The owning host of a relayed session; the hub checks it agrees. */
+  hostId?: string;
 }
 export interface TerminalListMessage {
   type: "terminal.list";
   requestId: string;
   sessionId: string;
+  hostId?: string;
 }
 export interface TerminalReleaseMessage {
   type: "terminal.release";
@@ -1168,6 +1183,9 @@ export interface TerminalCloseMessage {
   requestId: string;
   sessionId: string;
   terminalId: string;
+  /** A different process now in the pane is never stopped. */
+  expectedIncarnation?: string;
+  hostId?: string;
 }
 export interface TerminalOpenedMessage {
   type: "terminal.opened";
@@ -1321,12 +1339,16 @@ export interface AgentTerminalOpenMessage {
   viewId: string;
   cols: number;
   rows: number;
+  /** Attach only to this exact process; never start one. */
+  expectedIncarnation?: string;
+  hostId?: string;
 }
 export interface AgentTerminalReleaseMessage {
   type: "agent.terminal.release";
   sessionId: string;
   providerId: string;
   viewId: string;
+  hostId?: string;
 }
 export interface AgentTerminalOpenedMessage {
   type: "agent.terminal.opened";
@@ -1374,6 +1396,10 @@ export interface TerminalKillMessage {
   /** A lead's sub-sessions are stopped too, once the lead's stop is confirmed; otherwise they keep running as
    * ordinary sessions. */
   stopSubSessions?: boolean;
+  /** Correlated stop (`runtime.relay.v1`): answered with `terminal.kill.result` or an error. */
+  requestId?: string;
+  /** A different process now behind the terminal is never stopped. */
+  expectedIncarnation?: string;
 }
 
 export interface AgentManifestListMessage {
@@ -2325,6 +2351,17 @@ export interface FsReadMessage {
   path: string;
 }
 
+/** One bounded chunk (at most 1 MiB) of a regular workspace file (`fs.content.v1`). */
+export interface FsContentReadMessage {
+  type: "fs.content.read";
+  requestId: string;
+  workspaceId: string;
+  path: string;
+  offset: number;
+  length: number;
+  expectedVersion?: string;
+}
+
 export interface FsPreviewMessage {
   type: "fs.preview";
   requestId: string;
@@ -2882,6 +2919,7 @@ export type ClientMessage =
   | FsExtractMessage
   | FsMutateMessage
   | FsReadMessage
+  | FsContentReadMessage
   | FsPreviewMessage
   | FsLinksMessage
   | FsWriteMessage
@@ -2999,12 +3037,23 @@ export interface TerminalDataMessage {
   type: "terminal.data";
   terminalId: string;
   data: string;
+  /** The one persistent shell view this frame is for, when it is for one. */
+  viewId?: string;
 }
 
 export interface TerminalExitMessage {
   type: "terminal.exit";
   terminalId: string;
   code: number;
+  viewId?: string;
+}
+
+/** Reply to a correlated `terminal.kill`: the stop is confirmed. */
+export interface TerminalKillResultMessage {
+  type: "terminal.kill.result";
+  requestId: string;
+  terminalId: string;
+  outcome: "stopped" | "alreadyExited";
 }
 
 export interface StatusUpdateMessage {
@@ -3659,6 +3708,20 @@ export interface FsReadResultMessage {
   version: string;
 }
 
+/** Reply to `fs.content.read`: `size` is the whole file's; `data` is base64. */
+export interface FsContentChunkMessage {
+  type: "fs.content.chunk";
+  requestId: string;
+  workspaceId: string;
+  path: string;
+  offset: number;
+  size: number;
+  version: string;
+  mediaType?: string;
+  data: string;
+  eof: boolean;
+}
+
 /** A chat link target that names an existing file in the workspace. */
 export interface FsLink {
   /** The target exactly as the message wrote it. */
@@ -3808,6 +3871,8 @@ export interface WorktreeJobStartedMessage {
 export interface WorktreeJobsMessage {
   type: "worktree.jobs";
   jobs: WorktreeJob[];
+  /** Set by a hub on a list relayed from that host; one list per host. */
+  hostId?: string;
 }
 
 /** A local workspace's shared tabs: sent on connect for each workspace that
@@ -3941,6 +4006,7 @@ export type ServerMessage =
   | AgentTerminalOpenedMessage
   | TerminalCreatedMessage
   | TerminalDataMessage
+  | TerminalKillResultMessage
   | TerminalExitMessage
   | StatusUpdateMessage
   | ErrorMessage
@@ -3976,6 +4042,7 @@ export type ServerMessage =
   | FsExtractResultMessage
   | FsMutateResultMessage
   | FsReadResultMessage
+  | FsContentChunkMessage
   | FsPreviewResultMessage
   | FsLinksResultMessage
   | FsWriteResultMessage

@@ -70,6 +70,7 @@ mod tests {
         ServerMessage::TerminalData {
             terminal_id: "terminal".into(),
             data: text,
+            view_id: None,
         }
     }
 

@@ -388,6 +388,103 @@ fn session_state_with(client: &Client, key: &str) -> anyhow::Result<RuntimeState
     })
 }
 
+/// What perchd reports for one key: its state, its process's incarnation and,
+/// once it exited, its code. Unknown when perchd did not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRuntime {
+    pub state: RuntimeState,
+    pub incarnation: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
+pub fn session_info(key: &str) -> SessionRuntime {
+    match client().and_then(|c| Ok(c.session(key)?)) {
+        Ok(info) => session_runtime(info),
+        Err(_) => SessionRuntime {
+            state: RuntimeState::Unknown,
+            incarnation: None,
+            exit_code: None,
+        },
+    }
+}
+
+fn session_runtime(info: Option<perchd::proto::SessionInfo>) -> SessionRuntime {
+    match info {
+        Some(info) => SessionRuntime {
+            state: if info.alive {
+                RuntimeState::Alive
+            } else {
+                RuntimeState::Exited
+            },
+            // An older daemon's metadata has none: that is not an identity.
+            incarnation: Some(info.cleanup.incarnation).filter(|id| !id.is_empty()),
+            exit_code: info.exit_code,
+        },
+        None => SessionRuntime {
+            state: RuntimeState::Exited,
+            incarnation: None,
+            exit_code: None,
+        },
+    }
+}
+
+/// Why an attach-only open or an incarnation-checked stop was refused; `code`
+/// is the wire error code. Nothing was started or stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeRefusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for RuntimeRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RuntimeRefusal {}
+
+impl RuntimeRefusal {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// The refusal inside an `anyhow` chain, if there is one.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
+/// Whether `runtime` is the live process `expected` names. Anything else is a
+/// refusal: exited, a different process, or a state perchd did not certify.
+pub fn expect_incarnation(runtime: &SessionRuntime, expected: &str) -> Result<(), RuntimeRefusal> {
+    match (&runtime.state, runtime.incarnation.as_deref()) {
+        (RuntimeState::Unknown, _) => Err(RuntimeRefusal::new(
+            "runtime_state_unknown",
+            "The terminal daemon did not answer; the process state is unknown. Nothing was started.",
+        )),
+        (RuntimeState::Exited, _) => Err(RuntimeRefusal::new(
+            "runtime_exited",
+            match runtime.exit_code {
+                Some(code) => format!("The process exited (code {code}); it was not restarted."),
+                None => "The process is no longer running; it was not restarted.".to_string(),
+            },
+        )),
+        (RuntimeState::Alive, None) => Err(RuntimeRefusal::new(
+            "runtime_state_unknown",
+            "This host's terminal daemon does not report process identities; update perch on it. Nothing was attached.",
+        )),
+        (RuntimeState::Alive, Some(actual)) if actual != expected => Err(RuntimeRefusal::new(
+            "runtime_incarnation_changed",
+            "A different process now runs here. Nothing was attached or stopped.",
+        )),
+        (RuntimeState::Alive, Some(_)) => Ok(()),
+    }
+}
+
 /// Conservative compatibility check: unknown must not authorize replacement.
 pub fn session_alive(key: &str) -> bool {
     session_state(key) != RuntimeState::Exited

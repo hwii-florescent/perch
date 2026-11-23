@@ -227,6 +227,8 @@ pub struct TerminalRuntimeIdentity {
     pub process_id: Option<u32>,
     /// The daemon session key when the process lives in perchd.
     pub daemon_session: Option<String>,
+    /// perchd's id of this exact process (`None` from an older daemon).
+    pub incarnation: Option<String>,
 }
 
 struct TerminalHandle {
@@ -445,6 +447,7 @@ struct Spawned {
     /// until this attachment ends for another reason (-1).
     wait: Box<dyn FnOnce() -> i32 + Send>,
     daemon_session: Option<String>,
+    incarnation: Option<String>,
     cols: u16,
     rows: u16,
 }
@@ -499,6 +502,7 @@ fn attach_daemon(
             _ => TRANSPORT_LOST,
         }),
         daemon_session: Some(key.to_string()),
+        incarnation: attached.incarnation.clone(),
         cols: info.as_ref().map_or(cols, |s| s.cols),
         rows: info.as_ref().map_or(rows, |s| s.rows),
     })
@@ -766,6 +770,8 @@ struct AgentTerminalEntry {
     /// when the daemon was unreachable and the process was spawned in-process
     /// as a fallback — then it dies with this runtime, as before perchd.
     daemon_session: Option<String>,
+    /// perchd's id of the attached process, from its `Attached` reply.
+    incarnation: Option<String>,
 }
 
 impl AgentTerminalEntry {
@@ -940,6 +946,7 @@ impl AgentTerminalRegistry {
             killer,
             wait,
             daemon_session,
+            incarnation,
             cols,
             rows,
         } = spawned;
@@ -957,6 +964,7 @@ impl AgentTerminalRegistry {
             size: Mutex::new((cols, rows)),
             last_activity: Mutex::new(std::time::Instant::now()),
             daemon_session,
+            incarnation,
         });
         entries.insert(session_id.to_string(), entry.clone());
         drop(entries);
@@ -1318,6 +1326,7 @@ impl AgentTerminalRegistry {
                 terminal_id: entry.terminal_id.clone(),
                 process_id: entry.process_id,
                 daemon_session: entry.daemon_session.clone(),
+                incarnation: entry.incarnation.clone(),
             })
     }
 

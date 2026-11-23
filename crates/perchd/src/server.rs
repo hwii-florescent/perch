@@ -1144,7 +1144,7 @@ fn create(
     File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut random))
         .map_err(|error| format!("runtime identity: {error}"))?;
-    let incarnation = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let incarnation: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     if id.is_empty() || id.len() > 256 {
         return Err("invalid id".into());
     }
@@ -1216,7 +1216,7 @@ fn create(
             alive: true,
             exit_code: None,
             cleanup: CleanupState {
-                incarnation,
+                incarnation: incarnation.clone(),
                 revision: 1,
                 retention: Retention::Retained,
                 owner: cleanup_owner,
@@ -1276,7 +1276,11 @@ fn create(
             }
         });
     }
-    Ok(serde_json::to_value(Created { pid: session.pid }).unwrap())
+    Ok(serde_json::to_value(Created {
+        pid: session.pid,
+        incarnation: Some(incarnation),
+    })
+    .unwrap())
 }
 
 fn wait_for_exit(
@@ -1509,6 +1513,7 @@ fn attach(state: &State, s: &Session, conn: u64, out: &Outbox, rid: u64, since: 
         alive: inner.alive,
         exit_code: inner.exit_code,
         pid: s.pid,
+        incarnation: Some(inner.cleanup.incarnation.clone()).filter(|id| !id.is_empty()),
     };
     out.msg(&ServerMsg::Reply {
         rid,

@@ -54,9 +54,10 @@ never queues a mutation for reconnect (:409-431). Replies are matched only to th
   (`hub.rs:1657-1712`) resolves by heuristic ("any Terminal key not yet in
   `remote_terminals`"). Data/exit relay by terminal id (`hub.rs:1398-1415`); input, resize,
   kill forward raw (`server/terminal.rs:1015-1026, 1178-1189, 1232-1235`).
-- On the remote this is `AgentTerminalRegistry::attach` (`terminal.rs:860`), which may fall
-  back to an in-process PTY when perchd is unreachable (`terminal.rs:764-768`), and a later
+- On the remote this is `AgentTerminalRegistry::attach` (`terminal.rs:860`); a later
   attach of an exited session launches `claude --resume` again (`server/terminal.rs:900-1000`).
+  (Correction found while building: `attach_inner` already refuses when perchd is
+  unreachable; there is no in-process fallback left on `main`.)
   Re-attaching after a reconnect is therefore a **launch**, not an attach.
 - `federation.spec.ts` E8 (:350) creates a remote Claude session over the protocol and peeks
   it; E2/E4 drive the picker and `/exit` (paid Haiku turns, main config). DECISIONS:603 names
@@ -132,7 +133,7 @@ Remote advertises (in `foundation_capabilities`, `server/mod.rs:2770`):
 
 | Capability | Meaning on the advertising core |
 |---|---|
-| `runtime.relay.v1` | persistent views stamp `viewId` on their stream frames; `WorkspaceTerminal` and `AgentLifecycleStatus` carry `runtimeIncarnation`/`runtimeState`; opens and closes honour `expectedIncarnation`; `terminal.kill` with `requestId` replies `terminal.kill.result`; persistent launches refuse the in-process fallback |
+| `runtime.relay.v1` | persistent shell views stamp `viewId` on their stream frames; `WorkspaceTerminal` and `AgentLifecycleStatus` carry `runtimeIncarnation`/`runtimeState`; opens and closes honour `expectedIncarnation`; `terminal.kill` with `requestId` replies `terminal.kill.result`; local handlers refuse a request naming another `hostId` (`invalid_remote_identity`) |
 | `fs.content.v1` | `fs.content.read` chunked confined reads |
 | `worktree.job` (exists) | background jobs (unchanged on the remote) |
 
@@ -158,9 +159,10 @@ Changed (all optional additions):
 | `WorkspaceTerminal` | `runtimeIncarnation?: string`, `hostId?: string` | perchd incarnation; hub fills `hostId` |
 | `AgentLifecycleStatus` | `runtimeIncarnation?: string`, `runtimeState?: "alive"\|"exited"\|"unknown"` | `unknown` when perchd does not answer |
 | `terminal.open`, `agent.terminal.open` | `expectedIncarnation?: string`, `hostId?: string` | attach-only when set |
+| `terminal.list`, `agent.terminal.release` | `hostId?: string` | session-scoped; the hub checks the route as for opens |
 | `terminal.close` | `expectedIncarnation?: string`, `hostId?` | refuse a different process |
 | `terminal.kill` | `requestId?: string`, `expectedIncarnation?: string` | correlated stop when `requestId` set |
-| `terminal.data`, `terminal.exit` | `viewId?: string` | which view a frame is for (relay routing) |
+| `terminal.data`, `terminal.exit` | `viewId?: string` | the one shell view a frame is for; agent frames carry none (see 2.6) |
 | `terminal.input`, `terminal.resize` | none | hub checks the lease generation it granted |
 | `workspace.run` | none | `workspaceId` may be qualified |
 | `WorktreeJob` | `hostId?: string` | `jobId` qualified by the hub |
@@ -173,6 +175,10 @@ New:
 | `terminal.kill.result` | `{requestId, terminalId, outcome: "stopped"\|"alreadyExited"}` | `runtime.relay.v1` |
 | `fs.content.read` | `{requestId, workspaceId, path, offset, length (≤1 MiB), expectedVersion?}` | `fs.content.v1` |
 | `fs.content.chunk` | `{requestId, workspaceId, path, offset, size, version, mediaType?, data (base64), eof}` | `fs.content.v1` |
+
+`fs.content` versions are `size-mtime-inode` of the open file, not a content hash: hashing a
+256 MiB file for every 1 MiB chunk is too costly, and a rewrite or replace changes the stat.
+A stale `expectedVersion` is `fs.error` `conflict`.
 
 New error codes (existing `error`/`fs.error` shapes): `runtime_exited` (with exit code in the
 message), `runtime_incarnation_changed`, `runtime_state_unknown`, `daemon_unavailable`,
@@ -244,9 +250,13 @@ Entry: `HubManager::route_runtime_request(conn, tx, msg, raw) -> bool`, called f
   (`remote:["host","terminalId"]`) before reaching the browser; input/resize/close/kill with a
   qualified id route only to that host and are refused when it is not connected.
 - **Views.** Browser `viewId` → remote view id `r<8 hex of conn>-<viewId>` (≤128, no `:`, the
-  remote's own checks at `server/terminal.rs:482`). `terminal.data`/`exit` with `viewId` go to
-  exactly that browser connection; frames without `viewId` from a `runtime.relay.v1` host are
-  dropped (no broadcast).
+  remote's own checks at `server/terminal.rs:482`). Shell frames carry `viewId` (the remote
+  keeps one viewer per view) and go to exactly that browser view. Agent frames carry none:
+  the remote's agent registry keeps one viewer per *connection*, and the hub is one
+  connection, so each chunk arrives once for all hub views of that terminal; the hub sends it
+  to every browser view it opened on that qualified terminal id. Frames for a terminal with
+  no hub view are dropped (no broadcast). (Changed while building: a per-view stamp on agent
+  frames would have named only the first view.)
 - **Correlation.** Request ids rewritten per connection as in `hub/workspace.rs:395`, except
   `workspace.run` (2.9). Pending requests reuse the same budgets (count, bytes, 30 s timeout).
 - **Leases.** On `agent.control` reply the hub records `(host, terminal, channel, generation) →
@@ -263,6 +273,12 @@ Entry: `HubManager::route_runtime_request(conn, tx, msg, raw) -> bool`, called f
 - **`forward()` stops dropping silently**: the legacy session paths it serves
   (`session.delete`, `commands.list`, subscribe) get `host_unavailable` when not connected
   (one guard in `forward` returning `bool`, callers fail on `false`).
+  (Corrections found while building: the relay refuses a disconnected or non-relaying host
+  with `remote_unavailable`, the code the workspace relay already uses; `host_unavailable` is
+  only the legacy `forward()` path. Only `server/session.rs` callers fail on `false` in this
+  lane; the legacy callers in `server/terminal.rs`, `agents.rs`, `fs.rs`, `workspace.rs` and
+  `mod.rs` belong to other lanes and still ignore it. A relayed `terminal.kill` needs a
+  `requestId` and a view of that terminal on the same browser connection, as well as the lease.)
 
 ### 2.7 Reconnect reconciliation (web-driven reads, remote-decided)
 

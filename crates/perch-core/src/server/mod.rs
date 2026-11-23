@@ -1638,7 +1638,7 @@ fn spawn_agent_lifecycle_task(state: AppState) {
                     &state,
                     ServerMessage::AgentLifecycleChanged {
                         host_id: "local".to_string(),
-                        status: lifecycle_status_to_wire(snapshot),
+                        status: lifecycle_status_to_wire(&state, snapshot),
                     },
                 );
             }
@@ -2437,7 +2437,11 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                 notify_session_updated(&on_data_app, &session_id);
             }
         }
-        let _ = terminal_tx.send(ServerMessage::TerminalData { terminal_id, data });
+        let _ = terminal_tx.send(ServerMessage::TerminalData {
+            terminal_id,
+            data,
+            view_id: None,
+        });
     });
     let terminal_tx = out_tx.clone();
     let on_exit_app = app.clone();
@@ -2462,7 +2466,11 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                 notify_session_updated(&on_exit_app, &session_id);
             }
         }
-        let _ = terminal_tx.send(ServerMessage::TerminalExit { terminal_id, code });
+        let _ = terminal_tx.send(ServerMessage::TerminalExit {
+            terminal_id,
+            code,
+            view_id: None,
+        });
     });
 
     let agent_on_data = on_data.clone();
@@ -2823,6 +2831,10 @@ fn foundation_capabilities() -> Vec<String> {
         "agent.control.acquire",
         "agent.control.release",
         "terminal.open",
+        // Persistent views name their process (incarnation), opens with one
+        // only attach, stops are correlated and checked; see the remote-runtime design.
+        "runtime.relay.v1",
+        "fs.content.v1",
         "workspace.run.v1",
         "project.commands.v1",
         "terminal.sharedInput",

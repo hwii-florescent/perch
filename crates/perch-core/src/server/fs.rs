@@ -624,6 +624,119 @@ pub(super) fn spawn_fs_read(
     );
 }
 
+/// Largest `fs.content.read` chunk: one bounded frame over a hub's relay.
+pub(crate) const MAX_CONTENT_CHUNK: u64 = 1024 * 1024;
+
+pub(super) struct ContentChunk {
+    path: String,
+    offset: u64,
+    size: u64,
+    version: String,
+    media_type: Option<String>,
+    data: Vec<u8>,
+}
+
+/// One confined chunk of a regular file. The version is the open file's
+/// size, mtime and inode: cheap enough to pin on every chunk of a large
+/// download, and it changes when the file is rewritten or replaced, so a
+/// reader that pins it never mixes two versions.
+pub(super) fn read_content_chunk(
+    service: &FileService,
+    path: &str,
+    offset: u64,
+    length: u64,
+    expected_version: Option<&str>,
+) -> Result<ContentChunk, FsAdapterFailure> {
+    use std::io::{Read, Seek};
+    use std::os::unix::fs::MetadataExt;
+    if length == 0 || length > MAX_CONTENT_CHUNK {
+        return Err(FsAdapterFailure::Workspace {
+            code: "invalid_request",
+            message: format!("a content chunk is 1 to {MAX_CONTENT_CHUNK} bytes"),
+        });
+    }
+    let (mut file, metadata) = service
+        .open_content(path)
+        .map_err(FsAdapterFailure::Filesystem)?;
+    let stat = file
+        .metadata()
+        .map_err(|error| FsAdapterFailure::Workspace {
+            code: "io_error",
+            message: format!("could not stat {path}: {error}"),
+        })?;
+    let version = format!(
+        "{}-{}.{}-{}",
+        stat.len(),
+        stat.mtime(),
+        stat.mtime_nsec(),
+        stat.ino()
+    );
+    if expected_version.is_some_and(|expected| expected != version) {
+        return Err(FsAdapterFailure::Workspace {
+            code: "conflict",
+            message: format!("{path} changed while it was being read"),
+        });
+    }
+    let size = stat.len();
+    let mut data = Vec::new();
+    if offset < size {
+        file.seek(std::io::SeekFrom::Start(offset))
+            .and_then(|_| file.take(length).read_to_end(&mut data))
+            .map_err(|error| FsAdapterFailure::Workspace {
+                code: "io_error",
+                message: format!("could not read {path}: {error}"),
+            })?;
+    }
+    Ok(ContentChunk {
+        path: metadata.path,
+        offset,
+        size,
+        version,
+        media_type: metadata.media_type,
+        data,
+    })
+}
+
+pub(super) fn spawn_fs_content_read(
+    state: &Arc<ConnState>,
+    request_id: String,
+    workspace_id: String,
+    path: String,
+    offset: u64,
+    length: u64,
+    expected_version: Option<String>,
+) {
+    spawn_fs_task(
+        state,
+        request_id,
+        workspace_id,
+        move |app, workspace_id| {
+            read_content_chunk(
+                &workspace_file_service(app, workspace_id)?,
+                &path,
+                offset,
+                length,
+                expected_version.as_deref(),
+            )
+        },
+        |request_id, workspace_id, chunk| {
+            use base64::Engine;
+            let end = chunk.offset + chunk.data.len() as u64;
+            ServerMessage::FsContentChunk {
+                request_id,
+                workspace_id,
+                path: chunk.path,
+                offset: chunk.offset,
+                size: chunk.size,
+                version: chunk.version,
+                media_type: chunk.media_type,
+                data: base64::engine::general_purpose::STANDARD.encode(&chunk.data),
+                eof: end >= chunk.size,
+            }
+        },
+    );
+}
+
 pub(super) fn spawn_fs_preview(
     state: &Arc<ConnState>,
     request_id: String,
@@ -1436,5 +1549,49 @@ mod content_tests {
             assert_eq!(byte_range(range, 10), None);
         }
         assert_eq!(byte_range("bytes=0-", 0), None);
+    }
+
+    /// Chunks stay confined and bounded, and a rewrite between chunks is a
+    /// conflict, never a mixed file.
+    #[test]
+    fn content_chunks_are_confined_bounded_and_pinned_to_one_version() {
+        use super::{read_content_chunk, FsAdapterFailure, MAX_CONTENT_CHUNK};
+        use crate::filesystem::FileService;
+        let base = std::env::temp_dir().join(format!("perch-chunks-{}", uuid::Uuid::new_v4()));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.bin"), b"0123456789").unwrap();
+        std::fs::write(base.join("secret"), b"x").unwrap();
+        let service = FileService::new(&root).unwrap();
+
+        let first = read_content_chunk(&service, "a.bin", 0, 4, None)
+            .ok()
+            .unwrap();
+        assert_eq!((first.data.as_slice(), first.size), (&b"0123"[..], 10));
+        let last = read_content_chunk(&service, "a.bin", 8, 4, Some(&first.version))
+            .ok()
+            .unwrap();
+        assert_eq!(last.data, b"89");
+        assert!(matches!(
+            read_content_chunk(&service, "../secret", 0, 4, None),
+            Err(FsAdapterFailure::Filesystem(_))
+        ));
+        assert!(matches!(
+            read_content_chunk(&service, "a.bin", 0, MAX_CONTENT_CHUNK + 1, None),
+            Err(FsAdapterFailure::Workspace {
+                code: "invalid_request",
+                ..
+            })
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::fs::write(root.join("a.bin"), b"9876543210").unwrap();
+        assert!(matches!(
+            read_content_chunk(&service, "a.bin", 4, 4, Some(&first.version)),
+            Err(FsAdapterFailure::Workspace {
+                code: "conflict",
+                ..
+            })
+        ));
+        let _ = std::fs::remove_dir_all(base);
     }
 }

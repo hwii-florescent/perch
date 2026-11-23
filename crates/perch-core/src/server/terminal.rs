@@ -27,8 +27,13 @@ fn open_agent_terminal(
     cols: u16,
     rows: u16,
     run_command: Option<&str>,
+    expected_incarnation: Option<&str>,
 ) -> anyhow::Result<()> {
     let _operation = state.app.agent_operation_lock.lock().unwrap();
+    anyhow::ensure!(
+        run_command.is_none() || expected_incarnation.is_none(),
+        "Run requires a new terminal"
+    );
     anyhow::ensure!(
         request_id == view_id && !view_id.is_empty() && view_id.len() <= 128,
         "invalid terminal view identity"
@@ -67,6 +72,22 @@ fn open_agent_terminal(
             .get(provider_id)
             .ok_or_else(|| anyhow::anyhow!("unknown provider {provider_id}"))?;
         let live = state.app.agent_runtime.runtime(&key);
+        if let Some(expected) = expected_incarnation {
+            // Attach-only: check before anything is recorded for a launch.
+            let runtime = match &live {
+                Some(handle) => crate::daemon::SessionRuntime {
+                    state: state
+                        .app
+                        .agent_runtime
+                        .terminals()
+                        .runtime_state(&handle.terminal),
+                    incarnation: handle.terminal.incarnation.clone(),
+                    exit_code: None,
+                },
+                None => crate::daemon::session_info(&crate::agent_runtime::terminal_key(&key)),
+            };
+            crate::daemon::expect_incarnation(&runtime, expected)?;
+        }
         if live.is_none() && row.cli_provider_id.as_deref() != Some(provider_id) {
             let (_, preferences) = state.app.db.provider_preferences()?;
             anyhow::ensure!(
@@ -213,7 +234,11 @@ fn open_agent_terminal(
     let listeners = || {
         let tx = state.out_tx.clone();
         let on_data: crate::terminal::TerminalDataListener = Arc::new(move |terminal_id, data| {
-            let _ = tx.send(ServerMessage::TerminalData { terminal_id, data });
+            let _ = tx.send(ServerMessage::TerminalData {
+                terminal_id,
+                data,
+                view_id: None,
+            });
         });
         let tx = state.out_tx.clone();
         let runtime = state.app.agent_runtime.clone();
@@ -227,39 +252,68 @@ fn open_agent_terminal(
                 // reconnects with backoff and reattaches without a spawn.
                 tx.disconnect();
             } else {
-                let _ = tx.send(ServerMessage::TerminalExit { terminal_id, code });
+                let _ = tx.send(ServerMessage::TerminalExit {
+                    terminal_id,
+                    code,
+                    view_id: None,
+                });
             }
         });
         (on_data, on_exit)
     };
     let announce = |handle: &crate::agent_runtime::AgentRuntimeHandle, replay: &str| {
         if let Ok(snapshot) = state.app.agent_runtime.snapshot(&key) {
+            let mut status = lifecycle_status_to_wire(&state.app, snapshot);
+            status.runtime_incarnation = handle.terminal.incarnation.clone();
             let _ = state.out_tx.send(ServerMessage::AgentTerminalOpened {
                 request_id: request_id.to_string(),
                 terminal_id: handle.terminal.terminal_id.clone(),
-                status: lifecycle_status_to_wire(snapshot),
+                status,
                 replay: replay.to_string(),
             });
         }
     };
     let (on_data, on_exit) = listeners();
-    let result = state.app.agent_runtime.attach_cli_with_ready(
-        registration,
-        cwd.clone(),
-        client.clone(),
-        cols,
-        rows,
-        extra_args.as_slice(),
-        resume_existing,
-        on_data,
-        on_exit,
-        // Borrowed rather than moved: the wake retry below announces too.
-        |handle, replay| announce(handle, replay),
-    );
+    let result = if expected_incarnation.is_some() {
+        state.app.agent_runtime.attach_cli_existing_with_ready(
+            registration,
+            cwd.clone(),
+            client.clone(),
+            cols,
+            rows,
+            on_data,
+            on_exit,
+            |handle, replay| announce(handle, replay),
+        )
+    } else {
+        state.app.agent_runtime.attach_cli_with_ready(
+            registration,
+            cwd.clone(),
+            client.clone(),
+            cols,
+            rows,
+            extra_args.as_slice(),
+            resume_existing,
+            on_data,
+            on_exit,
+            // Borrowed rather than moved: the wake retry below announces too.
+            |handle, replay| announce(handle, replay),
+        )
+    };
     // The agent was hibernated while nobody was watching it. Wake resumes the
     // recorded provider session; it never falls back to a fresh one, so an
     // attach either restores the same conversation or fails loudly.
     let result = match result {
+        // Waking starts a process; an attach-only open never does.
+        Err(crate::agent_runtime::RuntimeAdapterError::RequiresWake(_))
+            if expected_incarnation.is_some() =>
+        {
+            return Err(crate::daemon::RuntimeRefusal::new(
+                "runtime_exited",
+                "The agent is asleep; it was not woken.",
+            )
+            .into());
+        }
         Err(crate::agent_runtime::RuntimeAdapterError::RequiresWake(_)) => {
             let (on_data, on_exit) = listeners();
             let woken = state.app.agent_runtime.wake_cli_with_args(
@@ -458,6 +512,33 @@ pub(super) fn claude_conversation_exists_in(projects: &Path, session_id: &str) -
     Some(false)
 }
 
+/// The wire code of a refusal in `error`'s chain, else `fallback`.
+fn error_code(error: &anyhow::Error, fallback: &'static str) -> &'static str {
+    crate::daemon::RuntimeRefusal::find(error).map_or(fallback, |refusal| refusal.code)
+}
+
+/// A request naming another host reached local handling: a hub that relays the
+/// family strips `hostId` after checking its route, so this one never runs
+/// it here (no local fallback).
+fn refuse_foreign_host(
+    state: &Arc<ConnState>,
+    request_id: Option<String>,
+    host_id: Option<&str>,
+) -> bool {
+    let Some(host_id) = host_id.filter(|host| !host.is_empty() && *host != "local") else {
+        return false;
+    };
+    fail(
+        &state.out_tx,
+        request_id,
+        "invalid_remote_identity",
+        format!("This request is for host {host_id}; it was not run here"),
+        false,
+    );
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_terminal_open(
     state: &Arc<ConnState>,
     request_id: String,
@@ -466,9 +547,14 @@ pub(super) fn handle_terminal_open(
     view_id: String,
     cols: u16,
     rows: u16,
+    expected_incarnation: Option<String>,
+    host_id: Option<String>,
 ) {
-    // Persistent shell forwarding needs a multicast subscription on the
-    // hub. Until then, reject remote ownership instead of opening locally.
+    if refuse_foreign_host(state, Some(request_id.clone()), host_id.as_deref()) {
+        return;
+    }
+    // A hub relays persistent shells only for hosts that own them end to end
+    // (`runtime.relay.v1`); any other remote is refused, never opened here.
     if state.app.hub.route_for_session(&session_id).is_some() {
         fail(
             &state.out_tx,
@@ -494,6 +580,8 @@ pub(super) fn handle_terminal_open(
         let data_tx = state.out_tx.clone();
         let exit_tx = state.out_tx.clone();
         let viewer = format!("{}:{view_id}", state.conn_id);
+        // Each view of a shell gets its own frames, so they name the view.
+        let (data_view, exit_view) = (view_id.clone(), view_id.clone());
         let result = state.app.workspace_terminals.open(
             &session_id,
             &pane_id,
@@ -501,14 +589,23 @@ pub(super) fn handle_terminal_open(
             cols,
             rows,
             state.app.settings.get().terminal_login_shell,
+            expected_incarnation.as_deref(),
             Arc::new(move |terminal_id, data| {
-                let _ = data_tx.send(ServerMessage::TerminalData { terminal_id, data });
+                let _ = data_tx.send(ServerMessage::TerminalData {
+                    terminal_id,
+                    data,
+                    view_id: Some(data_view.clone()),
+                });
             }),
             Arc::new(move |terminal_id, code| {
                 if code == crate::terminal::TRANSPORT_LOST {
                     exit_tx.disconnect();
                 } else {
-                    let _ = exit_tx.send(ServerMessage::TerminalExit { terminal_id, code });
+                    let _ = exit_tx.send(ServerMessage::TerminalExit {
+                        terminal_id,
+                        code,
+                        view_id: Some(exit_view.clone()),
+                    });
                 }
             }),
             |terminal, replay| {
@@ -520,12 +617,13 @@ pub(super) fn handle_terminal_open(
             },
         );
         if let Err(error) = result {
+            let code = error_code(&error, "terminal_open_failed");
             fail(
                 &state.out_tx,
                 request_id,
-                "terminal_open_failed",
+                code,
                 error.to_string(),
-                false,
+                code == "runtime_state_unknown",
             );
         }
         if state.out_tx.is_closed() {
@@ -537,7 +635,15 @@ pub(super) fn handle_terminal_open(
     });
 }
 
-pub(super) fn handle_terminal_list(state: &Arc<ConnState>, request_id: String, session_id: String) {
+pub(super) fn handle_terminal_list(
+    state: &Arc<ConnState>,
+    request_id: String,
+    session_id: String,
+    host_id: Option<String>,
+) {
+    if refuse_foreign_host(state, Some(request_id.clone()), host_id.as_deref()) {
+        return;
+    }
     let result = state.app.workspace_terminals.list(&session_id);
     let message = match result {
         Ok(terminals) => ServerMessage::TerminalListResult {
@@ -571,22 +677,27 @@ pub(super) fn handle_terminal_close(
     request_id: String,
     session_id: String,
     terminal_id: String,
+    expected_incarnation: Option<String>,
+    host_id: Option<String>,
 ) {
+    if refuse_foreign_host(state, Some(request_id.clone()), host_id.as_deref()) {
+        return;
+    }
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let message = match state
-            .app
-            .workspace_terminals
-            .close(&session_id, &terminal_id)
-        {
-            Ok(()) => ServerMessage::TerminalClosed {
+        let message = match state.app.workspace_terminals.close(
+            &session_id,
+            &terminal_id,
+            expected_incarnation.as_deref(),
+        ) {
+            Ok(_) => ServerMessage::TerminalClosed {
                 request_id,
                 session_id,
                 terminal_id,
             },
             Err(error) => request_error(
                 Some(request_id),
-                Some("terminal_close_failed".into()),
+                Some(error_code(&error, "terminal_close_failed").into()),
                 error.to_string(),
                 false,
             ),
@@ -656,6 +767,7 @@ pub(super) fn handle_workspace_run(
                 80,
                 24,
                 Some(&command),
+                None,
             );
             // Creation is not a permanent viewer. The new tab attaches through
             // the normal provider view API; release only detaches, never stops.
@@ -692,6 +804,7 @@ pub(super) fn handle_workspace_run(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_agent_terminal_open(
     state: &Arc<ConnState>,
     request_id: String,
@@ -700,7 +813,12 @@ pub(super) fn handle_agent_terminal_open(
     view_id: String,
     cols: u16,
     rows: u16,
+    expected_incarnation: Option<String>,
+    host_id: Option<String>,
 ) {
+    if refuse_foreign_host(state, Some(request_id.clone()), host_id.as_deref()) {
+        return;
+    }
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         if let Err(error) = open_agent_terminal(
@@ -712,13 +830,15 @@ pub(super) fn handle_agent_terminal_open(
             cols,
             rows,
             None,
+            expected_incarnation.as_deref(),
         ) {
+            let code = error_code(&error, "agent_terminal_open_failed");
             fail(
                 &state.out_tx,
                 request_id,
-                "agent_terminal_open_failed",
+                code,
                 error.to_string(),
-                true,
+                !matches!(code, "runtime_exited" | "runtime_incarnation_changed"),
             );
         }
     });
@@ -729,7 +849,11 @@ pub(super) fn handle_agent_terminal_release(
     session_id: String,
     provider_id: String,
     view_id: String,
+    host_id: Option<String>,
 ) {
+    if host_id.is_some_and(|host| !host.is_empty() && host != "local") {
+        return;
+    }
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         release_agent_terminal(&state, &session_id, &provider_id, &view_id)
@@ -1234,6 +1358,8 @@ pub(super) fn handle_terminal_kill(
     raw_text: &str,
     terminal_id: String,
     stop_sub_sessions: bool,
+    request_id: Option<String>,
+    expected_incarnation: Option<String>,
 ) {
     // Route remote terminals through the hub.
     if let Some(host_id) = state.app.hub.route_for_terminal(&terminal_id) {
@@ -1247,6 +1373,56 @@ pub(super) fn handle_terminal_kill(
             .unwrap()
             .get(&lifecycle_control_key(&key, ControlChannel::Input))
             .cloned();
+        if let Some(request_id) = request_id {
+            // Correlated: answered once perchd confirms, never assumed.
+            let Some(lease) = lease else {
+                fail(
+                    &state.out_tx,
+                    request_id,
+                    "agent_control_required",
+                    "Take control of this agent before stopping it",
+                    false,
+                );
+                return;
+            };
+            let state = state.clone();
+            tokio::task::spawn_blocking(move || {
+                let app = state.app.clone();
+                let mut outcome = None;
+                super::sub_sessions::stop_lead(&app, &key, stop_sub_sessions, || {
+                    let stopped = app.agent_runtime.stop_expected(
+                        &key,
+                        &lease,
+                        expected_incarnation.as_deref(),
+                        now_millis(),
+                    );
+                    let result = stopped.as_ref().map(|_| ()).map_err(|e| e.to_string());
+                    outcome = Some(stopped);
+                    result
+                });
+                let message = match outcome {
+                    Some(Ok(outcome)) => ServerMessage::TerminalKillResult {
+                        request_id,
+                        terminal_id,
+                        outcome: outcome.to_string(),
+                    },
+                    Some(Err(error)) => request_error(
+                        Some(request_id),
+                        Some(error_code(&error, "stop_unconfirmed").into()),
+                        error.to_string(),
+                        false,
+                    ),
+                    None => request_error(
+                        Some(request_id),
+                        Some("stop_unconfirmed".into()),
+                        "The stop did not run",
+                        false,
+                    ),
+                };
+                let _ = state.out_tx.send(message);
+            });
+            return;
+        }
         if let Some(lease) = lease {
             let app = state.app.clone();
             tokio::task::spawn_blocking(move || {
@@ -1255,6 +1431,18 @@ pub(super) fn handle_terminal_kill(
                 });
             });
         }
+        return;
+    }
+    if let Some(request_id) = request_id {
+        // Only an attached agent runtime can confirm a stop here; a legacy
+        // terminal's kill is fire-and-forget, so it is not claimed as one.
+        fail(
+            &state.out_tx,
+            request_id,
+            "runtime_state_unknown",
+            "This terminal is not attached on this host; read its state before stopping it",
+            false,
+        );
         return;
     }
     // Best-effort: clear any blocked-state bookkeeping tied to this
