@@ -88,8 +88,30 @@ async fn a_loopback_caller_needs_a_token_on_every_route() {
         ("POST", "/upload"),
         ("GET", "/upload?path=/etc/hosts.png"),
         ("GET", "/workspace-file"),
+        ("GET", "/mods/file?id=x&path=index.js"),
+        ("GET", "/mods/package?id=x"),
+        ("POST", "/mods/exec"),
+        ("POST", "/mods/fs"),
+        ("POST", "/mods/data"),
+        ("POST", "/terminal/read"),
     ] {
-        assert_eq!(http(address, method, path, &[]).await.0, 401, "{path}");
+        // The JSON routes parse their body first, so each gets a well-formed one.
+        let call = |headers: Vec<(&'static str, String)>| async move {
+            let mut headers = headers;
+            headers.push(("Content-Type", "application/json".into()));
+            let headers: Vec<(&str, &str)> =
+                headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+            super::agent::tests::request(address, method, path, &headers, "{}")
+                .await
+                .0
+        };
+        assert_eq!(call(vec![]).await, 401, "{path}");
+        // A page from another origin is turned away even with the right token.
+        let foreign = vec![
+            ("Authorization", format!("Bearer {token}")),
+            ("Origin", "http://127.0.0.1:1".to_string()),
+        ];
+        assert_eq!(call(foreign).await, 403, "{path}");
     }
     let (_, _, body) = http(address, "GET", "/pair", &[]).await;
     assert!(body.contains("\"paired\":false"), "{body}");
