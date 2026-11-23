@@ -638,13 +638,13 @@ export function WorkspaceFilesView({ workspaceId, initialPath, onPathChange, lay
           )}
           {selectedPath && document && !showAsset && (
             <>
-              <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-[0.2rem] text-[0.72rem] [@container(max-width:460px)]:flex-wrap">
-                <div className="workspace-files__file-title flex min-w-0 items-center gap-[0.4rem] text-subtext-0 [@container(max-width:460px)]:flex-[1_1_9rem]" title={`${selectedPath}\n${metadataSummary(document.metadata)}${document.version ? ` · v ${document.version.slice(0, 12)}` : ""}`}>
+              <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-[0.2rem] text-[0.72rem] flex-wrap">
+                <div className="workspace-files__file-title flex min-w-0 items-center gap-[0.4rem] text-subtext-0 flex-[1_1_9rem]" title={`${selectedPath}\n${metadataSummary(document.metadata)}${document.version ? ` · v ${document.version.slice(0, 12)}` : ""}`}>
                   <span className="overflow-hidden text-ellipsis whitespace-nowrap">{selectedPath}</span>
                   {dirty && <span className="text-[0.65rem] text-fg" title="Unsaved changes">●</span>}
                 </div>
-                <div className={cn(ACTIONS, "gap-[0.1rem] [@container(max-width:460px)]:max-w-full [@container(max-width:460px)]:min-w-0 [@container(max-width:460px)]:flex-[1_1_100%] [@container(max-width:460px)]:flex-wrap")}>
-                  {files.askAgent && <button type="button" className={cn(GHOST_BUTTON, "min-h-7 px-2 max-[700px]:min-h-11")} disabled={document.state !== "ready" && document.state !== "conflict"} onClick={() => editorRef.current?.askAgent()}>Ask agent…</button>}
+                <div className={cn(ACTIONS, "max-w-full min-w-0 flex-wrap gap-[0.1rem] [@container(max-width:460px)]:flex-[1_1_100%]")}>
+                  {files.askAgent && <button type="button" className={cn(GHOST_BUTTON, "min-h-7 px-2 max-[700px]:min-h-11")} data-testid="workspace-file-ask-agent" disabled={document.state !== "ready" && document.state !== "conflict"} onClick={() => editorRef.current?.askAgent()}>Ask agent…</button>}
                   {isMarkdown && (
                     <div className="flex items-center" role="group" aria-label="Markdown view">
                       {(["Source", "Preview"] as const).map((view) => {
