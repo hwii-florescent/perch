@@ -5410,6 +5410,13 @@ impl gpui::Render for Workspace {
         } else {
             TOGGLE_INSET
         };
+        let (sidebar_key, drawer_key) = {
+            let keymap = self.keymap(cx);
+            (
+                keymap.label("global.sidebar"),
+                keymap.label("global.drawer"),
+            )
+        };
         let toggle_sidebar = {
             let sidebar = self.sidebar.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -5455,7 +5462,13 @@ impl gpui::Render for Workspace {
                 .flex_none()
                 .w(px(self.chrome.sidebar()))
                 .child(shell::drags_window(shell::head().pl(px(inset))).child(
-                    shell::sidebar_toggle(tokens, false, needs, toggle_sidebar.clone()),
+                    shell::sidebar_toggle(
+                        tokens,
+                        false,
+                        needs,
+                        sidebar_key.clone(),
+                        toggle_sidebar.clone(),
+                    ),
                 ))
                 .child(body)
                 .child(shell::round_corners(tokens.backdrop))
@@ -5502,7 +5515,11 @@ impl gpui::Render for Workspace {
                         .gap_2()
                         .px_2()
                         .child(div().flex().items_center().gap(px(2.)).children(tabs))
-                        .child(shell::drawer_toggle(tokens, toggle_drawer.clone())),
+                        .child(shell::drawer_toggle(
+                            tokens,
+                            drawer_key.clone(),
+                            toggle_drawer.clone(),
+                        )),
                 )
                 .children(
                     drawer_browser
@@ -5593,6 +5610,7 @@ impl gpui::Render for Workspace {
                     tokens,
                     true,
                     needs,
+                    sidebar_key.clone(),
                     toggle_sidebar.clone(),
                 )),
             );
@@ -5609,7 +5627,11 @@ impl gpui::Render for Workspace {
                         .pl(px(4.))
                         .pr(px(8.)),
                 )
-                .child(shell::drawer_toggle(tokens, toggle_drawer.clone())),
+                .child(shell::drawer_toggle(
+                    tokens,
+                    drawer_key.clone(),
+                    toggle_drawer.clone(),
+                )),
             );
         }
         let mut area = shell::card(tokens)

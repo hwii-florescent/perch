@@ -384,15 +384,30 @@ fn icon_button(id: &'static str, tokens: Tokens) -> Stateful<Div> {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// The sidebar toggle. While the sidebar is collapsed, the count of chats that need you rides on
-/// it.
+/// A toggle's tooltip with the key that does the same (`Collapse sidebar (⌘B)`), as the web's.
+pub fn with_key(label: &str, key: Option<String>) -> String {
+    match key {
+        Some(key) => format!("{label} ({key})"),
+        None => label.to_string(),
+    }
+}
+
+/// The sidebar toggle, its tooltip naming its key (`key`). While the sidebar is collapsed, the count
+/// of chats that need you rides on it.
 pub fn sidebar_toggle(
     tokens: Tokens,
     collapsed: bool,
     needs: usize,
+    key: Option<String>,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let label = if collapsed {
+        "Expand sidebar"
+    } else {
+        "Collapse sidebar"
+    };
     let button = icon_button("sidebar-collapse-toggle", tokens)
+        .tooltip(gpui_shell::text_tooltip(with_key(label, key)))
         .child(panel_glyph(6., tokens.subtext))
         .on_click(move |_, window, cx| on_click(window, cx));
     if collapsed && needs > 0 {
@@ -420,12 +435,17 @@ pub fn sidebar_toggle(
     }
 }
 
-/// The drawer toggle.
+/// The drawer toggle, its tooltip naming its key (`key`).
 pub fn drawer_toggle(
     tokens: Tokens,
+    key: Option<String>,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     icon_button("workspace-tools-toggle", tokens)
+        .tooltip(gpui_shell::text_tooltip(with_key(
+            "Files and Git for this workspace",
+            key,
+        )))
         .child(panel_glyph(10., tokens.subtext))
         .on_click(move |_, window, cx| on_click(window, cx))
 }

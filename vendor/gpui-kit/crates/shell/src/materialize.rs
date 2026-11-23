@@ -138,6 +138,15 @@ use gpui_base::{
 mod components;
 mod text_view;
 
+/// PERCH: a string tooltip for a host's own element (`div().id(..).tooltip(text_tooltip(..))`), drawn
+/// as a script's `tooltip(text)` is.
+pub fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |_, cx| components::tooltip::label_view(text.clone(), cx)
+}
+
 use crate::{
     capability::is_openable_url,
     engine::ShellRuntime,

@@ -92,6 +92,12 @@ impl Render for TooltipLabel {
     }
 }
 
+/// PERCH: the same label for a host's own Rust controls (the window's panel toggles), through GPUI's
+/// `.tooltip()`, so every tooltip in the window looks alike.
+pub(in crate::materialize) fn label_view(text: SharedString, cx: &mut gpui::App) -> gpui::AnyView {
+    cx.new(|_| TooltipLabel { text }).into()
+}
+
 /// Wires the hover trigger, when the script asked for one.
 ///
 /// Takes the whole [`Behavior`] rather than the text so that an element with no

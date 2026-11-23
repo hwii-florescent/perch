@@ -13,7 +13,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! and `perch mod clone stock:sidebar` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md). Its markers (`data-reorder-group`/`data-reorder-id` for the drag, the test ids, the
 //! `session-row` and `project-row` slots) are kept stable for tests and legacy mods.
-import { cn, runCommand, segmentClass } from "@perch/sdk";
+import { cn, runCommand, segmentClass, tip } from "@perch/sdk";
 import { SidebarContent } from "./content.js";
 import { GearIcon } from "./icons.js";
 export default function Sidebar() {
@@ -27,7 +27,7 @@ export default function Sidebar() {
                     type: "button",
                     className: cn(segmentClass(), "w-full justify-end rounded-ui px-[0.9rem] py-[0.4rem] leading-none"),
                     "data-testid": "settings-gear",
-                    title: "Settings",
+                    title: tip("Settings", "global.settings"),
                     "aria-label": "Settings",
                     onClick: () => runCommand("app.settings"),
                     children: _jsx(GearIcon, { size: 18 })

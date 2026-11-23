@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { useNeedsYouCount } from "../attention";
 import { cn } from "../lib/cn";
 import { usePerchStore } from "../store";
+import { shortcutLabel } from "../keybinds";
 import { useIsMobileWidth } from "../responsive";
 import { StockView } from "./mod-root";
 import { ResizeHandle } from "./ResizeHandle";
@@ -120,7 +121,7 @@ function SidebarToggle() {
     <button
       type="button"
       className={cn(ICON_BUTTON, "relative")}
-      title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+      title={withKey(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar", "global.sidebar")}
       aria-label={sidebarCollapsed ? `Expand sidebar${needsYou ? `, ${needsYou} ${needsYou === 1 ? "chat needs" : "chats need"} you` : ""}` : "Collapse sidebar"}
       data-testid="sidebar-collapse-toggle"
       aria-pressed={!sidebarCollapsed}
@@ -137,12 +138,18 @@ function SidebarToggle() {
   );
 }
 
+/** A control's tooltip with the key that does the same (`"Collapse sidebar (⌘B)"`), as the SDK's `tip`. */
+function withKey(label: string, command: string): string {
+  const key = shortcutLabel(command);
+  return key ? `${label} (${key})` : label;
+}
+
 // The drawer holds Files and Git, so its toggle is a right-panel glyph.
 function DrawerToggle() {
   const tools = useWindowChrome((state) => state.tools);
   const toggleDrawer = useWindowChrome((state) => state.toggleDrawer);
   return (
-    <button type="button" className={ICON_BUTTON} title="Files and Git for this workspace" aria-label="Files and Git" data-testid="workspace-tools-toggle" aria-pressed={tools !== null} onClick={toggleDrawer}>
+    <button type="button" className={ICON_BUTTON} title={withKey("Files and Git for this workspace", "global.drawer")} aria-label="Files and Git" data-testid="workspace-tools-toggle" aria-pressed={tools !== null} onClick={toggleDrawer}>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
         <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
         <path d="M10 2.5v11" />

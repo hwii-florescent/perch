@@ -444,7 +444,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
             type="button"
             className={rowActionClass()}
             data-testid="workspace-chats-new"
-            title="New chat"
+            title={tip("New chat", "nests.scratchpad")}
             aria-label="New chat"
             onClick={() => {
               runCommand("quickchat.new");
@@ -730,7 +730,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
             type="button"
             className={cn(segmentClass(), "gap-1 px-[0.6rem] text-[0.72rem] font-medium min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:min-h-[2.75rem] [@media(max-width:700px)]:px-[0.65rem]")}
             data-testid="workspace-add-project"
-            title="Add project"
+            title={tip("Add project", "nests.addBirdhouse")}
             aria-label="Add project"
             onClick={() => { setAddHostId(activeHostId); setAddOpen((open) => !open); }}
           >
