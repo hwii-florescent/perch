@@ -51,7 +51,8 @@ it("confirms a frozen Run target; cancelling creates nothing", async () => {
   await act(async () => usePerchStore.setState({ serverInfo: { capabilities: ["fs.search", "workspace.run.v1"] } as never }));
   type("> printf hello");
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  expect(document.querySelector('[data-testid="confirm-dialog"]')?.textContent).toContain("Folder: /project");
+  const asked = document.querySelector('[data-testid="confirm-dialog"]')?.textContent;
+  for (const part of ["Host: This computer", "Folder: /project", "printf hello"]) expect(asked).toContain(part);
   expect(run).not.toHaveBeenCalled();
   act(() => document.querySelector<HTMLButtonElement>('[data-testid="confirm-cancel"]')!.click());
   expect(run).not.toHaveBeenCalled();
@@ -64,6 +65,23 @@ it("confirms a frozen Run target; cancelling creates nothing", async () => {
   expect(run).toHaveBeenCalledExactlyOnceWith("w", "printf hello");
   await act(async () => fail(new Error("unknown outcome")));
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("unknown outcome");
+});
+it("names a remote workspace's host in the Run confirmation and runs there only once accepted", async () => {
+  await act(async () => usePerchStore.setState({
+    activeHostId: "box", activeWorkspaceId: "r", workspaces: [{ id: "r", hostId: "box", path: "/srv/app" }] as never,
+    hosts: [{ id: "box", name: "devbox" }] as never, workspaceCapabilitiesByHost: { box: ["workspace.run.v1"] },
+  }));
+  await act(async () => root.render(<Navigator open={false} onClose={close} />));
+  await act(async () => root.render(<Navigator open onClose={close} />));
+  type("> make");
+  act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  const asked = document.querySelector('[data-testid="confirm-dialog"]')?.textContent;
+  for (const part of ["Host: devbox", "Folder: /srv/app", "make"]) expect(asked).toContain(part);
+  expect(asked).not.toContain("This computer");
+  expect(run).not.toHaveBeenCalled();
+  run.mockResolvedValue("run-x");
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')!.click());
+  expect(run).toHaveBeenCalledExactlyOnceWith("r", "make");
 });
 it("cancels pending debounce on close and never searches an older peer", async () => {
   type("Example");

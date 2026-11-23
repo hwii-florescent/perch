@@ -27,12 +27,41 @@ export function saveProjectCommands(projectId: string, commands: string[]): Prom
   });
 }
 
+/** How long a lost remote Run reply waits for its host to come back and list its sessions. */
+const RECONCILE_MS = 120_000;
+
+/** A remote Run whose reply was lost: it ran exactly when the host's session list, read after the host returns, holds
+ * its deterministic session `run-<requestId>`. Nothing is resent; with no answer in time the outcome stays unknown. */
+function reconcileLostRun(hostId: string, requestId: string): Promise<string> {
+  const sessionId = `run-${requestId}`;
+  return new Promise((resolve, reject) => {
+    let away = false;
+    let back = false;
+    const timer = setTimeout(() => finish(new Error("Run outcome is unknown: the host has not come back. Check its terminals before running again.")), RECONCILE_MS);
+    const off = socket.onMessage((message) => {
+      if (message.type === "host.info" && message.hostId === hostId) {
+        if (message.state !== "connected") away = true;
+        else if (away) back = true;
+      } else if (message.type === "session.list" && back) {
+        if (message.sessions.some((session) => session.id === sessionId)) finish(undefined, sessionId);
+        else finish(new Error("Run was not started on the host; nothing ran."));
+      }
+    });
+    function finish(error?: Error, id?: string) {
+      clearTimeout(timer); off();
+      if (error) reject(error); else resolve(id!);
+    }
+  });
+}
+
 export function runInWorkspace(workspaceId: string, command: string): Promise<string> {
   const state = usePerchStore.getState();
   const workspace = state.workspaces.find((w) => w.id === workspaceId);
-  if (!socket.connected || !workspace || workspace.hostId !== "local" || !state.serverInfo?.capabilities?.includes("workspace.run.v1")) {
-    return Promise.reject(new Error("Run needs a connected local workspace and an updated core."));
+  const capabilities = workspace?.hostId === "local" ? state.serverInfo?.capabilities : state.workspaceCapabilitiesByHost?.[workspace?.hostId ?? ""];
+  if (!socket.connected || !workspace || !capabilities?.includes("workspace.run.v1")) {
+    return Promise.reject(new Error("Run needs a connected workspace whose core supports it."));
   }
+  const hostId = workspace.hostId;
   const requestId = newId();
   return new Promise((resolve, reject) => {
     const unknown = () => finish(new Error("Run outcome is unknown. Check the workspace’s terminals before running again."));
@@ -40,7 +69,10 @@ export function runInWorkspace(workspaceId: string, command: string): Promise<st
     const off = socket.onMessage((reply) => {
       if (!("requestId" in reply) || reply.requestId !== requestId) return;
       if (reply.type === "workspace.run.started") finish(undefined, reply.sessionId);
-      else if (reply.type === "error") finish(new Error(reply.message));
+      else if (reply.type === "error" && reply.code === "remote_outcome_unknown" && hostId !== "local") {
+        clearTimeout(timer); off(); offConnection();
+        reconcileLostRun(hostId, requestId).then(resolve, reject);
+      } else if (reply.type === "error") finish(new Error(reply.message));
     });
     const offConnection = socket.onConnectionChange((connected) => { if (!connected) unknown(); });
     function finish(error?: Error, sessionId?: string) {

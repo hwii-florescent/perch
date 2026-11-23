@@ -59,6 +59,7 @@ pub struct UnconfirmedStop {
 
 struct Pending {
     host: String,
+    kind: Kind,
     conn: String,
     tx: Outbox,
     request_id: String,
@@ -556,6 +557,7 @@ impl HubManager {
         object.insert("requestId".into(), json!(id));
         let pending = Pending {
             host: host.clone(),
+            kind,
             conn: conn.to_string(),
             tx: tx.clone(),
             request_id: request_id.to_string(),
@@ -752,6 +754,19 @@ impl HubManager {
         let pending = {
             let mut requests = self.runtime_relay.pending.lock().unwrap();
             match requests.get(request_id) {
+                // A Run opens and releases its own creation view under the
+                // Run's id before it answers; those replies are the remote's
+                // alone and must not settle the Run.
+                Some(pending)
+                    if pending.host == host
+                        && pending.kind == Kind::Run
+                        && !matches!(
+                            message,
+                            ServerMessage::WorkspaceRunStarted { .. } | ServerMessage::Error { .. }
+                        ) =>
+                {
+                    return true
+                }
                 Some(pending) if pending.host == host => requests.remove(request_id),
                 _ => None,
             }
@@ -1114,6 +1129,41 @@ mod tests {
                "lastTransitionMs": 1, "lastActivityMs": 1, "revision": 1, "transitionSequence": 1})
     }
 
+    /// A remote session nothing has run in yet is left out of the remote's list; after a
+    /// (re)connect the hub still routes its shell panes from the ids it asked for, and lists it
+    /// to no one.
+    #[tokio::test]
+    async fn a_session_the_remote_does_not_list_still_routes_its_panes() {
+        let mut remote = relayed();
+        let request: C = serde_json::from_str(SESSION_LIST_REQUEST).unwrap();
+        assert!(matches!(
+            request,
+            C::SessionList {
+                with_unlisted: true
+            }
+        ));
+        remote
+            .hub
+            .handle_remote_message(
+                "a",
+                "remote",
+                &json!({"type": "session.list", "sessions": [], "unlistedSessionIds": ["quiet"]})
+                    .to_string(),
+            )
+            .await;
+        assert!(remote.hub.remote_sessions_snapshot().is_empty());
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        assert!(route(
+            &remote.hub,
+            "c",
+            &tx,
+            json!({"type": "terminal.open", "requestId": "open", "sessionId": "quiet",
+                "paneId": "p", "viewId": "v", "cols": 80, "rows": 24, "hostId": "a"})
+        ));
+        assert_eq!(sent(&mut remote.ws)["sessionId"], "quiet");
+        assert!(rx.try_recv().is_err(), "nothing refused");
+    }
+
     #[tokio::test]
     async fn qualified_or_unknown_runtime_requests_never_reach_local_handlers() {
         let Remote { hub, mut ws, .. } = relayed();
@@ -1181,6 +1231,18 @@ mod tests {
             &tx,
             json!({"type": "terminal.open", "requestId": "r",
             "sessionId": "s", "paneId": "p", "viewId": "v", "cols": 80, "rows": 24, "hostId": "a"})
+        ));
+        assert_eq!(next(&mut rx)["code"], "remote_unavailable");
+        assert!(ws.try_recv().is_err());
+        // A Run for a host that relays terminals but does not own Run is refused here, never
+        // forwarded and never run on this computer.
+        let Remote { hub, mut ws, .. } = connected(&["runtime.relay.v1"]);
+        assert!(route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "workspace.run", "requestId": "0b7c1c5e-8f43-4c5e-9a43-0c0a5f8b1d2e",
+            "workspaceId": qualify("a", "w"), "command": "make"})
         ));
         assert_eq!(next(&mut rx)["code"], "remote_unavailable");
         assert!(ws.try_recv().is_err());
@@ -1426,6 +1488,15 @@ mod tests {
             (run["requestId"].as_str(), run["workspaceId"].as_str()),
             (Some(id), Some("w"))
         );
+        // The remote's own creation view answers under the Run's id first; it
+        // neither reaches the browser nor settles the Run.
+        assert!(reply(
+            &hub,
+            "a",
+            json!({"type": "agent.terminal.opened", "requestId": id, "terminalId": "t",
+            "replay": "", "status": status()})
+        ));
+        assert!(rx.try_recv().is_err());
         // The same UUID again while in flight is not sent twice.
         assert!(route(
             &hub,

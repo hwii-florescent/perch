@@ -208,7 +208,9 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
         ClientMessage::SessionSubscribe { session_id } => {
             session::handle_session_subscribe(state, raw_text, session_id)
         }
-        ClientMessage::SessionList {} => session::handle_session_list(state),
+        ClientMessage::SessionList { with_unlisted } => {
+            session::handle_session_list(state, with_unlisted)
+        }
         ClientMessage::BrowserHistoryRecord {
             ref url,
             ref title,

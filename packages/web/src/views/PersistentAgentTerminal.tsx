@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "r
 import type { AgentLifecycleStatus } from "@perch/shared";
 import { usePerchStore } from "../store";
 import { socket } from "../ws";
-import { openAgentTerminal, sizedByOtherDevice, takeBackAllSizes } from "../agentTerminals";
+import { agentHostLost, openAgentTerminal, readAgentLifecycle, sizedByOtherDevice, takeBackAllSizes } from "../agentTerminals";
 import { createPerchTerminal, onTerminalInput, type PerchTerminal } from "../xtermSetup";
 import { useTerminalSearch } from "../terminalSearch";
 import { TerminalSearchBar } from "../components/TerminalSearchBar";
@@ -33,8 +33,17 @@ interface ViewState {
   pending: boolean;
   error: string | null;
   exitCode: number | null;
+  /** The remote host went away since this view attached: it is read-only until the agent's state is read again. */
+  stale: boolean;
+  /** What that read found, when it is not a plain reattach. */
+  notice: string | null;
+  /** A different process now runs the agent: its incarnation, attached only on a person's click. */
+  changed: string | null;
 }
-const OPENING: ViewState = { terminalId: null, status: null, controlling: false, resizing: false, writable: false, shared: false, pending: false, error: null, exitCode: null };
+const OPENING: ViewState = { terminalId: null, status: null, controlling: false, resizing: false, writable: false, shared: false, pending: false, error: null, exitCode: null, stale: false, notice: null, changed: null };
+
+/** Where a view's agent runs: its host, and the process a reattach expects. */
+interface AgentTarget { hostId: string; expectedIncarnation?: string }
 
 /** One agent terminal and its connection, kept across unmounts
  * (`terminalKeeper.ts`). */
@@ -45,8 +54,9 @@ class AgentView extends KeptTerminal<ViewState> {
   private binding: ReturnType<typeof openAgentTerminal>;
   private stop: () => void;
 
-  constructor(sessionId: string, agent: string, container: HTMLElement) {
+  constructor(sessionId: string, agent: string, container: HTMLElement, target: AgentTarget) {
     super(OPENING, container);
+    const remote = target.hostId !== "local";
     let attachedId: string | null = null;
     let replayDone = false;
     let ownsInput = false;
@@ -74,7 +84,7 @@ class AgentView extends KeptTerminal<ViewState> {
     };
     created.term.options.disableStdin = true;
     const updateInput = () => {
-      this.inputId = !this.disposed && replayDone && (sharedInput || ownsInput) && !exited ? attachedId : null;
+      this.inputId = !this.disposed && !this.state.stale && replayDone && (sharedInput || ownsInput) && !exited ? attachedId : null;
       created.term.options.disableStdin = this.inputId === null;
       this.set({ writable: this.inputId !== null });
       if (this.inputId && (sharedInput ? ownsResize : ownsInput) && responses) {
@@ -91,7 +101,8 @@ class AgentView extends KeptTerminal<ViewState> {
       // send replies to history replay, or let passive views answer twice.
       else if (replayDone && !user && (initialControl || claimingResize || (sharedInput && !this.state.status?.resizeOwner)) && !exited && responses.length + data.length <= 2048) responses += data;
     });
-    const advertised = usePerchStore.getState().serverInfo?.capabilities?.includes("terminal.sharedInput") === true;
+    const perch = usePerchStore.getState();
+    const advertised = (remote ? perch.workspaceCapabilitiesByHost[target.hostId] : perch.serverInfo?.capabilities)?.includes("terminal.sharedInput") === true;
     sharedInput = advertised && input.tracksUserInput;
     this.set({ shared: sharedInput, ...(advertised && !input.tracksUserInput ? { error: "Shared typing is unavailable in this terminal version. Use Take control." } : {}) });
     const claimUnownedResize = async () => {
@@ -126,6 +137,7 @@ class AgentView extends KeptTerminal<ViewState> {
       },
       () => ({ cols: created.term.cols, rows: created.term.rows }),
       sharedInput,
+      target,
     );
     this.binding = opened;
     opened.ready.then(async () => {
@@ -146,7 +158,22 @@ class AgentView extends KeptTerminal<ViewState> {
       created.term.options.disableStdin = true;
       this.set({ controlling: false, writable: false, exitCode: message.code });
     });
-    this.stop = () => { opened.release(); input.dispose(); stopExit(); created.dispose(); };
+    // A remote host going away voids this view's leases and its stream: it turns read-only, and nothing is typed,
+    // sized or reopened until the agent's state is read again (`PersistentAgentTerminal`).
+    const stopHost = remote ? usePerchStore.subscribe((state, previous) => {
+      if (previous.hostStates[target.hostId]?.state !== "connected" || state.hostStates[target.hostId]?.state === "connected" || this.disposed) return;
+      ownsInput = false;
+      ownsResize = false;
+      this.set({ stale: true, notice: null, changed: null, controlling: false, resizing: false });
+      updateInput();
+      agentHostLost(target.hostId);
+    }) : () => {};
+    this.stop = () => { opened.release(); input.dispose(); stopExit(); stopHost(); created.dispose(); };
+  }
+
+  /** The reconnect read found something other than this same process alive. */
+  reconciled(patch: Pick<ViewState, "notice" | "changed"> & { status?: AgentLifecycleStatus }) {
+    this.set(patch);
   }
 
   /** A phone shows this terminal: it holds the PTY's size until the returned function (`agentTerminals.ts`). */
@@ -188,17 +215,23 @@ class AgentView extends KeptTerminal<ViewState> {
 const keyOf = (sessionId: string, agent: string) => `agent\0${sessionId}\0${agent}`;
 
 
-export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose }: {
+export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose, hostId: owner }: {
   sessionId: string; agent: string; cliError?: string | null; onClose?: () => void;
+  /** The host the agent runs on, as the caller resolved it; else the session's. */
+  hostId?: string;
 }) {
   const connected = usePerchStore((state) => state.connected);
+  const hostId = usePerchStore((state) => owner ?? state.sessions.find((session) => session.id === sessionId)?.hostId ?? "local");
+  const hostUp = usePerchStore((state) => hostId === "local" || state.hostStates[hostId]?.state === "connected");
+  // The process a reattach names, so it attaches to exactly that one and never starts another.
+  const [expected, setExpected] = useState<string | undefined>(undefined);
   // Under a borrowing surface (an overlay, a peek) the kept terminal moves here and back, never a second copy.
   const borrow = useContext(BorrowTerminals);
   const container = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<AgentView | null>(null);
   const [restart, setRestart] = useState(0);
   const [fileDrop, setFileDrop] = useState<FileDropNotice>(null);
-  const { terminalId, status, controlling, resizing, writable, shared, pending, error, exitCode } = useSyncExternalStore(
+  const { terminalId, status, controlling, resizing, writable, shared, pending, error, exitCode, stale, notice, changed } = useSyncExternalStore(
     view?.subscribe ?? noSubscription, view?.getState ?? openingState,
   );
   const search = useTerminalSearch(view?.created.term ?? null);
@@ -207,7 +240,7 @@ export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose }:
   useEffect(() => {
     if (!connected || !container.current) return;
     const surface = container.current;
-    const shown = showTerminal(keyOf(sessionId, agent), sessionId, surface, () => new AgentView(sessionId, agent, surface), { borrow });
+    const shown = showTerminal(keyOf(sessionId, agent), sessionId, surface, () => new AgentView(sessionId, agent, surface, { hostId, expectedIncarnation: expected }), { borrow });
     setView(shown.view);
     // A phone takes the size of the terminal it shows, and gives it back when it stops showing it.
     const leavePhone = isTouchPhone() ? shown.view.showOnPhone() : undefined;
@@ -218,12 +251,41 @@ export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose }:
       (text) => { shown.view.created.term.paste(text); shown.view.created.term.focus(); }, setFileDrop,
     );
     return () => { leavePhone?.(); stopDrop(); stopPaste(); shown.hide(); };
-  }, [connected, sessionId, agent, restart, borrow]);
+  }, [connected, sessionId, agent, restart, borrow, hostId, expected]);
 
   function startOver() {
     forgetTerminal(keyOf(sessionId, agent));
+    setExpected(undefined);
     setRestart((value) => value + 1);
   }
+
+  /** Attach to the process `incarnation` names, and only that one: a new view whose replay repaints the screen. */
+  function reattach(incarnation: string) {
+    forgetTerminal(keyOf(sessionId, agent));
+    setExpected(incarnation);
+    setRestart((value) => value + 1);
+  }
+
+  // Back from a remote host's absence: read the agent's state (perchd's answer), then attach only to the same process.
+  // A different process, an ended one or an unknown state stays read-only and says so; the next host event reads again.
+  useEffect(() => {
+    if (!view || !stale || !hostUp || hostId === "local") return;
+    let cancelled = false;
+    const shown = view.getState().status;
+    readAgentLifecycle(sessionId, agent, shown?.key.workspaceId).then((now) => {
+      if (cancelled) return;
+      const was = shown?.runtimeIncarnation;
+      if (now.runtimeState === "alive" && was && now.runtimeIncarnation === was) reattach(was);
+      else if (now.runtimeState === "alive" && now.runtimeIncarnation) view.reconciled({ changed: now.runtimeIncarnation, notice: "A different process now runs this agent. Attach to see it." });
+      else if (now.runtimeState === "exited") view.reconciled({ status: now, changed: null, notice: now.state === "sleeping" ? null : "This agent's process ended while the host was away." });
+      else view.reconciled({ changed: null, notice: "This agent's state is unknown. It is read again when the host reconnects." });
+    }).catch((reason: Error) => {
+      if (!cancelled) view.reconciled({ changed: null, notice: `This agent's state is unknown (${reason.message}). It is read again when the host reconnects.` });
+    });
+    return () => { cancelled = true; };
+    // reattach reads only stable ids; the host's return is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, stale, hostUp, hostId, sessionId, agent]);
 
   // The agent and the shell it runs in have both exited (the user left the
   // shell): the session is done, so close it like its tab's ×, with no banner,
@@ -242,14 +304,17 @@ export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose }:
   // without making the other screens read-only; the desktop has the take-back notice instead.
   // A phone holds the size of this computer's terminal: the notice offers it back, in place of "Fit here".
   const phoneSized = !isMobile && shared && !resizing && !!terminalId && sizedByOtherDevice(status);
-  const label = !connected ? "Reconnecting…" : phoneSized ? null : sleeping || exitCode !== null ? null : error && !terminalId ? "Agent unavailable" : !status ? "Opening agent…" : controlling ? null : shared ? (isMobile ? "Shared terminal" : null) : status.inputOwner ? "Another view is typing in this agent" : "Viewing agent";
+  const label = !connected ? "Reconnecting…" : stale ? (notice ?? (hostUp ? "Checking this agent's state…" : "The host is disconnected. This view is read-only; the agent's state is unknown.")) : phoneSized ? null : sleeping || exitCode !== null ? null : error && !terminalId ? "Agent unavailable" : !status ? "Opening agent…" : controlling ? null : shared ? (isMobile ? "Shared terminal" : null) : status.inputOwner ? "Another view is typing in this agent" : "Viewing agent";
   const controls: Omit<AgentControlProps, "part"> = {
     agent,
     label,
     connected,
     pending,
     onRetry: !terminalId && error && connected ? startOver : null,
-    control: terminalId && status && !controlling && (isMobile || !shared)
+    control: changed
+      ? { label: "Attach", disabled: !connected || !hostUp, onClick: () => reattach(changed) }
+      : stale ? null
+      : terminalId && status && !controlling && (isMobile || !shared)
       ? { label: pending ? (shared ? "Fitting…" : "Taking control…") : shared ? "Fit here" : "Take control", disabled: pending || !connected, onClick: () => void view?.takeControl() }
       : null,
     error: error || cliError || null,

@@ -18,7 +18,8 @@ import { AgentPane } from "../views/AgentPane";
 import { TerminalView } from "../views/Terminal";
 import { usePerchStore } from "../store";
 import { useFileTabs } from "../fileTabs";
-import { closeWorkspaceTerminal, listWorkspaceTerminals } from "../workspaceTerminals";
+import { closeWorkspaceTerminal, listWorkspaceTerminals, terminalErrorCode } from "../workspaceTerminals";
+import { newId } from "../ids";
 import { forgetTerminal } from "../terminalKeeper";
 import { shellTerminalKey } from "../views/PersistentTerminal";
 import {
@@ -253,16 +254,30 @@ function applyDefaultLayout(api: DockviewApi) {
 
 /** A closed terminal pane's shell ends with it; only switching sessions keeps
  * a pane's shell running out of view. */
-function endPaneShell(paneId: string): void {
-  const sessionId = usePerchStore.getState().sessionId;
-  if (!sessionId) return;
+/** Ends the shell a closing pane shows, on the host its session runs on; resolves whether the panel may go. A close
+ * that fails or whose outcome is unknown keeps the panel and its shell visible. */
+async function endPaneShell(paneId: string): Promise<boolean> {
+  const { sessionId, sessions } = usePerchStore.getState();
+  if (!sessionId) return true;
+  const hostId = sessions.find((session) => session.id === sessionId)?.hostId ?? "local";
+  try {
+    const row = (await listWorkspaceTerminals(sessionId, hostId)).find((candidate) => candidate.paneId === paneId);
+    if (row) await closeWorkspaceTerminal(sessionId, row.id, { hostId, expectedIncarnation: row.runtimeIncarnation });
+  } catch (error) {
+    // Shown, never retried: the pane stays and closing it again reads the shell's state first.
+    const unknown = terminalErrorCode(error) === "remote_outcome_unknown";
+    const id = `shell-close:${sessionId}:${paneId}`;
+    usePerchStore.setState((state) => ({ toasts: [...state.toasts.filter((toast) => toast.sessionId !== id), {
+      id: newId(), sessionId: id, kind: "usage" as const, level: unknown ? "warning" as const : "error" as const, timeout: 60_000,
+      title: unknown ? "Closing the shell was not confirmed" : "The shell was not closed",
+      body: unknown
+        ? "It may still be running, so its pane stays open. Close it again once the host is back."
+        : `${(error as Error).message}. Its pane stays open.`,
+    }] }));
+    return false;
+  }
   forgetTerminal(shellTerminalKey(sessionId, paneId));
-  listWorkspaceTerminals(sessionId)
-    .then((rows) => {
-      const row = rows.find((candidate) => candidate.paneId === paneId);
-      return row && closeWorkspaceTerminal(sessionId, row.id);
-    })
-    .catch((error: Error) => console.warn("[perch] could not end the closed pane's shell:", error.message));
+  return true;
 }
 
 export function DockviewShell({ primaryHidden = false }: { primaryHidden?: boolean }) {

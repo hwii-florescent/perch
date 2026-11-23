@@ -1966,8 +1966,8 @@ declare module "@perch/sdk" {
     sessions: NavigatorSession[];
     currentSessionId: string | null;
     connected: boolean;
-    /** The focused workspace (file search and `>` commands run there). */
-    workspace: { id: string; path: string } | null;
+    /** The focused workspace (file search and `>` commands run there); `host` names a remote one's host. */
+    workspace: { id: string; path: string; host?: string } | null;
     supportsSearch: boolean;
     /** An empty query lists this viewer's recent files (`actions.searchFiles("")`). */
     supportsRecent?: boolean;

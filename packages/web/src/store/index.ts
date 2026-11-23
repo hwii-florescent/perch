@@ -2469,7 +2469,7 @@ export function handleServerMessage(msg: ServerMessage): void {
     }
     case "terminal.data": {
       // Bypass zustand entirely - see terminalBus.ts.
-      emitTerminalData(msg.terminalId, msg.data);
+      emitTerminalData(msg.terminalId, msg.data, msg.viewId);
       break;
     }
     case "terminal.exit": {

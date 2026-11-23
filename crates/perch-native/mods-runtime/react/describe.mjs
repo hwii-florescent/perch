@@ -334,6 +334,12 @@ function boxStyle(computed, report, viewport = null) {
     if (value === "hidden" || value === "clip") s[axis] = "hidden";
     else if (value === "auto" || value === "scroll") s[axis] = "scroll";
   }
+  // CSS computes a `visible` axis to `auto` when the other axis is hidden, scroll or auto, and a scroll container's
+  // automatic minimum size is 0: a horizontal strip in a fixed-height row shrinks to the row instead of growing to its
+  // tallest child. The engine's layout keeps `visible` as it is, so the axis is clipped here (it never scrolls).
+  const boxed = (value) => value === "hidden" || value === "auto" || value === "scroll";
+  if (boxed(v["overflow-x"]) && !s.overflow_y) s.overflow_y = "hidden";
+  if (boxed(v["overflow-y"]) && !s.overflow_x) s.overflow_x = "hidden";
   if (v.visibility === "hidden" || v.visibility === "collapse") s.visibility = "invisible";
 
   const bg = v["background-color"];
@@ -1027,6 +1033,13 @@ function describeNode(element, entry, ctx, anc, flags) {
       const lineHeight = Math.round(lineHeightPx(computed.values, ctx.measure) * 1000) / 1000;
       kids[i] = { kind: "div", style: { text_size: Math.round(size * scale * 1000) / 1000, line_height: `${lineHeight}px` }, tokens: {}, children: [run] };
     }
+  }
+  // A button's content is centred in the box it is given (WebKit lays a button's content out in an anonymous flex box),
+  // so a button taller than its text (`min-h-7`, a touch target) keeps the text mid-height. A block starts it at the top.
+  if (tag === "button" && !style.display && kids.length > 0 && kids.every((k) => k.kind === "text") && (style.h !== undefined || style.min_h !== undefined)) {
+    style.display = "flex";
+    style.flex_direction = "col";
+    style.justify = "center";
   }
   node.children = kids;
   return node;

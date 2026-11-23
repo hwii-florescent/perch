@@ -1472,8 +1472,13 @@ pub enum ClientMessage {
         host_id: Option<String>,
     },
 
-    #[serde(rename = "session.list")]
-    SessionList {},
+    #[serde(rename = "session.list", rename_all = "camelCase")]
+    SessionList {
+        /// Sent by a hub: the reply also names this core's sessions the list leaves out
+        /// (`unlistedSessionIds`), so the hub can route them. Older cores ignore it.
+        #[serde(default)]
+        with_unlisted: bool,
+    },
 
     /// Ask for the current `attention.snapshot` (capability `attention.v1`).
     #[serde(rename = "attention.list")]
@@ -2820,7 +2825,13 @@ pub enum ServerMessage {
     SessionCreated { session_id: String },
 
     #[serde(rename = "session.list", rename_all = "camelCase")]
-    SessionList { sessions: Vec<SessionSummary> },
+    SessionList {
+        sessions: Vec<SessionSummary>,
+        /// Only for a hub that asked (`withUnlisted`): ids of sessions not listed because nothing
+        /// has run in them yet. The hub routes their panes and shows them to no one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unlisted_session_ids: Option<Vec<String>>,
+    },
 
     #[serde(rename = "session.updated", rename_all = "camelCase")]
     SessionUpdated { session: SessionSummary },

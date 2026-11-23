@@ -244,6 +244,22 @@ impl Sidebar {
     /// [`Update::Requested`]), so a split or a tab would never show it.
     pub fn launch(&mut self, provider: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let target = self.nav.new_session_target(&self.model, false);
+        self.launch_at(target, provider, cx)
+    }
+
+    /// Start `provider` beside the session being looked at, for a split: in Quickchat when that
+    /// session is a Quickchat, else as [`Self::launch`].
+    pub fn launch_beside(&mut self, provider: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let target = self.nav.split_target(&self.model);
+        self.launch_at(target, provider, cx)
+    }
+
+    fn launch_at(
+        &mut self,
+        target: crate::actions::NewSession,
+        provider: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         if target.host_id != crate::sidebar::LOCAL {
             return Err("A session started on another computer is not opened here.".into());
         }

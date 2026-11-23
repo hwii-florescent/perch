@@ -767,7 +767,8 @@ mod tests {
         std::fs::write(&launcher, super::LAUNCHER).unwrap();
         std::fs::write(
             &executable,
-            "#!/bin/sh\nrole=tui; [ \"$1\" = app-server ] && role=server\nprintf '%s\\n' \"$$\" \"$@\" > \"$PERCH_TEST_OUT/$role\"\nsleep 5\n",
+            // Written whole and then renamed: a reader under load never sees half the arguments.
+            "#!/bin/sh\nrole=tui; [ \"$1\" = app-server ] && role=server\nprintf '%s\\n' \"$$\" \"$@\" > \"$PERCH_TEST_OUT/.$role\" && mv \"$PERCH_TEST_OUT/.$role\" \"$PERCH_TEST_OUT/$role\"\nsleep 5\n",
         )
         .unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();

@@ -394,11 +394,27 @@ without another viewer's correlation ID. Pending resource requests are bounded
 by count/bytes/time; disconnect reports an unknown outcome, never a retry.
 Remote cores retain their own UUIDs and own all resource authorization/storage.
 
-Remote media/downloads, background worktree jobs, attention and the new owned
-shell/provider-runtime families remain unadvertised. File tabs remain open on
-an unconfirmed canonical close. Resource reconnect reads durable drafts before
-resubmitting; it is not proof of runtime start/stop reconciliation. Full remote
-workspace ownership remains the target; nothing remote may fall back locally.
+Owned remote runtimes (`hub/runtime.rs`): persistent shells, provider terminals, their
+control leases and Run run in the remote core's perchd. The hub relays them only to a host that
+advertises `runtime.relay.v1` (and `workspace.run.v1` for Run), routed by a `hostId` that must
+match the session's route or by a qualified `remote:` terminal/workspace id, never to a local
+handler. Mutations are sent once. Input is never queued: a per-host 256 KiB budget, and
+`input_not_delivered` past it or while the host is away. A disconnect answers in-flight requests
+`remote_outcome_unknown` and keeps closes/stops as unconfirmed (in memory) until a read settles
+them. A reconnect re-attach names the perchd incarnation it expects and can only attach
+(`runtime_exited`, `runtime_incarnation_changed`), so it never launches. Every browser behind
+the hub is one client to the remote, so the hub keeps views and leases per browser connection.
+The hub learns a remote session's route from the host's `session.list`; it asks with
+`withUnlisted`, so the reply also names sessions not listed yet (neither messages nor CLI
+activity), which the hub routes after a reconnect or restart but shows to no one. Background worktree jobs relay per host (`worktree.job`, qualified job ids);
+remote media and downloads stream through the hub as 1 MiB `fs.content.read` chunks
+(`fs.content.v1`, 256 MiB per response, pinned to the first chunk's version), and OS-default
+opening stays local-only. Attention is not relayed. File tabs remain open on an unconfirmed
+canonical close; a lost save acknowledgement is settled by reading the file, never by writing
+again. The tunnel's remote command is `cat` on a stdin the hub holds open, so it ends with
+the tunnel (sshd closes a dropped session's stdin but sends no hangup to a command without a pty). Loopback and localhost-SSH checks cover this
+([evidence](evidence/remote-runtime-2026-11.md)); a real Linux host (D3) is unproven. Nothing
+remote may fall back locally.
 `perchd connect` exists, but alone is not a remote workspace service.
 `machine.rs` (Settings > Hosts "Check machine" / "Install perch-core") probes a computer over the same ssh path and installs the
 headless core at `~/.local/bin/perch-core`; the hub's auto-start runs it. See DECISIONS "Add machine".

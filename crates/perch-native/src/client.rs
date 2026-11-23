@@ -563,7 +563,7 @@ impl Connection {
         self.send(json!({"type": "session.list"})).await?;
         let sessions = self
             .reply(None, |m| match m {
-                ServerMessage::SessionList { sessions } => Some(sessions.clone()),
+                ServerMessage::SessionList { sessions, .. } => Some(sessions.clone()),
                 _ => None,
             })
             .await?;

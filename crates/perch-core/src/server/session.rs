@@ -740,6 +740,14 @@ pub(super) fn handle_session_resume(state: &Arc<ConnState>, session_id: String) 
                 .send(status_message(get_status(&row.cwd, None)));
             notify_session_updated(&state.app, &session_id);
         }
+        // A session a remote owns has no row here: resuming it is viewing it
+        // there (the client's next session.subscribe is forwarded), never a
+        // new local session in its place.
+        _ if state.app.hub.route_for_session(&session_id).is_some() => {
+            let _ = state
+                .out_tx
+                .send(ServerMessage::SessionCreated { session_id });
+        }
         _ => {
             // Unknown/stale id (fresh machine, cleared DB, server
             // restart lost it — shouldn't happen since we read from
@@ -765,7 +773,7 @@ pub(super) fn handle_session_subscribe(state: &Arc<ConnState>, raw_text: &str, s
     set_active_session(state, &session_id);
 }
 
-pub(super) fn handle_session_list(state: &Arc<ConnState>) {
+pub(super) fn handle_session_list(state: &Arc<ConnState>, with_unlisted: bool) {
     let mut sessions = local_sessions_snapshot(&state.app);
     // Append remote sessions (tagged with their host_id), sorted by
     // host then by createdAt desc within each host.
@@ -776,8 +784,18 @@ pub(super) fn handle_session_list(state: &Arc<ConnState>) {
             .then(b.created_at.cmp(&a.created_at))
     });
     sessions.extend(remote);
+    // A hub routes sessions it is not shown: their shell panes open before anything has run.
+    let unlisted_session_ids = with_unlisted.then(|| {
+        state.app.db.unlisted_session_ids().unwrap_or_else(|e| {
+            tracing::warn!("unlisted session ids: {e}");
+            Vec::new()
+        })
+    });
     // Direct send — not recorded into the ring buffer.
-    let _ = state.out_tx.send(ServerMessage::SessionList { sessions });
+    let _ = state.out_tx.send(ServerMessage::SessionList {
+        sessions,
+        unlisted_session_ids,
+    });
 }
 
 pub(super) fn handle_commands_list(state: &Arc<ConnState>, raw_text: &str, session_id: &str) {

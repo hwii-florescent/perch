@@ -196,7 +196,11 @@ fn is_not_working_tree_error(message: &str) -> bool {
 /// herdr's `noninteractive_process::command`).
 async fn run_git(args: &[&str], timeout: Duration) -> Result<String, String> {
     let mut cmd = Command::new("git");
-    cmd.args(args)
+    // As `GitService`: a repository's own `core.fsmonitor` must not run because Perch listed its
+    // worktrees, and a status refresh must not write the index (that runs `post-index-change`).
+    cmd.args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let fut = cmd.output();
@@ -1657,6 +1661,31 @@ prunable stale
         (root, repo)
     }
 
+    #[tokio::test]
+    async fn the_dirty_check_runs_none_of_the_repositorys_own_programs() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, repo) = repo("own-programs");
+        let marker = root.join("ran");
+        let script = root.join("touch.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho \"$0\" >> '{}'\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(&repo, &["config", "core.fsmonitor", s(&script)]);
+        let hook = repo.join(".git/hooks/post-index-change");
+        std::fs::copy(&script, &hook).unwrap();
+        std::fs::write(repo.join("README"), "changed\n").unwrap();
+        assert!(is_dirty(s(&repo)).await);
+        assert!(
+            !marker.exists(),
+            "the dirty check ran {}",
+            std::fs::read_to_string(&marker).unwrap_or_default()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn branch_exists(repo: &Path, branch: &str) -> bool {
         std::process::Command::new("git")
             .current_dir(repo)
@@ -1710,7 +1739,7 @@ prunable stale
         let (root, repo) = repo("cancel");
         // A slow post-checkout hook holds `git worktree add` open.
         let hook = repo.join(".git/hooks/post-checkout");
-        std::fs::write(&hook, "#!/bin/sh\nsleep 5\n").unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nsleep 30\n").unwrap();
         std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         let target = root.join("wt");
@@ -1718,12 +1747,24 @@ prunable stale
             .await
             .unwrap();
         let started = std::time::Instant::now();
-        let timed_out =
-            tokio::time::timeout(Duration::from_millis(700), execute_create(&plan)).await;
-        assert!(timed_out.is_err(), "the hook should keep git busy");
-        assert!(target.exists(), "git had started writing the checkout");
+        // Cancel once git has started writing the checkout, however slow a loaded machine is.
+        {
+            let create = execute_create(&plan);
+            tokio::pin!(create);
+            while !target.exists() {
+                tokio::select! {
+                    _ = &mut create => panic!("the hook should keep git busy"),
+                    _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "git never started writing the checkout"
+                );
+            }
+        }
         discard_create(&plan).await;
-        assert!(started.elapsed() < Duration::from_secs(5));
+        // Well under the hook's 30 s: the discard stopped git rather than waiting for it.
+        assert!(started.elapsed() < Duration::from_secs(25));
         assert!(!target.exists());
         assert!(!branch_exists(&repo, "slow"));
         assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));

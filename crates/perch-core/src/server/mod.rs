@@ -2689,10 +2689,13 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                     // list until the next client-initiated `session.list`, so
                     // merge the local rows back on top here.
                     let out = match &*msg {
-                        ServerMessage::SessionList { sessions } => {
+                        ServerMessage::SessionList { sessions, .. } => {
                             let mut merged = local_sessions_snapshot(&hub_app);
                             merged.extend(sessions.iter().cloned());
-                            ServerMessage::SessionList { sessions: merged }
+                            ServerMessage::SessionList {
+                                sessions: merged,
+                                unlisted_session_ids: None,
+                            }
                         }
                         other => other.clone(),
                     };
@@ -4170,12 +4173,15 @@ mod boot_smoke_tests {
             root.display().to_string(),
         ));
         let address = crate::server::ready_address(ready_rx).await;
-        let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
-        request.headers_mut().insert(
-            "authorization",
-            format!("Bearer {}", local_ui.token()).parse().unwrap(),
-        );
-        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let connect = || async {
+            let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+            request.headers_mut().insert(
+                "authorization",
+                format!("Bearer {}", local_ui.token()).parse().unwrap(),
+            );
+            tokio_tungstenite::connect_async(request).await.unwrap().0
+        };
+        let mut socket = connect().await;
         let send = |value: serde_json::Value| WsMessage::Text(value.to_string());
         socket
             .send(send(serde_json::json!({
@@ -4184,6 +4190,7 @@ mod boot_smoke_tests {
             .await
             .unwrap();
         let mut workspace_id = None;
+        let mut project_id = None;
         let mut answered = 0;
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             while let Some(Ok(message)) = socket.next().await {
@@ -4204,6 +4211,7 @@ mod boot_smoke_tests {
                                 .unwrap();
                         }
                         workspace_id = Some(id);
+                        project_id = value["workspace"]["projectId"].as_str().map(str::to_string);
                     }
                     _ if matches!(value["requestId"].as_str(), Some("status" | "diff")) => {
                         answered += 1;
@@ -4248,8 +4256,56 @@ mod boot_smoke_tests {
             );
             assert!(!head.contains("access-control-allow-origin"), "{head}");
         }
+        // A saved Run command is data: saving it, adding the folder again and reconnecting run
+        // nothing and start no Run terminal.
+        socket
+            .send(send(serde_json::json!({
+                "type": "project.commands", "requestId": "save",
+                "projectId": project_id.expect("the workspace names its project"),
+                "commands": [format!("sh {}", tool.display())],
+            })))
+            .await
+            .unwrap();
+        type Socket = tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >;
+        async fn until(socket: &mut Socket, frames: &mut String, id: &str) -> serde_json::Value {
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                while let Some(Ok(WsMessage::Text(text))) = socket.next().await {
+                    frames.push_str(&text);
+                    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    if value["requestId"] == id {
+                        return value;
+                    }
+                }
+                panic!("the socket closed before {id} was answered");
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{id} was not answered"))
+        }
+        let mut frames = String::new();
+        let saved = until(&mut socket, &mut frames, "save").await;
+        assert_eq!(saved["type"], "project.updated", "{saved}");
+        socket.close(None).await.ok();
+        let mut socket = connect().await;
+        socket
+            .send(send(serde_json::json!({
+                "type": "project.create", "requestId": "again", "path": project.display().to_string(),
+            })))
+            .await
+            .unwrap();
+        until(&mut socket, &mut frames, "again").await;
         // The core's own Git poll runs on connect; give it a beat to have run too.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        while let Ok(Some(Ok(WsMessage::Text(text)))) =
+            tokio::time::timeout(std::time::Duration::from_millis(50), socket.next()).await
+        {
+            frames.push_str(&text);
+        }
+        assert!(
+            !frames.contains("\"run-"),
+            "a Run terminal was started: {frames}"
+        );
         assert!(
             !marker.exists(),
             "the project ran its own code: {}",

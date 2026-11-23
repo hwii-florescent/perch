@@ -238,6 +238,11 @@ path = "tests/review_placements.rs"
 harness = false
 
 [[test]]
+name = "files_toolbar_window"
+path = "tests/files_toolbar_window.rs"
+harness = false
+
+[[test]]
 name = "mods_chrome_window"
 path = "tests/mods_chrome_window.rs"
 harness = false
@@ -265,6 +270,11 @@ harness = false
 [[test]]
 name = "workspace_session"
 path = "tests/workspace_session.rs"
+harness = false
+
+[[test]]
+name = "split_quickchat_window"
+path = "tests/split_quickchat_window.rs"
 harness = false
 
 [[test]]

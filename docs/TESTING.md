@@ -300,7 +300,8 @@ Useful existing coverage (not a claim of a fresh passing run):
   before E2, the known base failure, so the serial run reaches it.
 - `cd e2e && npx playwright test -c remote-workspace.config.ts`: isolated
   headless metadata/files/drafts/surfaces/reconnect plus `remote-git.spec.ts`
-  Git/review/worktree checks, with no paid turns. Ports :7794/:7795 and all
+  Git/review/worktree checks and `remote-runtime.spec.ts` (RR1-RR6 remote-owned shells, the
+  Terminal provider, leases and Run; RR7 remote worktree jobs), with no paid turns. Ports :7794/:7795 and all
   state live under `/tmp/perch-e2e-remote-workspace`; no existing server reuse.
   Loopback federation is **not** actual Linux-host D3 acceptance. The bounded
   [real Linux resource probe](evidence/remote-workspace-2026-10-23.md) is
@@ -421,6 +422,20 @@ control socket reaches your real `~/.ssh`), runs the ignored
 then stops the sshd and the master, including on build/test failure or interruption.
 `python3 scripts/check-machine-ssh-failure.py` injects a failed Cargo build and checks that its diagnostic
 is visible, no stale executable runs, and the fixture directory/processes are removed.
+**Remote runtimes over real ssh.** `scripts/remote-runtime-over-real-ssh.sh` starts the same kind of
+`sshd` and runs the ignored `crates/perch-core/tests/remote_runtime_ssh.rs`. The test starts a hub core
+(isolated `PERCH_DB`, `PERCH_HOSTS`, `PERCH_SETTINGS`, `PERCHD_DIR`, `HOME`, `PERCH_SSH` = the script's
+ssh wrapper) and adds host `box`; the hub tunnels to it and auto-starts the copied `perch-core` there
+with tmux, under the remote's temp `$HOME` and its own tmux server (`TMUX_TMPDIR`). Over the hub's
+WebSocket it opens a remote shell pane, reads its pid, kills the tunnel's ssh (typed keys and a close
+are refused while away), waits for the hub's own reconnect and re-attaches attach-only to the same
+pid and incarnation, restarts the hub core and does it again, then pauses the tunnel's ssh, sends a
+close and kills the tunnel so the close's outcome is unknown, and settles it by a read. It checks the
+remote perchd's records gain none and the hub's own perchd ran nothing, and the script then fails if
+any remote command (a dropped tunnel's included) outlived its ssh session. Cleanup (also on failure or
+ctrl-C) stops the hub cores, the remote tmux server, both perchd launchd jobs, the tunnels and control
+master, a failed run's leftover remote commands and the sshd. About a minute; needs `tmux`. A SIGSTOP of
+the remote core does not hold a reply: tmux continues a stopped pane process at once.
 These checks prove the ssh plumbing, not a remote host: a loopback substitute is not evidence for the
 remote-workspace gates above.
 
@@ -438,6 +453,7 @@ cargo test -p perch-native --test workspace_render  # the window drawn offscreen
 cargo test -p perch-native --test workspace_shell   # the window shell: backdrop, rounded cards, 44 px heads, toggles, the drawer and its tabs, column handles; PERCH_NATIVE_SHOT_DIR=dir saves the four states as PNGs (compare with `PARITY_SCREENS=window npm run parity:web` in e2e, which is not in the default list)
 cargo test -p perch-native --test mods_chrome_screens_window  # the stock screens in the real window, offscreen; Settings: Cmd+, opens the web's page, a Keyboard binding changed there changes what the window does for that key, Escape clears the search, then closes
 cargo test -p perch-native --test review_placements  # the Git review in every placement (drawer 300/420/600 px, review tab 900/1400/2000 px; `fixtures/review.json`'s `drawer-*` and `tab-*` states, a long agent name, both themes), offscreen: header and toolbar boxes never overlap or leave the screen, the send target's chip is cut at 12rem with nothing drawn past it, the tools sit under the pickers only in a diff column under 660 px
+cargo test -p perch-native --test files_toolbar_window  # the file editor's header with Context Bridge at 760 and 300 px, offscreen: "Ask agent…" has its words mid-button on one line with Save, and in the drawer's width the actions wrap under a readable path (natively a container query matches the window, not the pane)
 cargo test -p perch-native --test chat_window  # an agent tab's Chat offscreen with no core: the transcript drawn from the window's feed, Terminal and back drawn again at once with nothing asked; a pasted picture and dropped files (right after a key) staged in order, each picture's thumbnail and its enlarged view drawn from the picture; a sent message's picture drawn in its bubble from the core's `upload` route (pixel check, lightbox, the "gone" name, no second fetch or script render on reopening); the composer growing with a wrapped draft up to 30vh and back after Enter, a 16:9 picture's 56 px chip cropped (`object-fit: cover`) with its remove button on the corner, and the `+` menu marking one row at a time in both themes
 PERCH_LIVE_AGENT=1 cargo test -p perch-native --test chat_live_window  # real claude-haiku-4-5 turns (opt-in; skipped without the variable) against an isolated core, its HOME linking only ~/.claude, ~/.local and the keychains: send, queue while a Bash turn runs, answer a question card, Terminal and back on the same CLI process, a pasted picture and a dropped file read by the agent in the chat, the sent picture shown in the message's bubble after the answer and after reopening the chat, and a file dropped on CLI mode's terminal read by it too
 cargo test -p perch-native --test terminal_drop_window  # files dropped on a shell right after typing, against a real core: uploaded to its staging folder and pasted in order as the copies' paths, single then double quotes, a folder refused with the web's notice (PERCH_NATIVE_SHOT_DIR=dir saves each)

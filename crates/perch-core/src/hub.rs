@@ -74,7 +74,7 @@ struct RemoteInfo {
 /// Capability families relayed through this hub. Metadata/files/surfaces use
 /// qualified identities and connection-scoped correlation in `workspace`;
 /// legacy Git/worktree entry points also accept explicit hostId + cwd.
-/// Media, background jobs, attention and unverified runtime families stay off.
+/// Attention and unverified families stay off; runtimes come with `runtime.relay.v1` below.
 /// ponytail: an allow-list; widen it as each family is verified remotely.
 const RELAYED_CAPABILITIES: &[&str] = &[
     "worktree.startFrom",
@@ -218,6 +218,10 @@ impl TunnelGuard {
 // `kill_on_drop(true)`. Keeping this implicit (rather than re-implementing
 // kill-on-drop by hand) means we inherit tokio's own kill+reap behavior
 // instead of subtly diverging from it.
+
+/// What the hub asks a remote on connect: its sessions, and the ids of those it does not list
+/// yet, so a reconnect or hub restart still routes their panes.
+const SESSION_LIST_REQUEST: &str = r#"{"type":"session.list","withUnlisted":true}"#;
 
 // ---------------------------------------------------------------------------
 // HubManager
@@ -616,8 +620,8 @@ impl HubManager {
                 }
             });
 
-            // Request session list immediately on connect.
-            let _ = ws_tx.send(r#"{"type":"session.list"}"#.to_string());
+            // Request session list immediately on connect, with the sessions it leaves out.
+            let _ = ws_tx.send(SESSION_LIST_REQUEST.to_string());
 
             // Receive loop.
             let disconnect_reason;
@@ -893,8 +897,8 @@ impl HubManager {
         //      • creates ~/.ssh/ if needed
         //      • atomically re-points ~/.ssh/perch_auth_sock at the live
         //        SSH_AUTH_SOCK that was forwarded for THIS connection
-        //      • then exec-sleeps so the process (and thus the tunnel) lives
-        //        until we kill it.
+        //      • then execs `cat` on the stdin we hold open, so the remote
+        //        command (and thus the tunnel) lives until this end goes away.
         //    $SSH_AUTH_SOCK is intentionally NOT expanded by the local shell —
         //    the single-quote wrapper around the outer arg and the escaped $
         //    inside ensure the remote shell expands it.
@@ -903,7 +907,7 @@ impl HubManager {
         //    element as a separate argv entry — no local shell involved):
         //      ssh -A -L <lp>:127.0.0.1:<rp> \
         //          -o ExitOnForwardFailure=yes -o ConnectTimeout=10 -o BatchMode=yes <host> \
-        //          "mkdir -p ~/.ssh; ln -sf \"$SSH_AUTH_SOCK\" ~/.ssh/perch_auth_sock; exec sleep infinity"
+        //          "mkdir -p ~/.ssh; ln -sf \"$SSH_AUTH_SOCK\" ~/.ssh/perch_auth_sock; exec cat >/dev/null"
         tracing::info!(
             "[hub] {}: starting SSH tunnel (agent forwarded: {}) :{}→{}:{}",
             host.id,
@@ -927,6 +931,8 @@ impl HubManager {
             // Drop glue (panic unwind, normal exit), this alone would kill
             // the child even without the guard.
             .kill_on_drop(true)
+            // The remote command ends when this pipe closes (see `ssh::tunnel_args`).
+            .stdin(std::process::Stdio::piped())
             .spawn()
         {
             Ok(child) => TunnelGuard::new(child),
@@ -1110,8 +1116,11 @@ impl HubManager {
         let hid = host.id.clone();
         let hname = host.name.clone();
         let hub_tx = self.hub_events_tx.clone();
+        // `wait` closes the child's stdin, which would end the remote command: hold it here.
+        let tunnel_stdin = tunnel_child.stdin.take();
         tokio::spawn(async move {
             let _ = tunnel_child.wait().await;
+            drop(tunnel_stdin);
             // If we're still connected, the unexpected exit warrants an error.
             let is_connected = {
                 let s = hub.host_states.lock().unwrap();
@@ -1175,7 +1184,10 @@ impl HubManager {
             // ----------------------------------------------------------------
             // session.list → tag host_id, update caches, broadcast merged list
             // ----------------------------------------------------------------
-            ServerMessage::SessionList { sessions } => {
+            ServerMessage::SessionList {
+                sessions,
+                unlisted_session_ids,
+            } => {
                 {
                     let mut remote_sessions = self.remote_sessions.lock().unwrap();
                     let mut cache = self.remote_session_cache.lock().unwrap();
@@ -1192,6 +1204,10 @@ impl HubManager {
                             .map(|id| workspace::qualify(host_id, &id));
                         remote_sessions.insert(session.id.clone(), host_id.to_string());
                         cache.insert(session.id.clone(), session);
+                    }
+                    // Nothing has run in these yet: routed for their panes, never listed.
+                    for id in unlisted_session_ids.unwrap_or_default() {
+                        remote_sessions.insert(id, host_id.to_string());
                     }
                 }
                 // Broadcast a merged session.list (hub sends the snapshot;
@@ -1687,7 +1703,10 @@ impl HubManager {
         });
         let _ = self
             .hub_events_tx
-            .send(Arc::new(ServerMessage::SessionList { sessions }));
+            .send(Arc::new(ServerMessage::SessionList {
+                sessions,
+                unlisted_session_ids: None,
+            }));
     }
 
     /// Find a Session unicast key that was registered by `register_terminal_create`

@@ -4186,7 +4186,7 @@ impl Workspace {
         }
         let provider = perch_core::agent_fleet::TERMINAL_PROVIDER;
         self.sidebar
-            .update(cx, |sidebar, cx| sidebar.launch(provider, cx))?;
+            .update(cx, |sidebar, cx| sidebar.launch_beside(provider, cx))?;
         self.pending_split = Some((side, Instant::now()));
         Ok(())
     }

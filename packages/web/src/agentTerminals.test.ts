@@ -6,7 +6,7 @@ import type { AgentControlLease, AgentLifecycleStatus, AgentTerminalOpenedMessag
 const transport = vi.hoisted(() => ({ send: vi.fn(), connection: (_: boolean) => {} }));
 vi.mock("./ws", () => ({ socket: { send: transport.send, onConnectionChange: (handler: (connected: boolean) => void) => { transport.connection = handler; } } }));
 import { emitTerminalData } from "./terminalBus";
-import { handleAgentTerminalMessage, openAgentTerminal, sendAgentTerminalInput, resizeAgentTerminal, canStopAgent, RESIZE_QUIET_MS } from "./agentTerminals";
+import { handleAgentTerminalMessage, openAgentTerminal, sendAgentTerminalInput, resizeAgentTerminal, canStopAgent, RESIZE_QUIET_MS, agentHostLost, stopAgent } from "./agentTerminals";
 
 beforeEach(() => transport.send.mockClear());
 afterEach(() => { transport.connection(false); vi.useRealTimers(); });
@@ -257,4 +257,41 @@ it("a desktop view sizes the PTY again when the core gives it back the size a ph
   await vi.advanceTimersByTimeAsync(RESIZE_QUIET_MS);
   expect(transport.send).toHaveBeenCalledExactlyOnceWith({ type: "terminal.resize", terminalId: "laptop-tab", cols: 120, rows: 40, generation: 6 });
   binding.release();
+});
+
+it("names a remote agent's host and process, follows only that host's status and loses its leases with the host", async () => {
+  const statuses: AgentLifecycleStatus[] = [];
+  const binding = openAgentTerminal("session", "terminal", 80, 24, () => {}, () => {}, (status) => statuses.push(status), undefined, false,
+    { hostId: "box", expectedIncarnation: "inc-1" });
+  const open = transport.send.mock.calls[0][0];
+  expect(open).toMatchObject({ type: "agent.terminal.open", hostId: "box", expectedIncarnation: "inc-1" });
+  const terminalId = 'remote:["box","agent-terminal"]';
+  handleAgentTerminalMessage({ type: "agent.terminal.opened", requestId: open.requestId, terminalId, status: { ...snapshot("terminal"), runtimeIncarnation: "inc-1" }, replay: "" });
+  await binding.ready;
+  const acquire = binding.takeControl();
+  const request = transport.send.mock.calls.at(-1)![0];
+  const lease: AgentControlLease = { clientId: "hub", deviceId: "local", generation: 7, acquiredAtMs: 0, lastActivityMs: 0 };
+  handleAgentTerminalMessage({ type: "agent.control", requestId: request.requestId, sessionId: "session", agentId: "terminal", channel: "input", lease } as never);
+  await vi.waitFor(() => expect(canStopAgent("session")).toBe(true));
+  void acquire.catch(() => {});
+
+  // The same key on this computer is another agent: its status is not this view's.
+  const before = statuses.length;
+  expect(handleAgentTerminalMessage({ type: "agent.lifecycle.changed", hostId: "local", status: { ...snapshot("terminal", 5), state: "working" } })).toBe(true);
+  expect(statuses).toHaveLength(before);
+  expect(handleAgentTerminalMessage({ type: "agent.lifecycle.changed", hostId: "box", status: { ...snapshot("terminal", 5), state: "working", inputOwner: lease, runtimeIncarnation: "inc-1" } })).toBe(false);
+  expect(statuses.at(-1)?.state).toBe("working");
+
+  // A remote stop is correlated and names the process it means.
+  expect(stopAgent("session")).toBe(true);
+  expect(transport.send.mock.calls.at(-1)![0]).toMatchObject({ type: "terminal.kill", terminalId, requestId: expect.any(String), expectedIncarnation: "inc-1" });
+
+  // The host going away voids the lease: nothing more is typed or stopped from this view.
+  agentHostLost("box");
+  expect(canStopAgent("session")).toBe(false);
+  transport.send.mockClear();
+  sendAgentTerminalInput(terminalId, "x");
+  expect(transport.send).not.toHaveBeenCalled();
+  binding.release();
+  expect(transport.send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "agent.terminal.release", hostId: "box" }));
 });

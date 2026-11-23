@@ -3,7 +3,7 @@ import { socket } from "./ws";
 import { onTerminalData } from "./terminalBus";
 import { newId } from "./ids";
 
-type Reply = Extract<ServerMessage, { type: "agent.terminal.opened" | "agent.control" }>;
+type Reply = Extract<ServerMessage, { type: "agent.terminal.opened" | "agent.control" | "agent.lifecycle" }>;
 interface Pending {
   accept: (message: Reply) => void;
   reject: (error: Error) => void;
@@ -11,6 +11,8 @@ interface Pending {
   releaseLate?: ClientMessage;
 }
 interface View {
+  /** The host the agent runs on ("local": this core). */
+  hostId: string;
   sharedInput: boolean;
   status: AgentLifecycleStatus;
   leases: Partial<Record<AgentControlChannel, AgentControlLease>>;
@@ -84,9 +86,9 @@ function notify(view: View) {
  * this same message turn, before any following live terminal frame. */
 export function handleAgentTerminalMessage(message: ServerMessage): boolean {
   if (message.type === "agent.lifecycle.changed") {
-    if (message.hostId !== "local") return false;
     for (const view of views.values()) {
       const key = view.status.key;
+      if (view.hostId !== message.hostId) continue;
       if (key.workspaceId !== message.status.key.workspaceId || key.sessionId !== message.status.key.sessionId || key.agentId !== message.status.key.agentId || view.status.revision > message.status.revision) continue;
       view.status = message.status;
       if (view.leases.input?.generation !== message.status.inputOwner?.generation) delete view.leases.input;
@@ -95,7 +97,8 @@ export function handleAgentTerminalMessage(message: ServerMessage): boolean {
       if (!view.leases.resize && ownClientId && message.status.resizeOwner?.clientId === ownClientId) view.leases.resize = message.status.resizeOwner;
       notify(view);
     }
-    return true;
+    // A remote host's status also feeds the store's lifecycle record.
+    return message.hostId === "local";
   }
   if (!("requestId" in message) || !message.requestId) return false;
   const item = pending.get(message.requestId);
@@ -104,13 +107,33 @@ export function handleAgentTerminalMessage(message: ServerMessage): boolean {
     if (message.type === "agent.terminal.opened" && releaseLate) socket.send(releaseLate);
     return retired.has(message.requestId);
   }
-  if (message.type !== "error" && message.type !== "agent.terminal.opened" && message.type !== "agent.control") return false;
+  if (message.type !== "error" && message.type !== "agent.terminal.opened" && message.type !== "agent.control" && message.type !== "agent.lifecycle") return false;
   pending.delete(message.requestId);
   clearTimeout(item.timer);
   retire(message.requestId);
-  if (message.type === "error") item.reject(new Error(message.message));
+  if (message.type === "error") item.reject(Object.assign(new Error(message.message), { code: message.code }));
   else item.accept(message);
   return true;
+}
+
+/** The host went away: the leases it granted are void (the hub dropped them and the remote clears them), so no
+ * view of an agent there may type or size it until it attaches and takes control again. */
+export function agentHostLost(hostId: string): void {
+  for (const view of views.values()) {
+    if (view.hostId !== hostId) continue;
+    view.leases = {};
+    notify(view);
+  }
+}
+
+/** Read an agent's lifecycle, with perchd's own answer on whether its process runs (`runtimeState`). A read, so it is
+ * what a view reconnecting to a remote host decides by; it never starts anything. */
+export function readAgentLifecycle(sessionId: string, agentId: string, workspaceId?: string): Promise<AgentLifecycleStatus> {
+  let status: AgentLifecycleStatus | undefined;
+  return request({ type: "agent.lifecycle.get", requestId: newId(), sessionId, agentId, ...(workspaceId ? { workspaceId } : {}) }, (reply) => {
+    if (reply.type !== "agent.lifecycle" || reply.status.key.sessionId !== sessionId) throw new Error("Unexpected agent lifecycle response");
+    status = reply.status;
+  }).then(() => status!);
 }
 
 socket.onConnectionChange((connected) => {
@@ -167,7 +190,12 @@ export function resizeAgentTerminal(terminalId: string, cols: number, rows: numb
 export function stopAgent(sessionId: string, stopSubSessions = false): boolean {
   for (const [terminalId, view] of views) {
     if (view.status.key.sessionId !== sessionId || !view.leases.input) continue;
-    socket.send(stopSubSessions ? { type: "terminal.kill", terminalId, stopSubSessions } : { type: "terminal.kill", terminalId });
+    // A remote stop is correlated and names the process it means, so a later one under the same key is never
+    // stopped by it; its refusal or an unknown outcome reaches the chat's error line.
+    const remote = view.hostId !== "local"
+      ? { requestId: newId(), ...(view.status.runtimeIncarnation ? { expectedIncarnation: view.status.runtimeIncarnation } : {}) }
+      : {};
+    socket.send({ type: "terminal.kill", terminalId, ...(stopSubSessions ? { stopSubSessions } : {}), ...remote });
     return true;
   }
   return false;
@@ -189,12 +217,16 @@ export function openAgentTerminal(
   onStatus: (status: AgentLifecycleStatus, controlling: boolean, resizing: boolean) => void,
   dimensions: () => { cols: number; rows: number } = () => ({ cols, rows }),
   sharedInput = false,
+  /** A remote agent names its host; `expectedIncarnation` attaches only to that exact process and never starts one. */
+  target: { hostId?: string; expectedIncarnation?: string } = {},
 ) {
   const viewId = newId();
+  const hostId = target.hostId ?? "local";
+  const routed = hostId !== "local" ? { hostId } : {};
   let terminalId: string | undefined;
   let unsubscribe: (() => void) | undefined;
   let released = false;
-  const releaseMessage: ClientMessage = { type: "agent.terminal.release", sessionId, providerId, viewId };
+  const releaseMessage: ClientMessage = { type: "agent.terminal.release", sessionId, providerId, viewId, ...routed };
   const releaseRemote = () => socket.send(releaseMessage);
   const release = () => {
     released = true;
@@ -224,11 +256,14 @@ export function openAgentTerminal(
       notify(view);
     });
   }
-  const ready = request({ type: "agent.terminal.open", requestId: viewId, viewId, sessionId, providerId, cols, rows }, (reply) => {
+  const ready = request({
+    type: "agent.terminal.open", requestId: viewId, viewId, sessionId, providerId, cols, rows, ...routed,
+    ...(target.expectedIncarnation ? { expectedIncarnation: target.expectedIncarnation } : {}),
+  }, (reply) => {
     if (reply.type !== "agent.terminal.opened" || reply.status.key.sessionId !== sessionId || reply.status.providerId !== providerId) throw new Error("Unexpected agent terminal response");
     terminalId = reply.terminalId;
     if (released) { releaseRemote(); return; }
-    const view = views.get(terminalId) ?? { sharedInput, status: reply.status, leases: {}, listeners: new Map() };
+    const view = views.get(terminalId) ?? { hostId, sharedInput, status: reply.status, leases: {}, listeners: new Map() };
     view.status = reply.status;
     view.listeners.set(viewId, onStatus);
     views.set(terminalId, view);

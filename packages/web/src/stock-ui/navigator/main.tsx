@@ -45,7 +45,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterChip>("all");
   const [selected, setSelected] = useState(0);
-  const [runTarget, setRunTarget] = useState<{ workspaceId: string; cwd: string; command: string } | null>(null);
+  const [runTarget, setRunTarget] = useState<{ workspaceId: string; cwd: string; host?: string; command: string } | null>(null);
   const [running, setRunning] = useState(false);
   const runPending = useRef(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -65,7 +65,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
     if (runMode) {
       if (!connected || !supportsRun || !workspace) return [];
       const command = query.trimStart().slice(1).trim();
-      const confirm = (text: string) => () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, command: text }); };
+      const confirm = (text: string) => () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, host: workspace.host, command: text }); };
       const saved = savedCommands.includes(command);
       const save = (next: string[]) => () => { setRunError(null); void Promise.resolve(actions.saveCommands?.(next)).catch((error: unknown) => setRunError(error instanceof Error ? error.message : String(error))); };
       return [
@@ -168,7 +168,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
 
   if (!open) return null;
   if (runTarget) return <ConfirmDialog
-    message={`Run in a new terminal?\n\nHost: This computer\nFolder: ${runTarget.cwd}\n\n${runTarget.command}`}
+    message={`Run in a new terminal?\n\nHost: ${runTarget.host ?? "This computer"}\nFolder: ${runTarget.cwd}\n\n${runTarget.command}`}
     confirmLabel="Run" busy={running}
     onCancel={() => { setRunTarget(null); requestAnimationFrame(() => inputRef.current?.focus()); }}
     onConfirm={() => {
@@ -220,7 +220,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
 
         <div className="flex-1 overflow-y-auto py-[0.3rem]" ref={listRef}>
           {runError && <p className="m-0 px-4 py-2 text-[0.78rem] text-red" role="alert">{runError}</p>}
-          {runMode && <p className="m-0 px-4 py-2 text-[0.78rem] text-subtext-0" role="status">{!connected ? "Reconnect to run commands." : !workspace ? "Select a workspace first." : !supportsRun ? "Run needs an updated local core. Remote owned runs are not supported yet." : "Enter a shell command after >, or pick a saved one. You’ll confirm the host, folder and command before it starts in a new terminal."}</p>}
+          {runMode && <p className="m-0 px-4 py-2 text-[0.78rem] text-subtext-0" role="status">{!connected ? "Reconnect to run commands." : !workspace ? "Select a workspace first." : !supportsRun ? "Run needs an updated core on this workspace's host." : "Enter a shell command after >, or pick a saved one. You’ll confirm the host, folder and command before it starts in a new terminal."}</p>}
           {commands.map((command, index) => <button key={command.id} type="button"
             className={row(index === selected)}
             data-testid={`navigator-command-${command.id}`} data-selected={index === selected}

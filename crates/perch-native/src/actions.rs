@@ -444,6 +444,21 @@ impl Nav {
     /// Where a new session starts unless the person says otherwise: the computer and project of
     /// what they are looking at (for a Quickchat, the project shown before it), else the first
     /// place that can start one. With `quickchat`, that computer's Quickchat.
+    /// Where a terminal started beside the session being looked at goes (a split): Quickchat when
+    /// that session is a Quickchat, so the new one shares its strip; otherwise where a New session
+    /// would.
+    pub fn split_target(&self, model: &Model) -> NewSession {
+        let in_quickchat = self.selected.as_ref().is_some_and(|(host_id, session_id)| {
+            model
+                .hosts
+                .iter()
+                .filter(|h| h.id == *host_id)
+                .flat_map(|h| &h.projects)
+                .any(|p| p.quickchat && holds(p, session_id))
+        });
+        self.new_session_target(model, in_quickchat)
+    }
+
     pub fn new_session_target(&self, model: &Model, quickchat: bool) -> NewSession {
         let open = self
             .selected
