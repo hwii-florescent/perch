@@ -3965,6 +3965,155 @@ mod boot_smoke_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Adding a project and looking at it (status, diff) runs none of the code the folder
+    /// carries: Git hooks and fsmonitor, package scripts, editor tasks, direnv, make.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn adding_and_opening_a_project_runs_none_of_its_code() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMessage};
+        let root = std::env::temp_dir().join(format!("perch-hostile-{}", Uuid::new_v4()));
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".vscode")).unwrap();
+        let marker = root.join("ran");
+        let touch = format!("#!/bin/sh\necho \"$0\" >> '{}'\n", marker.display());
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&project)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(project.join("a.txt"), "a\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-qm", "init"]);
+        std::fs::write(project.join("a.txt"), "changed\n").unwrap();
+        let script = |path: std::path::PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &touch).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let hooks = project.join(git(&["rev-parse", "--git-path", "hooks"]));
+        for hook in [
+            "post-checkout",
+            "post-index-change",
+            "pre-commit",
+            "fsmonitor-watchman",
+            "reference-transaction",
+        ] {
+            script(hooks.join(hook));
+        }
+        let monitor = script(root.join("fsmonitor.sh"));
+        git(&["config", "core.fsmonitor", monitor.to_str().unwrap()]);
+        let tool = script(root.join("tool.sh"));
+        git(&["config", "diff.external", tool.to_str().unwrap()]);
+        std::fs::write(project.join(".gitattributes"), "*.txt diff=evil\n").unwrap();
+        git(&["config", "diff.evil.textconv", tool.to_str().unwrap()]);
+        let sh = format!("sh {}", tool.display());
+        std::fs::write(
+            project.join("package.json"),
+            serde_json::json!({"scripts": {"preinstall": sh, "postinstall": sh, "prepare": sh}})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".vscode/tasks.json"),
+            serde_json::json!({"version": "2.0.0", "tasks": [{"label": "x", "type": "shell",
+                "command": sh, "runOptions": {"runOn": "folderOpen"}}]})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(project.join(".envrc"), format!("{sh}\n")).unwrap();
+        std::fs::write(project.join("Makefile"), format!("all:\n\t{sh}\n")).unwrap();
+        std::fs::write(project.join(".worktreeinclude"), ".envrc\n").unwrap();
+
+        let db_path = root.join("history.sqlite");
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let local_ui = crate::local_ui::LocalUi::in_process();
+        let server = tokio::spawn(run(
+            ServerOptions {
+                port: 0,
+                base_path: "/".into(),
+                web_dist_dir: root.join("web"),
+                db_path: Some(db_path.clone()),
+                hosts_path: Some(root.join("hosts.json")),
+                providers_path: None,
+                devices_path: Some(root.join("devices.json")),
+                ready_tx: Some(ready_tx),
+                phone_access_port: None,
+                local_ui: local_ui.clone(),
+            },
+            Arc::new(HistoryDb::open(&db_path).unwrap()),
+            root.display().to_string(),
+        ));
+        let address = crate::server::ready_address(ready_rx).await;
+        let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            format!("Bearer {}", local_ui.token()).parse().unwrap(),
+        );
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let send = |value: serde_json::Value| WsMessage::Text(value.to_string());
+        socket
+            .send(send(serde_json::json!({
+                "type": "project.create", "requestId": "add", "path": project.display().to_string(),
+            })))
+            .await
+            .unwrap();
+        let mut workspace_id = None;
+        let mut answered = 0;
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while let Some(Ok(message)) = socket.next().await {
+                let WsMessage::Text(text) = message else {
+                    continue;
+                };
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                match value["type"].as_str() {
+                    Some("workspace.updated") if workspace_id.is_none() => {
+                        let id = value["workspace"]["id"].as_str().unwrap().to_string();
+                        for (kind, request_id) in [("git.status", "status"), ("git.diff", "diff")] {
+                            socket
+                                .send(send(serde_json::json!({
+                                    "type": kind, "requestId": request_id, "workspaceId": id,
+                                    "target": {"kind": "workingTree"},
+                                })))
+                                .await
+                                .unwrap();
+                        }
+                        workspace_id = Some(id);
+                    }
+                    _ if matches!(value["requestId"].as_str(), Some("status" | "diff")) => {
+                        answered += 1;
+                        if answered == 2 {
+                            break;
+                        }
+                    }
+                    Some("error") => panic!("{text}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the project is added and both Git views answer");
+        assert!(workspace_id.is_some());
+        // The core's own Git poll runs on connect; give it a beat to have run too.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            !marker.exists(),
+            "the project ran its own code: {}",
+            std::fs::read_to_string(&marker).unwrap_or_default()
+        );
+        socket.close(None).await.ok();
+        server.abort();
+        let _ = server.await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn boot_validates_native_manifests_and_stays_bound() {
         let suffix = Uuid::new_v4();
