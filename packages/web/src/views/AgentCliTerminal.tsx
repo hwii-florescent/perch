@@ -207,10 +207,21 @@ function BorrowedLegacyTerminal({ sessionId, hostName }: { sessionId: string; ho
 export function AgentCliTerminal(props: { sessionId: string; agent: string; cliError?: string | null; onClose?: () => void }) {
   const hostId = usePerchStore((state) => state.sessions.find((session) => session.id === props.sessionId)?.hostId ?? state.activeHostId);
   const hostName = usePerchStore((state) => state.hosts.find((host) => host.id === hostId)?.name ?? hostId);
-  const persistent = usePerchStore((state) => hostId === "local" && state.serverInfo?.capabilities?.includes("agent.terminal.open") === true);
+  // A remote host runs persistent agent views only when its hub relays them end to end (`runtime.relay.v1`); without
+  // it the legacy view, which ends with its tab, stays. A disconnected host lists no capabilities, so the choice made
+  // while it was connected holds: a persistent view never turns into a legacy one, which would launch the agent again.
+  const relayed = usePerchStore((state) => {
+    if (hostId !== "local" && state.hostStates[hostId]?.state !== "connected") return null;
+    const capabilities = hostId === "local" ? state.serverInfo?.capabilities : state.workspaceCapabilitiesByHost[hostId];
+    return capabilities?.includes("agent.terminal.open") === true && (hostId === "local" || capabilities.includes("runtime.relay.v1"));
+  });
+  const decided = useRef<boolean | null>(null);
+  if (relayed !== null) decided.current = relayed;
+  const persistent = decided.current;
   const borrow = useContext(BorrowTerminals);
-  if (persistent) return <PersistentAgentTerminal {...props} />;
+  if (persistent) return <PersistentAgentTerminal {...props} hostId={hostId} />;
   if (borrow) return <BorrowedLegacyTerminal sessionId={props.sessionId} hostName={hostName} />;
+  if (persistent === null) return <div className="terminal__notice" role="status">Waiting for {hostName} to connect…</div>;
   if (props.agent === "claude" || props.agent === "codex") return <LegacyAgentCliTerminal {...props} agent={props.agent} />;
   return <div className="terminal__cli-error" role="alert">This host does not support configured CLI providers.</div>;
 }
