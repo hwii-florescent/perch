@@ -404,15 +404,15 @@ handler. Mutations are sent once. Input is never queued: a per-host 256 KiB budg
 them. A reconnect re-attach names the perchd incarnation it expects and can only attach
 (`runtime_exited`, `runtime_incarnation_changed`), so it never launches. Every browser behind
 the hub is one client to the remote, so the hub keeps views and leases per browser connection.
-The hub learns a remote session's route from the host's `session.list`, which omits a session
-with neither messages nor CLI activity: such a session has no route after a reconnect until it
-runs something. Background worktree jobs relay per host (`worktree.job`, qualified job ids);
+The hub learns a remote session's route from the host's `session.list`; it asks with
+`withUnlisted`, so the reply also names sessions not listed yet (neither messages nor CLI
+activity), which the hub routes after a reconnect or restart but shows to no one. Background worktree jobs relay per host (`worktree.job`, qualified job ids);
 remote media and downloads stream through the hub as 1 MiB `fs.content.read` chunks
 (`fs.content.v1`, 256 MiB per response, pinned to the first chunk's version), and OS-default
 opening stays local-only. Attention is not relayed. File tabs remain open on an unconfirmed
 canonical close; a lost save acknowledgement is settled by reading the file, never by writing
-again. The tunnel's remote command waits with `sleep 2147483647` (BSD sleep, a macOS host, has
-no `infinity`). Loopback and localhost-SSH checks cover this
+again. The tunnel's remote command is `cat` on a stdin the hub holds open, so it ends with
+the tunnel (sshd closes a dropped session's stdin but sends no hangup to a command without a pty). Loopback and localhost-SSH checks cover this
 ([evidence](evidence/remote-runtime-2026-11.md)); a real Linux host (D3) is unproven. Nothing
 remote may fall back locally.
 `perchd connect` exists, but alone is not a remote workspace service.

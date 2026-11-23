@@ -1005,4 +1005,52 @@ mod tests {
         let kept = hub.snapshot_remote_state();
         assert_eq!(serde_json::to_value(&kept[0]).unwrap(), event);
     }
+
+    /// A `worktree.job.start` whose reply is lost to a disconnect is answered unknown once, is
+    /// never resent, a late reply cannot settle it, and the remote's next job list (sent to every
+    /// new connection) shows the job that did start.
+    #[tokio::test]
+    async fn a_lost_job_start_reply_is_unknown_never_resent_and_reconciled_by_the_next_list() {
+        let (hub, mut remote) = connected();
+        if let Some(HostState::Connected(info)) = hub.host_states.lock().unwrap().get_mut("a") {
+            info.capabilities.push("worktree.job".into());
+        }
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        let mut events = hub.subscribe_events();
+        route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "worktree.job.start", "requestId": "start",
+            "hostId": "a", "repoPath": "/r", "branch": "b"}),
+        );
+        let forwarded: Value = serde_json::from_str(&remote.recv().await.unwrap()).unwrap();
+
+        hub.connections.lock().unwrap().remove("a");
+        hub.fail_workspace_requests("a");
+        let lost: Value = serde_json::from_str(&rx.recv().await.unwrap().0).unwrap();
+        assert_eq!(
+            (lost["requestId"].clone(), lost["code"].clone()),
+            (json!("start"), json!("remote_outcome_unknown"))
+        );
+        assert!(remote.try_recv().is_err(), "the start is not resent");
+
+        let job = json!({"jobId": "j", "repoPath": "/r", "branch": "b", "path": "/r-b",
+            "status": "running", "phase": "Checking out", "startedAt": 1});
+        let late: ServerMessage = serde_json::from_value(json!({"type": "worktree.job.started",
+            "requestId": forwarded["requestId"], "job": job}))
+        .unwrap();
+        hub.relay_workspace_message("a", &late);
+        assert!(rx.try_recv().is_err(), "a late reply settles nothing");
+
+        let list: ServerMessage =
+            serde_json::from_value(json!({"type": "worktree.jobs", "jobs": [job]})).unwrap();
+        assert!(hub.relay_workspace_message("a", &list));
+        let event = serde_json::to_value(&*events.recv().await.unwrap()).unwrap();
+        assert_eq!(
+            (event["type"].clone(), event["jobs"][0]["jobId"].clone()),
+            (json!("worktree.jobs"), json!(qualify("a", "j")))
+        );
+        assert!(remote.try_recv().is_err());
+    }
 }

@@ -773,7 +773,7 @@ pub(super) fn handle_session_subscribe(state: &Arc<ConnState>, raw_text: &str, s
     set_active_session(state, &session_id);
 }
 
-pub(super) fn handle_session_list(state: &Arc<ConnState>) {
+pub(super) fn handle_session_list(state: &Arc<ConnState>, with_unlisted: bool) {
     let mut sessions = local_sessions_snapshot(&state.app);
     // Append remote sessions (tagged with their host_id), sorted by
     // host then by createdAt desc within each host.
@@ -784,8 +784,18 @@ pub(super) fn handle_session_list(state: &Arc<ConnState>) {
             .then(b.created_at.cmp(&a.created_at))
     });
     sessions.extend(remote);
+    // A hub routes sessions it is not shown: their shell panes open before anything has run.
+    let unlisted_session_ids = with_unlisted.then(|| {
+        state.app.db.unlisted_session_ids().unwrap_or_else(|e| {
+            tracing::warn!("unlisted session ids: {e}");
+            Vec::new()
+        })
+    });
     // Direct send — not recorded into the ring buffer.
-    let _ = state.out_tx.send(ServerMessage::SessionList { sessions });
+    let _ = state.out_tx.send(ServerMessage::SessionList {
+        sessions,
+        unlisted_session_ids,
+    });
 }
 
 pub(super) fn handle_commands_list(state: &Arc<ConnState>, raw_text: &str, session_id: &str) {

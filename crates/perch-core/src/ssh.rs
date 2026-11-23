@@ -231,7 +231,7 @@ pub async fn exec_with_fallback(
 }
 
 /// The hub's tunnel to a remote core: forward `local_port` here to the core's `remote_port` there
-/// and keep the process alive with a remote sleep. The SSH agent is forwarded only when the host
+/// and keep the process alive with a remote command that waits on its stdin. The SSH agent is forwarded only when the host
 /// opted in (`forwardAgent`); then the remote command also points `~/.ssh/perch_auth_sock` at
 /// this connection's agent so a core started under tmux keeps a live one.
 pub fn tunnel_args(
@@ -259,11 +259,14 @@ pub fn tunnel_args(
         ]
         .map(String::from),
     );
-    // BSD sleep (a macOS host) has no `infinity`; every sleep takes a whole number of seconds.
+    // The remote command reads its stdin, which the hub holds open, so it ends with the connection:
+    // sshd sends no hangup to a command without a pty, but closes its stdin, so a dropped or ended
+    // tunnel leaves nothing behind (a `sleep` would run on). `cat` behaves alike on GNU and BSD
+    // hosts (BSD `sleep` has no `infinity`, as on macOS).
     args.push(if forward_agent {
-        r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec sleep 2147483647"#
+        r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec cat >/dev/null"#
     } else {
-        "exec sleep 2147483647"
+        "exec cat >/dev/null"
     }
     .into());
     Ok(args)
@@ -750,23 +753,41 @@ mod tests {
         assert!(no_cli.missing().unwrap().contains("claude or codex"));
     }
 
-    /// The tunnel lives as long as its remote command, so that command must wait under any
-    /// POSIX sleep: `sleep infinity` exits at once with BSD sleep, as on a macOS host.
+    /// The tunnel lives as long as its remote command, so that command must keep running while
+    /// its stdin is open (`sleep infinity` exits at once on a macOS host) and end once sshd
+    /// closes that stdin, which is all sshd does to a command without a pty when the tunnel drops.
     #[test]
-    fn the_tunnel_command_keeps_running_under_this_machines_sleep() {
-        let command = tunnel_args("box", 4000, 7788, false)
-            .unwrap()
-            .pop()
-            .unwrap();
-        let mut child = std::process::Command::new("/bin/sh")
-            .args(["-c", &command])
-            .spawn()
-            .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let still_running = child.try_wait().unwrap().is_none();
-        let _ = child.kill();
-        let _ = child.wait();
-        assert!(still_running, "{command} exited at once");
+    fn the_tunnel_command_runs_until_its_stdin_closes() {
+        for forward_agent in [false, true] {
+            let command = tunnel_args("box", 4000, 7788, forward_agent)
+                .unwrap()
+                .pop()
+                .unwrap();
+            let home = std::env::temp_dir().join(format!("perch-tunnel-{}", std::process::id()));
+            let mut child = std::process::Command::new("/bin/sh")
+                .args(["-c", &command])
+                .env("HOME", &home)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let still_running = child.try_wait().unwrap().is_none();
+            drop(child.stdin.take());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut ended = false;
+            while std::time::Instant::now() < deadline {
+                if child.try_wait().unwrap().is_some() {
+                    ended = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(still_running, "{command} exited at once");
+            assert!(ended, "{command} outlived its stdin");
+        }
     }
 
     /// Agent forwarding is the host's choice, never a default; host keys are always checked.
@@ -777,7 +798,7 @@ mod tests {
             .iter()
             .any(|a| a == "-A" || a.contains("ForwardAgent")));
         assert!(!plain.iter().any(|a| a.contains("SSH_AUTH_SOCK")));
-        assert_eq!(plain.last().unwrap(), "exec sleep 2147483647");
+        assert_eq!(plain.last().unwrap(), "exec cat >/dev/null");
         assert!(agent_socket_export(false).is_empty());
         let forwarded = tunnel_args("box", 4000, 7788, true).unwrap();
         assert_eq!(forwarded[0], "-A");

@@ -24,10 +24,10 @@ cleanup() {
   # Whatever is left that runs from or names $D: the remote core and both daemons, the hub's
   # tunnels and ssh control master (they read $D/ssh_config).
   pkill -f "$D/" 2>/dev/null
-  # sshd leaves a dropped tunnel's remote `sleep` running; the forced command recorded its pid.
+  # A tunnel's remote command (`cat` on its stdin) left by a failed run; the forced command
+  # recorded its pid.
   [ -f "$D/remote.pids" ] && for p in $(cat "$D/remote.pids"); do
-    [ "$(ps -o command= -p "$p" 2>/dev/null)" = "sleep 2147483647" ] && kill "$p" &&
-      echo "stopped a dropped tunnel's remote command that sshd left running ($p)" >&2
+    [ "$(ps -o command= -p "$p" 2>/dev/null)" = "cat" ] && kill "$p"
   done
   [ -f "$D/sshd.pid" ] && kill "$(cat "$D/sshd.pid")" 2>/dev/null
   rm -rf "$D"
@@ -99,3 +99,12 @@ PERCH_PROBE_DIR="$D" "$BIN" --ignored --nocapture || {
   echo "--- remote core" >&2; TMUX_TMPDIR="$D/tmux" tmux capture-pane -pt perch-core -S -20 >&2
   exit 1
 }
+# Every tunnel the run dropped, restarted or stopped must have ended its remote command with it,
+# and every other remote command has ended too.
+sleep 2
+LEFT=""
+for p in $(cat "$D/remote.pids"); do
+  c=$(ps -o command= -p "$p" 2>/dev/null) && LEFT="$LEFT $p:$c"
+done
+[ -z "$LEFT" ] || { echo "remote commands outlived their ssh sessions:$LEFT" >&2; exit 1; }
+echo "no remote command outlived its ssh session ($(wc -l < "$D/remote.pids" | tr -d ' ') ran)"

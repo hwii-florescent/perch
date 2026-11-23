@@ -204,13 +204,16 @@ function newPanelId(): string {
 }
 
 /** Build a controller bound to a live dockview `api` instance. */
-/** `endShell` ends the shell a closed terminal pane showed (by its shell pane id). */
-export function createDockviewController(api: DockviewApi, endShell?: (shellPaneId: string) => void): DockviewController {
+/** `endShell` ends the shell a closing terminal pane shows (by its shell pane id) and resolves whether it ended; the
+ * pane goes only then, so a shell whose stop is not confirmed stays visible. */
+export function createDockviewController(api: DockviewApi, endShell?: (shellPaneId: string) => Promise<boolean>): DockviewController {
   function closePanel(panelId: string): void {
     const panel = api.getPanel(panelId);
     if (!panel || panel.id === PRIMARY_CHAT_PANEL_ID) return;
-    if (panel.view.contentComponent === TERMINAL_COMPONENT) {
-      endShell?.(typeof panel.params?.shellPaneId === "string" ? panel.params.shellPaneId : panel.id);
+    if (panel.view.contentComponent === TERMINAL_COMPONENT && endShell) {
+      void endShell(typeof panel.params?.shellPaneId === "string" ? panel.params.shellPaneId : panel.id)
+        .then((ended) => { if (ended && api.getPanel(panel.id) === panel) api.removePanel(panel); });
+      return;
     }
     api.removePanel(panel);
   }

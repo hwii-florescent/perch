@@ -64,3 +64,19 @@ it("repeated cleanup of an old listener cannot remove a newly attached view", ()
   expect(received).toHaveBeenCalledWith("new-view-output");
   current();
 });
+
+it("two views of one shell each get only their own frames", async () => {
+  const first = vi.fn(); const second = vi.fn();
+  const a = openWorkspaceTerminal("session", "pane", 80, 24, () => {}, first);
+  const b = openWorkspaceTerminal("session", "pane", 80, 24, () => {}, second);
+  const [viewA, viewB] = [0, 1].map((index) => transport.send.mock.calls[index][0].viewId as string);
+  handleWorkspaceTerminalMessage(opened(0, "shared"));
+  handleWorkspaceTerminalMessage(opened(1, "shared"));
+  await Promise.all([a.ready, b.ready]);
+  emitTerminalData("shared", "for-a", viewA);
+  emitTerminalData("shared", "for-b", viewB);
+  emitTerminalData("shared", "untagged");
+  expect(first.mock.calls.flat()).toEqual(["for-a", "untagged"]);
+  expect(second.mock.calls.flat()).toEqual(["for-b", "untagged"]);
+  a.release(); b.release();
+});

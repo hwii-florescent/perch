@@ -56,10 +56,10 @@ terminal under a lease (RR5), Run (RR6), worktree jobs (RR7) and media (RW2).
 
 - **The tunnel never stayed up on a macOS host.** The tunnel's remote command was
   `exec sleep infinity`; BSD `sleep` (macOS 27.2) prints its usage and exits 1, so ssh exited and
-  every attempt ended "SSH tunnel exited early (exit status: 1)". It is now `exec sleep 2147483647`,
-  which GNU, BSD and BusyBox `sleep` accept. Regression:
-  `ssh::tests::the_tunnel_command_keeps_running_under_this_machines_sleep` runs the command under
-  this machine's `/bin/sh` and fails if it exits at once.
+  every attempt ended "SSH tunnel exited early (exit status: 1)". It became `exec sleep 2147483647`,
+  and is now `exec cat >/dev/null` (below). Regression:
+  `ssh::tests::the_tunnel_command_runs_until_its_stdin_closes` runs the command under this
+  machine's `/bin/sh` and fails if it exits at once or outlives its stdin.
 - **RG3 and RG4 were stale tests, not regressions.** RG3 opens Git from the workspace menu, which
   shows the review in the drawer; since `a4d8ecf6` (2026-11-18, "one vertical scroller per
   column") a review 700 px wide or less shows the diff and keeps the changes list behind its
@@ -73,17 +73,33 @@ terminal under a lease (RR5), Run (RR6), worktree jobs (RR7) and media (RW2).
 
 - A SIGSTOP of the remote core does not hold its reply: the remote core runs in a tmux pane, and
   tmux sends SIGCONT to a stopped pane process at once. The probe pauses the tunnel's ssh instead.
-- The hub routes a remote session by its host's `session.list`, which omits a session with neither
-  messages nor CLI activity. A shell pane in such a session has no route after a reconnect or a hub
-  restart (`invalid_remote_identity`); the probe starts the session's Terminal provider, as the app
-  does, so its session is listed.
-- sshd leaves a dropped tunnel's remote `sleep` running (a command without a pty gets no hangup):
-  each run of the probe stopped four (two dropped tunnels, the restarted hub's and the last one).
-  On a long-lived host that is one idle process per reconnect. Recorded as a finding, not fixed here.
+- The hub routed a remote session only by its host's `session.list`, which omits a session with
+  neither messages nor CLI activity, so such a session's shell panes answered
+  `invalid_remote_identity` after a reconnect or hub restart. Fixed later the same day: the hub asks
+  `withUnlisted` and routes those ids without listing them
+  (`hub::runtime::tests::a_session_the_remote_does_not_list_still_routes_its_panes`).
+- sshd left a dropped tunnel's remote `sleep` running (a command without a pty gets no hangup):
+  each run of the probe stopped four. Fixed later the same day: the remote command is `cat` on a
+  stdin the hub holds open, which sshd closes with the session, and the probe now fails if any
+  remote command outlives its ssh session.
+
+## Follow-up fixes (2026-11-23, later)
+
+- Closing a docked remote shell's panel now closes the shell on its host, naming its incarnation,
+  and the panel goes only once the close is confirmed (`DockviewShell.test.tsx`).
+- Two views of one shell on a page get only their own frames (`workspaceTerminals.test.ts`).
+- A lost `worktree.job.start` reply is answered `remote_outcome_unknown` once, never resent, a late
+  reply settles nothing, and the remote's next `worktree.jobs` (sent to each new connection) shows
+  the job (`hub::workspace::tests::a_lost_job_start_reply_is_unknown_never_resent_and_reconciled_by_the_next_list`).
+- PUBLIC-ALPHA's "Reconnection reconciles uncertain operations" stays unticked: shell closes and
+  stops, Run, file saves and job starts are proven, but a lost reply to the other relayed
+  mutations (Git stage/commit, review edits, `fs.mutate`, project and worktree create/remove) is
+  only answered unknown; no test shows the UI reconciling each of them.
 
 ## Still unproven
 
 - D3 on an authorized real Linux host: its platform, a real network, a remote core and perchd
   installed and updated by consent, and the provider runtimes a person would run there.
 - Attention across hosts (not relayed).
-- A lost `worktree.job.start` reply reconciled from the next job list (designed, not tested).
+- Reconciling a lost reply to the other relayed mutations (Git, review, `fs.mutate`, project and
+  worktree create/remove) after a reconnect.

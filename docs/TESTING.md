@@ -431,9 +431,10 @@ WebSocket it opens a remote shell pane, reads its pid, kills the tunnel's ssh (t
 are refused while away), waits for the hub's own reconnect and re-attaches attach-only to the same
 pid and incarnation, restarts the hub core and does it again, then pauses the tunnel's ssh, sends a
 close and kills the tunnel so the close's outcome is unknown, and settles it by a read. It checks the
-remote perchd's records gain none and the hub's own perchd ran nothing. Cleanup (also on failure or
+remote perchd's records gain none and the hub's own perchd ran nothing, and the script then fails if
+any remote command (a dropped tunnel's included) outlived its ssh session. Cleanup (also on failure or
 ctrl-C) stops the hub cores, the remote tmux server, both perchd launchd jobs, the tunnels and control
-master, the remote commands sshd left behind and the sshd. About a minute; needs `tmux`. A SIGSTOP of
+master, a failed run's leftover remote commands and the sshd. About a minute; needs `tmux`. A SIGSTOP of
 the remote core does not hold a reply: tmux continues a stopped pane process at once.
 These checks prove the ssh plumbing, not a remote host: a loopback substitute is not evidence for the
 remote-workspace gates above.

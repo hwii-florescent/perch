@@ -29,7 +29,7 @@ These are source/test starting points, not new gate passes:
 | Context | Local bounded Context Bridge, Claude explicit delivery (`docs/CONTEXT-BRIDGE.md`). | Retest source/draft/busy-target boundaries; remote and other safe send transports are not implied. |
 | Attention | Local Needs You / Welcome Back (`e2e/needs-you.spec.ts`). | Remote question path/dedupe and documented deferred notification/device features. |
 | Durability | Tri-state liveness, fail-closed persistent launch, bounded output, gap/error disclosure, guarded deletion. | Candidate fault/load/close/restart evidence; implementation is not proof of every gate. |
-| Remote | Host-qualified metadata/text files/drafts/search/surfaces and Git/review/worktree federation; [actual Linux resource/core-restart probe](evidence/remote-workspace-2026-10-23.md). Owned remote shells/provider terminals/Run, jobs and media through the hub, with loopback and [localhost-SSH runtime evidence](evidence/remote-runtime-2026-11.md). | Attention, a reconciled lost worktree-job start, consent-based install/update and full authorized Linux-host D3. |
+| Remote | Host-qualified metadata/text files/drafts/search/surfaces and Git/review/worktree federation; [actual Linux resource/core-restart probe](evidence/remote-workspace-2026-10-23.md). Owned remote shells/provider terminals/Run, jobs and media through the hub, with loopback and [localhost-SSH runtime evidence](evidence/remote-runtime-2026-11.md). | Attention, reconciling lost replies to Git/review/file/worktree mutations, consent-based install/update and full authorized Linux-host D3. |
 
 Do not rebuild these local foundations because a checklist below remains open.
 

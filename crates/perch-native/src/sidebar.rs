@@ -649,7 +649,7 @@ impl State {
                 let result = serde_json::to_value(message).unwrap_or(Value::Null);
                 self.plan_usage_mut()["redeemResult"] = result;
             }
-            ServerMessage::SessionList { sessions } => {
+            ServerMessage::SessionList { sessions, .. } => {
                 self.sessions = sessions.clone();
                 self.listed = true;
             }

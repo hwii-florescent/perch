@@ -5,8 +5,8 @@
  * Durable remote metadata makes the sidebar useful without a session.
  * All operations go through the hub:
  *
- *   RG1 — `host.info` relays verified workspace/file/surface and Git/review
- *         capabilities, not unsupported media/jobs/runtime families
+ *   RG1 — `host.info` relays verified workspace/file/media/surface, Git/review,
+ *         job and runtime capabilities, and not attention, which stays local
  *   RG2 — the sidebar's branch line follows a branch switch on the remote
  *   RG3 — Git & review opens for the remote checkout; stage and commit land
  *         in the remote repo
@@ -109,9 +109,10 @@ test.describe("Remote host git and worktrees", () => {
 
   test("RG1. host.info relays verified workspace and resource capabilities", () => {
     expect(capabilities).toEqual(expect.arrayContaining(["workspace.snapshot", "project.create", "fs.read", "fs.write", "surface.v1", "worktree.startFrom", "worktree.delete", "git.status", "git.commit", "review.list"]));
-    // Remote-owned terminals and worktree jobs are relayed now (runtime.relay.v1, worktree.job); the rest stay local.
-    expect(capabilities).toEqual(expect.arrayContaining(["runtime.relay.v1", "terminal.open", "worktree.job"]));
-    for (const unsupported of ["fs.content", "attention.v1"]) expect(capabilities).not.toContain(unsupported);
+    // Remote-owned terminals, worktree jobs and media reads are relayed; attention, which the remote also
+    // advertises, is not.
+    expect(capabilities).toEqual(expect.arrayContaining(["runtime.relay.v1", "terminal.open", "worktree.job", "fs.content.v1"]));
+    expect(capabilities).not.toContain("attention.v1");
   });
 
   test("RG2. The sidebar branch line follows a branch switch on the remote", async ({ page }) => {
