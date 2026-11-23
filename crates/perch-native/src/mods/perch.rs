@@ -50,6 +50,21 @@ const SIDEBAR: &str = "sidebar";
 /// A drag's geometry (`tabSlide`, `pointerFollow`), which moves with every pointer move: only
 /// the strip and a followed press read it, so a move re-renders nothing else.
 const DRAG: &str = "drag";
+/// The workspace keys' hints while their modifiers are held ([`Hints::workspaces`]): only what
+/// reads the navigation follows them.
+const WORKSPACE_HINTS: &str = "hints.workspaces";
+/// The tab keys' hints ([`Hints::tabs`]): only what reads the strip follows them, so a Command
+/// press (held for every Command chord) never re-renders the sidebar.
+const TAB_HINTS: &str = "hints.tabs";
+
+/// What each jump key would land on while the person holds its modifiers, as the web's
+/// `nestShortcutHints`: workspace id, and tab id, to the key part of what jumps there (`1` of
+/// `⌃⇧1`, the modifiers being down already). Empty while nothing that jumps is held.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hints {
+    pub workspaces: HashMap<String, String>,
+    pub tabs: HashMap<String, String>,
+}
 
 /// The sidebar's view settings, by the web's names (`perch.sidebar.*` in its localStorage).
 #[derive(Clone, Debug, PartialEq)]
@@ -242,6 +257,8 @@ struct Data {
     /// order, the last few: a chat reads what is newer than what it has told its modules.
     chat_broadcasts: std::collections::VecDeque<(u64, Value)>,
     chat_broadcast_seq: u64,
+    /// The jump keys' hints the window last published.
+    hints: Hints,
 }
 
 /// The files a person pasted, dropped or picked on a screen, by the handle that screen was given for each: the only
@@ -512,6 +529,7 @@ impl Perch {
         {
             let ws = workspace.read(cx);
             self.set_drag(ws.tab_slide(), ws.pointer_follow().clone());
+            self.set_hints(ws.shortcut_hints(cx));
         }
         // A file, review or browser tab on screen names its workspace in its id: the one the
         // strip's + (New browser, New file) and the start page work in.
@@ -615,6 +633,22 @@ impl Perch {
         self.bump(DRAG);
         if left {
             self.bump(WINDOW);
+        }
+    }
+
+    /// Publishes the jump keys' hints; only a change re-renders their readers. Call
+    /// [`Self::flush`] after.
+    pub fn set_hints(&self, hints: Hints) {
+        let mut data = self.0.data.borrow_mut();
+        let workspaces = data.hints.workspaces != hints.workspaces;
+        let tabs = data.hints.tabs != hints.tabs;
+        data.hints = hints;
+        drop(data);
+        if workspaces {
+            self.bump(WORKSPACE_HINTS);
+        }
+        if tabs {
+            self.bump(TAB_HINTS);
         }
     }
 
@@ -1376,6 +1410,7 @@ impl Perch {
                 }),
             show_terminals: flag("showTerminals"),
             sort_by_attention: flag("sortByAttention"),
+            shortcuts: data.hints.workspaces.clone(),
         }
     }
 
@@ -1704,6 +1739,16 @@ impl Perch {
                 Ok(to_host(&f(&perch, args)))
             }
         };
+        // What follows one of the jump keys' hints as well.
+        let hinted = |hints: &'static str, f: fn(&Perch, &HostArguments) -> Value| {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args: &HostArguments| -> HostResult {
+                for part in [STORE, VIEW, WINDOW, hints] {
+                    perch.read(&id, part);
+                }
+                Ok(to_host(&f(&perch, args)))
+            }
+        };
         let sidebar_set = self.clone();
         let run = self.clone();
         let start = self.clone();
@@ -1807,7 +1852,7 @@ impl Perch {
         .declarations(module_body(DECLARATIONS))
         .function(
             "navigation",
-            both(|perch, args| {
+            hinted(WORKSPACE_HINTS, |perch, args| {
                 let options = args.get(0).map(from_host);
                 let view = perch.view(options.as_ref());
                 serde_json::to_value(navigation::navigation(&perch.store(), &view))
@@ -1855,7 +1900,10 @@ impl Perch {
             "pointerFollow",
             reader(DRAG, |perch, _| perch.0.data.borrow().pointer.clone()),
         )
-        .function("workspaceTabs", both(|perch, _| perch.workspace_tabs()))
+        .function(
+            "workspaceTabs",
+            hinted(TAB_HINTS, |perch, _| perch.workspace_tabs()),
+        )
         .function("focus", both(|perch, _| perch.focus()))
         // `useSessionFolders`: the shown computer's sessions by folder.
         .function(
@@ -2643,55 +2691,9 @@ impl Perch {
             .strip
             .iter()
             .map(|id| {
-                if let Some(tab) = data.window.browser_tabs.get(id) {
-                    let mut tab = tab.clone();
-                    tab["state"] = json!(self.tab_state(id));
-                    return tab;
-                }
-                if let Some(tab) = self.file_tab(&data, id) {
-                    return tab;
-                }
-                if let Some(workspace_id) = crate::workspace::review_tab(id) {
-                    // The web's review tab (`tabInfo`): "Changes", no path of its own.
-                    return json!({
-                        "id": id,
-                        "kind": "review",
-                        "label": "Changes",
-                        "title": "",
-                        "state": self.tab_state(id),
-                        "dirty": false,
-                        "preview": false,
-                        "path": "",
-                        "workspaceId": workspace_id,
-                        "blank": false,
-                    });
-                }
-                let session = store.sessions.iter().find(|s| s.id == *id);
-                let title = session.map(|s| s.title.clone()).unwrap_or_default();
-                let mut tab = json!({
-                    "id": id,
-                    "kind": "session",
-                    "label": session_label(&title),
-                    "title": title,
-                    "state": self.tab_state(id),
-                    "dirty": false,
-                    "preview": false,
-                    "path": session.map(|s| s.cwd.clone()).unwrap_or_default(),
-                });
-                if let Some(s) = session {
-                    if let Some(lead) = &s.parent_session_id {
-                        tab["parentId"] = json!(lead);
-                    }
-                    if let Some(provider) = s
-                        .current_provider_id
-                        .as_ref()
-                        .or(s.cli_provider_id.as_ref())
-                    {
-                        tab["provider"] = json!(provider);
-                    }
-                    tab["activity"] = json!(session_state(s));
-                    tab["blocked"] = json!(s.blocked);
-                    tab["unseen"] = json!(s.unseen);
+                let mut tab = self.strip_tab(&store, &data, id);
+                if let Some(key) = data.hints.tabs.get(id) {
+                    tab["shortcut"] = json!(key);
                 }
                 tab
             })
@@ -2706,6 +2708,61 @@ impl Perch {
             // Off the strip the dragged tab dims (its ghost follows the pointer), as the web's.
             "draggingId": data.window.dragging,
         })
+    }
+
+    /// One tab of the strip as `useWorkspaceTabs` lists it.
+    fn strip_tab(&self, store: &Store, data: &Data, id: &String) -> Value {
+        if let Some(tab) = data.window.browser_tabs.get(id) {
+            let mut tab = tab.clone();
+            tab["state"] = json!(self.tab_state(id));
+            return tab;
+        }
+        if let Some(tab) = self.file_tab(data, id) {
+            return tab;
+        }
+        if let Some(workspace_id) = crate::workspace::review_tab(id) {
+            // The web's review tab (`tabInfo`): "Changes", no path of its own.
+            return json!({
+                "id": id,
+                "kind": "review",
+                "label": "Changes",
+                "title": "",
+                "state": self.tab_state(id),
+                "dirty": false,
+                "preview": false,
+                "path": "",
+                "workspaceId": workspace_id,
+                "blank": false,
+            });
+        }
+        let session = store.sessions.iter().find(|s| s.id == *id);
+        let title = session.map(|s| s.title.clone()).unwrap_or_default();
+        let mut tab = json!({
+            "id": id,
+            "kind": "session",
+            "label": session_label(&title),
+            "title": title,
+            "state": self.tab_state(id),
+            "dirty": false,
+            "preview": false,
+            "path": session.map(|s| s.cwd.clone()).unwrap_or_default(),
+        });
+        if let Some(s) = session {
+            if let Some(lead) = &s.parent_session_id {
+                tab["parentId"] = json!(lead);
+            }
+            if let Some(provider) = s
+                .current_provider_id
+                .as_ref()
+                .or(s.cli_provider_id.as_ref())
+            {
+                tab["provider"] = json!(provider);
+            }
+            tab["activity"] = json!(session_state(s));
+            tab["blocked"] = json!(s.blocked);
+            tab["unseen"] = json!(s.unseen);
+        }
+        tab
     }
 
     /// `focus()`: the host, workspace and session with the keyboard, and the panes on screen.

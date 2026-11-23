@@ -133,6 +133,11 @@ impl Sidebar {
         self.nav.sidebar_visible
     }
 
+    /// Where the workspace keys go, in order ([`Nav::stop_ids`]).
+    pub fn workspace_stops(&self) -> Vec<String> {
+        self.nav.stop_ids(&self.model)
+    }
+
     /// How many sessions need you, for the control that shows a hidden sidebar.
     pub fn needs_you(&self) -> usize {
         self.model.needs_you

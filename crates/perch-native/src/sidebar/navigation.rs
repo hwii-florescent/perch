@@ -5,8 +5,8 @@
 //! camelCase names, an absent optional field left out, `null` where the web says null.
 //!
 //! What this client does not have is empty, never guessed: no per-viewer tab drag order (a strip
-//! is the core's order over creation order), no remembered harness per session, no workspace key
-//! hints (`shortcut` is never set).
+//! is the core's order over creation order), no remembered harness per session. The workspace key
+//! hints are the window's (`View::shortcuts`): it knows which keys are held and where each jumps.
 //!
 //! The view (which computer is shown, the session and workspace on screen, the sidebar's options)
 //! is the caller's ([`View`]); the facts are the core's ([`Store`]).
@@ -109,6 +109,8 @@ pub struct View {
     pub workspace_id: Option<String>,
     pub show_terminals: bool,
     pub sort_by_attention: bool,
+    /// Workspace id to the jump key hinted on it while its modifiers are held; empty otherwise.
+    pub shortcuts: HashMap<String, String>,
 }
 
 impl Default for View {
@@ -119,6 +121,7 @@ impl Default for View {
             workspace_id: None,
             show_terminals: false,
             sort_by_attention: false,
+            shortcuts: HashMap::new(),
         }
     }
 }
@@ -940,7 +943,7 @@ impl<'a> Builder<'a> {
             sleeping: workspace.state == WorkspaceState::Sleeping,
             linked: workspace.parent_workspace_id.is_some(),
             active: self.view.workspace_id.as_deref() == Some(workspace.id.as_str()),
-            shortcut: None,
+            shortcut: self.view.shortcuts.get(&workspace.id).cloned(),
             sessions: self
                 .strip_sessions(workspace)
                 .into_iter()
@@ -1275,7 +1278,7 @@ impl<'a> Builder<'a> {
             status,
             active_workspace_id: self.view.workspace_id.clone(),
             active_session_id: self.view.session_id.clone(),
-            shortcuts: false,
+            shortcuts: !self.view.shortcuts.is_empty(),
         }
     }
 }

@@ -14,6 +14,8 @@
 //!   listed meanwhile, and its terminal shown once listed. A refused add runs nothing.
 //! - A field of an in-flow screen that holds the keyboard lets go of it when its screen is no
 //!   longer drawn or loads again, so the terminal takes the keyboard back.
+//! - Holding the workspace keys' modifiers (Control+Shift) numbers the sidebar's workspaces, and
+//!   holding the tab keys' (Command) numbers the strip's tabs, as the web's; letting go clears them.
 //!
 //! Offscreen, as the other render tests: no window is shown or focused, no core runs, and every
 //! event goes through the window's own dispatch.
@@ -729,6 +731,116 @@ fn empty_workspace(rig: &mut Rig) {
     println!("empty workspace: ok");
 }
 
+/// The modifiers held now, as the system reports a change to them.
+fn hold(rig: &mut Rig, modifiers: gpui::Modifiers) {
+    rig.cx
+        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::ModifiersChanged(gpui::ModifiersChangedEvent {
+                    modifiers,
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    rig.cx.run_until_parked();
+}
+
+/// Run after `empty_workspace`: two projects, `w1` and `w2`, each one place. Each key's hints have
+/// their own part: holding the workspace keys re-renders what reads the navigation (the sidebar,
+/// and the status bar for its home folder), holding Command only the strip, never the sidebar
+/// (the web's `kbd` draws them: `content.test.tsx`, `tabs.test.tsx`).
+fn held_hints(rig: &mut Rig) {
+    rig.open("alpha");
+    let none = gpui::Modifiers::default();
+    let nests = gpui::Modifiers {
+        control: MAC,
+        alt: !MAC,
+        shift: true,
+        ..none
+    };
+    let tabs = gpui::Modifiers {
+        platform: MAC,
+        alt: !MAC,
+        ..none
+    };
+    let hints = |rig: &mut Rig| rig.ws(|ws, _, cx| ws.shortcut_hints(cx));
+    let refreshes = |rig: &mut Rig| {
+        rig.cx
+            .update(|cx| cx.global::<WindowMods>().perch.refreshes())
+    };
+    rig.draw();
+    assert_eq!(hints(rig), Default::default(), "nothing held, no hint");
+    let before = refreshes(rig);
+    hold(rig, nests);
+    rig.draw();
+    let held = hints(rig);
+    assert_eq!(held.workspaces.get("w1").map(String::as_str), Some("1"));
+    assert_eq!(held.workspaces.get("w2").map(String::as_str), Some("2"));
+    assert!(held.tabs.is_empty(), "the tab keys' modifiers are not held");
+    let after = refreshes(rig);
+    let moved: Vec<&String> = after
+        .iter()
+        .filter(|(key, n)| before.get(*key) != Some(n))
+        .map(|(key, _)| key)
+        .collect();
+    assert!(
+        moved.iter().any(|k| k.starts_with("sidebar")),
+        "the sidebar shows them: {moved:?}"
+    );
+    assert!(
+        moved
+            .iter()
+            .all(|k| k.starts_with("sidebar") || k.starts_with("status")),
+        "only navigation readers re-render: {moved:?}"
+    );
+    hold(
+        rig,
+        gpui::Modifiers {
+            control: MAC,
+            alt: !MAC,
+            ..none
+        },
+    );
+    rig.draw();
+    assert_eq!(
+        hints(rig),
+        Default::default(),
+        "only exactly the keys' modifiers"
+    );
+    let before = refreshes(rig);
+    hold(rig, tabs);
+    rig.draw();
+    let after = refreshes(rig);
+    let moved: Vec<&String> = after
+        .iter()
+        .filter(|(key, n)| before.get(*key) != Some(n))
+        .map(|(key, _)| key)
+        .collect();
+    assert!(
+        moved.iter().any(|k| k.starts_with("tabs"))
+            && !moved.iter().any(|k| k.starts_with("sidebar")),
+        "Command re-renders the strip, not the sidebar: {moved:?}"
+    );
+    let held = hints(rig);
+    let first = rig
+        .ws(|ws, _, cx| ws.drawn_strip(cx))
+        .first()
+        .cloned()
+        .expect("a tab");
+    assert_eq!(
+        held.tabs.get(&first).map(String::as_str),
+        Some("1"),
+        "the strip's first tab"
+    );
+    assert!(held.workspaces.is_empty());
+    hold(rig, none);
+    rig.draw();
+    assert_eq!(hints(rig), Default::default(), "let go, no hint");
+    println!("held hints: ok");
+}
+
 /// Before the core has made the Quickchat project, the sidebar draws the Quickchat section with
 /// its +, and New quickchat shows Quickchat's start page, as the web's (whose client makes the
 /// project as it connects).
@@ -854,6 +966,7 @@ fn main() {
     close_lead(&mut rig);
     new_project_running(&mut rig);
     empty_workspace(&mut rig);
+    held_hints(&mut rig);
     close_last_tab(&mut rig);
     web_commands(&mut rig);
 

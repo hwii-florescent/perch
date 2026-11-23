@@ -734,6 +734,26 @@ pub fn parse_combo(spec: &str, mac: bool) -> Option<Chord> {
     (!chord.key.is_empty()).then_some(chord)
 }
 
+/// The key part of a chord as shown (`1` of `cmd+1`, `↑` of `ctrl+shift+up`), the web's `keyLabel`.
+fn key_label(c: &Chord) -> String {
+    match c.key.as_str() {
+        "up" => "↑".into(),
+        "down" => "↓".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "enter" => "Enter".into(),
+        "tab" => "Tab".into(),
+        "space" => "Space".into(),
+        "backspace" => "Backspace".into(),
+        "delete" => "Delete".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "pageup" => "PgUp".into(),
+        "pagedown" => "PgDn".into(),
+        other => other.to_uppercase(),
+    }
+}
+
 /// A key in `keys.json`'s notation: `ctrl-shift-t`, `alt-1`, `cmd-shift-]`, `cmd-}`, `ctrl-pagedown`.
 pub fn parse_chord(spec: &str) -> Option<Chord> {
     let mut chord = Chord::default();
@@ -965,6 +985,23 @@ impl Keymap {
         effective_spec(&shortcut, &self.chosen, self.mac).map(|c| self.format(&c))
     }
 
+    /// A command's key while exactly its modifiers are held, as the web's `nestShortcutHints`: the
+    /// hint a jump target shows while the person holds the keys that jump to it, which is the key
+    /// part alone (`1` of `⌃⇧1`), the modifiers being already down. `None` with no modifier held,
+    /// or other ones.
+    pub fn held_label(&self, id: &str, held: gpui::Modifiers) -> Option<String> {
+        if !(held.platform || held.control || held.alt || held.shift) {
+            return None;
+        }
+        let shortcut = all_shortcuts().find(|s| s.id == id)?;
+        let chord = effective_spec(&shortcut, &self.chosen, self.mac)?;
+        (chord.cmd == held.platform
+            && chord.ctrl == held.control
+            && chord.alt == held.alt
+            && chord.shift == held.shift)
+            .then(|| key_label(&chord))
+    }
+
     /// The keybind help's rows (`keybindEntries` in the web), in table order: every binding the
     /// window answers with its key (a person's choice, else the default), what it does and its
     /// group. A jump range (to tab 1 to 8) is one row while none of its keys is a person's
@@ -1187,22 +1224,7 @@ impl Keymap {
 
     /// `cmd+shift+]` as `⇧⌘]` on a Mac, `Ctrl+Shift+]` elsewhere.
     fn format(&self, c: &Chord) -> String {
-        let key = match c.key.as_str() {
-            "up" => "↑".into(),
-            "down" => "↓".into(),
-            "left" => "←".into(),
-            "right" => "→".into(),
-            "enter" => "Enter".into(),
-            "tab" => "Tab".into(),
-            "space" => "Space".into(),
-            "backspace" => "Backspace".into(),
-            "delete" => "Delete".into(),
-            "home" => "Home".into(),
-            "end" => "End".into(),
-            "pageup" => "PgUp".into(),
-            "pagedown" => "PgDn".into(),
-            other => other.to_uppercase(),
-        };
+        let key = key_label(c);
         if self.mac {
             format!(
                 "{}{}{}{}{key}",
@@ -1478,6 +1500,42 @@ mod tests {
         leader: false,
         resize: false,
     };
+
+    #[test]
+    fn a_jump_key_is_hinted_only_while_exactly_its_modifiers_are_held() {
+        let held = |control, shift, platform| gpui::Modifiers {
+            control,
+            shift,
+            platform,
+            ..Default::default()
+        };
+        let m = keymap(&[], None);
+        assert_eq!(
+            m.held_label("nests.jump1", held(true, true, false))
+                .as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            m.held_label("nests.jump1", held(true, false, false)),
+            None,
+            "Control alone"
+        );
+        assert_eq!(m.held_label("nests.jump1", held(false, false, false)), None);
+        assert_eq!(
+            m.held_label("tabs.jump2", held(false, false, true))
+                .as_deref(),
+            Some("2")
+        );
+        assert_eq!(m.held_label("tabs.jump2", held(true, true, false)), None);
+        // A person's key is the one hinted.
+        let m = keymap(&[("tabs.jump2", "ctrl+shift+2")], None);
+        assert_eq!(m.held_label("tabs.jump2", held(false, false, true)), None);
+        assert_eq!(
+            m.held_label("tabs.jump2", held(true, true, false))
+                .as_deref(),
+            Some("2")
+        );
+    }
 
     #[test]
     fn the_defaults_are_the_webs_for_each_system() {

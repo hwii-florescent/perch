@@ -285,6 +285,9 @@ pub struct Workspace {
     next_notification: u64,
     /// Cmd+T asks the tab strip mod for a new tab this many times (`perch.requests()`).
     new_tab_asks: u64,
+    /// The modifiers held now: while they are a jump key's, its targets show that key
+    /// ([`Self::shortcut_hints`]).
+    held: gpui::Modifiers,
     /// The place the start page's picker chose, for the workspace it was chosen in.
     start_place: Option<(String, String)>,
     /// New quickchat was asked for before the core made the Quickchat project: the start page is
@@ -447,6 +450,7 @@ impl Workspace {
             notifications: Vec::new(),
             next_notification: 0,
             new_tab_asks: 0,
+            held: gpui::Modifiers::default(),
             start_place: None,
             quickchat_start: false,
             project_home: None,
@@ -665,6 +669,46 @@ impl Workspace {
             .filter(|id| !hidden(id))
             .cloned()
             .collect()
+    }
+
+    /// What each jump key would land on while its modifiers are held, as the web's
+    /// `nestShortcutHints`: the Nth workspace stop gets `nests.jumpN`'s key, the Nth tab of the
+    /// strip as drawn `tabs.jumpN`'s, and the last tab of a longer strip `tabs.last`'s. Empty while
+    /// nothing that jumps is held.
+    pub fn shortcut_hints(&self, cx: &App) -> crate::mods::perch::Hints {
+        let mut hints = crate::mods::perch::Hints::default();
+        if self.held == gpui::Modifiers::default() {
+            return hints;
+        }
+        let keymap = self.keymap(cx);
+        let sidebar = self.sidebar.read(cx);
+        let store = &sidebar.model().store;
+        for (at, stop) in sidebar.workspace_stops().into_iter().take(9).enumerate() {
+            let Some(key) = keymap.held_label(&format!("nests.jump{}", at + 1), self.held) else {
+                continue;
+            };
+            // A project shown as one place is hinted on its checkout, as the sidebar draws it.
+            let id = if store.workspaces.iter().any(|w| w.id == stop) {
+                Some(stop)
+            } else {
+                navigation::landing_workspace(store, &stop, None).map(|(id, _)| id)
+            };
+            if let Some(id) = id {
+                hints.workspaces.insert(id, key);
+            }
+        }
+        let strip = self.drawn_strip(cx);
+        for (at, tab) in strip.iter().take(8).enumerate() {
+            if let Some(key) = keymap.held_label(&format!("tabs.jump{}", at + 1), self.held) {
+                hints.tabs.insert(tab.clone(), key);
+            }
+        }
+        if let (true, Some(last)) = (strip.len() > 8, strip.last()) {
+            if let Some(key) = keymap.held_label("tabs.last", self.held) {
+                hints.tabs.insert(last.clone(), key);
+            }
+        }
+        hints
     }
 
     /// The terminal of the tab with the keyboard, if one was attached.
@@ -5311,6 +5355,9 @@ impl gpui::Render for Workspace {
                     if !window.is_window_active() {
                         this.drag_ended(false, cx);
                         this.cancel_follow(cx);
+                        // A modifier let go in another app never reaches this window.
+                        this.held = gpui::Modifiers::default();
+                        cx.notify();
                     }
                 },
             ));
@@ -5827,6 +5874,20 @@ impl gpui::Render for Workspace {
                     cx.stop_propagation();
                 }
             }))
+            // Passive: the modifiers still reach the terminal or field that has the keyboard.
+            .on_modifiers_changed(cx.listener(
+                |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    if this.held != event.modifiers {
+                        // Only a change in what the hints show redraws: a Shift typed into a
+                        // terminal changes the modifiers but no hint.
+                        let before = this.shortcut_hints(cx);
+                        this.held = event.modifiers;
+                        if this.shortcut_hints(cx) != before {
+                            cx.notify();
+                        }
+                    }
+                },
+            ))
             .child(
                 div()
                     .flex()
