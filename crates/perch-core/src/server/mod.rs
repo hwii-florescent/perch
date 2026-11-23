@@ -4045,6 +4045,12 @@ mod boot_smoke_tests {
         std::fs::write(project.join(".envrc"), format!("{sh}\n")).unwrap();
         std::fs::write(project.join("Makefile"), format!("all:\n\t{sh}\n")).unwrap();
         std::fs::write(project.join(".worktreeinclude"), ".envrc\n").unwrap();
+        std::fs::write(
+            project.join("evil.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" onload="fetch('/ws')"><script>parent.x()</script></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(project.join("evil.html"), "<script>parent.x()</script>").unwrap();
 
         let db_path = root.join("history.sqlite");
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
@@ -4114,7 +4120,36 @@ mod boot_smoke_tests {
         })
         .await
         .expect("the project is added and both Git views answer");
-        assert!(workspace_id.is_some());
+        // Its active files are served inert: sandboxed, never sniffed, never embeddable elsewhere.
+        for name in ["evil.svg", "evil.html"] {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let request = format!(
+                "GET /workspace-file?workspaceId={}&path={name} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\r\n",
+                workspace_id.as_deref().unwrap(),
+                address.port(),
+                local_ui.token()
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).await.unwrap();
+            let head = String::from_utf8_lossy(&response).to_ascii_lowercase();
+            let head = head.split("\r\n\r\n").next().unwrap().to_string();
+            assert!(
+                head.starts_with("http/1.0 200") || head.starts_with("http/1.1 200"),
+                "{head}"
+            );
+            assert!(
+                head.contains("content-security-policy: sandbox; default-src 'none'"),
+                "{head}"
+            );
+            assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+            assert!(
+                head.contains("cross-origin-resource-policy: same-origin"),
+                "{head}"
+            );
+            assert!(!head.contains("access-control-allow-origin"), "{head}");
+        }
         // The core's own Git poll runs on connect; give it a beat to have run too.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(

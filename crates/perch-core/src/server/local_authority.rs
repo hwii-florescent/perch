@@ -321,7 +321,6 @@ async fn a_sign_in_code_buys_the_local_cookie_once() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-
 /// Everything the core logs while a phone and the local UI sign in, connect with a `?token=`,
 /// redeem a one-use code and get revoked: no token or code appears in it.
 #[tokio::test]
@@ -384,20 +383,45 @@ async fn no_secret_reaches_the_log() {
     let token = local_ui.token().to_string();
     let login_code = local_ui.issue_login_code();
     assert_eq!(
-        http(address, "GET", &format!("/local-login?code={login_code}"), &[]).await.0,
+        http(
+            address,
+            "GET",
+            &format!("/local-login?code={login_code}"),
+            &[]
+        )
+        .await
+        .0,
         303
     );
     let wrong_code = "wrong-code-0123456789";
-    http(address, "GET", &format!("/local-login?code={wrong_code}"), &[]).await;
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/ws?token={token}"))
-        .await
-        .unwrap();
+    http(
+        address,
+        "GET",
+        &format!("/local-login?code={wrong_code}"),
+        &[],
+    )
+    .await;
+    let (mut socket, _) =
+        tokio_tungstenite::connect_async(format!("ws://{address}/ws?token={token}"))
+            .await
+            .unwrap();
     socket.close(None).await.ok();
     let device_cookie = format!("perch_device={}", paired.token);
-    http(address, "GET", "/pair", &[("Cookie", device_cookie.as_str()), ("Host", "phone.example")]).await;
+    http(
+        address,
+        "GET",
+        "/pair",
+        &[
+            ("Cookie", device_cookie.as_str()),
+            ("Host", "phone.example"),
+        ],
+    )
+    .await;
     let fake = format!("Bearer {}", "f".repeat(43));
     socket_status(address, |request| {
-        request.headers_mut().insert("authorization", fake.parse().unwrap());
+        request
+            .headers_mut()
+            .insert("authorization", fake.parse().unwrap());
     })
     .await
     .ok();
@@ -408,8 +432,18 @@ async fn no_secret_reaches_the_log() {
 
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(!text.is_empty(), "the capture saw the core's log");
-    for secret in [&token, &login_code, &paired.token, &pairing_code, &"f".repeat(43), &wrong_code.to_string()] {
-        assert!(!text.contains(secret.as_str()), "a secret reached the log:\n{text}");
+    for secret in [
+        &token,
+        &login_code,
+        &paired.token,
+        &pairing_code,
+        &"f".repeat(43),
+        &wrong_code.to_string(),
+    ] {
+        assert!(
+            !text.contains(secret.as_str()),
+            "a secret reached the log:\n{text}"
+        );
     }
     let _ = std::fs::remove_dir_all(root);
 }

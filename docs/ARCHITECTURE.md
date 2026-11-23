@@ -378,6 +378,10 @@ sessions, never a Perch-owned transcript.
 ## Remote and network boundaries
 
 Remote calls go through `ssh.rs` and the OpenSSH CLI, not an SSH crate.
+Every call runs `BatchMode=yes` with the user's own host-key checking; nothing turns it off. The
+hub's tunnel forwards the SSH agent (`-A`) only for a host whose `hosts.json` entry sets
+`forwardAgent: true` (no settings control yet), and only then links `~/.ssh/perch_auth_sock` for
+the auto-started core (`ssh::tunnel_args`).
 Mode `perch` federates with a remote core; `direct` is reduced SSH/tmux
 compatibility. The hub relays project/workspace metadata, bounded text filesystem/draft/search
 operations, canonical file/diff surfaces and presentation, and selected
@@ -955,6 +959,14 @@ holds for the person's text through the family strip ("You, from the family stri
 status notes. It is done in Rust once for all four providers because it reads the snapshot's user rows, which
 every bridge produces; nothing about a provider's own transcript format is parsed. Find and the prompt rail
 use the card's title; the banner is still what the agent was shown.
+
+Adding or opening a project runs nothing it carries. Git reads go through
+`source_control::GitService`, which passes `-c core.fsmonitor=false` and, for diffs,
+`--no-ext-diff --no-textconv`; a repository's configured clean filter still runs when Git
+compares worktree content (git-lfs depends on it), which is an open decision. A link a program
+printed (terminal, agent chat) opens a local file only when `filesystem::shows_when_opened` holds:
+never an executable, app, script or installer. Evidence:
+[security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.
 The existing desktop browser uses native child webviews, not an iframe;
