@@ -479,14 +479,16 @@ pub(super) async fn file_content(
     let (Some(workspace_id), Some(path)) = (params.get("workspaceId"), params.get("path")) else {
         return (StatusCode::BAD_REQUEST, "workspaceId and path are required").into_response();
     };
+    let range = headers
+        .get("range")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let download = params.contains_key("download");
     match crate::hub::workspace::split(workspace_id) {
         Ok(None) => {}
-        Ok(Some(_)) => {
-            return (
-                StatusCode::NOT_IMPLEMENTED,
-                "Remote media/download transport is not available; no local path was opened",
-            )
-                .into_response()
+        Ok(Some((host, _))) => {
+            return remote_file_content(app.hub.clone(), &host, workspace_id, path, range, download)
+                .await
         }
         Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
     }
@@ -504,8 +506,7 @@ pub(super) async fn file_content(
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let size = metadata.size;
-    let range = headers.get("range").and_then(|value| value.to_str().ok());
-    let (start, end) = match range {
+    let (start, end) = match range.as_deref() {
         Some(value) => match byte_range(value, size) {
             Some(bounds) => bounds,
             None => {
@@ -523,11 +524,29 @@ pub(super) async fn file_content(
     if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let mime = metadata
-        .media_type
-        .as_deref()
-        .unwrap_or("application/octet-stream");
-    let inline = !params.contains_key("download") && renders_inline(mime);
+    content_response(
+        metadata.media_type.as_deref(),
+        &metadata.name,
+        download,
+        range.is_some().then_some((start, end, size)),
+        length,
+    )
+    .body(Body::from_stream(tokio_util::io::ReaderStream::new(
+        file.take(length),
+    )))
+    .unwrap()
+}
+
+/// The headers of a workspace file response, local or remote. `range` is
+/// `(start, end, size)` for a 206.
+fn content_response(
+    media_type: Option<&str>,
+    name: &str,
+    download: bool,
+    range: Option<(u64, u64, u64)>,
+    length: u64,
+) -> axum::http::response::Builder {
+    let mime = media_type.unwrap_or("application/octet-stream");
     let mut response = axum::http::Response::builder()
         .status(if range.is_some() {
             StatusCode::PARTIAL_CONTENT
@@ -545,9 +564,8 @@ pub(super) async fn file_content(
             "content-security-policy",
             "sandbox; default-src 'none'; frame-ancestors 'self'",
         );
-    if !inline {
-        let name: String = metadata
-            .name
+    if download || !renders_inline(mime) {
+        let name: String = name
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() || ".-_".contains(c) {
@@ -562,22 +580,186 @@ pub(super) async fn file_content(
             format!("attachment; filename=\"{name}\""),
         );
     }
-    if range.is_some() {
+    if let Some((start, end, size)) = range {
         response = response.header("content-range", format!("bytes {start}-{end}/{size}"));
     }
     response
-        .body(Body::from_stream(tokio_util::io::ReaderStream::new(
-            file.take(length),
-        )))
-        .unwrap()
+}
+
+/// Largest remote file response.
+/// ponytail: 256 MiB, as base64 over the hub's JSON socket (about a third
+/// more bytes, one round trip per MiB); binary frames between hub and remote
+/// would lift both the cap and the overhead.
+const MAX_REMOTE_DOWNLOAD: u64 = 256 * 1024 * 1024;
+
+/// A remote workspace's file, read chunk by chunk over the hub's authenticated
+/// socket. Never a local path: an unreachable host is 503. Every chunk pins
+/// the first chunk's version, so a file that changes mid-read ends the body
+/// early (the browser sees a network error), never a mixed file.
+async fn remote_file_content(
+    hub: Arc<crate::hub::HubManager>,
+    host: &str,
+    workspace_id: &str,
+    path: &str,
+    range: Option<String>,
+    download: bool,
+) -> axum::response::Response {
+    use axum::body::Body;
+    let Some(slot) = hub.remote_download_slot(host) else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "This host is serving as many downloads as it can; try again shortly",
+        )
+            .into_response();
+    };
+    let failed = |(code, message): (String, String)| {
+        let status = match code.as_str() {
+            "remote_unavailable" | "remote_busy" | "unsupported_remote" => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Remote unavailable; no local file was read",
+                )
+                    .into_response()
+            }
+            "remote_outcome_unknown" => StatusCode::GATEWAY_TIMEOUT,
+            _ => StatusCode::BAD_REQUEST,
+        };
+        (status, message).into_response()
+    };
+    // The first chunk tells the size. A suffix range starts elsewhere: read
+    // again from there, pinned to the same version.
+    let wanted = range
+        .as_deref()
+        .and_then(|value| value.strip_prefix("bytes="))
+        .and_then(|value| value.split_once('-'))
+        .and_then(|(start, _)| start.parse::<u64>().ok())
+        .unwrap_or(0);
+    let mut first = match hub
+        .read_remote_content(workspace_id, path, wanted, MAX_CONTENT_CHUNK, None)
+        .await
+    {
+        Ok(chunk) => chunk,
+        Err(error) => return failed(error),
+    };
+    let size = first.size;
+    let (start, end) = match range.as_deref() {
+        Some(value) => match byte_range(value, size) {
+            Some(bounds) => bounds,
+            None => {
+                return (
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    [("content-range", format!("bytes */{size}"))],
+                )
+                    .into_response()
+            }
+        },
+        None => (0, size.saturating_sub(1)),
+    };
+    let length = if size == 0 { 0 } else { end - start + 1 };
+    if length > MAX_REMOTE_DOWNLOAD {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "Remote files over {} MiB are not served; copy it with your SSH tools",
+                MAX_REMOTE_DOWNLOAD >> 20
+            ),
+        )
+            .into_response();
+    }
+    if length > 0 && first.offset != start {
+        first = match hub
+            .read_remote_content(
+                workspace_id,
+                path,
+                start,
+                MAX_CONTENT_CHUNK,
+                Some(&first.version),
+            )
+            .await
+        {
+            Ok(chunk) => chunk,
+            Err(error) => return failed(error),
+        };
+    }
+    let name = first
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let response = content_response(
+        first.media_type.as_deref(),
+        &name,
+        download,
+        range.is_some().then_some((start, end, size)),
+        length,
+    );
+    struct Read {
+        hub: Arc<crate::hub::HubManager>,
+        workspace_id: String,
+        path: String,
+        version: String,
+        next: u64,
+        /// One past the last byte to send.
+        stop: u64,
+        first: Option<Vec<u8>>,
+        _slot: tokio::sync::OwnedSemaphorePermit,
+    }
+    let state = Read {
+        hub,
+        workspace_id: workspace_id.to_string(),
+        path: path.to_string(),
+        version: first.version,
+        next: start,
+        stop: start + length,
+        first: Some(first.data),
+        _slot: slot,
+    };
+    let body = futures::stream::unfold(Some(state), |state| async move {
+        let mut read = state?;
+        if read.next >= read.stop {
+            return None;
+        }
+        let want = (read.stop - read.next).min(MAX_CONTENT_CHUNK);
+        let data = match read.first.take() {
+            Some(data) => Ok(data),
+            None => read
+                .hub
+                .read_remote_content(
+                    &read.workspace_id,
+                    &read.path,
+                    read.next,
+                    want,
+                    Some(&read.version),
+                )
+                .await
+                .map(|chunk| chunk.data)
+                .map_err(|(_, message)| message),
+        };
+        let mut data = match data {
+            Ok(data) if !data.is_empty() => data,
+            Ok(_) => {
+                return Some((
+                    Err(std::io::Error::other("the remote file ended early")),
+                    None,
+                ))
+            }
+            Err(message) => return Some((Err(std::io::Error::other(message)), None)),
+        };
+        data.truncate(want as usize);
+        read.next += data.len() as u64;
+        Some((Ok(axum::body::Bytes::from(data)), Some(read)))
+    });
+    response.body(Body::from_stream(body)).unwrap()
 }
 
 /// Only passive media may render in the browser; everything else downloads.
 /// The web viewer's `assetKind` lists the same types.
 fn renders_inline(mime: &str) -> bool {
-    ["image/", "video/", "audio/"]
+    (["image/", "video/", "audio/"]
         .iter()
         .any(|prefix| mime.starts_with(prefix))
+        && mime != "image/svg+xml")
         || mime == "application/pdf"
 }
 
@@ -1354,7 +1536,12 @@ pub(super) fn handle_fs_browse(
             state.conn_id.clone(),
             state.out_tx.clone(),
         );
-        state.app.hub.forward(target, &strip_host_id(raw_text));
+        forward_or_fail(
+            &state.app.hub,
+            &state.out_tx,
+            target,
+            &strip_host_id(raw_text),
+        );
         return;
     }
     let home = std::env::var("HOME").unwrap_or_default();
@@ -1593,5 +1780,142 @@ mod content_tests {
             })
         ));
         let _ = std::fs::remove_dir_all(base);
+    }
+}
+
+#[cfg(test)]
+mod remote_content_tests {
+    use super::{remote_file_content, MAX_CONTENT_CHUNK};
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+
+    /// A remote core serving one file. \`changes_after\` chunks in, the file is
+    /// rewritten (a new version).
+    fn remote(
+        media_type: &'static str,
+        size: u64,
+        changes_after: Option<usize>,
+    ) -> Arc<crate::hub::HubManager> {
+        use base64::Engine;
+        let hub = crate::hub::HubManager::new(1);
+        let mut ws = hub.connect_for_test("a", &["fs.content.v1"]);
+        let served = hub.clone();
+        tokio::spawn(async move {
+            let mut reads = 0;
+            while let Some(text) = ws.recv().await {
+                let request: Value = serde_json::from_str(&text).unwrap();
+                let version = if changes_after.is_some_and(|after| reads >= after) {
+                    "v2"
+                } else {
+                    "v1"
+                };
+                reads += 1;
+                let reply = if request["expectedVersion"]
+                    .as_str()
+                    .is_some_and(|expected| expected != version)
+                {
+                    json!({"type": "fs.error", "requestId": request["requestId"], "workspaceId": "w",
+                           "path": request["path"], "code": "conflict", "message": "changed"})
+                } else {
+                    let offset = request["offset"].as_u64().unwrap();
+                    let end = (offset + request["length"].as_u64().unwrap()).min(size);
+                    let data: Vec<u8> = (offset..end.max(offset))
+                        .map(|at| (at % 251) as u8)
+                        .collect();
+                    json!({"type": "fs.content.chunk", "requestId": request["requestId"], "workspaceId": "w",
+                           "path": "dir/pic", "offset": offset, "size": size, "version": version,
+                           "mediaType": media_type, "eof": end >= size,
+                           "data": base64::engine::general_purpose::STANDARD.encode(&data)})
+                };
+                served.relay_workspace_message_for_test("a", reply);
+            }
+        });
+        hub
+    }
+
+    async fn get(
+        hub: &Arc<crate::hub::HubManager>,
+        range: Option<&str>,
+    ) -> (StatusCode, axum::http::HeaderMap, Result<Vec<u8>, String>) {
+        let workspace = crate::hub::workspace::qualify("a", "w");
+        let response = remote_file_content(
+            hub.clone(),
+            "a",
+            &workspace,
+            "dir/pic",
+            range.map(str::to_string),
+            false,
+        )
+        .await;
+        let (parts, body) = response.into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .map(|bytes| bytes.to_vec())
+            .map_err(|error| error.to_string());
+        (parts.status, parts.headers, body)
+    }
+
+    fn bytes(range: std::ops::Range<u64>) -> Vec<u8> {
+        range.map(|at| (at % 251) as u8).collect()
+    }
+
+    #[tokio::test]
+    async fn remote_files_stream_by_chunk_bounded_and_pinned_to_one_version() {
+        let size = 2 * MAX_CONTENT_CHUNK + 10;
+        let hub = remote("image/png", size, None);
+        let (status, headers, body) = get(&hub, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["content-length"], size.to_string());
+        assert!(headers.get("content-disposition").is_none());
+        assert_eq!(body.unwrap(), bytes(0..size));
+
+        // A range across a chunk boundary, and a suffix range.
+        let (status, headers, body) = get(&hub, Some("bytes=1048570-1048580")).await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            headers["content-range"],
+            format!("bytes 1048570-1048580/{size}")
+        );
+        assert_eq!(body.unwrap(), bytes(1048570..1048581));
+        let (_, _, body) = get(&hub, Some("bytes=-4")).await;
+        assert_eq!(body.unwrap(), bytes(size - 4..size));
+        assert_eq!(
+            get(&hub, Some("bytes=99999999-")).await.0,
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
+
+        // A file rewritten mid-read ends the body early, never a mixed file.
+        let (status, _, body) = get(&remote("image/png", size, Some(1)), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.is_err());
+
+        // Over the cap, and active content.
+        assert_eq!(
+            get(&remote("video/mp4", 300 << 20, None), None).await.0,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let (_, headers, _) = get(&remote("image/svg+xml", 10, None), None).await;
+        assert_eq!(
+            headers["content-disposition"],
+            "attachment; filename=\"pic\""
+        );
+        assert!(headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .starts_with("sandbox"));
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_host_is_503_and_no_local_file_is_read() {
+        // A same-named local file must not be what answers.
+        let hub = crate::hub::HubManager::new(1);
+        let (status, _, body) = get(&hub, None).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body.unwrap(), b"Remote unavailable; no local file was read");
+        // Connected, but without the capability.
+        let hub = crate::hub::HubManager::new(1);
+        let _ws = hub.connect_for_test("a", &["fs.read"]);
+        assert_eq!(get(&hub, None).await.0, StatusCode::SERVICE_UNAVAILABLE);
     }
 }

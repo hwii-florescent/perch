@@ -48,10 +48,10 @@ const answer = (reply: WorktreeReply) => (reply.type === "worktree.error" ? { er
 
 export function WorktreeMenu({ hostId, cwd, projectKey, className }: WorktreeMenuProps) {
   const worktrees = usePerchStore((s) => s.worktrees[projectKey]);
-  // Local hosts that run creates in the background (`worktree.job`): the form closes at once and progress shows as
-  // a sidebar row.
-  const background = usePerchStore((s) => hostId === "local" && s.serverInfo?.capabilities?.includes("worktree.job") === true);
   const hostCaps = usePerchStore((s) => (hostId === "local" ? s.serverInfo?.capabilities : s.workspaceCapabilitiesByHost[hostId]));
+  // Hosts that run creates in the background (`worktree.job`, relayed for a remote): the form closes at once and
+  // progress shows as a sidebar row.
+  const background = hostCaps?.includes("worktree.job") === true;
   const projects = usePerchStore((s) => s.workspaceProjects);
   const workspaces = usePerchStore((s) => s.workspaces);
   const emptyAgent = usePerchStore((s) => s.settings?.emptyWorkspaceAgent);
@@ -69,7 +69,7 @@ export function WorktreeMenu({ hostId, cwd, projectKey, className }: WorktreeMen
       list: () => store().listWorktrees(hostId, cwd).then(answer),
       create: async ({ branch, newBranch, path, extra, agent }: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string }) => {
         const reply = background
-          ? await store().startWorktreeJob(cwd, branch, newBranch, path, extra)
+          ? await store().startWorktreeJob(hostId, cwd, branch, newBranch, path, extra)
           : await store().createWorktree(hostId, cwd, branch, newBranch, path, extra);
         if (reply.type === "worktree.error") return { error: reply.message };
         const created = reply.type === "worktree.job.started" ? reply.job.path : reply.type === "worktree.done" ? reply.path : "";

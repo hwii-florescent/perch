@@ -21,15 +21,19 @@ export function WorkspaceFileAsset({ workspaceId, metadata }: { workspaceId: str
   // On the LAN the URL itself; through the relay, the file fetched into an object URL.
   const url = useRelayUrl(fileUrl, useCallback(() => setFailed(true), []));
   const kind = assetKind(metadata.mediaType);
-  const remote = usePerchStore((state) => workspaceRecord(state, workspaceId)?.hostId !== "local");
+  // A remote file is read through the hub when its host relays `fs.content.v1`; never as a local path.
+  const remoteUnsupported = usePerchStore((state) => {
+    const hostId = workspaceRecord(state, workspaceId)?.hostId ?? "local";
+    return hostId !== "local" && !state.workspaceCapabilitiesByHost[hostId]?.includes("fs.content.v1");
+  });
   const archive = kind === "archive";
   const oversized = kind === "image" && metadata.size > MAX_IMAGE_BYTES;
-  const hasPreview = kind !== undefined && !archive && !remote && !oversized;
+  const hasPreview = kind !== undefined && !archive && !remoteUnsupported && !oversized;
   let unavailableDescription = "Download this file to open it in another app. Media support depends on your browser and codecs.";
-  if (remote) unavailableDescription = "Use your SSH tools to download this file. Perch will not open a remote path on this machine.";
+  if (remoteUnsupported) unavailableDescription = "Use your SSH tools to download this file. Perch will not open a remote path on this machine.";
   else if (archive) unavailableDescription = "Extract into a new folder beside this archive. Existing files are never overwritten.";
   let unavailableTitle = "No preview for this file type";
-  if (remote) unavailableTitle = "Remote media is not available yet";
+  if (remoteUnsupported) unavailableTitle = "Remote media is not available yet";
   else if (archive) unavailableTitle = "Compressed archive";
   else if (oversized) {
     unavailableTitle = "Image too large to preview";
@@ -45,7 +49,7 @@ export function WorkspaceFileAsset({ workspaceId, metadata }: { workspaceId: str
         {archive && <button type="button" className={cn(GHOST_BUTTON, "min-h-8 px-2")} disabled={extraction?.state === "loading"} onClick={() => extract(workspaceId, metadata.path)}>
           {extraction?.state === "loading" ? "Extracting…" : "Extract"}
         </button>}
-        {!remote && <a className={cn(GHOST_BUTTON, "inline-flex min-h-8 items-center px-2")} href={getWorkspaceFileUrl(workspaceId, metadata.path, true)} download={metadata.name} onClick={(event) => {
+        {!remoteUnsupported && <a className={cn(GHOST_BUTTON, "inline-flex min-h-8 items-center px-2")} href={getWorkspaceFileUrl(workspaceId, metadata.path, true)} download={metadata.name} onClick={(event) => {
           if (!isRelayMode()) return;
           event.preventDefault();
           void relayDownload(getWorkspaceFileUrl(workspaceId, metadata.path, true), metadata.name);

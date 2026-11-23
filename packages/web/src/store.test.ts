@@ -540,6 +540,30 @@ describe("deleteSession (tab close)", () => {
     }
   });
 
+  it("settles a worktree request a hub refuses instead of leaving the form waiting", async () => {
+    FakeWebSocket.sent = [];
+    const reply = usePerchStore.getState().startWorktreeJob("box", "/r", "b", true);
+    const sent = JSON.parse(FakeWebSocket.sent[0]);
+    expect(sent).toMatchObject({ type: "worktree.job.start", hostId: "box", repoPath: "/r" });
+    handleServerMessage({ type: "error", requestId: sent.requestId, code: "remote_unavailable", message: "Remote workspace is disconnected", retryable: false } as never);
+    await expect(reply).resolves.toMatchObject({ type: "worktree.error", message: "Remote workspace is disconnected" });
+  });
+
+  it("keeps one worktree job list per host", () => {
+    const before = usePerchStore.getState().worktreeJobs;
+    const job = (jobId: string, hostId?: string) => ({ jobId, hostId, repoPath: "/r", branch: "b", path: "/r-b", status: "running", phase: "Checking out", startedAt: 1 });
+    try {
+      handleServerMessage({ type: "worktree.jobs", jobs: [job("l1")] } as never);
+      handleServerMessage({ type: "worktree.jobs", hostId: "box", jobs: [job("remote:box", "box")] } as never);
+      handleServerMessage({ type: "worktree.jobs", jobs: [job("l2")] } as never);
+      expect(usePerchStore.getState().worktreeJobs.map((j) => j.jobId).sort()).toEqual(["l2", "remote:box"]);
+      handleServerMessage({ type: "worktree.jobs", hostId: "box", jobs: [] } as never);
+      expect(usePerchStore.getState().worktreeJobs.map((j) => j.jobId)).toEqual(["l2"]);
+    } finally {
+      usePerchStore.setState({ worktreeJobs: before });
+    }
+  });
+
   it("keeps each core's sidebar order and sends moves only to a reachable core that has the capability", () => {
     const base = usePerchStore.getState();
     try {

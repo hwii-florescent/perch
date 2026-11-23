@@ -2626,8 +2626,8 @@ pub enum ClientMessage {
         expected_head: String,
     },
 
-    /// Start a background create (capability `worktree.job`, local host
-    /// only). Same inputs as `worktree.create`; replies at once with
+    /// Start a background create (capability `worktree.job`; a hub relays it
+    /// to `hostId`). Same inputs as `worktree.create`; replies at once with
     /// `worktree.job.started` or `worktree.error`, then progress arrives as
     /// `worktree.jobs` broadcasts.
     #[serde(rename = "worktree.job.start", rename_all = "camelCase")]
@@ -2646,6 +2646,9 @@ pub enum ClientMessage {
         start_from: Option<String>,
         #[serde(default)]
         parent_workspace_id: Option<String>,
+        /// A remote host's job: routed there by the hub, never run here.
+        #[serde(default)]
+        host_id: Option<String>,
     },
 
     /// Cancel a running job: git is killed and anything the job created (the

@@ -207,7 +207,7 @@ Evidence: [security gates 2026-11](evidence/security-gates-2026-11.md).
 - [x] Device revocation and disconnect behavior are tested; secrets do not leak through logs or URLs.
 - [x] SSH host verification remains enabled; agent forwarding is opt-in, not an implicit default.
 - [ ] Remote installer/update verifies the selected artifact and never restarts live work without consent.
-- [ ] Merely adding/opening a project never executes its setup/tasks/plugins/hooks.
+- [ ] Merely adding/opening a project never executes its setup/tasks/plugins/hooks. Hooks, fsmonitor, ext-diff and textconv are proven off ([evidence](evidence/security-gates-2026-11.md)); a repository-local Git clean filter still runs, an accepted risk (owner 2026-11-23).
 - [ ] Run/external-open actions validate scheme/path/host and require user intent.
 - [ ] Markdown/HTML/SVG cannot reach privileged DOM, Perch credentials or Tauri authority; adversarial file tests cover this.
 - [ ] Untrusted web content has no access to privileged app DOM, credentials or Tauri authority. Existing native child-webview browser features require separate security evidence; browser presence does not waive the gate.
