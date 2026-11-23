@@ -196,7 +196,11 @@ fn is_not_working_tree_error(message: &str) -> bool {
 /// herdr's `noninteractive_process::command`).
 async fn run_git(args: &[&str], timeout: Duration) -> Result<String, String> {
     let mut cmd = Command::new("git");
-    cmd.args(args)
+    // As `GitService`: a repository's own `core.fsmonitor` must not run because Perch listed its
+    // worktrees, and a status refresh must not write the index (that runs `post-index-change`).
+    cmd.args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let fut = cmd.output();
@@ -1655,6 +1659,31 @@ prunable stale
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-qm", "init"]);
         (root, repo)
+    }
+
+    #[tokio::test]
+    async fn the_dirty_check_runs_none_of_the_repositorys_own_programs() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, repo) = repo("own-programs");
+        let marker = root.join("ran");
+        let script = root.join("touch.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho \"$0\" >> '{}'\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(&repo, &["config", "core.fsmonitor", s(&script)]);
+        let hook = repo.join(".git/hooks/post-index-change");
+        std::fs::copy(&script, &hook).unwrap();
+        std::fs::write(repo.join("README"), "changed\n").unwrap();
+        assert!(is_dirty(s(&repo)).await);
+        assert!(
+            !marker.exists(),
+            "the dirty check ran {}",
+            std::fs::read_to_string(&marker).unwrap_or_default()
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn branch_exists(repo: &Path, branch: &str) -> bool {
