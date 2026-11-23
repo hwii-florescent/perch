@@ -127,7 +127,7 @@ export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRe
             {visible.map((item, i) => (
               <button type="button" role="option" aria-selected={i === active} tabIndex={-1} key={item.id}
                 id={`new-tab-launcher-${item.id}`}
-                className={cn(menuItem(), "flex items-center gap-2", item.muted && "text-subtext-0", i === active && "bg-surface-0")}
+                className={cn(menuItem(), "flex items-center gap-2", item.muted && "text-subtext-0", i === active ? "bg-surface-0 hover:bg-surface-0" : "hover:bg-transparent")}
                 data-testid={item.testId}
                 disabled={item.disabled}
                 onMouseMove={() => setActive(i)}

@@ -134,7 +134,7 @@ export default function NewSessionMenu({ hostId, projectCwds, fixedCwd, anchorRe
                         "aria-selected": i === active,
                         tabIndex: -1,
                         id: `new-tab-launcher-${item.id}`,
-                        className: cn(menuItem(), "flex items-center gap-2", item.muted && "text-subtext-0", i === active && "bg-surface-0"),
+                        className: cn(menuItem(), "flex items-center gap-2", item.muted && "text-subtext-0", i === active ? "bg-surface-0 hover:bg-surface-0" : "hover:bg-transparent"),
                         "data-testid": item.testId,
                         disabled: item.disabled,
                         onMouseMove: () => setActive(i),

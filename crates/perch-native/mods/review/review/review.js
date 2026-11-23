@@ -34,7 +34,8 @@ const ICONS = {
     files: "M3 6.75A2.25 2.25 0 0 1 5.25 4.5h3.9l2.1 2.25h7.5A2.25 2.25 0 0 1 21 9v8.25a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 17.25z",
     untracked: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z|M14 2v6h6|M12 18v-6|M9 15h6",
     wrap: "M3 6h18|M3 12h15a3 3 0 1 1 0 6h-4|M16 16l-2 2 2 2|M3 18h7",
-    whitespace: "M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1",
+    // An open box (the "space" symbol) with a text line above it, so it cannot read as an underscore.
+    whitespace: "M4 5h16|M4 12v7h16v-7",
     stage: "M5 12h14|M12 5v14",
     unstage: "M5 12h14",
     discard: "M9 14L4 9l5-5|M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
@@ -149,9 +150,22 @@ function splitPath(path) {
     const cut = path.lastIndexOf("/") + 1;
     return [path.slice(0, cut), path.slice(cut)];
 }
-/** The changed paths as a tree, folders before files, each sorted by name. A folder in `collapsed` hides its
- * contents, unless a filter is typed: then every folder holding a match stays open. */
-function treeRows(entries, collapsed, query) {
+/** Names in reading order: a run of digits compares as a number, so `module_2` comes before `module_10`.
+ * (`localeCompare`'s numeric option is not honoured by every script runtime the stock screens run on.) */
+export function naturalCompare(a, b) {
+    const x = a.match(/\d+|\D+/g) ?? [];
+    const y = b.match(/\d+|\D+/g) ?? [];
+    for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
+        const numbers = /^\d/.test(x[i]) && /^\d/.test(y[i]);
+        const order = numbers ? Number(x[i]) - Number(y[i]) : x[i].localeCompare(y[i]);
+        if (order)
+            return order;
+    }
+    return x.length - y.length || a.localeCompare(b);
+}
+/** The changed paths as a tree, folders before files, each sorted by name (naturally). A folder in `collapsed` hides
+ * its contents, unless a filter is typed: then every folder holding a match stays open. */
+export function treeRows(entries, collapsed, query) {
     const needle = query.trim().toLowerCase();
     const root = { dirs: new Map(), files: [] };
     for (const entry of entries) {
@@ -168,7 +182,7 @@ function treeRows(entries, collapsed, query) {
     }
     const rows = [];
     const walk = (node, prefix, depth) => {
-        for (const [name, child] of [...node.dirs].sort(([a], [b]) => a.localeCompare(b))) {
+        for (const [name, child] of [...node.dirs].sort(([a], [b]) => naturalCompare(a, b))) {
             const key = `${prefix}${name}/`;
             const open = needle !== "" || !collapsed.has(key);
             rows.push({ kind: "dir", key, depth, name, open });
@@ -176,7 +190,7 @@ function treeRows(entries, collapsed, query) {
                 walk(child, key, depth + 1);
         }
         const named = node.files.map((entry) => ({ entry, name: entry.path.slice(entry.path.lastIndexOf("/") + 1) }));
-        for (const { entry, name } of named.sort((a, b) => a.name.localeCompare(b.name)))
+        for (const { entry, name } of named.sort((a, b) => naturalCompare(a.name, b.name)))
             rows.push({ kind: "file", key: entry.path, depth, name, entry });
     };
     walk(root, "", 0);

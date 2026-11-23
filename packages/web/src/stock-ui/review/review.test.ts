@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import type { GitDiffFile, GitDiffLine } from "@perch/sdk";
-import { allFilesLabel, fileSignature, focusedFile, headerTitle, isAgentSession, sessionLabel, treeWindow } from "./review";
+import { allFilesLabel, fileSignature, focusedFile, headerTitle, isAgentSession, naturalCompare, sessionLabel, treeRows, treeWindow } from "./review";
 
 /** A 50,000-line file whose lines count every read of their text. */
 function bigFile(): { file: GitDiffFile; reads: () => number } {
@@ -83,4 +83,12 @@ it("shows the file a host asked for once the diff holds it, and only once per re
   // No request, or a file that did not change: nothing to show.
   expect(focusedFile(undefined, 0, files)).toBeUndefined();
   expect(focusedFile({ path: "src/c.rs", seq: 3 }, 0, files)).toBeUndefined();
+});
+
+it("sorts changed paths by their numbers, not letter by letter, in the rail's tree", () => {
+  expect(["module_10.ts", "module_2.ts", "module_1.ts", "a.ts"].sort(naturalCompare)).toEqual(["a.ts", "module_1.ts", "module_2.ts", "module_10.ts"]);
+  expect(["v1.10", "v1.9", "v1.2"].sort(naturalCompare)).toEqual(["v1.2", "v1.9", "v1.10"]);
+  const entry = (path: string) => ({ path, status: "modified", staged: false }) as never;
+  const rows = treeRows(["src/module_10.ts", "src/module_2.ts", "src/module_1.ts", "dir_10/x.ts", "dir_9/x.ts"].map(entry), new Set(), "");
+  expect(rows.map((row) => row.name)).toEqual(["dir_9", "x.ts", "dir_10", "x.ts", "src", "module_1.ts", "module_2.ts", "module_10.ts"]);
 });

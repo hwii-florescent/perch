@@ -72,3 +72,14 @@ it("filters by typed text; digits then type into the filter", async () => {
   await key("1");
   expect(onSelect).not.toHaveBeenCalled();
 });
+
+it("fills only the selected row: a row the pointer rests on while the arrows select another has no fill of its own", async () => {
+  await key("ArrowDown");
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  const selected = rows.filter((row) => row.getAttribute("aria-selected") === "true");
+  expect(selected).toHaveLength(1);
+  for (const row of rows) {
+    const fills = row.className.split(/\s+/).filter((c) => c.startsWith("hover:bg-"));
+    expect(fills).toEqual(row === selected[0] ? ["hover:bg-surface-0"] : ["hover:bg-transparent"]);
+  }
+});

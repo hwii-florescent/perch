@@ -428,3 +428,28 @@ it("the status bar shows the focused tab's own folder and follows a tab switch",
   act(() => usePerchStore.setState({ sessionId: "lead" }));
   expect([line?.cwd, line?.branch]).toEqual([project.path, "main"]);
 });
+
+/** The left padding the classes in play give an element on a desktop width, summed up to the root: `min-[701px]:`
+ * classes win over the phone's. jsdom has no layout, so the stock screen's own padding classes are what it can read. */
+function leftInset(el: Element | null, root: Element): number {
+  let total = 0;
+  for (; el && el !== root; el = el.parentElement) {
+    const classes = (el.getAttribute("class") ?? "").split(/\s+/);
+    const find = (desktop: boolean) => classes.find((c) => (desktop ? c.startsWith(DESKTOP) : !c.includes(":")) && /(^|:)p[lx]-/.test(c))?.replace(DESKTOP, "");
+    const amount = (find(true) ?? find(false))?.match(/^p[lx]-(?:\[([\d.]+)(px|rem)\]|(\d+))$/);
+    if (amount) total += amount[3] ? Number(amount[3]) * 4 : Number(amount[1]) * (amount[2] === "rem" ? 16 : 1);
+  }
+  return total;
+}
+const DESKTOP = "min-[701px]:";
+
+it("the Quickchat header starts exactly where the Projects header does", () => {
+  storage.set("perch.sidebar.organize", "project");
+  const quick = { ...project, id: "s", name: "Quickchat", path: "/tmp", quickchat: true };
+  const sw = { ...workspace, id: "sw", projectId: "s", path: quick.path };
+  usePerchStore.setState({ workspaceProjects: [project, quick], workspaces: [workspace, sw], sessions: [chat("quick-agent", { workspaceId: "sw", projectId: "s", cwd: "/tmp" })] });
+  act(() => root.render(<WorkspaceOverview />));
+  const overview = get("workspace-overview")!;
+  const projects = [...overview.querySelectorAll("span")].find((el) => el.textContent === "Projects")!;
+  expect(leftInset(get("workspace-chats-collapse"), overview)).toBe(leftInset(projects, overview));
+});
