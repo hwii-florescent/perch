@@ -59,6 +59,7 @@ pub struct UnconfirmedStop {
 
 struct Pending {
     host: String,
+    kind: Kind,
     conn: String,
     tx: Outbox,
     request_id: String,
@@ -556,6 +557,7 @@ impl HubManager {
         object.insert("requestId".into(), json!(id));
         let pending = Pending {
             host: host.clone(),
+            kind,
             conn: conn.to_string(),
             tx: tx.clone(),
             request_id: request_id.to_string(),
@@ -752,6 +754,19 @@ impl HubManager {
         let pending = {
             let mut requests = self.runtime_relay.pending.lock().unwrap();
             match requests.get(request_id) {
+                // A Run opens and releases its own creation view under the
+                // Run's id before it answers; those replies are the remote's
+                // alone and must not settle the Run.
+                Some(pending)
+                    if pending.host == host
+                        && pending.kind == Kind::Run
+                        && !matches!(
+                            message,
+                            ServerMessage::WorkspaceRunStarted { .. } | ServerMessage::Error { .. }
+                        ) =>
+                {
+                    return true
+                }
                 Some(pending) if pending.host == host => requests.remove(request_id),
                 _ => None,
             }
@@ -1426,6 +1441,15 @@ mod tests {
             (run["requestId"].as_str(), run["workspaceId"].as_str()),
             (Some(id), Some("w"))
         );
+        // The remote's own creation view answers under the Run's id first; it
+        // neither reaches the browser nor settles the Run.
+        assert!(reply(
+            &hub,
+            "a",
+            json!({"type": "agent.terminal.opened", "requestId": id, "terminalId": "t",
+            "replay": "", "status": status()})
+        ));
+        assert!(rx.try_recv().is_err());
         // The same UUID again while in flight is not sent twice.
         assert!(route(
             &hub,

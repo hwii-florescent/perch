@@ -14,7 +14,7 @@ process.env.PERCH_E2E_HUB_PORT = String(hubPort);
 process.env.PERCH_E2E_REMOTE_PORT = String(remotePort);
 export default defineConfig({
   testDir: ".",
-  testMatch: ["remote-workspace.spec.ts", "remote-git.spec.ts"],
+  testMatch: ["remote-workspace.spec.ts", "remote-git.spec.ts", "remote-runtime.spec.ts"],
   outputDir: "artifacts/remote-workspace",
   workers: 1,
   timeout: 60000,

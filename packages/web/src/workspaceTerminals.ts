@@ -47,10 +47,20 @@ export function handleWorkspaceTerminalMessage(message: ServerMessage): boolean 
   clearTimeout(item.timer);
   pending.delete(message.requestId);
   retire(message.requestId);
-  if (message.type === "error") item.reject(new Error(message.message));
+  if (message.type === "error") item.reject(Object.assign(new Error(message.message), { code: message.code }));
   else item.accept(message);
   return true;
 }
+
+/** The error code a terminal request was refused with (`remote_outcome_unknown`: its outcome is not known). */
+export const terminalErrorCode = (error: unknown): string | undefined => (error as { code?: string } | null)?.code;
+
+/** Where a session's shells run: a remote host is named on every request, so the hub routes it there and never to a
+ * local handler; `expectedIncarnation` makes an open attach-only and a close refuse a different process. */
+export interface ShellTarget { hostId?: string; expectedIncarnation?: string }
+const routed = ({ hostId, expectedIncarnation }: ShellTarget) => ({
+  ...(hostId && hostId !== "local" ? { hostId } : {}), ...(expectedIncarnation ? { expectedIncarnation } : {}),
+});
 
 socket.onConnectionChange((connected) => {
   if (connected) return;
@@ -62,9 +72,9 @@ socket.onConnectionChange((connected) => {
   pending.clear();
 });
 
-export async function listWorkspaceTerminals(sessionId: string): Promise<WorkspaceTerminal[]> {
+export async function listWorkspaceTerminals(sessionId: string, hostId?: string): Promise<WorkspaceTerminal[]> {
   let terminals: WorkspaceTerminal[] = [];
-  await request({ type: "terminal.list", requestId: newId(), sessionId }, (reply) => {
+  await request({ type: "terminal.list", requestId: newId(), sessionId, ...routed({ hostId }) }, (reply) => {
     if (reply.type !== "terminal.list.result" || reply.sessionId !== sessionId) throw new Error("Unexpected terminal list response");
     terminals = reply.terminals;
   });
@@ -73,7 +83,7 @@ export async function listWorkspaceTerminals(sessionId: string): Promise<Workspa
 
 export function openWorkspaceTerminal(
   sessionId: string, paneId: string, cols: number, rows: number,
-  onReady: (terminal: WorkspaceTerminal, replay: string) => void, onData: (data: string) => void,
+  onReady: (terminal: WorkspaceTerminal, replay: string) => void, onData: (data: string) => void, target: ShellTarget = {},
 ): { ready: Promise<void>; release: () => void } {
   const viewId = newId();
   let terminalId: string | null = null;
@@ -84,7 +94,7 @@ export function openWorkspaceTerminal(
     unsubscribe?.();
     if (terminalId) socket.send({ type: "terminal.release", terminalId, viewId });
   };
-  const ready = request({ type: "terminal.open", requestId: viewId, sessionId, paneId, viewId, cols, rows }, (reply) => {
+  const ready = request({ type: "terminal.open", requestId: viewId, sessionId, paneId, viewId, cols, rows, ...routed(target) }, (reply) => {
     if (reply.type !== "terminal.opened" || reply.terminal.sessionId !== sessionId || reply.terminal.paneId !== paneId) throw new Error("Unexpected terminal response");
     terminalId = reply.terminal.id;
     if (released) { release(); return; }
@@ -96,8 +106,8 @@ export function openWorkspaceTerminal(
   return { ready, release };
 }
 
-export function closeWorkspaceTerminal(sessionId: string, terminalId: string): Promise<void> {
-  return request({ type: "terminal.close", requestId: newId(), sessionId, terminalId }, (reply) => {
+export function closeWorkspaceTerminal(sessionId: string, terminalId: string, target: ShellTarget = {}): Promise<void> {
+  return request({ type: "terminal.close", requestId: newId(), sessionId, terminalId, ...routed(target) }, (reply) => {
     if (reply.type !== "terminal.closed" || reply.sessionId !== sessionId || reply.terminalId !== terminalId) throw new Error("Unexpected terminal close response");
   });
 }

@@ -117,6 +117,8 @@ interface PendingFilesystemRequest {
    * the reply updates savedContent/version while leaving that newer draft in
    * place. */
   baselineContent?: string;
+  /** This read settles a save whose acknowledgement was lost (`unconfirmedSaves`). */
+  unconfirmedSave?: { content: string; expectedVersion?: string };
 }
 
 export interface WorkspaceFilesState {
@@ -149,6 +151,9 @@ const latestRequestByKey = new Map<string, string>();
 const pendingReloads = new Map<string, { workspaceId: string; path: string }>();
 const pendingSaveAfterBuffer = new Map<string, { workspaceId: string; path: string; content: string; expectedVersion?: string }>();
 const pendingSaveAfterReconnect = new Map<string, { workspaceId: string; path: string; content: string; expectedVersion?: string }>();
+/** Saves (`fs.write`) whose acknowledgement was lost, by document: the write may or may not have reached disk. Never
+ * resent; a read after reconnect decides (`resyncPendingBuffersAfterReconnect`). */
+const unconfirmedSaves = new Map<string, { content: string; expectedVersion?: string }>();
 const bufferTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const BUFFER_SAVE_DEBOUNCE_MS = 350;
 let transportGeneration = 0;
@@ -670,6 +675,9 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
       for (const [key, save] of pendingSaveAfterReconnect) {
         if (save.workspaceId === workspaceId) pendingSaveAfterReconnect.delete(key);
       }
+      for (const key of unconfirmedSaves.keys()) {
+        if (key.startsWith(`${workspaceId}:`)) unconfirmedSaves.delete(key);
+      }
       for (const [requestId, pending] of pendingRequests) {
         if (pending.workspaceId === workspaceId) {
           pendingRequests.delete(requestId);
@@ -958,6 +966,31 @@ function handleFsMessage(raw: ServerMessage): boolean {
     return true;
   }
 
+  if (message.type === "fs.read.result" && pending.unconfirmedSave) {
+    // A lost save acknowledgement, settled by what is on disk: the exact text that was saved means the save landed,
+    // so its version becomes the saved one (no write is sent); anything else is a real change, shown as a conflict.
+    const sent = pending.unconfirmedSave;
+    unconfirmedSaves.delete(documentKey(pending.workspaceId, pending.path));
+    useWorkspaceFilesStore.setState((state) => {
+      const current = documentFor(state, pending.workspaceId, pending.path);
+      const landed = message.content === sent.content;
+      return {
+        documents: updateDocuments(state.documents, pending.workspaceId, pending.path, {
+          ...current,
+          metadata: message.metadata,
+          externalVersion: message.version,
+          ...(landed
+            ? { savedContent: message.content, baseContent: message.content, baseVersion: message.version, version: message.version, state: "ready" as const, conflict: undefined }
+            : { state: "conflict" as const, conflict: { message: "File changed on disk.", expectedVersion: sent.expectedVersion, actualVersion: message.version, current: message.metadata } }),
+          requestId: current.requestId === message.requestId ? undefined : current.requestId,
+          readRequestId: current.readRequestId === message.requestId ? undefined : current.readRequestId,
+          error: undefined,
+        }),
+      };
+    });
+    return true;
+  }
+
   if (message.type === "fs.read.result") {
     useWorkspaceFilesStore.setState((state) => {
       const current = documentFor(state, pending.workspaceId, pending.path);
@@ -1027,6 +1060,7 @@ function handleFsMessage(raw: ServerMessage): boolean {
   }
 
   if (message.type === "fs.write.result") {
+    unconfirmedSaves.delete(documentKey(pending.workspaceId, pending.path));
     const shouldScheduleDraft = { value: false };
     useWorkspaceFilesStore.setState((state) => {
       const current = documentFor(state, pending.workspaceId, pending.path);
@@ -1063,6 +1097,9 @@ function handleFsMessage(raw: ServerMessage): boolean {
   }
 
   const error = message as FsErrorMessage;
+  if (pending.kind === "write" && error.code === "remote_outcome_unknown" && pending.content !== undefined) {
+    unconfirmedSaves.set(documentKey(pending.workspaceId, pending.path), { content: pending.content, expectedVersion: pending.expectedVersion });
+  }
   useWorkspaceFilesStore.setState((state) => {
     if (pending.kind === "search") {
       return { searches: { ...state.searches, [pending.workspaceId]: {
@@ -1224,6 +1261,10 @@ function invalidateFilesystemRequestsOnDisconnect(): void {
     pendingSaveAfterBuffer.delete(requestId);
   }
   for (const pending of pendingRequests.values()) {
+    if (pending.kind === "write" && pending.content !== undefined) {
+      // The write may have landed just before the socket closed: its outcome is unknown, like a remote's.
+      unconfirmedSaves.set(documentKey(pending.workspaceId, pending.path), { content: pending.content, expectedVersion: pending.expectedVersion });
+    }
     if (pending.kind === "search") {
       useWorkspaceFilesStore.setState((state) => ({
         searches: { ...state.searches, [pending.workspaceId]: {
@@ -1306,6 +1347,19 @@ export function resyncPendingBuffersAfterReconnect(workspaceIds?: ReadonlySet<st
     if (workspaceIds && !workspaceIds.has(workspaceId)) continue;
     for (const [path, document] of Object.entries(workspaceDocuments)) {
       const key = documentKey(workspaceId, path);
+      const unconfirmed = unconfirmedSaves.get(key);
+      // A save with a lost acknowledgement is settled by a read, never by sending it again. A durable buffer's read
+      // (below) already carries the version a landed save left; without one, the file itself is read.
+      if (unconfirmed && (document.bufferRevision === undefined || document.bufferState === "error")) {
+        const requestId = beginRequest(workspaceId, "read", path, { unconfirmedSave: unconfirmed });
+        if (!requestId) continue;
+        useWorkspaceFilesStore.setState((state) => ({
+          documents: updateDocuments(state.documents, workspaceId, path, { ...documentFor(state, workspaceId, path), readRequestId: requestId }),
+        }));
+        socket.send({ type: "fs.read", requestId, workspaceId, path });
+        continue;
+      }
+      unconfirmedSaves.delete(key);
       const pendingSave = pendingSaveAfterReconnect.get(key);
       if (!pendingSave && !documentNeedsBufferSync(document)) continue;
       const requestId = requestBufferResync(workspaceId, path, pendingSave ? { expectedVersion: pendingSave.expectedVersion } : undefined);

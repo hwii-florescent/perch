@@ -499,6 +499,58 @@ describe("workspace filesystem store", () => {
     expect(useWorkspaceFilesStore.getState().documents["local-workspace"]["README.md"].content).toBe("local draft");
   });
 
+  it("settles a save whose acknowledgement was lost by reading, never by writing again", () => {
+    const sent = () => FakeWebSocket.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+    const writes = () => sent().filter((message) => message.type === "fs.write" || message.type === "fs.buffer.set");
+    const loseSave = (workspaceId: string, buffered: boolean) => {
+      const store = useWorkspaceFilesStore.getState();
+      if (buffered) openAndLoad(workspaceId, "a.md", "original");
+      else {
+        store.openFile(workspaceId, "a.md");
+        respond({ type: "fs.read.result", requestId: outgoing("fs.read", workspaceId, "a.md").requestId as string, workspaceId, metadata: metadata(workspaceId, "a.md"), content: "original", version: "v1" });
+        respond({ type: "fs.error", requestId: outgoing("fs.buffer.get", workspaceId, "a.md").requestId as string, workspaceId, path: "a.md", code: "unsupported", message: "No durable buffers" });
+      }
+      store.updateDraft(workspaceId, "a.md", "saved text");
+      store.saveFile(workspaceId, "a.md");
+      if (buffered) respond(bufferResult(outgoing("fs.buffer.set", workspaceId, "a.md").requestId as string, workspaceId, "a.md", "saved text", "original", 1));
+      const write = outgoing("fs.write", workspaceId, "a.md");
+      expect(write).toMatchObject({ content: "saved text", expectedVersion: "v1" });
+      respond({ type: "fs.error", requestId: write.requestId as string, workspaceId, path: "a.md", code: "remote_outcome_unknown", message: "Remote disconnected" });
+      FakeWebSocket.sent = [];
+      resyncPendingBuffersAfterReconnect(new Set([workspaceId]));
+      expect(sent()).toHaveLength(1);
+      return sent()[0];
+    };
+    const document = (workspaceId: string) => useWorkspaceFilesStore.getState().documents[workspaceId]["a.md"];
+
+    // Without a durable buffer the file is read: the saved text on disk means the save landed, and its version is
+    // adopted, so the next Save does not report a false "changed on disk".
+    const landed = 'remote:["host","landed"]';
+    const read = loseSave(landed, false);
+    expect(read).toMatchObject({ type: "fs.read", workspaceId: landed, path: "a.md" });
+    respond({ type: "fs.read.result", requestId: read.requestId as string, workspaceId: landed, metadata: metadata(landed, "a.md", 10), content: "saved text", version: "v2" });
+    expect(document(landed)).toMatchObject({ state: "ready", savedContent: "saved text", version: "v2", baseVersion: "v2" });
+    expect(document(landed).conflict).toBeUndefined();
+    useWorkspaceFilesStore.getState().updateDraft(landed, "a.md", "next edit");
+    useWorkspaceFilesStore.getState().saveFile(landed, "a.md");
+    expect(outgoing("fs.write", landed, "a.md").expectedVersion).toBe("v2");
+
+    // Other text on disk is a real change: the normal conflict, with both versions; nothing is written.
+    const changed = 'remote:["host","changed"]';
+    const reread = loseSave(changed, false);
+    respond({ type: "fs.read.result", requestId: reread.requestId as string, workspaceId: changed, metadata: metadata(changed, "a.md"), content: "someone else", version: "v9" });
+    expect(document(changed)).toMatchObject({ state: "conflict", content: "saved text", conflict: { expectedVersion: "v1", actualVersion: "v9" } });
+    expect(writes()).toEqual([]);
+
+    // With a durable buffer its read already carries the version a landed save left; still no write is sent.
+    const buffered = 'remote:["host","buffered"]';
+    const get = loseSave(buffered, true);
+    expect(get).toMatchObject({ type: "fs.buffer.get", workspaceId: buffered });
+    respond(bufferResult(get.requestId as string, buffered, "a.md", "saved text", "saved text", 2, "v2"));
+    expect(document(buffered)).toMatchObject({ state: "ready", savedContent: "saved text", version: "v2", bufferRevision: 2 });
+    expect(writes()).toEqual([]);
+  });
+
   it("warns before unload while a pending local draft still lacks an acknowledgement", () => {
     openAndLoad("workspace-beforeunload", "README.md", "original");
     useWorkspaceFilesStore.getState().updateDraft("workspace-beforeunload", "README.md", "draft before refresh");
