@@ -320,3 +320,96 @@ async fn a_sign_in_code_buys_the_local_cookie_once() {
     let _ = server.await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+
+/// Everything the core logs while a phone and the local UI sign in, connect with a `?token=`,
+/// redeem a one-use code and get revoked: no token or code appears in it.
+#[tokio::test]
+async fn no_secret_reaches_the_log() {
+    use tracing_subscriber::fmt::MakeWriter;
+    #[derive(Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> MakeWriter<'a> for Captured {
+        type Writer = Captured;
+        fn make_writer(&'a self) -> Captured {
+            self.clone()
+        }
+    }
+    let log = Captured::default();
+    // A current-thread runtime: the core's tasks all run where this subscriber is set.
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(log.clone())
+            .finish(),
+    );
+
+    let root = std::env::temp_dir().join(format!("perch-quiet-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let devices_path = root.join("devices.json");
+    let devices = crate::devices::DeviceStore::load(&devices_path);
+    let now = std::time::Instant::now();
+    let pairing_code = devices.start_pairing(now);
+    let paired = devices.claim(&pairing_code, "phone", now, 1).unwrap();
+    drop(devices);
+    let db_path = root.join("history.sqlite");
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let local_ui = crate::local_ui::LocalUi::in_process();
+    let server = tokio::spawn(run(
+        ServerOptions {
+            port: 0,
+            base_path: "/".into(),
+            web_dist_dir: root.join("web"),
+            db_path: Some(db_path.clone()),
+            hosts_path: Some(root.join("hosts.json")),
+            providers_path: None,
+            devices_path: Some(devices_path),
+            ready_tx: Some(ready_tx),
+            phone_access_port: Some(0),
+            local_ui: local_ui.clone(),
+        },
+        Arc::new(HistoryDb::open(&db_path).unwrap()),
+        root.display().to_string(),
+    ));
+    let address = crate::server::ready_address(ready_rx).await;
+    let token = local_ui.token().to_string();
+    let login_code = local_ui.issue_login_code();
+    assert_eq!(
+        http(address, "GET", &format!("/local-login?code={login_code}"), &[]).await.0,
+        303
+    );
+    let wrong_code = "wrong-code-0123456789";
+    http(address, "GET", &format!("/local-login?code={wrong_code}"), &[]).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/ws?token={token}"))
+        .await
+        .unwrap();
+    socket.close(None).await.ok();
+    let device_cookie = format!("perch_device={}", paired.token);
+    http(address, "GET", "/pair", &[("Cookie", device_cookie.as_str()), ("Host", "phone.example")]).await;
+    let fake = format!("Bearer {}", "f".repeat(43));
+    socket_status(address, |request| {
+        request.headers_mut().insert("authorization", fake.parse().unwrap());
+    })
+    .await
+    .ok();
+    // Let the closed socket's teardown log what it logs.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    server.abort();
+    let _ = server.await;
+
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(!text.is_empty(), "the capture saw the core's log");
+    for secret in [&token, &login_code, &paired.token, &pairing_code, &"f".repeat(43), &wrong_code.to_string()] {
+        assert!(!text.contains(secret.as_str()), "a secret reached the log:\n{text}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
