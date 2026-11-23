@@ -815,10 +815,10 @@ export function WorkspaceFilesView({ workspaceId, initialPath, onPathChange, lay
                                 metadata: document.metadata
                             }, selectedPath)),
                             selectedPath && document && !showAsset && (_jsxs(_Fragment, { children: [_jsxs("div", {
-                                        className: "flex shrink-0 items-center justify-between gap-2 px-3 py-[0.2rem] text-[0.72rem] [@container(max-width:460px)]:flex-wrap",
+                                        className: "flex shrink-0 items-center justify-between gap-2 px-3 py-[0.2rem] text-[0.72rem] flex-wrap",
                                         children: [
                                             _jsxs("div", {
-                                                className: "workspace-files__file-title flex min-w-0 items-center gap-[0.4rem] text-subtext-0 [@container(max-width:460px)]:flex-[1_1_9rem]",
+                                                className: "workspace-files__file-title flex min-w-0 items-center gap-[0.4rem] text-subtext-0 flex-[1_1_9rem]",
                                                 title: `${selectedPath}\n${metadataSummary(document.metadata)}${document.version ? ` · v ${document.version.slice(0, 12)}` : ""}`,
                                                 children: [
                                                     _jsx("span", {
@@ -833,11 +833,12 @@ export function WorkspaceFilesView({ workspaceId, initialPath, onPathChange, lay
                                                 ]
                                             }),
                                             _jsxs("div", {
-                                                className: cn(ACTIONS, "gap-[0.1rem] [@container(max-width:460px)]:max-w-full [@container(max-width:460px)]:min-w-0 [@container(max-width:460px)]:flex-[1_1_100%] [@container(max-width:460px)]:flex-wrap"),
+                                                className: cn(ACTIONS, "max-w-full min-w-0 flex-wrap gap-[0.1rem] [@container(max-width:460px)]:flex-[1_1_100%]"),
                                                 children: [
                                                     files.askAgent && _jsx("button", {
                                                         type: "button",
                                                         className: cn(GHOST_BUTTON, "min-h-7 px-2 max-[700px]:min-h-11"),
+                                                        "data-testid": "workspace-file-ask-agent",
                                                         disabled: document.state !== "ready" && document.state !== "conflict",
                                                         onClick: () => editorRef.current?.askAgent(),
                                                         children: "Ask agent\u2026"

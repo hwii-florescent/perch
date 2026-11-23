@@ -1034,6 +1034,13 @@ function describeNode(element, entry, ctx, anc, flags) {
       kids[i] = { kind: "div", style: { text_size: Math.round(size * scale * 1000) / 1000, line_height: `${lineHeight}px` }, tokens: {}, children: [run] };
     }
   }
+  // A button's content is centred in the box it is given (WebKit lays a button's content out in an anonymous flex box),
+  // so a button taller than its text (`min-h-7`, a touch target) keeps the text mid-height. A block starts it at the top.
+  if (tag === "button" && !style.display && kids.length > 0 && kids.every((k) => k.kind === "text") && (style.h !== undefined || style.min_h !== undefined)) {
+    style.display = "flex";
+    style.flex_direction = "col";
+    style.justify = "center";
+  }
   node.children = kids;
   return node;
 }
