@@ -8,7 +8,10 @@ const shells = vi.hoisted(() => ({
   list: vi.fn(async (_sessionId: string, _hostId?: string) => [] as { id: string; paneId: string; runtimeIncarnation?: string }[]),
   close: vi.fn(async (_sessionId: string, _terminalId: string, _target?: unknown) => {}),
 }));
-vi.mock("../workspaceTerminals", () => ({ listWorkspaceTerminals: shells.list, closeWorkspaceTerminal: shells.close }));
+vi.mock("../workspaceTerminals", () => ({
+  listWorkspaceTerminals: shells.list, closeWorkspaceTerminal: shells.close,
+  terminalErrorCode: (error: unknown) => (error as { code?: string } | null)?.code,
+}));
 vi.mock("dockview-react", () => ({
   themeAbyss: {},
   DockviewReact: (props: { onReady: typeof mock.ready }) => { mock.ready = props.onReady; return null; },
@@ -88,9 +91,9 @@ it("applies a saved layout that arrives before Dockview is ready", async () => {
   }
 });
 
-it("closes a remote shell pane's shell on its host and keeps the pane until the close is confirmed", async () => {
+it("closes a remote shell pane's shell on its host and keeps the pane, saying so, until the close is confirmed", async () => {
   const sessionId = "remote-pane-session";
-  usePerchStore.setState({ sessionId, sessionLayouts: {}, settingsOpen: false,
+  usePerchStore.setState({ sessionId, sessionLayouts: {}, settingsOpen: false, toasts: [],
     sessions: [{ id: sessionId, hostId: "box" } as never] });
   shells.list.mockResolvedValue([{ id: "remote:box:t1", paneId: "pane-1", runtimeIncarnation: "i1" }]);
   const panel = { id: "panel-1", view: { contentComponent: "terminal" }, params: { shellPaneId: "pane-1" } };
@@ -114,6 +117,15 @@ it("closes a remote shell pane's shell on its host and keeps the pane until the 
     expect(shells.list).toHaveBeenLastCalledWith(sessionId, "box");
     expect(shells.close).toHaveBeenLastCalledWith(sessionId, "remote:box:t1", { hostId: "box", expectedIncarnation: "i1" });
     expect(removePanel).not.toHaveBeenCalled();
+    expect(usePerchStore.getState().toasts).toEqual([expect.objectContaining({
+      level: "warning", title: "Closing the shell was not confirmed",
+    })]);
+    shells.close.mockRejectedValueOnce(new Error("Remote workspace is disconnected"));
+    await act(async () => getDockviewController()!.closePanel("panel-1"));
+    expect(removePanel).not.toHaveBeenCalled();
+    expect(usePerchStore.getState().toasts).toEqual([expect.objectContaining({
+      level: "error", body: "Remote workspace is disconnected. Its pane stays open.",
+    })]);
     await act(async () => getDockviewController()!.closePanel("panel-1"));
     expect(removePanel).toHaveBeenCalledExactlyOnceWith(panel);
   } finally {

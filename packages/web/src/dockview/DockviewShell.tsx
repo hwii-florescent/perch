@@ -18,7 +18,8 @@ import { AgentPane } from "../views/AgentPane";
 import { TerminalView } from "../views/Terminal";
 import { usePerchStore } from "../store";
 import { useFileTabs } from "../fileTabs";
-import { closeWorkspaceTerminal, listWorkspaceTerminals } from "../workspaceTerminals";
+import { closeWorkspaceTerminal, listWorkspaceTerminals, terminalErrorCode } from "../workspaceTerminals";
+import { newId } from "../ids";
 import { forgetTerminal } from "../terminalKeeper";
 import { shellTerminalKey } from "../views/PersistentTerminal";
 import {
@@ -263,7 +264,16 @@ async function endPaneShell(paneId: string): Promise<boolean> {
     const row = (await listWorkspaceTerminals(sessionId, hostId)).find((candidate) => candidate.paneId === paneId);
     if (row) await closeWorkspaceTerminal(sessionId, row.id, { hostId, expectedIncarnation: row.runtimeIncarnation });
   } catch (error) {
-    console.warn("[perch] the closed pane's shell was not confirmed ended; the pane stays:", (error as Error).message);
+    // Shown, never retried: the pane stays and closing it again reads the shell's state first.
+    const unknown = terminalErrorCode(error) === "remote_outcome_unknown";
+    const id = `shell-close:${sessionId}:${paneId}`;
+    usePerchStore.setState((state) => ({ toasts: [...state.toasts.filter((toast) => toast.sessionId !== id), {
+      id: newId(), sessionId: id, kind: "usage" as const, level: unknown ? "warning" as const : "error" as const, timeout: 60_000,
+      title: unknown ? "Closing the shell was not confirmed" : "The shell was not closed",
+      body: unknown
+        ? "It may still be running, so its pane stays open. Close it again once the host is back."
+        : `${(error as Error).message}. Its pane stays open.`,
+    }] }));
     return false;
   }
   forgetTerminal(shellTerminalKey(sessionId, paneId));
