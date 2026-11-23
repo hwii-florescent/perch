@@ -133,12 +133,15 @@ unsandboxed process of the same OS user that reads that user's files.
   checks it cannot reach `__TAURI_INTERNALS__`; the companion gate on the native child-webview
   browser needs its own evidence.
 
-## Open questions for the owner
+## Owner decisions
 
-- Should Perch's read-only Git views turn off a repository's configured clean filters (breaking
-  git-lfs repositories) or ask for per-project trust first? Until decided the project-open gate
-  stays open.
-- Should `forwardAgent` get a control in Settings > Hosts? Today it is set only in `hosts.json`.
+- **Git clean filters stay on (accepted risk, owner 2026-11-23).** Perch's Git views run a
+  repository's configured clean/process filters, as VS Code (once trusted), Orca, Zed and GitHub
+  Desktop do; turning them off would break git-lfs. A clone cannot ship a filter command (Git never
+  copies config), so the risk is a command that something on this computer wrote into the
+  repository's own `.git/config`. Comparison: `plans/reports/research-261123-git-filters-peers.md`.
+  The project-open gate stays unticked with this risk named.
+- `forwardAgent` gets a switch in Settings > Hosts with the Settings cleanup.
 
 ## Not in this run
 

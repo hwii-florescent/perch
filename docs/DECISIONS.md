@@ -7,6 +7,15 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-23 — Git views keep a repository's clean filters on; SSH agent forwarding is per host (owner)
+
+- Perch's status and diff views run a repository's configured clean/process filters, so git-lfs repositories read
+  correctly. It still never runs hooks, `core.fsmonitor`, external diff or textconv. A filter command written into a
+  repository's own `.git/config` is an accepted risk ([evidence](evidence/security-gates-2026-11.md),
+  peers compared in `plans/reports/research-261123-git-filters-peers.md`). No per-project trust prompt.
+- A remote host's tunnel forwards this computer's SSH agent only when that host turns on `forwardAgent` (off by
+  default); Settings > Hosts gets the switch.
+
 ## 2026-11-21 — Subagent and sub-session are two words for two things (owner)
 
 Perch never uses one word for both, in the chat, the sidebar, tooltips, settings, docs or the prompt it gives agents.
