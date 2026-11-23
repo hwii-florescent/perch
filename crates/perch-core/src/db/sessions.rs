@@ -528,6 +528,17 @@ impl HistoryDb {
         Ok(rows)
     }
 
+    /// Ids of the sessions [`Self::list_sessions`] leaves out, for a hub to route (never to show).
+    pub fn unlisted_session_ids(&self) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT s.id FROM sessions s WHERE NOT {SESSION_VISIBILITY_FILTER}");
+        let mut stmt = conn.prepare(&sql)?;
+        let ids = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
     /// Single-row counterpart to [`Self::list_sessions`], used by the
     /// `session_events_tx` forwarder in `server.rs` to fetch the one row that
     /// changed instead of re-running the full multi-subquery list query per

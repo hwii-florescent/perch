@@ -1473,6 +1473,8 @@ export interface AgentControlReleaseMessage {
  * disambiguates which direction is intended. */
 export interface SessionListMessage {
   type: "session.list";
+  /** Sent by a hub: the reply also names sessions the list leaves out. */
+  withUnlisted?: boolean;
 }
 
 /** Ask for the current `attention.snapshot` (capability `attention.v1`). */
@@ -3080,6 +3082,9 @@ export interface ErrorMessage {
 export interface SessionListResponseMessage {
   type: "session.list";
   sessions: SessionSummary[];
+  /** Only for a hub that asked (`withUnlisted`): ids of sessions not listed because nothing
+   * has run in them yet, for routing only. */
+  unlistedSessionIds?: string[];
 }
 
 /** Pushed by the server whenever a session's metadata changes (e.g. status

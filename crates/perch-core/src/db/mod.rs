@@ -1236,6 +1236,7 @@ mod tests {
             db.get_session_row("cli-sess").unwrap().is_none(),
             "unmarked CLI session must not appear in get_session_row()"
         );
+        assert_eq!(db.unlisted_session_ids().unwrap(), ["cli-sess"]);
 
         // First keystroke: mark_cli_activity flips it visible everywhere.
         db.mark_cli_activity("cli-sess").unwrap();
@@ -1261,6 +1262,7 @@ mod tests {
             db.get_session_row("cli-sess").unwrap().is_some(),
             "marked CLI session must appear in get_session_row()"
         );
+        assert!(db.unlisted_session_ids().unwrap().is_empty());
 
         drop(db);
         let db = HistoryDb::open(&path).unwrap();

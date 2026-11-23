@@ -1129,6 +1129,41 @@ mod tests {
                "lastTransitionMs": 1, "lastActivityMs": 1, "revision": 1, "transitionSequence": 1})
     }
 
+    /// A remote session nothing has run in yet is left out of the remote's list; after a
+    /// (re)connect the hub still routes its shell panes from the ids it asked for, and lists it
+    /// to no one.
+    #[tokio::test]
+    async fn a_session_the_remote_does_not_list_still_routes_its_panes() {
+        let mut remote = relayed();
+        let request: C = serde_json::from_str(SESSION_LIST_REQUEST).unwrap();
+        assert!(matches!(
+            request,
+            C::SessionList {
+                with_unlisted: true
+            }
+        ));
+        remote
+            .hub
+            .handle_remote_message(
+                "a",
+                "remote",
+                &json!({"type": "session.list", "sessions": [], "unlistedSessionIds": ["quiet"]})
+                    .to_string(),
+            )
+            .await;
+        assert!(remote.hub.remote_sessions_snapshot().is_empty());
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        assert!(route(
+            &remote.hub,
+            "c",
+            &tx,
+            json!({"type": "terminal.open", "requestId": "open", "sessionId": "quiet",
+                "paneId": "p", "viewId": "v", "cols": 80, "rows": 24, "hostId": "a"})
+        ));
+        assert_eq!(sent(&mut remote.ws)["sessionId"], "quiet");
+        assert!(rx.try_recv().is_err(), "nothing refused");
+    }
+
     #[tokio::test]
     async fn qualified_or_unknown_runtime_requests_never_reach_local_handlers() {
         let Remote { hub, mut ws, .. } = relayed();
