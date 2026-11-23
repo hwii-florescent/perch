@@ -86,6 +86,9 @@ pub struct Chrome {
     /// The regular file tabs an older build kept (`workspace\npath`), read once in place of
     /// `tabs`.
     files: Vec<String>,
+    /// The files this window opened, newest first, per workspace (`FileStore::recent`), as a JSON
+    /// object.
+    recent_files: Value,
     /// The file these are kept in; without it they last as long as the window.
     file: Option<PathBuf>,
 }
@@ -116,6 +119,7 @@ impl Chrome {
                 .flatten()
                 .filter_map(|id| id.as_str().map(str::to_string))
                 .collect(),
+            recent_files: kept["recentFiles"].clone(),
             file: Some(file),
         }
     }
@@ -185,6 +189,20 @@ impl Chrome {
         &self.tabs
     }
 
+    /// The recent files kept from the last run, per workspace; empty when there were none.
+    pub fn recent_files(&self) -> std::collections::HashMap<String, Vec<String>> {
+        serde_json::from_value(self.recent_files.clone()).unwrap_or_default()
+    }
+
+    /// Keeps the recent files (written only when they changed).
+    pub fn set_recent_files(&mut self, recent: &std::collections::HashMap<String, Vec<String>>) {
+        let recent = json!(recent);
+        if self.recent_files != recent {
+            self.recent_files = recent;
+            self.keep();
+        }
+    }
+
     /// Keeps the strips (written only when they changed).
     pub fn set_tabs(&mut self, tabs: Value) {
         if self.tabs != tabs {
@@ -209,6 +227,9 @@ impl Chrome {
         }
         if !self.tabs.is_null() {
             kept["tabs"] = self.tabs.clone();
+        }
+        if !self.recent_files.is_null() {
+            kept["recentFiles"] = self.recent_files.clone();
         }
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -603,7 +624,9 @@ mod tests {
         chrome.set_sidebar_width(Some(300.));
         chrome.set_tools_width(Some(500.));
         chrome.set_tools(Some(Tools::Git));
+        chrome.set_recent_files(&[("w".to_string(), vec!["a.rs".to_string()])].into());
         let again = Chrome::kept_in(file.clone());
+        assert_eq!(again.recent_files()["w"], ["a.rs"]);
         assert_eq!(again.tools(), Some(Tools::Git));
         assert_eq!(again.sidebar(), 300.);
         assert_eq!(again.tools_width(1400., Some(300.)), 500.);

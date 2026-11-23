@@ -88,6 +88,11 @@ path = "tests/files_timing.rs"
 harness = false
 
 [[test]]
+name = "navigator_run_window"
+path = "tests/navigator_run_window.rs"
+harness = false
+
+[[test]]
 name = "files_window"
 path = "tests/files_window.rs"
 harness = false

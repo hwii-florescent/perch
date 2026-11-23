@@ -5,8 +5,8 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! state chips filter the sessions. Perch opens it; or the person's package chosen for it
 //! (`perch mod use stock:navigator <id>`) with the same props.
 //!
-//! The data and the actions are Perch's: sessions, the workspace's file search (`actions.searchFiles`, results in
-//! `search`), the host's agents, and what a row does (`actions`: switch, open a file, a new terminal, start an agent,
+//! The data and the actions are Perch's: sessions, the workspace's file search (`useWorkspaceFiles`: ranked results,
+//! and with `supportsRecent` an empty query lists the recent files), the host's agents, and what a row does (`actions`: switch, open a file, a new terminal, start an agent,
 //! run a command after its confirmation). Matching, order, keys (arrows and the `navigator.*` bindings, Enter, Escape;
 //! never while an input method is composing) and the look are this screen's. A `>` command asks first with
 //! `ConfirmDialog` from `@perch/sdk`, so a copy chosen for `stock:confirm` asks it.
@@ -16,7 +16,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! it (docs/MOD-SDK.md).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { cn, ConfirmDialog, formatPath, SessionDot, useHome, shortcutFor } from "@perch/sdk";
+import { cn, ConfirmDialog, formatPath, SessionDot, useHome, useWorkspaceFiles, shortcutFor } from "@perch/sdk";
 const ROW = "flex w-full cursor-pointer items-center gap-2 px-4 py-[0.45rem] text-left [font-family:inherit] text-[0.85rem] text-fg";
 const row = (selected) => cn(ROW, selected ? "bg-surface-1" : "[background:none]");
 // The name wins the row's width (up to 50% of it); the folder, already shortened by `formatPath`, takes what is left.
@@ -33,8 +33,10 @@ function projectLabel(s, localHome) {
     const remote = s.hostId && s.hostId !== "local";
     return `${remote ? `${s.hostId}:` : ""}${formatPath(s.cwd, 40, remote ? undefined : localHome)}`;
 }
-export default function Navigator({ open, onClose, sessions, currentSessionId: sessionId, connected, workspace, supportsSearch, supportsRecent, supportsRun, supportsSavedCommands, savedCommands = [], search: searchResult, agents, agentCwd: cwd, terminalCwd, actions }) {
+export default function Navigator({ open, onClose, sessions, currentSessionId: sessionId, connected, workspace, supportsSearch, supportsRecent, supportsRun, supportsSavedCommands, savedCommands = [], agents, agentCwd: cwd, terminalCwd, actions }) {
     const home = useHome();
+    // The workspace's file search is the SDK's (`useWorkspaceFiles`), on the web and on the native window alike.
+    const { search: searchResult, actions: files } = useWorkspaceFiles(workspace?.id ?? "");
     const localHome = useHome("local");
     const [query, setQuery] = useState("");
     const [filter, setFilter] = useState("all");
@@ -52,7 +54,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
     useEffect(() => {
         if (!searchActive || !workspace)
             return;
-        const timer = setTimeout(() => actions.searchFiles(fileQuery), fileQuery ? 180 : 0);
+        const timer = setTimeout(() => files.searchFiles(fileQuery), fileQuery ? 180 : 0);
         return () => clearTimeout(timer);
     }, [searchActive, workspace?.id, fileQuery]);
     const matchingSearch = searchActive && searchResult?.query === fileQuery ? searchResult : undefined;
@@ -63,7 +65,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
             const command = query.trimStart().slice(1).trim();
             const confirm = (text) => () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, command: text }); };
             const saved = savedCommands.includes(command);
-            const save = (next) => () => { setRunError(null); void actions.saveCommands?.(next).catch((error) => setRunError(error instanceof Error ? error.message : String(error))); };
+            const save = (next) => () => { setRunError(null); void Promise.resolve(actions.saveCommands?.(next)).catch((error) => setRunError(error instanceof Error ? error.message : String(error))); };
             return [
                 ...(command ? [{ id: "run", label: `Run ${command}`, detail: formatPath(workspace.path, 40, home), run: confirm(command), keepOpen: true }] : []),
                 ...savedCommands.filter((text) => text !== command && text.toLowerCase().includes(command.toLowerCase()))
@@ -179,7 +181,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                     return;
                 runPending.current = true;
                 setRunning(true);
-                void actions.run(runTarget.workspaceId, runTarget.command).then(() => onClose(), (error) => { setRunError(error instanceof Error ? error.message : String(error)); }).finally(() => {
+                void Promise.resolve(actions.run(runTarget.workspaceId, runTarget.command)).then(() => onClose(), (error) => { setRunError(error instanceof Error ? error.message : String(error)); }).finally(() => {
                     runPending.current = false;
                     setRunning(false);
                     setRunTarget(null);
@@ -283,7 +285,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                                 s.run && _jsx("span", {
                                     className: "shrink-0 text-[0.72rem] text-subtext-0",
                                     "data-testid": `navigator-run-state-${s.id}`,
-                                    children: s.run === "exited" ? "Exited" : "Running"
+                                    children: s.run === "exited" ? "Exited" : s.run === "running" ? "Running" : "Unknown"
                                 }),
                                 _jsx("span", {
                                     className: ROW_CWD,

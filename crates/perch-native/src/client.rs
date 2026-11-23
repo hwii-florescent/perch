@@ -1443,6 +1443,12 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
             request_id,
             session_id,
         } => Some((request_id, Ok(json!({ "sessionId": session_id })))),
+        // A project change the window asked for (the saved Run commands): the project is in the
+        // broadcast the sidebar follows; the answer only says it was taken.
+        ServerMessage::ProjectUpdated {
+            request_id: Some(request_id),
+            ..
+        } => Some((request_id, Ok(Value::Null))),
         // The core sends the project's snapshot to the connection that created it only.
         ServerMessage::WorkspaceSnapshot { request_id, .. } => Some((request_id, Ok(Value::Null))),
         ServerMessage::Error {

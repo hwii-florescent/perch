@@ -1,0 +1,459 @@
+//! The native Navigator's file search, recent files, Run and saved commands, through the stock
+//! screen in a real (offscreen) window: the screen reads what the workspace's core advertises, lists
+//! Run terminals with their confirmed state (Running, Exited, Unknown), asks first before a `>` command
+//! runs, and sends `workspace.run` for the workspace it opened on only after the confirmation.
+//!
+//! Offscreen, as the other render tests: no window is shown or focused, no core runs, and every
+//! event goes through the window's own dispatch.
+
+use futures::channel::mpsc::{unbounded, UnboundedReceiver};
+use gpui::{
+    point, px, size, AppContext as _, Focusable as _, HeadlessAppContext, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Window, WindowHandle,
+};
+use gpui_shell::probe::{self, ProbeRecord};
+use perch_core::protocol::ServerMessage;
+use perch_native::browser::fake::{browsers, Calls};
+use perch_native::client::Command;
+use perch_native::mods::{self, POLL};
+use perch_native::sidebar::State;
+use perch_native::ui::{OpenSession, Workspace};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+const WIDTH: f32 = 1000.;
+const HEIGHT: f32 = 700.;
+
+fn message(value: Value) -> ServerMessage {
+    serde_json::from_value(value).unwrap()
+}
+
+/// Project `p` (saved Run command `npm test`) with workspace `w`, on a core that has search with
+/// recent files, Run and saved commands; session `alpha` is an agent in it, and three Run
+/// terminals stand for the three states.
+fn state() -> State {
+    let project = json!({"id": "p", "hostId": "local", "name": "Work", "path": "/work",
+        "favorite": false, "createdAt": 0, "updatedAt": 0, "settings": {"commands": ["npm test"]}});
+    let mut state = State::default();
+    state.connect();
+    state.apply(&message(json!({
+        "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
+        "capabilities": ["workspace.snapshot", "inbound.v1", "fs.search", "fs.search.recent.v1",
+            "workspace.run.v1", "project.commands.v1"]})));
+    state.apply(&message(json!({
+        "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
+        "snapshotRevision": 1, "projects": [project]})));
+    state.apply(&message(json!({
+        "type": "workspace.snapshot", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
+        "snapshotRevision": 1, "projects": [project], "workspaces": [{"id": "w",
+        "projectId": "p", "hostId": "local", "path": "/work", "name": "main",
+        "dirty": false, "state": "active", "createdAt": 0, "updatedAt": 0, "pinned": false}]})));
+    let session = |id: &str, run: Option<&str>, at: i64| {
+        let mut s = json!({"id": id, "title": id, "cwd": "/work", "createdAt": at, "status": "idle",
+            "hostId": "local", "projectId": "p", "workspaceId": "w", "cliProviderId": "claude"});
+        if let Some(run) = run {
+            s["runState"] = json!(run);
+        }
+        s
+    };
+    state.apply(&message(json!({"type": "session.list", "sessions": [
+        session("alpha", None, 0),
+        session("run-running", Some("running"), 1),
+        session("run-exited", Some("exited"), 2),
+        session("run-unknown", Some("unknown"), 3),
+    ]})));
+    state
+}
+
+#[allow(dead_code)]
+struct Rig {
+    cx: HeadlessAppContext,
+    window: WindowHandle<Workspace>,
+    opened: Rc<RefCell<Vec<OpenSession>>>,
+    asked: UnboundedReceiver<Command>,
+    pages: Rc<RefCell<Calls>>,
+}
+
+#[allow(dead_code)]
+impl Rig {
+    fn ws<R>(
+        &mut self,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) -> R,
+    ) -> R {
+        self.window
+            .update(&mut self.cx, |ws, window, cx| f(ws, window, cx))
+            .unwrap()
+    }
+
+    /// Draws the window afresh, letting mod loads, React's commits and timers settle first, and
+    /// returns what was named.
+    fn draw(&mut self) -> Vec<ProbeRecord> {
+        for _ in 0..3 {
+            self.cx.advance_clock(POLL);
+            self.cx.run_until_parked();
+            self.cx
+                .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                    probe::clear();
+                    window.refresh();
+                    let _ = window.draw(cx);
+                })
+                .unwrap();
+        }
+        probe::records().into_values().collect()
+    }
+
+    fn record(&mut self, name: &str) -> Option<ProbeRecord> {
+        // A node with a test id the parity names do not list is named `~n<id>:<test id>`.
+        let suffixed = format!(":{name}");
+        self.draw()
+            .into_iter()
+            .find(|r| r.name == name || (r.name.starts_with('~') && r.name.ends_with(&suffixed)))
+    }
+
+    /// The keys of the records named `name:<key>`, top to bottom.
+    fn keys(&mut self, name: &str) -> Vec<String> {
+        let prefix = format!("{name}:");
+        let mut found: Vec<(f32, String)> = self
+            .draw()
+            .into_iter()
+            .filter_map(|r| {
+                let key = r.name.strip_prefix(prefix.as_str())?.to_string();
+                Some((f32::from(r.bounds.origin.y), key))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, key)| key).collect()
+    }
+
+    /// A left press and release at `(x, y)`, through the window's dispatch.
+    fn mouse(&mut self, x: f32, y: f32) {
+        self.mouse_with(MouseButton::Left, x, y);
+    }
+
+    fn mouse_with(&mut self, button: MouseButton, x: f32, y: f32) {
+        let position = point(px(x), px(y));
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button,
+                        position,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button,
+                        position,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.draw();
+    }
+
+    /// A left press, a move with it held or its release at `(x, y)`, through the window's
+    /// dispatch.
+    fn down(&mut self, (x, y): (f32, f32)) {
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(x), px(y)),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }));
+    }
+
+    fn held_to(&mut self, (x, y): (f32, f32)) {
+        self.input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }));
+    }
+
+    fn up(&mut self, (x, y): (f32, f32)) {
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: point(px(x), px(y)),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }));
+    }
+
+    fn input(&mut self, input: PlatformInput) {
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_event(input, cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.draw();
+    }
+
+    fn center(&mut self, name: &str) -> (f32, f32) {
+        let at = self
+            .record(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+            .bounds
+            .center();
+        (f32::from(at.x), f32::from(at.y))
+    }
+
+    /// A click in the middle of what is named `name`.
+    fn click(&mut self, name: &str) {
+        let at = self
+            .record(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+            .bounds
+            .center();
+        self.mouse(f32::from(at.x), f32::from(at.y));
+    }
+
+    fn press(&mut self, spec: &str) {
+        let keystroke = Keystroke::parse_with_os(spec, gpui::OperatingSystem::Mac).unwrap();
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_keystroke(keystroke, cx)
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.draw();
+    }
+
+    /// Types `text` a key at a time where the keyboard is.
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            let key = if c == ' ' {
+                "space".to_string()
+            } else {
+                c.to_lowercase().to_string()
+            };
+            let keystroke = Keystroke {
+                modifiers: Modifiers {
+                    shift: c.is_uppercase(),
+                    ..Modifiers::default()
+                },
+                key,
+                key_char: Some(c.to_string()),
+            };
+            self.cx
+                .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                    window.dispatch_keystroke(keystroke, cx)
+                })
+                .unwrap();
+            self.cx.run_until_parked();
+        }
+        self.draw();
+    }
+
+    /// The window as drawn, written to `PERCH_NATIVE_SHOT_DIR/<name>.png` when that is set.
+    fn shot(&mut self, name: &str) {
+        let Some(dir) = std::env::var_os("PERCH_NATIVE_SHOT_DIR") else {
+            return;
+        };
+        self.draw();
+        let image = self
+            .cx
+            .update_window(self.window.into(), |_, window: &mut Window, _| {
+                window.render_to_image().expect("offscreen render")
+            })
+            .unwrap();
+        image
+            .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+            .expect("the picture is saved");
+    }
+
+    fn open_screens(&mut self) -> Vec<&'static str> {
+        self.ws(|ws, _, _| ws.screens_open())
+    }
+
+    fn terminal_focused(&mut self) -> bool {
+        self.ws(|ws, window, cx| {
+            ws.terminal()
+                .expect("a terminal")
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    }
+
+    /// What the window asked the core for since the last call.
+    fn asked(&mut self) -> Vec<Command> {
+        std::iter::from_fn(|| self.asked.try_recv().ok()).collect()
+    }
+
+    fn shown(&mut self) -> Option<String> {
+        self.ws(|ws, _, _| ws.open().map(|o| o.session_id.clone()))
+    }
+}
+
+/// What the window hands the Navigator: the core's capabilities, the saved commands, and each Run
+/// terminal's confirmed state (an agent has none); the stock screen lists every row.
+fn props(rig: &mut Rig, toggle: &str) {
+    let props = rig.ws(|ws, _, cx| ws.navigator_props(cx));
+    for flag in [
+        "supportsSearch",
+        "supportsRecent",
+        "supportsRun",
+        "supportsSavedCommands",
+    ] {
+        assert_eq!(props[flag], true, "{flag}: {props}");
+    }
+    assert_eq!(props["savedCommands"], json!(["npm test"]));
+    assert_eq!(props["workspace"]["id"], "w");
+    let run = |id: &str| {
+        let row = props["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id)
+            .unwrap();
+        row.get("run").cloned()
+    };
+    assert_eq!(run("run-running"), Some(json!("running")));
+    assert_eq!(run("run-exited"), Some(json!("exited")));
+    assert_eq!(run("run-unknown"), Some(json!("unknown")));
+    assert_eq!(run("alpha"), None, "an agent has no run state");
+    rig.press(toggle);
+    assert_eq!(rig.open_screens(), ["navigator"]);
+    let rows = rig.keys("navigator-row");
+    assert_eq!(rows.len(), 4, "every session is listed: {rows:?}");
+    rig.press("escape");
+}
+
+/// `>` lists the saved command and the typed one; Run asks first; only the confirmation sends
+/// `workspace.run`, for the workspace the Navigator opened on.
+fn run_confirmation(rig: &mut Rig, toggle: &str) {
+    rig.press(toggle);
+    rig.type_text("> make");
+    let commands = rig.keys("navigator-command");
+    assert!(
+        commands.contains(&"run".to_string()),
+        "the typed command is offered: {commands:?}"
+    );
+    rig.press("enter");
+    assert!(rig.record("confirm-panel").is_some(), "Run asks first");
+    assert!(
+        !rig.asked()
+            .iter()
+            .any(|c| matches!(c, Command::Ask { frame, .. } if frame["type"] == "workspace.run")),
+        "nothing ran before the confirmation"
+    );
+    // Cancel keeps the palette and runs nothing.
+    rig.click("confirm-cancel");
+    assert!(rig.asked().is_empty(), "Cancel runs nothing");
+    assert_eq!(
+        rig.open_screens(),
+        ["navigator"],
+        "Cancel keeps the Navigator"
+    );
+
+    rig.press("enter");
+    rig.click("confirm-accept");
+    let ran: Vec<Value> = rig
+        .asked()
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Ask { frame, .. } if frame["type"] == "workspace.run" => Some(frame),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ran.len(), 1, "one confirmation, one run: {ran:?}");
+    assert_eq!(ran[0]["workspaceId"], "w");
+    assert_eq!(ran[0]["command"], "make");
+    assert!(rig.open_screens().is_empty(), "the Navigator closed");
+
+    // The project's saved command is listed under `>` and runs through the same confirmation.
+    rig.press(toggle);
+    rig.type_text(">");
+    assert!(
+        rig.keys("navigator-command")
+            .iter()
+            .any(|k| k == "saved:npm test"),
+        "the saved command is offered"
+    );
+    rig.press("escape");
+}
+
+/// A file opened here is that workspace's most recent, once, and goes to the next search.
+fn recent_files(rig: &mut Rig) {
+    rig.ws(|ws, _, cx| {
+        ws.open_file("w", "src/a.rs", false, cx);
+        ws.open_file("w", "src/b.rs", false, cx);
+        ws.open_file("w", "src/a.rs", false, cx);
+    });
+    let recent = rig.ws(|ws, _, _| ws.files().recent().get("w").cloned());
+    assert_eq!(
+        recent,
+        Some(vec!["src/a.rs".to_string(), "src/b.rs".to_string()])
+    );
+}
+
+fn main() {
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("perch-navigator-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(scratch.join("home")).unwrap();
+    std::env::set_var("HOME", scratch.join("home"));
+    let user = scratch.join("native-mods");
+
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    let (tx, asked) = unbounded();
+    let model = state().model();
+    let (browser_pages, pages) = browsers();
+    let window = cx
+        .open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
+            cx.new(|cx| {
+                Workspace::new(model, Some(tx), cx)
+                    .with_core(|| Err(anyhow::anyhow!("no core in this test")))
+                    .with_browser_pages(browser_pages)
+            })
+        })
+        .unwrap();
+    let workspace = window.entity(&cx).unwrap();
+    cx.update(|cx| mods::start_in(user, &workspace, window.into(), cx));
+    let opened: Rc<RefCell<Vec<OpenSession>>> = Rc::default();
+    let mut rig = Rig {
+        cx,
+        window,
+        opened,
+        asked,
+        pages,
+    };
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "alpha".into(), Some("claude".into()), cx)
+        })
+    });
+    rig.draw();
+    let toggle = if cfg!(target_os = "macos") {
+        "cmd-p"
+    } else {
+        "ctrl-p"
+    };
+
+    props(&mut rig, toggle);
+    run_confirmation(&mut rig, toggle);
+    recent_files(&mut rig);
+
+    rig.cx
+        .update_window(rig.window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+    rig.cx.run_until_parked();
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!("navigator_run_window: ok");
+}

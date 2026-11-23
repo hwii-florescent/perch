@@ -88,16 +88,15 @@ Implemented: typing in Navigator (Cmd-P) searches filenames in the selected work
 beat gaps), honours `.gitignore` files (root and nested) and `.git/info/exclude`, and still skips VCS,
 dependency and build folders, with the 200-hit/20k-entry/2s bounds. The walk is a bounded breadth-first
 scan, not an index; a tracked file that a .gitignore pattern matches is hidden too. Recent files are
-per viewer (`recentFiles.ts`, in the window's own storage, never a server table): they break ranking ties
+per viewer (`recentFiles.ts` on the web, the window's own state file natively, never a server table): they break ranking ties
 and, with `fs.search.recent.v1`, an empty query lists the ones that still exist. Navigator freezes its
 workspace, folders and capabilities when it opens, and its open, run and save operations are the shared
-definitions in `workspaceActions.ts`; the core validates each (`fs.read`, `workspace.run.v1`,
-`project.commands.v1`). Remaining:
+definitions in `workspaceActions.ts`; the explorer's file menu and the tab menu open and run through the
+same definitions with the target frozen when the menu opens. The core validates each (`fs.read`,
+`workspace.run.v1`, `project.commands.v1`). The native client runs the same stock Navigator: file search
+(`useWorkspaceFiles`), the window's recent files, saved commands and Run, each as the workspace's core
+advertises it (`tests/navigator_run_window.rs`). Remaining:
 
-- Wire the native client's Navigator to `fs.search`/Run (its props still say `supportsSearch: false`,
-  `supportsRun: false`), and pass the native files store's recents.
-- Menus and shortcuts beyond Navigator (the explorer's file menu, tab menu) still call their own
-  handlers; move them onto `workspaceActions.ts` as they gain operations that share a target.
 - Finish session-free connect/browsing. Canonical files need no session parent,
   but today's WS client still resumes/creates a session when connecting.
 
@@ -120,9 +119,9 @@ core crash or deleted tab never re-runs it; an unknown outcome is reported, not
 retried. Remote hosts are refused until owned remote runtimes exist (item 1).
 Saved project commands live in the project's `settings.commands` (`project.commands`,
 `project.commands.v1`; at most 20, each a Run-valid line): `>` lists them, Enter asks the same
-confirmation, and nothing runs until it is accepted. `SessionSummary.exited` is set only for a
-`run-*` terminal whose process perchd confirmed gone; Navigator labels each Run terminal Running
-(not confirmed exited) or Exited. Remaining: remote Run.
+confirmation, and nothing runs until it is accepted. `SessionSummary.runState` is `running`
+only while the lifecycle confirms a `run-*` terminal's process, `exited` only on a confirmed exit and
+`unknown` otherwise (reconnecting, error, no snapshot); Navigator labels each Running, Exited or Unknown. Remaining: remote Run.
 
 ### Also landed: place history and command marks
 

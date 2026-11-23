@@ -1958,7 +1958,7 @@ declare module "@perch/sdk" {
     extras?: { id: string; label: string; icon: ReactNode; onSelect(): void }[];
   }
 
-  export interface NavigatorSession { id: string; title: string; cwd: string; hostId?: string; createdAt: number; state: AgentState; /** A Run terminal: its process is `running` until the core confirms it `exited`. */ run?: "running" | "exited" }
+  export interface NavigatorSession { id: string; title: string; cwd: string; hostId?: string; createdAt: number; state: AgentState; /** A Run terminal's process: `running` and `exited` only as the core confirms them, else `unknown`. */ run?: "running" | "exited" | "unknown" }
   /** `stock:navigator`: the command palette. */
   export interface NavigatorScreenProps {
     open: boolean;
@@ -1976,7 +1976,7 @@ declare module "@perch/sdk" {
     supportsSavedCommands?: boolean;
     /** The project's saved Run commands: picking one still asks first. */
     savedCommands?: string[];
-    /** The workspace's last file search (`actions.searchFiles`). */
+    /** The workspace's last file search. Legacy: the stock screen reads `useWorkspaceFiles` instead. */
     search?: WorkspaceSearchState;
     /** Agents the host can start, in `agentCwd`. */
     agents: { id: string; label: string }[];
