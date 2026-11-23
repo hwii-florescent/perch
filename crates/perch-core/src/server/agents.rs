@@ -267,9 +267,16 @@ fn lifecycle_key_for_request(
 }
 
 pub(super) fn lifecycle_status_to_wire(
+    app: &AppState,
     snapshot: crate::agent_fleet::AgentSnapshot,
 ) -> crate::protocol::AgentLifecycleStatus {
+    let runtime_incarnation = app
+        .agent_runtime
+        .runtime(&snapshot.key)
+        .and_then(|handle| handle.terminal.incarnation);
     crate::protocol::AgentLifecycleStatus {
+        runtime_incarnation,
+        runtime_state: None,
         key: crate::protocol::AgentLifecycleKey {
             workspace_id: snapshot.key.workspace_id,
             session_id: snapshot.key.session_id,
@@ -393,10 +400,24 @@ pub(super) fn handle_agent_lifecycle_get(
     };
     match state.app.agent_runtime.snapshot(&key) {
         Ok(snapshot) => {
-            let _ = state.out_tx.send(ServerMessage::AgentLifecycle {
-                request_id,
-                status: lifecycle_status_to_wire(snapshot),
-            });
+            let mut status = lifecycle_status_to_wire(&state.app, snapshot);
+            // The read a reconnecting view decides by: ask perchd itself, so a
+            // process this core has not attached (yet) still counts.
+            let runtime = crate::daemon::session_info(&crate::agent_runtime::terminal_key(&key));
+            status.runtime_state = Some(
+                match runtime.state {
+                    crate::daemon::RuntimeState::Alive => "alive",
+                    crate::daemon::RuntimeState::Exited => "exited",
+                    crate::daemon::RuntimeState::Unknown => "unknown",
+                }
+                .to_string(),
+            );
+            if status.runtime_incarnation.is_none() {
+                status.runtime_incarnation = runtime.incarnation;
+            }
+            let _ = state
+                .out_tx
+                .send(ServerMessage::AgentLifecycle { request_id, status });
         }
         Err(error) => {
             fail(
@@ -493,7 +514,7 @@ pub(super) fn handle_agent_control_acquire(
                 .agent_runtime
                 .snapshot(&key)
                 .ok()
-                .map(lifecycle_status_to_wire);
+                .map(|snapshot| lifecycle_status_to_wire(&state.app, snapshot));
             let _ = state.out_tx.send(ServerMessage::AgentControl {
                 request_id,
                 session_id,
@@ -592,7 +613,7 @@ pub(super) fn handle_agent_control_release(
                         &state.app,
                         ServerMessage::AgentLifecycleChanged {
                             host_id: "local".to_string(),
-                            status: lifecycle_status_to_wire(snapshot),
+                            status: lifecycle_status_to_wire(&state.app, snapshot),
                         },
                     );
                 }
@@ -609,7 +630,7 @@ pub(super) fn handle_agent_control_release(
                     .agent_runtime
                     .snapshot(&key)
                     .ok()
-                    .map(lifecycle_status_to_wire),
+                    .map(|snapshot| lifecycle_status_to_wire(&state.app, snapshot)),
             });
         }
         Err(error) => {

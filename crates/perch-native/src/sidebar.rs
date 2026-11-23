@@ -697,7 +697,7 @@ impl State {
                     None => self.workspaces.push(workspace.clone()),
                 }
             }
-            ServerMessage::WorktreeJobs { jobs } => self.worktree_jobs.clone_from(jobs),
+            ServerMessage::WorktreeJobs { jobs, .. } => self.worktree_jobs.clone_from(jobs),
             ServerMessage::WorkspaceOrder {
                 host_id,
                 projects,

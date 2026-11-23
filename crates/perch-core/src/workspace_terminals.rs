@@ -46,6 +46,12 @@ pub struct WorkspaceTerminal {
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
+    /// perchd's id of the running shell process; not stored, read at reply time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_incarnation: Option<String>,
+    /// Set by a hub on a terminal relayed from that host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
 }
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceTerminal> {
@@ -60,6 +66,8 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceTerminal> {
         backend: row.get(7)?,
         state: row.get(8)?,
         exit_code: row.get(9)?,
+        runtime_incarnation: None,
+        host_id: None,
     })
 }
 
@@ -98,7 +106,23 @@ impl WorkspaceTerminals {
         })
     }
 
+    /// The session's panes, each running one with its process's incarnation
+    /// (from this core's attachment, or perchd when none is attached here).
     pub fn list(&self, session_id: &str) -> anyhow::Result<Vec<WorkspaceTerminal>> {
+        let mut rows = self.rows(session_id)?;
+        for row in rows.iter_mut().filter(|row| row.state == "running") {
+            let key = format!("shell-{}", row.id);
+            row.runtime_incarnation = match self.runtime.runtime_identity(&key) {
+                Some(identity) => identity.incarnation,
+                None => crate::daemon::session_info(&key)
+                    .incarnation
+                    .filter(|_| row.backend == "daemon"),
+            };
+        }
+        Ok(rows)
+    }
+
+    fn rows(&self, session_id: &str) -> anyhow::Result<Vec<WorkspaceTerminal>> {
         self.db.with_connection(|conn| {
             let mut statement =
                 conn.prepare(&format!("{SELECT} WHERE session_id = ?1 ORDER BY rowid"))?;
@@ -140,6 +164,7 @@ impl WorkspaceTerminals {
                 id: uuid::Uuid::new_v4().to_string(), session_id: session_id.to_string(), workspace_id,
                 pane_id: pane_id.to_string(), cwd: session.cwd, cols, rows,
                 backend: "pending".to_string(), state: "starting".to_string(), exit_code: None,
+                runtime_incarnation: None, host_id: None,
             };
             tx.execute("INSERT INTO workspace_terminals (id, session_id, workspace_id, pane_id, cwd, cols, rows, backend, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", params![row.id, row.session_id, row.workspace_id, row.pane_id, row.cwd, cols, rows, row.backend, row.state])?;
             tx.commit()?;
@@ -156,6 +181,10 @@ impl WorkspaceTerminals {
 
     /// `ready` runs under the replay lock, before any live bytes can overtake
     /// the snapshot. It should enqueue the opened reply on the WS writer.
+    ///
+    /// With `expected_incarnation` the open only attaches to that exact live
+    /// process: no row is created and no shell is started; anything else is a
+    /// [`RuntimeRefusal`](crate::daemon::RuntimeRefusal).
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         &self,
@@ -165,18 +194,48 @@ impl WorkspaceTerminals {
         cols: u16,
         rows: u16,
         login_shell: bool,
+        expected_incarnation: Option<&str>,
         on_data: TerminalDataListener,
         on_exit: TerminalExitListener,
         ready: impl FnOnce(&WorkspaceTerminal, String),
     ) -> anyhow::Result<()> {
+        use crate::daemon::{RuntimeRefusal, RuntimeState, SessionRuntime};
         let _operation = self.operations.lock().unwrap();
-        let (mut row, created) = self.reserve(session_id, pane_id, cols, rows)?;
+        let (mut row, created) = match expected_incarnation {
+            Some(_) => {
+                let row = self
+                    .rows(session_id)?
+                    .into_iter()
+                    .find(|row| row.pane_id == pane_id)
+                    .ok_or_else(|| {
+                        RuntimeRefusal::new(
+                            "runtime_exited",
+                            "This terminal was closed; it was not reopened.",
+                        )
+                    })?;
+                (row, false)
+            }
+            None => self.reserve(session_id, pane_id, cols, rows)?,
+        };
         let key = format!("shell-{}", row.id);
         let identity = self.runtime.runtime_identity(&key);
-        if identity.is_none() && !matches!(row.state.as_str(), "exited" | "lost") {
+        if let Some(expected) = expected_incarnation {
+            let runtime = match &identity {
+                Some(identity) => SessionRuntime {
+                    state: RuntimeState::Alive,
+                    incarnation: identity.incarnation.clone(),
+                    exit_code: None,
+                },
+                None => crate::daemon::session_info(&key),
+            };
+            crate::daemon::expect_incarnation(&runtime, expected)?;
+        }
+        let verified = expected_incarnation.is_some();
+        if identity.is_none() && (verified || !matches!(row.state.as_str(), "exited" | "lost")) {
             // Once a launch may have happened, an absent process must never
             // be silently replaced by a fresh shell with an empty context.
-            let resumable = row.backend == "daemon" && crate::daemon::session_alive(&key);
+            let resumable =
+                verified || (row.backend == "daemon" && crate::daemon::session_alive(&key));
             if !created && !resumable {
                 row.state = "lost".to_string();
                 self.update(&row)?;
@@ -265,14 +324,31 @@ impl WorkspaceTerminals {
                 self.update(&row)?;
             }
         }
+        let attached = self
+            .runtime
+            .runtime_identity(&key)
+            .and_then(|identity| identity.incarnation);
+        if let Some(expected) = expected_incarnation {
+            // Between the check and the attach another process took the key.
+            if attached.as_deref() != Some(expected) {
+                return Err(RuntimeRefusal::new(
+                    "runtime_incarnation_changed",
+                    "A different process now runs here. Nothing was attached.",
+                )
+                .into());
+            }
+        }
         let mut streams = self.streams.lock().unwrap();
         // The process can exit during attach. Never resurrect its persisted
         // running state or publish a stale ready snapshot after its exit.
         row = self
-            .list(session_id)?
+            .rows(session_id)?
             .into_iter()
             .find(|candidate| candidate.id == row.id)
             .ok_or_else(|| anyhow!("terminal was closed"))?;
+        if row.state == "running" {
+            row.runtime_incarnation = attached;
+        }
         let stream = streams.entry(row.id.clone()).or_default();
         if stream.viewers.len() >= MAX_VIEWERS && !stream.viewers.contains_key(viewer_id) {
             bail!("terminal viewer limit reached");
@@ -356,9 +432,17 @@ impl WorkspaceTerminals {
     }
 
     /// Closing is explicit and scoped to the session, unlike releasing a view.
-    pub fn close(&self, session_id: &str, terminal_id: &str) -> anyhow::Result<()> {
+    /// With `expected_incarnation` a different process now in the pane is
+    /// refused, never stopped. Returns whether a running process was stopped
+    /// (false: it had already exited).
+    pub fn close(
+        &self,
+        session_id: &str,
+        terminal_id: &str,
+        expected_incarnation: Option<&str>,
+    ) -> anyhow::Result<bool> {
         let _operation = self.operations.lock().unwrap();
-        self.close_locked(session_id, terminal_id)
+        self.close_locked(session_id, terminal_id, expected_incarnation)
     }
 
     /// Archiving a session closes its shells: nothing it leaves running is
@@ -376,25 +460,41 @@ impl WorkspaceTerminals {
     }
 
     fn close_all_locked(&self, session_id: &str) -> anyhow::Result<()> {
-        for terminal in self.list(session_id)? {
-            self.close_locked(session_id, &terminal.id)?;
+        for terminal in self.rows(session_id)? {
+            self.close_locked(session_id, &terminal.id, None)?;
         }
         Ok(())
     }
 
-    fn close_locked(&self, session_id: &str, terminal_id: &str) -> anyhow::Result<()> {
+    fn close_locked(
+        &self,
+        session_id: &str,
+        terminal_id: &str,
+        expected_incarnation: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        use crate::daemon::{RuntimeRefusal, RuntimeState};
         let exists = self
-            .list(session_id)?
+            .rows(session_id)?
             .iter()
             .any(|row| row.id == terminal_id);
         if !exists {
             bail!("terminal does not belong to this session");
         }
         let key = format!("shell-{terminal_id}");
+        let runtime = crate::daemon::session_info(&key);
+        if let Some(expected) = expected_incarnation {
+            if runtime.state != RuntimeState::Exited {
+                crate::daemon::expect_incarnation(&runtime, expected)?;
+            }
+        }
         // Do not forget the pane until the daemon confirms its process stopped.
         // A transport error leaves it visible and retryable, not orphaned.
         if !crate::daemon::terminate(&key) {
-            bail!("could not confirm shell stopped; terminal retained. Reconnect and retry");
+            return Err(RuntimeRefusal::new(
+                "stop_unconfirmed",
+                "could not confirm shell stopped; terminal retained. Reconnect and retry",
+            )
+            .into());
         }
         crate::daemon::discard(&key);
         self.db.with_connection(|conn| {
@@ -411,7 +511,7 @@ impl WorkspaceTerminals {
                 (viewer.on_exit)(terminal_id.to_string(), -1);
             }
         }
-        Ok(())
+        Ok(runtime.state != RuntimeState::Exited)
     }
 }
 
@@ -447,6 +547,7 @@ mod tests {
                 80,
                 24,
                 false,
+                None,
                 Arc::new(|_, _| {}),
                 Arc::new(|_, _| {}),
                 |row, _| first = Some(row.clone()),
@@ -481,6 +582,7 @@ mod tests {
                 80,
                 24,
                 false,
+                None,
                 Arc::new(|_, _| {}),
                 Arc::new(|_, _| {}),
                 |row, text| {
@@ -498,6 +600,7 @@ mod tests {
                 80,
                 24,
                 false,
+                None,
                 Arc::new(|_, _| {}),
                 Arc::new(|_, _| {}),
                 |row, _| second = Some(row.clone()),
@@ -505,8 +608,8 @@ mod tests {
             .unwrap();
         let second = second.unwrap();
         // Stop fixture processes before assertions so failures cannot leak shells.
-        manager.close("shell-test", &first.id).unwrap();
-        manager.close("shell-test", &second.id).unwrap();
+        manager.close("shell-test", &first.id, None).unwrap();
+        manager.close("shell-test", &second.id, None).unwrap();
         assert_eq!(restored.unwrap().id, first.id);
         assert_ne!(first.id, second.id);
         assert!(replay.contains("PERSISTED_SHELL_SENTINEL"));
@@ -532,6 +635,7 @@ mod tests {
                     80,
                     24,
                     false,
+                    None,
                     Arc::new(|_, _| {}),
                     Arc::new(|_, _| {}),
                     |row, _| state = row.state.clone(),
@@ -542,10 +646,133 @@ mod tests {
                 .runtime
                 .runtime_identity(&format!("shell-{}", row.id))
                 .is_none());
-            manager.close("lost-shell", &row.id).unwrap();
+            manager.close("lost-shell", &row.id, None).unwrap();
         }
         manager.delete_session("lost-shell").unwrap();
         assert!(db.get_session("lost-shell").unwrap().is_none());
+    }
+
+    fn open_pane(
+        manager: &WorkspaceTerminals,
+        session: &str,
+        pane: &str,
+        expected: Option<&str>,
+    ) -> anyhow::Result<WorkspaceTerminal> {
+        let mut opened = None;
+        manager.open(
+            session,
+            pane,
+            "viewer",
+            80,
+            24,
+            false,
+            expected,
+            Arc::new(|_, _| {}),
+            Arc::new(|_, _| {}),
+            |row, _| opened = Some(row.clone()),
+        )?;
+        Ok(opened.unwrap())
+    }
+
+    fn refusal(error: anyhow::Error) -> &'static str {
+        crate::daemon::RuntimeRefusal::find(&error)
+            .map(|refusal| refusal.code)
+            .unwrap_or_else(|| panic!("not a refusal: {error}"))
+    }
+
+    fn wait_detached(manager: &WorkspaceTerminals, key: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while manager.runtime.runtime_identity(key).is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(manager.runtime.runtime_identity(key).is_none());
+    }
+
+    /// A reattach that names its process never starts one: an exited shell
+    /// stays exited and perchd holds no new session.
+    #[test]
+    fn attach_only_open_of_an_exited_shell_never_relaunches() {
+        let db = Arc::new(HistoryDb::open(":memory:").unwrap());
+        db.create_session("attach-only", "/tmp").unwrap();
+        let manager = WorkspaceTerminals::new(db).unwrap();
+        let row = open_pane(&manager, "attach-only", "pane", None).unwrap();
+        let incarnation = row
+            .runtime_incarnation
+            .clone()
+            .expect("opened shell names its process");
+        assert_eq!(
+            manager.list("attach-only").unwrap()[0]
+                .runtime_incarnation
+                .as_deref(),
+            Some(incarnation.as_str())
+        );
+        // A reattach to the same process attaches.
+        let again = open_pane(&manager, "attach-only", "pane", Some(&incarnation)).unwrap();
+        assert_eq!(again.id, row.id);
+
+        let key = format!("shell-{}", row.id);
+        assert!(crate::daemon::terminate(&key));
+        wait_detached(&manager, &key);
+        let client = crate::daemon::client().unwrap();
+        let error = open_pane(&manager, "attach-only", "pane", Some(&incarnation)).unwrap_err();
+        assert_eq!(refusal(error), "runtime_exited");
+        // Other tests share this daemon, so look at this key, not a count.
+        let info = client.session(&key).unwrap().unwrap();
+        assert!(!info.alive, "nothing was launched");
+        assert_eq!(info.cleanup.incarnation, incarnation);
+        // A pane that does not exist is not created by an attach-only open.
+        let error = open_pane(&manager, "attach-only", "other", Some(&incarnation)).unwrap_err();
+        assert_eq!(refusal(error), "runtime_exited");
+        assert_eq!(manager.list("attach-only").unwrap().len(), 1);
+        manager.close("attach-only", &row.id, None).unwrap();
+    }
+
+    /// A later process under the same key is told apart from the one a view
+    /// shows: the stale view can neither attach to it nor stop it.
+    #[test]
+    fn a_stale_incarnation_cannot_attach_to_or_close_a_later_process() {
+        let db = Arc::new(HistoryDb::open(":memory:").unwrap());
+        db.create_session("reused-key", "/tmp").unwrap();
+        let manager = WorkspaceTerminals::new(db).unwrap();
+        let row = open_pane(&manager, "reused-key", "pane", None).unwrap();
+        let old = row.runtime_incarnation.clone().unwrap();
+        let key = format!("shell-{}", row.id);
+        let client = crate::daemon::client().unwrap();
+        assert!(crate::daemon::terminate(&key));
+        wait_detached(&manager, &key);
+        client.remove(&key).unwrap();
+        let new = client
+            .create(
+                &key,
+                vec!["/bin/sh".into()],
+                Some("/tmp".into()),
+                vec![],
+                80,
+                24,
+            )
+            .unwrap()
+            .incarnation
+            .unwrap();
+        assert_ne!(old, new);
+
+        let error = open_pane(&manager, "reused-key", "pane", Some(&old)).unwrap_err();
+        assert_eq!(refusal(error), "runtime_incarnation_changed");
+        let error = manager
+            .close("reused-key", &row.id, Some(&old))
+            .unwrap_err();
+        assert_eq!(refusal(error), "runtime_incarnation_changed");
+        assert!(
+            client.session(&key).unwrap().unwrap().alive,
+            "the later process was not stopped"
+        );
+        assert_eq!(
+            manager.list("reused-key").unwrap().len(),
+            1,
+            "the pane stays"
+        );
+
+        assert!(manager.close("reused-key", &row.id, Some(&new)).unwrap());
+        assert!(manager.list("reused-key").unwrap().is_empty());
     }
 
     #[test]

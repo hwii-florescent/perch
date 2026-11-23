@@ -1593,6 +1593,8 @@ impl HubManager {
             | ServerMessage::FsExtractResult { .. }
             | ServerMessage::FsMutateResult { .. }
             | ServerMessage::FsReadResult { .. }
+            | ServerMessage::FsContentChunk { .. }
+            | ServerMessage::TerminalKillResult { .. }
             | ServerMessage::FsPreviewResult { .. }
             | ServerMessage::FsLinksResult { .. }
             | ServerMessage::FsWriteResult { .. }

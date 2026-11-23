@@ -155,6 +155,54 @@ fn sessions_outlive_clients_and_replay_their_output() {
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
 }
 
+/// A later process under a reused id must never pass for the earlier one:
+/// create, attach and list all name the same incarnation, and a recreate
+/// after Remove gets a different one.
+#[test]
+fn a_reused_id_gets_a_new_incarnation_and_attach_reports_it() {
+    let dir = test_dir("incarnation");
+    let client = connect(&dir);
+    let created = client
+        .create(
+            "shell-i",
+            vec!["/bin/sh".into()],
+            Some("/".into()),
+            vec![],
+            80,
+            24,
+        )
+        .unwrap();
+    let first = created.incarnation.clone().expect("create reports it");
+    let (attached, _reader, waiter) = client.attach("shell-i", None).unwrap();
+    assert_eq!(attached.incarnation.as_deref(), Some(first.as_str()));
+    let listed = client.session("shell-i").unwrap().unwrap();
+    assert_eq!(listed.cleanup.incarnation, first);
+
+    client.kill("shell-i", libc::SIGKILL).unwrap();
+    assert!(matches!(waiter.wait(), AttachEnd::Exited(_)));
+    client.remove("shell-i").unwrap();
+    let second = client
+        .create(
+            "shell-i",
+            vec!["/bin/sh".into()],
+            Some("/".into()),
+            vec![],
+            80,
+            24,
+        )
+        .unwrap()
+        .incarnation
+        .expect("create reports it");
+    assert_ne!(first, second, "a reused id must not reuse the incarnation");
+    let (attached, _, _) = client.attach("shell-i", None).unwrap();
+    assert_eq!(attached.incarnation.as_deref(), Some(second.as_str()));
+
+    client.kill("shell-i", libc::SIGKILL).unwrap();
+    let pid = client.health().unwrap().pid;
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_restarted_daemon_keeps_scrollback_of_lost_sessions() {
     let dir = test_dir("restart");

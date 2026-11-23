@@ -1010,6 +1010,66 @@ impl AgentRuntimeAdapter {
         on_exit: TerminalExitListener,
         on_ready: impl FnOnce(&AgentRuntimeHandle, &str),
     ) -> Result<RuntimeAttach, RuntimeAdapterError> {
+        self.attach_cli_inner(
+            registration,
+            cwd,
+            client,
+            cols,
+            rows,
+            extra_args,
+            resume_existing,
+            false,
+            on_data,
+            on_exit,
+            on_ready,
+        )
+    }
+
+    /// [`Self::attach_cli_with_ready`] that only ever attaches: a provider
+    /// process that is not alive in perchd is an error, never a launch. A view
+    /// reattaching to a process it names by incarnation uses this.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_cli_existing_with_ready(
+        &self,
+        registration: AgentRegistration,
+        cwd: impl AsRef<Path>,
+        client: ClientIdentity,
+        cols: u16,
+        rows: u16,
+        on_data: TerminalDataListener,
+        on_exit: TerminalExitListener,
+        on_ready: impl FnOnce(&AgentRuntimeHandle, &str),
+    ) -> Result<RuntimeAttach, RuntimeAdapterError> {
+        self.attach_cli_inner(
+            registration,
+            cwd,
+            client,
+            cols,
+            rows,
+            &[],
+            true,
+            true,
+            on_data,
+            on_exit,
+            on_ready,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attach_cli_inner(
+        &self,
+        registration: AgentRegistration,
+        cwd: impl AsRef<Path>,
+        client: ClientIdentity,
+        cols: u16,
+        rows: u16,
+        extra_args: &[String],
+        resume_existing: bool,
+        attach_only: bool,
+        on_data: TerminalDataListener,
+        on_exit: TerminalExitListener,
+        on_ready: impl FnOnce(&AgentRuntimeHandle, &str),
+    ) -> Result<RuntimeAttach, RuntimeAdapterError> {
         let cwd = cwd.as_ref().to_path_buf();
         let key = registration.key.clone();
         let provider_id = registration.provider_id.clone();
@@ -1118,7 +1178,8 @@ impl AgentRuntimeAdapter {
             }
         };
 
-        let existing_only = snapshot.state == AgentState::Exited
+        let existing_only = attach_only
+            || snapshot.state == AgentState::Exited
             || (snapshot.state == AgentState::Reconnecting && snapshot.reason != "wake requested");
         let prepared = match (|| {
             // The pin is read here, once per launch, and covers wake and resume: it is
@@ -1339,6 +1400,7 @@ impl AgentRuntimeAdapter {
                             terminal_id: terminal_id.clone(),
                             process_id: None,
                             daemon_session: None,
+                            incarnation: None,
                         })
                 }) {
                     active.remove(&event_key);
@@ -2014,6 +2076,73 @@ impl AgentRuntimeAdapter {
             .terminate_for_hibernation(&handle.terminal)
             .map_err(RuntimeAdapterError::Process)?;
         Ok(())
+    }
+
+    /// [`Self::stop`] for a correlated request: never stops a process other than
+    /// the one `expected` names, and answers only once perchd confirms the stop.
+    /// Returns `"stopped"` or `"alreadyExited"`; refusals carry a
+    /// [`crate::daemon::RuntimeRefusal`] with their wire code.
+    pub fn stop_expected(
+        &self,
+        key: &AgentKey,
+        lease: &ControlLease,
+        expected: Option<&str>,
+        at_ms: u64,
+    ) -> anyhow::Result<&'static str> {
+        use crate::daemon::{RuntimeRefusal, RuntimeState};
+        let _authority = self.authority.lock().unwrap();
+        self.lifecycle.record_control_activity(
+            key,
+            ControlChannel::Input,
+            &lease.client,
+            lease.generation,
+            at_ms,
+            std::time::Duration::ZERO,
+        )?;
+        let Some(handle) = self.runtime(key) else {
+            let runtime = crate::daemon::session_info(&terminal_key(key));
+            return match runtime.state {
+                RuntimeState::Exited => Ok("alreadyExited"),
+                _ => Err(RuntimeRefusal::new(
+                    "runtime_state_unknown",
+                    "This agent is not attached here; read its state before stopping it.",
+                )
+                .into()),
+            };
+        };
+        if let Some(expected) = expected {
+            if handle.terminal.incarnation.as_deref() != Some(expected) {
+                return Err(RuntimeRefusal::new(
+                    "runtime_incarnation_changed",
+                    "A different process now runs here; it was not stopped.",
+                )
+                .into());
+            }
+        }
+        match self.terminals.runtime_state(&handle.terminal) {
+            RuntimeState::Exited => return Ok("alreadyExited"),
+            RuntimeState::Unknown => {
+                return Err(RuntimeRefusal::new(
+                    "stop_unconfirmed",
+                    "The terminal daemon did not answer; the agent may still be running.",
+                )
+                .into())
+            }
+            RuntimeState::Alive => {}
+        }
+        let confirmed = self
+            .terminals
+            .terminate_for_hibernation(&handle.terminal)
+            .is_ok()
+            && self.terminals.runtime_state(&handle.terminal) == RuntimeState::Exited;
+        if !confirmed {
+            return Err(RuntimeRefusal::new(
+                "stop_unconfirmed",
+                "Could not confirm that the agent stopped; it may still be running.",
+            )
+            .into());
+        }
+        Ok("stopped")
     }
 
     /// Terminate the concrete runtime first, then commit the guarded
@@ -3202,6 +3331,79 @@ mod tests {
             .is_err());
         assert!(!adapter.runtime_alive(&key));
         assert!(!crate::daemon::session_alive(&terminal_key(&key)));
+    }
+
+    /// A correlated stop never reaches a process other than the one it names,
+    /// and an attach-only open of a stopped agent starts nothing.
+    #[test]
+    fn stops_check_the_incarnation_and_attach_only_never_launches() {
+        let adapter = adapter();
+        adapter
+            .providers
+            .register(ProviderManifest::terminal())
+            .unwrap();
+        let key = key();
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![key.clone()],
+        };
+        let registration = AgentRegistration {
+            key: key.clone(),
+            provider_id: crate::agent_fleet::TERMINAL_PROVIDER.into(),
+            provider_session_id: None,
+            resumable: false,
+            now_ms: now_millis(),
+        };
+        let attached = adapter
+            .attach_cli(
+                registration.clone(),
+                "/tmp",
+                client("desktop"),
+                80,
+                24,
+                Arc::new(|_, _| {}),
+                Arc::new(|_, _| {}),
+            )
+            .unwrap();
+        let incarnation = attached.handle.terminal.incarnation.clone().unwrap();
+        assert_eq!(
+            crate::daemon::session_info(&terminal_key(&key)).incarnation,
+            Some(incarnation.clone())
+        );
+        let lease = adapter
+            .acquire_control(&key, ControlChannel::Input, client("desktop"), now_millis())
+            .unwrap();
+        let refused = adapter
+            .stop_expected(&key, &lease, Some("an-earlier-process"), now_millis())
+            .unwrap_err();
+        assert_eq!(
+            crate::daemon::RuntimeRefusal::find(&refused).unwrap().code,
+            "runtime_incarnation_changed"
+        );
+        assert!(adapter.runtime_alive(&key));
+        assert_eq!(
+            adapter
+                .stop_expected(&key, &lease, Some(&incarnation), now_millis())
+                .unwrap(),
+            "stopped"
+        );
+        assert!(!crate::daemon::session_alive(&terminal_key(&key)));
+
+        assert!(adapter
+            .attach_cli_existing_with_ready(
+                registration,
+                "/tmp",
+                client("desktop"),
+                80,
+                24,
+                Arc::new(|_, _| {}),
+                Arc::new(|_, _| {}),
+                |_, _| {},
+            )
+            .is_err());
+        let info = crate::daemon::session_info(&terminal_key(&key));
+        assert_eq!(info.state, crate::daemon::RuntimeState::Exited);
+        assert_eq!(info.incarnation, Some(incarnation), "no new process");
     }
 
     #[test]

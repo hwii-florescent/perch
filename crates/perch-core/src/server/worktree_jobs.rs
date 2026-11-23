@@ -38,7 +38,10 @@ pub(super) fn jobs_message(app: &AppState) -> ServerMessage {
         .map(|entry| entry.job.clone())
         .collect();
     jobs.sort_by_key(|job| job.started_at);
-    ServerMessage::WorktreeJobs { jobs }
+    ServerMessage::WorktreeJobs {
+        jobs,
+        host_id: None,
+    }
 }
 
 /// Checkouts running jobs are creating; worktree discovery leaves them alone.
@@ -104,6 +107,7 @@ pub(super) fn handle_start(
             .to_string(),
             error: None,
             started_at: now_ms(),
+            host_id: None,
         };
         {
             let mut jobs = app.worktree_jobs.lock().unwrap();

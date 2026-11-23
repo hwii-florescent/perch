@@ -918,6 +918,9 @@ pub struct WorktreeJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub started_at: i64,
+    /// Set by a hub on a job relayed from that host (`jobId` is then qualified).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
 }
 
 /// A request-scoped, persisted approval receipt for a destructive Git action.
@@ -1384,6 +1387,14 @@ pub struct AgentLifecycleStatus {
     pub input_owner: Option<AgentControlLease>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resize_owner: Option<AgentControlLease>,
+    /// perchd's id of the process this agent runs in (capability `runtime.relay.v1`).
+    /// A later process under the same key has a different one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_incarnation: Option<String>,
+    /// `"alive"` | `"exited"` | `"unknown"` (perchd did not answer); sent on
+    /// `agent.lifecycle` replies, the read a reconnecting view uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_state: Option<String>,
 }
 
 /// Requests that `terminal.create` spawn the given session's *interactive*
@@ -1749,6 +1760,9 @@ pub enum ClientMessage {
     UsageRedeemReset { account_id: String },
 
     /// Persistent shell pane operations. Closing a view only releases its subscription.
+    /// With `expected_incarnation` (capability `runtime.relay.v1`) the open only
+    /// attaches to that exact process and never starts one. `host_id` names the
+    /// owning host of a relayed session; a hub must agree and strips it.
     #[serde(rename = "terminal.open", rename_all = "camelCase")]
     TerminalOpen {
         request_id: String,
@@ -1757,22 +1771,34 @@ pub enum ClientMessage {
         view_id: String,
         cols: u16,
         rows: u16,
+        #[serde(default)]
+        expected_incarnation: Option<String>,
+        #[serde(default)]
+        host_id: Option<String>,
     },
     #[serde(rename = "terminal.list", rename_all = "camelCase")]
     TerminalList {
         request_id: String,
         session_id: String,
+        #[serde(default)]
+        host_id: Option<String>,
     },
     #[serde(rename = "terminal.release", rename_all = "camelCase")]
     TerminalRelease {
         terminal_id: String,
         view_id: String,
     },
+    /// With `expected_incarnation` a different process now in the pane is never
+    /// stopped (`runtime_incarnation_changed`).
     #[serde(rename = "terminal.close", rename_all = "camelCase")]
     TerminalClose {
         request_id: String,
         session_id: String,
         terminal_id: String,
+        #[serde(default)]
+        expected_incarnation: Option<String>,
+        #[serde(default)]
+        host_id: Option<String>,
     },
 
     /// Canonical open resources and per-viewer presentation (capability
@@ -1845,12 +1871,19 @@ pub enum ClientMessage {
         view_id: String,
         cols: u16,
         rows: u16,
+        /// Attach-only, as for `terminal.open`.
+        #[serde(default)]
+        expected_incarnation: Option<String>,
+        #[serde(default)]
+        host_id: Option<String>,
     },
     #[serde(rename = "agent.terminal.release", rename_all = "camelCase")]
     AgentTerminalRelease {
         session_id: String,
         provider_id: String,
         view_id: String,
+        #[serde(default)]
+        host_id: Option<String>,
     },
 
     #[serde(rename = "terminal.create", rename_all = "camelCase")]
@@ -2044,6 +2077,13 @@ pub enum ClientMessage {
         terminal_id: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stop_sub_sessions: bool,
+        /// Correlated stop (capability `runtime.relay.v1`): answered with
+        /// `terminal.kill.result` once the stop is confirmed, or an error.
+        #[serde(default)]
+        request_id: Option<String>,
+        /// A different process now behind the terminal is never stopped.
+        #[serde(default)]
+        expected_incarnation: Option<String>,
     },
 
     /// Offer a pairing code so another device can claim a token from
@@ -2186,6 +2226,21 @@ pub enum ClientMessage {
         request_id: String,
         workspace_id: String,
         path: String,
+    },
+
+    /// One bounded chunk (at most 1 MiB) of any regular workspace file, for
+    /// media and downloads relayed by a hub (capability `fs.content.v1`).
+    /// Answered with `fs.content.chunk` or `fs.error` (`conflict` when the
+    /// file's version is no longer `expected_version`).
+    #[serde(rename = "fs.content.read", rename_all = "camelCase")]
+    FsContentRead {
+        request_id: String,
+        workspace_id: String,
+        path: String,
+        offset: u64,
+        length: u64,
+        #[serde(default)]
+        expected_version: Option<String>,
     },
 
     /// Return a bounded, classified preview. Binary/image results contain
@@ -3219,11 +3274,34 @@ pub enum ServerMessage {
     #[serde(rename = "terminal.created", rename_all = "camelCase")]
     TerminalCreated { terminal_id: String },
 
+    /// `view_id` names the one persistent shell view a frame is for, so a hub
+    /// relaying several views of one terminal over a single connection can
+    /// deliver each frame once. Frames shared by all of a connection's views
+    /// (agent terminals, legacy terminals) carry none.
     #[serde(rename = "terminal.data", rename_all = "camelCase")]
-    TerminalData { terminal_id: String, data: String },
+    TerminalData {
+        terminal_id: String,
+        data: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_id: Option<String>,
+    },
 
     #[serde(rename = "terminal.exit", rename_all = "camelCase")]
-    TerminalExit { terminal_id: String, code: i32 },
+    TerminalExit {
+        terminal_id: String,
+        code: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_id: Option<String>,
+    },
+
+    /// Reply to a `terminal.kill` with a `request_id`: the stop is confirmed.
+    /// `outcome` is `"stopped"` or `"alreadyExited"`.
+    #[serde(rename = "terminal.kill.result", rename_all = "camelCase")]
+    TerminalKillResult {
+        request_id: String,
+        terminal_id: String,
+        outcome: String,
+    },
 
     #[serde(rename = "status.update", rename_all = "camelCase")]
     StatusUpdate {
@@ -3550,6 +3628,22 @@ pub enum ServerMessage {
         version: String,
     },
 
+    /// Reply to `fs.content.read`: `size` is the whole file's, `data` is
+    /// base64 of the bytes from `offset`; `eof` when they reach the end.
+    #[serde(rename = "fs.content.chunk", rename_all = "camelCase")]
+    FsContentChunk {
+        request_id: String,
+        workspace_id: String,
+        path: String,
+        offset: u64,
+        size: u64,
+        version: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        media_type: Option<String>,
+        data: String,
+        eof: bool,
+    },
+
     /// Reply to `fs.preview` with bounded safe-format content or metadata-only
     /// information for binary/unsupported content.
     #[serde(rename = "fs.preview.result", rename_all = "camelCase")]
@@ -3736,7 +3830,12 @@ pub enum ServerMessage {
     /// Every background worktree job on this host. Sent on connect and after
     /// every change; the list replaces the previous one.
     #[serde(rename = "worktree.jobs", rename_all = "camelCase")]
-    WorktreeJobs { jobs: Vec<WorktreeJob> },
+    WorktreeJobs {
+        jobs: Vec<WorktreeJob>,
+        /// Set by a hub on a list relayed from that host; one list per host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_id: Option<String>,
+    },
 
     /// A local workspace's shared tabs: sent on connect for each workspace that
     /// has them, broadcast after each change (the writer's copy echoes

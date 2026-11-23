@@ -214,8 +214,9 @@ fn view(core_process: &mut Child, scratch: &Path) {
         let mut screen = terminal.replay.clone();
         let wait = async {
             while !has_line(&screen, "before-the-view") {
-                if let perch_core::protocol::ServerMessage::TerminalData { terminal_id, data } =
-                    connection.next().await.expect("connection")
+                if let perch_core::protocol::ServerMessage::TerminalData {
+                    terminal_id, data, ..
+                } = connection.next().await.expect("connection")
                 {
                     if terminal_id == terminal.id {
                         screen.push_str(&data);
@@ -457,8 +458,11 @@ fn view(core_process: &mut Child, scratch: &Path) {
                     .expect("open terminal");
                 let _ = ready_tx.send(());
                 while let Ok(message) = connection.next().await {
-                    if let perch_core::protocol::ServerMessage::TerminalData { terminal_id, data } =
-                        message
+                    if let perch_core::protocol::ServerMessage::TerminalData {
+                        terminal_id,
+                        data,
+                        ..
+                    } = message
                     {
                         if terminal_id == terminal.id {
                             resizes.fetch_add(

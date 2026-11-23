@@ -397,6 +397,7 @@ async fn read_until(
             if let perch_core::protocol::ServerMessage::TerminalData {
                 terminal_id: id,
                 data,
+                ..
             } = connection.next().await.expect("connection")
             {
                 if id == terminal_id {

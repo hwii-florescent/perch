@@ -438,13 +438,24 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             view_id,
             cols,
             rows,
+            expected_incarnation,
+            host_id,
         } => terminal::handle_terminal_open(
-            state, request_id, session_id, pane_id, view_id, cols, rows,
+            state,
+            request_id,
+            session_id,
+            pane_id,
+            view_id,
+            cols,
+            rows,
+            expected_incarnation,
+            host_id,
         ),
         ClientMessage::TerminalList {
             request_id,
             session_id,
-        } => terminal::handle_terminal_list(state, request_id, session_id),
+            host_id,
+        } => terminal::handle_terminal_list(state, request_id, session_id, host_id),
         ClientMessage::TerminalRelease {
             terminal_id,
             view_id,
@@ -453,7 +464,16 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             request_id,
             session_id,
             terminal_id,
-        } => terminal::handle_terminal_close(state, request_id, session_id, terminal_id),
+            expected_incarnation,
+            host_id,
+        } => terminal::handle_terminal_close(
+            state,
+            request_id,
+            session_id,
+            terminal_id,
+            expected_incarnation,
+            host_id,
+        ),
 
         ClientMessage::SurfaceOpen {
             request_id,
@@ -515,6 +535,8 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             view_id,
             cols,
             rows,
+            expected_incarnation,
+            host_id,
         } => terminal::handle_agent_terminal_open(
             state,
             request_id,
@@ -523,12 +545,21 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             view_id,
             cols,
             rows,
+            expected_incarnation,
+            host_id,
         ),
         ClientMessage::AgentTerminalRelease {
             session_id,
             provider_id,
             view_id,
-        } => terminal::handle_agent_terminal_release(state, session_id, provider_id, view_id),
+            host_id,
+        } => terminal::handle_agent_terminal_release(
+            state,
+            session_id,
+            provider_id,
+            view_id,
+            host_id,
+        ),
         ClientMessage::TerminalCreate {
             cols,
             rows,
@@ -552,7 +583,16 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
         ClientMessage::TerminalKill {
             terminal_id,
             stop_sub_sessions,
-        } => terminal::handle_terminal_kill(state, raw_text, terminal_id, stop_sub_sessions),
+            request_id,
+            expected_incarnation,
+        } => terminal::handle_terminal_kill(
+            state,
+            raw_text,
+            terminal_id,
+            stop_sub_sessions,
+            request_id,
+            expected_incarnation,
+        ),
 
         // -----------------------------------------------------------------------
         // Settings & hosts (Stage D)
@@ -653,6 +693,22 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             workspace_id,
             path,
         } => fs::spawn_fs_read(state, request_id, workspace_id, path),
+        ClientMessage::FsContentRead {
+            request_id,
+            workspace_id,
+            path,
+            offset,
+            length,
+            expected_version,
+        } => fs::spawn_fs_content_read(
+            state,
+            request_id,
+            workspace_id,
+            path,
+            offset,
+            length,
+            expected_version,
+        ),
         ClientMessage::FsPreview {
             request_id,
             workspace_id,

@@ -198,6 +198,9 @@ pub enum ServerMsg {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Created {
     pub pid: Option<u32>,
+    /// The new process's `CleanupState.incarnation`. Older daemons omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incarnation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -214,6 +217,11 @@ pub struct Attached {
     pub history_error: Option<String>,
     #[serde(default)]
     pub gap: bool,
+    /// The attached process's `CleanupState.incarnation`, so a client can tell
+    /// a reattach to the same process from a later process under the same id.
+    /// Older daemons omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incarnation: Option<String>,
 }
 
 pub const RELEASED_CLEANUP_CAPABILITY: &str = "released-cleanup.v1";
