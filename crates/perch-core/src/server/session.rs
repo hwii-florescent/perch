@@ -753,6 +753,14 @@ pub(super) fn handle_session_resume(state: &Arc<ConnState>, session_id: String) 
                 .send(status_message(get_status(&row.cwd, None)));
             notify_session_updated(&state.app, &session_id);
         }
+        // A session a remote owns has no row here: resuming it is viewing it
+        // there (the client's next session.subscribe is forwarded), never a
+        // new local session in its place.
+        _ if state.app.hub.route_for_session(&session_id).is_some() => {
+            let _ = state
+                .out_tx
+                .send(ServerMessage::SessionCreated { session_id });
+        }
         _ => {
             // Unknown/stale id (fresh machine, cleared DB, server
             // restart lost it — shouldn't happen since we read from
