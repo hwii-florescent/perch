@@ -1251,6 +1251,10 @@ impl GitService {
         command
             .current_dir(cwd)
             .arg("--literal-pathspecs")
+            // A repository's own config must not run a program because Perch looked at it:
+            // `core.fsmonitor` names a command `git status` executes. Command-line config
+            // outranks the repository's. Diffs already pass --no-ext-diff/--no-textconv.
+            .args(["-c", "core.fsmonitor=false"])
             .args(args)
             .envs(env.iter().copied())
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -2882,6 +2886,46 @@ mod tests {
         assert_eq!(renamed_old.lines, vec!["old name"]);
         assert_eq!(renamed_new.lines, vec!["old name"]);
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Opening a downloaded project must not run a program its own Git config names.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn status_never_runs_the_repositorys_fsmonitor_command() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_repo("fsmonitor");
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        git(&root, &["add", "a.txt"]);
+        git(&root, &["commit", "-qm", "init"]);
+        let marker = root.join("fsmonitor-ran");
+        let script = root.join("fsmonitor.sh");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        git(
+            &root,
+            &["config", "core.fsmonitor", script.to_str().unwrap()],
+        );
+        // The repository really would run it for a plain `git status`.
+        git(&root, &["status", "--porcelain"]);
+        assert!(
+            marker.exists(),
+            "fixture: git runs core.fsmonitor on status"
+        );
+        fs::remove_file(&marker).unwrap();
+
+        GitService::default()
+            .status(&target(&root), StatusOptions::default())
+            .await
+            .expect("status");
+        assert!(
+            !marker.exists(),
+            "Perch's status ran the repository's fsmonitor"
+        );
         let _ = fs::remove_dir_all(root);
     }
 

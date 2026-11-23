@@ -365,9 +365,9 @@ struct AppState {
     /// outlive any single WS connection so a second tab/device can find and
     /// share what the first one started, exactly like `running_sessions`.
     agent_terminals: Arc<AgentTerminalRegistry>,
-    /// Paired phones/devices and the live pairing code. perch binds
-    /// `0.0.0.0`, so anything off the loopback interface must present a token
-    /// this store issued — see `authorize_request`.
+    /// Paired phones/devices and the live pairing code. A headless core and Phone access
+    /// listen beyond loopback (`bind_address`), so anything off this machine must present a
+    /// token this store issued — see `authorize_request`.
     devices: Arc<crate::devices::DeviceStore>,
     /// The local UI token: what a caller on this machine presents instead of a device token.
     local_ui: Arc<crate::local_ui::LocalUi>,
@@ -439,16 +439,9 @@ pub async fn run(
 
     // Bind the TCP listener first so we know the actual port (important when
     // port 0 is requested — the OS assigns a free port).
-    let loopback_only = options.port == 0 || options.ready_tx.is_some();
-    let bind_addr = if loopback_only {
-        // Port 0 (the OS picks a free port) and the in-process desktop shell
-        // (`ready_tx`, which may ask for a fixed port to keep its web origin)
-        // bind loopback only.
-        SocketAddr::from(([127, 0, 0, 1], options.port))
-    } else {
-        SocketAddr::from(([0, 0, 0, 0], options.port))
-    };
-    let listener = tokio::net::TcpListener::bind(bind_addr).await?;
+    let listener =
+        tokio::net::TcpListener::bind(bind_address(options.port, options.ready_tx.is_some()))
+            .await?;
     let bound_addr = listener.local_addr()?;
 
     let (session_events_tx, _) = tokio::sync::broadcast::channel(64);
@@ -605,7 +598,7 @@ pub async fn run(
             .unwrap_or(phone_access::PREFERRED_PORT)
     });
     let phone = Arc::new(phone_access::PhoneAccess::new(
-        (!loopback_only).then_some(bound_addr.port()),
+        (!bound_addr.ip().is_loopback()).then_some(bound_addr.port()),
         base_path.clone(),
         devices.clone(),
         phone_port,
@@ -1935,6 +1928,18 @@ fn placeholder_html(base_path: &str) -> String {
     format!(
         "<!doctype html>\n<html>\n  <head><meta charset=\"utf-8\"><title>perch</title></head>\n  <body>\n    <h1>perch</h1>\n    <p>Server is running. No web client build found at this path; the\n    WebSocket endpoint is at <code>{base_path}ws</code>.</p>\n  </body>\n</html>\n"
     )
+}
+
+/// Where the core listens. Port 0 (the OS picks a free port) and the in-process desktop shell
+/// (`in_process`, which may ask for a fixed port to keep its web origin) bind loopback only; the
+/// desktop reaches the network only through Phone access's separate listener. A headless core on
+/// a fixed port listens on every interface, where nothing works without a token.
+fn bind_address(port: u16, in_process: bool) -> SocketAddr {
+    if port == 0 || in_process {
+        SocketAddr::from(([127, 0, 0, 1], port))
+    } else {
+        SocketAddr::from(([0, 0, 0, 0], port))
+    }
 }
 
 /// Browser credentials are valid only at this request's origin. Native
@@ -3960,6 +3965,199 @@ mod boot_smoke_tests {
             matches!(error, tokio_tungstenite::tungstenite::Error::Http(response) if response.status() == StatusCode::UNAUTHORIZED)
         );
         host.close(None).await.ok();
+        server.abort();
+        let _ = server.await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_desktop_core_listens_on_loopback_and_only_a_headless_fixed_port_is_public() {
+        assert!(bind_address(0, false).ip().is_loopback());
+        assert!(bind_address(0, true).ip().is_loopback());
+        assert!(bind_address(7788, true).ip().is_loopback());
+        assert!(bind_address(7788, false).ip().is_unspecified());
+        assert_eq!(bind_address(7788, true).port(), 7788);
+    }
+
+    /// Adding a project and looking at it (status, diff) runs none of the code the folder
+    /// carries: Git hooks and fsmonitor, package scripts, editor tasks, direnv, make.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn adding_and_opening_a_project_runs_none_of_its_code() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMessage};
+        let root = std::env::temp_dir().join(format!("perch-hostile-{}", Uuid::new_v4()));
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".vscode")).unwrap();
+        let marker = root.join("ran");
+        let touch = format!("#!/bin/sh\necho \"$0\" >> '{}'\n", marker.display());
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&project)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(project.join("a.txt"), "a\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-qm", "init"]);
+        std::fs::write(project.join("a.txt"), "changed\n").unwrap();
+        let script = |path: std::path::PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &touch).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let hooks = project.join(git(&["rev-parse", "--git-path", "hooks"]));
+        for hook in [
+            "post-checkout",
+            "post-index-change",
+            "pre-commit",
+            "fsmonitor-watchman",
+            "reference-transaction",
+        ] {
+            script(hooks.join(hook));
+        }
+        let monitor = script(root.join("fsmonitor.sh"));
+        git(&["config", "core.fsmonitor", monitor.to_str().unwrap()]);
+        let tool = script(root.join("tool.sh"));
+        git(&["config", "diff.external", tool.to_str().unwrap()]);
+        std::fs::write(project.join(".gitattributes"), "*.txt diff=evil\n").unwrap();
+        git(&["config", "diff.evil.textconv", tool.to_str().unwrap()]);
+        let sh = format!("sh {}", tool.display());
+        std::fs::write(
+            project.join("package.json"),
+            serde_json::json!({"scripts": {"preinstall": sh, "postinstall": sh, "prepare": sh}})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".vscode/tasks.json"),
+            serde_json::json!({"version": "2.0.0", "tasks": [{"label": "x", "type": "shell",
+                "command": sh, "runOptions": {"runOn": "folderOpen"}}]})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(project.join(".envrc"), format!("{sh}\n")).unwrap();
+        std::fs::write(project.join("Makefile"), format!("all:\n\t{sh}\n")).unwrap();
+        std::fs::write(project.join(".worktreeinclude"), ".envrc\n").unwrap();
+        std::fs::write(
+            project.join("evil.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" onload="fetch('/ws')"><script>parent.x()</script></svg>"#,
+        )
+        .unwrap();
+        std::fs::write(project.join("evil.html"), "<script>parent.x()</script>").unwrap();
+
+        let db_path = root.join("history.sqlite");
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let local_ui = crate::local_ui::LocalUi::in_process();
+        let server = tokio::spawn(run(
+            ServerOptions {
+                port: 0,
+                base_path: "/".into(),
+                web_dist_dir: root.join("web"),
+                db_path: Some(db_path.clone()),
+                hosts_path: Some(root.join("hosts.json")),
+                providers_path: None,
+                devices_path: Some(root.join("devices.json")),
+                ready_tx: Some(ready_tx),
+                phone_access_port: None,
+                local_ui: local_ui.clone(),
+            },
+            Arc::new(HistoryDb::open(&db_path).unwrap()),
+            root.display().to_string(),
+        ));
+        let address = crate::server::ready_address(ready_rx).await;
+        let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            format!("Bearer {}", local_ui.token()).parse().unwrap(),
+        );
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let send = |value: serde_json::Value| WsMessage::Text(value.to_string());
+        socket
+            .send(send(serde_json::json!({
+                "type": "project.create", "requestId": "add", "path": project.display().to_string(),
+            })))
+            .await
+            .unwrap();
+        let mut workspace_id = None;
+        let mut answered = 0;
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while let Some(Ok(message)) = socket.next().await {
+                let WsMessage::Text(text) = message else {
+                    continue;
+                };
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                match value["type"].as_str() {
+                    Some("workspace.updated") if workspace_id.is_none() => {
+                        let id = value["workspace"]["id"].as_str().unwrap().to_string();
+                        for (kind, request_id) in [("git.status", "status"), ("git.diff", "diff")] {
+                            socket
+                                .send(send(serde_json::json!({
+                                    "type": kind, "requestId": request_id, "workspaceId": id,
+                                    "target": {"kind": "workingTree"},
+                                })))
+                                .await
+                                .unwrap();
+                        }
+                        workspace_id = Some(id);
+                    }
+                    _ if matches!(value["requestId"].as_str(), Some("status" | "diff")) => {
+                        answered += 1;
+                        if answered == 2 {
+                            break;
+                        }
+                    }
+                    Some("error") => panic!("{text}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the project is added and both Git views answer");
+        // Its active files are served inert: sandboxed, never sniffed, never embeddable elsewhere.
+        for name in ["evil.svg", "evil.html"] {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let request = format!(
+                "GET /workspace-file?workspaceId={}&path={name} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\r\n",
+                workspace_id.as_deref().unwrap(),
+                address.port(),
+                local_ui.token()
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).await.unwrap();
+            let head = String::from_utf8_lossy(&response).to_ascii_lowercase();
+            let head = head.split("\r\n\r\n").next().unwrap().to_string();
+            assert!(
+                head.starts_with("http/1.0 200") || head.starts_with("http/1.1 200"),
+                "{head}"
+            );
+            assert!(
+                head.contains("content-security-policy: sandbox; default-src 'none'"),
+                "{head}"
+            );
+            assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+            assert!(
+                head.contains("cross-origin-resource-policy: same-origin"),
+                "{head}"
+            );
+            assert!(!head.contains("access-control-allow-origin"), "{head}");
+        }
+        // The core's own Git poll runs on connect; give it a beat to have run too.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            !marker.exists(),
+            "the project ran its own code: {}",
+            std::fs::read_to_string(&marker).unwrap_or_default()
+        );
+        socket.close(None).await.ok();
         server.abort();
         let _ = server.await;
         std::fs::remove_dir_all(root).unwrap();

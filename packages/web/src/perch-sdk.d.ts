@@ -2274,6 +2274,8 @@ declare module "@perch/sdk" {
     mode?: "perch" | "direct";
     directUrl?: string;
     remoteCmd?: string;
+    /** Forward the SSH agent to this host (`ssh -A`). Absent: off. */
+    forwardAgent?: boolean;
   }
   /** What a look at a computer over ssh found. */
   export interface MachineProbe {

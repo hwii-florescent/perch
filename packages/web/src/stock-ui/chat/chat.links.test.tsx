@@ -80,7 +80,7 @@ it.each(["docs/report #1.pdf", "images/screenshot.png", "src/main.rs"])("preview
   expect(native.invoke).not.toHaveBeenCalled();
   useFileTabs.setState({ tabs: [], active: null });
   await click({ metaKey: true });
-  expect(native.invoke).toHaveBeenCalledExactlyOnceWith("open_in_default_app", { path: `/repo with spaces/${path}` });
+  expect(native.invoke).toHaveBeenCalledExactlyOnceWith("open_in_default_app", { path: `/repo with spaces/${path}`, link: true });
   expect(useFileTabs.getState().tabs).toEqual([]);
   expect(external).not.toHaveBeenCalled();
 });
@@ -90,7 +90,7 @@ it("uses the core-resolved path, not the agent's encoded absolute path or line s
   vi.mocked(requestFileLinks).mockResolvedValue([{ href, path: "docs/report.pdf", line: 3 }]);
   await render(href);
   await click({ ctrlKey: true });
-  expect(native.invoke).toHaveBeenCalledExactlyOnceWith("open_in_default_app", { path: "/repo with spaces/docs/report.pdf" });
+  expect(native.invoke).toHaveBeenCalledExactlyOnceWith("open_in_default_app", { path: "/repo with spaces/docs/report.pdf", link: true });
 });
 
 it.each(["../../outside.pdf", "/etc/passwd", "mailto:a@example.com"])("does not navigate unresolved or unsupported links: %s", async (href) => {

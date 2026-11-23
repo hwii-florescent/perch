@@ -1955,6 +1955,45 @@ impl CStringPath {
     }
 }
 
+/// Kinds of file the system runs or installs when opened, not shows.
+const RUNNABLE_KINDS: [&str; 10] = [
+    "app", "command", "terminal", "tool", "workflow", "scpt", "scptd", "pkg", "mpkg", "dmg",
+];
+
+/// Whether opening `path` with the system (`open`, `xdg-open`) shows a file rather than runs
+/// something: an absolute path to a regular
+/// file that is not executable, and neither it nor any folder above it (once links are
+/// followed) is an application, a script or an installer. Folders are not opened.
+#[cfg(unix)]
+pub fn shows_when_opened(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &Path| {
+        p.components().any(|part| {
+            Path::new(part.as_os_str())
+                .extension()
+                .and_then(|kind| kind.to_str())
+                .is_some_and(|kind| RUNNABLE_KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k)))
+        })
+    };
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    let Ok(meta) = real.metadata() else {
+        return false;
+    };
+    path.is_absolute()
+        && meta.is_file()
+        && meta.permissions().mode() & 0o111 == 0
+        && !runnable(path)
+        && !runnable(&real)
+}
+
+/// Elsewhere nothing is known to only show.
+#[cfg(not(unix))]
+pub fn shows_when_opened(_path: &Path) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2358,6 +2397,41 @@ mod tests {
             service.write_file("agent-pipe", b"data", None),
             Err(FsError::NotRegularFile { .. })
         ));
+        cleanup(&root);
+    }
+
+    #[test]
+    fn only_a_file_that_shows_may_be_opened_from_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, _) = fixture("opens");
+        let root = root.canonicalize().unwrap();
+        let file = |name: &str, mode: u32| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"x").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        assert!(shows_when_opened(&file("report.pdf", 0o644)));
+        assert!(!shows_when_opened(&file("run.sh", 0o755)), "executable");
+        assert!(
+            !shows_when_opened(&file("go.command", 0o644)),
+            "Terminal runs it"
+        );
+        assert!(
+            !shows_when_opened(&file("Evil.app/Contents/Info.plist", 0o644)),
+            "inside an app"
+        );
+        assert!(
+            !shows_when_opened(&file("setup.PKG", 0o644)),
+            "installer, any case"
+        );
+        let link = root.join("innocent.txt");
+        std::os::unix::fs::symlink(root.join("go.command"), &link).unwrap();
+        assert!(!shows_when_opened(&link), "a link to something runnable");
+        assert!(!shows_when_opened(&root), "folders are not opened");
+        assert!(!shows_when_opened(Path::new("report.pdf")), "relative");
+        assert!(!shows_when_opened(&root.join("missing.txt")));
         cleanup(&root);
     }
 

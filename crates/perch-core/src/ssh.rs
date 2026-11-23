@@ -170,7 +170,8 @@ pub async fn close_master(ssh_host: &str) {
 /// (a password prompt would hang the bounded child until its timeout), give
 /// up on TCP connect quickly, and multiplex over a shared control master
 /// (see above).
-fn base_args(ssh_host: &str) -> Vec<String> {
+fn base_args(ssh_host: &str) -> Result<Vec<String>, String> {
+    validate_ssh_host(ssh_host)?;
     let mut args = vec![
         "-o".into(),
         "BatchMode=yes".into(),
@@ -179,7 +180,7 @@ fn base_args(ssh_host: &str) -> Vec<String> {
     ];
     args.extend(mux_opts());
     args.push(ssh_host.into());
-    args
+    Ok(args)
 }
 
 /// Same as [`base_args`] but with multiplexing explicitly disabled — the
@@ -188,8 +189,9 @@ fn base_args(ssh_host: &str) -> Vec<String> {
 /// than just omitting the mux options, so a user's own `~/.ssh/config`
 /// turning multiplexing on for this host can't reintroduce the same
 /// failure.
-fn base_args_plain(ssh_host: &str) -> Vec<String> {
-    vec![
+fn base_args_plain(ssh_host: &str) -> Result<Vec<String>, String> {
+    validate_ssh_host(ssh_host)?;
+    Ok(vec![
         "-o".into(),
         "BatchMode=yes".into(),
         "-o".into(),
@@ -197,7 +199,7 @@ fn base_args_plain(ssh_host: &str) -> Vec<String> {
         "-o".into(),
         "ControlMaster=no".into(),
         ssh_host.into(),
-    ]
+    ])
 }
 
 /// Run one already-fully-formed remote `command` (the `PATH` prefix, if any,
@@ -212,7 +214,7 @@ pub async fn exec_with_fallback(
     timeout_secs: u64,
     phase: &str,
 ) -> Result<std::process::Output, String> {
-    let mut owned = base_args(ssh_host);
+    let mut owned = base_args(ssh_host)?;
     owned.push(command.to_string());
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
     let out = run_ssh_bounded(&args, timeout_secs, phase).await?;
@@ -220,7 +222,7 @@ pub async fn exec_with_fallback(
         tracing::debug!(
             "[ssh] {ssh_host}: control master saturated, retrying '{phase}' without multiplexing"
         );
-        let mut owned = base_args_plain(ssh_host);
+        let mut owned = base_args_plain(ssh_host)?;
         owned.push(command.to_string());
         let args: Vec<&str> = owned.iter().map(String::as_str).collect();
         return run_ssh_bounded(&args, timeout_secs, phase).await;
@@ -228,8 +230,56 @@ pub async fn exec_with_fallback(
     Ok(out)
 }
 
+/// The hub's tunnel to a remote core: forward `local_port` here to the core's `remote_port` there
+/// and keep the process alive with a remote sleep. The SSH agent is forwarded only when the host
+/// opted in (`forwardAgent`); then the remote command also points `~/.ssh/perch_auth_sock` at
+/// this connection's agent so a core started under tmux keeps a live one.
+pub fn tunnel_args(
+    ssh_host: &str,
+    local_port: u16,
+    remote_port: u16,
+    forward_agent: bool,
+) -> Result<Vec<String>, String> {
+    validate_ssh_host(ssh_host)?;
+    let mut args: Vec<String> = Vec::new();
+    if forward_agent {
+        args.push("-A".into());
+    }
+    args.extend(
+        [
+            "-L",
+            &format!("{local_port}:127.0.0.1:{remote_port}"),
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "BatchMode=yes",
+            ssh_host,
+        ]
+        .map(String::from),
+    );
+    args.push(if forward_agent {
+        r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec sleep infinity"#
+    } else {
+        "exec sleep infinity"
+    }
+    .into());
+    Ok(args)
+}
+
+/// What the auto-started remote core is told about the agent: the stable socket when the agent is
+/// forwarded, nothing otherwise.
+pub fn agent_socket_export(forward_agent: bool) -> &'static str {
+    if forward_agent {
+        "export SSH_AUTH_SOCK=$HOME/.ssh/perch_auth_sock;"
+    } else {
+        ""
+    }
+}
+
 /// The `ssh` to run: `PERCH_SSH` when set (a wrapper or a stand-in), else the one on PATH.
-fn ssh_program() -> std::ffi::OsString {
+pub(crate) fn ssh_program() -> std::ffi::OsString {
     std::env::var_os("PERCH_SSH").unwrap_or_else(|| "ssh".into())
 }
 
@@ -297,7 +347,7 @@ pub async fn run_remote_with_input(
     timeout_secs: u64,
 ) -> Result<std::process::Output, String> {
     use tokio::io::AsyncWriteExt;
-    let mut args = base_args(ssh_host);
+    let mut args = base_args(ssh_host)?;
     args.push(format!("{REMOTE_PATH_PREFIX} {command}"));
     let mut child = tokio::process::Command::new(ssh_program())
         .args(&args)
@@ -334,7 +384,7 @@ pub async fn copy_file(
     local: &std::path::Path,
     remote: &str,
 ) -> Result<(), String> {
-    validate_upload_host(ssh_host)?;
+    validate_ssh_host(ssh_host)?;
     let dir = remote.rsplit_once('/').map(|(dir, _)| dir).unwrap_or(".");
     run_remote(
         ssh_host,
@@ -346,14 +396,16 @@ pub async fn copy_file(
     scp_file(ssh_host, local, remote).await
 }
 
-pub fn validate_upload_host(host: &str) -> Result<(), String> {
+/// The one check every ssh and scp argument list makes of a configured host: a name ssh can only
+/// read as a destination, never as an option (`-oProxyCommand=…`) or anything a shell would split.
+pub fn validate_ssh_host(host: &str) -> Result<(), String> {
     if host.is_empty()
         || host.starts_with('-')
         || !host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_-.@[]:".contains(c))
     {
-        return Err("invalid configured SSH host for SCP".into());
+        return Err(format!("invalid configured SSH host: {host:?}"));
     }
     Ok(())
 }
@@ -364,7 +416,7 @@ fn scp_command(
     remote: &str,
     mux: bool,
 ) -> Result<tokio::process::Command, String> {
-    validate_upload_host(host)?;
+    validate_ssh_host(host)?;
     if !local.is_absolute() || !remote.starts_with('/') || remote.chars().any(char::is_control) {
         return Err("SCP upload requires absolute, safe paths".into());
     }
@@ -469,7 +521,7 @@ pub async fn stage_upload(
     name: &str,
     local: &std::path::Path,
 ) -> Result<String, String> {
-    validate_upload_host(host)?;
+    validate_ssh_host(host)?;
     let session = crate::uploads::sanitize_filename(session_id);
     let command = format!(
         "umask 077; root=\"$HOME/.perch/uploads\"; mkdir -p \"$root/{session}\" && chmod 700 \"$root\" \"$root/{session}\" && mktemp -d \"$root/{session}/drop.XXXXXXXXXX\""
@@ -647,7 +699,7 @@ mod tests {
 
     #[test]
     fn mux_opts_are_present_in_every_bounded_invocation() {
-        let args = base_args("myhost");
+        let args = base_args("myhost").unwrap();
         assert!(args.iter().any(|a| a == "ControlMaster=auto"));
         assert!(args.iter().any(|a| a.starts_with("ControlPath=")));
         assert!(args.iter().any(|a| a == "ControlPersist=600"));
@@ -656,7 +708,7 @@ mod tests {
 
     #[test]
     fn plain_fallback_explicitly_disables_multiplexing() {
-        let args = base_args_plain("myhost");
+        let args = base_args_plain("myhost").unwrap();
         assert!(args.iter().any(|a| a == "ControlMaster=no"));
         assert!(!args.iter().any(|a| a.starts_with("ControlPath=")));
         assert_eq!(args.last().map(String::as_str), Some("myhost"));
@@ -695,6 +747,64 @@ mod tests {
             ..Default::default()
         };
         assert!(no_cli.missing().unwrap().contains("claude or codex"));
+    }
+
+    /// Agent forwarding is the host's choice, never a default; host keys are always checked.
+    #[test]
+    fn the_tunnel_forwards_the_agent_only_when_the_host_opted_in() {
+        let plain = tunnel_args("box", 4000, 7788, false).unwrap();
+        assert!(!plain
+            .iter()
+            .any(|a| a == "-A" || a.contains("ForwardAgent")));
+        assert!(!plain.iter().any(|a| a.contains("SSH_AUTH_SOCK")));
+        assert_eq!(plain.last().unwrap(), "exec sleep infinity");
+        assert!(agent_socket_export(false).is_empty());
+        let forwarded = tunnel_args("box", 4000, 7788, true).unwrap();
+        assert_eq!(forwarded[0], "-A");
+        assert!(forwarded.last().unwrap().contains("perch_auth_sock"));
+        assert!(agent_socket_export(true).contains("perch_auth_sock"));
+        for args in [
+            plain,
+            forwarded,
+            base_args("box").unwrap(),
+            base_args_plain("box").unwrap(),
+        ] {
+            assert!(args.contains(&"BatchMode=yes".to_string()));
+            assert!(!args
+                .iter()
+                .any(|a| a.contains("StrictHostKeyChecking") || a.contains("UserKnownHostsFile")));
+        }
+        // An old hosts.json has no field: the agent stays home.
+        let host: crate::hosts::SshHost =
+            serde_json::from_str(r#"{"id":"a","sshHost":"box"}"#).unwrap();
+        assert!(!host.forward_agent);
+    }
+
+    /// A configured host is a destination, never an option or shell text, on every ssh and scp path.
+    #[test]
+    fn every_ssh_path_refuses_a_host_that_reads_as_an_option() {
+        for host in [
+            "-oProxyCommand=touch /tmp/x",
+            "-J evil",
+            "",
+            "a b",
+            "a;b",
+            "a\nb",
+            "$(x)",
+        ] {
+            assert!(validate_ssh_host(host).is_err(), "{host:?}");
+            assert!(base_args(host).is_err(), "{host:?}");
+            assert!(base_args_plain(host).is_err(), "{host:?}");
+            assert!(tunnel_args(host, 4000, 7788, false).is_err(), "{host:?}");
+            assert!(
+                scp_command(host, std::path::Path::new("/tmp/f"), "/tmp/f", false).is_err(),
+                "{host:?}"
+            );
+        }
+        for host in ["box", "user@dev-box.example", "user@[::1]", "host_1"] {
+            assert!(base_args(host).is_ok(), "{host:?}");
+            assert!(tunnel_args(host, 4000, 7788, false).is_ok(), "{host:?}");
+        }
     }
 
     #[test]

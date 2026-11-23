@@ -751,8 +751,8 @@ impl HubManager {
     /// New state-machine order (fixes dead SSH_AUTH_SOCK in tmux-spawned perch):
     ///   1. Health check via ssh (is remote perch already up?)
     ///   2. Bind a free local port.
-    ///   3. Start tunnel with `-A` — the remote command creates
-    ///      `~/.ssh/perch_auth_sock → $SSH_AUTH_SOCK` (stable symlink) and then
+    ///   3. Start the tunnel (`-A` only when the host set `forwardAgent`, and then the remote command creates
+    ///      `~/.ssh/perch_auth_sock → $SSH_AUTH_SOCK`, a stable symlink); it
     ///      sleeps so the port-forward lifetime equals the process lifetime.
     ///   4. Poll until the local tunnel port accepts TCP (tunnel ready).
     ///   5. If remote was NOT already up:
@@ -792,6 +792,12 @@ impl HubManager {
                 &host.name,
                 HostState::Error("no sshHost configured".to_string()),
             );
+            return None;
+        }
+
+        // Every ssh below reads `ssh_host` as a destination only, never as an option.
+        if let Err(message) = crate::ssh::validate_ssh_host(ssh_host) {
+            self.set_host_state(&host.id, &host.name, HostState::Error(message));
             return None;
         }
 
@@ -843,7 +849,7 @@ impl HubManager {
             return None;
         }
 
-        // 3. Start the SSH tunnel with agent forwarding (-A).
+        // 3. Start the SSH tunnel; agent forwarding (-A) only when the host opted in.
         //    The remote command:
         //      • creates ~/.ssh/ if needed
         //      • atomically re-points ~/.ssh/perch_auth_sock at the live
@@ -859,10 +865,10 @@ impl HubManager {
         //      ssh -A -L <lp>:127.0.0.1:<rp> \
         //          -o ExitOnForwardFailure=yes -o ConnectTimeout=10 -o BatchMode=yes <host> \
         //          "mkdir -p ~/.ssh; ln -sf \"$SSH_AUTH_SOCK\" ~/.ssh/perch_auth_sock; exec sleep infinity"
-        let tunnel_remote_cmd = r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec sleep infinity"#.to_string();
         tracing::info!(
-            "[hub] {}: starting SSH tunnel (agent-forwarded) :{}→{}:{}",
+            "[hub] {}: starting SSH tunnel (agent forwarded: {}) :{}→{}:{}",
             host.id,
+            host.forward_agent,
             local_port,
             ssh_host,
             remote_port
@@ -871,24 +877,12 @@ impl HubManager {
         // `return None` below drops the guard, which kills the still-running
         // ssh child automatically (see `TunnelGuard` doc comment) — no
         // per-branch `tunnel_child.kill().await` needed or wanted.
-        let mut tunnel_child = match tokio::process::Command::new("ssh")
-            .args([
-                "-A",
-                "-L",
-                &format!("{local_port}:127.0.0.1:{remote_port}"),
-                "-o",
-                "ExitOnForwardFailure=yes",
-                // Bounds the initial TCP+handshake phase; the tunnel-ready
-                // poll below (step 4) additionally kills the child after ~5s
-                // regardless, so this is a defensive backstop against
-                // ProxyCommand wrappers that stall past normal TCP connect.
-                "-o",
-                "ConnectTimeout=10",
-                "-o",
-                "BatchMode=yes",
-                ssh_host,
-                &tunnel_remote_cmd,
-            ])
+        let mut tunnel_child = match tokio::process::Command::new(crate::ssh::ssh_program())
+            // Agent forwarding only when the host opted in (`forwardAgent`).
+            .args(
+                crate::ssh::tunnel_args(ssh_host, local_port, remote_port, host.forward_agent)
+                    .unwrap_or_default(), // checked above
+            )
             // Defense in depth (belt-and-suspenders alongside `TunnelGuard`):
             // if the whole perch-core process dies in a way that still runs
             // Drop glue (panic unwind, normal exit), this alone would kill
@@ -980,8 +974,9 @@ impl HubManager {
 
             // Prefix with stable-socket export so tmux child inherits a live agent.
             let tmux_inner = format!(
-                r#"{} export SSH_AUTH_SOCK=$HOME/.ssh/perch_auth_sock; {remote_cmd}"#,
-                crate::ssh::REMOTE_PATH_PREFIX
+                r#"{} {} {remote_cmd}"#,
+                crate::ssh::REMOTE_PATH_PREFIX,
+                crate::ssh::agent_socket_export(host.forward_agent)
             );
 
             tracing::info!(

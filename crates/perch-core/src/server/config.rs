@@ -246,7 +246,7 @@ pub(super) fn handle_machine(
     let ServerMessage::MachineResult { ssh_host, .. } = &target else {
         unreachable!()
     };
-    if let Err(message) = crate::ssh::validate_upload_host(ssh_host) {
+    if let Err(message) = crate::ssh::validate_ssh_host(ssh_host) {
         let _ = out.send(reply(
             None,
             None,
@@ -389,6 +389,7 @@ pub(super) fn host_to_wire(h: crate::hosts::SshHost) -> SshHostEntry {
         mode: h.mode,
         direct_url: h.direct_url,
         remote_cmd: h.remote_cmd,
+        forward_agent: h.forward_agent,
     }
 }
 
@@ -409,6 +410,7 @@ pub(super) fn wire_to_host(h: SshHostEntry) -> crate::hosts::SshHost {
         },
         direct_url: h.direct_url,
         remote_cmd: h.remote_cmd,
+        forward_agent: h.forward_agent,
     }
 }
 

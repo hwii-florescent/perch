@@ -200,10 +200,12 @@ These gate all alpha promotion regardless of feature completion or performance e
 
 ### Trust and network
 
-- [ ] Loopback/network-binding defaults are reviewed, explicit and accurately documented.
-- [ ] Origin/Host/authentication checks cover browser WS/HTTP, native clients, paired devices and new binary endpoints.
-- [ ] Device revocation and disconnect behavior are tested; secrets do not leak through logs or URLs.
-- [ ] SSH host verification remains enabled; agent forwarding is opt-in, not an implicit default.
+Evidence: [security gates 2026-11](evidence/security-gates-2026-11.md).
+
+- [x] Loopback/network-binding defaults are reviewed, explicit and accurately documented.
+- [x] Origin/Host/authentication checks cover browser WS/HTTP, native clients, paired devices and new binary endpoints.
+- [x] Device revocation and disconnect behavior are tested; secrets do not leak through logs or URLs.
+- [x] SSH host verification remains enabled; agent forwarding is opt-in, not an implicit default.
 - [ ] Remote installer/update verifies the selected artifact and never restarts live work without consent.
 - [ ] Merely adding/opening a project never executes its setup/tasks/plugins/hooks.
 - [ ] Run/external-open actions validate scheme/path/host and require user intent.

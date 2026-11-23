@@ -642,6 +642,8 @@ export interface SshHostEntry {
    * is not already running.  The placeholder `{port}` is substituted with
    * the remote port.  Defaults to `~/perch/target/debug/perch-core --port {port}`. */
   remoteCmd?: string;
+  /** Forward this computer's SSH agent to the host (`ssh -A`). Absent means off. */
+  forwardAgent?: boolean;
 }
 
 // ---------------------------------------------------------------------------
