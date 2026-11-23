@@ -100,7 +100,7 @@ export function openWorkspaceTerminal(
     if (released) { release(); return; }
     // Install synchronously inside the WS handler, before live bytes following
     // the opened reply can arrive. Promise/effect scheduling would lose output.
-    unsubscribe = onTerminalData(terminalId, onData);
+    unsubscribe = onTerminalData(terminalId, onData, viewId);
     onReady(reply.terminal, reply.replay);
   });
   return { ready, release };
