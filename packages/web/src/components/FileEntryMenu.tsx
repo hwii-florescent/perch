@@ -4,10 +4,11 @@
  * package chosen for it; this file binds its actions to `fileOps.ts` (`fs.mutate`; nothing is ever overwritten), the
  * entry clipboard, the desktop app's open/reveal and Context Bridge.
  */
+import { useState } from "react";
 import type { DirectoryEntry } from "@perch/shared";
 import { askAgentAboutFile, contextBridgeAvailable } from "../contextBridge";
 import { freeName, joinPath, mutateEntry, namesIn, useEntryClipboard } from "../fileOps";
-import { useFileTabs } from "../fileTabs";
+import { freezeTarget, openFileAction } from "../workspaceActions";
 import { tauriInvoke } from "../links";
 import { usePerchStore } from "../store";
 import { dirScopeId, workspaceRecord } from "../terminalScope";
@@ -31,18 +32,19 @@ export interface FileEntryMenuProps {
 }
 
 export function FileEntryMenu(props: FileEntryMenuProps) {
-  const { workspaceId } = props;
+  // The target is frozen when the menu opens (it mounts then): the explorer changing workspace under it never redirects an action.
+  const [{ workspaceId, workspacePath }] = useState(() => freezeTarget({ workspaceId: props.workspaceId, workspacePath: props.workspacePath }));
   const held = useEntryClipboard((state) => state.entry);
   const local = usePerchStore((state) => workspaceRecord(state, workspaceId)?.hostId === "local");
   const screen = {
-    ...props,
+    ...props, workspaceId, workspacePath,
     held: held && held.workspaceId === workspaceId ? { path: held.path, cut: held.cut } : null,
     nativeAvailable: !!tauriInvoke && local,
     canAsk: contextBridgeAvailable(workspaceId),
     actions: {
       mutate: (op: "createFile" | "createDir" | "rename" | "copy" | "delete", path: string, to?: string) => mutateEntry(workspaceId, op, path, to),
       createFileAt: async (dir: string, name: string) => {
-        const root = props.workspacePath.replace(/\/+$/, "");
+        const root = workspacePath.replace(/\/+$/, "");
         const inside = dir === root ? "" : dir.startsWith(`${root}/`) ? dir.slice(root.length + 1) : null;
         if (inside !== null) {
           await mutateEntry(workspaceId, "createFile", joinPath(inside, name));
@@ -52,7 +54,7 @@ export function FileEntryMenu(props: FileEntryMenuProps) {
         // Outside the workspace: the file is read and saved through a scope for that directory.
         const scope = dirScopeId(workspaceId, dir);
         await mutateEntry(scope, "createFile", name);
-        useFileTabs.getState().open(workspaceId, name, undefined, scope);
+        openFileAction({ workspaceId, path: name, scope });
       },
       hold: (path: string, cut: boolean) => useEntryClipboard.setState({ entry: { workspaceId, path, cut } }),
       freeName: (name: string, dir: string) => freeName(name, namesIn(workspaceId, dir)),

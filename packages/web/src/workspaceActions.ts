@@ -11,8 +11,9 @@ import { usePerchStore } from "./store";
 /** A target is copied and frozen when its surface opens. */
 export const freezeTarget = <T extends object>(target: T): Readonly<T> => Object.freeze({ ...target });
 
-export const openFileAction = (target: Readonly<{ workspaceId: string; path: string }>): void => {
-  useFileTabs.getState().open(target.workspaceId, target.path);
+/** Opens a file as a kept tab; `scope` reads it through a terminal's or chosen directory (`terminalScope.ts`). */
+export const openFileAction = (target: Readonly<{ workspaceId: string; path: string; scope?: string }>): void => {
+  useFileTabs.getState().open(target.workspaceId, target.path, undefined, target.scope);
 };
 
 /** Runs `command` in a NEW owned terminal of the workspace and shows it. Ask first: this is the confirmed step. */

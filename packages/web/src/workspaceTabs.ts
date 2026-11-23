@@ -1,6 +1,7 @@
 import type { SessionSummary } from "@perch/shared";
 import { activeWorkspaceSessions, effectiveActiveProject, effectiveWorkspace, usePerchStore, type ProjectNavState } from "./store";
 import { fileTabKey, isBlankBrowser, useFileTabs, type FileTab } from "./fileTabs";
+import { openFileAction } from "./workspaceActions";
 import { applyStoredTabOrder, moveBeside, saveTabOrder, storedTabOrder } from "./tabOrder";
 import { applySessionOrder, followSessions, nestUnderLeads, refillSlots, writeScope } from "./sidebarOrder";
 import { useSplitSets } from "./splitSets";
@@ -118,7 +119,7 @@ export function moveChat(moved: string, target: string, after: boolean, shown: s
 export function openFilePreview(workspaceId: string, path: string, scope?: string): void {
   const files = useFileTabs.getState();
   // Settings > "Preview files in tabs" off: every click is a regular tab.
-  if (usePerchStore.getState().settings?.previewTabs === false) return files.open(workspaceId, path, undefined, scope);
+  if (usePerchStore.getState().settings?.previewTabs === false) return openFileAction({ workspaceId, path, scope });
   const sets = useSplitSets.getState().sets;
   const old = files.tabs.find((tab) => tab.workspaceId === workspaceId && tab.scope === scope && tab.preview && !tab.kind
     && !sets.some((set) => set.ids.includes(fileTabKey(tab))));

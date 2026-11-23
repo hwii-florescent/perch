@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
 import { splitMarkdown } from "../../markdown";
 import { usePerchStore } from "../../store";
-import { useFileTabs } from "../../fileTabs";
+import { openFileAction } from "../../workspaceActions";
 import { openTerminalLink, tauriInvoke, webUrl } from "../../links";
 import { workspaceRecord } from "../../terminalScope";
 import { joinPath } from "../../fileOps";
@@ -68,7 +68,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
       }
       void tauriInvoke("open_in_default_app", { path: joinPath(workspace.path.replace(/\/+$/, ""), link.path) })
         .catch((error: unknown) => setLinkError(error instanceof Error ? error.message : String(error)));
-    } else useFileTabs.getState().open(workspaceId, link.path);
+    } else openFileAction({ workspaceId, path: link.path });
   };
   return <>
     <div ref={body} onClick={open} className="message__markdown whitespace-normal" data-testid="chat-markdown">
