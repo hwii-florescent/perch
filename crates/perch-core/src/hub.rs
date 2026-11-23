@@ -93,6 +93,7 @@ const RELAYED_CAPABILITIES: &[&str] = &[
     "workspace.order.v1",
     "fs.tree",
     "fs.search",
+    "fs.search.recent.v1",
     "fs.read",
     "fs.preview",
     "fs.links",

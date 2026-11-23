@@ -6,7 +6,8 @@
  */
 import { useEffect, useState } from "react";
 import { NEW_SESSION_EVENT, requestAddProject } from "../appEvents";
-import { openBlankBrowser, useFileTabs } from "../fileTabs";
+import { openBlankBrowser } from "../fileTabs";
+import { openFileAction } from "../workspaceActions";
 import { effectiveActiveProject, effectiveWorkspace, usePerchStore } from "../store";
 import { isQuickchatProject, workspacesForProject } from "../workspaceNav";
 import Launcher from "../stock-ui/launcher/main";
@@ -42,7 +43,7 @@ function LauncherRoute({ onClose }: { onClose: () => void }) {
       start: (cwd: string, agent: string) => store().createSessionOnHost(hostId, cwd, agent),
       openBrowser: (workspaceId: string) => { store().focusWorkspace(workspaceId); openBlankBrowser(workspaceId); },
       focusWorkspace: (workspaceId: string) => store().focusWorkspace(workspaceId),
-      openFile: (workspaceId: string, path: string) => useFileTabs.getState().open(workspaceId, path),
+      openFile: (workspaceId: string, path: string) => openFileAction({ workspaceId, path }),
       addProject: requestAddProject,
     },
   };

@@ -195,9 +195,18 @@ pub(super) fn local_sessions_snapshot(app: &AppState) -> Vec<SessionSummary> {
     let unseen = app.unseen_sessions.lock().unwrap();
     let blocked = app.blocked_sessions.lock().unwrap();
     let stale = app.stale_sessions.lock().unwrap();
+    let run_states = app.run_states.lock().unwrap();
     rows.into_iter()
         .map(|row| {
-            build_session_summary(row, &running, &unseen, &blocked, &stale, &app.agent_runtime)
+            build_session_summary(
+                row,
+                &running,
+                &unseen,
+                &blocked,
+                &stale,
+                &run_states,
+                &app.agent_runtime,
+            )
         })
         .collect()
 }
@@ -212,6 +221,7 @@ pub(super) fn build_session_summary(
     unseen: &std::collections::HashSet<String>,
     blocked: &std::collections::HashSet<String>,
     stale: &std::collections::HashSet<String>,
+    run_states: &std::collections::HashMap<String, crate::protocol::RunState>,
     runtime: &crate::agent_runtime::AgentRuntimeAdapter,
 ) -> SessionSummary {
     let status = if running.contains(&row.id) {
@@ -242,6 +252,12 @@ pub(super) fn build_session_summary(
         unseen: unseen.contains(&row.id),
         blocked: blocked.contains(&row.id),
         stale: stale.contains(&row.id),
+        run_state: row.id.starts_with(RUN_SESSION_PREFIX).then(|| {
+            run_states
+                .get(&row.id)
+                .copied()
+                .unwrap_or(crate::protocol::RunState::Unknown)
+        }),
         project_id: row.project_id,
         workspace_id: row.workspace_id,
         parent_session_id: row.parent_session_id,
@@ -289,6 +305,34 @@ pub(super) fn stale_sessions(
     stale.retain(|id| !fresh.contains(id) && shown_busy(id));
     stale
 }
+
+/// What each Run terminal (`run-<request id>` session) with a lifecycle snapshot is confirmed to be. A
+/// session absent here is `unknown`.
+pub(super) fn run_states(
+    snapshots: &[crate::agent_fleet::AgentSnapshot],
+) -> std::collections::HashMap<String, crate::protocol::RunState> {
+    use crate::agent_fleet::AgentState;
+    use crate::protocol::RunState;
+    snapshots
+        .iter()
+        .filter(|snapshot| snapshot.key.session_id.starts_with(RUN_SESSION_PREFIX))
+        .map(|snapshot| {
+            let state = match snapshot.state {
+                AgentState::Working
+                | AgentState::Blocked
+                | AgentState::Done
+                | AgentState::Idle
+                | AgentState::Sleeping => RunState::Running,
+                AgentState::Exited => RunState::Exited,
+                AgentState::Error | AgentState::Reconnecting => RunState::Unknown,
+            };
+            (snapshot.key.session_id.clone(), state)
+        })
+        .collect()
+}
+
+/// The id prefix of a session `workspace.run` creates.
+pub(super) const RUN_SESSION_PREFIX: &str = "run-";
 
 /// Called when a turn finishes (`chat.done` or a terminal error) and
 /// `session_id` is removed from `running_sessions`. If no connection is
@@ -1377,5 +1421,57 @@ mod stale_status_tests {
         let stale = stale_sessions(&lifecycle.list(), |id| id != "unshown", now);
         assert_eq!(stale, ["silent".to_string()].into_iter().collect());
         assert!(stale_sessions(&lifecycle.list(), |_| true, STATUS_STALE_AFTER_MS - 1).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod run_state_tests {
+    use super::run_states;
+    use crate::agent_fleet::{AgentKey, AgentLifecycleRegistry, AgentRegistration, ProviderSignal};
+    use crate::protocol::RunState;
+
+    #[test]
+    fn a_run_terminal_is_running_only_while_confirmed_and_exited_only_on_a_confirmed_exit() {
+        let lifecycle = AgentLifecycleRegistry::new();
+        let key = |session: &str| AgentKey::new("w", session, "terminal").unwrap();
+        for session in ["run-ended", "run-live", "run-lost", "shell-ended"] {
+            lifecycle
+                .register(AgentRegistration {
+                    key: key(session),
+                    provider_id: "terminal".into(),
+                    provider_session_id: None,
+                    resumable: false,
+                    now_ms: 0,
+                })
+                .unwrap();
+            lifecycle
+                .signal(&key(session), ProviderSignal::TurnStarted, 1)
+                .unwrap();
+        }
+        for session in ["run-ended", "shell-ended"] {
+            lifecycle
+                .signal(
+                    &key(session),
+                    ProviderSignal::ProcessExited { code: Some(0) },
+                    2,
+                )
+                .unwrap();
+        }
+        // Losing contact is not an exit, and not confirmation that it runs.
+        lifecycle
+            .signal(
+                &key("run-lost"),
+                ProviderSignal::TransportLost {
+                    reason: "lost".into(),
+                },
+                2,
+            )
+            .unwrap();
+        let states = run_states(&lifecycle.list());
+        assert_eq!(states.get("run-live"), Some(&RunState::Running));
+        assert_eq!(states.get("run-ended"), Some(&RunState::Exited));
+        assert_eq!(states.get("run-lost"), Some(&RunState::Unknown));
+        // Not a Run terminal: no state; a Run terminal with no snapshot is unknown at the summary.
+        assert!(!states.contains_key("shell-ended") && !states.contains_key("run-nothing"));
     }
 }

@@ -28,6 +28,8 @@ pub const DEBOUNCE: Duration = Duration::from_millis(350);
 
 /// Documents kept per workspace before clean ones are dropped, oldest opened first.
 pub const MAX_CACHED_DOCUMENTS: usize = 32;
+/// The recent files kept per workspace (the core's `fs.search` takes this many).
+pub const MAX_RECENT: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -299,6 +301,9 @@ pub struct FileStore {
     changed: HashSet<String>,
     mutations: HashMap<String, Mutation>,
     mutated: Vec<Mutation>,
+    /// The files this window opened, newest first, per workspace: they break Quick Open's ranking
+    /// ties and, with an empty query, are what it lists (`fs.search` `recent`).
+    recent: HashMap<String, Vec<String>>,
 }
 
 /// A workspace-relative path as the store keys it: no `./`, no leading or trailing slash.
@@ -650,6 +655,28 @@ impl FileStore {
         self.changed.insert(workspace_id.into());
     }
 
+    /// The files opened here, newest first, per workspace (as the window keeps them between runs).
+    pub fn recent(&self) -> &HashMap<String, Vec<String>> {
+        &self.recent
+    }
+
+    pub fn set_recent(&mut self, recent: HashMap<String, Vec<String>>) {
+        self.recent = recent;
+    }
+
+    /// `path` was opened in workspace `workspace_id`: first among its recent files, once, at most
+    /// [`MAX_RECENT`].
+    pub fn record_recent(&mut self, workspace_id: &str, path: &str) {
+        let path = normalize(path);
+        if path.is_empty() {
+            return;
+        }
+        let list = self.recent.entry(workspace_id.into()).or_default();
+        list.retain(|known| *known != path);
+        list.insert(0, path);
+        list.truncate(MAX_RECENT);
+    }
+
     pub fn search_files(&mut self, workspace_id: &str, query: &str) -> Option<String> {
         let id = self.begin(Pending::new(workspace_id, Kind::Search, ""));
         self.searches.insert(
@@ -670,7 +697,15 @@ impl FileStore {
         );
         self.changed.insert(workspace_id.into());
         if let Some(id) = &id {
-            self.send(json!({"type": "fs.search", "requestId": id, "workspaceId": workspace_id, "query": query}));
+            let mut frame = json!({"type": "fs.search", "requestId": id, "workspaceId": workspace_id, "query": query});
+            if let Some(recent) = self
+                .recent
+                .get(workspace_id)
+                .filter(|list| !list.is_empty())
+            {
+                frame["recent"] = json!(recent);
+            }
+            self.send(frame);
         }
         id
     }

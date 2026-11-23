@@ -496,6 +496,7 @@ impl Workspace {
     /// workspace's last shown session instead.
     pub fn with_window_state(mut self, file: std::path::PathBuf) -> Self {
         self.chrome = Chrome::kept_in(file.clone());
+        self.files.store.set_recent(self.chrome.recent_files());
         let kept = self.chrome.tabs().clone();
         if let Some(strips) = kept["strips"].as_object() {
             for (workspace, tabs) in strips {
@@ -915,6 +916,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let id = format!("{workspace_id}\n{path}");
+        self.files.store.record_recent(workspace_id, path);
+        self.chrome.set_recent_files(self.files.store.recent());
         let home = self.tab_workspace(&id, cx);
         self.enter_workspace(&home, cx);
         if preview {
@@ -1415,27 +1418,53 @@ impl Workspace {
 
     // Screens a mod draws: their props, and what their results do.
 
-    /// `NavigatorScreenProps`, as far as this window has its data.
-    fn navigator_props(&self, cx: &App) -> Value {
+    /// `NavigatorScreenProps`, as far as this window has its data. File search, recent files and
+    /// Run are offered as the focused workspace's core advertises them; the screen reads the
+    /// search itself (`useWorkspaceFiles`).
+    pub fn navigator_props(&self, cx: &App) -> Value {
         let model = self.sidebar.read(cx).model();
         let store = &model.store;
         let current = self.tabs.active().map(str::to_string);
         let session = current
             .as_ref()
             .and_then(|id| store.sessions.iter().find(|s| s.id == *id));
-        let workspace = session
+        let record = session
             .and_then(|s| s.workspace_id.as_ref())
-            .and_then(|id| store.workspaces.iter().find(|w| w.id == *id))
-            .map(|w| json!({ "id": w.id, "path": w.path }));
+            .and_then(|id| store.workspaces.iter().find(|w| w.id == *id));
+        let workspace = record.map(|w| json!({ "id": w.id, "path": w.path }));
+        let capable = |name: &str| {
+            let Some(record) = record.filter(|_| model.connected) else {
+                return false;
+            };
+            let capabilities = if record.host_id == LOCAL {
+                Some(&store.local_capabilities)
+            } else {
+                store.host_capabilities.get(&record.host_id)
+            };
+            capabilities.is_some_and(|list| list.iter().any(|c| c == name))
+        };
+        let local = record.is_some_and(|w| w.host_id == LOCAL);
+        let saved: Vec<&str> = record
+            .and_then(|w| store.projects.iter().find(|p| p.id == w.project_id))
+            .and_then(|p| p.settings.as_ref())
+            .and_then(|settings| settings["commands"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
         let cwd = session.map(|s| s.current_cwd.clone().unwrap_or_else(|| s.cwd.clone()));
         let sessions: Vec<Value> = store
             .sessions
             .iter()
             .map(|s| {
-                json!({
+                let mut row = json!({
                     "id": s.id, "title": s.title, "cwd": s.cwd, "hostId": s.host_id,
                     "createdAt": s.created_at, "state": crate::mods::perch::session_state(s),
-                })
+                });
+                if let Some(state) = s.run_state {
+                    row["run"] = json!(state);
+                }
+                row
             })
             .collect();
         let agents: Vec<Value> = self
@@ -1449,18 +1478,23 @@ impl Workspace {
             "currentSessionId": current,
             "connected": model.connected,
             "workspace": workspace,
-            "supportsSearch": false,
-            "supportsRun": false,
+            "supportsSearch": capable("fs.search"),
+            "supportsRecent": capable("fs.search.recent.v1"),
+            "supportsRun": local && capable("workspace.run.v1"),
+            "supportsSavedCommands": local && capable("project.commands.v1"),
+            "savedCommands": saved,
             "agents": agents,
             "agentCwd": cwd,
             "terminalCwd": cwd,
         })
     }
 
-    /// What the Navigator closed with: one of its `actions`, or a command.
+    /// What the Navigator closed with: one of its `actions`, or a command. `workspace` is the
+    /// one it opened on: a file or a command is for that workspace, whatever has focus since.
     fn navigator_result(
         &mut self,
         result: &Value,
+        workspace: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -1482,6 +1516,55 @@ impl Workspace {
                 let agent = word(&args, 0).ok_or("startAgent needs an agent id.")?;
                 self.sidebar
                     .update(cx, |sidebar, cx| sidebar.launch(&agent, cx))
+            }
+            Some("openFile") => {
+                let path = word(&args, 0).ok_or("openFile needs a path.")?;
+                let workspace = workspace.ok_or("Select a workspace first.")?;
+                self.open_file(workspace, &path, false, cx);
+                Ok(())
+            }
+            Some("run") => {
+                // The screen asked the person first (host, folder and command); the core checks
+                // the rest, and one request id is one run.
+                let target = word(&args, 0).ok_or("run needs a workspace.")?;
+                let command = word(&args, 1).ok_or("run needs a command.")?;
+                if workspace != Some(target.as_str()) {
+                    return Err("Run is for the workspace the Navigator opened on.".into());
+                }
+                self.run_confirmed(target, command, cx)
+            }
+            Some("saveCommands") => {
+                let commands: Vec<Value> = args
+                    .first()
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .ok_or("saveCommands needs the commands.")?;
+                let project = workspace
+                    .and_then(|id| {
+                        let model = self.sidebar.read(cx).model();
+                        model
+                            .store
+                            .workspaces
+                            .iter()
+                            .find(|w| w.id == id)
+                            .map(|w| w.project_id.clone())
+                    })
+                    .ok_or("Select a workspace first.")?;
+                let frame = json!({ "type": "project.commands", "projectId": project, "commands": commands });
+                let answer = self.ask(frame, cx);
+                cx.spawn(async move |this, cx| {
+                    let failed = match answer.await {
+                        Ok(Ok(_)) => return,
+                        Ok(Err(error)) => error,
+                        Err(_) => "The core did not confirm the saved commands.".into(),
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.notice = Some(failed);
+                        cx.notify();
+                    });
+                })
+                .detach();
+                Ok(())
             }
             Some(other) => Err(format!("The native window cannot {other} yet.")),
         }
@@ -4051,12 +4134,13 @@ impl Workspace {
         }
         if self.screens.has("navigator", cx) {
             let props = self.navigator_props(cx);
+            let workspace = props["workspace"]["id"].as_str().map(str::to_string);
             self.open_screen(
                 "navigator",
                 props,
                 None,
-                Some(Box::new(|this, result, window, cx| {
-                    let outcome = this.navigator_result(&result, window, cx);
+                Some(Box::new(move |this, result, window, cx| {
+                    let outcome = this.navigator_result(&result, workspace.as_deref(), window, cx);
                     this.finish(outcome, cx);
                 })),
                 cx,
@@ -4333,19 +4417,87 @@ impl Workspace {
                     return;
                 }
             };
-            // Shown once the core lists it, as the web's `showWhenListed`, for up to 10 s.
-            for _ in 0..100 {
-                let shown = this.update(cx, |this, cx| {
-                    let listed = this.sidebar.read(cx).session_to_open(&session);
-                    listed.map(|open| {
-                        this.sidebar.update(cx, |sidebar, cx| {
-                            sidebar.open(open.host_id, open.session_id, Some(perch_core::agent_fleet::TERMINAL_PROVIDER.into()), cx)
-                        })
+            Self::show_when_listed(&this, &session, cx).await;
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Shows terminal `session` once the core lists it, as the web's `showWhenListed`, for up to 10 s.
+    async fn show_when_listed(
+        this: &gpui::WeakEntity<Self>,
+        session: &str,
+        cx: &mut gpui::AsyncApp,
+    ) {
+        for _ in 0..100 {
+            let shown = this.update(cx, |this, cx| {
+                let listed = this.sidebar.read(cx).session_to_open(session);
+                listed.map(|open| {
+                    this.sidebar.update(cx, |sidebar, cx| {
+                        sidebar.open(
+                            open.host_id,
+                            open.session_id,
+                            Some(perch_core::agent_fleet::TERMINAL_PROVIDER.into()),
+                            cx,
+                        )
                     })
-                });
-                match shown {
-                    Ok(Some(())) | Err(_) => return,
-                    Ok(None) => cx.background_executor().timer(Duration::from_millis(100)).await,
+                })
+            });
+            match shown {
+                Ok(Some(())) | Err(_) => return,
+                Ok(None) => {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await
+                }
+            }
+        }
+    }
+
+    /// Runs `command` in a NEW terminal of workspace `workspace` (`workspace.run`) and shows it
+    /// once the core lists it. The person was asked first; the core checks the workspace and the
+    /// command, and the request id makes it one run: a refusal, or no answer, is said and nothing is
+    /// retried.
+    fn run_confirmed(
+        &mut self,
+        workspace: String,
+        command: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let model = self.sidebar.read(cx).model();
+        let local = model
+            .store
+            .workspaces
+            .iter()
+            .any(|w| w.id == workspace && w.host_id == LOCAL);
+        let can_run = model
+            .store
+            .local_capabilities
+            .iter()
+            .any(|c| c == "workspace.run.v1");
+        if !local || !model.connected || !can_run {
+            return Err("Run needs a connected local workspace and an updated core.".into());
+        }
+        let answer = self.ask(
+            json!({ "type": "workspace.run", "workspaceId": workspace, "command": command }),
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let started = match answer.await {
+                Ok(Ok(started)) => started["sessionId"]
+                    .as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| "The core did not say which terminal.".to_string()),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err("The run's outcome is unknown; check the workspace's terminals before running again.".into()),
+            };
+            match started {
+                Ok(session) => Self::show_when_listed(&this, &session, cx).await,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.notice = Some(error);
+                        cx.notify();
+                    });
                 }
             }
         })

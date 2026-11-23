@@ -82,19 +82,25 @@ Start: `crates/perch-core/src/hub.rs`, `ssh.rs`,
 
 ### 2. Workspace Quick Open and coherent actions
 
-First slice implemented: typing in Navigator (Cmd-P) searches filenames in the
-selected workspace through `fs.search` (debounced, superseded searches cancel, skips
-VCS/dependency/build folders, does not read .gitignore, 200-hit/20k-entry/2s
-bounds, local and relayed remote cores). Remaining:
+Implemented: typing in Navigator (Cmd-P) searches filenames in the selected workspace through `fs.search`
+(debounced, superseded searches cancel, local and relayed remote cores). The core ranks hits fuzzily
+(`filesystem/search.rs`: a match in the file name beats one in a folder, contiguous runs and word starts
+beat gaps), honours `.gitignore` files (root and nested) and `.git/info/exclude`, and still skips VCS,
+dependency and build folders, with the 200-hit/20k-entry/2s bounds. The walk is a bounded breadth-first
+scan, not an index; a tracked file that a .gitignore pattern matches is hidden too. Recent files are
+per viewer (`recentFiles.ts` on the web, the window's own state file natively, never a server table): they break ranking ties
+and, with `fs.search.recent.v1`, an empty query lists the ones that still exist. Navigator freezes its
+workspace, folders and capabilities when it opens, and its open, run and save operations are the shared
+definitions in `workspaceActions.ts`; the explorer's file menu and the tab menu open and run through the
+same definitions with the target frozen when the menu opens. The core validates each (`fs.read`,
+`workspace.run.v1`, `project.commands.v1`). The native client runs the same stock Navigator: file search
+(`useWorkspaceFiles`), the window's recent files, saved commands and Run, each as the workspace's core
+advertises it (`tests/navigator_run_window.rs`). Remaining:
 
-- Ranking/fuzzy matching, recent files, and an ignore policy that honours
-  .gitignore (today a bounded breadth-first walk, not an index).
-- Share targets/guards across menu, shortcut and palette entry points. Freeze
-  the target while a menu is open; domain validation stays server-side.
 - Finish session-free connect/browsing. Canonical files need no session parent,
   but today's WS client still resumes/creates a session when connecting.
 
-Start: `packages/web/src/components/Navigator.tsx`, `keybinds.ts`, `ws.ts`,
+Start: `packages/web/src/components/Navigator.tsx`, `workspaceActions.ts`, `keybinds.ts`, `ws.ts`,
 `crates/perch-core/src/filesystem.rs`. Do not silently rebind existing shortcuts;
 Cmd-P currently opens Navigator, not a file finder.
 
@@ -103,17 +109,19 @@ Cmd-P currently opens Navigator, not a file finder.
 Show host, cwd and a supported command, then run only on explicit confirmation.
 Give execution a visible terminal owner. Cancel creates nothing. Do not paste
 into a busy agent/shell, auto-run repository configuration or infer arbitrary
-commands from filenames. Saved project commands can follow; a scheduler is not
-needed for alpha.
+commands from filenames. A scheduler is not needed for alpha.
 
-First slice implemented, **local only**: `> command` in Navigator confirms host,
+Implemented, **local only**: `> command` in Navigator confirms host,
 folder and command, then `workspace.run.v1` starts a NEW owned terminal (the
 command is one positional argument of a wrapper shell, never PTY input). The
 request id is a durable one-shot admission (`workspace_runs`), so a lost reply,
 core crash or deleted tab never re-runs it; an unknown outcome is reported, not
 retried. Remote hosts are refused until owned remote runtimes exist (item 1).
-Remaining: saved project commands, remote Run, a visible running/exited state in
-Navigator.
+Saved project commands live in the project's `settings.commands` (`project.commands`,
+`project.commands.v1`; at most 20, each a Run-valid line): `>` lists them, Enter asks the same
+confirmation, and nothing runs until it is accepted. `SessionSummary.runState` is `running`
+only while the lifecycle confirms a `run-*` terminal's process, `exited` only on a confirmed exit and
+`unknown` otherwise (reconnecting, error, no snapshot); Navigator labels each Running, Exited or Unknown. Remaining: remote Run.
 
 ### Also landed: place history and command marks
 

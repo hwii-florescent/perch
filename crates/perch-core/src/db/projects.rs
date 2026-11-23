@@ -334,6 +334,29 @@ impl HistoryDb {
         get_project_locked(&conn, id)?.ok_or_else(|| anyhow::anyhow!("project disappeared"))
     }
 
+    /// Replace the `commands` of the project's settings (saved Run commands), keeping the
+    /// settings' other keys.
+    pub fn set_project_commands(
+        &self,
+        id: &str,
+        commands: &[String],
+    ) -> anyhow::Result<ProjectRow> {
+        let conn = self.conn.lock().unwrap();
+        let project = get_project_locked(&conn, id)?
+            .ok_or_else(|| anyhow::anyhow!("project not found: {id}"))?;
+        let mut settings = project
+            .settings
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .filter(serde_json::Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        settings["commands"] = serde_json::json!(commands);
+        conn.execute(
+            "UPDATE projects SET settings = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, settings.to_string(), now_millis()],
+        )?;
+        get_project_locked(&conn, id)?.ok_or_else(|| anyhow::anyhow!("project disappeared"))
+    }
+
     /// Delete a project, its workspaces and their rows. Callers delete its
     /// sessions first (that ends their processes). The folder on disk stays;
     /// adding it again registers a new project.
@@ -920,5 +943,53 @@ fn active_focus_locked(
         Ok((row.get(0)?, row.get(1)?))
     } else {
         Ok((None, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_commands_replace_only_their_settings_key_and_survive_reopen() {
+        let dir = std::env::temp_dir().join(format!("perch-saved-commands-{}", Uuid::new_v4()));
+        let path = dir.join("history.sqlite");
+        let db = HistoryDb::open(&path).unwrap();
+        let (project, _) = db
+            .create_project("local", dir.to_str().unwrap(), Some("p"), None)
+            .unwrap();
+        // Another settings key is kept; the saved list is replaced as a whole.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE projects SET settings = '{\"other\":1}' WHERE id = ?1",
+                params![project.id],
+            )
+            .unwrap();
+        let saved = db
+            .set_project_commands(&project.id, &["npm test".into(), "cargo run".into()])
+            .unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&saved.settings.unwrap()).unwrap();
+        assert_eq!(
+            settings,
+            serde_json::json!({"other": 1, "commands": ["npm test", "cargo run"]})
+        );
+        let cleared = db.set_project_commands(&project.id, &[]).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&cleared.settings.unwrap()).unwrap(),
+            serde_json::json!({"other": 1, "commands": []})
+        );
+        assert!(db.set_project_commands("missing", &[]).is_err());
+        drop(db);
+        let reopened = HistoryDb::open(&path).unwrap();
+        assert!(reopened
+            .get_project(&project.id)
+            .unwrap()
+            .unwrap()
+            .settings
+            .unwrap()
+            .contains("commands"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -470,6 +470,10 @@ pub struct SessionSummary {
     /// deliver or discard) or `refuse`. Absent means it accepts them. Older peers omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbound_mode: Option<String>,
+    /// What is confirmed of a Run terminal's process (`workspace.run.v1`); absent for any other session
+    /// and from older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_state: Option<RunState>,
     /// Where a local terminal's shell is now (follows `cd`), and that
     /// directory's git branch (absent outside a repo). the Files/Git
     /// drawer follows these; other peers omit them.
@@ -827,6 +831,17 @@ pub struct ProjectSummary {
     /// started without a project run. Absent from older cores.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quickchat: bool,
+}
+
+/// A Run terminal's process as confirmed by the lifecycle: `running` only while it is Working, Blocked,
+/// Done, Idle or Sleeping, `exited` only on a confirmed exit, `unknown` for anything else (reconnecting,
+/// error, no snapshot). Unknown is neither alive nor exited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunState {
+    Running,
+    Exited,
+    Unknown,
 }
 
 /// Lifecycle state accepted on the wire. Keeping this as an enum prevents a
@@ -2163,6 +2178,10 @@ pub enum ClientMessage {
         request_id: String,
         workspace_id: String,
         query: String,
+        /// This viewer's recently opened files, most recent first: they break ranking ties, and an
+        /// empty `query` lists them (`fs.search.recent.v1`). Older peers ignore it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recent: Vec<String>,
     },
 
     #[serde(rename = "fs.extract", rename_all = "camelCase")]
@@ -2605,6 +2624,15 @@ pub enum ClientMessage {
         path: String,
         #[serde(default)]
         name: Option<String>,
+    },
+
+    /// Replace the project's saved Run commands (`project.commands.v1`), kept in its settings
+    /// as `commands`. Saving runs nothing: Run still asks first.
+    #[serde(rename = "project.commands", rename_all = "camelCase")]
+    ProjectCommands {
+        request_id: String,
+        project_id: String,
+        commands: Vec<String>,
     },
 
     #[serde(rename = "project.rename", rename_all = "camelCase")]

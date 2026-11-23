@@ -227,7 +227,13 @@ declare module "perch" {
     connected: boolean;
     workspace: { id: string; path: string } | null;
     supportsSearch: boolean;
+    /** An empty query lists this viewer's recent files (`actions.searchFiles("")`). */
+    supportsRecent?: boolean;
     supportsRun: boolean;
+    /** The project's saved commands can be changed (`actions.saveCommands`). */
+    supportsSavedCommands?: boolean;
+    /** The project's saved Run commands: picking one still asks first. */
+    savedCommands?: string[];
     agents: { id: string; label: string }[];
     agentCwd: string | null;
     terminalCwd: string | null;

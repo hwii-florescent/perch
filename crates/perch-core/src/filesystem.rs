@@ -20,6 +20,7 @@
 //! concurrent saves cannot both pass against the same old version.
 
 mod archive;
+mod search;
 
 use std::cmp::Ordering;
 use std::error::Error;
@@ -45,6 +46,9 @@ use std::os::unix::fs::PermissionsExt;
 
 /// Default maximum number of entries returned by one lazy directory request.
 pub const DEFAULT_MAX_ENTRIES: usize = 1_000;
+/// Hits Quick Open returns, and the recent files it takes into account.
+const MAX_SEARCH_HITS: usize = 200;
+const MAX_RECENT: usize = 50;
 /// Default maximum text file size accepted by `read_file` and `write_file`.
 /// Keeping these caps equal means a successfully saved supported editor file
 /// can always be reopened by the same service.
@@ -443,34 +447,71 @@ impl FileService {
     }
 
     /// Search filenames/relative paths, not contents. Never follow links.
-    /// Skip VCS/dependency/build directories; include dotfiles. This bounded
-    /// walk does not interpret .gitignore (the explorer can open omitted files).
+    /// Skip VCS/dependency/build directories and whatever the .gitignore files
+    /// (root and nested) and `.git/info/exclude` ignore; include dotfiles. The
+    /// explorer can still open omitted files.
     pub fn search(&self, query: &str) -> Result<DirectoryListing, FsError> {
-        self.search_while(query, || true)
+        self.search_ranked(query, &[], || true)
     }
 
-    /// Superseded searches stop between directories/entries, including queued
-    /// work that has not started yet. Cancellation returns incomplete results.
+    /// [`FileService::search_ranked`] without recent files.
     pub fn search_while(
         &self,
         query: &str,
         current: impl Fn() -> bool,
     ) -> Result<DirectoryListing, FsError> {
+        self.search_ranked(query, &[], current)
+    }
+
+    /// Fuzzy, path-aware Quick Open. Hits are ranked (file-name matches and contiguous runs
+    /// first); a tie goes to the file listed earlier in `recent` (workspace-relative paths, most
+    /// recent first). An empty query lists the `recent` files that still exist. Superseded
+    /// searches stop between directories/entries, including queued work that has not started
+    /// yet; cancellation returns incomplete results.
+    pub fn search_ranked(
+        &self,
+        query: &str,
+        recent: &[String],
+        current: impl Fn() -> bool,
+    ) -> Result<DirectoryListing, FsError> {
         let query = query.trim().to_lowercase();
-        if query.is_empty() || query.len() > 256 {
+        if query.len() > 256 || (query.is_empty() && recent.is_empty()) {
             return Err(FsError::InvalidPath {
                 path: query,
                 reason: "search needs 1–256 bytes".into(),
             });
         }
-        let mut queue = std::collections::VecDeque::from([String::new()]);
-        let mut entries = Vec::new();
+        let recent: Vec<&String> = recent.iter().take(MAX_RECENT).collect();
+        if query.is_empty() {
+            let entries = recent
+                .iter()
+                .filter_map(|path| self.stat_file(path.as_str()).ok())
+                .map(|file| DirectoryEntry {
+                    name: file.name,
+                    path: file.path,
+                    kind: file.kind,
+                    size: file.size,
+                    modified_at_ms: file.modified_at_ms,
+                    readonly: file.readonly,
+                    executable: file.executable,
+                    media_type: file.media_type,
+                })
+                .collect();
+            return Ok(DirectoryListing {
+                path: String::new(),
+                entries,
+                truncated: false,
+            });
+        }
+        let mut queue = std::collections::VecDeque::from([(String::new(), self.root_ignores())]);
+        let mut hits: Vec<(i32, DirectoryEntry)> = Vec::new();
         let mut examined = 0;
         let mut truncated = false;
         let started = std::time::Instant::now();
-        // ponytail: bounded traversal (20k entries / 2s / 200 hits), not an
-        // index. Add an incremental index if large workspaces need full search.
-        while let Some(path) = queue.pop_front() {
+        // ponytail: bounded traversal (20k entries / 2s), not an index. A hit in the
+        // unvisited rest of a huge workspace is missed; add an incremental index if
+        // large workspaces need full search.
+        'walk: while let Some((path, ignores)) = queue.pop_front() {
             if !current() {
                 truncated = true;
                 break;
@@ -484,10 +525,13 @@ impl FileService {
                 }
             };
             truncated |= listing.truncated;
+            let ignores = self.with_folder_ignores(ignores, &path, &listing.entries);
             for entry in listing.entries {
                 examined += 1;
-                if entry.kind == EntryKind::Directory
-                    && !matches!(
+                let is_dir = entry.kind == EntryKind::Directory;
+                if search::ignored(&ignores, &entry.path, is_dir) {
+                } else if is_dir {
+                    if !matches!(
                         entry.name.as_str(),
                         ".git"
                             | ".hg"
@@ -499,32 +543,77 @@ impl FileService {
                             | ".next"
                             | ".venv"
                             | "__pycache__"
-                    )
-                {
-                    queue.push_back(entry.path.clone());
-                } else if entry.kind == EntryKind::File
-                    && entry.path.to_lowercase().contains(&query)
-                {
-                    entries.push(entry);
+                    ) {
+                        queue.push_back((entry.path.clone(), ignores.clone()));
+                    }
+                } else if entry.kind == EntryKind::File {
+                    if let Some(score) = search::rank(&query, &entry.path) {
+                        hits.push((score, entry));
+                    }
                 }
-                if !current()
-                    || examined >= 20_000
-                    || entries.len() >= 200
-                    || started.elapsed().as_secs() >= 2
-                {
-                    return Ok(DirectoryListing {
-                        path: String::new(),
-                        entries,
-                        truncated: true,
-                    });
+                if !current() || examined >= 20_000 || started.elapsed().as_secs() >= 2 {
+                    truncated = true;
+                    break 'walk;
                 }
             }
         }
+        let recency = |path: &str| recent.iter().position(|recent| recent.as_str() == path);
+        hits.sort_by(|(a_score, a), (b_score, b)| {
+            b_score
+                .cmp(a_score)
+                .then_with(|| {
+                    recency(&a.path)
+                        .unwrap_or(usize::MAX)
+                        .cmp(&recency(&b.path).unwrap_or(usize::MAX))
+                })
+                .then_with(|| a.name.len().cmp(&b.name.len()))
+                .then_with(|| a.path.len().cmp(&b.path.len()))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        truncated |= hits.len() > MAX_SEARCH_HITS;
+        hits.truncate(MAX_SEARCH_HITS);
         Ok(DirectoryListing {
             path: String::new(),
-            entries,
+            entries: hits.into_iter().map(|(_, entry)| entry).collect(),
             truncated,
         })
+    }
+
+    /// The ignore rules that apply everywhere: `.git/info/exclude`.
+    fn root_ignores(&self) -> Vec<std::rc::Rc<search::IgnoreFile>> {
+        self.ignore_file("", ".git/info/exclude")
+            .into_iter()
+            .collect()
+    }
+
+    /// `ignores` plus the `.gitignore` of folder `dir`, when its `entries` list one.
+    fn with_folder_ignores(
+        &self,
+        mut ignores: Vec<std::rc::Rc<search::IgnoreFile>>,
+        dir: &str,
+        entries: &[DirectoryEntry],
+    ) -> Vec<std::rc::Rc<search::IgnoreFile>> {
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.name == ".gitignore" && entry.kind == EntryKind::File)
+        {
+            let base = if dir.is_empty() {
+                String::new()
+            } else {
+                format!("{dir}/")
+            };
+            ignores.extend(self.ignore_file(&base, &entry.path));
+        }
+        ignores
+    }
+
+    /// An unreadable, binary or oversized ignore file is no rules.
+    fn ignore_file(&self, base: &str, path: &str) -> Option<std::rc::Rc<search::IgnoreFile>> {
+        let read = self.read_file(path).ok()?;
+        Some(std::rc::Rc::new(search::IgnoreFile::parse(
+            base,
+            &read.content,
+        )))
     }
 
     /// Open raw content through the same retained, no-follow workspace root.
@@ -2094,6 +2183,66 @@ mod tests {
             fs::write(root.join(format!("match-{index}")), b"").unwrap();
         }
         assert!(service.search("match-").unwrap().truncated);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn quick_open_ranks_honours_ignore_files_and_lists_recent_files() {
+        let (root, service) = fixture("quick-open");
+        for dir in [".git/info", "src/deep", "pkg/gen", "out", "kept"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(root.join(".git/info/exclude"), "secret.txt\n").unwrap();
+        fs::write(root.join(".gitignore"), "out/\n*.log\n!keep.log\n").unwrap();
+        fs::write(root.join("pkg/.gitignore"), "gen/\n!/gen/ok.rs\nlocal.rs\n").unwrap();
+        for file in [
+            "src/main.rs",
+            "src/deep/main_helper.rs",
+            "main.rs.bak",
+            "src/domain.rs",
+            "secret.txt",
+            "src/secret.txt",
+            "out/main.rs",
+            "a.log",
+            "keep.log",
+            "pkg/gen/main.rs",
+            "pkg/main.rs",
+            "pkg/local.rs",
+            "kept/local.rs",
+        ] {
+            fs::write(root.join(file), b"x").unwrap();
+        }
+        let paths = |query: &str, recent: &[&str]| -> Vec<String> {
+            let recent: Vec<String> = recent.iter().map(|path| path.to_string()).collect();
+            let hits = service.search_ranked(query, &recent, || true).unwrap();
+            hits.entries.into_iter().map(|entry| entry.path).collect()
+        };
+        // The file name beats a folder match, a prefix beats a scattered match, and ignored files are hidden
+        // at every depth, by the root, nested and exclude files; "!" re-includes.
+        assert_eq!(
+            paths("main", &[]),
+            [
+                "pkg/main.rs",
+                "src/main.rs",
+                "main.rs.bak",
+                "src/deep/main_helper.rs",
+                "src/domain.rs"
+            ]
+        );
+        assert_eq!(paths("log", &[]), ["keep.log"]);
+        assert_eq!(paths("secret", &[]), Vec::<String>::new());
+        assert_eq!(paths("local", &[]), ["kept/local.rs"]);
+        // A tie goes to the recent file; an empty query lists the recent files that still exist, in order.
+        assert_eq!(paths("main.rs", &[])[..2], ["pkg/main.rs", "src/main.rs"]);
+        assert_eq!(paths("main.rs", &["src/main.rs"])[0], "src/main.rs");
+        assert_eq!(
+            paths(
+                "",
+                &["src/domain.rs", "gone.rs", "../etc/passwd", "src/main.rs"]
+            ),
+            ["src/domain.rs", "src/main.rs"]
+        );
+        assert!(service.search_ranked("", &[], || true).is_err());
         cleanup(&root);
     }
 

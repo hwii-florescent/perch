@@ -19,6 +19,7 @@ import type {
 } from "@perch/shared";
 import { socket } from "./ws";
 import { newId } from "./ids";
+import { recentFiles } from "./recentFiles";
 
 /** The loading/error state for one lazy directory level. Entries are kept
  * while a refresh is in flight so expanding a folder never flashes an empty
@@ -421,7 +422,8 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
       state: requestId ? "loading" : "error",
       ...(!requestId ? { error: "Disconnected. Reconnect and retry search." } : {}),
     } } }));
-    if (requestId) socket.send({ type: "fs.search", requestId, workspaceId, query });
+    const recent = recentFiles(workspaceId);
+    if (requestId) socket.send({ type: "fs.search", requestId, workspaceId, query, ...(recent.length ? { recent } : {}) });
     return requestId;
   },
 

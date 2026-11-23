@@ -32,6 +32,7 @@ import { Select as HostSelect } from "./components/ui/select";
 import { SELECT } from "./components/ui/settings";
 import { rowAction } from "./components/ui/row-action";
 import { nestSessions, pickFolder, useAddProject, useAddProjectRequest, useHosts, useNavigation, useSessionFolders } from "./navigation";
+import { openFileAction } from "./workspaceActions";
 import { fileTabKey, isBlankBrowser, openBlankBrowser, tabDirectory, useFileTabs } from "./fileTabs";
 import { useWorkspaceFilesStore } from "./filesystemStore";
 import { fetchTerminalAt, focusInfo, layoutTree, readTerminalAt, runCommand as runAppCommand, sendTerminalAt, terminalRecords } from "./modApp";
@@ -297,7 +298,7 @@ export const startSession = (hostId: string, cwd: string | undefined, agent: str
 /** A blank browser tab in the workspace. */
 export const openBrowserTab = (workspaceId: string) => void openBlankBrowser(workspaceId);
 /** Opens a file of the workspace as a kept tab. */
-export const openFileTab = (workspaceId: string, path: string) => useFileTabs.getState().open(workspaceId, path);
+export const openFileTab = (workspaceId: string, path: string) => openFileAction({ workspaceId, path });
 
 /** The open tab menu (`tab.menu`), drawn by Perch for the shown strip; nothing while none is open. It
  * has the sidebar row menu's actions (a session's message choices too), less the sidebar's ordering. */

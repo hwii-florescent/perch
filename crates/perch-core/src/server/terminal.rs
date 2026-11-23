@@ -595,6 +595,17 @@ pub(super) fn handle_terminal_close(
     });
 }
 
+/// What Run accepts, and a project may save: one line of 1–4096 bytes.
+pub(super) fn check_run_command(command: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !command.trim().is_empty()
+            && command.len() <= 4096
+            && !command.chars().any(char::is_control),
+        "Use a command of 1–4096 bytes without control characters"
+    );
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 /// Confirmed Run has its own correlated, durably one-shot admission. It does
 /// not use the uncorrelated session.create UI path or write to an existing PTY.
@@ -611,13 +622,8 @@ pub(super) fn handle_workspace_run(
                 Uuid::parse_str(&request_id).is_ok(),
                 "Run requires a UUID request id"
             );
-            anyhow::ensure!(
-                !command.trim().is_empty()
-                    && command.len() <= 4096
-                    && !command.chars().any(char::is_control),
-                "Use a command of 1–4096 bytes without control characters"
-            );
-            let session_id = format!("run-{request_id}");
+            check_run_command(&command)?;
+            let session_id = format!("{}{request_id}", super::session::RUN_SESSION_PREFIX);
             let cwd = {
                 let _foundation = state.app.foundation_lock.lock().unwrap();
                 let workspace = state.app.db.resolve_workspace(&workspace_id)?;
