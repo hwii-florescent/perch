@@ -2250,7 +2250,7 @@ declare module "@perch/sdk" {
     alerts?: boolean;
     alertStyle?: "none" | "banner" | "alert" | "unknown";
   }
-  /** `stock:settings-notifications`: delivery, permission, usage alerts, sub-session limits and summary models. */
+  /** `stock:settings-notifications`: delivery, permission and usage alerts. */
   export interface NotificationsSettingsProps {
     settings: PerchSettings | null;
     native: boolean;
@@ -2261,7 +2261,7 @@ declare module "@perch/sdk" {
     error: string | null;
     /** What the last test notification said. */
     testResult: string | null;
-    /** The models each installed harness offers, by harness id (`claude`, `codex`, `pi`, `omp`). */
+    /** Not read by Perch's own page since the sub-session rows moved to `stock:settings-sub-sessions`; still given. */
     models: Record<string, { id: string; label: string }[]>;
     actions: {
       updateSettings(change: SettingsChange): void;
@@ -2271,7 +2271,15 @@ declare module "@perch/sdk" {
     };
   }
 
-  /** A computer of Settings > SSH hosts. */
+  /** `stock:settings-sub-sessions`: whether leads start sub-sessions without asking, the limits on a run and the summary models. */
+  export interface SubSessionsSettingsProps {
+    settings: PerchSettings | null;
+    /** The models each installed harness offers, by harness id (`claude`, `codex`, `pi`, `omp`). */
+    models: Record<string, { id: string; label: string }[]>;
+    actions: { updateSettings(change: SettingsChange): void };
+  }
+
+  /** A computer of Settings > Hosts. */
   export interface SshHostEntry {
     id: string;
     name: string;

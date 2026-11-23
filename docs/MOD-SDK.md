@@ -556,8 +556,8 @@ What stays Perch's whatever copy shows:
 
 Each Settings page but Mods is a stock screen: `settings-general`,
 `settings-appearance`, `settings-agents`, `settings-keyboard`,
-`settings-terminal`, `settings-notifications`, `settings-hosts`,
-`settings-devices` and `settings-permissions` (macOS desktop only). Perch keeps
+`settings-terminal`, `settings-notifications`, `settings-sub-sessions`,
+`settings-hosts`, `settings-devices` and `settings-permissions` (macOS desktop only). Perch keeps
 the frame (the list of pages, search and close) and Settings > Mods, which is the
 way back from any copy.
 

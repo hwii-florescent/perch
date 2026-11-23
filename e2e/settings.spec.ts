@@ -20,6 +20,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import { choose } from "./select";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -94,8 +95,13 @@ test("numeric settings stay inside their rows at desktop and phone widths", asyn
   for (const width of [1512, 900, 701, 700, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await openSettings(page);
-    for (const section of ["notifications", "terminal", "hosts"]) {
+    for (const section of ["sub-sessions", "terminal", "hosts"]) {
       await page.getByTestId(`settings-nav-${section}`).click();
+      if (section === "hosts") {
+        // The port belongs to a host that runs its own Perch, under More options.
+        await page.getByTestId("host-more-options").click();
+        await choose(page.getByTestId("host-mode-input"), "perch");
+      }
       const inputs = page.getByTestId("settings-modal").locator('input[type="number"]');
       await expect(inputs.first()).toBeVisible();
       const bounds = await inputs.evaluateAll((fields) => fields.map((field) => {
@@ -108,7 +114,7 @@ test("numeric settings stay inside their rows at desktop and phone widths", asyn
         expect(bound.left, `${width}px ${section}: ${bound.testId} left edge`).toBeGreaterThanOrEqual(bound.containerLeft - 1);
         expect(bound.right, `${width}px ${section}: ${bound.testId} right edge`).toBeLessThanOrEqual(bound.containerRight + 1);
       }
-      if (section === "notifications" && (width === 1512 || width === 390)) {
+      if (section === "sub-sessions" && (width === 1512 || width === 390)) {
         await page.getByTestId("settings-maxLiveSubSessions").scrollIntoViewIfNeeded();
         await page.screenshot({ path: `artifacts/settings-numeric-${width}.png` });
       }

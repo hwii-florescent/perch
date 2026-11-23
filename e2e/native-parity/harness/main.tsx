@@ -567,6 +567,9 @@ const found = async <T extends Element>(selector: string | undefined, what: stri
 };
 const listed = screen.listed?.(props);
 if (listed && state.steps?.length) await found(listed, "listing");
+// A screen's mount effects (Settings resets its section as it opens) run after the first paint: a click that lands
+// before them is undone by them, so the steps begin a couple of frames after the screen mounted.
+if (state.steps?.length) for (let i = 0; i < 2; i++) await frames();
 for (const step of state.steps ?? []) {
   if (step.type) {
     // A screen clears its search as it opens (an effect); on a busy machine that can land after the text went in, so

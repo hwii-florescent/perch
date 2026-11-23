@@ -1,4 +1,4 @@
-// draft.ts of Perch's stock screen "stock:settings-notifications", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
+// draft.ts of Perch's stock screen "stock:settings-sub-sessions", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
 import { useEffect, useRef } from "react";
 import { useResourceState } from "@perch/sdk";
 /** The text being typed for a saved value. Perch keeps it under `key`, so every copy of this page shares it and it

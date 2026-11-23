@@ -183,7 +183,19 @@ export function useNotificationsProps() {
   };
 }
 
-// ---- SSH hosts --------------------------------------------------------------------------------------------------------
+// ---- Sub-sessions -----------------------------------------------------------------------------------------------------
+
+export function useSubSessionsProps() {
+  const { settings, updateSettings } = useSettings();
+  const [models] = useAsked("agent.models.list");
+  return {
+    settings,
+    models: Object.fromEntries((models?.harnesses ?? []).map((harness) => [harness.id, harness.models])),
+    actions: { updateSettings },
+  };
+}
+
+// ---- Hosts --------------------------------------------------------------------------------------------------------
 
 export function useHostsProps() {
   const entries = useHostSnapshot((perch) => perch.hostEntries());

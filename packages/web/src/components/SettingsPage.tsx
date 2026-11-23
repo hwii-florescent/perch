@@ -15,6 +15,7 @@ import { ModsSection } from "./ModsSection";
 import { cn } from "../lib/cn";
 import { SettingsQuery } from "./ui/setting-row";
 import { KeybindingsSection } from "./KeybindingsSection";
+import { SubSessionsSettings } from "./SubSessionsSettings";
 import { AppearanceSettings, DevicesSettings, GeneralSettings, HostsSettings, NotificationsSettings, TerminalSettings } from "./settingsRoutes";
 import { GHOST_BUTTON } from "./ui/icon-button";
 import { TAP_BUTTON } from "./ui/glass";
@@ -25,19 +26,21 @@ import { isPhoneDevice, useIsMobileWidth } from "../responsive";
 // A full-height column of the shell, as in App.tsx (kept in step by hand: App imports this file).
 const CARD = "flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[12px] bg-[var(--card-bg)]";
 
-type SettingsTab = "general" | "appearance" | "agents" | "mods" | "keyboard" | "terminal" | "notifications" | "hosts" | "devices" | "permissions";
+type SettingsTab = "general" | "appearance" | "terminal" | "keyboard" | "notifications" | "agents" | "sub-sessions" | "hosts" | "devices" | "permissions" | "mods";
 
+// By how often a person comes: everyday sections first, the recovery page (Mods) last.
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "general", label: "General" },
   { id: "appearance", label: "Appearance" },
-  { id: "agents", label: "Agents" },
-  { id: "mods", label: "Mods" },
-  { id: "keyboard", label: "Keyboard" },
   { id: "terminal", label: "Terminal" },
+  { id: "keyboard", label: "Keyboard" },
   { id: "notifications", label: "Notifications" },
-  { id: "hosts", label: "SSH hosts" },
+  { id: "agents", label: "Agents" },
+  { id: "sub-sessions", label: "Sub-sessions" },
+  { id: "hosts", label: "Hosts" },
   { id: "devices", label: "Devices" },
   ...(macPermissionsAvailable ? [{ id: "permissions" as const, label: "Permissions" }] : []),
+  { id: "mods", label: "Mods" },
 ];
 
 function TabContent({ tab }: { tab: SettingsTab }) {
@@ -49,6 +52,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
     case "keyboard": return <KeybindingsSection />;
     case "terminal": return <TerminalSettings />;
     case "notifications": return <NotificationsSettings />;
+    case "sub-sessions": return <SubSessionsSettings />;
     case "hosts": return <HostsSettings />;
     case "devices": return <DevicesSettings />;
     case "permissions": return <MacPermissions />;
@@ -73,22 +77,18 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
   );
 }
 
-/** Every matching row across the sections, grouped under the section name. Keyboard has no rows
- * to filter, so it appears (whole) only when its name matches. */
+/** Every matching row across the sections, grouped under the section name. */
 function SettingsResults({ query }: { query: string }) {
   const q = query.trim().toLowerCase();
   const isMobile = useIsMobileWidth();
   return (
     <div className="[&:not(:has([data-setting-row]))>[data-none]]:block" data-testid="settings-results">
       {TABS.map(({ id, label }) => {
-        const whole = id === "keyboard";
-        if (whole && !label.toLowerCase().includes(q)) return null;
         if (id === "keyboard" && isMobile) return null; // no shortcuts to rebind on a touch screen
         return (
           <div key={id} data-testid={`settings-result-${id}`} className="not-has-[[data-setting-row]]:hidden">
-            <h2 className="m-0 mb-3 text-[0.75rem] font-medium tracking-[0.04em] text-subtext-0 uppercase">{label}</h2>
-            <SettingsQuery.Provider value={whole ? "" : q}>
-              {whole && <span data-setting-row hidden />}
+            <h2 className="m-0 mb-3 text-[0.9rem] font-medium text-fg">{label}</h2>
+            <SettingsQuery.Provider value={q}>
               <TabContent tab={id} />
             </SettingsQuery.Provider>
           </div>

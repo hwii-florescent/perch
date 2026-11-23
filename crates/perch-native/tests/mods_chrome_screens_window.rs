@@ -614,17 +614,18 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
 }
 
 /// The sections of Settings, top to bottom, as the web lists them.
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 11] = [
     "general",
     "appearance",
-    "agents",
-    "mods",
-    "keyboard",
     "terminal",
+    "keyboard",
     "notifications",
+    "agents",
+    "sub-sessions",
     "hosts",
     "devices",
     "permissions",
+    "mods",
 ];
 
 /// The core's `settings.current` after it saved `keybindings`, as every follower receives it.
