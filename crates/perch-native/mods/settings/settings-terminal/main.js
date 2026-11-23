@@ -14,6 +14,8 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from "react";
 import { SettingRow, SettingsGroup, settingsClass, Switch } from "@perch/sdk";
 import { useDraft } from "./draft.js";
+/** 200000 as 200,000 (written out: a script runtime may not group digits for a locale). */
+const grouped = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 export default function TerminalSettings({ settings, scrollback: range, actions }) {
     // Optimistic local mirrors: the control flips on click, then follows the saved value once it lands.
     const [scrollback, setScrollback] = useDraft("settings:terminal:scrollback", String(settings?.terminalScrollback ?? 10000));
@@ -40,13 +42,17 @@ export default function TerminalSettings({ settings, scrollback: range, actions 
         setLoginShell(checked);
         actions.updateSettings({ terminalLoginShell: checked });
     };
+    const parsed = Number(scrollback);
+    const valid = scrollback.trim() !== "" && Number.isInteger(parsed) && parsed >= range.min && parsed <= range.max;
     return (_jsxs(SettingsGroup, { children: [_jsx(SettingRow, {
-                title: "Scrollback (lines)",
-                description: `${range.min}–${range.max} lines; takes effect on newly-opened terminal panes.`,
+                title: "Scrollback",
+                description: valid ? `Lines kept per terminal, ${grouped(range.min)}–${grouped(range.max)}. New terminals only.` : `Enter a whole number from ${range.min} to ${range.max}.`,
                 children: _jsx("input", {
                     type: "number",
                     className: settingsClass.inputPort,
                     "data-testid": "settings-terminal-scrollback",
+                    "aria-label": "Scrollback lines",
+                    "aria-invalid": !valid,
                     min: range.min,
                     max: range.max,
                     value: scrollback,
@@ -54,24 +60,21 @@ export default function TerminalSettings({ settings, scrollback: range, actions 
                 })
             }), _jsx(SettingRow, {
                 title: "Login shell",
-                description: "Spawn plain terminal panes as a login shell. Applies to plain terminal panes only, not CLI-mode agent panes, and only to newly-created terminals.",
+                description: "Start new plain terminals as a login shell. Agent terminals are not affected.",
                 children: _jsx(Switch, {
-                    label: "Spawn plain terminal panes as a login shell",
+                    label: "Login shell",
                     testId: "settings-terminal-login-shell",
                     checked: loginShell,
                     onChange: handleLoginShellChange
                 })
             }), _jsx(SettingRow, {
                 title: "Wrap dropped paths in double quotes",
-                description: "Applies to file drops in agent and shell terminals. Off uses single quotes; both safely escape shell characters.",
+                description: "Applies to file drops in agent and shell terminals. Off uses single quotes; both safely escape shell characters. Hold Option (Mac) or Alt while dropping onto a remote terminal to upload via SCP to a private staging folder instead: up to 1 GiB per file on direct connections, 64 MiB through the phone relay. Dropping never presses Enter.",
                 children: _jsx(Switch, {
                     label: "Wrap dropped paths in double quotes",
                     testId: "settings-dropped-path-double-quotes",
                     checked: doubleQuotes,
                     onChange: (on) => { setDoubleQuotes(on); actions.updateSettings({ droppedPathDoubleQuotes: on }); }
                 })
-            }), _jsx(SettingRow, {
-                title: "Remote file drops",
-                description: "Hold Option (Mac) or Alt while dropping onto a remote terminal to upload via SCP to a private staging folder. Up to 1 GiB per file on direct connections; 64 MiB through the phone relay. Dropping never presses Enter."
             })] }));
 }

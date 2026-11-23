@@ -511,6 +511,8 @@ declare module "perch" {
   export function theme(): ThemeTokens;
   export function themeName(): string;
   export function themes(): string[];
+  /** The light ones among `themes()`; the rest are dark. */
+  export function lightThemes(): string[];
   /** Every command `run` takes. */
   export function commands(): Command[];
   /** Each bound command and its keys. */

@@ -11,14 +11,14 @@
 //! `perch mod clone stock:settings-devices` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
-import { QrCode, SettingsGroup, settingsClass, type DevicesSettingsProps } from "@perch/sdk";
+import { QrCode, SettingRow, SettingsGroup, settingsClass, type DevicesSettingsProps } from "@perch/sdk";
 import { PhoneAccessRows, pickAddress } from "./phone-access";
 
 export default function DevicesSettings({ settings, isMobile, phone, devices, pairing, actions }: DevicesSettingsProps) {
   const [addressKind, setAddressKind] = useState<string | null>(null);
   const address = pickAddress(phone, addressKind);
   const [now, setNow] = useState(() => Date.now());
-  const { muted, empty, list, hostRow, name, addr } = settingsClass;
+  const { muted } = settingsClass;
 
   // Only ticks while a code is on screen: the countdown is the only reason this page needs a clock at all.
   useEffect(() => {
@@ -32,15 +32,22 @@ export default function DevicesSettings({ settings, isMobile, phone, devices, pa
   return (
     <>
     {!isMobile && (
-      <SettingsGroup title="Phone access" testId="settings-phone-access">
+      <SettingsGroup title="Reach this computer" testId="settings-phone-access">
         <PhoneAccessRows status={phone} saved={settings?.relayUrl ?? ""} kind={addressKind} onKind={setAddressKind} actions={actions} />
       </SettingsGroup>
     )}
-    <SettingsGroup testId="settings-devices">
-      <div className="py-3">
-      <p className={muted}>
-        Anything reaching this host from another machine needs a paired device. Local access never does.
-      </p>
+    <SettingsGroup title="Paired devices" testId="settings-devices">
+      <SettingRow title="Pair a device" description="Another computer or phone needs to be paired to reach this one. This computer never does.">
+        {pairing ? (
+          <button type="button" className={settingsClass.secondary} data-testid="pair-cancel" onClick={() => actions.pairCancel()}>
+            Cancel
+          </button>
+        ) : phone?.enabled === false && !phone.relay ? null : (
+          <button type="button" className={settingsClass.primary} data-testid="pair-start" onClick={() => actions.pairStart()}>
+            Pair a device
+          </button>
+        )}
+      </SettingRow>
       {pairing ? (
         <div className="my-2 flex flex-wrap items-center gap-[0.8rem] rounded-ui bg-surface-0 px-3 py-[0.6rem]" data-testid="pair-code">
           {address && <QrCode text={actions.pairLink(address.url, pairing.code)} />}
@@ -50,35 +57,22 @@ export default function DevicesSettings({ settings, isMobile, phone, devices, pa
             {address ? (address.kind === "relay" ? "Scan the QR with the phone." : "Scan the QR with the phone, or open the address above and enter the code.") : "Enter it on the other device."} Expires in {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}.
           </span>
           </div>
-          <button type="button" data-testid="pair-cancel" onClick={() => actions.pairCancel()}>
-            Cancel
-          </button>
         </div>
       ) : phone?.enabled === false && !phone.relay ? (
-        <p className={muted} data-testid="pair-needs-access">Turn on Phone access or set a relay to pair a phone.</p>
-      ) : (
-        <button type="button" data-testid="pair-start" onClick={() => actions.pairStart()}>
-          Pair a device
-        </button>
-      )}
-      {devices.length === 0 ? (
-        <p className={empty}>No paired devices.</p>
-      ) : (
-        <ul className={list} data-testid="paired-devices">
-          {devices.map((device) => (
-            <li key={device.id} className={hostRow}>
-              <span className={name}>{device.name}</span>
-              <span className={addr}>
-                last seen {new Date(device.lastSeenAt).toLocaleString()}
-              </span>
-              <button type="button" data-testid={`device-revoke-${device.id}`} onClick={() => actions.revoke(device.id)}>
-                Revoke
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      </div>
+        <p className={`${muted} pb-3`} data-testid="pair-needs-access">Turn on Phone access or set a relay to pair a phone.</p>
+      ) : null}
+      {devices.length > 0 && <ul className="m-0 list-none p-0" data-testid="paired-devices">
+        {devices.map((device) => (
+          <li key={device.id}>
+          <SettingRow title={device.name} description={`Last seen ${new Date(device.lastSeenAt).toLocaleString()}`}>
+            <button type="button" className={settingsClass.secondary} data-testid={`device-revoke-${device.id}`} onClick={() => actions.revoke(device.id)}>
+              Revoke
+            </button>
+          </SettingRow>
+          </li>
+        ))}
+      </ul>}
+      {devices.length === 0 && <p className={`${muted} py-3`}>No devices yet.</p>}
     </SettingsGroup>
     </>
   );

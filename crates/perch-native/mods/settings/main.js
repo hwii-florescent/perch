@@ -98,16 +98,31 @@ function SearchBox({ value, onChange }) {
   });
 }
 
-/** The Keyboard rows a search matches, by their name or a reason they have no key. The page draws one group of rows at a
- * time (see `KEYBOARD_PAGE_ROWS`) because every row costs script time, so a search keeps only the matching rows (and
- * every row of a group whose title matches) before they reach the page. */
+/** The most Keyboard rows a search draws: every row costs script time (see `KEYBOARD_PAGE_ROWS`) and the results draw every
+ * section at once. ponytail: the web lists every match; a search that draws a long list without rebuilding it each frame
+ * would too. */
+const KEYBOARD_RESULT_ROWS = 8;
+
+/** The Keyboard rows a search matches, by their name or a reason they have no key, at most `KEYBOARD_RESULT_ROWS`: the
+ * rest are counted, and the page lists them all. */
 function KeyboardResults({ q }) {
   const props = useKeyboardProps();
   const has = (text) => typeof text === "string" && text.toLowerCase().includes(q);
+  let room = KEYBOARD_RESULT_ROWS;
+  let more = 0;
   const groups = props.groups
     .map((group) => has(group.title) ? group : { ...group, rows: group.rows.filter((row) => has(row.description) || has(row.conflict)) })
+    .filter((group) => group.rows.length > 0)
+    .map((group) => {
+      const rows = group.rows.slice(0, room);
+      room -= rows.length;
+      more += group.rows.length - rows.length;
+      return { ...group, rows };
+    })
     .filter((group) => group.rows.length > 0);
-  return h(SettingsQuery.Provider, { value: "" }, h(Keyboard, { ...props, groups }));
+  return h(SettingsQuery.Provider, { value: "" },
+    h(Keyboard, { ...props, groups }),
+    more > 0 && h("p", { className: "m-0 mb-4 text-[0.8rem] text-subtext-0", "data-testid": "keyboard-more" }, `${more} more in Keyboard.`));
 }
 
 /** Every matching row across the sections, grouped under the section name. */
@@ -136,7 +151,7 @@ function Settings({ page: opened }) {
       h("div", { className: "flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-2 pb-3" },
         ...TABS.map(({ id, label }) => h("button", {
           key: id, type: "button",
-          className: cn(ghostButton, "px-[0.65rem] py-[0.4rem] text-left text-[0.85rem]", !searching && id === current.id && "bg-surface-1 text-fg"),
+          className: cn(ghostButton, "h-[29px] px-[0.65rem] py-0 text-left text-[0.85rem]", !searching && id === current.id && "bg-surface-1 text-fg"),
           "data-testid": `settings-nav-${id}`, "aria-current": !searching && id === current.id ? "page" : undefined,
           onClick: () => { setQuery(""); setTab(id); },
         }, label)))),

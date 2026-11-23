@@ -27,7 +27,7 @@ export function AgentCatalog() {
   const props = {
     connected, hostId, configurable, discoverable, agents,
     hosts: hosts.map((host) => ({ id: host.id, name: host.name })),
-    hostName: hostId === "local" ? "this host" : hosts.find((host) => host.id === hostId)?.name ?? hostId,
+    hostName: hostId === "local" ? "this computer" : hosts.find((host) => host.id === hostId)?.name ?? hostId,
     catalog: catalog && { state: catalog.state, error: catalog.error },
     actions: {
       selectHost: setHostId,

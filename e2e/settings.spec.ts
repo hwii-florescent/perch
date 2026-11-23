@@ -240,10 +240,10 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
     await expect(candidate).toBeVisible({ timeout: 10000 });
     const testId = await candidate.getAttribute("data-testid");
     const row = () => modal.locator(`[data-testid="${testId}"]`);
-    const toggle = (label: "Enabled" | "Disabled") => row().locator("button", { hasText: label });
+    const toggle = () => row().getByRole("switch");
 
-    await toggle("Disabled").click();
-    await expect(toggle("Disabled")).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
+    await toggle().click();
+    await expect(toggle()).not.toBeChecked({ timeout: 5000 });
 
     await page.screenshot({ path: "artifacts/D3-agent-disabled.png" });
 
@@ -255,13 +255,13 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
     // Reopen Settings: the agent is still disabled
     await openSettings(page);
     await page.locator('[data-testid="settings-nav-agents"]').click();
-    await expect(toggle("Disabled")).toHaveAttribute("aria-pressed", "true", { timeout: 8000 });
+    await expect(toggle()).not.toBeChecked({ timeout: 8000 });
 
     await page.screenshot({ path: "artifacts/D3-agent-persisted.png" });
 
     // Turn it back on (installed, so no install prompt) and verify
-    await toggle("Enabled").click();
-    await expect(toggle("Enabled")).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
+    await toggle().click();
+    await expect(toggle()).toBeChecked({ timeout: 5000 });
 
     await page.screenshot({ path: "artifacts/D3-agent-restored.png" });
 

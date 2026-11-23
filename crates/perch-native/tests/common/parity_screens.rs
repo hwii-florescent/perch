@@ -934,6 +934,22 @@ fn fixture_chat(fixture: &ScreenFixture, state: &str) -> perch_native::mods::per
     })
 }
 
+/// Settings' Agents page asks its host for the agent list: it is the fixture's `agentManifestsByHost.local`, as the web
+/// reference reads it from the store. Any other question is never answered.
+fn fixture_agent_catalog(fixture: &ScreenFixture, state: &str) -> perch_native::mods::perch::Asker {
+    let manifests = fixture.data(state)["agentManifestsByHost"]["local"]["manifests"].clone();
+    let unanswered = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    std::rc::Rc::new(move |kind: &str, _args: &Value| {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        if kind == "agent.manifest.list" {
+            let _ = tx.send(Ok(json!({ "manifests": manifests })));
+        } else {
+            unanswered.borrow_mut().push(tx);
+        }
+        rx
+    })
+}
+
 /// The instant the web harness holds the page's clock at.
 const FIXTURE_NOW_MS: f64 = 1_800_000_000_000.;
 
@@ -1325,6 +1341,7 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
         }
         "folder-browser" => perch.set_asker(fixture_browser(fixture, capture.state)),
         "instructions" => perch.set_asker(fixture_answers(fixture, capture.state)),
+        "settings" => perch.set_asker(fixture_agent_catalog(fixture, capture.state)),
         "worktree" => perch.set_asker(fixture_worktree(fixture, capture.state)),
         // The chat's transcript as the tab's terminal hands it over, its terminal attached with
         // this window holding the input, and the rest of its core the fixture's.

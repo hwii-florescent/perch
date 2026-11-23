@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DeviceSummary, SettingsPatch } from "@perch/shared";
 import type { GeneralSettingsProps, HostsSettingsProps, PerchSettings, SettingsChange, SystemNotificationStatus } from "@perch/sdk";
 import { usePerchStore } from "../store";
-import { THEME_NAMES, applyTheme } from "../themes";
+import { THEME_NAMES, applyTheme, resolveTheme } from "../themes";
 import { setPaneLabelsEnabled, usePaneLabelsEnabled } from "../paneLabels";
 import { CHAT_FONT_SIZES, setChatFontScale, useChatFontScale } from "../chatFont";
 import { setSendWhileWorking, useSendWhileWorking } from "../chatSend";
@@ -57,8 +57,9 @@ export function GeneralSettings() {
   // A narrow mouse-driven window has the phone's layout but is the computer.
   const touchPhone = useIsTouchPhone();
   const chatMode = useChatMode();
+  const sendWhileWorking = useSendWhileWorking();
   const props: GeneralSettingsProps = {
-    settings: touchPhone && settings ? { ...settings, chatMode } : settings, isMobile, paneLabels,
+    settings: touchPhone && settings ? { ...settings, chatMode } : settings, isMobile, paneLabels, sendWhileWorking,
     agentChoices: choices.map((choice) => ({ id: choice.id, label: choice.label })),
     searchEngines: BROWSER_SEARCH_ENGINES.map(({ id, label }) => ({ id, label })),
     actions: {
@@ -68,7 +69,7 @@ export function GeneralSettings() {
         setPhoneChatMode(mode);
         if (Object.keys(rest).length) updateSettings(rest);
       },
-      setPaneLabels: setPaneLabelsEnabled, clearBrowsingHistory: clearHistory,
+      setPaneLabels: setPaneLabelsEnabled, setSendWhileWorking, clearBrowsingHistory: clearHistory,
     },
   };
   return <StockRoute name="settings-general" props={props} stock={GeneralPage} exact={isMobile} />;
@@ -80,7 +81,7 @@ export function AppearanceSettings() {
   const sendWhileWorking = useSendWhileWorking();
   const isMobile = useIsMobileWidth();
   const props = {
-    settings, themes: THEME_NAMES, chatTextSize, sendWhileWorking,
+    settings, themes: THEME_NAMES, lightThemes: THEME_NAMES.filter((name) => resolveTheme(name).colorScheme === "light"), chatTextSize, sendWhileWorking,
     chatTextSizes: CHAT_FONT_SIZES.map(({ value, label }) => ({ value, label })),
     actions: {
       // Live preview immediately, then persist. If the save round-trip fails or comes back with a different value, the

@@ -54,13 +54,15 @@ export function useGeneralProps() {
   const { choices } = useAgentChoices("local");
   const storage = host().storage;
   const [paneLabels, setPaneLabels] = useState(() => storage.getItem(PANE_LABELS) !== "0");
+  const [sendWhileWorking, setSend] = useState(() => (storage.getItem(SEND_WHILE_WORKING_KEY) === "queue" ? "queue" : "steer"));
   return {
-    settings, isMobile: false, paneLabels,
+    settings, isMobile: false, paneLabels, sendWhileWorking,
     agentChoices: choices.map((choice) => ({ id: choice.id, label: choice.label })),
     searchEngines: SEARCH_ENGINES,
     actions: {
       updateSettings,
       setPaneLabels: (on) => { storage.setItem(PANE_LABELS, on ? "1" : "0"); setPaneLabels(on); },
+      setSendWhileWorking: (mode) => { storage.setItem(SEND_WHILE_WORKING_KEY, mode); setSend(mode); },
       // The history is the core's (the desktop app's address bar reads it), so clearing it here clears it there.
       clearBrowsingHistory: () => { host().send("browser.history.clear", {}); },
     },
@@ -88,7 +90,7 @@ export function useAppearanceProps() {
   });
   const [sendWhileWorking, setSend] = useState(() => (storage.getItem(SEND_WHILE_WORKING_KEY) === "queue" ? "queue" : "steer"));
   return {
-    settings, themes: host().themes(), chatTextSize, sendWhileWorking,
+    settings, themes: host().themes(), lightThemes: host().lightThemes(), chatTextSize, sendWhileWorking,
     chatTextSizes: CHAT_FONT_SIZES,
     actions: {
       // The window shows the theme at once (`app.theme`) and the core keeps it.
@@ -320,7 +322,7 @@ export function useAgentsProps() {
   return {
     connected, hostId, configurable, discoverable, agents,
     hosts: entries.hosts.map((entry) => ({ id: entry.id, name: entry.name })),
-    hostName: hostId === "local" ? "this host" : entries.hosts.find((entry) => entry.id === hostId)?.name ?? hostId,
+    hostName: hostId === "local" ? "this computer" : entries.hosts.find((entry) => entry.id === hostId)?.name ?? hostId,
     catalog: state,
     actions: {
       selectHost: setHostId,

@@ -1,7 +1,7 @@
 // main.tsx of Perch's stock screen "stock:settings-general", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
-//! General settings, the stock screen `stock:settings-general`: the chat mode and agent warnings, the interface
-//! toggle, the browser's search and history, and the default working directory. Settings > General shows it (the
+//! General settings, the stock screen `stock:settings-general`: how agent tabs are viewed and what Enter does while an
+//! agent works, tab behaviour, the browser's search and history, and the folder new sessions start in. Settings > General shows it (the
 //! phone keeps Perch's own); or the person's package chosen for it (`perch mod use stock:settings-general <id>`) with
 //! the same props.
 //!
@@ -13,9 +13,9 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! `perch mod clone stock:settings-general` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
-import { ModeSwitch, Select, SettingRow, SettingsGroup, settingsClass, Switch } from "@perch/sdk";
+import { cn, ModeSwitch, Select, SettingRow, SettingsGroup, settingsClass, Switch } from "@perch/sdk";
 import { useDraft } from "./draft.js";
-function ChatMode({ settings, isMobile, agentChoices, actions }) {
+function Chat({ settings, isMobile, paneLabels, sendWhileWorking, actions }) {
     // Optimistic local mirror: the control flips on click, the saved value follows once it lands.
     const [chatMode, setChatMode] = useState(settings?.chatMode ?? "cli");
     useEffect(() => {
@@ -28,10 +28,10 @@ function ChatMode({ settings, isMobile, agentChoices, actions }) {
         actions.updateSettings({ chatMode: mode });
     };
     return (_jsxs(SettingsGroup, {
-        title: "Chat mode",
+        title: "Chat",
         children: [
             _jsx(SettingRow, {
-                title: "UI / CLI",
+                title: "View for agent tabs",
                 description: "CLI shows each agent's terminal; UI shows the native chat over the same agent. Agents without a chat view always use the terminal.",
                 children: _jsx(ModeSwitch, {
                     mode: chatMode,
@@ -39,6 +39,37 @@ function ChatMode({ settings, isMobile, agentChoices, actions }) {
                     testId: "settings-chat-mode"
                 })
             }),
+            !isMobile && _jsx(SettingRow, {
+                title: "Agent on the chat tab",
+                description: 'Show the active agent on the chat pane\'s tab (e.g. "Chat · claude").',
+                children: _jsx(Switch, {
+                    label: "Show the active agent on the chat pane's tab",
+                    testId: "settings-pane-labels",
+                    checked: paneLabels,
+                    onChange: actions.setPaneLabels
+                })
+            }),
+            _jsx(SettingRow, {
+                title: "Enter while the agent is working",
+                description: "Steer puts your message into the running turn; Queue runs it after the turn. Alt/Option+Enter does the other one. Claude and OpenCode have no separate steer, so they always take it their own way. Kept on this device only.",
+                children: _jsx(Select, {
+                    className: settingsClass.select,
+                    testId: "settings-chat-send-while-working",
+                    ariaLabel: "Enter while the agent is working",
+                    value: sendWhileWorking,
+                    onChange: (value) => actions.setSendWhileWorking(value === "queue" ? "queue" : "steer"),
+                    options: [
+                        { value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }
+                    ]
+                })
+            })
+        ]
+    }));
+}
+function Tabs({ settings, isMobile, agentChoices, actions }) {
+    return (_jsxs(SettingsGroup, {
+        title: "Tabs",
+        children: [
             _jsx(SettingRow, {
                 title: "Warn before closing an agent",
                 description: "Ask first when closing a tab that runs an agent. Terminals close without asking.",
@@ -76,25 +107,15 @@ function ChatMode({ settings, isMobile, agentChoices, actions }) {
         ]
     }));
 }
-function Interface({ paneLabels, isMobile, actions }) {
-    // Its only row labels a tab the phone doesn't have.
-    if (isMobile)
-        return null;
-    return (_jsx(SettingsGroup, {
-        title: "Interface",
-        children: _jsx(SettingRow, {
-            title: "Agent on the chat tab",
-            description: 'Show the active agent on the chat pane\'s tab (e.g. "Chat · claude").',
-            children: _jsx(Switch, {
-                label: "Show the active agent on the chat pane's tab",
-                testId: "settings-pane-labels",
-                checked: paneLabels,
-                onChange: actions.setPaneLabels
-            })
-        })
-    }));
-}
 function Browser({ settings, searchEngines, actions }) {
+    // The history is a convenience list, so clearing it asks nothing; the row says it happened for a moment.
+    const [cleared, setCleared] = useState(false);
+    useEffect(() => {
+        if (!cleared)
+            return;
+        const timer = setTimeout(() => setCleared(false), 3000);
+        return () => clearTimeout(timer);
+    }, [cleared]);
     return (_jsxs(SettingsGroup, {
         title: "Browser",
         children: [
@@ -123,56 +144,54 @@ function Browser({ settings, searchEngines, actions }) {
             }),
             _jsx(SettingRow, {
                 title: "Browsing history",
-                description: "Pages suggested in the address bar. Kept on this device only.",
+                description: cleared ? "Cleared." : "Pages suggested in the address bar. Kept on this device only.",
                 children: _jsx("button", {
                     type: "button",
-                    className: settingsClass.select,
+                    className: settingsClass.secondary,
                     "data-testid": "settings-browser-clear-history",
-                    onClick: () => actions.clearBrowsingHistory(),
+                    onClick: () => { actions.clearBrowsingHistory(); setCleared(true); },
                     children: "Clear history"
                 })
             })
         ]
     }));
 }
-function DefaultCwd({ settings, actions }) {
-    const [cwd, setCwd] = useDraft("settings:general:defaultCwd", settings?.defaultCwd ?? "");
+function NewSessions({ settings, actions }) {
+    const saved = settings?.defaultCwd ?? "";
+    const [cwd, setCwd] = useDraft("settings:general:defaultCwd", saved);
     const handleSave = () => {
         const val = cwd.trim();
         setCwd(val);
         actions.updateSettings({ defaultCwd: val === "" ? null : val });
     };
     return (_jsx(SettingsGroup, {
-        title: "Default Working Directory",
-        children: _jsxs("div", {
-            className: "py-3",
+        title: "New sessions",
+        children: _jsxs(SettingRow, {
+            title: "Default folder",
+            description: "Where a new session starts when it has no project. Empty: the folder Perch was started in.",
             children: [
-                _jsxs("div", {
-                    className: settingsClass.addRow,
-                    children: [
-                        _jsx("input", {
-                            type: "text",
-                            className: settingsClass.inputWide,
-                            placeholder: "/path/to/your/project",
-                            value: cwd,
-                            onChange: (e) => setCwd(e.target.value)
-                        }),
-                        _jsx("button", {
-                            type: "button",
-                            className: settingsClass.primary,
-                            onClick: handleSave,
-                            children: "Save"
-                        })
-                    ]
+                _jsx("input", {
+                    type: "text",
+                    className: cn(settingsClass.input, "w-[16rem] flex-none"),
+                    placeholder: "/path/to/your/project",
+                    "aria-label": "Default folder",
+                    "data-testid": "settings-default-cwd",
+                    value: cwd,
+                    onChange: (e) => setCwd(e.target.value),
+                    onKeyDown: (e) => e.key === "Enter" && handleSave()
                 }),
-                _jsx("p", {
-                    className: settingsClass.muted,
-                    children: "Used as the cwd for new sessions. Leave empty to use the server process directory."
+                _jsx("button", {
+                    type: "button",
+                    className: settingsClass.primary,
+                    "data-testid": "settings-default-cwd-save",
+                    disabled: cwd.trim() === saved,
+                    onClick: handleSave,
+                    children: "Save"
                 })
             ]
         })
     }));
 }
 export default function GeneralSettings(props) {
-    return _jsxs(_Fragment, { children: [_jsx(ChatMode, { ...props }), _jsx(Interface, { ...props }), _jsx(Browser, { ...props }), _jsx(DefaultCwd, { ...props })] });
+    return _jsxs(_Fragment, { children: [_jsx(Chat, { ...props }), _jsx(Tabs, { ...props }), _jsx(Browser, { ...props }), _jsx(NewSessions, { ...props })] });
 }

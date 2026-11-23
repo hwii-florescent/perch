@@ -31,6 +31,8 @@ function button(label: string, scope: ParentNode = document) {
   expect(found).toBeDefined();
   return found!;
 }
+/** The agent's on/off switch: clicking it asks for the other state. */
+const toggle = () => document.querySelector<HTMLInputElement>('[role="switch"][aria-label="OpenCode enabled"]')!;
 function click(node: Element) { act(() => { (node as HTMLElement).click(); }); }
 function render(picker = false) {
   act(() => root.render(<><AgentCatalog />{picker && <AgentPicker hostId="local" testIdPrefix="new-session-agent" value="" onChange={() => {}} />}</>));
@@ -54,11 +56,12 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-it.each([false, undefined])("prompts for a missing harness (enabled=%s) and can cancel without changing preferences", (enabled) => {
-  setCatalog({ ...missing, enabled });
+// An agent whose `enabled` was never set already counts as on, so only an explicit off has a switch to turn on.
+it("prompts for a missing harness that is off and can cancel without changing preferences", () => {
+  setCatalog({ ...missing, enabled: false });
   render();
-  click(button("Enabled"));
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("OpenCode isn’t installed on this host");
+  click(toggle());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("OpenCode isn’t installed on this computer");
   expect(fetch).not.toHaveBeenCalled();
   expect(openExternal).not.toHaveBeenCalled();
   click(button("Cancel"));
@@ -69,7 +72,7 @@ it.each([false, undefined])("prompts for a missing harness (enabled=%s) and can 
 
 it("opens setup only on confirmation; enabling cannot put a missing harness in the picker", () => {
   render(true);
-  click(button("Enabled"));
+  click(toggle());
   click(button("Enable & open setup"));
   expect(openExternal).toHaveBeenCalledExactlyOnceWith(missing.homepageUrl);
   expect(fetch).toHaveBeenCalledExactlyOnceWith("local", { providerId: "opencode", enabled: true });
@@ -89,10 +92,10 @@ it("opens setup only on confirmation; enabling cannot put a missing harness in t
 it("enables installed harnesses and disables missing ones without an installation prompt", () => {
   setCatalog({ ...missing, available: true });
   render();
-  click(button("Enabled"));
+  click(toggle());
   expect(fetch).toHaveBeenLastCalledWith("local", { providerId: "opencode", enabled: true });
   act(() => setCatalog({ ...missing, enabled: true }));
-  click(button("Disabled"));
+  click(toggle());
   expect(fetch).toHaveBeenLastCalledWith("local", { providerId: "opencode", enabled: false });
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(openExternal).not.toHaveBeenCalled();
@@ -101,7 +104,7 @@ it("enables installed harnesses and disables missing ones without an installatio
 it.each([undefined, "javascript:alert(1)"])("offers manual installation when there is no safe setup URL (%s)", (homepageUrl) => {
   setCatalog({ ...missing, homepageUrl });
   render();
-  click(button("Enabled"));
+  click(toggle());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("then choose Refresh");
   click(button("Enable anyway"));
   expect(fetch).toHaveBeenCalledExactlyOnceWith("local", { providerId: "opencode", enabled: true });
@@ -112,7 +115,7 @@ it("names the selected remote host and never enables the local harness instead",
   usePerchStore.setState({ activeHostId: "remote" });
   setCatalog(missing, "remote");
   render();
-  click(button("Enabled"));
+  click(toggle());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("OpenCode isn’t installed on Build host");
   click(button("Enable & open setup"));
   expect(fetch).toHaveBeenCalledExactlyOnceWith("remote", { providerId: "opencode", enabled: true });
@@ -120,13 +123,13 @@ it("names the selected remote host and never enables the local harness instead",
 
 it("dismisses an unconfirmed installation request on disconnect or host change", () => {
   render();
-  click(button("Enabled"));
+  click(toggle());
   act(() => usePerchStore.setState({ connected: false }));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   act(() => usePerchStore.setState({ connected: true }));
   fetch.mockClear();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  click(button("Enabled"));
+  click(toggle());
   const select = document.querySelector('[role="combobox"][aria-label="Agent host"]')!;
   act(() => { (select as HTMLElement).click(); });
   act(() => { document.querySelector<HTMLElement>('[role="option"][data-value="remote"]')!.click(); });

@@ -2073,12 +2073,12 @@ declare module "@perch/sdk" {
   export function useSettingsQuery(): string;
   /** (1.8) A Settings block: a quiet heading above one rounded card. It is Perch's own, so the Settings search
    * filters a copy's rows (and hides a group with none). */
-  export function SettingsGroup(props: { title?: string; children: ReactNode; testId?: string; ariaLabel?: string }): ReactElement;
+  export function SettingsGroup(props: { title?: string; /** A line under the title that says what the group is for. */ description?: ReactNode; children: ReactNode; testId?: string; ariaLabel?: string }): ReactElement;
   /** (1.8) One setting in a card: label and description on the left, the control on the right. While the person
    * searches Settings it renders only if its `title` or a text `description` matches. */
   export function SettingRow(props: { title: string; description?: ReactNode; children?: ReactNode; testId?: string }): ReactElement | null;
   /** (1.8) Perch's on/off switch (a checkbox with `role="switch"`). */
-  export function Switch(props: { checked: boolean; onChange(checked: boolean): void; testId?: string; label: string }): ReactElement;
+  export function Switch(props: { checked: boolean; onChange(checked: boolean): void; testId?: string; label: string; disabled?: boolean }): ReactElement;
   /** (1.8) Perch's UI / CLI switch. */
   export function ModeSwitch(props: { mode: "ui" | "cli"; onChange(mode: "ui" | "cli"): void; testId?: string; disabled?: boolean }): ReactElement;
   /** (1.8) A QR code for `text`, black on white with a quiet zone whatever the theme (scanners need it). */
@@ -2134,16 +2134,19 @@ declare module "@perch/sdk" {
   /** `stock:settings-general`: the chat mode, interface and browser rows, and the default working directory. */
   export interface GeneralSettingsProps {
     settings: PerchSettings | null;
-    /** A phone-width screen: the preview-tabs row and the Interface group do not apply. */
+    /** A phone-width screen: the preview-tabs and chat-tab rows do not apply. */
     isMobile: boolean;
     /** The agents a click on an empty workspace can start. */
     agentChoices: { id: string; label: string }[];
     searchEngines: { id: string; label: string }[];
     /** Show the active agent on the chat pane's tab (kept on this device). */
     paneLabels: boolean;
+    /** What Enter does while the agent works (kept on this device). */
+    sendWhileWorking: "steer" | "queue";
     actions: {
       updateSettings(change: SettingsChange): void;
       setPaneLabels(on: boolean): void;
+      setSendWhileWorking(mode: "steer" | "queue"): void;
       clearBrowsingHistory(): void;
     };
   }
@@ -2153,6 +2156,8 @@ declare module "@perch/sdk" {
     settings: PerchSettings | null;
     /** Every theme the person can pick, built in and their own. */
     themes: string[];
+    /** The light ones among `themes`; the rest are dark. */
+    lightThemes: string[];
     /** Chat text sizes (kept on this device) and the one in use. */
     chatTextSizes: { value: string; label: string }[];
     chatTextSize: string;

@@ -6,13 +6,14 @@ export const SettingsQuery = createContext("");
 const has = (text: unknown, q: string) => typeof text === "string" && text.toLowerCase().includes(q);
 
 /** A settings page block: a quiet heading (omitted when the page title says it) above one rounded card. */
-export function SettingsGroup({ title, children, testId, ariaLabel }: { title?: string; children: ReactNode; testId?: string; ariaLabel?: string }) {
+export function SettingsGroup({ title, description, children, testId, ariaLabel }: { title?: string; description?: ReactNode; children: ReactNode; testId?: string; ariaLabel?: string }) {
   const q = useContext(SettingsQuery);
   const titled = q !== "" && has(title, q);
   return (
     // While searching, a group with no matching row (and no matching title) hides itself.
     <section className={q && !titled ? "mb-8 not-has-[[data-setting-row]]:hidden" : "mb-8"} data-testid={testId} aria-label={ariaLabel}>
-      {title && <h3 className="m-0 mb-3 text-[0.9rem] font-medium text-fg">{title}</h3>}
+      {title && <h3 className={`m-0 text-[0.9rem] font-medium text-fg ${description ? "mb-1" : "mb-3"}`}>{title}</h3>}
+      {description && <p className="m-0 mb-3 text-[0.8rem] text-subtext-0">{description}</p>}
       <div className="rounded-ui bg-surface-0 px-4">
         <SettingsQuery.Provider value={titled ? "" : q}>{children}</SettingsQuery.Provider>
       </div>

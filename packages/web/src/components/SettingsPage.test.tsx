@@ -336,3 +336,42 @@ it("lists the sections by how often they are used, finds Keyboard and Hosts rows
     host.remove();
   }
 });
+
+it("groups General by what it changes, saves the default folder only when it differs, and moves Enter-while-working out of Appearance", async () => {
+  window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;
+  const updateSettings = vi.fn();
+  usePerchStore.setState({ settingsOpen: true, settings: { theme: "perch", defaultCwd: "/work" } as never, fetchSettings: vi.fn(), fetchHosts: vi.fn(), updateSettings });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const type = async (box: HTMLInputElement, value: string) => {
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, value); box.dispatchEvent(new Event("input", { bubbles: true })); });
+  };
+  const titles = () => [...host.querySelectorAll("h3")].map((title) => title.textContent);
+  try {
+    await act(async () => root.render(<SettingsPage />));
+    expect(titles()).toEqual(["Chat", "Tabs", "Browser", "New sessions"]);
+    expect(host.textContent).toContain("View for agent tabs");
+    expect(host.querySelector('[data-testid="settings-chat-send-while-working"]')).not.toBeNull();
+    const save = host.querySelector<HTMLButtonElement>('[data-testid="settings-default-cwd-save"]')!;
+    const folder = host.querySelector<HTMLInputElement>('[data-testid="settings-default-cwd"]')!;
+    expect(folder.getAttribute("aria-label")).toBe("Default folder");
+    expect(save.disabled).toBe(true);
+    await type(folder, "/other");
+    expect(save.disabled).toBe(false);
+    await act(async () => save.click());
+    expect(updateSettings).toHaveBeenCalledWith({ defaultCwd: "/other" });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-appearance"]')!.click());
+    expect(host.querySelector('[data-testid="settings-chat-send-while-working"]')).toBeNull();
+    expect(titles()).toEqual(["Theme", "Chat", "Layout"]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-terminal"]')!.click());
+    const scrollback = host.querySelector<HTMLInputElement>('[data-testid="settings-terminal-scrollback"]')!;
+    expect(scrollback.getAttribute("aria-label")).toBe("Scrollback lines");
+    await type(scrollback, "5");
+    expect(host.textContent).toContain("Enter a whole number from 100 to 100000");
+    expect(host.textContent).not.toContain("Remote file drops");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
