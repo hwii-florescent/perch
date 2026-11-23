@@ -309,8 +309,8 @@ struct AppState {
     /// Running/blocked sessions silent for 30 minutes (`stale_sessions`).
     /// Recomputed every second by `spawn_agent_lifecycle_task`.
     stale_sessions: Arc<Mutex<HashSet<String>>>,
-    /// Run terminals whose process is confirmed gone (`exited_runs`), refreshed with the above.
-    exited_runs: Arc<Mutex<HashSet<String>>>,
+    /// What is confirmed of each Run terminal's process (`run_states`), refreshed with the above.
+    run_states: Arc<Mutex<HashMap<String, crate::protocol::RunState>>>,
     /// Local session ids already `mark_cli_activity`'d in the DB this process
     /// lifetime — dedupes the DB write + `notify_session_updated` so a
     /// CLI-attached terminal's `terminal.input` (fires on every keystroke)
@@ -630,7 +630,7 @@ pub async fn run(
         unseen_sessions: Arc::new(Mutex::new(HashSet::new())),
         blocked_sessions: Arc::new(Mutex::new(HashSet::new())),
         stale_sessions: Arc::new(Mutex::new(HashSet::new())),
-        exited_runs: Arc::new(Mutex::new(HashSet::new())),
+        run_states: Arc::new(Mutex::new(HashMap::new())),
         cli_active_sessions: Arc::new(Mutex::new(HashSet::new())),
         cli_title_buffers: Arc::new(Mutex::new(HashMap::new())),
         workspace_git: Arc::new(Mutex::new(HashMap::new())),
@@ -1621,7 +1621,7 @@ fn spawn_agent_lifecycle_task(state: AppState) {
             let _operation = state.agent_operation_lock.lock().unwrap();
             let snapshots = state.agent_runtime.lifecycle().list();
             refresh_stale_sessions(&state, &snapshots);
-            refresh_exited_runs(&state, &snapshots);
+            refresh_run_states(&state, &snapshots);
             agent_mail::tell_leads_of_quiet_children(&state, &snapshots);
             seen.retain(|key, _| snapshots.iter().any(|snapshot| &snapshot.key == key));
             for snapshot in snapshots {
@@ -1653,12 +1653,14 @@ fn spawn_agent_lifecycle_task(state: AppState) {
     });
 }
 
-/// Repaint the Run terminals whose confirmed exit just changed.
-fn refresh_exited_runs(state: &AppState, snapshots: &[crate::agent_fleet::AgentSnapshot]) {
-    let next = session::exited_runs(snapshots);
-    let previous = std::mem::replace(&mut *state.exited_runs.lock().unwrap(), next.clone());
-    for session_id in previous.symmetric_difference(&next) {
-        notify_session_updated(state, session_id);
+/// Repaint the Run terminals whose confirmed state just changed.
+fn refresh_run_states(state: &AppState, snapshots: &[crate::agent_fleet::AgentSnapshot]) {
+    let next = session::run_states(snapshots);
+    let previous = std::mem::replace(&mut *state.run_states.lock().unwrap(), next.clone());
+    for session_id in previous.keys().chain(next.keys()) {
+        if previous.get(session_id) != next.get(session_id) {
+            notify_session_updated(state, session_id);
+        }
     }
 }
 
@@ -2586,7 +2588,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     let event_unseen = app.unseen_sessions.clone();
     let event_blocked = app.blocked_sessions.clone();
     let event_stale = app.stale_sessions.clone();
-    let event_exited = app.exited_runs.clone();
+    let event_run_states = app.run_states.clone();
     let event_runtime = app.agent_runtime.clone();
     let event_task = tokio::spawn(async move {
         loop {
@@ -2606,21 +2608,21 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                     let unseen = event_unseen.lock().unwrap();
                     let blocked = event_blocked.lock().unwrap();
                     let stale = event_stale.lock().unwrap();
-                    let exited = event_exited.lock().unwrap();
+                    let run_states = event_run_states.lock().unwrap();
                     let summary = build_session_summary(
                         row,
                         &running,
                         &unseen,
                         &blocked,
                         &stale,
-                        &exited,
+                        &run_states,
                         &event_runtime,
                     );
                     drop(running);
                     drop(unseen);
                     drop(blocked);
                     drop(stale);
-                    drop(exited);
+                    drop(run_states);
                     if event_out_tx
                         .send(ServerMessage::SessionUpdated { session: summary })
                         .is_err()
@@ -3370,7 +3372,7 @@ mod session_viewer_filter_tests {
                 workspace_id: None,
                 parent_session_id: None,
                 inbound_mode: None,
-                exited: false,
+                run_state: None,
             },
         };
         let workspace_git = ServerMessage::WorkspaceGit {

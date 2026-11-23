@@ -798,8 +798,9 @@ export interface SessionSummary {
   projectId?: string;
   /** Stable durable workspace association, absent for old remote peers. */
   workspaceId?: string;
-  /** A Run terminal (`workspace.run.v1`) whose process perchd confirmed gone. Absent while it runs or when unknown. */
-  exited?: boolean;
+  /** A Run terminal's process (`workspace.run.v1`): `running` only while the lifecycle confirms it, `exited` only on a
+   * confirmed exit, `unknown` otherwise. Absent for other sessions and older cores. */
+  runState?: "running" | "exited" | "unknown";
 }
 
 /** A single directory entry returned by `fs.browse`. Directories only — the

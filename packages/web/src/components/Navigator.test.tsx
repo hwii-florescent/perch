@@ -133,15 +133,16 @@ it("offers the project's saved commands after >, confirms before running one, an
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("a project saves at most 20 commands");
 });
 
-it("shows each Run terminal as running until the core confirms it exited", async () => {
+it("shows each Run terminal as running, exited or unknown only as the core confirms", async () => {
   await act(async () => usePerchStore.setState({
     serverInfo: { capabilities: ["fs.search", "workspace.run.v1"] } as never,
-    sessions: [session("run-live"), session("run-done", { exited: true }), session("shell")] as never,
+    sessions: [session("run-live", { runState: "running" }), session("run-done", { runState: "exited" }), session("run-lost", { runState: "unknown" }), session("shell")] as never,
   }));
   expect(document.querySelector('[data-testid="navigator-run-state-shell"]')).toBeNull();
   type(">");
   expect(text("navigator-run-state-run-live")).toBe("Running");
   expect(text("navigator-run-state-run-done")).toBe("Exited");
+  expect(text("navigator-run-state-run-lost")).toBe("Unknown");
   expect(document.querySelector('[data-testid="navigator-row-shell"]')).toBeNull();
   type("");
   expect(text("navigator-run-state-run-done")).toBe("Exited");

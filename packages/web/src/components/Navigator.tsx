@@ -18,8 +18,6 @@ export interface NavigatorProps {
 }
 
 const EMPTY: string[] = [];
-/** The id prefix of the session `workspace.run` makes (`server/session.rs`). */
-const RUN_SESSION_PREFIX = "run-";
 
 export function Navigator({ open, onClose }: NavigatorProps) {
   const sessions = usePerchStore((s) => s.sessions);
@@ -51,7 +49,7 @@ export function Navigator({ open, onClose }: NavigatorProps) {
   const props = {
     open, onClose, connected, supportsSearch, supportsRecent, supportsRun, supportsSavedCommands, savedCommands, search,
     currentSessionId: sessionId,
-    sessions: sessions.map((s) => ({ id: s.id, title: s.title, cwd: s.cwd, hostId: s.hostId, createdAt: s.createdAt, state: sessionDotState(s), ...(s.id.startsWith(RUN_SESSION_PREFIX) ? { run: s.exited ? "exited" as const : "running" as const } : {}) })),
+    sessions: sessions.map((s) => ({ id: s.id, title: s.title, cwd: s.cwd, hostId: s.hostId, createdAt: s.createdAt, state: sessionDotState(s), ...(s.runState ? { run: s.runState } : {}) })),
     workspace: workspace ? { id: workspace.id, path: workspace.path } : null,
     agents: (catalog?.manifests ?? [])
       .filter((entry) => entry.available && entry.enabled !== false && entry.supportedModes.includes("cli") && entry.capabilities.includes("interactiveTerminal"))

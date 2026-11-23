@@ -466,10 +466,10 @@ pub struct SessionSummary {
     /// deliver or discard) or `refuse`. Absent means it accepts them. Older peers omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbound_mode: Option<String>,
-    /// A Run terminal (`workspace.run.v1`) whose process perchd has confirmed gone; absent while it
-    /// runs or when that is not known. Older peers omit it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub exited: bool,
+    /// What is confirmed of a Run terminal's process (`workspace.run.v1`); absent for any other session
+    /// and from older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_state: Option<RunState>,
     /// Where a local terminal's shell is now (follows `cd`), and that
     /// directory's git branch (absent outside a repo). the Files/Git
     /// drawer follows these; other peers omit them.
@@ -827,6 +827,17 @@ pub struct ProjectSummary {
     /// started without a project run. Absent from older cores.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quickchat: bool,
+}
+
+/// A Run terminal's process as confirmed by the lifecycle: `running` only while it is Working, Blocked,
+/// Done, Idle or Sleeping, `exited` only on a confirmed exit, `unknown` for anything else (reconnecting,
+/// error, no snapshot). Unknown is neither alive nor exited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunState {
+    Running,
+    Exited,
+    Unknown,
 }
 
 /// Lifecycle state accepted on the wire. Keeping this as an enum prevents a
