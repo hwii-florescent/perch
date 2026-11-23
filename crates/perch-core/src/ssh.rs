@@ -259,10 +259,11 @@ pub fn tunnel_args(
         ]
         .map(String::from),
     );
+    // BSD sleep (a macOS host) has no `infinity`; every sleep takes a whole number of seconds.
     args.push(if forward_agent {
-        r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec sleep infinity"#
+        r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec sleep 2147483647"#
     } else {
-        "exec sleep infinity"
+        "exec sleep 2147483647"
     }
     .into());
     Ok(args)
@@ -749,6 +750,25 @@ mod tests {
         assert!(no_cli.missing().unwrap().contains("claude or codex"));
     }
 
+    /// The tunnel lives as long as its remote command, so that command must wait under any
+    /// POSIX sleep: `sleep infinity` exits at once with BSD sleep, as on a macOS host.
+    #[test]
+    fn the_tunnel_command_keeps_running_under_this_machines_sleep() {
+        let command = tunnel_args("box", 4000, 7788, false)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", &command])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let still_running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(still_running, "{command} exited at once");
+    }
+
     /// Agent forwarding is the host's choice, never a default; host keys are always checked.
     #[test]
     fn the_tunnel_forwards_the_agent_only_when_the_host_opted_in() {
@@ -757,7 +777,7 @@ mod tests {
             .iter()
             .any(|a| a == "-A" || a.contains("ForwardAgent")));
         assert!(!plain.iter().any(|a| a.contains("SSH_AUTH_SOCK")));
-        assert_eq!(plain.last().unwrap(), "exec sleep infinity");
+        assert_eq!(plain.last().unwrap(), "exec sleep 2147483647");
         assert!(agent_socket_export(false).is_empty());
         let forwarded = tunnel_args("box", 4000, 7788, true).unwrap();
         assert_eq!(forwarded[0], "-A");

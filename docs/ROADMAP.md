@@ -65,17 +65,23 @@ reading before retrying. Remote inventory stays visibly stale while offline.
 An actual Linux resource/core-restart probe passed; this is **not full D3**
 ([evidence](evidence/remote-workspace-2026-10-23.md)).
 
+Owned remote runtimes landed too: persistent shells, provider terminals, their leases and Run
+run in the remote's perchd, relayed by the hub only to a host that advertises `runtime.relay.v1`.
+Mutations go once, keys are never queued, a reconnect re-attach names the incarnation it expects
+and can only attach, and an uncertain close or stop is settled by a read. Remote background
+worktree jobs and remote media/downloads (`fs.content.v1`) relay per host; a lost save
+acknowledgement is settled by reading the file. Loopback: `e2e/remote-runtime.spec.ts` RR1-RR7.
+Over real OpenSSH (a localhost sshd, macOS at both ends) the tunnel, auto-start, a dropped
+tunnel, a hub restart and an in-flight close were probed; the probe found and fixed a tunnel that
+never stayed up on a macOS host ([evidence](evidence/remote-runtime-2026-11.md)).
+
 Remaining:
 
-- Complete persistent owned-shell/provider-runtime routing and incarnation/
-  uncertain start/stop reconciliation. No blind mutation retry, queued
-  keystrokes, duplicate launch or local fallback; test lost save acknowledgements.
-- Relay remote background worktree jobs (synchronous worktree operations work).
-- Add bounded authenticated remote media/download transport. It is explicitly
-  unavailable today; OS-default opening remains local-only.
 - Consent-based compatible-runtime install/update; preserve running execution.
 - Prove D3 on an explicitly authorized actual Linux host, including cleanup.
-  No host means blocked evidence, not a loopback substitute.
+  No host means blocked evidence, not a loopback or localhost-SSH substitute.
+- Relay attention (item 5). A remote session that has neither messages nor CLI activity is not in
+  its host's session list, so the hub has no route for it after a reconnect until it runs something.
 
 Start: `crates/perch-core/src/hub.rs`, `ssh.rs`,
 `packages/web/src/surfaceSync.ts`, `e2e/remote-git.spec.ts`.
@@ -111,17 +117,20 @@ Give execution a visible terminal owner. Cancel creates nothing. Do not paste
 into a busy agent/shell, auto-run repository configuration or infer arbitrary
 commands from filenames. A scheduler is not needed for alpha.
 
-Implemented, **local only**: `> command` in Navigator confirms host,
+Implemented, locally and on a remote workspace: `> command` in Navigator confirms host,
 folder and command, then `workspace.run.v1` starts a NEW owned terminal (the
 command is one positional argument of a wrapper shell, never PTY input). The
 request id is a durable one-shot admission (`workspace_runs`), so a lost reply,
 core crash or deleted tab never re-runs it; an unknown outcome is reported, not
-retried. Remote hosts are refused until owned remote runtimes exist (item 1).
+retried. On a remote workspace the hub forwards the request id unchanged, so the host's own
+admission makes it one-shot there too, and a lost reply is settled by the host's session list;
+`remote-runtime.spec.ts` RR6 checks the one-shot rule through a loopback hub.
 Saved project commands live in the project's `settings.commands` (`project.commands`,
 `project.commands.v1`; at most 20, each a Run-valid line): `>` lists them, Enter asks the same
 confirmation, and nothing runs until it is accepted. `SessionSummary.runState` is `running`
 only while the lifecycle confirms a `run-*` terminal's process, `exited` only on a confirmed exit and
-`unknown` otherwise (reconnecting, error, no snapshot); Navigator labels each Running, Exited or Unknown. Remaining: remote Run.
+`unknown` otherwise (reconnecting, error, no snapshot); Navigator labels each Running, Exited or Unknown. Remote Run
+over a real host is D3's to prove.
 
 ### Also landed: place history and command marks
 

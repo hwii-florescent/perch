@@ -903,7 +903,7 @@ impl HubManager {
         //    element as a separate argv entry — no local shell involved):
         //      ssh -A -L <lp>:127.0.0.1:<rp> \
         //          -o ExitOnForwardFailure=yes -o ConnectTimeout=10 -o BatchMode=yes <host> \
-        //          "mkdir -p ~/.ssh; ln -sf \"$SSH_AUTH_SOCK\" ~/.ssh/perch_auth_sock; exec sleep infinity"
+        //          "mkdir -p ~/.ssh; ln -sf \"$SSH_AUTH_SOCK\" ~/.ssh/perch_auth_sock; exec sleep 2147483647"
         tracing::info!(
             "[hub] {}: starting SSH tunnel (agent forwarded: {}) :{}→{}:{}",
             host.id,

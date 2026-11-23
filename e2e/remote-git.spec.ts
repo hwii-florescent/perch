@@ -132,6 +132,8 @@ test.describe("Remote host git and worktrees", () => {
     const status = page.locator('[data-testid="git-status"]');
     await expect(status).toContainText("1 changed path", { timeout: 20000 });
     await expect(status).toContainText("remote-change.txt");
+    // The menu opens the review in the drawer: narrow, it shows the diff and keeps the changes list behind its header toggle.
+    await page.getByTestId("workspace-git-review").getByRole("button", { name: "Show files" }).click();
     await status.getByLabel("Select all changed paths").check();
     await status.getByRole("button", { name: "Stage selected" }).click();
     await expect.poll(() => sh("git diff --cached --name-only"), { timeout: 10000 }).toContain("remote-change.txt");
@@ -152,8 +154,12 @@ test.describe("Remote host git and worktrees", () => {
     await expect(popover.locator('[data-testid="worktree-start-input"]')).toBeVisible();
     await expect(popover.locator('[data-testid="worktree-new-branch"]')).toHaveCount(0);
     await popover.locator('[data-testid="worktree-create-submit"]').click();
+    // The remote relays `worktree.job`, so the create runs in the background and the popover closes: reopen it to read the list.
     const entry = popover.locator(".worktree-menu__entry").filter({ has: page.locator(".worktree-menu__entry-branch", { hasText: "remote-task" }) });
-    await expect(entry).toBeVisible({ timeout: 30000 });
+    await expect(async () => {
+      if (!(await popover.isVisible())) await row.locator(`[data-testid="worktree-menu-${HOST_ID}-${FIXTURE}"]`).click();
+      await expect(entry).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 30000 });
     const checkout = path.join(WORKTREES_ROOT, "remote-task");
     sh('git commit -q --allow-empty -m "remote only work"', checkout);
 
