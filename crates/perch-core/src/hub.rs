@@ -74,7 +74,7 @@ struct RemoteInfo {
 /// Capability families relayed through this hub. Metadata/files/surfaces use
 /// qualified identities and connection-scoped correlation in `workspace`;
 /// legacy Git/worktree entry points also accept explicit hostId + cwd.
-/// Media, background jobs, attention and unverified runtime families stay off.
+/// Attention and unverified families stay off; runtimes come with `runtime.relay.v1` below.
 /// ponytail: an allow-list; widen it as each family is verified remotely.
 const RELAYED_CAPABILITIES: &[&str] = &[
     "worktree.startFrom",
