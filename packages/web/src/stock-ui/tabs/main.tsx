@@ -76,10 +76,14 @@ const sessionTip = (tab: TabInfo, host: string | undefined) =>
   [tab.title || "New session", tab.path && formatPath(tab.path), host, tab.activity && STATE_WORD[tab.activity]].filter(Boolean).join("\n");
 
 /** What a tab's button shows: the icon, then its name with the line's quiet × (`room`: space for a stack's count). */
-function TabFace({ icon, state, room, children }: { icon: ReactNode; state: TabState; room?: boolean; children: ReactNode }) {
+/** A tab's icon, then its name. While the person holds the tab keys' modifiers, the key that jumps to the tab
+ * (`shortcut`) stands where the icon was, so nothing moves. */
+function TabFace({ icon, state, room, shortcut, children }: { icon: ReactNode; state: TabState; room?: boolean; shortcut?: string; children: ReactNode }) {
   return (
     <>
-      <span className={ICON} aria-hidden="true">{icon}</span>
+      {shortcut
+        ? <kbd className={cn(ICON, "min-w-[14px] justify-center text-[11px] leading-none font-semibold text-accent tabular-nums [font-family:inherit]")} data-testid="tab-shortcut" aria-label={`Jump to tab: ${shortcut}`}>{shortcut}</kbd>
+        : <span className={ICON} aria-hidden="true">{icon}</span>}
       <span className={REST}>
         {children}
         {room && <span className="w-[1.5rem] shrink-0" aria-hidden="true" />}
@@ -229,7 +233,7 @@ export default function TabBar() {
             setRenameValue(tab.title || "");
           }}
         >
-          <TabFace icon={<AgentIcon provider={tab.provider} size={14} />} state={state} room={!!stack && (!stack.open || stack.first)}>
+          <TabFace icon={<AgentIcon provider={tab.provider} size={14} />} state={state} room={!!stack && (!stack.open || stack.first)} shortcut={tab.shortcut}>
           {renamingId === tab.id ? (
             <input
               ref={renameInputRef}
@@ -390,7 +394,7 @@ function ResourceTab({ tab, tabShape, dragging, separated }: {
           openMenu(id, e.clientX, e.clientY);
         }}
       >
-        <TabFace icon={browser ? <PageIcon icon={tab.icon} fallback={<BrowserIcon />} /> : review ? <ReviewIcon /> : <FileIcon />} state={state}>
+        <TabFace icon={browser ? <PageIcon icon={tab.icon} fallback={<BrowserIcon />} /> : review ? <ReviewIcon /> : <FileIcon />} state={state} shortcut={tab.shortcut}>
           <span className={cn("min-w-0 flex-1 truncate", tab.preview && "italic")}>{tab.label}</span>
           {tab.dirty && <span className="shrink-0 text-subtext-0" aria-label="unsaved changes">●</span>}
         </TabFace>

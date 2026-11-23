@@ -58,7 +58,7 @@ import { glass, TAP_BUTTON } from "./components/ui/glass";
 import { menuDivider, menuItem, menuPanel } from "./components/ui/menu";
 import { inboundMenuItems } from "./inbound";
 import { IS_MAC, formatCombo } from "./keyCombo";
-import { keybindEntries, shortcutFor as hostShortcutFor, shortcutLabel as hostShortcutLabel, type ShortcutContext } from "./keybinds";
+import { keybindEntries, shortcutFor as hostShortcutFor, shortcutLabel as hostShortcutLabel, useTabShortcutHints, type ShortcutContext } from "./keybinds";
 import { useAgentChoices as useHostAgentChoices } from "./components/AgentPicker";
 import { cn } from "./lib/cn";
 import { InstanceContext, notifyInstance, registerHostModule, SDK_VERSION, trackOperation } from "./mod-runtime";
@@ -253,6 +253,7 @@ export function useWorkspaceTabs(): Sdk.WorkspaceTabs {
   const ws = effectiveWorkspace(nav);
   const project = effectiveActiveProject(nav);
   const entries = workspaceTabs(nav, fileTabs);
+  const hints = useTabShortcutHints(entries.length);
   const fileShown = activeFile !== null && entries.some((entry) => entry.id === activeFile);
   const states = tabPaneStates(sets, entries.map((entry) => entry.id), fileShown ? activeFile : sessionId, zoomedId);
   const dirtyKeys = new Set(dirty ? dirty.split("\n") : []);
@@ -261,7 +262,10 @@ export function useWorkspaceTabs(): Sdk.WorkspaceTabs {
     cwd: ws?.path ?? project?.cwd ?? null,
     workspace: ws ? { id: ws.id, path: ws.path } : null,
     activeId: fileShown ? activeFile : sessionId,
-    tabs: entries.map((entry) => tabInfo(entry, states.get(entry.id) ?? "hidden", dirtyKeys, pages, providers)),
+    tabs: entries.map((entry, at) => {
+      const info = tabInfo(entry, states.get(entry.id) ?? "hidden", dirtyKeys, pages, providers);
+      return hints[at] ? { ...info, shortcut: hints[at] } : info;
+    }),
     tabShape,
     draggingId,
   };

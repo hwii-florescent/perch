@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
-import { SHORTCUTS, bindableCombo, registerCommand, effectiveSpec, keybindEntries, shortcutsBoundTo, shortcutFor, terminalKeyHandler, useLeaderKey, nestShortcutHints, useNestShortcutHints, shortcutAppliesTo } from "./keybinds";
+import { SHORTCUTS, bindableCombo, registerCommand, effectiveSpec, keybindEntries, shortcutsBoundTo, shortcutFor, terminalKeyHandler, useLeaderKey, nestShortcutHints, tabShortcutHints, useNestShortcutHints, shortcutAppliesTo } from "./keybinds";
 import { IS_MAC, comboMatches, formatCombo, normalizeCombo, parseCombo, recordCombo } from "./keyCombo";
 import { usePerchStore } from "./store";
 
@@ -115,6 +115,20 @@ it("shows nest hints only for the held shortcut modifiers, including overrides",
     usePerchStore.setState({ settings: { keybindings: { "nests.jump1": "", "nests.jump2": "ctrl+shift+f2", "nests.jump3": "cmd+3" } } as never });
     expect(nestShortcutHints(held, true).slice(0, 3)).toEqual([null, "F2", null]);
     expect(nestShortcutHints({ ...held, ctrlKey: false, shiftKey: false, metaKey: true }, true)[2]).toBe("3");
+  } finally {
+    usePerchStore.setState({ settings: previous });
+  }
+});
+
+it("shows tab hints while the tab keys' modifiers are held: the first eight, then the last of a longer strip", () => {
+  const cmd = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: true };
+  const previous = usePerchStore.getState().settings;
+  try {
+    usePerchStore.setState({ settings: { keybindings: {} } as never });
+    expect(tabShortcutHints(cmd, 3, true)).toEqual(["1", "2", "3"]);
+    expect(tabShortcutHints(cmd, 10, true)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", null, "9"]);
+    expect(tabShortcutHints({ ...cmd, shiftKey: true }, 3, true)).toEqual([null, null, null]);
+    expect(tabShortcutHints(null, 2, true)).toEqual([null, null]);
   } finally {
     usePerchStore.setState({ settings: previous });
   }

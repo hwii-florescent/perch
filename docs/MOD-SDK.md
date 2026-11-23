@@ -292,7 +292,8 @@ tells one copy's values apart. Values are kept in memory only.
   (`session`, `file`, `review`, `browser`, `mod`), `label`, `state` (`focused`,
   `visible` in a split, `hidden`), and per kind the agent (`provider`,
   `activity`), a sub-session's lead (`parentId`: with the lead in the strip it is
-  in the lead's stack), unsaved changes (`dirty`), `preview`, a page's `url`/`icon`.
+  in the lead's stack), unsaved changes (`dirty`), `preview`, a page's `url`/`icon`,
+  and `shortcut`, the key that jumps to it, while the tab keys' modifiers are held.
 - `runCommand(command, args)` runs a typed app command (`perch mod commands`),
   the same path keys and `perch mod do` use. A strip or a pane acts on one tab
   by id, shown or not: `tab.select`, `tab.close` (a session through the same

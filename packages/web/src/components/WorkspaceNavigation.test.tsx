@@ -257,6 +257,20 @@ it("workspace hints match jump targets and temporarily reveal collapsed projects
   expect(JSON.parse(localStorage.getItem("perch.sidebar.collapsedProjects")!)).toEqual(["project"]);
 });
 
+it("holding the tab keys' modifiers numbers the strip's tabs in place of their icons, and letting go clears them", () => {
+  const second = { ...session, id: "second", title: "Second", createdAt: 2 };
+  usePerchStore.setState({ sessions: [session, second], sessionId: session.id, settings: { keybindings: { "tabs.jump1": "cmd+1", "tabs.jump2": "cmd+2" } } as never });
+  render(<TabBar />);
+  expect(document.querySelector('[data-testid="tab-shortcut"]')).toBeNull();
+  act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", metaKey: true })));
+  const hints = [...document.querySelectorAll('[data-testid="tab-shortcut"]')].map((hint) => hint.textContent);
+  expect(hints).toEqual(["1", "2"]);
+  // The same order the tab keys jump in.
+  expect(get(`tab-${currentTabs().tabs[1]!.id}`).querySelector('[data-testid="tab-shortcut"]')?.textContent).toBe("2");
+  act(() => document.dispatchEvent(new KeyboardEvent("keyup", { key: "Meta" })));
+  expect(document.querySelector('[data-testid="tab-shortcut"]')).toBeNull();
+});
+
 it.each([false, true])("workspace navigation restores the last viewed session, not the newest (legacy=%s)", (legacy) => {
   const older = { ...session, id: "last-viewed", workspaceId: legacy ? undefined : worktree.id };
   const newer = { ...session, id: "newest", createdAt: 2 };

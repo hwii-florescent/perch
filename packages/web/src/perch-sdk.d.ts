@@ -295,6 +295,8 @@ declare module "@perch/sdk" {
     blank?: boolean;
     /** A mod tab's mod id. */
     mod?: string;
+    /** The key that jumps here, only while the person holds the tab keys' modifiers. */
+    shortcut?: string;
   }
   export interface WorkspaceTabs {
     /** Where a new session of this strip starts. */

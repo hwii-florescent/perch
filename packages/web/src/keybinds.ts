@@ -265,19 +265,31 @@ export function shortcutFor(e: KeyboardEvent, context: boolean | ShortcutContext
 
 type HeldModifiers = Pick<KeyboardEvent, "ctrlKey" | "shiftKey" | "altKey" | "metaKey">;
 
-/** Labels for the workspace-jump keys whose modifiers are currently held. */
-export function nestShortcutHints(held: HeldModifiers | null, mac = IS_MAC): (string | null)[] {
-  return SHORTCUTS.filter((s) => s.range === NEST_JUMPS).map((s) => {
-    const spec = effectiveSpec(s, mac);
-    if (!held || !spec || !(held.ctrlKey || held.shiftKey || held.altKey || held.metaKey)) return null;
-    const combo = parseCombo(spec, mac);
-    return held.ctrlKey === combo.ctrl && held.shiftKey === combo.shift &&
-      held.altKey === combo.alt && held.metaKey === combo.cmd ? keyLabel(spec) : null;
-  });
+/** A shortcut's key part ("1" of "⌃⇧1") while exactly its modifiers are held, else null. */
+function heldLabel(s: Shortcut | undefined, held: HeldModifiers | null, mac: boolean): string | null {
+  const spec = s && effectiveSpec(s, mac);
+  if (!held || !spec || !(held.ctrlKey || held.shiftKey || held.altKey || held.metaKey)) return null;
+  const combo = parseCombo(spec, mac);
+  return held.ctrlKey === combo.ctrl && held.shiftKey === combo.shift &&
+    held.altKey === combo.alt && held.metaKey === combo.cmd ? keyLabel(spec) : null;
 }
 
-/** Passive hints only: modifier presses still belong to the focused terminal/input. */
-export function useNestShortcutHints(): (string | null)[] {
+/** Labels for the workspace-jump keys whose modifiers are currently held. */
+export function nestShortcutHints(held: HeldModifiers | null, mac = IS_MAC): (string | null)[] {
+  return SHORTCUTS.filter((s) => s.range === NEST_JUMPS).map((s) => heldLabel(s, held, mac));
+}
+
+/** Labels for the tab-jump keys whose modifiers are currently held, by tab position: the first eight
+ * tabs, and the last tab of a longer strip (`tabs.last`), as `jumpToNthWorkspaceTab` lands. */
+export function tabShortcutHints(held: HeldModifiers | null, count: number, mac = IS_MAC): (string | null)[] {
+  const jumps = SHORTCUTS.filter((s) => s.range === TAB_JUMPS);
+  const hints = Array.from({ length: count }, (_, at) => heldLabel(jumps[at], held, mac));
+  if (count > jumps.length) hints[count - 1] = heldLabel(SHORTCUTS.find((s) => s.id === "tabs.last"), held, mac);
+  return hints;
+}
+
+/** The modifiers held now. Passive: modifier presses still belong to the focused terminal/input. */
+function useHeldModifiers(): HeldModifiers | null {
   const [held, setHeld] = useState<HeldModifiers | null>(null);
   usePerchStore((state) => state.settings?.keybindings);
   useEffect(() => {
@@ -299,7 +311,15 @@ export function useNestShortcutHints(): (string | null)[] {
       document.removeEventListener("visibilitychange", visibility);
     };
   }, []);
-  return nestShortcutHints(held);
+  return held;
+}
+
+export function useNestShortcutHints(): (string | null)[] {
+  return nestShortcutHints(useHeldModifiers());
+}
+
+export function useTabShortcutHints(count: number): (string | null)[] {
+  return tabShortcutHints(useHeldModifiers(), count);
 }
 
 /** Two shortcuts can fire on the same keystroke unless one is terminal-only and the other terminal-free. */

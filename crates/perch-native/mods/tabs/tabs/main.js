@@ -71,12 +71,21 @@ const STATE_WORD = { blocked: "Waiting for you", working: "Working", done: "Done
 /** A session tab's tooltip: its whole name, then its folder, host and agent state, one a line. */
 const sessionTip = (tab, host) => [tab.title || "New session", tab.path && formatPath(tab.path), host, tab.activity && STATE_WORD[tab.activity]].filter(Boolean).join("\n");
 /** What a tab's button shows: the icon, then its name with the line's quiet × (`room`: space for a stack's count). */
-function TabFace({ icon, state, room, children }) {
-    return (_jsxs(_Fragment, { children: [_jsx("span", {
-                className: ICON,
-                "aria-hidden": "true",
-                children: icon
-            }), _jsxs("span", {
+/** A tab's icon, then its name. While the person holds the tab keys' modifiers, the key that jumps to the tab
+ * (`shortcut`) stands where the icon was, so nothing moves. */
+function TabFace({ icon, state, room, shortcut, children }) {
+    return (_jsxs(_Fragment, { children: [shortcut
+                ? _jsx("kbd", {
+                    className: cn(ICON, "min-w-[14px] justify-center text-[11px] leading-none font-semibold text-accent tabular-nums [font-family:inherit]"),
+                    "data-testid": "tab-shortcut",
+                    "aria-label": `Jump to tab: ${shortcut}`,
+                    children: shortcut
+                })
+                : _jsx("span", {
+                    className: ICON,
+                    "aria-hidden": "true",
+                    children: icon
+                }), _jsxs("span", {
                 className: REST,
                 children: [
                     children,
@@ -234,6 +243,7 @@ export default function TabBar() {
                             }),
                             state: state,
                             room: !!stack && (!stack.open || stack.first),
+                            shortcut: tab.shortcut,
                             children: renamingId === tab.id ? (_jsx("input", {
                                 ref: renameInputRef,
                                 type: "text",
@@ -407,6 +417,7 @@ function ResourceTab({ tab, tabShape, dragging, separated }) {
                         fallback: _jsx(BrowserIcon, {})
                     }) : review ? _jsx(ReviewIcon, {}) : _jsx(FileIcon, {}),
                     state: state,
+                    shortcut: tab.shortcut,
                     children: [
                         _jsx("span", {
                             className: cn("min-w-0 flex-1 truncate", tab.preview && "italic"),

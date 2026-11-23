@@ -311,6 +311,8 @@ declare module "perch" {
     activity?: AgentState;
     blocked?: boolean;
     unseen?: boolean;
+    /** The key that jumps here, only while the person holds the tab keys' modifiers. */
+    shortcut?: string;
   }
 
   export interface WorkspaceTabs {
