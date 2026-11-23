@@ -247,7 +247,12 @@ fn route_worktree_request(
         state.conn_id.clone(),
         state.out_tx.clone(),
     );
-    state.app.hub.forward(target, &strip_host_id(raw_text));
+    forward_or_fail(
+        &state.app.hub,
+        &state.out_tx,
+        target,
+        &strip_host_id(raw_text),
+    );
     true
 }
 

@@ -2393,6 +2393,11 @@ export function handleServerMessage(msg: ServerMessage): void {
           }
           break;
         }
+        // A relayed worktree request refused or lost on the way (host offline, outcome unknown) answers the form.
+        if (pendingWorktrees.has(msg.requestId)) {
+          resolveWorktreeRequest(msg.requestId, { type: "worktree.error", requestId: msg.requestId, hostId: "", message: msg.message, dirty: false });
+          break;
+        }
         const pending = pendingWorkspaceRequests.get(msg.requestId);
         if (pending) {
           pendingWorkspaceRequests.delete(msg.requestId);

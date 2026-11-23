@@ -879,7 +879,7 @@ pub(super) fn handle_terminal_create(
                 state.conn_id.clone(),
                 state.out_tx.clone(),
             );
-            state.app.hub.forward(&host_id, raw_text);
+            forward_or_fail(&state.app.hub, &state.out_tx, &host_id, raw_text);
             return;
         }
     }
@@ -1152,7 +1152,7 @@ pub(super) fn handle_terminal_input(
 ) {
     // Route remote terminals through the hub.
     if let Some(host_id) = state.app.hub.route_for_terminal(&terminal_id) {
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(&state.app.hub, &state.out_tx, &host_id, raw_text);
         return;
     }
     if let Some(key) = state.app.agent_runtime.key_for_terminal(&terminal_id) {
@@ -1315,7 +1315,7 @@ pub(super) fn handle_terminal_resize(
 ) {
     // Route remote terminals through the hub.
     if let Some(host_id) = state.app.hub.route_for_terminal(&terminal_id) {
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(&state.app.hub, &state.out_tx, &host_id, raw_text);
         return;
     }
     // The same bounds an open checks, so viewers are never told a size the daemon clamps.
@@ -1363,7 +1363,7 @@ pub(super) fn handle_terminal_kill(
 ) {
     // Route remote terminals through the hub.
     if let Some(host_id) = state.app.hub.route_for_terminal(&terminal_id) {
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(&state.app.hub, &state.out_tx, &host_id, raw_text);
         return;
     }
     if let Some(key) = state.app.agent_runtime.key_for_terminal(&terminal_id) {

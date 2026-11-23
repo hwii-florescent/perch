@@ -430,7 +430,7 @@ impl HubManager {
                     {
                         let mut forwarded: Value = serde_json::from_str(raw).expect("validated");
                         forwarded["terminalId"] = json!(local);
-                        self.forward(&host, &forwarded.to_string());
+                        let _ = self.forward(&host, &forwarded.to_string());
                     }
                     true
                 }
@@ -443,7 +443,8 @@ impl HubManager {
             } => match split(terminal_id) {
                 Ok(Some((host, local))) => {
                     if let Some(view) = self.take_view(&host, &local, conn, view_id) {
-                        self.forward(
+                        // A release to a disconnected host is moot: its views died with the socket.
+                        let _ = self.forward(
                             &host,
                             &json!({"type": "terminal.release", "terminalId": local, "viewId": view.remote_view})
                                 .to_string(),
@@ -481,7 +482,8 @@ impl HubManager {
                     let view = terminal
                         .and_then(|terminal| self.take_view(&host, &terminal, conn, view_id));
                     if let Some(view) = view {
-                        self.forward(
+                        // A release to a disconnected host is moot: its views died with the socket.
+                        let _ = self.forward(
                             &host,
                             &json!({"type": "agent.terminal.release", "sessionId": session_id,
                                 "providerId": provider_id, "viewId": view.remote_view})
@@ -989,7 +991,8 @@ impl HubManager {
             },
         );
         for (host, message) in releases {
-            self.forward(&host, &message.to_string());
+            // A disconnected host dropped these views and leases itself.
+            let _ = self.forward(&host, &message.to_string());
         }
     }
 }

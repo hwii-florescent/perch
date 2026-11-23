@@ -2951,6 +2951,24 @@ fn wall_clock_millis() -> i64 {
 /// Returns `true` when the session is remote (handled or failed here) — the
 /// caller must return immediately in that case; `false` means the session is
 /// local and the caller should continue its own handling.
+/// Forward to a remote host, or tell the requester nothing was sent (the
+/// message's own `requestId` correlates the refusal): a disconnected host
+/// must never look like a request that ran or is still pending.
+fn forward_or_fail(hub: &crate::hub::HubManager, tx: &Outbox, host_id: &str, json: &str) {
+    if hub.forward(host_id, json) {
+        return;
+    }
+    let request_id = serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|message| message["requestId"].as_str().map(str::to_string));
+    let _ = tx.send(ServerMessage::Error {
+        message: format!("host {host_id} is not connected; nothing was sent"),
+        request_id,
+        code: Some("host_unavailable".to_string()),
+        retryable: true,
+    });
+}
+
 fn route_to_remote_host_or_fail(
     state: &Arc<ConnState>,
     session_id: &str,
@@ -2975,7 +2993,7 @@ fn route_to_remote_host_or_fail(
         state.conn_id.clone(),
         state.out_tx.clone(),
     );
-    state.app.hub.forward(&host_id, raw_text);
+    forward_or_fail(&state.app.hub, &state.out_tx, &host_id, raw_text);
     true
 }
 
@@ -3044,7 +3062,12 @@ fn route_git_review_request(
         state.conn_id.clone(),
         state.out_tx.clone(),
     );
-    state.app.hub.forward(target, &strip_host_id(raw_text));
+    forward_or_fail(
+        &state.app.hub,
+        &state.out_tx,
+        target,
+        &strip_host_id(raw_text),
+    );
     true
 }
 
@@ -3196,6 +3219,47 @@ fn blocked_patterns() -> &'static [Regex] {
 // too flaky/slow to script reliably — so this unit test is the documented
 // verification method; see the Phase 6 final report).
 // ---------------------------------------------------------------------------
+#[cfg(test)]
+mod forward_tests {
+    use super::*;
+
+    #[test]
+    fn a_message_to_a_disconnected_host_is_refused_not_dropped() {
+        let hub = crate::hub::HubManager::new(1);
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        forward_or_fail(
+            &hub,
+            &tx,
+            "box",
+            r#"{"type":"session.delete","sessionId":"s"}"#,
+        );
+        forward_or_fail(
+            &hub,
+            &tx,
+            "box",
+            r#"{"type":"agent.lifecycle.get","requestId":"r"}"#,
+        );
+        let refusals: Vec<serde_json::Value> = (0..2)
+            .map(|_| serde_json::from_str(&rx.try_recv().unwrap().0).unwrap())
+            .collect();
+        assert!(refusals
+            .iter()
+            .all(|refusal| refusal["code"] == "host_unavailable"));
+        assert!(refusals[0].get("requestId").is_none());
+        assert_eq!(refusals[1]["requestId"], "r");
+
+        let mut ws = hub.connect_for_test("box", &[]);
+        forward_or_fail(
+            &hub,
+            &tx,
+            "box",
+            r#"{"type":"session.delete","sessionId":"s"}"#,
+        );
+        assert!(rx.try_recv().is_err());
+        assert!(ws.try_recv().is_ok());
+    }
+}
+
 #[cfg(test)]
 mod blocked_pattern_tests {
     use super::*;

@@ -1799,6 +1799,7 @@ impl HubManager {
 
     /// Send raw JSON to a connected remote host. false: not sent (the host is
     /// disconnected); the caller must tell its requester, never assume it ran.
+    #[must_use]
     pub fn forward(&self, host_id: &str, json: &str) -> bool {
         let conn = self.connections.lock().unwrap().get(host_id).cloned();
         let sent = conn.is_some_and(|conn| conn.ws_tx.send(json.to_string()).is_ok());

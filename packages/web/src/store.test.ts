@@ -540,6 +540,15 @@ describe("deleteSession (tab close)", () => {
     }
   });
 
+  it("settles a worktree request a hub refuses instead of leaving the form waiting", async () => {
+    FakeWebSocket.sent = [];
+    const reply = usePerchStore.getState().startWorktreeJob("box", "/r", "b", true);
+    const sent = JSON.parse(FakeWebSocket.sent[0]);
+    expect(sent).toMatchObject({ type: "worktree.job.start", hostId: "box", repoPath: "/r" });
+    handleServerMessage({ type: "error", requestId: sent.requestId, code: "remote_unavailable", message: "Remote workspace is disconnected", retryable: false } as never);
+    await expect(reply).resolves.toMatchObject({ type: "worktree.error", message: "Remote workspace is disconnected" });
+  });
+
   it("keeps one worktree job list per host", () => {
     const before = usePerchStore.getState().worktreeJobs;
     const job = (jobId: string, hostId?: string) => ({ jobId, hostId, repoPath: "/r", branch: "b", path: "/r-b", status: "running", phase: "Checking out", startedAt: 1 });

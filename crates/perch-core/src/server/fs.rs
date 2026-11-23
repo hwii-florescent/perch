@@ -1536,7 +1536,12 @@ pub(super) fn handle_fs_browse(
             state.conn_id.clone(),
             state.out_tx.clone(),
         );
-        state.app.hub.forward(target, &strip_host_id(raw_text));
+        forward_or_fail(
+            &state.app.hub,
+            &state.out_tx,
+            target,
+            &strip_host_id(raw_text),
+        );
         return;
     }
     let home = std::env::var("HOME").unwrap_or_default();
