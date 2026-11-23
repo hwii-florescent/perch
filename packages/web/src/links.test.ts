@@ -102,7 +102,8 @@ describe("terminal links", () => {
       expect(tabs.getState().tabs.at(-1)?.path).toBe("file:///tmp/perch-separator-study/tray.png");
       links.openTerminalLink({ metaKey: false, ctrlKey: false }, "//evil.example/x");
       links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a%20b.png");
-      expect(invoke).toHaveBeenCalledWith("open_in_default_app", { path: "/tmp/a b.png" });
+      // A link a program printed may only open a file that shows (the desktop checks `link`).
+      expect(invoke).toHaveBeenCalledWith("open_in_default_app", { path: "/tmp/a b.png", link: true });
       links.openTerminalLink({ metaKey: false, ctrlKey: false }, "file://evil.example/x");
       expect(tabs.getState().tabs).toHaveLength(2);
       delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;

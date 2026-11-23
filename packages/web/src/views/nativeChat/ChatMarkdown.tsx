@@ -66,7 +66,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
         setLinkError("Open in the default app is only available for local files in the desktop app.");
         return;
       }
-      void tauriInvoke("open_in_default_app", { path: joinPath(workspace.path.replace(/\/+$/, ""), link.path) })
+      void tauriInvoke("open_in_default_app", { path: joinPath(workspace.path.replace(/\/+$/, ""), link.path), link: true })
         .catch((error: unknown) => setLinkError(error instanceof Error ? error.message : String(error)));
     } else useFileTabs.getState().open(workspaceId, link.path);
   };

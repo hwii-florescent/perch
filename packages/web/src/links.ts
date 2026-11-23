@@ -70,7 +70,7 @@ export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">,
   const workspace = effectiveWorkspace(usePerchStore.getState());
   if (local && tauriInvoke && (event.metaKey || event.ctrlKey || !workspace)) {
     try {
-      void tauriInvoke("open_in_default_app", { path: decodeURIComponent(new URL(local).pathname) }).catch(() => {});
+      void tauriInvoke("open_in_default_app", { path: decodeURIComponent(new URL(local).pathname), link: true }).catch(() => {});
     } catch { /* a malformed escape names no file */ }
     return;
   }

@@ -11,6 +11,7 @@
 
 use super::vt::Vt;
 use ghostty_sys as g;
+use perch_core::filesystem::shows_when_opened;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -132,39 +133,9 @@ pub enum Target {
 /// included, would let the program that wrote the link start another one.
 const OPENABLE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
-/// Kinds of file the system runs or installs when opened, not shows.
-const RUNNABLE_KINDS: [&str; 10] = [
-    "app", "command", "terminal", "tool", "workflow", "scpt", "scptd", "pkg", "mpkg", "dmg",
-];
-
-/// Whether opening `path` shows a file rather than runs something: an absolute path to a regular
-/// file that is not executable, and neither it nor any folder above it (once links are
-/// followed) is an application, a script or an installer. Folders are not opened.
-fn shows_a_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let runnable = |p: &Path| {
-        p.components().any(|part| {
-            Path::new(part.as_os_str())
-                .extension()
-                .and_then(|kind| kind.to_str())
-                .is_some_and(|kind| RUNNABLE_KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k)))
-        })
-    };
-    let Ok(real) = path.canonicalize() else {
-        return false;
-    };
-    let Ok(meta) = real.metadata() else {
-        return false;
-    };
-    path.is_absolute()
-        && meta.is_file()
-        && meta.permissions().mode() & 0o111 == 0
-        && !runnable(path)
-        && !runnable(&real)
-}
-
 /// What a link opens: a `http`, `https` or `mailto` URL, or a file that exists here and only
-/// shows when opened (see [`shows_a_file`]); a relative path needs the terminal's folder.
+/// shows when opened (`perch_core::filesystem::shows_when_opened`); a relative path needs the
+/// terminal's folder.
 pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
     // `code.rs:12` is a place in a file, not a scheme.
     let scheme = link.split_once(':').filter(|(s, rest)| {
@@ -200,7 +171,7 @@ pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
         cwd?.join(expanded)
     };
     if full.exists() {
-        return shows_a_file(&full).then_some(Target::File(full));
+        return shows_when_opened(&full).then_some(Target::File(full));
     }
     // The period ending a sentence, or `:42` / `:42:7` naming a place in the file.
     let text = full.to_str()?;
@@ -214,7 +185,7 @@ pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
         }
     }
     let bare = PathBuf::from(bare);
-    shows_a_file(&bare).then_some(Target::File(bare))
+    shows_when_opened(&bare).then_some(Target::File(bare))
 }
 
 /// The path a `file:` URL names on this computer, percent-decoded.
