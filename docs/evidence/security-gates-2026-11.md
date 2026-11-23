@@ -108,8 +108,10 @@ unsandboxed process of the same OS user that reads that user's files.
   `packages/web/src/links.test.ts` and `stock-ui/chat/chat.links.test.tsx` (link opens send
   `link: true`, non-web schemes ignored), native `terminal::links` tests and
   `handoff::tests::only_a_plain_https_link_opens_in_the_browser`. Result: pass.
-- Unproven: the Tauri command itself has no test (its check is one line over the tested
-  function); the explicit Run action (ROADMAP "Explicit Run") was not reviewed beyond the
+- Desktop: `perch-desktop` `a_link_never_opens_a_runnable_file` (the command refuses a
+  `.command` file and an executable before launching anything) and
+  `default_app_refuses_relative_paths_urls_and_missing_files_without_launching`.
+- Unproven: the explicit Run action (ROADMAP "Explicit Run") was not reviewed beyond the
   navigator's confirm dialog.
 
 ### Markdown/HTML/SVG cannot reach privileged DOM, credentials or Tauri authority (not ticked)
