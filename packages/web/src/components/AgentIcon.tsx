@@ -217,35 +217,23 @@ function OpenAIIcon({ size = 14 }: { size?: number }): React.JSX.Element {
 }
 
 function GenericTerminalIcon({ size = 14 }: { size?: number }): React.JSX.Element {
-  // Why: matches the tile treatment of PowerShell/CMD/WSL so the tab strip
-  // reads as a consistent set of badges instead of a flat monochrome chevron.
-  // Uses black/white (same palette as the CmdIcon) so generic mac/linux
-  // sessions stay visually neutral — the colorful brand tiles are reserved
-  // for shells that actually have a brand identity.
+  // Why: an outline in currentColor, like the other monochrome marks, so a plain shell reads the same on the light
+  // and dark themes. (A filled black tile was a solid black square beside the outline icons on the light theme.)
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
       xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden
     >
-      <rect x="1.5" y="3" width="21" height="18" rx="2.5" fill="#000000" />
-      <path
-        d="M6 7.5 L11.5 12 L6 16.5"
-        stroke="#ffffff"
-        strokeWidth="3.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill="none"
-      />
-      <path
-        d="M12.5 16.5 L18 16.5"
-        stroke="#ffffff"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-        fill="none"
-      />
+      <rect x="2" y="3.5" width="20" height="17" rx="2.5" strokeWidth="1.8" />
+      <path d="M6.5 8.5 L10.5 12 L6.5 15.5" strokeWidth="2" />
+      <path d="M13 16 L17.5 16" strokeWidth="2" />
     </svg>
   )
 }
