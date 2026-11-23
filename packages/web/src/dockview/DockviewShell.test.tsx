@@ -4,6 +4,11 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ ready: (_: { api: unknown }) => {} }));
+const shells = vi.hoisted(() => ({
+  list: vi.fn(async (_sessionId: string, _hostId?: string) => [] as { id: string; paneId: string; runtimeIncarnation?: string }[]),
+  close: vi.fn(async (_sessionId: string, _terminalId: string, _target?: unknown) => {}),
+}));
+vi.mock("../workspaceTerminals", () => ({ listWorkspaceTerminals: shells.list, closeWorkspaceTerminal: shells.close }));
 vi.mock("dockview-react", () => ({
   themeAbyss: {},
   DockviewReact: (props: { onReady: typeof mock.ready }) => { mock.ready = props.onReady; return null; },
@@ -20,6 +25,7 @@ class FakeWebSocket {
 const { usePerchStore } = await import("../store");
 const { DockviewShell } = await import("./DockviewShell");
 const browserNative = await import("../browserNative");
+const { getDockviewController } = await import("./dockviewController");
 
 it("explicitly hands off native focus even when its terminal textarea is already DOM-focused", async () => {
   vi.useFakeTimers();
@@ -76,6 +82,40 @@ it("applies a saved layout that arrives before Dockview is ready", async () => {
     expect(api.fromJSON).not.toHaveBeenCalled();
     await act(async () => { mock.ready({ api }); });
     expect(api.fromJSON).toHaveBeenCalledExactlyOnceWith(saved);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+it("closes a remote shell pane's shell on its host and keeps the pane until the close is confirmed", async () => {
+  const sessionId = "remote-pane-session";
+  usePerchStore.setState({ sessionId, sessionLayouts: {}, settingsOpen: false,
+    sessions: [{ id: sessionId, hostId: "box" } as never] });
+  shells.list.mockResolvedValue([{ id: "remote:box:t1", paneId: "pane-1", runtimeIncarnation: "i1" }]);
+  const panel = { id: "panel-1", view: { contentComponent: "terminal" }, params: { shellPaneId: "pane-1" } };
+  const removePanel = vi.fn();
+  const api = {
+    addPanel: vi.fn(), fromJSON: vi.fn(), panels: [], groups: [], activePanel: undefined,
+    getPanel: vi.fn(() => panel), removePanel,
+    toJSON: vi.fn(() => ({ panels: {} })),
+    onDidLayoutChange: vi.fn(), onUnhandledDragOver: vi.fn(), onDidDrop: vi.fn(),
+    onDidActivePanelChange: vi.fn(() => ({ dispose: vi.fn() })),
+  };
+  const mount = document.createElement("div");
+  document.body.append(mount);
+  const root = createRoot(mount);
+  try {
+    await act(async () => root.render(<DockviewShell />));
+    await act(async () => mock.ready({ api }));
+    const unknown = Object.assign(new Error("not confirmed"), { code: "remote_outcome_unknown" });
+    shells.close.mockRejectedValueOnce(unknown);
+    await act(async () => getDockviewController()!.closePanel("panel-1"));
+    expect(shells.list).toHaveBeenLastCalledWith(sessionId, "box");
+    expect(shells.close).toHaveBeenLastCalledWith(sessionId, "remote:box:t1", { hostId: "box", expectedIncarnation: "i1" });
+    expect(removePanel).not.toHaveBeenCalled();
+    await act(async () => getDockviewController()!.closePanel("panel-1"));
+    expect(removePanel).toHaveBeenCalledExactlyOnceWith(panel);
   } finally {
     await act(async () => root.unmount());
     mount.remove();
