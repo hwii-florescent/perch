@@ -273,6 +273,12 @@ Entry: `HubManager::route_runtime_request(conn, tx, msg, raw) -> bool`, called f
 - **`forward()` stops dropping silently**: the legacy session paths it serves
   (`session.delete`, `commands.list`, subscribe) get `host_unavailable` when not connected
   (one guard in `forward` returning `bool`, callers fail on `false`).
+  (Corrections found while building: the relay refuses a disconnected or non-relaying host
+  with `remote_unavailable`, the code the workspace relay already uses; `host_unavailable` is
+  only the legacy `forward()` path. Only `server/session.rs` callers fail on `false` in this
+  lane; the legacy callers in `server/terminal.rs`, `agents.rs`, `fs.rs`, `workspace.rs` and
+  `mod.rs` belong to other lanes and still ignore it. A relayed `terminal.kill` needs a
+  `requestId` and a view of that terminal on the same browser connection, as well as the lease.)
 
 ### 2.7 Reconnect reconciliation (web-driven reads, remote-decided)
 

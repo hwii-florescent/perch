@@ -229,7 +229,7 @@ pub async fn exec_with_fallback(
 }
 
 /// The `ssh` to run: `PERCH_SSH` when set (a wrapper or a stand-in), else the one on PATH.
-fn ssh_program() -> std::ffi::OsString {
+pub(crate) fn ssh_program() -> std::ffi::OsString {
     std::env::var_os("PERCH_SSH").unwrap_or_else(|| "ssh".into())
 }
 

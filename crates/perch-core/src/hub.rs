@@ -15,7 +15,10 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+mod runtime;
 pub(crate) mod workspace;
+
+pub use runtime::UnconfirmedStop;
 
 use crate::ws_outbox::Sender as Outbox;
 use futures::{SinkExt, StreamExt};
@@ -103,7 +106,25 @@ const RELAYED_CAPABILITIES: &[&str] = &[
     "surface.v1",
 ];
 
+/// Relayed only when the remote owns its runtimes by incarnation and replies to
+/// stops (`runtime.relay.v1`); without it a remote terminal stays off.
+const RUNTIME_CAPABILITIES: &[&str] = &[
+    "runtime.relay.v1",
+    "terminal.open",
+    "terminal.list",
+    "terminal.release",
+    "terminal.close",
+    "terminal.sharedInput",
+    "agent.terminal.open",
+    "agent.terminal.release",
+    "agent.lifecycle.get",
+    "agent.control.acquire",
+    "agent.control.release",
+    "workspace.run.v1",
+];
+
 fn relayed_capabilities(capabilities: &[String]) -> Vec<String> {
+    let runtime = capabilities.iter().any(|cap| cap == "runtime.relay.v1");
     capabilities
         .iter()
         .filter(|cap| {
@@ -113,7 +134,7 @@ fn relayed_capabilities(capabilities: &[String]) -> Vec<String> {
                 } else {
                     cap == allowed
                 }
-            })
+            }) || (runtime && RUNTIME_CAPABILITIES.contains(&cap.as_str()))
         })
         .cloned()
         .collect()
@@ -211,6 +232,7 @@ pub struct HubManager {
     /// Per-outstanding-request unicast slot.  Key is Session(id) or Terminal(id).
     pending_unicast: Mutex<HashMap<PendingKey, PendingUnicast>>,
     workspace_relay: workspace::WorkspaceRelay,
+    runtime_relay: runtime::RuntimeRelay,
     /// Events broadcast to every browser connection: `host.info`, merged
     /// `session.list`, `session.updated`, `session.created`, relayed chat, …
     pub hub_events_tx: broadcast::Sender<Arc<ServerMessage>>,
@@ -249,6 +271,7 @@ impl HubManager {
             remote_session_cache: Mutex::new(HashMap::new()),
             pending_unicast: Mutex::new(HashMap::new()),
             workspace_relay: workspace::WorkspaceRelay::default(),
+            runtime_relay: runtime::RuntimeRelay::default(),
             hub_events_tx,
             host_states: Mutex::new(HashMap::new()),
             host_names: Mutex::new(HashMap::new()),
@@ -571,9 +594,18 @@ impl HubManager {
                 .unwrap()
                 .insert(host_id.clone(), conn);
 
-            // Sink task: forward queued messages to remote.
+            let mut input_rx = self.connect_runtime_input(&host_id);
+
+            // Sink task: forward queued messages to remote. Runtime input
+            // holds its byte budget until written, so a stalled socket
+            // refuses input instead of queueing it.
             let sink_task = tokio::spawn(async move {
-                while let Some(text) = ws_rx.recv().await {
+                loop {
+                    let text = tokio::select! {
+                        Some(text) = ws_rx.recv() => text,
+                        Some((text, _budget)) = input_rx.recv() => text,
+                        else => break,
+                    };
                     if ws_sink.send(WsMessage::Text(text)).await.is_err() {
                         break;
                     }
@@ -605,6 +637,8 @@ impl HubManager {
                     }
                     _ = shutdown_rx.changed() => {
                         sink_task.abort();
+                        self.connections.lock().unwrap().remove(&host_id);
+                        self.fail_runtime_requests(&host_id);
                         return;
                     }
                 }
@@ -613,6 +647,7 @@ impl HubManager {
             sink_task.abort();
             self.connections.lock().unwrap().remove(&host_id);
             self.fail_workspace_requests(&host_id);
+            self.fail_runtime_requests(&host_id);
 
             tracing::warn!("[hub] {host_id}: disconnected ({disconnect_reason}), reconnecting…");
             self.set_host_state(&host_id, &host_name, HostState::Error(disconnect_reason));
@@ -871,7 +906,7 @@ impl HubManager {
         // `return None` below drops the guard, which kills the still-running
         // ssh child automatically (see `TunnelGuard` doc comment) — no
         // per-branch `tunnel_child.kill().await` needed or wanted.
-        let mut tunnel_child = match tokio::process::Command::new("ssh")
+        let mut tunnel_child = match tokio::process::Command::new(crate::ssh::ssh_program())
             .args([
                 "-A",
                 "-L",
@@ -1111,7 +1146,8 @@ impl HubManager {
             }
         };
 
-        if self.relay_workspace_message(host_id, &msg) {
+        if self.relay_runtime_message(host_id, &msg) || self.relay_workspace_message(host_id, &msg)
+        {
             return;
         }
         match msg {
@@ -1761,14 +1797,15 @@ impl HubManager {
         self.connections.lock().unwrap().contains_key(host_id)
     }
 
-    /// Send raw JSON to a connected remote host.
-    pub fn forward(&self, host_id: &str, json: &str) {
+    /// Send raw JSON to a connected remote host. false: not sent (the host is
+    /// disconnected); the caller must tell its requester, never assume it ran.
+    pub fn forward(&self, host_id: &str, json: &str) -> bool {
         let conn = self.connections.lock().unwrap().get(host_id).cloned();
-        if let Some(conn) = conn {
-            let _ = conn.ws_tx.send(json.to_string());
-        } else {
+        let sent = conn.is_some_and(|conn| conn.ws_tx.send(json.to_string()).is_ok());
+        if !sent {
             tracing::warn!("[hub] forward: host {host_id} not connected");
         }
+        sent
     }
 
     /// Register a unicast receiver for the given key.  `conn_id` is the
@@ -1784,6 +1821,7 @@ impl HubManager {
     /// socket close to prevent leaking senders to dead connections).
     pub fn unregister_all_for_connection(&self, conn_id: &str) {
         self.workspace_relay.unregister(conn_id);
+        self.unregister_runtime_connection(conn_id);
         self.pending_unicast
             .lock()
             .unwrap()

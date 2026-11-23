@@ -8,6 +8,19 @@
 
 use super::*;
 
+/// Forward to a remote host, or tell the requester it was not sent: a
+/// disconnected host must never look like a request that ran.
+fn forward_or_fail(state: &ConnState, host_id: &str, json: &str) {
+    if !state.app.hub.forward(host_id, json) {
+        let _ = state.out_tx.send(ServerMessage::Error {
+            message: format!("host {host_id} is not connected; nothing was sent"),
+            request_id: None,
+            code: Some("host_unavailable".to_string()),
+            retryable: true,
+        });
+    }
+}
+
 /// Resolve the session and provider named by a review packet. A missing
 /// provider is an error instead of silently selecting Claude, because a
 /// packet sent to the wrong CLI cannot be recovered by retrying it.
@@ -619,7 +632,7 @@ pub(super) fn handle_session_create(
             ),
             None => r#"{"type":"session.create"}"#.to_string(),
         };
-        state.app.hub.forward(target, &forward_json);
+        forward_or_fail(state, target, &forward_json);
         return;
     }
     // Local session creation: a session starts in a project listed in perch
@@ -715,7 +728,7 @@ pub(super) fn handle_session_subscribe(state: &Arc<ConnState>, raw_text: &str, s
             state.conn_id.clone(),
             state.out_tx.clone(),
         );
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(state, &host_id, raw_text);
         return;
     }
     set_active_session(state, &session_id);
@@ -745,7 +758,7 @@ pub(super) fn handle_commands_list(state: &Arc<ConnState>, raw_text: &str, sessi
             state.conn_id.clone(),
             state.out_tx.clone(),
         );
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(state, &host_id, raw_text);
         return;
     }
     let session_id = session_id.to_string();
@@ -794,7 +807,7 @@ pub(super) fn handle_session_delete(
 ) {
     // Route remote sessions through the hub.
     if let Some(host_id) = state.app.hub.route_for_session(&session_id) {
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(state, &host_id, raw_text);
         return;
     }
 
@@ -1022,7 +1035,7 @@ pub(super) fn handle_session_layout_get(
             state.conn_id.clone(),
             state.out_tx.clone(),
         );
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(state, &host_id, raw_text);
         return;
     }
     let layout = state
@@ -1045,7 +1058,7 @@ pub(super) fn handle_session_layout_set(
     // Route remote sessions through the hub — fire-and-forget (no reply
     // is expected by the caller).
     if let Some(host_id) = state.app.hub.route_for_session(&session_id) {
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(state, &host_id, raw_text);
         return;
     }
     // A layout can be saved for a brand-new session before its first
@@ -1079,7 +1092,7 @@ pub(super) fn handle_session_rename(
     title: String,
 ) {
     if let Some(host_id) = state.app.hub.route_for_session(&session_id) {
-        state.app.hub.forward(&host_id, raw_text);
+        forward_or_fail(state, &host_id, raw_text);
         return;
     }
     match state.app.db.set_title_override(&session_id, title.trim()) {

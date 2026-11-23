@@ -10,7 +10,11 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
     if state
         .app
         .hub
-        .route_workspace_request(&state.conn_id, &state.out_tx, &msg, raw_text)
+        .route_runtime_request(&state.conn_id, &state.out_tx, &msg, raw_text)
+        || state
+            .app
+            .hub
+            .route_workspace_request(&state.conn_id, &state.out_tx, &msg, raw_text)
     {
         return;
     }
