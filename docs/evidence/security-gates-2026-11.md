@@ -76,8 +76,12 @@ unsandboxed process of the same OS user that reads that user's files.
   agent socket and no `SSH_AUTH_SOCK` export without opt-in; an old hosts.json stays off; no
   `StrictHostKeyChecking`/`UserKnownHostsFile` override in any ssh argument list). Source search:
   nothing in core, desktop, native or perchd disables host-key checking. Result: pass.
+- Gap fixed: `ssh::base_args`, `base_args_plain` and `tunnel_args` passed `sshHost` straight to
+  ssh, so a hand-edited `hosts.json` entry such as `-oProxyCommand=…` was read as an option.
+  They now share `ssh::validate_ssh_host` with `scp_command` and `hosts.upsert`, and the hub
+  checks the host before its first ssh. Test: `ssh::tests::every_ssh_path_refuses_a_host_that_reads_as_an_option`.
 - Not changed: a person's own `~/.ssh/config` `ForwardAgent yes` still applies (their explicit
-  choice). There is no Settings control for `forwardAgent`; adding one is a UX decision.
+  choice).
 
 ### Adding/opening a project never runs its code (not ticked)
 
@@ -128,6 +132,13 @@ unsandboxed process of the same OS user that reads that user's files.
 - Unproven: an end-to-end browser run that loads an adversarial file into the real webview and
   checks it cannot reach `__TAURI_INTERNALS__`; the companion gate on the native child-webview
   browser needs its own evidence.
+
+## Open questions for the owner
+
+- Should Perch's read-only Git views turn off a repository's configured clean filters (breaking
+  git-lfs repositories) or ask for per-project trust first? Until decided the project-open gate
+  stays open.
+- Should `forwardAgent` get a control in Settings > Hosts? Today it is set only in `hosts.json`.
 
 ## Not in this run
 
