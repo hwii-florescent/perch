@@ -364,6 +364,9 @@ host's session list has arrived (the route check above).
   copy by explicit action).
 - ponytail: base64 over JSON costs about 33% and one round trip per MiB. Upgrade path: binary
   WS frames between hub and remote.
+- (As built: a fifth concurrent download from one host is refused with 429, not queued. SVG is
+  now `attachment` on the local route too; `<img>` still renders it, so only navigation to the
+  file changes.)
 
 ## 3. Guarantees and their tests
 

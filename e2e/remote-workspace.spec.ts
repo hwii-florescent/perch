@@ -126,7 +126,14 @@ test.describe("Managed remote workspace", () => {
     const url = new URL("http://127.0.0.1:7794/workspace-file");
     url.searchParams.set("workspaceId", workspaceId);
     url.searchParams.set("path", "hello.txt");
-    expect((await fetch(url, { headers: localHeaders() })).status).toBe(501);
+    // Media/downloads come from the remote over the hub's socket; never a same-named local file.
+    const served = await fetch(url, { headers: localHeaders() });
+    expect(served.status).toBe(200);
+    expect(await served.text()).toBe("draft survives\n");
+    url.searchParams.set("path", "../outside");
+    expect((await fetch(url, { headers: localHeaders() })).status).toBe(400);
+    url.searchParams.set("path", "hello.txt");
+    expect((await fetch(url)).status).toBe(401);
   });
 
   test("RW3. Canonical surfaces and opaque per-viewer presentation belong to the remote", async () => {

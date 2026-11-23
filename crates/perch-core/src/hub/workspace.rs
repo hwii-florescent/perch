@@ -35,6 +35,21 @@ struct Pending {
 pub(super) struct WorkspaceRelay {
     pending: Mutex<HashMap<String, Pending>>,
     budget: Arc<tokio::sync::Semaphore>,
+    /// Download slots per host: `DOWNLOADS_PER_HOST` each.
+    downloads: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+}
+
+/// Remote downloads one host serves at once; each reads one chunk at a time.
+const DOWNLOADS_PER_HOST: usize = 4;
+
+/// One chunk of a remote file (`fs.content.chunk`), decoded.
+pub struct RemoteChunk {
+    pub path: String,
+    pub offset: u64,
+    pub size: u64,
+    pub version: String,
+    pub media_type: Option<String>,
+    pub data: Vec<u8>,
 }
 
 impl Default for WorkspaceRelay {
@@ -42,6 +57,7 @@ impl Default for WorkspaceRelay {
         Self {
             pending: Mutex::new(HashMap::new()),
             budget: Arc::new(tokio::sync::Semaphore::new(32 * 1024 * 1024)),
+            downloads: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -99,6 +115,7 @@ fn capability(kind: &str) -> Option<&str> {
         | "fs.buffer.close"
         | "fs.mutate"
         | "fs.extract" => Some(kind),
+        "fs.content.read" => Some("fs.content.v1"),
         "worktree.create" => Some("worktree.startFrom"),
         "worktree.job.start"
         | "worktree.job.cancel"
@@ -331,6 +348,7 @@ impl HubManager {
                 | C::FsBufferClose { .. }
                 | C::FsMutate { .. }
                 | C::FsExtract { .. }
+                | C::FsContentRead { .. }
                 | C::SurfaceOpen { .. }
                 | C::SurfaceList { .. }
                 | C::SurfaceClose { .. }
@@ -499,6 +517,84 @@ impl HubManager {
                 .insert(host.to_string(), message.clone());
         }
         let _ = self.hub_events_tx.send(Arc::new(message));
+    }
+
+    /// One of a host's download slots, or none while all are in use.
+    pub fn remote_download_slot(&self, host: &str) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let slots = self
+            .workspace_relay
+            .downloads
+            .lock()
+            .unwrap()
+            .entry(host.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(DOWNLOADS_PER_HOST)))
+            .clone();
+        slots.try_acquire_owned().ok()
+    }
+
+    /// Read one chunk of a remote workspace's file through this relay, with
+    /// the same identity checks, budget, 30 s timeout and disconnect handling
+    /// as a browser's request. Err is `(code, message)`.
+    pub async fn read_remote_content(
+        self: &Arc<Self>,
+        workspace_id: &str,
+        path: &str,
+        offset: u64,
+        length: u64,
+        expected_version: Option<&str>,
+    ) -> Result<RemoteChunk, (String, String)> {
+        use base64::Engine;
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let request = json!({"type": "fs.content.read", "requestId": request_id,
+            "workspaceId": workspace_id, "path": path, "offset": offset, "length": length,
+            "expectedVersion": expected_version});
+        let raw = request.to_string();
+        let malformed = || {
+            (
+                "invalid_request".to_string(),
+                "invalid content request".to_string(),
+            )
+        };
+        let message = serde_json::from_value(request).map_err(|_| malformed())?;
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        if !self.route_workspace_request(&format!("content-{request_id}"), &tx, &message, &raw) {
+            return Err((
+                "invalid_remote_identity".into(),
+                "not a remote workspace".into(),
+            ));
+        }
+        let (text, _) = rx.recv().await.ok_or_else(|| {
+            (
+                "remote_outcome_unknown".to_string(),
+                "the remote read ended without a reply".to_string(),
+            )
+        })?;
+        let reply: Value = serde_json::from_str(&text).map_err(|_| malformed())?;
+        if reply["type"] != "fs.content.chunk" {
+            let text = |key: &str| reply[key].as_str().unwrap_or_default().to_string();
+            return Err((text("code"), text("message")));
+        }
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(reply["data"].as_str().unwrap_or_default())
+            .map_err(|_| {
+                (
+                    "invalid_reply".to_string(),
+                    "the remote sent invalid data".to_string(),
+                )
+            })?;
+        Ok(RemoteChunk {
+            path: reply["path"].as_str().unwrap_or(path).to_string(),
+            offset: reply["offset"].as_u64().unwrap_or(offset),
+            size: reply["size"].as_u64().unwrap_or_default(),
+            version: reply["version"].as_str().unwrap_or_default().to_string(),
+            media_type: reply["mediaType"].as_str().map(str::to_string),
+            data,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn relay_workspace_message_for_test(&self, host: &str, message: Value) -> bool {
+        self.relay_workspace_message(host, &serde_json::from_value(message).unwrap())
     }
 
     pub(super) fn fail_workspace_requests(&self, host: &str) {

@@ -105,6 +105,7 @@ const RELAYED_CAPABILITIES: &[&str] = &[
     "fs.mutate",
     "worktree.job",
     "fs.extract",
+    "fs.content.v1",
     "surface.v1",
 ];
 
@@ -1825,6 +1826,32 @@ impl HubManager {
             .lock()
             .unwrap()
             .retain(|_, u| u.conn_id != conn_id);
+    }
+
+    /// A connected host with these capabilities; what is sent to it arrives on
+    /// the returned channel.
+    #[cfg(test)]
+    pub(crate) fn connect_for_test(
+        &self,
+        host: &str,
+        capabilities: &[&str],
+    ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+        let (ws_tx, ws) = tokio::sync::mpsc::unbounded_channel();
+        self.connections
+            .lock()
+            .unwrap()
+            .insert(host.into(), Arc::new(HubConnection { ws_tx }));
+        self.set_host_state(
+            host,
+            host,
+            HostState::Connected(RemoteInfo {
+                hostname: host.into(),
+                platform: "linux".into(),
+                is_ssh: false,
+                capabilities: capabilities.iter().map(|cap| cap.to_string()).collect(),
+            }),
+        );
+        ws
     }
 
     /// Return all remote session summaries (tagged with host_id).
