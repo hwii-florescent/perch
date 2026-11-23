@@ -1739,7 +1739,7 @@ prunable stale
         let (root, repo) = repo("cancel");
         // A slow post-checkout hook holds `git worktree add` open.
         let hook = repo.join(".git/hooks/post-checkout");
-        std::fs::write(&hook, "#!/bin/sh\nsleep 5\n").unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nsleep 30\n").unwrap();
         std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         let target = root.join("wt");
@@ -1747,12 +1747,24 @@ prunable stale
             .await
             .unwrap();
         let started = std::time::Instant::now();
-        let timed_out =
-            tokio::time::timeout(Duration::from_millis(700), execute_create(&plan)).await;
-        assert!(timed_out.is_err(), "the hook should keep git busy");
-        assert!(target.exists(), "git had started writing the checkout");
+        // Cancel once git has started writing the checkout, however slow a loaded machine is.
+        {
+            let create = execute_create(&plan);
+            tokio::pin!(create);
+            while !target.exists() {
+                tokio::select! {
+                    _ = &mut create => panic!("the hook should keep git busy"),
+                    _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "git never started writing the checkout"
+                );
+            }
+        }
         discard_create(&plan).await;
-        assert!(started.elapsed() < Duration::from_secs(5));
+        // Well under the hook's 30 s: the discard stopped git rather than waiting for it.
+        assert!(started.elapsed() < Duration::from_secs(25));
         assert!(!target.exists());
         assert!(!branch_exists(&repo, "slow"));
         assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
