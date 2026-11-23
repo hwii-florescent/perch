@@ -59,7 +59,9 @@ impl Workspace {
     ) -> futures::channel::oneshot::Receiver<Result<Value, String>> {
         let (reply, answer) = futures::channel::oneshot::channel();
         let Some(core) = self.core() else {
-            let _ = reply.send(Err("Perch cannot reach its core. Nothing was attached.".into()));
+            let _ = reply.send(Err(
+                "Perch cannot reach its core. Nothing was attached.".into()
+            ));
             return answer;
         };
         let session_id = session_id.to_string();

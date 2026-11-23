@@ -521,7 +521,10 @@ mod tests {
         cx.update(|cx| {
             gpui_base::init(cx);
             for chat in [false, true] {
-                assert!(style(15.2, 15.2, 1.6, 1., chat, 2., cx).list_bullets(), "chat: {chat}");
+                assert!(
+                    style(15.2, 15.2, 1.6, 1., chat, 2., cx).list_bullets(),
+                    "chat: {chat}"
+                );
             }
         });
     }

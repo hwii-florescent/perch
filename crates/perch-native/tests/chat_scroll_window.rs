@@ -6,8 +6,8 @@
 
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    point, px, size, AppContext as _, HeadlessAppContext, PlatformInput, ScrollDelta, ScrollEvent, Window,
-    WindowHandle,
+    point, px, size, AppContext as _, HeadlessAppContext, PlatformInput, ScrollDelta, ScrollEvent,
+    Window, WindowHandle,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
@@ -32,7 +32,9 @@ fn state() -> State {
     state.apply(&message(json!({"type": "session.list", "sessions": [
         {"id": "alpha", "title": "alpha", "cwd": "/work", "createdAt": 0, "status": "idle",
          "hostId": "local", "cliProviderId": "claude", "cliStarted": true}]})));
-    state.apply(&message(json!({"type": "settings.current", "settings": {"defaultCwd": null, "chatMode": "ui"}})));
+    state.apply(&message(
+        json!({"type": "settings.current", "settings": {"defaultCwd": null, "chatMode": "ui"}}),
+    ));
     state
 }
 
@@ -56,8 +58,13 @@ struct Rig {
 }
 
 impl Rig {
-    fn ws<R>(&mut self, f: impl FnOnce(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) -> R) -> R {
-        self.window.update(&mut self.cx, |ws, window, cx| f(ws, window, cx)).unwrap()
+    fn ws<R>(
+        &mut self,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) -> R,
+    ) -> R {
+        self.window
+            .update(&mut self.cx, |ws, window, cx| f(ws, window, cx))
+            .unwrap()
     }
 
     fn frame(&mut self, refresh: bool) {
@@ -83,11 +90,16 @@ impl Rig {
     }
 
     fn drawn(&mut self) -> usize {
-        self.settle().iter().filter(|r| r.name.contains("copy-message")).count()
+        self.settle()
+            .iter()
+            .filter(|r| r.name.contains("copy-message"))
+            .count()
     }
 
     fn calls(&mut self) -> u64 {
-        self.cx.update(|cx| cx.global::<WindowMods>().host.metrics()).script_calls()
+        self.cx
+            .update(|cx| cx.global::<WindowMods>().host.metrics())
+            .script_calls()
     }
 
     /// `steps` wheel steps of `dy` pixels (positive: towards older messages) over the transcript, a frame after each.
@@ -95,13 +107,30 @@ impl Rig {
         let at = self
             .settle()
             .iter()
-            .find(|r| r.name == "chat-list" || r.name == "native-cli-chat" || r.name.ends_with(":native-cli-chat"))
+            .find(|r| {
+                r.name == "chat-list"
+                    || r.name == "native-cli-chat"
+                    || r.name.ends_with(":native-cli-chat")
+            })
             .expect("the chat is drawn")
             .bounds
             .center();
         for step in 0..steps {
-            let (calls, renders) = { let m = self.cx.update(|cx| cx.global::<WindowMods>().host.metrics()); (m.script_calls(), m.script_renders()) };
-            if std::env::var("CHAT_SCROLL_TRACE").is_ok() { println!("  step {step}: calls {calls}, renders {renders}, drawn {}", probe::records().keys().filter(|k| k.contains("copy-message")).count()); }
+            let (calls, renders) = {
+                let m = self
+                    .cx
+                    .update(|cx| cx.global::<WindowMods>().host.metrics());
+                (m.script_calls(), m.script_renders())
+            };
+            if std::env::var("CHAT_SCROLL_TRACE").is_ok() {
+                println!(
+                    "  step {step}: calls {calls}, renders {renders}, drawn {}",
+                    probe::records()
+                        .keys()
+                        .filter(|k| k.contains("copy-message"))
+                        .count()
+                );
+            }
             self.cx
                 .update_window(self.window.into(), |_, window: &mut Window, cx| {
                     window.dispatch_event(
@@ -122,7 +151,8 @@ impl Rig {
 }
 
 fn main() {
-    let scratch: PathBuf = std::env::temp_dir().join(format!("perch-chat-scroll-{}", std::process::id()));
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("perch-chat-scroll-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(scratch.join("home")).unwrap();
     std::env::set_var("HOME", scratch.join("home"));
@@ -135,7 +165,10 @@ fn main() {
     let model = state().model();
     let window = cx
         .open_window(size(px(1000.), px(700.)), |_, cx| {
-            cx.new(|cx| Workspace::new(model, Some(tx), cx).with_core(|| Err(anyhow::anyhow!("no core in this test"))))
+            cx.new(|cx| {
+                Workspace::new(model, Some(tx), cx)
+                    .with_core(|| Err(anyhow::anyhow!("no core in this test")))
+            })
         })
         .unwrap();
     let workspace = window.entity(&cx).unwrap();
@@ -149,13 +182,31 @@ fn main() {
         perch.flush(cx);
     });
     assert_eq!(rig.drawn(), 60, "the newest 60 of the 120 blocks are drawn");
-    assert_eq!(rig.ws(|ws, _, cx| ws.screen_error("chat", cx)), None, "the chat draws within its budgets");
+    assert_eq!(
+        rig.ws(|ws, _, cx| ws.screen_error("chat", cx)),
+        None,
+        "the chat draws within its budgets"
+    );
 
     {
         let records = rig.settle();
-        let list = records.iter().find(|r| r.name == "chat-list").unwrap().bounds;
-        let rows: Vec<f32> = records.iter().filter(|r| r.name.starts_with("chat-user") || r.name.starts_with("chat-assistant")).map(|r| f32::from(r.bounds.origin.y)).collect();
-        println!("chat scroll: list {:?}, {} rows from y {:?} to {:?}", list, rows.len(), rows.iter().cloned().fold(f32::MAX, f32::min), rows.iter().cloned().fold(f32::MIN, f32::max));
+        let list = records
+            .iter()
+            .find(|r| r.name == "chat-list")
+            .unwrap()
+            .bounds;
+        let rows: Vec<f32> = records
+            .iter()
+            .filter(|r| r.name.starts_with("chat-user") || r.name.starts_with("chat-assistant"))
+            .map(|r| f32::from(r.bounds.origin.y))
+            .collect();
+        println!(
+            "chat scroll: list {:?}, {} rows from y {:?} to {:?}",
+            list,
+            rows.len(),
+            rows.iter().cloned().fold(f32::MAX, f32::min),
+            rows.iter().cloned().fold(f32::MIN, f32::max)
+        );
     }
     let before = rig.calls();
     for _ in 0..50 {
@@ -163,7 +214,10 @@ fn main() {
         rig.cx.run_until_parked();
         rig.frame(false);
     }
-    println!("chat scroll: {} script calls over 50 idle frames", rig.calls() - before);
+    println!(
+        "chat scroll: {} script calls over 50 idle frames",
+        rig.calls() - before
+    );
     // The first steps leave the end of the transcript (the host reports that once); the rest are away from every edge.
     rig.wheel(3, 40.);
     rig.settle();
@@ -171,14 +225,25 @@ fn main() {
     rig.wheel(50, 40.);
     let spent = rig.calls() - before;
     println!("chat scroll: {spent} script calls over 50 wheel steps away from the edges");
-    assert_eq!(spent, 0, "a wheel burst that crosses no edge runs no script");
+    assert_eq!(
+        spent, 0,
+        "a wheel burst that crosses no edge runs no script"
+    );
     assert_eq!(rig.drawn(), 60, "and draws nothing more");
 
     // Up to the edge: the page above is added when the reader comes within 200 px of the top, and the lines in view
     // stay where they were (the host scrolls by what the page added: row 30 of the new list is row 0 of the old).
     let viewport = |rig: &mut Rig| -> (f32, Vec<f32>) {
         let records = rig.settle();
-        let top = f32::from(records.iter().find(|r| r.name == "chat-list").unwrap().bounds.origin.y);
+        let top = f32::from(
+            records
+                .iter()
+                .find(|r| r.name == "chat-list")
+                .unwrap()
+                .bounds
+                .origin
+                .y,
+        );
         let mut rows: Vec<f32> = records
             .iter()
             .filter(|r| r.name.starts_with("chat-user") || r.name.starts_with("chat-assistant"))
@@ -195,14 +260,24 @@ fn main() {
         rig.wheel(1, 40.);
         let (_, after) = viewport(&mut rig);
         if after.len() > rows.len() {
-            assert_eq!(after.len(), 90, "a page of 30 blocks was added above the newest 60");
+            assert_eq!(
+                after.len(),
+                90,
+                "a page of 30 blocks was added above the newest 60"
+            );
             let moved = after[first + 30] - (rows[first] + 40.);
-            assert!(moved.abs() < 4., "the row in view stays where it was, but moved by {moved} px");
+            assert!(
+                moved.abs() < 4.,
+                "the row in view stays where it was, but moved by {moved} px"
+            );
             kept = true;
             break;
         }
     }
-    assert!(kept, "scrolling up reaches the top and asks for the page above");
+    assert!(
+        kept,
+        "scrolling up reaches the top and asks for the page above"
+    );
     let spent = rig.calls() - before;
     println!("chat scroll: {spent} script calls from the first step to the page above (the request and its renders)");
 
@@ -213,7 +288,10 @@ fn main() {
     rig.wheel(120, 200.);
     let spent = rig.calls() - before;
     println!("chat scroll: {spent} script calls over 120 wheel steps against the top");
-    assert_eq!(spent, 0, "steps against the top of everything run no script");
+    assert_eq!(
+        spent, 0,
+        "steps against the top of everything run no script"
+    );
     assert_eq!(rig.ws(|ws, _, cx| ws.screen_error("chat", cx)), None);
     println!("chat scroll window: ok");
     let _ = std::fs::remove_dir_all(&scratch);

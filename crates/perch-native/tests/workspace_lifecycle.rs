@@ -511,7 +511,8 @@ fn files_and_images_reach_the_core(
         v.set_host("nowhere");
         assert!(!v.drop_files(std::slice::from_ref(&file), true, cx));
         assert!(
-            v.drop_notice().is_some_and(|n| n.contains("configured SSH host")),
+            v.drop_notice()
+                .is_some_and(|n| n.contains("configured SSH host")),
             "{:?}",
             v.drop_notice()
         );

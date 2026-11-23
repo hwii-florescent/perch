@@ -501,14 +501,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-upload-test-{}", uuid::Uuid::new_v4()));
         let (mut writer, reader) = tokio::io::duplex(16);
         writer.write_all(b"partial").await.unwrap();
-        assert!(
-            tokio::time::timeout(
-                Duration::from_millis(20),
-                receive_at(&root, "sess", "partial.bin", reader, 100)
-            )
-            .await
-            .is_err()
-        );
+        assert!(tokio::time::timeout(
+            Duration::from_millis(20),
+            receive_at(&root, "sess", "partial.bin", reader, 100)
+        )
+        .await
+        .is_err());
         assert_eq!(fs::read_dir(root.join("sess")).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }

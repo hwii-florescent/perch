@@ -92,7 +92,9 @@ fn records(h: &mut Harness) -> Vec<ProbeRecord> {
 /// The drawn element with this test id (probe names are `~nN:<test id>`).
 fn find(h: &mut Harness, test_id: &str) -> Option<ProbeRecord> {
     let suffix = format!(":{test_id}");
-    records(h).into_iter().find(|r| r.name.ends_with(&suffix) || r.name == test_id)
+    records(h)
+        .into_iter()
+        .find(|r| r.name.ends_with(&suffix) || r.name == test_id)
 }
 
 fn count(h: &mut Harness, test_id: &str) -> usize {
@@ -350,8 +352,7 @@ fn window(rig: &mut Rig) {
     // Clicked once the CLI waits on it (`blocked`): the card is drawn from the tool call as it streams, before the
     // CLI's own question is up to take the answer.
     wait_long(&mut h, "the question card", |h| {
-        find(h, "chat-request-option:1").is_some()
-            && chat(h, &session).0["blocked"] == json!(true)
+        find(h, "chat-request-option:1").is_some() && chat(h, &session).0["blocked"] == json!(true)
     });
     screen_ok(&mut h);
     // The card takes the keyboard when it appears ("Press a number"); a click on its option is the other way, and
@@ -389,15 +390,10 @@ fn window(rig: &mut Rig) {
         "the terminal shows the same conversation"
     );
     h.send(Order::UpdateSettings(json!({"chatMode": "ui"})));
-    h.wait("the chat again", |h| {
-        find(h, "chat-composer").is_some()
-    });
+    h.wait("the chat again", |h| find(h, "chat-composer").is_some());
     assert_eq!(count(&mut h, "copy-message"), copies, "the same transcript");
     assert_eq!(chat(&mut h, &session).0["pid"], pid, "the same CLI process");
-    assert!(
-        enabled(&mut h, "chat-composer"),
-        "still holding the input"
-    );
+    assert!(enabled(&mut h, "chat-composer"), "still holding the input");
     screen_ok(&mut h);
 
     // Attachments: a picture pasted with Cmd+V and a file dropped from Finder go to the core's upload, and the agent
@@ -415,13 +411,21 @@ fn window(rig: &mut Rig) {
     h.press("cmd-v");
     let at = find(&mut h, "chat-composer").unwrap().bounds.center();
     for input in [
-        PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position: at, paths: gpui::ExternalPaths(vec![notes.clone()].into()) }),
+        PlatformInput::FileDrop(gpui::FileDropEvent::Entered {
+            position: at,
+            paths: gpui::ExternalPaths(vec![notes.clone()].into()),
+        }),
         PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: at }),
     ] {
-        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| window.dispatch_event(input, cx)).unwrap();
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_event(input, cx)
+        })
+        .unwrap();
         h.draw();
     }
-    wait_long(&mut h, "both attachments staged", |h| count(h, "native-cli-attachment-remove") == 2);
+    wait_long(&mut h, "both attachments staged", |h| {
+        count(h, "native-cli-attachment-remove") == 2
+    });
     h.press("enter");
     wait_long(&mut h, "the answer about the attachments", |h| {
         idle(h, &session)
@@ -431,7 +435,10 @@ fn window(rig: &mut Rig) {
             })
     });
     let asked = texts(&mut h, &session, "user").join("\n");
-    assert!(asked.contains("/uploads/"), "the message carries the core's staged paths: {asked}");
+    assert!(
+        asked.contains("/uploads/"),
+        "the message carries the core's staged paths: {asked}"
+    );
     screen_ok(&mut h);
     // The person's message shows the picture they sent, not the CLI's "[attachment in CLI]": the core matched the
     // picture to the file it staged, and the window fetched it from the core's upload route. It is there after the
@@ -486,7 +493,10 @@ fn window(rig: &mut Rig) {
     // And the next message goes as usual.
     send(&mut h, "Reply with the single word after and nothing else.");
     wait_long(&mut h, "the answer after the attachments", |h| {
-        idle(h, &session) && texts(h, &session, "assistant").iter().any(|t| t.to_lowercase().contains("after"))
+        idle(h, &session)
+            && texts(h, &session, "assistant")
+                .iter()
+                .any(|t| t.to_lowercase().contains("after"))
     });
     screen_ok(&mut h);
 
@@ -499,18 +509,41 @@ fn window(rig: &mut Rig) {
     let at = gpui::point(gpui::px(900.), gpui::px(400.));
     let (button, modifiers) = (MouseButton::Left, Modifiers::default());
     for input in [
-        PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }),
-        PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: 1,
+        }),
     ] {
-        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| window.dispatch_event(input, cx)).unwrap();
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_event(input, cx)
+        })
+        .unwrap();
     }
     h.draw();
-    type_in(&mut h, "What is the code word in this file? Reply with just the code word: ");
+    type_in(
+        &mut h,
+        "What is the code word in this file? Reply with just the code word: ",
+    );
     for input in [
-        PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position: at, paths: gpui::ExternalPaths(vec![otter.clone()].into()) }),
+        PlatformInput::FileDrop(gpui::FileDropEvent::Entered {
+            position: at,
+            paths: gpui::ExternalPaths(vec![otter.clone()].into()),
+        }),
         PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: at }),
     ] {
-        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| window.dispatch_event(input, cx)).unwrap();
+        h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_event(input, cx)
+        })
+        .unwrap();
         h.draw();
     }
     assert_eq!(
@@ -518,7 +551,9 @@ fn window(rig: &mut Rig) {
         Some(Some("Uploading file\u{2026}".into())),
         "the drop reached the terminal"
     );
-    h.wait("the staged path pasted", |h| h.view(&session, |v| v.drop_notice().is_none()) == Some(true));
+    h.wait("the staged path pasted", |h| {
+        h.view(&session, |v| v.drop_notice().is_none()) == Some(true)
+    });
     h.settle();
     h.press("enter");
     wait_long(&mut h, "the CLI's answer about the dropped file", |h| {

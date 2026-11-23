@@ -7,7 +7,7 @@
 //! (`terminal::clipboard::staged_image`), named `image.<ext>` as a browser names a pasted one.
 
 use gpui::{App, ClipboardEntry};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

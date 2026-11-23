@@ -1104,7 +1104,10 @@ fn submitted(event: &Value, payload: &Value) -> bool {
     }
     let picture = |line: &str| {
         let line = line.trim();
-        let ext = line.rsplit_once('.').map_or("", |(_, ext)| ext).to_ascii_lowercase();
+        let ext = line
+            .rsplit_once('.')
+            .map_or("", |(_, ext)| ext)
+            .to_ascii_lowercase();
         line.starts_with('/') && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
     };
     sent.lines().any(picture)
@@ -1739,7 +1742,10 @@ mod tests {
             "the file that is no picture must still be there"
         );
         assert!(
-            !submitted(&reported("What colour is it?\n/Users/me/.perch/uploads/s1/notes.txt"), &payload),
+            !submitted(
+                &reported("What colour is it?\n/Users/me/.perch/uploads/s1/notes.txt"),
+                &payload
+            ),
             "without a chip the picture went nowhere"
         );
     }

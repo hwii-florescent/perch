@@ -10,11 +10,10 @@
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{
-    px, size, AppContext as _, ClipboardItem, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Window, WindowHandle,
+    px, size, AppContext as _, ClipboardItem, ExternalPaths, FileDropEvent, HeadlessAppContext,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Window,
+    WindowHandle,
 };
-use std::cell::RefCell;
-use std::rc::Rc;
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
 use perch_native::client::{Command, Update};
@@ -22,7 +21,9 @@ use perch_native::mods::{self, WindowMods, POLL};
 use perch_native::sidebar::State;
 use perch_native::ui::Workspace;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 fn message(value: Value) -> ServerMessage {
@@ -133,7 +134,9 @@ impl Rig {
 
     fn find(&mut self, test_id: &str) -> Option<ProbeRecord> {
         let suffix = format!(":{test_id}");
-        self.draw().into_iter().find(|r| r.name.ends_with(&suffix) || r.name == test_id)
+        self.draw()
+            .into_iter()
+            .find(|r| r.name.ends_with(&suffix) || r.name == test_id)
     }
 
     fn input(&mut self, input: PlatformInput) {
@@ -146,10 +149,25 @@ impl Rig {
     }
 
     fn click(&mut self, test_id: &str) {
-        let at = self.find(test_id).unwrap_or_else(|| panic!("{test_id} is drawn")).bounds.center();
+        let at = self
+            .find(test_id)
+            .unwrap_or_else(|| panic!("{test_id} is drawn"))
+            .bounds
+            .center();
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-        self.input(PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }));
-        self.input(PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }));
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: at,
+            modifiers,
+            click_count: 1,
+        }));
     }
 
     fn press(&mut self, keys: &'static str) {
@@ -169,9 +187,13 @@ impl Rig {
         self.draw();
         let image = self
             .cx
-            .update_window(self.window.into(), |_, window: &mut Window, _| window.render_to_image().unwrap())
+            .update_window(self.window.into(), |_, window: &mut Window, _| {
+                window.render_to_image().unwrap()
+            })
             .unwrap();
-        image.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        image
+            .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+            .unwrap();
     }
 
     /// The colour drawn at window point `at`.
@@ -181,7 +203,10 @@ impl Rig {
             .update_window(self.window.into(), |_, window: &mut Window, _| {
                 let scale = window.scale_factor();
                 let image = window.render_to_image().unwrap();
-                let p = image.get_pixel((f32::from(at.x) * scale) as u32, (f32::from(at.y) * scale) as u32);
+                let p = image.get_pixel(
+                    (f32::from(at.x) * scale) as u32,
+                    (f32::from(at.y) * scale) as u32,
+                );
                 [p[0], p[1], p[2]]
             })
             .unwrap()
@@ -290,18 +315,22 @@ fn attachments(rig: &mut Rig, scratch: &std::path::Path) {
     rig.click("chat-composer");
 
     // Text on the clipboard pastes as text.
-    rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("look at these".into())));
+    rig.cx
+        .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("look at these".into())));
     rig.press("cmd-v");
     assert_eq!(uploads.borrow().len(), 0, "a text paste attaches nothing");
 
     // A picture on the clipboard (a screenshot) is attached.
     let red = |size: u32, rgb: [u8; 3]| {
         let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbImage::from_pixel(size, size, image::Rgb(rgb)).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        image::RgbImage::from_pixel(size, size, image::Rgb(rgb))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
         png.into_inner()
     };
     let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, red(64, [220, 20, 20]));
-    rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
+    rig.cx
+        .update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
     rig.press("cmd-v");
 
     // Files dropped from Finder anywhere on the chat are attached too, right after a key (the keyboard was the last
@@ -310,44 +339,118 @@ fn attachments(rig: &mut Rig, scratch: &std::path::Path) {
     std::fs::write(&notes, "zebra-42").unwrap();
     let shot_png = scratch.join("shot.png");
     std::fs::write(&shot_png, red(64, [20, 20, 220])).unwrap();
-    let on_transcript = rig.find("chat-list").expect("the transcript is drawn").bounds.center();
-    rig.input(PlatformInput::FileDrop(FileDropEvent::Entered { position: on_transcript, paths: ExternalPaths(vec![notes.clone(), shot_png.clone()].into()) }));
-    rig.input(PlatformInput::FileDrop(FileDropEvent::Pending { position: on_transcript }));
-    rig.input(PlatformInput::FileDrop(FileDropEvent::Submit { position: on_transcript }));
-    assert_eq!(rig.error(), None, "pasting and dropping keep the chat within its budgets");
+    let on_transcript = rig
+        .find("chat-list")
+        .expect("the transcript is drawn")
+        .bounds
+        .center();
+    rig.input(PlatformInput::FileDrop(FileDropEvent::Entered {
+        position: on_transcript,
+        paths: ExternalPaths(vec![notes.clone(), shot_png.clone()].into()),
+    }));
+    rig.input(PlatformInput::FileDrop(FileDropEvent::Pending {
+        position: on_transcript,
+    }));
+    rig.input(PlatformInput::FileDrop(FileDropEvent::Submit {
+        position: on_transcript,
+    }));
+    assert_eq!(
+        rig.error(),
+        None,
+        "pasting and dropping keep the chat within its budgets"
+    );
 
-    let sources: Vec<String> = uploads.borrow().iter().map(|u| u["path"].as_str().unwrap().to_string()).collect();
-    assert_eq!(sources.len(), 3, "the pictures and the file were uploaded: {sources:?}");
-    assert!(sources[0].ends_with("/image.png") && sources[0].contains(".data/chat/attachments"), "the picture is staged from its preview copy: {}", sources[0]);
-    assert_eq!(sources[1..], [notes.to_string_lossy(), shot_png.to_string_lossy()], "dropped files are uploaded from where they are, in order");
+    let sources: Vec<String> = uploads
+        .borrow()
+        .iter()
+        .map(|u| u["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        sources.len(),
+        3,
+        "the pictures and the file were uploaded: {sources:?}"
+    );
+    assert!(
+        sources[0].ends_with("/image.png") && sources[0].contains(".data/chat/attachments"),
+        "the picture is staged from its preview copy: {}",
+        sources[0]
+    );
+    assert_eq!(
+        sources[1..],
+        [notes.to_string_lossy(), shot_png.to_string_lossy()],
+        "dropped files are uploaded from where they are, in order"
+    );
     assert!(uploads.borrow().iter().all(|u| u["sessionId"] == "alpha"));
-    assert_eq!(rig.count("native-cli-attachment-remove"), 3, "a chip for each above the composer, each removable");
-    assert_eq!(rig.count("native-cli-attachment-preview"), 2, "each picture, pasted or dropped, is a thumbnail; the text file a chip");
+    assert_eq!(
+        rig.count("native-cli-attachment-remove"),
+        3,
+        "a chip for each above the composer, each removable"
+    );
+    assert_eq!(
+        rig.count("native-cli-attachment-preview"),
+        2,
+        "each picture, pasted or dropped, is a thumbnail; the text file a chip"
+    );
     rig.shot("chat-attachments");
 
     // The thumbnails draw the pictures themselves, and one opens full size over the window until Escape.
-    let tiles: Vec<_> = rig.draw().into_iter().filter(|r| r.name.ends_with(":native-cli-attachment-preview")).map(|r| r.bounds).collect();
+    let tiles: Vec<_> = rig
+        .draw()
+        .into_iter()
+        .filter(|r| r.name.ends_with(":native-cli-attachment-preview"))
+        .map(|r| r.bounds)
+        .collect();
     let mut tiles = tiles;
     tiles.sort_by(|a, b| f32::from(a.origin.x).total_cmp(&f32::from(b.origin.x)));
-    assert_eq!(rig.pixel(tiles[0].center()), [220, 20, 20], "the pasted picture's thumbnail");
-    assert_eq!(rig.pixel(tiles[1].center()), [20, 20, 220], "the dropped picture's thumbnail");
+    assert_eq!(
+        rig.pixel(tiles[0].center()),
+        [220, 20, 20],
+        "the pasted picture's thumbnail"
+    );
+    assert_eq!(
+        rig.pixel(tiles[1].center()),
+        [20, 20, 220],
+        "the dropped picture's thumbnail"
+    );
     let (button, modifiers) = (MouseButton::Left, Modifiers::default());
     let at = tiles[1].center();
-    rig.input(PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }));
-    rig.input(PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }));
-    let lightbox = rig.find("native-cli-image-preview").expect("the picture opens full size");
-    assert_eq!(rig.pixel(lightbox.bounds.center()), [20, 20, 220], "the enlarged view draws the picture");
+    rig.input(PlatformInput::MouseDown(MouseDownEvent {
+        button,
+        position: at,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    }));
+    rig.input(PlatformInput::MouseUp(MouseUpEvent {
+        button,
+        position: at,
+        modifiers,
+        click_count: 1,
+    }));
+    let lightbox = rig
+        .find("native-cli-image-preview")
+        .expect("the picture opens full size");
+    assert_eq!(
+        rig.pixel(lightbox.bounds.center()),
+        [20, 20, 220],
+        "the enlarged view draws the picture"
+    );
     rig.shot("chat-attachment-lightbox");
     rig.press("escape");
     assert_eq!(rig.count("native-cli-image-preview"), 0, "Escape closes it");
-    assert_eq!(rig.count("native-cli-attachment-preview"), 2, "and the draft keeps its pictures");
+    assert_eq!(
+        rig.count("native-cli-attachment-preview"),
+        2,
+        "and the draft keeps its pictures"
+    );
 
     rig.click("chat-composer");
     rig.press("enter");
     let sent = prompts.borrow().clone();
     assert_eq!(sent.len(), 1, "Enter sends one message: {sent:#?}");
     assert_eq!(
-        sent[0]["text"], "look at these\n/staged/alpha/image.png\n/staged/alpha/notes.txt\n/staged/alpha/shot.png",
+        sent[0]["text"],
+        "look at these\n/staged/alpha/image.png\n/staged/alpha/notes.txt\n/staged/alpha/shot.png",
         "the prompt carries the typed text and the staged paths, in order"
     );
     println!("chat attachments: ok");
@@ -368,8 +471,14 @@ fn picker(rig: &mut Rig, scratch: &std::path::Path) {
                 let _ = tx.send(Ok(json!(answer.borrow().clone())));
             } else if kind == "chat.upload" {
                 seen_uploads.borrow_mut().push(args.clone());
-                let name = std::path::Path::new(args["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
-                let _ = tx.send(Ok(json!({"path": format!("/staged/alpha/{name}"), "name": name})));
+                let name = std::path::Path::new(args["path"].as_str().unwrap())
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let _ = tx.send(Ok(
+                    json!({"path": format!("/staged/alpha/{name}"), "name": name}),
+                ));
             }
             rx
         }));
@@ -382,19 +491,41 @@ fn picker(rig: &mut Rig, scratch: &std::path::Path) {
     // Cancelled: the picker opened and nothing came back.
     rig.click("chat-add");
     rig.click("chat-add-item:attach");
-    assert_eq!(rig.error(), None, "the picker opens from the menu without a script error");
-    assert_eq!(uploads.borrow().len(), 0, "a cancelled picker stages nothing");
+    assert_eq!(
+        rig.error(),
+        None,
+        "the picker opens from the menu without a script error"
+    );
+    assert_eq!(
+        uploads.borrow().len(),
+        0,
+        "a cancelled picker stages nothing"
+    );
     assert_eq!(rig.count("native-cli-attachment-remove"), before);
 
     // A file chosen: staged from where it is, one chip for it.
-    chosen.borrow_mut().push(report.to_string_lossy().into_owned());
+    chosen
+        .borrow_mut()
+        .push(report.to_string_lossy().into_owned());
     rig.click("chat-add");
     rig.click("chat-add-item:attach");
     assert_eq!(rig.error(), None);
-    let sources: Vec<String> = uploads.borrow().iter().map(|u| u["path"].as_str().unwrap().to_string()).collect();
-    assert_eq!(sources, [report.to_string_lossy()], "the chosen file is uploaded from where it is, as a dropped one is");
+    let sources: Vec<String> = uploads
+        .borrow()
+        .iter()
+        .map(|u| u["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        sources,
+        [report.to_string_lossy()],
+        "the chosen file is uploaded from where it is, as a dropped one is"
+    );
     assert_eq!(uploads.borrow()[0]["sessionId"], "alpha");
-    assert_eq!(rig.count("native-cli-attachment-remove"), before + 1, "and shows as a chip above the composer");
+    assert_eq!(
+        rig.count("native-cli-attachment-remove"),
+        before + 1,
+        "and shows as a chip above the composer"
+    );
     println!("chat picker: ok");
 }
 
@@ -735,33 +866,61 @@ fn bare_composer(rig: &mut Rig) {
 /// brings it back to one line.
 fn composer_grows(rig: &mut Rig) {
     let prompts = accepting(rig);
-    let height = |rig: &mut Rig| f32::from(rig.find("chat-composer").expect("the composer is drawn").bounds.size.height);
+    let height = |rig: &mut Rig| {
+        f32::from(
+            rig.find("chat-composer")
+                .expect("the composer is drawn")
+                .bounds
+                .size
+                .height,
+        )
+    };
     bare_composer(rig);
     let rest = height(rig);
     let paste = |rig: &mut Rig, text: &str| {
         rig.click("chat-composer");
-        rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
+        rig.cx
+            .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
         rig.press("cmd-v");
     };
 
     // About 450 characters in one paragraph: it wraps in the 46rem column to five or six lines.
     let five = "the composer wraps a long draft ".repeat(14);
     paste(rig, &five);
-    assert_eq!(rig.error(), None, "a long draft draws within the chat's budgets");
+    assert_eq!(
+        rig.error(),
+        None,
+        "a long draft draws within the chat's budgets"
+    );
     let grown = height(rig);
     rig.shot("chat-composer-five-lines");
-    assert!(grown >= rest + 3.0 * 20.0, "five wrapped lines grow the field from {rest} px to at least three more lines: {grown} px");
+    assert!(
+        grown >= rest + 3.0 * 20.0,
+        "five wrapped lines grow the field from {rest} px to at least three more lines: {grown} px"
+    );
     let end = rig.find("chat-add").unwrap().bounds;
-    assert!(f32::from(end.bottom()) <= 700.0, "the toolbar under it stays inside the window");
+    assert!(
+        f32::from(end.bottom()) <= 700.0,
+        "the toolbar under it stays inside the window"
+    );
 
     // A draft of many lines is capped at 30% of the window's height (30vh of 700 px), and the field scrolls inside.
-    let many = (1..=30).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    let many = (1..=30)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     paste(rig, &many);
     let capped = height(rig);
     rig.shot("chat-composer-capped");
-    assert!((capped - 210.0).abs() <= 1.0, "thirty lines stop at the web's max height (30vh = 210 px): {capped} px");
+    assert!(
+        (capped - 210.0).abs() <= 1.0,
+        "thirty lines stop at the web's max height (30vh = 210 px): {capped} px"
+    );
     let end = rig.find("chat-add").unwrap().bounds;
-    assert!(f32::from(end.bottom()) <= 700.0, "the toolbar under it stays inside the window");
+    assert!(
+        f32::from(end.bottom()) <= 700.0,
+        "the toolbar under it stays inside the window"
+    );
 
     // Sending empties the draft and the field shrinks back to one line.
     rig.press("enter");
@@ -769,13 +928,22 @@ fn composer_grows(rig: &mut Rig) {
     // The draft goes once the transcript shows the message (the core's confirmation).
     let mut echoed = transcript("");
     let text = prompts.borrow()[0]["text"].clone();
-    echoed["messages"].as_array_mut().unwrap().push(json!({"id": "u1", "role": "user", "text": text, "thinking": "", "tools": []}));
-    echoed["transcript"]["blocks"].as_array_mut().unwrap().push(json!({"kind": "message", "id": "u1", "turn": "u1"}));
+    echoed["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "u1", "role": "user", "text": text, "thinking": "", "tools": []}));
+    echoed["transcript"]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind": "message", "id": "u1", "turn": "u1"}));
     echoed["revision"] = json!(2);
     rig.feed(echoed);
     rig.shot("chat-composer-after-send");
     let after = height(rig);
-    assert!((after - rest).abs() <= 1.0, "after sending the field is one line again: {after} px against {rest} px at rest");
+    assert!(
+        (after - rest).abs() <= 1.0,
+        "after sending the field is one line again: {after} px against {rest} px at rest"
+    );
     println!("chat composer grows: ok");
 }
 
@@ -795,19 +963,42 @@ fn wide_picture_chip(rig: &mut Rig) {
     let mut png = std::io::Cursor::new(Vec::new());
     wide.write_to(&mut png, image::ImageFormat::Png).unwrap();
     let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner());
-    rig.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
+    rig.cx
+        .update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
     rig.press("cmd-v");
     assert_eq!(rig.error(), None);
     rig.shot("chat-wide-picture-chip");
-    let tile = rig.find("native-cli-attachment-preview").expect("the picture is a thumbnail").bounds;
+    let tile = rig
+        .find("native-cli-attachment-preview")
+        .expect("the picture is a thumbnail")
+        .bounds;
     let (w, h) = (f32::from(tile.size.width), f32::from(tile.size.height));
-    assert!((w - 56.0).abs() <= 1.0 && (h - 56.0).abs() <= 1.0, "the chip is the web's 56 px square, not a strip: {w} x {h}");
-    for (label, at) in [("top left", (4.0, 4.0)), ("right middle", (w - 5.0, h / 2.0)), ("bottom left", (4.0, h - 5.0)), ("bottom right", (w - 5.0, h - 5.0)), ("centre", (w / 2.0, h / 2.0))] {
+    assert!(
+        (w - 56.0).abs() <= 1.0 && (h - 56.0).abs() <= 1.0,
+        "the chip is the web's 56 px square, not a strip: {w} x {h}"
+    );
+    for (label, at) in [
+        ("top left", (4.0, 4.0)),
+        ("right middle", (w - 5.0, h / 2.0)),
+        ("bottom left", (4.0, h - 5.0)),
+        ("bottom right", (w - 5.0, h - 5.0)),
+        ("centre", (w / 2.0, h / 2.0)),
+    ] {
         let point = gpui::point(tile.origin.x + px(at.0), tile.origin.y + px(at.1));
         let drawn = rig.pixel(point);
-        assert!(drawn.iter().zip([220i32, 20, 20]).all(|(d, w)| (i32::from(*d) - w).abs() <= 3), "the crop fills the chip: its {label} is the picture's middle, not {drawn:?}");
+        assert!(
+            drawn
+                .iter()
+                .zip([220i32, 20, 20])
+                .all(|(d, w)| (i32::from(*d) - w).abs() <= 3),
+            "the crop fills the chip: its {label} is the picture's middle, not {drawn:?}"
+        );
     }
-    let remove = rig.find("native-cli-attachment-remove").expect("the chip has its remove button").bounds.center();
+    let remove = rig
+        .find("native-cli-attachment-remove")
+        .expect("the chip has its remove button")
+        .bounds
+        .center();
     let corner = gpui::point(tile.right(), tile.top());
     assert!(
         f32::from((remove.x - corner.x).abs()) <= 8.0 && f32::from((remove.y - corner.y).abs()) <= 8.0,
@@ -833,42 +1024,83 @@ fn add_menu_one_active_row(rig: &mut Rig) {
         bare_composer(rig);
         rig.click("chat-add");
         let rows = |rig: &mut Rig| {
-            let attach = rig.find("chat-add-item:attach").expect("the first row").bounds;
-            let slash = rig.find("chat-add-item:slash").expect("the second row").bounds;
+            let attach = rig
+                .find("chat-add-item:attach")
+                .expect("the first row")
+                .bounds;
+            let slash = rig
+                .find("chat-add-item:slash")
+                .expect("the second row")
+                .bounds;
             (attach, slash)
         };
         let (attach, slash) = rows(rig);
         // A row is lit when its fill is not the menu's own.
-        let fill = |rig: &mut Rig, row: gpui::Bounds<gpui::Pixels>| rig.pixel(gpui::point(row.origin.x + px(6.0), row.center().y));
-        let panel = rig.pixel(gpui::point(attach.origin.x + px(6.0), attach.origin.y - px(2.0)));
+        let fill = |rig: &mut Rig, row: gpui::Bounds<gpui::Pixels>| {
+            rig.pixel(gpui::point(row.origin.x + px(6.0), row.center().y))
+        };
+        let panel = rig.pixel(gpui::point(
+            attach.origin.x + px(6.0),
+            attach.origin.y - px(2.0),
+        ));
         let lit = |rig: &mut Rig| {
             let (attach, slash) = rows(rig);
             (fill(rig, attach) != panel, fill(rig, slash) != panel)
         };
         let move_to = |rig: &mut Rig, at: gpui::Point<gpui::Pixels>| {
-            rig.input(PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Modifiers::default() }));
+            rig.input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }));
         };
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-        assert_eq!(lit(rig), (false, false), "{theme}: an opened menu marks no row until the pointer or a key does");
+        assert_eq!(
+            lit(rig),
+            (false, false),
+            "{theme}: an opened menu marks no row until the pointer or a key does"
+        );
 
         // The pointer over a row lights that row alone.
         move_to(rig, slash.center());
         rig.shot(&format!("chat-add-menu-hover-{theme}"));
-        assert_eq!(lit(rig), (false, true), "{theme}: hover lights the row under the pointer alone");
+        assert_eq!(
+            lit(rig),
+            (false, true),
+            "{theme}: hover lights the row under the pointer alone"
+        );
 
         // An arrow key does not add a second row: the keys belong to the composer, as in the web, and the pointer's mark
         // goes quiet until it moves again (the keyboard was the last input).
         rig.press("down");
         let (first, second) = lit(rig);
-        assert!(!(first && second), "{theme}: after an arrow key at most one row is lit: first {first}, second {second}");
+        assert!(
+            !(first && second),
+            "{theme}: after an arrow key at most one row is lit: first {first}, second {second}"
+        );
         move_to(rig, attach.center());
 
         // A row pressed and then left by the pointer goes dark when the pointer is over another.
-        rig.input(PlatformInput::MouseDown(MouseDownEvent { button, position: attach.center(), modifiers, click_count: 1, first_mouse: false }));
+        rig.input(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: attach.center(),
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
         move_to(rig, slash.center());
         rig.shot(&format!("chat-add-menu-pressed-{theme}"));
-        assert_eq!(lit(rig), (false, true), "{theme}: a pressed row the pointer left is not lit beside the row under it");
-        rig.input(PlatformInput::MouseUp(MouseUpEvent { button, position: slash.center(), modifiers, click_count: 1 }));
+        assert_eq!(
+            lit(rig),
+            (false, true),
+            "{theme}: a pressed row the pointer left is not lit beside the row under it"
+        );
+        rig.input(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: slash.center(),
+            modifiers,
+            click_count: 1,
+        }));
         rig.press("escape");
     }
     rig.cx.update(|cx| {

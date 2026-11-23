@@ -490,7 +490,10 @@ fn wheel_bursts(rig: &mut Rig) {
         chat.bounds.center()
     };
     let drawn = || {
-        probe::records().keys().filter(|k| k.contains("copy-message")).count()
+        probe::records()
+            .keys()
+            .filter(|k| k.contains("copy-message"))
+            .count()
     };
     let burst = |rig: &mut Rig, name: &str, steps: usize, dy: f32| {
         let before = rig.metrics();
@@ -517,14 +520,22 @@ fn wheel_bursts(rig: &mut Rig) {
     // Towards older messages for a long way: each page is one request, and what stays drawn is bounded.
     let mut most = 0;
     for round in 0..6 {
-        burst(rig, &format!("up through the history, round {round}"), 150, 150.);
+        burst(
+            rig,
+            &format!("up through the history, round {round}"),
+            150,
+            150.,
+        );
         most = most.max(drawn());
     }
     // Back down a good way, then a burst that crosses no edge.
     burst(rig, "back down", 150, -150.);
     let spent = burst(rig, "inside the window", 40, 30.);
     println!("chat wheel burst: {} script calls over 40 wheel steps inside the window; most messages drawn at once {most}", spent.script_calls());
-    assert!(most <= 150, "the drawn window stays bounded ({most} messages drawn)");
+    assert!(
+        most <= 150,
+        "the drawn window stays bounded ({most} messages drawn)"
+    );
 }
 
 fn rss_mb() -> f64 {

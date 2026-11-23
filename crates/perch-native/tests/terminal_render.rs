@@ -1193,7 +1193,8 @@ fn dropped_files_type_their_paths() {
             errors: vec![],
         })
     };
-    let note = |h: &mut Harness| h.view(|v, _| (v.drop_notice().map(str::to_string), v.drop_error()));
+    let note =
+        |h: &mut Harness| h.view(|v, _| (v.drop_notice().map(str::to_string), v.drop_error()));
     let mut h = Harness::open(900., 420.);
     let clip = std::rc::Rc::new(MemoryClipboard::new(None));
     h.view(|v, _| {
