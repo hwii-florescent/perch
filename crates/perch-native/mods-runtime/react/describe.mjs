@@ -334,6 +334,12 @@ function boxStyle(computed, report, viewport = null) {
     if (value === "hidden" || value === "clip") s[axis] = "hidden";
     else if (value === "auto" || value === "scroll") s[axis] = "scroll";
   }
+  // CSS computes a `visible` axis to `auto` when the other axis is hidden, scroll or auto, and a scroll container's
+  // automatic minimum size is 0: a horizontal strip in a fixed-height row shrinks to the row instead of growing to its
+  // tallest child. The engine's layout keeps `visible` as it is, so the axis is clipped here (it never scrolls).
+  const boxed = (value) => value === "hidden" || value === "auto" || value === "scroll";
+  if (boxed(v["overflow-x"]) && !s.overflow_y) s.overflow_y = "hidden";
+  if (boxed(v["overflow-y"]) && !s.overflow_x) s.overflow_x = "hidden";
   if (v.visibility === "hidden" || v.visibility === "collapse") s.visibility = "invisible";
 
   const bg = v["background-color"];
