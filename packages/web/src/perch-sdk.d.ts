@@ -1958,7 +1958,7 @@ declare module "@perch/sdk" {
     extras?: { id: string; label: string; icon: ReactNode; onSelect(): void }[];
   }
 
-  export interface NavigatorSession { id: string; title: string; cwd: string; hostId?: string; createdAt: number; state: AgentState }
+  export interface NavigatorSession { id: string; title: string; cwd: string; hostId?: string; createdAt: number; state: AgentState; /** A Run terminal: its process is `running` until the core confirms it `exited`. */ run?: "running" | "exited" }
   /** `stock:navigator`: the command palette. */
   export interface NavigatorScreenProps {
     open: boolean;
@@ -1969,7 +1969,13 @@ declare module "@perch/sdk" {
     /** The focused workspace (file search and `>` commands run there). */
     workspace: { id: string; path: string } | null;
     supportsSearch: boolean;
+    /** An empty query lists this viewer's recent files (`actions.searchFiles("")`). */
+    supportsRecent?: boolean;
     supportsRun: boolean;
+    /** The project's saved commands can be changed (`actions.saveCommands`). */
+    supportsSavedCommands?: boolean;
+    /** The project's saved Run commands: picking one still asks first. */
+    savedCommands?: string[];
     /** The workspace's last file search (`actions.searchFiles`). */
     search?: WorkspaceSearchState;
     /** Agents the host can start, in `agentCwd`. */
@@ -1986,6 +1992,8 @@ declare module "@perch/sdk" {
       manageAgents(): void;
       /** Runs `command` in a new terminal of the workspace (ask first); rejects with the reason. */
       run(workspaceId: string, command: string): Promise<void>;
+      /** Replaces the project's saved Run commands (saving runs nothing); rejects with the reason. */
+      saveCommands?(commands: string[]): Promise<void>;
     };
   }
 

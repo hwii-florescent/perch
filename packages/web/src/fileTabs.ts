@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { deletingSessionIds, effectiveWorkspace, usePerchStore } from "./store";
 import { readViewerStored, viewerKey } from "./viewer";
 import { recordClosedFile } from "./closedTabs";
+import { recordRecentFile } from "./recentFiles";
 import { useWorkspaceFilesStore } from "./filesystemStore";
 import { workspaceRecord } from "./terminalScope";
 
@@ -78,6 +79,7 @@ export const useFileTabs = create<FileTabsState>((set, get) => ({
   tabs: loadTabs(),
   active: null,
   open: (workspaceId, path, kind, scope) => set((state) => {
+    if (!kind && !scope) recordRecentFile(workspaceId, path);
     const next: FileTab = { workspaceId, path, ...(kind ? { kind } : {}), ...(scope ? { scope } : {}) };
     const key = fileTabKey(next);
     const known = state.tabs.some((tab) => fileTabKey(tab) === key);
@@ -89,6 +91,7 @@ export const useFileTabs = create<FileTabsState>((set, get) => ({
     return fileTabKey(tab);
   },
   openPreview: (workspaceId, path, replaceKey, scope) => set((state) => {
+    if (!scope) recordRecentFile(workspaceId, path);
     const next: FileTab = { workspaceId, path, preview: true, ...(scope ? { scope } : {}) };
     const key = fileTabKey(next);
     if (state.tabs.some((tab) => fileTabKey(tab) === key)) return { active: key };

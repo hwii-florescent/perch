@@ -33,7 +33,7 @@ function projectLabel(s, localHome) {
     const remote = s.hostId && s.hostId !== "local";
     return `${remote ? `${s.hostId}:` : ""}${formatPath(s.cwd, 40, remote ? undefined : localHome)}`;
 }
-export default function Navigator({ open, onClose, sessions, currentSessionId: sessionId, connected, workspace, supportsSearch, supportsRun, search: searchResult, agents, agentCwd: cwd, terminalCwd, actions }) {
+export default function Navigator({ open, onClose, sessions, currentSessionId: sessionId, connected, workspace, supportsSearch, supportsRecent, supportsRun, supportsSavedCommands, savedCommands = [], search: searchResult, agents, agentCwd: cwd, terminalCwd, actions }) {
     const home = useHome();
     const localHome = useHome("local");
     const [query, setQuery] = useState("");
@@ -47,36 +47,46 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
     const listRef = useRef(null);
     const runMode = query.trimStart().startsWith(">");
     const fileQuery = runMode ? "" : query.trim();
-    const searchActive = open && connected && supportsSearch && !!workspace && filter === "all" && !!fileQuery;
+    // An empty query lists the files this viewer opened last (the core drops the ones that are gone).
+    const searchActive = open && connected && supportsSearch && !!workspace && filter === "all" && !runMode && (!!fileQuery || !!supportsRecent);
     useEffect(() => {
         if (!searchActive || !workspace)
             return;
-        const timer = setTimeout(() => actions.searchFiles(fileQuery), 180);
+        const timer = setTimeout(() => actions.searchFiles(fileQuery), fileQuery ? 180 : 0);
         return () => clearTimeout(timer);
     }, [searchActive, workspace?.id, fileQuery]);
     const matchingSearch = searchActive && searchResult?.query === fileQuery ? searchResult : undefined;
     const commands = useMemo(() => {
         if (runMode) {
+            if (!connected || !supportsRun || !workspace)
+                return [];
             const command = query.trimStart().slice(1).trim();
-            return command && connected && supportsRun && workspace ? [{
-                    id: "run", label: `Run ${command}`, detail: formatPath(workspace.path, 40, home),
-                    run: () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, command }); },
-                }] : [];
+            const confirm = (text) => () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, command: text }); };
+            const saved = savedCommands.includes(command);
+            const save = (next) => () => { setRunError(null); void actions.saveCommands?.(next).catch((error) => setRunError(error instanceof Error ? error.message : String(error))); };
+            return [
+                ...(command ? [{ id: "run", label: `Run ${command}`, detail: formatPath(workspace.path, 40, home), run: confirm(command), keepOpen: true }] : []),
+                ...savedCommands.filter((text) => text !== command && text.toLowerCase().includes(command.toLowerCase()))
+                    .map((text) => ({ id: `saved:${text}`, label: `Run ${text}`, detail: "Saved command", run: confirm(text), keepOpen: true })),
+                ...(command && supportsSavedCommands && actions.saveCommands ? [saved
+                        ? { id: "unsave", label: `Forget saved command ${command}`, detail: "This project", run: save(savedCommands.filter((text) => text !== command)), keepOpen: true }
+                        : { id: "save", label: `Save command ${command}`, detail: "This project", run: save([...savedCommands, command]), keepOpen: true }] : []),
+            ];
         }
         if (filter !== "all")
             return [];
         const files = matchingSearch?.state === "ready" && workspace ? matchingSearch.entries.slice(0, 50).map((file) => ({
             id: `file:${file.path}`, label: file.name, detail: file.path,
-            run: () => actions.openFile(file.path),
+            run: () => actions.openFile(file.path), keepOpen: false,
         })) : [];
         const choices = [
-            ...(connected && terminalCwd ? [{ id: "terminal", label: "New Terminal", detail: formatPath(terminalCwd, 40, home), run: actions.newTerminal }] : []),
-            ...(connected && cwd ? agents.map((agent) => ({ id: agent.id, label: agent.label, detail: formatPath(cwd, 40, home), run: () => actions.startAgent(agent.id) })) : []),
-            { id: "agents", label: "Manage agents", detail: "Installed and available to install", run: actions.manageAgents },
+            ...(connected && terminalCwd ? [{ id: "terminal", label: "New Terminal", detail: formatPath(terminalCwd, 40, home), run: actions.newTerminal, keepOpen: false }] : []),
+            ...(connected && cwd ? agents.map((agent) => ({ id: agent.id, label: agent.label, detail: formatPath(cwd, 40, home), run: () => actions.startAgent(agent.id), keepOpen: false })) : []),
+            { id: "agents", label: "Manage agents", detail: "Installed and available to install", run: actions.manageAgents, keepOpen: false },
         ];
         const search = query.trim().toLowerCase();
         return [...files, ...choices.filter((choice) => !search || choice.label.toLowerCase().includes(search))];
-    }, [agents, actions, connected, terminalCwd, cwd, filter, query, matchingSearch, workspace, runMode, supportsRun]);
+    }, [agents, actions, connected, terminalCwd, cwd, filter, query, matchingSearch, workspace, runMode, supportsRun, supportsSavedCommands, savedCommands]);
     // Reset transient state every time the Navigator opens.
     useEffect(() => {
         if (!open)
@@ -92,11 +102,10 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
     }, [open]);
     const rows = useMemo(() => {
         const q = query.trim().toLowerCase();
-        if (runMode)
-            return [];
+        // `>` lists the Run terminals, running or exited, instead of the sessions.
         return sessions
-            .filter((s) => filter === "all" || s.state === filter)
-            .filter((s) => !q || s.title.toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q))
+            .filter((s) => (runMode ? !!s.run : filter === "all" || s.state === filter))
+            .filter((s) => runMode || !q || s.title.toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q))
             .sort((a, b) => b.createdAt - a.createdAt);
     }, [sessions, filter, query, runMode]);
     // Clamp selection whenever the filtered row set shrinks/grows.
@@ -142,7 +151,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                 e.preventDefault();
                 const command = commands[selected];
                 if (command) {
-                    if (command.id !== "run")
+                    if (!command.keepOpen)
                         onClose();
                     command.run();
                     return;
@@ -220,7 +229,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                         runMode && _jsx("p", {
                             className: "m-0 px-4 py-2 text-[0.78rem] text-subtext-0",
                             role: "status",
-                            children: !connected ? "Reconnect to run commands." : !workspace ? "Select a workspace first." : !supportsRun ? "Run needs an updated local core. Remote owned runs are not supported yet." : "Enter a shell command after >. You’ll confirm the host, folder and command before it starts in a new terminal."
+                            children: !connected ? "Reconnect to run commands." : !workspace ? "Select a workspace first." : !supportsRun ? "Run needs an updated local core. Remote owned runs are not supported yet." : "Enter a shell command after >, or pick a saved one. You’ll confirm the host, folder and command before it starts in a new terminal."
                         }),
                         commands.map((command, index) => _jsxs("button", {
                             type: "button",
@@ -228,7 +237,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                             "data-testid": `navigator-command-${command.id}`,
                             "data-selected": index === selected,
                             onMouseEnter: () => setSelected(index),
-                            onClick: () => { if (command.id !== "run")
+                            onClick: () => { if (!command.keepOpen)
                                 onClose(); command.run(); },
                             children: [
                                 _jsx("span", {
@@ -271,6 +280,11 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                                     className: cn(ROW_TITLE, s.id === sessionId && "font-semibold"),
                                     children: s.title || "(untitled)"
                                 }),
+                                s.run && _jsx("span", {
+                                    className: "shrink-0 text-[0.72rem] text-subtext-0",
+                                    "data-testid": `navigator-run-state-${s.id}`,
+                                    children: s.run === "exited" ? "Exited" : "Running"
+                                }),
                                 _jsx("span", {
                                     className: ROW_CWD,
                                     title: projectLabel(s, localHome) === s.cwd ? undefined : s.cwd,
@@ -284,9 +298,10 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                     className: "m-0 shrink-0 px-4 py-2 text-[0.72rem] [overflow-wrap:anywhere] text-subtext-0",
                     role: "status",
                     children: [
-                        "Files in ",
+                        fileQuery ? "Files in" : "Recent files in",
+                        " ",
                         workspace?.path,
-                        ". Skips VCS, dependency and build folders; not .gitignore.",
+                        ". Skips VCS, dependency and build folders and what .gitignore ignores.",
                         (matchingSearch?.truncated || (matchingSearch?.entries.length ?? 0) > 50) && " Results limited; narrow your search."
                     ]
                 })

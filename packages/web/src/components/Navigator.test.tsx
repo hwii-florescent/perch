@@ -7,7 +7,8 @@ import { usePerchStore } from "../store";
 import { useWorkspaceFilesStore } from "../filesystemStore";
 import { useFileTabs } from "../fileTabs";
 const run = vi.hoisted(() => vi.fn());
-vi.mock("../runs", () => ({ runInWorkspace: run }));
+const save = vi.hoisted(() => vi.fn());
+vi.mock("../runs", () => ({ runInWorkspace: run, saveProjectCommands: save }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -73,4 +74,76 @@ it("cancels pending debounce on close and never searches an older peer", async (
   type("Example");
   await act(async () => { vi.advanceTimersByTime(500); });
   expect(search).not.toHaveBeenCalled();
+});
+const reopen = async () => { await act(async () => root.render(<Navigator open={false} onClose={close} />)); await act(async () => root.render(<Navigator open onClose={close} />)); };
+const enter = () => act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+const text = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent;
+const session = (id: string, extra = {}) => ({ id, title: id, cwd: "/project", createdAt: 1, status: "idle", hostId: "local", ...extra });
+
+it("lists recent files for an empty query only when the core supports them, and ranks nothing itself", async () => {
+  await act(async () => { vi.advanceTimersByTime(500); });
+  expect(search).not.toHaveBeenCalled();
+  await act(async () => { root.render(<Navigator open={false} onClose={close} />); });
+  await act(async () => usePerchStore.setState({ serverInfo: { capabilities: ["fs.search", "fs.search.recent.v1"] } as never }));
+  await act(async () => { root.render(<Navigator open onClose={close} />); });
+  await act(async () => { vi.advanceTimersByTime(0); });
+  expect(search).toHaveBeenCalledExactlyOnceWith("w", "");
+  await act(async () => useWorkspaceFilesStore.setState({ searches: { w: { query: "", state: "ready", truncated: false, entries: [{ name: "Recent.ts", path: "src/Recent.ts", kind: "file" } as never] } } }));
+  expect(text("navigator-command-file:src/Recent.ts")).toBe("Recent.tssrc/Recent.ts");
+  expect(document.body.textContent).toContain("Recent files in /project");
+});
+
+it("keeps the target it opened with when the focused workspace changes", async () => {
+  type("Exam");
+  await act(async () => usePerchStore.setState({ activeWorkspaceId: "other", workspaces: [{ id: "w", hostId: "local", path: "/project" }, { id: "other", hostId: "local", path: "/other" }] as never }));
+  await act(async () => { vi.advanceTimersByTime(180); });
+  expect(search).toHaveBeenCalledExactlyOnceWith("w", "Exam");
+  await results("Exam");
+  enter();
+  expect(useFileTabs.getState().active).toBe("w\nsrc/Example.ts");
+});
+
+it("offers the project's saved commands after >, confirms before running one, and saves or forgets the typed one", async () => {
+  await act(async () => usePerchStore.setState({
+    serverInfo: { capabilities: ["fs.search", "workspace.run.v1", "project.commands.v1"] } as never,
+    workspaces: [{ id: "w", projectId: "p", hostId: "local", path: "/project" }] as never,
+    workspaceProjects: [{ id: "p", settings: { commands: ["npm test", "cargo build"] } }] as never,
+  }));
+  await reopen();
+  save.mockResolvedValue(undefined);
+  type(">");
+  expect(text("navigator-command-saved:npm test")).toContain("Run npm test");
+  expect(text("navigator-command-saved:cargo build")).toContain("Run cargo build");
+  enter();
+  expect(document.querySelector('[data-testid="confirm-dialog"]')?.textContent).toContain("npm test");
+  expect(run).not.toHaveBeenCalled();
+  act(() => document.querySelector<HTMLButtonElement>('[data-testid="confirm-cancel"]')!.click());
+  type("> make");
+  expect(text("navigator-command-save")).toContain("Save command make");
+  act(() => document.querySelector<HTMLButtonElement>('[data-testid="navigator-command-save"]')!.click());
+  expect(save).toHaveBeenCalledExactlyOnceWith("p", ["npm test", "cargo build", "make"]);
+  type("> npm test");
+  expect(text("navigator-command-unsave")).toContain("Forget saved command npm test");
+  expect(document.querySelector('[data-testid="navigator-command-saved:npm test"]')).toBeNull();
+  act(() => document.querySelector<HTMLButtonElement>('[data-testid="navigator-command-unsave"]')!.click());
+  expect(save).toHaveBeenLastCalledWith("p", ["cargo build"]);
+  save.mockRejectedValue(new Error("a project saves at most 20 commands"));
+  act(() => document.querySelector<HTMLButtonElement>('[data-testid="navigator-command-unsave"]')!.click());
+  await act(async () => { await Promise.resolve(); });
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("a project saves at most 20 commands");
+});
+
+it("shows each Run terminal as running until the core confirms it exited", async () => {
+  await act(async () => usePerchStore.setState({
+    serverInfo: { capabilities: ["fs.search", "workspace.run.v1"] } as never,
+    sessions: [session("run-live"), session("run-done", { exited: true }), session("shell")] as never,
+  }));
+  expect(document.querySelector('[data-testid="navigator-run-state-shell"]')).toBeNull();
+  type(">");
+  expect(text("navigator-run-state-run-live")).toBe("Running");
+  expect(text("navigator-run-state-run-done")).toBe("Exited");
+  expect(document.querySelector('[data-testid="navigator-row-shell"]')).toBeNull();
+  type("");
+  expect(text("navigator-run-state-run-done")).toBe("Exited");
+  expect(document.querySelector('[data-testid="navigator-row-shell"]')).not.toBeNull();
 });

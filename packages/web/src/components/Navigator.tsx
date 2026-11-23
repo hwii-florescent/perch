@@ -3,13 +3,12 @@
  * `stock:navigator` (`stock-ui/navigator/main.tsx`) or the person's package chosen for it; this file gives it the
  * sessions, the focused workspace's file search, the host's agents and what each row does.
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { effectiveWorkspace, usePerchStore } from "../store";
 import { useWorkspaceFilesStore } from "../filesystemStore";
-import { useFileTabs } from "../fileTabs";
 import { sessionDotState } from "../statusDot";
 import { splitActiveTab } from "../tiledPanes";
-import { runInWorkspace } from "../runs";
+import { freezeTarget, openFileAction, runAction, saveCommandsAction } from "../workspaceActions";
 import NavigatorScreen from "../stock-ui/navigator/main";
 import { StockRoute } from "./mod-root";
 
@@ -18,6 +17,10 @@ export interface NavigatorProps {
   onClose: () => void;
 }
 
+const EMPTY: string[] = [];
+/** The id prefix of the session `workspace.run` makes (`server/session.rs`). */
+const RUN_SESSION_PREFIX = "run-";
+
 export function Navigator({ open, onClose }: NavigatorProps) {
   const sessions = usePerchStore((s) => s.sessions);
   const sessionId = usePerchStore((s) => s.sessionId);
@@ -25,38 +28,45 @@ export function Navigator({ open, onClose }: NavigatorProps) {
   const activeProject = usePerchStore((s) => s.activeProject);
   const catalog = usePerchStore((s) => s.agentManifestsByHost[hostId]);
   const connected = usePerchStore((s) => s.connected);
-  const workspace = usePerchStore(effectiveWorkspace);
+  const liveWorkspace = usePerchStore(effectiveWorkspace);
+  // The target is frozen when the Navigator opens: a focus change while it is up never redirects a row.
+  const frozen = useRef<Readonly<{ workspace: typeof liveWorkspace; agentCwd: string | null; terminalCwd: string | null }> | null>(null);
+  if (!open) frozen.current = null;
+  else if (!frozen.current) {
+    const current = sessions.find((session) => session.id === sessionId);
+    frozen.current = freezeTarget({ workspace: liveWorkspace, agentCwd: current?.cwd ?? activeProject?.cwd ?? null, terminalCwd: sessionId && current?.cwd ? current.cwd : null });
+  }
+  const workspace = frozen.current?.workspace ?? liveWorkspace;
   const supportsSearch = usePerchStore((s) => (workspace?.hostId === "local" ? s.serverInfo?.capabilities : s.workspaceCapabilitiesByHost[workspace?.hostId ?? ""])?.includes("fs.search") === true);
   const search = useWorkspaceFilesStore((s) => workspace ? s.searches[workspace.id] : undefined);
   const supportsRun = usePerchStore((s) => workspace?.hostId === "local" && s.serverInfo?.capabilities?.includes("workspace.run.v1") === true);
+  const supportsRecent = usePerchStore((s) => (workspace?.hostId === "local" ? s.serverInfo?.capabilities : s.workspaceCapabilitiesByHost[workspace?.hostId ?? ""])?.includes("fs.search.recent.v1") === true);
+  const supportsSavedCommands = usePerchStore((s) => workspace?.hostId === "local" && s.serverInfo?.capabilities?.includes("project.commands.v1") === true);
+  const savedSetting = usePerchStore((s) => s.workspaceProjects.find((project) => project.id === workspace?.projectId)?.settings?.commands);
+  const savedCommands = Array.isArray(savedSetting) ? savedSetting.filter((command): command is string => typeof command === "string") : EMPTY;
   useEffect(() => { if (open && connected) usePerchStore.getState().fetchAgentManifests(hostId); }, [open, connected, hostId]);
   if (!open) return null;
-  const current = sessions.find((session) => session.id === sessionId);
-  const agentCwd = current?.cwd ?? activeProject?.cwd ?? null;
+  const agentCwd = frozen.current!.agentCwd;
   const store = usePerchStore.getState;
   const props = {
-    open, onClose, connected, supportsSearch, supportsRun, search,
+    open, onClose, connected, supportsSearch, supportsRecent, supportsRun, supportsSavedCommands, savedCommands, search,
     currentSessionId: sessionId,
-    sessions: sessions.map((s) => ({ id: s.id, title: s.title, cwd: s.cwd, hostId: s.hostId, createdAt: s.createdAt, state: sessionDotState(s) })),
+    sessions: sessions.map((s) => ({ id: s.id, title: s.title, cwd: s.cwd, hostId: s.hostId, createdAt: s.createdAt, state: sessionDotState(s), ...(s.id.startsWith(RUN_SESSION_PREFIX) ? { run: s.exited ? "exited" as const : "running" as const } : {}) })),
     workspace: workspace ? { id: workspace.id, path: workspace.path } : null,
     agents: (catalog?.manifests ?? [])
       .filter((entry) => entry.available && entry.enabled !== false && entry.supportedModes.includes("cli") && entry.capabilities.includes("interactiveTerminal"))
       .map((entry) => ({ id: entry.id, label: entry.displayName })),
     agentCwd,
-    terminalCwd: sessionId && current?.cwd ? current.cwd : null,
+    terminalCwd: frozen.current!.terminalCwd,
     actions: {
       switchTo: (id: string) => store().switchSession(id),
       searchFiles: (query: string) => { if (workspace) useWorkspaceFilesStore.getState().searchFiles(workspace.id, query); },
-      openFile: (path: string) => { if (workspace) useFileTabs.getState().open(workspace.id, path); },
+      openFile: (path: string) => { if (workspace) openFileAction({ workspaceId: workspace.id, path }); },
       newTerminal: () => splitActiveTab("right"),
       startAgent: (agent: string) => { if (agentCwd) store().createSessionOnHost(hostId, agentCwd, agent); },
       manageAgents: () => store().openAgentCatalog(),
-      run: async (workspaceId: string, command: string) => {
-        const id = await runInWorkspace(workspaceId, command);
-        store().startCli(id, "terminal");
-        useFileTabs.getState().showSession();
-        store().switchSession(id);
-      },
+      run: (workspaceId: string, command: string) => runAction({ workspaceId, command }),
+      saveCommands: (commands: string[]) => (workspace ? saveCommandsAction({ projectId: workspace.projectId, commands }) : Promise.reject(new Error("Select a workspace first."))),
     },
   };
   return <StockRoute name="navigator" props={props} stock={NavigatorScreen} />;
