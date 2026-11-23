@@ -365,9 +365,9 @@ struct AppState {
     /// outlive any single WS connection so a second tab/device can find and
     /// share what the first one started, exactly like `running_sessions`.
     agent_terminals: Arc<AgentTerminalRegistry>,
-    /// Paired phones/devices and the live pairing code. perch binds
-    /// `0.0.0.0`, so anything off the loopback interface must present a token
-    /// this store issued — see `authorize_request`.
+    /// Paired phones/devices and the live pairing code. A headless core and Phone access
+    /// listen beyond loopback (`bind_address`), so anything off this machine must present a
+    /// token this store issued — see `authorize_request`.
     devices: Arc<crate::devices::DeviceStore>,
     /// The local UI token: what a caller on this machine presents instead of a device token.
     local_ui: Arc<crate::local_ui::LocalUi>,
@@ -439,16 +439,9 @@ pub async fn run(
 
     // Bind the TCP listener first so we know the actual port (important when
     // port 0 is requested — the OS assigns a free port).
-    let loopback_only = options.port == 0 || options.ready_tx.is_some();
-    let bind_addr = if loopback_only {
-        // Port 0 (the OS picks a free port) and the in-process desktop shell
-        // (`ready_tx`, which may ask for a fixed port to keep its web origin)
-        // bind loopback only.
-        SocketAddr::from(([127, 0, 0, 1], options.port))
-    } else {
-        SocketAddr::from(([0, 0, 0, 0], options.port))
-    };
-    let listener = tokio::net::TcpListener::bind(bind_addr).await?;
+    let listener =
+        tokio::net::TcpListener::bind(bind_address(options.port, options.ready_tx.is_some()))
+            .await?;
     let bound_addr = listener.local_addr()?;
 
     let (session_events_tx, _) = tokio::sync::broadcast::channel(64);
@@ -605,7 +598,7 @@ pub async fn run(
             .unwrap_or(phone_access::PREFERRED_PORT)
     });
     let phone = Arc::new(phone_access::PhoneAccess::new(
-        (!loopback_only).then_some(bound_addr.port()),
+        (!bound_addr.ip().is_loopback()).then_some(bound_addr.port()),
         base_path.clone(),
         devices.clone(),
         phone_port,
@@ -1935,6 +1928,18 @@ fn placeholder_html(base_path: &str) -> String {
     format!(
         "<!doctype html>\n<html>\n  <head><meta charset=\"utf-8\"><title>perch</title></head>\n  <body>\n    <h1>perch</h1>\n    <p>Server is running. No web client build found at this path; the\n    WebSocket endpoint is at <code>{base_path}ws</code>.</p>\n  </body>\n</html>\n"
     )
+}
+
+/// Where the core listens. Port 0 (the OS picks a free port) and the in-process desktop shell
+/// (`in_process`, which may ask for a fixed port to keep its web origin) bind loopback only; the
+/// desktop reaches the network only through Phone access's separate listener. A headless core on
+/// a fixed port listens on every interface, where nothing works without a token.
+fn bind_address(port: u16, in_process: bool) -> SocketAddr {
+    if port == 0 || in_process {
+        SocketAddr::from(([127, 0, 0, 1], port))
+    } else {
+        SocketAddr::from(([0, 0, 0, 0], port))
+    }
 }
 
 /// Browser credentials are valid only at this request's origin. Native
@@ -3963,6 +3968,15 @@ mod boot_smoke_tests {
         server.abort();
         let _ = server.await;
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_desktop_core_listens_on_loopback_and_only_a_headless_fixed_port_is_public() {
+        assert!(bind_address(0, false).ip().is_loopback());
+        assert!(bind_address(0, true).ip().is_loopback());
+        assert!(bind_address(7788, true).ip().is_loopback());
+        assert!(bind_address(7788, false).ip().is_unspecified());
+        assert_eq!(bind_address(7788, true).port(), 7788);
     }
 
     /// Adding a project and looking at it (status, diff) runs none of the code the folder
