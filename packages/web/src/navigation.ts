@@ -182,10 +182,10 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
       favorite: !!project.favorite, quickchat: isQuickchatProject(project),
       workspaces: ordered.map((w) => workspaceInfo(w, children, 0)),
       hidden: all.filter((w) => w.hidden).map((w) => workspaceInfo(w, new Map(), 0)),
-      jobs: local
-        ? jobs.filter((job) => job.repoPath === project.repoPath || job.repoPath === project.path)
-          .map((job) => ({ id: job.jobId, branch: job.branch, path: job.path, status: job.status, phase: job.phase, error: job.error }))
-        : [],
+      // A remote host's rows stay while it is offline, labelled so.
+      jobs: jobs.filter((job) => (job.hostId ?? "local") === project.hostId && (job.repoPath === project.repoPath || job.repoPath === project.path))
+        .map((job) => ({ id: job.jobId, branch: job.branch, path: job.path, status: job.status, error: job.error,
+          phase: local || hostStates[project.hostId]?.state === "connected" ? job.phase : "Host offline" })),
       sessions: own.map(info),
       hasChats: sessions.some((session) => session.projectId === project.id),
       top: reachable ? topSection(own, needIds, held) : null,

@@ -11,7 +11,8 @@
 //! failed job created is left behind. Registration of the finished checkout
 //! is not cancellable: once `git worktree add` succeeded the job completes.
 //!
-//! Local host only. Remote projects keep the synchronous `worktree.create`.
+//! A hub relays a remote host's jobs (`hub/workspace.rs`): `jobId`s are then
+//! host-qualified and each host's list is kept apart.
 
 use super::*;
 use crate::protocol::WorktreeJob;

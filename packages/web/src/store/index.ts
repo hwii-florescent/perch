@@ -433,6 +433,7 @@ export interface PerchState {
    * `worktree.job`). Resolves with `worktree.job.started` or `worktree.error`;
    * progress then arrives in `worktreeJobs`. */
   startWorktreeJob: (
+    hostId: string,
     repoPath: string,
     branch: string,
     newBranch: boolean,
@@ -1526,11 +1527,11 @@ export const usePerchStore = create<PerchState>((set, get) => ({
     });
   },
 
-  startWorktreeJob: (repoPath, branch, newBranch, path, extra) => {
+  startWorktreeJob: (hostId, repoPath, branch, newBranch, path, extra) => {
     return sendWorktreeRequest({
       type: "worktree.job.start",
       requestId: "",
-      hostId: "local",
+      hostId,
       repoPath,
       branch,
       newBranch,
@@ -2629,7 +2630,11 @@ export function handleServerMessage(msg: ServerMessage): void {
       break;
     }
     case "worktree.jobs": {
-      usePerchStore.setState({ worktreeJobs: msg.jobs });
+      // One list per host: a host's list replaces only its own rows.
+      const host = msg.hostId ?? "local";
+      usePerchStore.setState((state) => ({
+        worktreeJobs: [...state.worktreeJobs.filter((job) => (job.hostId ?? "local") !== host), ...msg.jobs],
+      }));
       break;
     }
     case "workspace.order": {

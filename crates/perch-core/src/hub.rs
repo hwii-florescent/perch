@@ -103,6 +103,7 @@ const RELAYED_CAPABILITIES: &[&str] = &[
     "fs.write",
     "fs.buffer.",
     "fs.mutate",
+    "worktree.job",
     "fs.extract",
     "surface.v1",
 ];
@@ -248,6 +249,8 @@ pub struct HubManager {
     /// Latest `workspace.order` per remote, replayed to new connections (a
     /// remote sends it on its own connect and on change only).
     remote_orders: Mutex<HashMap<String, ServerMessage>>,
+    /// Latest `worktree.jobs` per remote, replayed to new connections.
+    remote_jobs: Mutex<HashMap<String, ServerMessage>>,
     /// Shutdown-flag channels per host (watch<bool> where `true` = shut down).
     shutdown_flags: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// The `SshHost` config each currently-running connection task was last
@@ -278,6 +281,7 @@ impl HubManager {
             host_names: Mutex::new(HashMap::new()),
             remote_git: Mutex::new(HashMap::new()),
             remote_orders: Mutex::new(HashMap::new()),
+            remote_jobs: Mutex::new(HashMap::new()),
             shutdown_flags: Mutex::new(HashMap::new()),
             running_hosts: Mutex::new(HashMap::new()),
             own_port,
@@ -307,14 +311,12 @@ impl HubManager {
         self.remote_git.lock().unwrap().values().cloned().collect()
     }
 
-    /// The last `workspace.order` of every remote, for a new connection.
-    pub fn snapshot_remote_orders(&self) -> Vec<ServerMessage> {
-        self.remote_orders
-            .lock()
-            .unwrap()
-            .values()
-            .cloned()
-            .collect()
+    /// The last `workspace.order` and `worktree.jobs` of every remote, for a
+    /// new connection.
+    pub fn snapshot_remote_state(&self) -> Vec<ServerMessage> {
+        let orders = self.remote_orders.lock().unwrap().clone();
+        let jobs = self.remote_jobs.lock().unwrap().clone();
+        orders.into_values().chain(jobs.into_values()).collect()
     }
 
     /// Called when `hosts.upsert` / `hosts.delete` is received. Diffs the new
@@ -1598,7 +1600,8 @@ impl HubManager {
             // Pairing is per host: a remote perch's paired devices are its own
             // business, and this instance's gate only ever consults its own
             // store.
-            // Background worktree jobs are local-host only (`worktree_jobs.rs`).
+            // Worktree jobs and Run replies are consumed by their relays above;
+            // what reaches here is late or unowned.
             ServerMessage::ContextPreviewResult { .. }
             | ServerMessage::WorkspaceRunStarted { .. }
             | ServerMessage::WorktreeJobStarted { .. }
@@ -2196,6 +2199,7 @@ mod tests {
             relayed_capabilities(&remote),
             [
                 "workspace.snapshot",
+                "worktree.job",
                 "worktree.startFrom",
                 "worktree.delete",
                 "git.status",

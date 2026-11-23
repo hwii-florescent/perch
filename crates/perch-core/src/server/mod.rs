@@ -2539,7 +2539,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     for msg in workspace::tabs_messages(&state.app) {
         let _ = state.out_tx.send(msg);
     }
-    for msg in state.app.hub.snapshot_remote_orders() {
+    for msg in state.app.hub.snapshot_remote_state() {
         let _ = state.out_tx.send(msg);
     }
 

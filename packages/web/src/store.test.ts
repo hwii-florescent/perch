@@ -540,6 +540,21 @@ describe("deleteSession (tab close)", () => {
     }
   });
 
+  it("keeps one worktree job list per host", () => {
+    const before = usePerchStore.getState().worktreeJobs;
+    const job = (jobId: string, hostId?: string) => ({ jobId, hostId, repoPath: "/r", branch: "b", path: "/r-b", status: "running", phase: "Checking out", startedAt: 1 });
+    try {
+      handleServerMessage({ type: "worktree.jobs", jobs: [job("l1")] } as never);
+      handleServerMessage({ type: "worktree.jobs", hostId: "box", jobs: [job("remote:box", "box")] } as never);
+      handleServerMessage({ type: "worktree.jobs", jobs: [job("l2")] } as never);
+      expect(usePerchStore.getState().worktreeJobs.map((j) => j.jobId).sort()).toEqual(["l2", "remote:box"]);
+      handleServerMessage({ type: "worktree.jobs", hostId: "box", jobs: [] } as never);
+      expect(usePerchStore.getState().worktreeJobs.map((j) => j.jobId)).toEqual(["l2"]);
+    } finally {
+      usePerchStore.setState({ worktreeJobs: before });
+    }
+  });
+
   it("keeps each core's sidebar order and sends moves only to a reachable core that has the capability", () => {
     const base = usePerchStore.getState();
     try {

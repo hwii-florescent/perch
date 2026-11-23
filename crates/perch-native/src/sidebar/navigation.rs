@@ -1021,6 +1021,7 @@ impl<'a> Builder<'a> {
                 self.store
                     .worktree_jobs
                     .iter()
+                    .filter(|j| j.host_id.is_none())
                     .filter(|j| j.repo_path == repo || j.repo_path == project.path)
                     .map(|j| WorktreeJobInfo {
                         id: j.job_id.clone(),

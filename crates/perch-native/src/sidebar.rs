@@ -697,7 +697,11 @@ impl State {
                     None => self.workspaces.push(workspace.clone()),
                 }
             }
-            ServerMessage::WorktreeJobs { jobs, .. } => self.worktree_jobs.clone_from(jobs),
+            // One list per host: a host's list replaces only its own rows.
+            ServerMessage::WorktreeJobs { jobs, host_id } => {
+                self.worktree_jobs.retain(|job| job.host_id != *host_id);
+                self.worktree_jobs.extend(jobs.iter().cloned());
+            }
             ServerMessage::WorkspaceOrder {
                 host_id,
                 projects,
