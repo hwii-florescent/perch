@@ -24,6 +24,9 @@ export const HOST_ROW = `settings-modal__host-row ${ROW}`;
 export const NAME = "min-w-0 overflow-hidden font-semibold text-ellipsis whitespace-nowrap text-fg";
 export const ADDR = "min-w-0 flex-1 max-[700px]:basis-full overflow-hidden text-[0.78rem] text-ellipsis whitespace-nowrap text-subtext-0";
 
-const BTN = "shrink-0 cursor-pointer rounded-ui px-[0.7rem] py-[0.35rem] max-[700px]:min-h-11 text-[0.82rem] font-semibold text-panel-bg [border:none] [font-family:inherit] [transition:opacity_0.12s_ease] hover:opacity-[0.85]";
-export const BTN_PRIMARY = `${BTN} bg-accent`;
-export const BTN_DANGER = `${BTN} ml-auto bg-red`;
+// Three button looks in Settings. Primary: the accent fill, at most one per group. Secondary: the select's look, for every
+// other action. Danger: red text, only inside a confirm or an edit form.
+const BTN = "shrink-0 cursor-pointer rounded-ui px-[0.7rem] py-[0.35rem] max-[700px]:min-h-11 text-[0.82rem] [border:none] [font-family:inherit] [transition:opacity_0.12s_ease] hover:opacity-[0.85] disabled:cursor-default disabled:opacity-[0.55]";
+export const BTN_PRIMARY = `${BTN} bg-accent font-semibold text-panel-bg`;
+export const BTN_SECONDARY = `${BTN} bg-surface-1 text-fg`;
+export const BTN_DANGER = `${BTN} bg-surface-1 text-red`;

@@ -564,7 +564,10 @@ way back from any copy.
 - `SettingsGroup`, `SettingRow`, `Switch`, `ModeSwitch`, `QrCode` and
   `settingsClass`: the parts the pages are drawn with. A `SettingRow` hides
   itself when the frame's search does not match its title or description;
-  `useSettingsQuery()` gives that search for anything else that should hide.
+  `useSettingsQuery()` gives that search for anything else that should hide. A bare
+  `input`, `select` or `textarea` given straight to a row with no label of its own is
+  named by the row's title. `settingsClass` has three button looks: `primary` (one per
+  group), `secondary` (every other action) and `danger` (only inside a confirm or an edit form).
 - The settings themselves, and every engine behind a page (the machine check and
   install over ssh, pairing, the relay, notification permission, the keyboard
   recorder), are Perch's. A page gets their state and actions in props, so a copy

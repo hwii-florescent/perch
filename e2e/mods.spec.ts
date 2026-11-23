@@ -76,8 +76,10 @@ test("a mod and a layout written to the folder appear, draw, and are removed fro
   await page.locator('[data-testid="settings-gear"]').click();
   await page.locator('[data-testid="settings-nav-mods"]').click();
   await page.locator('[data-testid="mod-e2e-hello-remove"]').click();
+  await page.locator('[data-testid="confirm-accept"]').click();
   await expect(page.locator('[data-testid="mod-e2e-hello"]')).toHaveCount(0, { timeout: 10000 });
   await page.locator('[data-testid="layout-e2e-look-remove"]').click();
+  await page.locator('[data-testid="confirm-accept"]').click();
   await expect(page.locator('[data-testid="layout-e2e-look"]')).toHaveCount(0, { timeout: 10000 });
   expect(fs.existsSync(MOD)).toBe(false);
   expect(fs.existsSync(LAYOUT)).toBe(false);

@@ -2087,7 +2087,7 @@ declare module "@perch/sdk" {
   export const settingsClass: {
     select: string; selectHost: string; input: string; inputPort: string; inputWide: string; addRow: string;
     list: string; hostRow: string; name: string; addr: string; muted: string; empty: string;
-    primary: string; danger: string; catalogToggle: string;
+    primary: string; secondary: string; danger: string; catalogToggle: string;
   };
 
   /** (1.8) The settings the pages read, as the core keeps them. Fields Perch adds later arrive as `unknown`. */
@@ -2304,7 +2304,7 @@ declare module "@perch/sdk" {
     loginArgv?: string[];
   }
   /** The new-host form as typed (strings, trimmed by Perch). */
-  export interface NewHostForm { name: string; sshHost: string; port: string; mode: "perch" | "direct"; directUrl: string; remoteCmd: string }
+  export interface NewHostForm { name: string; sshHost: string; port: string; mode: "perch" | "direct"; directUrl: string; remoteCmd: string; /** Absent: off. */ forwardAgent?: boolean }
   /** `stock:settings-hosts`: the configured computers and the form that adds one. */
   export interface HostsSettingsProps {
     hosts: SshHostEntry[];
@@ -2320,7 +2320,7 @@ declare module "@perch/sdk" {
     actions: {
       /** Adds the host if the form has a name and an ssh host; false when it did not. */
       addHost(form: NewHostForm): boolean;
-      /** Saves a change to a host (its mode, its switch). */
+      /** Saves a change to a host (its switch, or what its Edit panel changed). */
       upsertHost(host: SshHostEntry): void;
       deleteHost(id: string): void;
       /** Looks at `sshHost` over ssh. `onCore` runs if perch-core is found there. */
