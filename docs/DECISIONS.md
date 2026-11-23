@@ -1907,6 +1907,11 @@ an exhaustive description of every component or a fresh acceptance result.
 - **Memory opt-out is per Project only**, not per session: one switch in the Memory dialog. Off refuses the
   Project's agents; people keep reading and editing the files.
 
+- **Saved Run commands (owner brief, 2026-11).** A project saves up to 20 shell lines in its settings; the
+  Navigator's `>` lists them, and picking one asks for the same host, folder and command confirmation as a
+  typed command. Saving runs nothing; a Run terminal reads Running until perchd confirms its process gone,
+  then Exited. Cmd-P still opens Navigator.
+
 - **Sessions name themselves as their provider does.** A session's title is, in order: a Perch rename (never
   overwritten), the provider's own title (Claude Code `ai-title`/`/rename`, Codex `thread_name`, OMP header
   title; Pi and OpenCode write none), then the cleaned first prompt (leading `/command`, file paths and
