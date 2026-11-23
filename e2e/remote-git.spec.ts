@@ -109,7 +109,9 @@ test.describe("Remote host git and worktrees", () => {
 
   test("RG1. host.info relays verified workspace and resource capabilities", () => {
     expect(capabilities).toEqual(expect.arrayContaining(["workspace.snapshot", "project.create", "fs.read", "fs.write", "surface.v1", "worktree.startFrom", "worktree.delete", "git.status", "git.commit", "review.list"]));
-    for (const unsupported of ["fs.content", "worktree.job", "attention.v1", "terminal.open"]) expect(capabilities).not.toContain(unsupported);
+    // Remote-owned terminals and worktree jobs are relayed now (runtime.relay.v1, worktree.job); the rest stay local.
+    expect(capabilities).toEqual(expect.arrayContaining(["runtime.relay.v1", "terminal.open", "worktree.job"]));
+    for (const unsupported of ["fs.content", "attention.v1"]) expect(capabilities).not.toContain(unsupported);
   });
 
   test("RG2. The sidebar branch line follows a branch switch on the remote", async ({ page }) => {

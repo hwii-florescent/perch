@@ -322,3 +322,84 @@ test.describe("Remote-owned runtimes", () => {
     } finally { peer.close(); }
   });
 });
+
+test.describe("Remote worktree jobs", () => {
+  test.describe.configure({ mode: "serial" });
+  const repo = path.join(fs.realpathSync(os.tmpdir()), `perch-remote-jobs-${crypto.randomUUID()}`);
+  const NAME = `RR7 jobs ${repo.slice(-8)}`;
+  let projectId: string;
+  let workspaceId: string;
+  const checkouts: string[] = [];
+
+  test.beforeAll(async () => {
+    fs.mkdirSync(repo);
+    fs.writeFileSync(path.join(repo, "README.md"), "jobs fixture\n");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, input: "" });
+    git("init", "-q", "-b", "main");
+    git("-c", "user.name=perch", "-c", "user.email=perch@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
+    git("add", "README.md");
+    git("-c", "user.name=perch", "-c", "user.email=perch@example.invalid", "commit", "-q", "-m", "readme");
+    await configure(true);
+    const peer = await Peer.open();
+    try {
+      const reply = await peer.ask("project.create", { hostId: HOST, path: repo, name: NAME }, 30000);
+      expect(reply.type).toBe("workspace.snapshot");
+      const workspace = reply.workspaces.find((row: Message) => row.path === repo);
+      workspaceId = workspace.id;
+      projectId = workspace.projectId;
+    } finally { peer.close(); }
+  });
+
+  test.afterAll(async () => {
+    const peer = await Peer.open().catch(() => null);
+    if (peer && projectId) await peer.ask("project.remove", { projectId }, 15000).catch(() => null);
+    peer?.send({ type: "hosts.delete", id: HOST });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    peer?.close();
+    for (const dir of [repo, ...checkouts]) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("RR7. A job runs on the remote under its project, completes there, and a cancel removes its checkout there", async ({ browser }) => {
+    const context = await browser.newContext({ storageState: localStorageState([{ origin: HUB_PAGE, localStorage: [{ name: "perch.onboarding.seen", value: "1" }] }]) });
+    const page = await context.newPage();
+    const peer = await Peer.open();
+    const hook = path.join(repo, ".git", "hooks", "post-checkout");
+    try {
+      await page.goto(HUB_PAGE);
+      await page.getByTestId("host-switcher").click();
+      await page.getByTestId(`host-option-${HOST}`).click();
+      const start = async (branch: string) => {
+        const reply = await peer.ask("worktree.job.start", { repoPath: repo, branch, newBranch: true, parentWorkspaceId: workspaceId, hostId: HOST }, 30000);
+        expect(reply.type).toBe("worktree.job.started");
+        expect(reply.job).toMatchObject({ hostId: HOST, branch });
+        expect(reply.job.jobId).toMatch(/^remote:/);
+        checkouts.push(reply.job.path);
+        return reply.job;
+      };
+
+      // A slow checkout: its row shows under the remote project while it runs; Cancel there removes it on the remote.
+      fs.writeFileSync(hook, "#!/bin/sh\nsleep 8\n", { mode: 0o755 });
+      const slow = await start("rr7-slow");
+      const row = page.getByTestId("worktree-job-rr7-slow");
+      await expect(row).toBeVisible({ timeout: 15000 });
+      await expect(page.locator('[data-testid^="workspace-project-"]').filter({ hasText: NAME }).getByTestId("worktree-job-rr7-slow")).toBeVisible();
+      await page.getByTestId("worktree-job-cancel-rr7-slow").click();
+      await expect(row).toHaveCount(0, { timeout: 20000 });
+      await expect.poll(() => fs.existsSync(slow.path), { timeout: 15000 }).toBe(false);
+      expect(execFileSync("git", ["branch"], { cwd: repo, input: "" }).toString()).not.toContain("rr7-slow");
+      fs.rmSync(hook, { force: true });
+
+      // A quick one completes on the remote and leaves its list.
+      const from = peer.messages.length;
+      const done = await start("rr7-done");
+      await peer.wait((message) => message.type === "worktree.jobs" && message.hostId === HOST
+        && !message.jobs.some((job: Message) => job.branch === "rr7-done"), from, 30000);
+      expect(fs.readFileSync(path.join(done.path, "README.md"), "utf8")).toBe("jobs fixture\n");
+      await expect(page.getByTestId("worktree-job-rr7-done")).toHaveCount(0);
+    } finally {
+      fs.rmSync(hook, { force: true });
+      peer.close();
+      await context.close();
+    }
+  });
+});
