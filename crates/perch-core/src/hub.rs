@@ -795,6 +795,12 @@ impl HubManager {
             return None;
         }
 
+        // Every ssh below reads `ssh_host` as a destination only, never as an option.
+        if let Err(message) = crate::ssh::validate_ssh_host(ssh_host) {
+            self.set_host_state(&host.id, &host.name, HostState::Error(message));
+            return None;
+        }
+
         // 1. Health check: is the remote perch already running?
         tracing::info!("[hub] {}: checking if remote perch is already up", host.id);
         let health_ok = {
@@ -873,12 +879,10 @@ impl HubManager {
         // per-branch `tunnel_child.kill().await` needed or wanted.
         let mut tunnel_child = match tokio::process::Command::new(crate::ssh::ssh_program())
             // Agent forwarding only when the host opted in (`forwardAgent`).
-            .args(crate::ssh::tunnel_args(
-                ssh_host,
-                local_port,
-                remote_port,
-                host.forward_agent,
-            ))
+            .args(
+                crate::ssh::tunnel_args(ssh_host, local_port, remote_port, host.forward_agent)
+                    .unwrap_or_default(), // checked above
+            )
             // Defense in depth (belt-and-suspenders alongside `TunnelGuard`):
             // if the whole perch-core process dies in a way that still runs
             // Drop glue (panic unwind, normal exit), this alone would kill

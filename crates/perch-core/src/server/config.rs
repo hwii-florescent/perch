@@ -246,7 +246,7 @@ pub(super) fn handle_machine(
     let ServerMessage::MachineResult { ssh_host, .. } = &target else {
         unreachable!()
     };
-    if let Err(message) = crate::ssh::validate_upload_host(ssh_host) {
+    if let Err(message) = crate::ssh::validate_ssh_host(ssh_host) {
         let _ = out.send(reply(
             None,
             None,
