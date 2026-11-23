@@ -53,8 +53,12 @@ export function browserAddress(input: string, searchEngine = "google"): string |
 /** The desktop app's IPC, absent in a plain browser (the headless web server). */
 export const tauriInvoke = (window as { __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
 
-/** Open `url` in the OS default browser. The desktop app has no `window.open`, so it asks the shell. */
-export function openExternal(url: string): void {
+/** Open `url` in the OS default browser. The desktop app has no `window.open`, so it asks the shell.
+ * Only http(s) goes out, as the desktop's `open_external` and the native client's `open_link` allow:
+ * a `javascript:`, `file:` or custom-scheme URL from a screen or a stored tab is dropped here. */
+export function openExternal(raw: string): void {
+  const url = webUrl(raw);
+  if (!url) return;
   if (tauriInvoke) void tauriInvoke("open_external", { url }).catch(() => {});
   // `noopener` denies the new tab a `window.opener` back-reference to this app.
   // pi-lens-ignore: no-open-redirect
@@ -64,10 +68,11 @@ export function openExternal(url: string): void {
 /** A click on a link in a terminal or agent TUI: Cmd/Ctrl+click opens the OS browser,
  * a plain click opens perch's own browser tab in the workspace on screen. */
 export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, uri: string): void {
-  const local = tauriInvoke ? fileUrl(uri) : null;
+  const workspace = effectiveWorkspace(usePerchStore.getState());
+  // A path a remote host's program printed names a file on that host, never one on this computer.
+  const local = tauriInvoke && (!workspace || workspace.hostId === "local") ? fileUrl(uri) : null;
   const url = local ?? webUrl(uri);
   if (!url) return;
-  const workspace = effectiveWorkspace(usePerchStore.getState());
   if (local && tauriInvoke && (event.metaKey || event.ctrlKey || !workspace)) {
     try {
       void tauriInvoke("open_in_default_app", { path: decodeURIComponent(new URL(local).pathname), link: true }).catch(() => {});

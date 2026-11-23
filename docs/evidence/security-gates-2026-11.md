@@ -102,21 +102,60 @@ unsandboxed process of the same OS user that reads that user's files.
 
 ### Run/external-open validate and need intent (not ticked)
 
-- Gap fixed: in the desktop app a Cmd-click on a terminal `file:` link or an agent chat file link
-  called `open_in_default_app`, which opens with Finder semantics, so a printed link to a
-  `.command`, `.app` or executable ran it. The native client already refused these. The rule
-  (`shows_when_opened`) moved from the native client to `perch_core::filesystem` and both use it;
-  the desktop command refuses a runnable target when the web marks the call `link: true` (the
-  explorer's explicit "Open in Default App" keeps Finder semantics).
-- Tests: `filesystem::tests::only_a_file_that_shows_may_be_opened_from_a_link`,
-  `packages/web/src/links.test.ts` and `stock-ui/chat/chat.links.test.tsx` (link opens send
-  `link: true`, non-web schemes ignored), native `terminal::links` tests and
-  `handoff::tests::only_a_plain_https_link_opens_in_the_browser`. Result: pass.
-- Desktop: `perch-desktop` `a_link_never_opens_a_runnable_file` (the command refuses a
-  `.command` file and an executable before launching anything) and
-  `default_app_refuses_relative_paths_urls_and_missing_files_without_launching`.
-- Unproven: the explicit Run action (ROADMAP "Explicit Run") was not reviewed beyond the
-  navigator's confirm dialog.
+Threat model: a Run starts any program as the person, so the only thing that may start one is the
+person accepting a dialog that names the host, folder and command, once; nothing a project carries
+(saved commands, scripts), a reconnect, a lost reply or a restart may start one, and a Run meant for
+a remote host may never run on this computer. External open hands a URL or file to the OS, which
+can launch apps: only http(s) (and `mailto:` in the native terminal) goes to the OS browser, a link
+a program printed (terminal, agent chat, Markdown) may only open a local file that shows when opened,
+and a path a remote host's program printed is the remote's, never a file on this computer. The
+explorer's explicit "Open in Default App" and "Reveal in Finder" keep Finder semantics (explicit
+intent, local workspaces only).
+
+- Confirmation shows host, folder and command; cancel runs nothing: `Navigator.test.tsx`
+  ("confirms a frozen Run target", now asserting `Host: This computer`; new "names a remote
+  workspace's host in the Run confirmation and runs there only once accepted"; saved commands
+  confirm before running), native `tests/navigator_run_window.rs` (confirm panel, cancel asks
+  nothing, one confirmation one run). The core takes `workspace.run` only from the window, never a
+  screen (`client.rs` `ask_frame` test "a screen never runs a program").
+- A saved command never runs on save, project open or reconnect: `server::boot_smoke_tests::adding_and_opening_a_project_runs_none_of_its_code`
+  (new: saves a command that would write the marker, adds the folder again on a fresh socket, and
+  asserts no `run-*` session in any frame and no marker), `clean_saved_commands` tests.
+- One-shot admission across a lost reply and a core restart: `db::sessions::tests::run_admission_survives_session_deletion_and_database_reopen`,
+  `e2e/workspace-run.check.mjs` (a resent request is refused "already admitted" and the command ran
+  once; passes on this branch), `runs.test.ts` (no resend on drop, timeout or reconnect; a lost
+  remote reply settles only by the host's session list), `hub::runtime::tests::remote_run_forwards_its_uuid_unchanged_and_routes_the_run_session`
+  (the remote's admission key is kept; a second send while in flight is refused).
+- A remote Run is never redirected to the local host: `qualified_or_unknown_runtime_requests_never_reach_local_handlers`
+  (absent host; new: a host that relays terminals but lacks `workspace.run.v1` is refused and
+  nothing is forwarded), `workspace-run.check.mjs` (a `remote:` id is refused by the local handler,
+  which also requires the workspace's `host_id` to be local).
+- External open: desktop `open_external` (http(s) only), `open_in_default_app` with `link: true`
+  (`a_link_never_opens_a_runnable_file`, `filesystem::tests::only_a_file_that_shows_may_be_opened_from_a_link`),
+  native `handoff::open_link` (https only), native terminal `links::resolve`, native Markdown
+  (`hostile_images_stay_text_and_hostile_links_never_open`), native browser `openExternal` (web
+  pages only), `files.openDefault`/`files.reveal` (local workspace, path confined by
+  `local_entry`). Web: `links.test.ts`, `chat.links.test.tsx`.
+- Gap fixed: the web's `openExternal` passed any string to `window.open` in a plain browser (a
+  `javascript:`, `data:` or custom-scheme URL from a screen or a stored tab). It now drops anything
+  but http(s), the same rule as the desktop and native openers. Test: `links.test.ts` "opens only
+  http(s) in a new tab without the desktop app" and the desktop case (no `open_external` call).
+- Gap fixed: a terminal or Markdown `file:`/absolute-path link printed by a remote host's program
+  opened the same path on this computer (web: Perch's browser or `open_in_default_app`; native:
+  `open`). Web `openTerminalLink` and native `links::resolve` (now told whether the terminal runs
+  here) refuse such paths for a remote workspace; web links still open. Tests: `links.test.ts`
+  desktop case, `terminal::links::tests::a_path_opens_only_when_it_shows_a_plain_file`.
+- Gap fixed (found by the saved-command test, same class as the project-open gate): `worktree::run_git`
+  ran `git status` for the worktree listing without `-c core.fsmonitor=false`, so adding a folder
+  again ran the repository's `core.fsmonitor` and its `post-index-change` hook. It now passes the
+  same config as `GitService` and `GIT_OPTIONAL_LOCKS=0`. Tests: `worktree::tests::the_dirty_check_runs_none_of_the_repositorys_own_programs`
+  and the boot test above; both fail without the fix.
+- Why the box stays open: (1) a mod's typed commands `tab.new {argv}` and `project.new {argv}`
+  (DECISIONS, herdr commands) start a program through `workspace.run` without Perch's confirmation:
+  mods are trusted code the person installed, but whether installing one counts as intent for Run is
+  the owner's call; (2) in-page navigation of the desktop/native child-webview browser to a custom
+  scheme (WKWebView refuses unknown schemes by default) has no test here; it belongs to the
+  untrusted web content gate.
 
 ### Markdown/HTML/SVG cannot reach privileged DOM, credentials or Tauri authority (not ticked)
 

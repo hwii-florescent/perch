@@ -135,8 +135,9 @@ const OPENABLE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
 /// What a link opens: a `http`, `https` or `mailto` URL, or a file that exists here and only
 /// shows when opened (`perch_core::filesystem::shows_when_opened`); a relative path needs the
-/// terminal's folder.
-pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
+/// terminal's folder. `here`: the terminal runs on this computer. A path a remote host's program
+/// printed names a file on that host, so it never opens one here.
+pub fn resolve(link: &str, cwd: Option<&Path>, here: bool) -> Option<Target> {
     // `code.rs:12` is a place in a file, not a scheme.
     let scheme = link.split_once(':').filter(|(s, rest)| {
         !rest.starts_with(|c: char| c.is_ascii_digit())
@@ -150,6 +151,9 @@ pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
             .iter()
             .any(|s| scheme.eq_ignore_ascii_case(s))
             .then(|| Target::Url(link.to_owned()));
+    }
+    if !here {
+        return None;
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let expanded = if let Some(rest) = link.strip_prefix("~/") {
@@ -539,32 +543,32 @@ mod tests {
     #[test]
     fn resolving_follows_the_scheme_the_file_and_the_line_suffix() {
         assert_eq!(
-            resolve("https://a.dev/x", None),
+            resolve("https://a.dev/x", None, true),
             Some(Target::Url("https://a.dev/x".into()))
         );
         let dir = std::env::temp_dir().join(format!("perch-links-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("code.rs"), "").unwrap();
         assert_eq!(
-            resolve("code.rs", Some(&dir)),
+            resolve("code.rs", Some(&dir), true),
             Some(Target::File(dir.join("code.rs")))
         );
         assert_eq!(
-            resolve("code.rs:12:3", Some(&dir)),
+            resolve("code.rs:12:3", Some(&dir), true),
             Some(Target::File(dir.join("code.rs")))
         );
         assert_eq!(
-            resolve("code.rs.", Some(&dir)),
+            resolve("code.rs.", Some(&dir), true),
             Some(Target::File(dir.join("code.rs")))
         );
-        assert_eq!(resolve("missing.rs", Some(&dir)), None);
+        assert_eq!(resolve("missing.rs", Some(&dir), true), None);
         assert_eq!(
-            resolve("code.rs", None),
+            resolve("code.rs", None, true),
             None,
             "a relative path needs a folder"
         );
         let url = format!("file://{}/code.rs", dir.display());
-        assert_eq!(resolve(&url, None), None, "a file: URL is not opened");
+        assert_eq!(resolve(&url, None, true), None, "a file: URL is not opened");
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             pwd_path("file://host.local/Users/a%20b"),
@@ -581,7 +585,11 @@ mod tests {
             "HTTPS://A.DEV",
             "mailto:me@a.dev",
         ] {
-            assert_eq!(resolve(ok, None), Some(Target::Url(ok.into())), "{ok}");
+            assert_eq!(
+                resolve(ok, None, true),
+                Some(Target::Url(ok.into())),
+                "{ok}"
+            );
         }
         for bad in [
             "file:///Users/me/Downloads/x.command",
@@ -594,7 +602,7 @@ mod tests {
             "vscode://file/etc/passwd",
             "magnet:?xt=urn:btih:1",
         ] {
-            assert_eq!(resolve(bad, None), None, "{bad}");
+            assert_eq!(resolve(bad, None, true), None, "{bad}");
         }
     }
 
@@ -627,8 +635,16 @@ mod tests {
         symlink(dir.join("run.sh"), dir.join("runs.txt")).unwrap();
 
         for ok in ["notes.txt", "shown.txt", "notes.txt:12:3", "notes.txt."] {
-            assert!(resolve(ok, Some(&dir)).is_some(), "{ok}");
+            assert!(resolve(ok, Some(&dir), true).is_some(), "{ok}");
+            // A remote terminal's path names the remote's file, even when one shows here.
+            assert_eq!(resolve(ok, Some(&dir), false), None, "{ok}");
         }
+        let full = dir.join("notes.txt");
+        assert_eq!(resolve(full.to_str().unwrap(), None, false), None);
+        assert_eq!(
+            resolve("https://a.dev/x", None, false),
+            Some(Target::Url("https://a.dev/x".into()))
+        );
         for bad in [
             "run.sh",
             "runs.txt",
@@ -647,7 +663,7 @@ mod tests {
             "folder",
             "/",
         ] {
-            assert_eq!(resolve(bad, Some(&dir)), None, "{bad}");
+            assert_eq!(resolve(bad, Some(&dir), true), None, "{bad}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

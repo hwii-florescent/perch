@@ -1799,7 +1799,7 @@ impl TerminalView {
             return false;
         };
         let cwd = self.cwd.clone().or_else(|| self.vt.pwd());
-        match links::resolve(&hit.target, cwd.as_deref()) {
+        match links::resolve(&hit.target, cwd.as_deref(), self.host_id() == "local") {
             Some(target) => {
                 cx.emit(TerminalEvent::OpenLink(target));
                 true

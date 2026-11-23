@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePerchStore } from "./store";
 import { useFileTabs } from "./fileTabs";
-import { BROWSER_SEARCH_ENGINES, browserAddress, openTerminalLink, webUrl } from "./links";
+import { BROWSER_SEARCH_ENGINES, browserAddress, openExternal, openTerminalLink, webUrl } from "./links";
 
 describe("browser addresses", () => {
   it.each([
@@ -106,8 +106,28 @@ describe("terminal links", () => {
       expect(invoke).toHaveBeenCalledWith("open_in_default_app", { path: "/tmp/a b.png", link: true });
       links.openTerminalLink({ metaKey: false, ctrlKey: false }, "file://evil.example/x");
       expect(tabs.getState().tabs).toHaveLength(2);
+      // On a remote workspace a printed path is the remote's: nothing on this computer opens.
+      invoke.mockClear();
+      store.setState({ activeWorkspaceId: "r1", workspaces: [{ id: "r1", hostId: "box", path: "/p" }] as never });
+      links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a.png");
+      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "/tmp/a.png");
+      expect(invoke).not.toHaveBeenCalled();
+      expect(tabs.getState().tabs).toHaveLength(2);
+      // The OS browser gets only http(s), whoever asks.
+      for (const url of ["javascript:alert(1)", "file:///tmp/a.png", "vscode://x", "x-apple.systempreferences:"]) links.openExternal(url);
+      expect(invoke).not.toHaveBeenCalled();
+      links.openExternal("https://example.com/");
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("open_external", { url: "https://example.com/" });
       delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     });
+  });
+
+  it("opens only http(s) in a new tab without the desktop app", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    for (const url of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "vscode://x", "  "]) openExternal(url);
+    expect(open).not.toHaveBeenCalled();
+    openExternal("https://example.com/a");
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/a", "_blank", "noopener");
   });
 
   it("ignores non-web links", () => {
