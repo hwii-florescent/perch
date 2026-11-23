@@ -3948,15 +3948,15 @@ impl Workspace {
                         }
                     }
                     None => {
-                        let (handled, empty) = self.sidebar.update(cx, |sidebar, cx| {
+                        let (handled, landing) = self.sidebar.update(cx, |sidebar, cx| {
                             (sidebar.run_action(name, cx), sidebar.take_workspace())
                         });
                         if !handled {
                             return Err(format!("No command {name}."));
                         }
-                        // A workspace with no session: its start page, as the web's
-                        // `openEmptyWorkspace`. A project shown as one place names its checkout.
-                        if let Some(place) = empty {
+                        // A workspace key lands where a click on its row does: `workspace.open`
+                        // decides what it shows. A project shown as one place names its checkout.
+                        if let Some(place) = landing {
                             let store = self.sidebar.read(cx).model().store.clone();
                             let id = if store.workspaces.iter().any(|w| w.id == place) {
                                 Some(place)

@@ -355,18 +355,18 @@ impl Nav {
             .collect()
     }
 
+    /// Land on `stop` exactly where a click on its row would: the window runs `workspace.open`
+    /// (its last shown session, else its newest, else its start page), as the web's `stepNest`
+    /// runs `navigateToWorkspace`. A stop's `sessions` only say where the person is now: the
+    /// first stop also holds chats no listed checkout owns (a hidden worktree's), which are not
+    /// this checkout's to open.
     fn go_to(&mut self, stop: &Stop) -> Outcome {
         self.workspace = Some(stop.id.clone());
-        match stop.sessions.first() {
-            Some((host_id, session_id)) => Outcome::Open {
-                host_id: host_id.clone(),
-                session_id: session_id.clone(),
-            },
-            None => Outcome::Workspace(stop.id.clone()),
-        }
+        Outcome::Workspace(stop.id.clone())
     }
 
-    /// A checkout picked in the tree: it becomes the current one, and its first session opens.
+    /// A checkout picked in the tree: it becomes the current one, and the window shows what it
+    /// showed last, else its newest session, else its start page.
     pub fn pick_workspace(&mut self, model: &Model, id: &str) -> Outcome {
         match self.stops(model).iter().find(|s| s.id == id) {
             Some(stop) => {
@@ -411,6 +411,12 @@ impl Nav {
             (None, false) => len - 1,
         };
         self.go_to(&stops[to as usize])
+    }
+
+    /// The ids the workspace keys step through, in order: a checkout's, or a project's that shows
+    /// none of its own. `nests.jumpN` goes to the Nth.
+    pub fn stop_ids(&self, model: &Model) -> Vec<String> {
+        self.stops(model).into_iter().map(|stop| stop.id).collect()
     }
 
     /// The Nth (1-indexed) workspace. Nothing out of range.
@@ -743,52 +749,67 @@ mod tests {
             ],
             &[],
         );
+        let ws = |id: &str| Some(Outcome::Workspace(id.into()));
         let mut nav = Nav::default();
+        // Every stop is handed to the window as a workspace, which opens it as a click does.
         assert_eq!(
             nav.run("nests.next", &model),
-            open("s1"),
+            ws("a"),
             "none picked: the first"
         );
         assert_eq!(nav.workspace.as_deref(), Some("a"));
+        nav.workspace = None;
         nav.selected = Some((LOCAL.into(), "s1".into()));
-        assert_eq!(nav.run("nests.next", &model), open("s3"));
+        assert_eq!(nav.run("nests.next", &model), ws("b1"));
+        nav.workspace = None;
         nav.selected = Some((LOCAL.into(), "s3".into()));
-        // b2 has no session: the key still lands there, on its start page.
-        assert_eq!(
-            nav.run("nests.next", &model),
-            Some(Outcome::Workspace("b2".into()))
-        );
+        assert_eq!(nav.run("nests.next", &model), ws("b2"));
         assert_eq!(nav.workspace.as_deref(), Some("b2"));
         nav.selected = None;
         assert_eq!(
             nav.run("nests.next", &model),
-            open("s1"),
+            ws("a"),
             "b2 is current, so it wraps to a"
         );
-        nav.workspace = Some("b2".into());
-        assert_eq!(nav.run("nests.next", &model), open("s1"));
         nav.workspace = Some("a".into());
-        assert_eq!(
-            nav.run("nests.prev", &model),
-            Some(Outcome::Workspace("b2".into())),
-            "back to b2"
-        );
-        assert_eq!(nav.workspace.as_deref(), Some("b2"));
+        assert_eq!(nav.run("nests.prev", &model), ws("b2"), "back to b2");
         nav.workspace = None;
         assert_eq!(
             nav.run("nests.prev", &model),
-            Some(Outcome::Workspace("b2".into())),
+            ws("b2"),
             "none picked: the last"
         );
-        assert_eq!(nav.workspace.as_deref(), Some("b2"));
 
-        assert_eq!(nav.run("nests.jump2", &model), open("s3"));
+        assert_eq!(nav.run("nests.jump2", &model), ws("b1"));
         assert_eq!(
             nav.run("nests.jump9", &model),
             Some(Outcome::Nothing),
             "out of range"
         );
-        assert_eq!(nav.run("nests.jump1", &model), open("s1"));
+        assert_eq!(nav.run("nests.jump1", &model), ws("a"));
+
+        // A hidden worktree's chat is listed with the project, not a checkout. Stepping onto a
+        // first checkout with no chat of its own opens that checkout, never the hidden one's.
+        let mut hidden = project("c", &["hidden-chat"]);
+        hidden.workspaces = vec![
+            WorkspaceView {
+                id: "c1".into(),
+                ..Default::default()
+            },
+            WorkspaceView {
+                id: "c2".into(),
+                sessions: vec![session("s4")],
+                ..Default::default()
+            },
+        ];
+        let model = self::model(vec![hidden], &[]);
+        let mut nav = Nav {
+            selected: Some((LOCAL.into(), "s4".into())),
+            ..Nav::default()
+        };
+        let landed = nav.run("nests.prev", &model);
+        assert_ne!(landed, open("hidden-chat"));
+        assert_eq!(landed, ws("c1"));
 
         // One place only: nowhere to step to.
         let single = self::model(vec![project("a", &["s1"])], &[]);
@@ -918,7 +939,7 @@ mod tests {
         // The header opens the checkout, and folds nothing.
         assert_eq!(
             nav.pick_project(&model, LOCAL, &single),
-            open("s1").unwrap()
+            Outcome::Workspace("a".into())
         );
         assert_eq!(nav.workspace.as_deref(), Some("a"));
         assert!(!nav.folded(LOCAL, &single));
