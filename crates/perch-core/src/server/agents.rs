@@ -145,7 +145,12 @@ pub(super) fn handle_agent_provider_configure(
             state.conn_id.clone(),
             state.out_tx.clone(),
         );
-        state.app.hub.forward(target, &strip_host_id(raw_text));
+        forward_or_fail(
+            &state.app.hub,
+            &state.out_tx,
+            target,
+            &strip_host_id(raw_text),
+        );
         return;
     }
     let result = (|| -> anyhow::Result<ServerMessage> {
@@ -352,7 +357,12 @@ pub(super) fn handle_agent_manifest_list(
         // The selected host is a hub concern. Remove it before the
         // remote sees the request so it cannot route the request a
         // second time using an id meaningful only on this hub.
-        state.app.hub.forward(target, &strip_host_id(raw_text));
+        forward_or_fail(
+            &state.app.hub,
+            &state.out_tx,
+            target,
+            &strip_host_id(raw_text),
+        );
         return;
     }
     match catalog_response(state, request_id.clone()) {

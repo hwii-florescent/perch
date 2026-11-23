@@ -1112,6 +1112,8 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             name,
             start_from,
             parent_workspace_id,
+            // A non-local host never reaches here: the hub relays or refuses it.
+            host_id: _,
         } => worktree_jobs::handle_start(
             state,
             request_id,

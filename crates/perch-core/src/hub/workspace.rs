@@ -35,6 +35,21 @@ struct Pending {
 pub(super) struct WorkspaceRelay {
     pending: Mutex<HashMap<String, Pending>>,
     budget: Arc<tokio::sync::Semaphore>,
+    /// Download slots per host: `DOWNLOADS_PER_HOST` each.
+    downloads: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+}
+
+/// Remote downloads one host serves at once; each reads one chunk at a time.
+const DOWNLOADS_PER_HOST: usize = 4;
+
+/// One chunk of a remote file (`fs.content.chunk`), decoded.
+pub struct RemoteChunk {
+    pub path: String,
+    pub offset: u64,
+    pub size: u64,
+    pub version: String,
+    pub media_type: Option<String>,
+    pub data: Vec<u8>,
 }
 
 impl Default for WorkspaceRelay {
@@ -42,6 +57,7 @@ impl Default for WorkspaceRelay {
         Self {
             pending: Mutex::new(HashMap::new()),
             budget: Arc::new(tokio::sync::Semaphore::new(32 * 1024 * 1024)),
+            downloads: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -99,7 +115,12 @@ fn capability(kind: &str) -> Option<&str> {
         | "fs.buffer.close"
         | "fs.mutate"
         | "fs.extract" => Some(kind),
+        "fs.content.read" => Some("fs.content.v1"),
         "worktree.create" => Some("worktree.startFrom"),
+        "worktree.job.start"
+        | "worktree.job.cancel"
+        | "worktree.job.retry"
+        | "worktree.job.dismiss" => Some("worktree.job"),
         "workspace.order.set" => Some("workspace.order.v1"),
         "surface.open"
         | "surface.list"
@@ -112,6 +133,9 @@ fn capability(kind: &str) -> Option<&str> {
     }
 }
 
+/// Request fields that may hold a host-qualified identity.
+const ID_KEYS: [&str; 4] = ["workspaceId", "projectId", "parentWorkspaceId", "jobId"];
+
 /// Returns the remote target and a host-local request. Validate secondary
 /// identities too: nesting across hosts is never a local DB operation.
 fn target(request: &Value) -> Result<Option<(String, Value)>, &'static str> {
@@ -120,7 +144,7 @@ fn target(request: &Value) -> Result<Option<(String, Value)>, &'static str> {
         .filter(|host| !host.is_empty() && *host != "local")
         .map(str::to_string);
     let mut forwarded = request.clone();
-    for key in ["workspaceId", "projectId", "parentWorkspaceId"] {
+    for key in ID_KEYS {
         let Some(id) = request[key].as_str() else {
             continue;
         };
@@ -141,7 +165,7 @@ fn target(request: &Value) -> Result<Option<(String, Value)>, &'static str> {
         return Err("explicit host does not match the remote identity");
     }
     // A local secondary identity must not be interpreted on a remote either.
-    for key in ["workspaceId", "projectId", "parentWorkspaceId"] {
+    for key in ID_KEYS {
         if let Some(id) = request[key].as_str() {
             if split(id)?.is_none() {
                 // Legacy Git/review APIs also accept cwd in workspaceId.
@@ -190,6 +214,21 @@ fn row(value: &mut Value, host: &str, workspace: bool) {
 /// Explicit payload locations only. In particular, never walk settings,
 /// locators, file contents or presentation.layout looking for ID-like strings.
 fn tag(reply: &mut Value, host: &str) {
+    if reply["type"] == "worktree.jobs" {
+        reply["hostId"] = json!(host);
+    }
+    let job = |job: &mut Value| {
+        id_field(job, "jobId", host);
+        job["hostId"] = json!(host);
+    };
+    if reply["job"].is_object() {
+        job(&mut reply["job"]);
+    }
+    reply["jobs"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .for_each(job);
     if reply["type"] == "workspace.order" {
         // `projects` is a list of bare ids here, not rows; session ids are
         // already unambiguous across hosts and stay as they are.
@@ -266,6 +305,7 @@ fn is_event(kind: &str) -> bool {
             | "workspace.order"
             | "fs.changed"
             | "review.batch.delivery"
+            | "worktree.jobs"
     )
 }
 
@@ -308,6 +348,7 @@ impl HubManager {
                 | C::FsBufferClose { .. }
                 | C::FsMutate { .. }
                 | C::FsExtract { .. }
+                | C::FsContentRead { .. }
                 | C::SurfaceOpen { .. }
                 | C::SurfaceList { .. }
                 | C::SurfaceClose { .. }
@@ -331,26 +372,28 @@ impl HubManager {
                 | C::ReviewBatchPreview { .. }
                 | C::ReviewBatchSend { .. }
                 | C::WorktreeCreate { .. }
+                | C::WorktreeJobStart { .. }
+                | C::WorktreeJobCancel { .. }
+                | C::WorktreeJobRetry { .. }
+                | C::WorktreeJobDismiss { .. }
         ) {
             return false;
         }
         let request: Value = serde_json::from_str(raw).expect("validated client message");
         let kind = request["type"].as_str().unwrap_or_default();
         // Legacy explicit-host Git/worktree routing stays with its handlers.
-        let has_qualified_id = ["workspaceId", "projectId", "parentWorkspaceId"]
-            .iter()
-            .any(|key| {
-                request[key]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with(PREFIX))
-            });
+        let has_qualified_id = ID_KEYS.iter().any(|key| {
+            request[key]
+                .as_str()
+                .is_some_and(|id| id.starts_with(PREFIX))
+        });
         let metadata = kind.starts_with("project.") || kind == "workspace.snapshot";
         let explicit_host = request["hostId"]
             .as_str()
             .is_some_and(|host| !host.is_empty() && host != "local");
         let legacy = kind.starts_with("git.")
             || kind.starts_with("review.")
-            || kind.starts_with("worktree.");
+            || (kind.starts_with("worktree.") && !kind.starts_with("worktree.job."));
         if !has_qualified_id && !metadata && (!explicit_host || legacy) {
             return false;
         }
@@ -374,6 +417,21 @@ impl HubManager {
             Some(HostState::Connected(info)) if info.capabilities.iter().any(|cap| cap == capability));
         if !supported || !self.is_connected(&host) {
             let _ = tx.send(failure(&request, "remote_unavailable", "Remote workspace is disconnected or does not support this operation. No local operation was attempted."));
+            return true;
+        }
+        // Job actions have no reply: the next `worktree.jobs` shows the result.
+        // Sent once, now or never.
+        if matches!(
+            kind,
+            "worktree.job.cancel" | "worktree.job.retry" | "worktree.job.dismiss"
+        ) {
+            if !self.forward(&host, &forwarded.to_string()) {
+                let _ = tx.send(failure(
+                    &request,
+                    "remote_unavailable",
+                    "Remote disconnected; nothing was sent",
+                ));
+            }
             return true;
         }
         let budget = u32::try_from(raw.len()).ok().and_then(|bytes| {
@@ -446,13 +504,97 @@ impl HubManager {
     /// Broadcast a tagged remote metadata event; a remote's `workspace.order`
     /// is also kept for browsers that connect later.
     fn publish_event(&self, host: &str, message: ServerMessage) {
-        if matches!(message, ServerMessage::WorkspaceOrder { .. }) {
-            self.remote_orders
+        let cache = match message {
+            ServerMessage::WorkspaceOrder { .. } => Some(&self.remote_orders),
+            // Kept while the host is offline: its rows stay, shown offline.
+            ServerMessage::WorktreeJobs { .. } => Some(&self.remote_jobs),
+            _ => None,
+        };
+        if let Some(cache) = cache {
+            cache
                 .lock()
                 .unwrap()
                 .insert(host.to_string(), message.clone());
         }
         let _ = self.hub_events_tx.send(Arc::new(message));
+    }
+
+    /// One of a host's download slots, or none while all are in use.
+    pub fn remote_download_slot(&self, host: &str) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let slots = self
+            .workspace_relay
+            .downloads
+            .lock()
+            .unwrap()
+            .entry(host.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(DOWNLOADS_PER_HOST)))
+            .clone();
+        slots.try_acquire_owned().ok()
+    }
+
+    /// Read one chunk of a remote workspace's file through this relay, with
+    /// the same identity checks, budget, 30 s timeout and disconnect handling
+    /// as a browser's request. Err is `(code, message)`.
+    pub async fn read_remote_content(
+        self: &Arc<Self>,
+        workspace_id: &str,
+        path: &str,
+        offset: u64,
+        length: u64,
+        expected_version: Option<&str>,
+    ) -> Result<RemoteChunk, (String, String)> {
+        use base64::Engine;
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let request = json!({"type": "fs.content.read", "requestId": request_id,
+            "workspaceId": workspace_id, "path": path, "offset": offset, "length": length,
+            "expectedVersion": expected_version});
+        let raw = request.to_string();
+        let malformed = || {
+            (
+                "invalid_request".to_string(),
+                "invalid content request".to_string(),
+            )
+        };
+        let message = serde_json::from_value(request).map_err(|_| malformed())?;
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        if !self.route_workspace_request(&format!("content-{request_id}"), &tx, &message, &raw) {
+            return Err((
+                "invalid_remote_identity".into(),
+                "not a remote workspace".into(),
+            ));
+        }
+        let (text, _) = rx.recv().await.ok_or_else(|| {
+            (
+                "remote_outcome_unknown".to_string(),
+                "the remote read ended without a reply".to_string(),
+            )
+        })?;
+        let reply: Value = serde_json::from_str(&text).map_err(|_| malformed())?;
+        if reply["type"] != "fs.content.chunk" {
+            let text = |key: &str| reply[key].as_str().unwrap_or_default().to_string();
+            return Err((text("code"), text("message")));
+        }
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(reply["data"].as_str().unwrap_or_default())
+            .map_err(|_| {
+                (
+                    "invalid_reply".to_string(),
+                    "the remote sent invalid data".to_string(),
+                )
+            })?;
+        Ok(RemoteChunk {
+            path: reply["path"].as_str().unwrap_or(path).to_string(),
+            offset: reply["offset"].as_u64().unwrap_or(offset),
+            size: reply["size"].as_u64().unwrap_or_default(),
+            version: reply["version"].as_str().unwrap_or_default().to_string(),
+            media_type: reply["mediaType"].as_str().map(str::to_string),
+            data,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn relay_workspace_message_for_test(&self, host: &str, message: Value) -> bool {
+        self.relay_workspace_message(host, &serde_json::from_value(message).unwrap())
     }
 
     pub(super) fn fail_workspace_requests(&self, host: &str) {
@@ -473,7 +615,9 @@ impl HubManager {
         let mut reply = serde_json::to_value(message).expect("server message serializes");
         let kind = reply["type"].as_str().unwrap_or_default().to_string();
         // Only a remote's own order is its order: its relayed hosts' is not.
-        if kind == "workspace.order" && reply["hostId"] != "local" {
+        if (kind == "workspace.order" && reply["hostId"] != "local")
+            || (kind == "worktree.jobs" && !reply["hostId"].is_null())
+        {
             return true;
         }
         let event = is_event(&kind);
@@ -517,6 +661,7 @@ impl HubManager {
             || (kind.starts_with("fs.") && kind != "fs.browse.result")
             || kind.starts_with("surface.")
             || kind == "viewer.presentation"
+            || kind.starts_with("worktree.job")
     }
 }
 
@@ -678,7 +823,7 @@ mod tests {
         let event = serde_json::to_value(&*events.recv().await.unwrap()).unwrap();
         assert!(event.get("requestId").is_none());
         // New browsers get the last order; a remote's own remote is ignored.
-        assert_eq!(hub.snapshot_remote_orders().len(), 1);
+        assert_eq!(hub.snapshot_remote_state().len(), 1);
         let nested: ServerMessage = serde_json::from_value(
             json!({"type":"workspace.order", "hostId":"c", "projects":["x"], "sessions":[]}),
         )
@@ -775,5 +920,89 @@ mod tests {
         assert_eq!(reply["surface"]["hostId"], "a");
         assert_eq!(reply["surface"]["id"], "resource");
         assert_eq!(reply["presentation"]["layout"]["workspaceId"], "opaque");
+    }
+
+    #[tokio::test]
+    async fn remote_worktree_jobs_are_qualified_per_host_and_act_only_on_their_owner() {
+        let (hub, mut remote) = connected();
+        if let Some(HostState::Connected(info)) = hub.host_states.lock().unwrap().get_mut("a") {
+            info.capabilities.push("worktree.job".into());
+        }
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        let mut events = hub.subscribe_events();
+        let job = |id: &str| {
+            json!({"jobId": id, "repoPath": "/r", "branch": "b", "path": "/r-b",
+            "status": "running", "phase": "Checking out", "startedAt": 1})
+        };
+
+        route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "worktree.job.start", "requestId": "start",
+            "hostId": "a", "repoPath": "/r", "branch": "b"}),
+        );
+        let forwarded: Value = serde_json::from_str(&remote.recv().await.unwrap()).unwrap();
+        assert!(forwarded.get("hostId").is_none());
+        let started: ServerMessage = serde_json::from_value(json!({"type": "worktree.job.started",
+            "requestId": forwarded["requestId"], "job": job("j")}))
+        .unwrap();
+        assert!(hub.relay_workspace_message("a", &started));
+        let reply: Value = serde_json::from_str(&rx.recv().await.unwrap().0).unwrap();
+        assert_eq!(reply["requestId"], "start");
+        assert_eq!(
+            (
+                reply["job"]["jobId"].clone(),
+                reply["job"]["hostId"].clone()
+            ),
+            (json!(qualify("a", "j")), json!("a"))
+        );
+
+        // A person's cancel goes once to the job's own host; no reply is awaited.
+        route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "worktree.job.cancel", "jobId": qualify("a", "j")}),
+        );
+        let cancel: Value = serde_json::from_str(&remote.recv().await.unwrap()).unwrap();
+        assert_eq!(cancel, json!({"type": "worktree.job.cancel", "jobId": "j"}));
+        assert!(hub.workspace_relay.pending.lock().unwrap().is_empty());
+        route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "worktree.job.retry", "jobId": qualify("b", "j")}),
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&rx.recv().await.unwrap().0).unwrap()["code"],
+            "remote_unavailable"
+        );
+        assert!(remote.try_recv().is_err());
+        let local: crate::protocol::ClientMessage =
+            serde_json::from_value(json!({"type": "worktree.job.cancel", "jobId": "j"})).unwrap();
+        assert!(!hub.route_workspace_request(
+            "one",
+            &tx,
+            &local,
+            r#"{"type":"worktree.job.cancel","jobId":"j"}"#
+        ));
+
+        // The host's list is tagged, kept for later connections, and its relayed hosts' lists are not its own.
+        let list: ServerMessage =
+            serde_json::from_value(json!({"type": "worktree.jobs", "jobs": [job("j")]})).unwrap();
+        assert!(hub.relay_workspace_message("a", &list));
+        let event = serde_json::to_value(&*events.recv().await.unwrap()).unwrap();
+        assert_eq!(event["hostId"], "a");
+        assert_eq!(event["jobs"][0]["jobId"], qualify("a", "j"));
+        let relayed: ServerMessage =
+            serde_json::from_value(json!({"type": "worktree.jobs", "hostId": "c", "jobs": []}))
+                .unwrap();
+        assert!(hub.relay_workspace_message("a", &relayed));
+        assert!(events.try_recv().is_err());
+        hub.connections.lock().unwrap().remove("a");
+        hub.fail_workspace_requests("a");
+        let kept = hub.snapshot_remote_state();
+        assert_eq!(serde_json::to_value(&kept[0]).unwrap(), event);
     }
 }

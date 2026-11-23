@@ -2635,7 +2635,7 @@ export interface WorktreeBranchDeleteMessage {
   expectedHead: string;
 }
 
-/** Start a background create (capability `worktree.job`, local host only).
+/** Start a background create (capability `worktree.job`; a hub relays it to `hostId`).
  * Same inputs as `worktree.create`; replies at once with
  * `worktree.job.started` or `worktree.error`, then progress arrives as
  * `worktree.jobs` broadcasts. */
@@ -2649,6 +2649,8 @@ export interface WorktreeJobStartMessage {
   name?: string;
   startFrom?: string;
   parentWorkspaceId?: string;
+  /** A remote host's job: routed there by the hub, never run here. */
+  hostId?: string;
 }
 
 /** Cancel a running job: git is killed and anything the job created is removed. */
