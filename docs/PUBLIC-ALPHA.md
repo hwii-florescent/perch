@@ -29,7 +29,7 @@ These are source/test starting points, not new gate passes:
 | Context | Local bounded Context Bridge, Claude explicit delivery (`docs/CONTEXT-BRIDGE.md`). | Retest source/draft/busy-target boundaries; remote and other safe send transports are not implied. |
 | Attention | Local Needs You / Welcome Back (`e2e/needs-you.spec.ts`). | Remote question path/dedupe and documented deferred notification/device features. |
 | Durability | Tri-state liveness, fail-closed persistent launch, bounded output, gap/error disclosure, guarded deletion. | Candidate fault/load/close/restart evidence; implementation is not proof of every gate. |
-| Remote | Host-qualified metadata/text files/drafts/search/surfaces and Git/review/worktree federation; [actual Linux resource/core-restart probe](evidence/remote-workspace-2026-10-23.md). | Runtime integration/fault evidence, media/jobs/attention, consent-based install/update and full authorized Linux-host D3. |
+| Remote | Host-qualified metadata/text files/drafts/search/surfaces and Git/review/worktree federation; [actual Linux resource/core-restart probe](evidence/remote-workspace-2026-10-23.md). Owned remote shells/provider terminals/Run, jobs and media through the hub, with loopback and [localhost-SSH runtime evidence](evidence/remote-runtime-2026-11.md). | Attention, a reconciled lost worktree-job start, consent-based install/update and full authorized Linux-host D3. |
 
 Do not rebuild these local foundations because a checklist below remains open.
 
@@ -146,10 +146,10 @@ Do not install missing providers merely to make a support matrix larger. Existin
 - [ ] Remote files use the same confinement, bounded access and versioned-save behavior.
 - [ ] Remote Git/diff and worktree creation/deletion appear in the actual workspace UI, not only legacy messages.
 - [ ] Capabilities reflect end-to-end routing support, not just what the remote advertises.
-- [ ] Remote terminal/control/replay works through remote perchd without local fallback.
+- [x] Remote terminal/control/replay works through remote perchd without local fallback. (`remote-runtime.spec.ts` RR1/RR2/RR5 and the localhost-SSH probe: the hub's perchd starts nothing, leases are per browser behind the hub, a re-attach replays; [evidence](evidence/remote-runtime-2026-11.md))
 - [ ] Reconnection reconciles uncertain operations and runtime incarnations; it does not duplicate processes or resend terminal input.
 - [ ] Offline inventory/drafts are preserved and visibly stale; unavailable mutations fail clearly.
-- [ ] Remote close while offline cannot falsely report success. Keep a visible pending/failed intent; revalidate the intended incarnation before any later stop.
+- [x] Remote close while offline cannot falsely report success. Keep a visible pending/failed intent; revalidate the intended incarnation before any later stop. (RR3/RR4, the probe's in-flight close, `PersistentTerminal.test.tsx` "Closing was not confirmed"; [evidence](evidence/remote-runtime-2026-11.md))
 - [ ] Incompatible daemon/runtime upgrade never silently ends live execution.
 
 **Not required:** full direct-mode replacement, port discovery, app-preview tunnels, remote file mirroring, cloud provisioning, every Linux distribution, or a hosted account service.
@@ -175,7 +175,7 @@ These gate all alpha promotion regardless of feature completion or performance e
 ### Runtime and terminal
 
 - [ ] Confirmed Alive / Exited / Unknown semantics replace ambiguous liveness decisions on the shipped path.
-- [ ] Runtime incarnation distinguishes reattached process from a later process reusing a key/PID.
+- [x] Runtime incarnation distinguishes reattached process from a later process reusing a key/PID. (perchd `tests/daemon.rs` `a_reused_id_gets_a_new_incarnation_and_attach_reports_it`, `workspace_terminals` `a_stale_incarnation_cannot_attach_to_or_close_a_later_process`, RR3 and the probe's attach-only re-opens; [evidence](evidence/remote-runtime-2026-11.md))
 - [ ] Daemon unavailable does not silently produce a non-durable process.
 - [ ] Attaching/watching does not resize a terminal without authority.
 - [ ] Input/resize leases reject stale generations, including reload/takeover races.

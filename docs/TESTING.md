@@ -300,7 +300,8 @@ Useful existing coverage (not a claim of a fresh passing run):
   before E2, the known base failure, so the serial run reaches it.
 - `cd e2e && npx playwright test -c remote-workspace.config.ts`: isolated
   headless metadata/files/drafts/surfaces/reconnect plus `remote-git.spec.ts`
-  Git/review/worktree checks, with no paid turns. Ports :7794/:7795 and all
+  Git/review/worktree checks and `remote-runtime.spec.ts` (RR1-RR6 remote-owned shells, the
+  Terminal provider, leases and Run; RR7 remote worktree jobs), with no paid turns. Ports :7794/:7795 and all
   state live under `/tmp/perch-e2e-remote-workspace`; no existing server reuse.
   Loopback federation is **not** actual Linux-host D3 acceptance. The bounded
   [real Linux resource probe](evidence/remote-workspace-2026-10-23.md) is
@@ -421,6 +422,19 @@ control socket reaches your real `~/.ssh`), runs the ignored
 then stops the sshd and the master, including on build/test failure or interruption.
 `python3 scripts/check-machine-ssh-failure.py` injects a failed Cargo build and checks that its diagnostic
 is visible, no stale executable runs, and the fixture directory/processes are removed.
+**Remote runtimes over real ssh.** `scripts/remote-runtime-over-real-ssh.sh` starts the same kind of
+`sshd` and runs the ignored `crates/perch-core/tests/remote_runtime_ssh.rs`. The test starts a hub core
+(isolated `PERCH_DB`, `PERCH_HOSTS`, `PERCH_SETTINGS`, `PERCHD_DIR`, `HOME`, `PERCH_SSH` = the script's
+ssh wrapper) and adds host `box`; the hub tunnels to it and auto-starts the copied `perch-core` there
+with tmux, under the remote's temp `$HOME` and its own tmux server (`TMUX_TMPDIR`). Over the hub's
+WebSocket it opens a remote shell pane, reads its pid, kills the tunnel's ssh (typed keys and a close
+are refused while away), waits for the hub's own reconnect and re-attaches attach-only to the same
+pid and incarnation, restarts the hub core and does it again, then pauses the tunnel's ssh, sends a
+close and kills the tunnel so the close's outcome is unknown, and settles it by a read. It checks the
+remote perchd's records gain none and the hub's own perchd ran nothing. Cleanup (also on failure or
+ctrl-C) stops the hub cores, the remote tmux server, both perchd launchd jobs, the tunnels and control
+master, the remote commands sshd left behind and the sshd. About a minute; needs `tmux`. A SIGSTOP of
+the remote core does not hold a reply: tmux continues a stopped pane process at once.
 These checks prove the ssh plumbing, not a remote host: a loopback substitute is not evidence for the
 remote-workspace gates above.
 
