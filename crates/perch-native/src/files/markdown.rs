@@ -506,6 +506,31 @@ mod tests {
         );
     }
 
+    /// Adversarial documents: no image is ever fetched (each becomes text), and a link a document
+    /// names reaches the system only when it is a plain https address. The renderer runs no script.
+    #[test]
+    fn hostile_images_stay_text_and_hostile_links_never_open() {
+        let text = "![x](file:///etc/passwd) ![y](data:image/svg+xml,<svg onload=a()>) ![z](http://evil.test/t.png)";
+        let shown = with_placeholders(text);
+        assert!(!shown.contains("!["), "{shown}");
+        assert!(shown.contains("[image: x] file:///etc/passwd"), "{shown}");
+        for href in [
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            "vbscript:msgbox(1)",
+            "data:text/html,<script>a()</script>",
+            "file:///Applications/Calculator.app",
+            "perch://open?place=files",
+            "http://evil.test/",
+            "https://a b",
+            "https://a\n-oProxyCommand=x",
+            "-a Terminal",
+        ] {
+            let refused = crate::handoff::open_link(href).expect_err(href);
+            assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput, "{href}");
+        }
+    }
+
     #[test]
     fn a_long_address_is_cut_as_the_web_cuts_it() {
         let url = format!("https://x.dev/{}", "a".repeat(300));
