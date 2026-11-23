@@ -380,10 +380,10 @@ sessions, never a Perch-owned transcript.
 Remote calls go through `ssh.rs` and the OpenSSH CLI, not an SSH crate.
 Every call runs `BatchMode=yes` with the user's own host-key checking; nothing turns it off. The
 hub's tunnel forwards the SSH agent (`-A`) only for a host whose `hosts.json` entry sets
-`forwardAgent: true` (no settings control yet), and only then links `~/.ssh/perch_auth_sock` for
+`forwardAgent: true` (Settings > Hosts > Edit > Forward my SSH agent, off by default), and only then links `~/.ssh/perch_auth_sock` for
 the auto-started core (`ssh::tunnel_args`).
-Mode `perch` federates with a remote core; `direct` is reduced SSH/tmux
-compatibility. The hub relays project/workspace metadata, bounded text filesystem/draft/search
+Mode `perch` (Settings > Hosts shows it as "Runs Perch") federates with a remote core; `direct` ("SSH only")
+is reduced SSH/tmux compatibility. The stored values stay `perch` and `direct`. The hub relays project/workspace metadata, bounded text filesystem/draft/search
 operations, canonical file/diff surfaces and presentation, and selected
 worktree/Git/review families. Browser-facing remote project/workspace IDs are
 `remote:` plus a JSON `[stableHostId, owningCoreId]` pair; paths are never routed

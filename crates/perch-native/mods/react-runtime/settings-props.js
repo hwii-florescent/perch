@@ -220,7 +220,7 @@ export function useHostsProps() {
         return host().send("hosts.upsert", {
           host: {
             id: newId(), name, sshHost, remotePort: Number.isFinite(port) ? port : 7788, enabled: true, mode: form.mode,
-            ...(directUrl ? { directUrl } : {}), ...(remoteCmd ? { remoteCmd } : {}),
+            ...(directUrl ? { directUrl } : {}), ...(remoteCmd ? { remoteCmd } : {}), ...(form.forwardAgent ? { forwardAgent: true } : {}),
           },
         });
       },

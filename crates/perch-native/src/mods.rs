@@ -510,6 +510,10 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/settings/settings-general/main.js"),
     ),
     (
+        "settings/settings-hosts/host-fields.js",
+        include_str!("../mods/settings/settings-hosts/host-fields.js"),
+    ),
+    (
         "settings/settings-hosts/machine-check.js",
         include_str!("../mods/settings/settings-hosts/machine-check.js"),
     ),

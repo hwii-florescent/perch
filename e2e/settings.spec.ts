@@ -178,12 +178,19 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
 
     await page.screenshot({ path: "artifacts/D2-host-added.png" });
 
-    // Toggle enabled off — find the checkbox in the row containing "test-pod"
-    const hostRow = modal.locator('.settings-modal__host-row', { hasText: "test-pod" });
-    const enabledCheckbox = hostRow.locator('input[type="checkbox"]');
+    // Toggle enabled off — the switch of the row for "test-pod"
+    const enabledCheckbox = modal.locator('[data-testid="host-enabled-test-pod"]');
     await expect(enabledCheckbox).toBeChecked({ timeout: 3000 });
     await enabledCheckbox.click();
     await expect(enabledCheckbox).not.toBeChecked({ timeout: 3000 });
+
+    // Edit: Forward my SSH agent is off for a new host; turn it on and save.
+    await modal.locator('[data-testid="host-edit-test-pod"]').click();
+    const forward = modal.locator('[data-testid="host-edit-forwardAgent"]');
+    await expect(forward).not.toBeChecked();
+    await forward.click();
+    await modal.locator('[data-testid="host-save-test-pod"]').click();
+    await expect(modal.locator('[data-testid="host-editor-test-pod"]')).toHaveCount(0);
 
     await page.screenshot({ path: "artifacts/D2-host-disabled.png" });
 
@@ -192,14 +199,15 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
     await openSettings(page);
     await page.locator('[data-testid="settings-nav-hosts"]').click();
 
-    const hostRowAfter = modal.locator('.settings-modal__host-row', { hasText: "test-pod" });
-    const checkboxAfter = hostRowAfter.locator('input[type="checkbox"]');
-    await expect(checkboxAfter).not.toBeChecked({ timeout: 5000 });
+    await expect(modal.locator('[data-testid="host-enabled-test-pod"]')).not.toBeChecked({ timeout: 5000 });
+    await modal.locator('[data-testid="host-edit-test-pod"]').click();
+    await expect(modal.locator('[data-testid="host-edit-forwardAgent"]')).toBeChecked({ timeout: 5000 });
 
     await page.screenshot({ path: "artifacts/D2-host-persisted.png" });
 
-    // Delete the host
+    // Delete the host, after the question
     await modal.locator('[data-testid="host-delete-test-pod"]').click();
+    await page.locator('[data-testid="confirm-accept"]').click();
 
     // Row should disappear
     await expect(modal.locator('text="test-pod"')).not.toBeVisible({ timeout: 5000 });

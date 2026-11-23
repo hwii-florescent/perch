@@ -196,6 +196,7 @@ export function HostsSettings() {
           mode: form.mode,
           ...(directUrl ? { directUrl } : {}),
           ...(remoteCmd ? { remoteCmd } : {}),
+          ...(form.forwardAgent ? { forwardAgent: true } : {}),
         });
         return true;
       },

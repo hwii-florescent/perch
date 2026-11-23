@@ -1,20 +1,32 @@
 // main.tsx of Perch's stock screen "stock:settings-hosts", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
-import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
-//! SSH hosts settings, the stock screen `stock:settings-hosts`: the computers Perch reaches over ssh, each one's
-//! connection, mode and switch, and the form that adds one (with a check of the machine before adding it).
-//! Settings > SSH hosts shows it (the phone keeps Perch's own); or the person's package chosen for it
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+//! Hosts settings, the stock screen `stock:settings-hosts`: the computers Perch reaches over ssh, each one's switch and
+//! an Edit panel for its connection, and the form that adds one (with a check of the machine before adding it).
+//! Settings > Hosts shows it (the phone keeps Perch's own); or the person's package chosen for it
 //! (`perch mod use stock:settings-hosts <id>`) with the same props.
 //!
 //! The hosts, their connection state, adding, changing and deleting one, and the ssh check and install are Perch's
-//! (`actions`, `machine`). The new-host form is the person's unsent work: Perch keeps each field under
-//! `settings:hosts:new*`, so swapping this page for a copy (or leaving Settings) loses nothing, and nothing is added
-//! until Add. The list uses `HostStateDot` and `Select` from `@perch/sdk`.
+//! (`actions`, `machine`). The new-host form and a host being edited are the person's unsent work: Perch keeps each
+//! field under `settings:hosts:new*` and the edit under `settings:hosts:edit`, so swapping this page for a copy (or
+//! leaving Settings) loses nothing, and nothing is added or changed until Add host or Save. Removing a host asks
+//! first: it only stops Perch connecting and forgets the entry (the core's `hosts.delete`); nothing on that computer
+//! and no session record Perch holds is touched.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:settings-hosts` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
-import { HostStateDot, Select, SettingsGroup, settingsClass, useResourceState } from "@perch/sdk";
-import { MachineCheck, SSH_CONFIG_HOSTS } from "./machine-check.js";
+import { useState } from "react";
+import { ConfirmDialog, HostStateDot, SettingRow, SettingsGroup, settingsClass, Switch, useResourceState } from "@perch/sdk";
+import { HostFields, modeLabel } from "./host-fields.js";
+import { MachineCheck } from "./machine-check.js";
+const draftOf = (host) => ({
+    name: host.name, sshHost: host.sshHost, mode: host.mode ?? "perch", port: String(host.remotePort),
+    directUrl: host.directUrl ?? "", remoteCmd: host.remoteCmd ?? "", forwardAgent: host.forwardAgent ?? false,
+});
+const NEW_IDS = {
+    name: "host-name-input", sshHost: "host-ssh-input", mode: "host-mode-input", port: "host-port-input",
+    directUrl: "host-direct-url-input", remoteCmd: "host-remote-cmd-input", forwardAgent: "host-forward-agent-input",
+};
 export default function HostsSettings({ hosts, hostStates, machine, actions }) {
     const [newName, setNewName] = useResourceState("settings:hosts:newName", "");
     const [newSshHost, setNewSshHost] = useResourceState("settings:hosts:newSshHost", "");
@@ -25,10 +37,31 @@ export default function HostsSettings({ hosts, hostStates, machine, actions }) {
     // perch drives them over SSH with every turn detached. Defaults to "direct": most SSH targets don't have perch
     // installed, so direct is the normal case for a newly added host.
     const [newMode, setNewMode] = useResourceState("settings:hosts:newMode", "direct");
-    const { select, selectHost, input, inputPort, addRow, list, hostRow, name, addr, empty, primary, danger } = settingsClass;
+    const [newForwardAgent, setNewForwardAgent] = useResourceState("settings:hosts:newForwardAgent", false);
+    const [moreOpen, setMoreOpen] = useResourceState("settings:hosts:moreOptions", false);
+    const [edit, setEdit] = useResourceState("settings:hosts:edit", null);
+    const [removing, setRemoving] = useState(null);
+    const { empty, primary, secondary, danger } = settingsClass;
+    const newDraft = { name: newName, sshHost: newSshHost, mode: newMode, port: newPort, directUrl: newDirectUrl, remoteCmd: newRemoteCmd, forwardAgent: newForwardAgent };
+    const changeNew = (change) => {
+        if (change.name !== undefined)
+            setNewName(change.name);
+        if (change.sshHost !== undefined)
+            setNewSshHost(change.sshHost);
+        if (change.mode !== undefined)
+            setNewMode(change.mode);
+        if (change.port !== undefined)
+            setNewPort(change.port);
+        if (change.directUrl !== undefined)
+            setNewDirectUrl(change.directUrl);
+        if (change.remoteCmd !== undefined)
+            setNewRemoteCmd(change.remoteCmd);
+        if (change.forwardAgent !== undefined)
+            setNewForwardAgent(change.forwardAgent);
+    };
     const handleAdd = () => {
         // Perch checks the form (a name and an ssh host are needed) and says whether it added the host.
-        if (!actions.addHost({ name: newName, sshHost: newSshHost, port: newPort, mode: newMode, directUrl: newDirectUrl, remoteCmd: newRemoteCmd }))
+        if (!actions.addHost({ ...newDraft, forwardAgent: newForwardAgent }))
             return;
         setNewName("");
         setNewSshHost("");
@@ -36,153 +69,130 @@ export default function HostsSettings({ hosts, hostStates, machine, actions }) {
         setNewDirectUrl("");
         setNewRemoteCmd("");
         setNewMode("direct");
+        setNewForwardAgent(false);
     };
-    return (_jsx(SettingsGroup, { children: _jsxs("div", {
-            className: "py-3",
-            children: [
-                hosts.length === 0 ? (_jsx("p", {
-                    className: empty,
-                    children: "No hosts configured."
-                })) : (_jsx("ul", {
-                    className: list,
-                    children: hosts.map((h) => {
+    const save = (host, draft) => {
+        const port = parseInt(draft.port, 10);
+        actions.upsertHost({
+            ...host, name: draft.name.trim(), sshHost: draft.sshHost.trim(), mode: draft.mode, remotePort: Number.isFinite(port) ? port : host.remotePort,
+            directUrl: draft.directUrl.trim() || undefined, remoteCmd: draft.remoteCmd.trim() || undefined, forwardAgent: draft.forwardAgent,
+        });
+        setEdit(null);
+    };
+    return (_jsxs(_Fragment, { children: [_jsxs(SettingsGroup, { children: [hosts.length === 0 && _jsx("p", {
+                        className: `${empty} pt-3`,
+                        children: "No hosts configured."
+                    }), hosts.map((h) => {
                         const info = hostStates[h.id];
                         // Derive display state: info.state if available, else infer.
-                        const state = info
-                            ? info.state
-                            : h.enabled ? "connecting" : "disabled";
-                        return (_jsxs("li", {
-                            className: hostRow,
-                            children: [
-                                _jsx(HostStateDot, {
-                                    state: state,
-                                    error: info?.error
-                                }),
-                                _jsx("span", {
-                                    className: name,
-                                    children: h.name
-                                }),
-                                _jsxs("span", {
-                                    className: addr,
+                        const state = info ? info.state : h.enabled ? "connecting" : "disabled";
+                        const open = edit?.id === h.id;
+                        return (_jsxs("div", { children: [_jsxs(SettingRow, {
+                                    testId: `host-row-${h.name}`,
+                                    title: h.name,
+                                    description: `${h.sshHost}:${h.remotePort} · ${modeLabel(h.mode)}${state === "error" && info?.error ? ` · ${info.error}` : ""}`,
                                     children: [
-                                        h.sshHost,
-                                        ":",
-                                        h.remotePort
-                                    ]
-                                }),
-                                _jsx(Select, {
-                                    className: selectHost,
-                                    testId: `host-mode-${h.name}`,
-                                    ariaLabel: `${h.name} mode`,
-                                    title: "perch = remote runs its own perch; direct = remote only needs claude/codex + tmux",
-                                    value: h.mode ?? "perch",
-                                    onChange: (value) => actions.upsertHost({ ...h, mode: value === "direct" ? "direct" : "perch" }),
-                                    options: [
-                                        { value: "perch", label: "perch" }, { value: "direct", label: "direct" }
-                                    ]
-                                }),
-                                state === "error" && info?.error && (_jsx("span", {
-                                    className: "min-w-0 flex-1 overflow-hidden text-[0.72rem] text-ellipsis whitespace-nowrap text-red max-[700px]:basis-full",
-                                    title: info.error,
-                                    children: info.error.length > 40 ? info.error.slice(0, 40) + "…" : info.error
-                                })),
-                                _jsxs("label", {
-                                    className: "flex shrink-0 cursor-pointer items-center gap-[0.3rem] text-[0.78rem] text-subtext-0",
-                                    title: "Enabled",
-                                    children: [
-                                        _jsx("input", {
-                                            type: "checkbox",
-                                            checked: h.enabled,
-                                            onChange: () => actions.upsertHost({ ...h, enabled: !h.enabled })
+                                        _jsx(HostStateDot, {
+                                            state: state,
+                                            error: info?.error
                                         }),
-                                        _jsx("span", { children: "enabled" })
+                                        _jsx(Switch, {
+                                            label: `${h.name} enabled`,
+                                            testId: `host-enabled-${h.name}`,
+                                            checked: h.enabled,
+                                            onChange: (enabled) => actions.upsertHost({ ...h, enabled })
+                                        }),
+                                        _jsx("button", {
+                                            type: "button",
+                                            className: secondary,
+                                            "data-testid": `host-edit-${h.name}`,
+                                            onClick: () => setEdit(open ? null : { id: h.id, draft: draftOf(h) }),
+                                            children: open ? "Close" : "Edit"
+                                        })
                                     ]
-                                }),
-                                _jsx("button", {
-                                    type: "button",
-                                    className: danger,
-                                    "data-testid": `host-delete-${h.name}`,
-                                    onClick: () => actions.deleteHost(h.id),
-                                    children: "Delete"
-                                })
-                            ]
-                        }, h.id));
-                    })
-                })),
-                _jsxs("div", {
-                    className: addRow,
-                    children: [
-                        _jsx("input", {
-                            type: "text",
-                            className: input,
-                            placeholder: "Name",
-                            value: newName,
-                            "data-testid": "host-name-input",
-                            onChange: (e) => setNewName(e.target.value)
-                        }),
-                        _jsx("input", {
-                            type: "text",
-                            className: input,
-                            placeholder: "SSH host",
-                            list: SSH_CONFIG_HOSTS,
-                            value: newSshHost,
-                            "data-testid": "host-ssh-input",
-                            onChange: (e) => setNewSshHost(e.target.value)
-                        }),
-                        _jsx("input", {
-                            type: "number",
-                            className: inputPort,
-                            placeholder: "Port",
-                            value: newPort,
-                            onChange: (e) => setNewPort(e.target.value)
-                        }),
-                        _jsx(Select, {
-                            className: select,
-                            testId: "host-mode-input",
-                            ariaLabel: "New host mode",
-                            title: "direct = remote only needs claude/codex + tmux; perch = remote runs its own perch",
-                            value: newMode,
-                            onChange: (value) => setNewMode(value === "perch" ? "perch" : "direct"),
-                            options: [
-                                { value: "direct", label: "direct" }, { value: "perch", label: "perch" }
-                            ]
-                        }),
-                        _jsx("button", {
+                                }), open && edit && (_jsxs("div", {
+                                    className: "mb-2 rounded-ui bg-surface-1 px-4",
+                                    "data-testid": `host-editor-${h.name}`,
+                                    children: [
+                                        _jsx(HostFields, {
+                                            draft: edit.draft,
+                                            onChange: (change) => setEdit({ id: h.id, draft: { ...edit.draft, ...change } }),
+                                            more: true,
+                                            testId: (field) => `host-edit-${field}`
+                                        }),
+                                        _jsxs("div", {
+                                            className: "flex flex-wrap items-center gap-2 py-3",
+                                            children: [
+                                                _jsx("button", {
+                                                    type: "button",
+                                                    className: danger,
+                                                    "data-testid": `host-delete-${h.name}`,
+                                                    onClick: () => setRemoving(h),
+                                                    children: "Delete host\u2026"
+                                                }),
+                                                _jsx("span", { className: "flex-1" }),
+                                                _jsx("button", {
+                                                    type: "button",
+                                                    className: secondary,
+                                                    "data-testid": `host-cancel-${h.name}`,
+                                                    onClick: () => setEdit(null),
+                                                    children: "Cancel"
+                                                }),
+                                                _jsx("button", {
+                                                    type: "button",
+                                                    className: primary,
+                                                    "data-testid": `host-save-${h.name}`,
+                                                    disabled: !edit.draft.name.trim() || !edit.draft.sshHost.trim(),
+                                                    onClick: () => save(h, edit.draft),
+                                                    children: "Save"
+                                                })
+                                            ]
+                                        })
+                                    ]
+                                }))] }, h.id));
+                    })] }), _jsxs(SettingsGroup, {
+                title: "Add a computer",
+                children: [
+                    _jsx(HostFields, {
+                        draft: newDraft,
+                        onChange: changeNew,
+                        more: moreOpen,
+                        testId: (field) => NEW_IDS[field]
+                    }),
+                    _jsx("div", {
+                        className: "py-2",
+                        children: _jsx("button", {
+                            type: "button",
+                            className: secondary,
+                            "data-testid": "host-more-options",
+                            "aria-expanded": moreOpen,
+                            onClick: () => setMoreOpen(!moreOpen),
+                            children: moreOpen ? "Fewer options" : "More options"
+                        })
+                    }),
+                    _jsx(MachineCheck, {
+                        sshHost: newSshHost,
+                        machine: machine,
+                        actions: actions,
+                        onCore: () => setNewMode("perch"),
+                        children: _jsx("button", {
                             type: "button",
                             className: primary,
                             "data-testid": "host-add",
                             onClick: handleAdd,
-                            children: "Add"
+                            children: "Add host"
                         })
-                    ]
-                }),
-                _jsx(MachineCheck, {
-                    sshHost: newSshHost,
-                    machine: machine,
-                    actions: actions,
-                    onCore: () => setNewMode("perch")
-                }),
-                _jsxs("div", {
-                    className: `${addRow} mt-[0.35rem] opacity-75`,
-                    children: [
-                        _jsx("input", {
-                            type: "text",
-                            className: input,
-                            placeholder: "Direct URL (optional, e.g. ws://127.0.0.1:7800/ws)",
-                            value: newDirectUrl,
-                            "data-testid": "host-direct-url-input",
-                            onChange: (e) => setNewDirectUrl(e.target.value)
-                        }),
-                        _jsx("input", {
-                            type: "text",
-                            className: input,
-                            placeholder: "Remote start cmd (optional, {port} placeholder)",
-                            value: newRemoteCmd,
-                            "data-testid": "host-remote-cmd-input",
-                            onChange: (e) => setNewRemoteCmd(e.target.value)
-                        })
-                    ]
-                })
-            ]
-        }) }));
+                    })
+                ]
+            }), removing && (_jsx(ConfirmDialog, {
+                message: `Remove ${removing.name}? Perch stops connecting to it and forgets this entry. It does not stop or delete anything on that computer, or any session record Perch holds.`,
+                confirmLabel: "Remove host",
+                onCancel: () => setRemoving(null),
+                onConfirm: () => {
+                    actions.deleteHost(removing.id);
+                    if (edit?.id === removing.id)
+                        setEdit(null);
+                    setRemoving(null);
+                }
+            }))] }));
 }

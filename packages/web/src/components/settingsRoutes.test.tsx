@@ -164,6 +164,73 @@ describe("text typed and not yet saved", () => {
   });
 });
 
+describe("Settings > Hosts", () => {
+  const click = (id: string) => act(() => byId(id)!.click());
+  const setHosts = (hosts: unknown[]) => act(() => usePerchStore.setState({ hosts: hosts as never }));
+
+  it("adds a host that forwards the SSH agent only when its switch is on, under More options", async () => {
+    mount(<HostsSettings />);
+    expect(byId("host-forward-agent-input")).toBeNull(); // under More options
+    click("host-more-options");
+    expect((byId("host-forward-agent-input") as HTMLInputElement).checked).toBe(false);
+    await type(byId("host-name-input") as HTMLInputElement, "box");
+    await type(byId("host-ssh-input") as HTMLInputElement, "dev.example");
+    click("host-add");
+    expect(upsertHost.mock.calls.at(-1)![0]).not.toHaveProperty("forwardAgent"); // off by default
+    click("host-forward-agent-input");
+    await type(byId("host-name-input") as HTMLInputElement, "box2");
+    await type(byId("host-ssh-input") as HTMLInputElement, "dev2.example");
+    click("host-add");
+    expect(upsertHost).toHaveBeenLastCalledWith(expect.objectContaining({ name: "box2", forwardAgent: true }));
+    expect((byId("host-forward-agent-input") as HTMLInputElement).checked).toBe(false); // the form starts over
+  });
+
+  it("edits a host: Forward my SSH agent is saved with Save, shown again when the host is reloaded, and Cancel changes nothing", async () => {
+    mount(<HostsSettings />);
+    expect(byId("host-editor-devpod")).toBeNull();
+    click("host-edit-devpod");
+    const forward = () => byId("host-edit-forwardAgent") as HTMLInputElement;
+    expect(forward().checked).toBe(false);
+    expect(byId("host-edit-port")).toBeNull(); // SSH only: no port, direct URL or start command
+    click("host-edit-forwardAgent");
+    click("host-cancel-devpod");
+    expect(upsertHost).not.toHaveBeenCalled();
+    click("host-edit-devpod");
+    expect(forward().checked).toBe(false); // the cancelled change is gone
+    click("host-edit-forwardAgent");
+    await type(byId("host-edit-name") as HTMLInputElement, "devbox");
+    click("host-save-devpod");
+    const saved = upsertHost.mock.calls.at(-1)![0];
+    expect(saved).toMatchObject({ id: "h1", name: "devbox", sshHost: "dev", mode: "direct", remotePort: 7788, enabled: true, forwardAgent: true });
+    // Perch answers with the host as it stored it; the page shows that.
+    setHosts([saved]);
+    click("host-edit-devbox");
+    expect(forward().checked).toBe(true);
+  });
+
+  it("asks before removing a host, and says only what hosts.delete does", async () => {
+    mount(<HostsSettings />);
+    click("host-edit-devpod");
+    click("host-delete-devpod");
+    expect(deleteHost).not.toHaveBeenCalled();
+    const message = byId("confirm-dialog")!.textContent!;
+    expect(message).toContain("Remove devpod?");
+    expect(message).toContain("does not stop or delete anything on that computer");
+    click("confirm-cancel");
+    expect(deleteHost).not.toHaveBeenCalled();
+    click("host-delete-devpod");
+    click("confirm-accept");
+    expect(deleteHost).toHaveBeenCalledWith("h1");
+    expect(byId("host-editor-devpod")).toBeNull();
+  });
+
+  it("turns a host on or off from its row, keeping the rest of it", () => {
+    mount(<HostsSettings />);
+    click("host-enabled-devpod");
+    expect(upsertHost).toHaveBeenCalledWith({ id: "h1", name: "devpod", sshHost: "dev", remotePort: 7788, enabled: false, mode: "direct" });
+  });
+});
+
 describe("Settings > Keyboard lists package commands", () => {
   it("shows a command under Package commands with why it has no key, and drops it when the package lets it go", async () => {
     const taken = effectiveSpec(SHORTCUTS.find((shortcut) => shortcut.id === "global.sidebar")!)!;

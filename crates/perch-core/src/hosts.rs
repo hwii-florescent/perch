@@ -224,3 +224,29 @@ pub fn default_hosts_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     Some(PathBuf::from(home).join(".perch").join("hosts.json"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `forwardAgent` is written only when on, survives a reload from disk, and an old file without it loads as off.
+    #[test]
+    fn forward_agent_is_saved_reloaded_and_off_by_default() {
+        let dir = std::env::temp_dir().join(format!("perch-hosts-forward-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("hosts.json");
+        let store = HostsStore::load(&path);
+        let host = |id: &str, forward_agent: bool| SshHost { id: id.into(), name: id.into(), ssh_host: "box".into(), forward_agent, ..SshHost::default() };
+        store.upsert(host("on", true)).unwrap();
+        store.upsert(host("off", false)).unwrap();
+
+        let reloaded = HostsStore::load(&path);
+        assert!(reloaded.get("on").unwrap().forward_agent);
+        assert!(!reloaded.get("off").unwrap().forward_agent);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("forwardAgent").count(), 1, "only the host that turned it on writes it");
+
+        std::fs::write(&path, r#"{"hosts":[{"id":"old","name":"old","sshHost":"box"}]}"#).unwrap();
+        assert!(!HostsStore::load(&path).get("old").unwrap().forward_agent);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

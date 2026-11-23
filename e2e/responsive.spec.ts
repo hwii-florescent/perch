@@ -304,11 +304,11 @@ test.describe("Responsive narrow-width collapse (Phase 5)", () => {
       await page.getByTestId("settings-nav-hosts").click();
       await page.getByTestId("host-name-input").fill(name);
       await page.getByTestId("host-ssh-input").fill("perch-e2e-nohost.invalid");
-      await page.getByRole("button", { name: "Add", exact: true }).click();
-      await expect(page.getByTestId(`host-delete-${name}`)).toBeVisible({ timeout: 10000 });
+      await page.getByTestId("host-add").click();
+      await expect(page.getByTestId(`host-row-${name}`)).toBeVisible({ timeout: 10000 });
       // Never leave a host retrying ssh against a name that does not exist.
       // (The box follows the server's reply, so click it and wait rather than uncheck().)
-      const enabled = page.getByTestId(`host-delete-${name}`).locator("xpath=..").getByRole("checkbox");
+      const enabled = page.getByTestId(`host-enabled-${name}`);
       await enabled.click();
       await expect(enabled).not.toBeChecked({ timeout: 10000 });
       await page.getByTestId("settings-back").click();
@@ -326,8 +326,12 @@ test.describe("Responsive narrow-width collapse (Phase 5)", () => {
       if (!(await page.getByTestId("settings-gear").isVisible())) await page.getByTestId("mobile-switch").click();
       await page.getByTestId("settings-gear").click();
       await page.getByTestId("settings-nav-hosts").click();
-      const del = page.getByTestId(`host-delete-${name}`);
-      if (await del.count()) await del.click();
+      const edit = page.getByTestId(`host-edit-${name}`);
+      if (await edit.count()) {
+        await edit.click();
+        await page.getByTestId(`host-delete-${name}`).click();
+        await page.getByTestId("confirm-accept").click();
+      }
     }
   });
 
