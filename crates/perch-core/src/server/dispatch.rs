@@ -635,7 +635,8 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             request_id,
             workspace_id,
             query,
-        } => fs::spawn_fs_search(state, request_id, workspace_id, query),
+            recent,
+        } => fs::spawn_fs_search(state, request_id, workspace_id, query, recent),
         ClientMessage::FsExtract {
             request_id,
             workspace_id,
@@ -1096,6 +1097,11 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 workspace::handle_project_create(&state, request_id, host_id, path, name).await;
             });
         }
+        ClientMessage::ProjectCommands {
+            request_id,
+            project_id,
+            commands,
+        } => workspace::handle_project_commands(state, request_id, project_id, commands),
         ClientMessage::ProjectRename {
             request_id,
             project_id,

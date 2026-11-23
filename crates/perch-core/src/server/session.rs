@@ -195,9 +195,18 @@ pub(super) fn local_sessions_snapshot(app: &AppState) -> Vec<SessionSummary> {
     let unseen = app.unseen_sessions.lock().unwrap();
     let blocked = app.blocked_sessions.lock().unwrap();
     let stale = app.stale_sessions.lock().unwrap();
+    let exited = app.exited_runs.lock().unwrap();
     rows.into_iter()
         .map(|row| {
-            build_session_summary(row, &running, &unseen, &blocked, &stale, &app.agent_runtime)
+            build_session_summary(
+                row,
+                &running,
+                &unseen,
+                &blocked,
+                &stale,
+                &exited,
+                &app.agent_runtime,
+            )
         })
         .collect()
 }
@@ -212,6 +221,7 @@ pub(super) fn build_session_summary(
     unseen: &std::collections::HashSet<String>,
     blocked: &std::collections::HashSet<String>,
     stale: &std::collections::HashSet<String>,
+    exited: &std::collections::HashSet<String>,
     runtime: &crate::agent_runtime::AgentRuntimeAdapter,
 ) -> SessionSummary {
     let status = if running.contains(&row.id) {
@@ -242,6 +252,7 @@ pub(super) fn build_session_summary(
         unseen: unseen.contains(&row.id),
         blocked: blocked.contains(&row.id),
         stale: stale.contains(&row.id),
+        exited: exited.contains(&row.id),
         project_id: row.project_id,
         workspace_id: row.workspace_id,
         parent_session_id: row.parent_session_id,
@@ -289,6 +300,24 @@ pub(super) fn stale_sessions(
     stale.retain(|id| !fresh.contains(id) && shown_busy(id));
     stale
 }
+
+/// Run terminals (`run-<request id>` sessions) whose process perchd confirms gone. Anything not
+/// confirmed, including a lost connection, is not in the set.
+pub(super) fn exited_runs(
+    snapshots: &[crate::agent_fleet::AgentSnapshot],
+) -> std::collections::HashSet<String> {
+    snapshots
+        .iter()
+        .filter(|snapshot| {
+            snapshot.state == crate::agent_fleet::AgentState::Exited
+                && snapshot.key.session_id.starts_with(RUN_SESSION_PREFIX)
+        })
+        .map(|snapshot| snapshot.key.session_id.clone())
+        .collect()
+}
+
+/// The id prefix of a session `workspace.run` creates.
+pub(super) const RUN_SESSION_PREFIX: &str = "run-";
 
 /// Called when a turn finishes (`chat.done` or a terminal error) and
 /// `session_id` is removed from `running_sessions`. If no connection is
@@ -1377,5 +1406,54 @@ mod stale_status_tests {
         let stale = stale_sessions(&lifecycle.list(), |id| id != "unshown", now);
         assert_eq!(stale, ["silent".to_string()].into_iter().collect());
         assert!(stale_sessions(&lifecycle.list(), |_| true, STATUS_STALE_AFTER_MS - 1).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod exited_run_tests {
+    use super::exited_runs;
+    use crate::agent_fleet::{AgentKey, AgentLifecycleRegistry, AgentRegistration, ProviderSignal};
+
+    #[test]
+    fn only_a_confirmed_exit_of_a_run_terminal_is_exited() {
+        let lifecycle = AgentLifecycleRegistry::new();
+        let key = |session: &str| AgentKey::new("w", session, "terminal").unwrap();
+        for session in ["run-ended", "run-live", "run-lost", "shell-ended"] {
+            lifecycle
+                .register(AgentRegistration {
+                    key: key(session),
+                    provider_id: "terminal".into(),
+                    provider_session_id: None,
+                    resumable: false,
+                    now_ms: 0,
+                })
+                .unwrap();
+            lifecycle
+                .signal(&key(session), ProviderSignal::TurnStarted, 1)
+                .unwrap();
+        }
+        for session in ["run-ended", "shell-ended"] {
+            lifecycle
+                .signal(
+                    &key(session),
+                    ProviderSignal::ProcessExited { code: Some(0) },
+                    2,
+                )
+                .unwrap();
+        }
+        // Losing contact is not an exit.
+        lifecycle
+            .signal(
+                &key("run-lost"),
+                ProviderSignal::TransportLost {
+                    reason: "lost".into(),
+                },
+                2,
+            )
+            .unwrap();
+        assert_eq!(
+            exited_runs(&lifecycle.list()),
+            ["run-ended".to_string()].into_iter().collect()
+        );
     }
 }

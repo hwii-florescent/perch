@@ -366,6 +366,7 @@ pub(super) fn spawn_fs_search(
     request_id: String,
     workspace_id: String,
     query: String,
+    recent: Vec<String>,
 ) {
     let search_query = query.clone();
     let generation = state.file_search_generation.clone();
@@ -377,7 +378,7 @@ pub(super) fn spawn_fs_search(
         workspace_id,
         move |app, workspace_id| {
             workspace_file_service(app, workspace_id)?
-                .search_while(&search_query, || {
+                .search_ranked(&search_query, &recent, || {
                     !out.is_closed()
                         && generation.load(std::sync::atomic::Ordering::Relaxed) == ticket
                 })

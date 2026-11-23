@@ -1106,6 +1106,79 @@ pub(super) async fn handle_project_create(
     }
 }
 
+/// Saved Run commands per project: at most this many.
+const MAX_SAVED_COMMANDS: usize = 20;
+
+/// Each command must be one Run accepts; repeats collapse, order is kept.
+fn clean_saved_commands(commands: Vec<String>) -> anyhow::Result<Vec<String>> {
+    let mut saved: Vec<String> = Vec::new();
+    for command in commands {
+        super::terminal::check_run_command(&command)?;
+        let command = command.trim().to_string();
+        if !saved.contains(&command) {
+            saved.push(command);
+        }
+    }
+    anyhow::ensure!(
+        saved.len() <= MAX_SAVED_COMMANDS,
+        "a project saves at most {MAX_SAVED_COMMANDS} commands"
+    );
+    Ok(saved)
+}
+
+pub(super) fn handle_project_commands(
+    state: &Arc<ConnState>,
+    request_id: String,
+    project_id: String,
+    commands: Vec<String>,
+) {
+    let saved = match clean_saved_commands(commands) {
+        Ok(saved) => saved,
+        Err(error) => {
+            fail(
+                &state.out_tx,
+                request_id,
+                "invalid_command",
+                error.to_string(),
+                false,
+            );
+            return;
+        }
+    };
+    let _foundation_guard = state.app.foundation_lock.lock().unwrap();
+    let Some(project) = local_project(&state.app, &project_id) else {
+        fail(
+            &state.out_tx,
+            request_id,
+            "project_not_found",
+            "project is not present on the local host",
+            false,
+        );
+        return;
+    };
+    match state.app.db.set_project_commands(&project.id, &saved) {
+        Ok(project) => {
+            let revision = next_snapshot_revision_locked(&state.app);
+            broadcast_foundation(
+                &state.app,
+                ServerMessage::ProjectUpdated {
+                    request_id: Some(request_id),
+                    project: project_to_wire(project),
+                    snapshot_epoch: state.app.snapshot_epoch.clone(),
+                    snapshot_revision: revision,
+                },
+            );
+        }
+        Err(error) => fail(
+            &state.out_tx,
+            request_id,
+            "project_commands_failed",
+            error.to_string(),
+            false,
+        ),
+    }
+}
+
 pub(super) fn handle_project_rename(
     state: &Arc<ConnState>,
     request_id: String,
@@ -1536,5 +1609,24 @@ mod worktree_registration_tests {
             &row(Some("feat"), true, Some("sha1")),
             &info(Some("feat"), true, Some("sha2"))
         ));
+    }
+
+    #[test]
+    fn saved_commands_are_trimmed_deduped_bounded_and_one_line() {
+        let list = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| item.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            super::clean_saved_commands(list(&[" npm test ", "cargo run", "npm test"])).unwrap(),
+            ["npm test", "cargo run"]
+        );
+        assert!(super::clean_saved_commands(list(&["ok", "two\nlines"])).is_err());
+        assert!(super::clean_saved_commands(list(&["  "])).is_err());
+        assert!(super::clean_saved_commands(vec!["x".repeat(4097)]).is_err());
+        let many: Vec<String> = (0..21).map(|index| format!("cmd {index}")).collect();
+        assert!(super::clean_saved_commands(many).is_err());
     }
 }

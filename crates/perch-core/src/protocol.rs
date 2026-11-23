@@ -466,6 +466,10 @@ pub struct SessionSummary {
     /// deliver or discard) or `refuse`. Absent means it accepts them. Older peers omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbound_mode: Option<String>,
+    /// A Run terminal (`workspace.run.v1`) whose process perchd has confirmed gone; absent while it
+    /// runs or when that is not known. Older peers omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exited: bool,
     /// Where a local terminal's shell is now (follows `cd`), and that
     /// directory's git branch (absent outside a repo). the Files/Git
     /// drawer follows these; other peers omit them.
@@ -2159,6 +2163,10 @@ pub enum ClientMessage {
         request_id: String,
         workspace_id: String,
         query: String,
+        /// This viewer's recently opened files, most recent first: they break ranking ties, and an
+        /// empty `query` lists them (`fs.search.recent.v1`). Older peers ignore it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recent: Vec<String>,
     },
 
     #[serde(rename = "fs.extract", rename_all = "camelCase")]
@@ -2601,6 +2609,15 @@ pub enum ClientMessage {
         path: String,
         #[serde(default)]
         name: Option<String>,
+    },
+
+    /// Replace the project's saved Run commands (`project.commands.v1`), kept in its settings
+    /// as `commands`. Saving runs nothing: Run still asks first.
+    #[serde(rename = "project.commands", rename_all = "camelCase")]
+    ProjectCommands {
+        request_id: String,
+        project_id: String,
+        commands: Vec<String>,
     },
 
     #[serde(rename = "project.rename", rename_all = "camelCase")]

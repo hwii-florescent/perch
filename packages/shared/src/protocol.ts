@@ -798,6 +798,8 @@ export interface SessionSummary {
   projectId?: string;
   /** Stable durable workspace association, absent for old remote peers. */
   workspaceId?: string;
+  /** A Run terminal (`workspace.run.v1`) whose process perchd confirmed gone. Absent while it runs or when unknown. */
+  exited?: boolean;
 }
 
 /** A single directory entry returned by `fs.browse`. Directories only — the
@@ -2289,6 +2291,8 @@ export interface FsSearchMessage {
   requestId: string;
   workspaceId: string;
   query: string;
+  /** This viewer's recently opened files, most recent first: ranking ties and an empty query (`fs.search.recent.v1`). */
+  recent?: string[];
 }
 
 export interface FsExtractMessage {
@@ -2683,6 +2687,14 @@ export interface ProjectCreateMessage {
   name?: string;
 }
 
+/** Replace the project's saved Run commands (`project.commands.v1`), kept in its `settings.commands`. Runs nothing. */
+export interface ProjectCommandsMessage {
+  type: "project.commands";
+  requestId: string;
+  projectId: string;
+  commands: string[];
+}
+
 export interface ProjectRenameMessage {
   type: "project.rename";
   requestId: string;
@@ -2905,6 +2917,7 @@ export type ClientMessage =
   | WorktreeJobDismissMessage
   | ProjectListMessage
   | ProjectCreateMessage
+  | ProjectCommandsMessage
   | ProjectRenameMessage
   | ProjectRemoveMessage
   | ProjectFocusMessage
