@@ -1,0 +1,225 @@
+diff --git a/crates/perch-native/mods-runtime/react/sdk.mjs b/crates/perch-native/mods-runtime/react/sdk.mjs
+index 28a3a0a2..18bfd7d5 100644
+--- a/crates/perch-native/mods-runtime/react/sdk.mjs
++++ b/crates/perch-native/mods-runtime/react/sdk.mjs
+@@ -20,6 +20,7 @@ import StockDialog from "../../../../packages/web/src/stock-ui/dialog/main.tsx";
+ import StockSelect from "../../../../packages/web/src/stock-ui/select/main.tsx";
+ import { SELECT } from "../../../../packages/web/src/components/ui/settings.ts";
+ import { Chevron } from "../../../../packages/web/src/components/ui/chevron.tsx";
++import { Submenu } from "../../../../packages/web/src/components/ui/submenu.tsx";
+ import { DOT_GLYPH, sessionDotState } from "../../../../packages/web/src/statusDot.ts";
+ import { isNestedIn, nestUnderLeads } from "../../../../packages/web/src/sidebarOrder.ts";
+ import { computeAnchoredPopoverStyle, useDismissOnOutsideClick } from "../../../../packages/web/src/components/popoverPosition.ts";
+@@ -44,7 +45,7 @@ function host() {
+ }
+ const subscribe = (listener) => host().subscribe?.(listener) ?? (() => {});
+ 
+-export { Chevron, cn, menuPanel, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
++export { Chevron, cn, menuPanel, Submenu, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
+ export const anchoredPopoverStyle = computeAnchoredPopoverStyle;
+ // Settings' pages (1.8): the host's own parts and class strings, so the pages draw as the web's (`sdkSettings.ts`), and
+ // `SettingsQuery`, the search text the Settings shell provides. The QR is the web's own component.
+diff --git a/packages/web/src/components/ui/submenu.tsx b/packages/web/src/components/ui/submenu.tsx
+new file mode 100644
+index 00000000..c5786d1a
+--- /dev/null
++++ b/packages/web/src/components/ui/submenu.tsx
+@@ -0,0 +1,97 @@
++import { useEffect, useRef, useState, type KeyboardEvent } from "react";
++import { cn } from "../../lib/cn";
++import { Chevron } from "./chevron";
++import { menuItem, menuPanel } from "./menu";
++
++export interface SubmenuItem {
++  key: string;
++  label: string;
++  testId?: string;
++  onSelect: () => void;
++}
++
++export interface SubmenuProps {
++  /** The row's label; also the list's accessible name. */
++  label: string;
++  items: SubmenuItem[];
++  testId?: string;
++  /** Which side of the menu the list opens on: the caller knows where the menu sits on the screen. */
++  side?: "right" | "left";
++  /** Open upward from the row (its bottom edges meet), for a row low on the screen. */
++  up?: boolean;
++  /** The list scrolls past this height. */
++  maxHeight?: number;
++}
++
++/** A menu row that opens a list of choices beside the menu, as a native menu's submenu: on hover (CSS, so the
++ * native runtime draws it without calling the script), on a click, Right arrow, Enter or Space (focusing the first
++ * choice); Up and Down move, Left arrow or Escape close it and return to the row. */
++export function Submenu({ label, items, testId, side = "right", up = false, maxHeight = 320 }: SubmenuProps) {
++  const [open, setOpen] = useState(false);
++  const [focusFirst, setFocusFirst] = useState(false);
++  const row = useRef<HTMLButtonElement>(null);
++  const list = useRef<HTMLDivElement>(null);
++  const choices = () => [...(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
++
++  useEffect(() => {
++    if (open && focusFirst) { choices()[0]?.focus(); setFocusFirst(false); }
++  }, [open, focusFirst]);
++
++  const show = () => { setOpen(true); setFocusFirst(true); };
++  const onRowKey = (event: KeyboardEvent) => {
++    if (event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") { event.preventDefault(); show(); }
++  };
++  const onListKey = (event: KeyboardEvent) => {
++    const all = choices();
++    const at = all.findIndex((choice) => choice === document.activeElement);
++    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
++      event.preventDefault();
++      all[(at + (event.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
++    } else if (event.key === "ArrowLeft" || event.key === "Escape") {
++      // Only the list closes; the menu around it stays.
++      event.preventDefault();
++      event.stopPropagation();
++      setOpen(false);
++      row.current?.focus();
++    }
++  };
++
++  return (
++    <div className="group/submenu relative">
++      <button
++        ref={row}
++        type="button"
++        role="menuitem"
++        aria-haspopup="menu"
++        aria-expanded={open}
++        className={cn(menuItem(), "flex items-center justify-between gap-2")}
++        data-testid={testId}
++        onClick={() => (open ? setOpen(false) : show())}
++        onKeyDown={onRowKey}
++      >
++        <span className="truncate">{label}</span>
++        <Chevron open={false} size={10} />
++      </button>
++      <div
++        ref={list}
++        role="menu"
++        aria-label={label}
++        className={cn(
++          menuPanel,
++          "absolute z-10 w-60 overflow-y-auto",
++          side === "right" ? "left-full" : "right-full",
++          up ? "bottom-0" : "top-0",
++          open ? "block" : "hidden group-hover/submenu:block",
++        )}
++        style={{ maxHeight }}
++        onKeyDown={onListKey}
++      >
++        {items.map((item) => (
++          <button key={item.key} type="button" role="menuitem" className={menuItem()} data-testid={item.testId} onClick={item.onSelect}>
++            <span className="block truncate">{item.label}</span>
++          </button>
++        ))}
++      </div>
++    </div>
++  );
++}
+diff --git a/packages/web/src/perch-sdk.d.ts b/packages/web/src/perch-sdk.d.ts
+index 9182ec90..75034da6 100644
+--- a/packages/web/src/perch-sdk.d.ts
++++ b/packages/web/src/perch-sdk.d.ts
+@@ -732,6 +732,17 @@ declare module "@perch/sdk" {
+   export function beginReorderDrag(event: import("react").PointerEvent, options: ReorderDragOptions): void;
+   /** A menu row's classes (`danger` red). */
+   export function menuItemClass(options?: { danger?: boolean }): string;
++  /** A menu row that opens a list of choices beside the menu, as a native menu's submenu: on hover, a click, Right
++   * arrow, Enter or Space; Up and Down move in it, Left arrow or Escape close it. `side` is where it opens (the
++   * caller knows where its menu sits), `up` opens it upward from the row, `maxHeight` makes it scroll. */
++  export function Submenu(props: {
++    label: string;
++    items: { key: string; label: string; testId?: string; onSelect: () => void }[];
++    testId?: string;
++    side?: "right" | "left";
++    up?: boolean;
++    maxHeight?: number;
++  }): import("react").ReactElement;
+   /** A glyph button at the end of a list row (⋯, +, ×), shown on hover of its `group/ph` (`project`) or `group/row`
+    * (`session`) row, on focus and on touch; `always` always. */
+   export function rowActionClass(options?: { reveal?: "always" | "project" | "session"; tone?: "default" | "danger"; className?: string }): string;
+diff --git a/packages/web/src/sdk.ts b/packages/web/src/sdk.ts
+index 549064fe..69dd011b 100644
+--- a/packages/web/src/sdk.ts
++++ b/packages/web/src/sdk.ts
+@@ -566,6 +566,8 @@ export function shortcutFor(event: KeyboardEvent, scope?: Sdk.ShortcutScope): Sd
+   return found ? { id: found.id, scope: found.scope ?? "global" } : null;
+ }
+ export { menuDivider as menuDividerClass } from "./components/ui/menu";
++import { Submenu } from "./components/ui/submenu";
++export { Submenu };
+ 
+ // 1.5: layout content inside a package's own view, with the window layout's nodes. Its terminals are Perch's engines
+ // (`PersistentTerminal`, `PersistentAgentTerminal`), borrowed: one already on screen moves in and back, so a package
+@@ -613,7 +615,7 @@ export function sdkSurface(): typeof Sdk {
+   usePaneLook, agentStateColor, tabStateClass: TAB_PANE_CLASS, segmentClass, AgentIcon, PageIcon, TabDragLayer,
+   useHosts, useNavigation, nestSessions, useSessionFolders, useAddProject, useAddProjectRequest, pickFolder,
+   SessionDot, HostStateDot, SessionMenu, WorktreeMenu, InstructionsDialog, MemoryDialog, FolderBrowser: DirectoryBrowser, Dialog, ConfirmDialog, Select,
+-  menuItemClass, rowActionClass, buttonClass: button, beginReorderDrag,
++  menuItemClass, Submenu, rowActionClass, buttonClass: button, beginReorderDrag,
+   useResourceState, newId, FileIcon, GitMarker, useGitReview,
+   terminals: terminalRecords, useTerminals, readTerminal, fetchTerminal, sendToTerminal, layoutTree, focus: focusInfo, useModData,
+   useNotifications, iconButton: ICON_BUTTON, useAgentChoices, shortcutFor, menuDividerClass: menuDivider,
+diff --git a/packages/web/src/stock-ui/tab-menu/main.tsx b/packages/web/src/stock-ui/tab-menu/main.tsx
+index c71baca4..84db37e6 100644
+--- a/packages/web/src/stock-ui/tab-menu/main.tsx
++++ b/packages/web/src/stock-ui/tab-menu/main.tsx
+@@ -12,7 +12,7 @@
+ //! (docs/MOD-SDK.md).
+ import { useEffect, useRef, useState } from "react";
+ import { createPortal } from "react-dom";
+-import { buttonClass as button, menuDividerClass as menuDivider, menuItemClass as menuItem, menuPanel, type TabMenuScreenProps } from "@perch/sdk";
++import { buttonClass as button, cn, menuDividerClass as menuDivider, menuItemClass as menuItem, menuPanel, Submenu, type TabMenuScreenProps } from "@perch/sdk";
+ 
+ export default function TabMenu({ x, y, onClose, self, canSplitNew, canSplitMore, offered, inSplit, canStopAgent, extraItems, actions }: TabMenuScreenProps) {
+   const ref = useRef<HTMLDivElement>(null);
+@@ -38,14 +38,18 @@ export default function TabMenu({ x, y, onClose, self, canSplitNew, canSplitMore
+   }, [renaming]);
+ 
+   const left = Math.max(8, Math.min(x, window.innerWidth - 288));
+-  const top = Math.max(8, Math.min(y, window.innerHeight - 48 - 36 * (offered.length + extraItems.length + 7)));
++  const top = Math.max(8, Math.min(y, window.innerHeight - 48 - 36 * (extraItems.length + 8)));
++  // "Show beside" opens its list of tabs beside the menu: on the side with room, and upward when the row is low.
++  const besideRow = top + 14 + 36 * (self.kind === "session" ? 3 : 2);
++  const listHeight = 12 + 36 * offered.length;
++  const besideUp = window.innerHeight - besideRow < listHeight && besideRow > window.innerHeight / 2;
+   const then = (run: () => void) => () => { run(); onClose(); };
+   function commitRename() {
+     if (self.kind === "session" && name.trim()) actions.rename(name.trim());
+     onClose();
+   }
+   return createPortal(
+-    <div ref={ref} className={`${menuPanel} overflow-y-auto max-[700px]:[&_button]:min-h-11`} aria-label="Tab actions" data-testid="tab-split-menu" style={{ position: "fixed", top, left, zIndex: 9999, width: 280, maxWidth: "calc(100vw - 16px)", maxHeight: window.innerHeight - top - 8 }}>
++    <div ref={ref} className={cn(menuPanel, "overflow-visible max-[700px]:[&_button]:min-h-11")} aria-label="Tab actions" data-testid="tab-split-menu" style={{ position: "fixed", top, left, zIndex: 9999, width: 280, maxWidth: "calc(100vw - 16px)" }}>
+       {renaming ? <form className="flex gap-2 p-2" onSubmit={(event) => { event.preventDefault(); commitRename(); }}>
+         <input ref={renameRef} aria-label="Tab name" data-testid="tab-menu-rename-input" className="min-w-0 flex-1 rounded-ui bg-surface-0 px-2 py-1 text-sm text-fg focus:[outline:1px_solid_var(--accent)]" value={name} onChange={(event) => setName(event.target.value)} />
+         <button type="submit" className={button({ size: "sm", variant: "primary" })}>Save</button>
+@@ -53,12 +57,16 @@ export default function TabMenu({ x, y, onClose, self, canSplitNew, canSplitMore
+       {self.kind === "session" && <button type="button" className={menuItem()} data-testid="tab-menu-rename" onClick={() => { setName(self.title ?? ""); setRenaming(true); }}>Rename tab</button>}
+       {(["right", "below"] as const).map((direction) => <button key={direction} type="button" className={menuItem()} data-testid={`tab-menu-split-${direction}`} disabled={!canSplitNew || !canSplitMore} onClick={then(() => actions.splitNew(direction))}>Split {direction} with new terminal</button>)}
+       <div className={menuDivider} />
+-      {offered.length > 0 && <p className="m-0 px-[0.9rem] py-1 text-xs text-subtext-0">Show an open tab beside this one</p>}
+-      {offered.map((entry) => (
+-        <button key={entry.id} type="button" className={menuItem()} data-testid={`tab-split-with-${entry.id}`} onClick={then(() => actions.showBeside(entry.id))}>
+-          <span className="block truncate">Show beside {entry.label}</span>
+-        </button>
+-      ))}
++      {offered.length > 0 && (
++        <Submenu
++          label="Show beside"
++          testId="tab-menu-show-beside"
++          side={left + 280 + 240 + 8 > window.innerWidth ? "left" : "right"}
++          up={besideUp}
++          maxHeight={besideUp ? besideRow + 36 - 8 : window.innerHeight - besideRow - 8}
++          items={offered.map((entry) => ({ key: entry.id, label: entry.label, testId: `tab-split-with-${entry.id}`, onSelect: then(() => actions.showBeside(entry.id)) }))}
++        />
++      )}
+       {offered.length === 0 && !inSplit && <div className="px-[0.9rem] py-[0.45rem] text-[0.82rem] text-subtext-0">No other open tab available</div>}
+       {inSplit && (
+         <>

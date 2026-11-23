@@ -1,0 +1,70 @@
+## empty  (native 2200x1440, web 2200x1440)
+- card spans along y=300: native [[8,248],[256,1092]] | web [[8,248],[256,1092]]
+- card spans along y=30 (head row): native [[8,248],[256,1092]] | web [[8,248],[256,1092]]
+- card spans down x=30: native [[8,696],[705,712]] | web [[8,696],[705,712]]
+- card spans down x=300: native [[8,696]] | web [[8,696]]
+- card spans down x=1000: native [[8,696],[707,713]] | web [[8,696]]  <-- DIFFERS
+- top-left corner backdrop px (12x12 box): native 120 | web 115  <-- DIFFERS
+- sidebar head content box (x 8..248, y 8..52): native [8,8,248,36.5] | web [8,8,248,36.5]
+- main head, right 120px: native [1063,8,1092,36.5] | web [1062.5,8,1092,36.5] (within 2px)
+- colour at window edge (2,2): native 5,5,5 | web 5,5,5
+- colour at sidebar head (30,30): native 22,22,22 | web 22,22,22
+- colour at gutter (252,300): native 5,5,5 | web 5,5,5
+- colour at status bar (600,718): native 5,5,5 | web 5,5,5
+
+## session  (native 2200x1440, web 2200x1440)
+- card spans along y=300: native [[8,248],[256,1092]] | web [[8,248],[256,1092]]
+- card spans along y=30 (head row): native [[8,248],[256,1092]] | web [[8,248],[256,1092]]
+- card spans down x=30: native [[8,696],[705,712]] | web [[8,696],[705,712]]
+- card spans down x=300: native [[8,696]] | web [[8,696]]
+- card spans down x=1000: native [[8,696],[707,713]] | web [[8,696]]  <-- DIFFERS
+- top-left corner backdrop px (12x12 box): native 120 | web 115  <-- DIFFERS
+- sidebar head content box (x 8..248, y 8..52): native [8,8,248,36.5] | web [8,8,248,36.5]
+- main head, right 120px: native [1063,8,1092,36.5] | web [1062.5,8,1092,36.5] (within 2px)
+- colour at window edge (2,2): native 5,5,5 | web 5,5,5
+- colour at sidebar head (30,30): native 22,22,22 | web 22,22,22
+- colour at gutter (252,300): native 5,5,5 | web 5,5,5
+- colour at status bar (600,718): native 5,5,5 | web 5,5,5
+
+## collapsed  (native 2200x1440, web 2200x1440)
+- card spans along y=300: native [[8,1092]] | web [[8,1092]]
+- card spans along y=30 (head row): native [[8,1092]] | web [[8,1092]]
+- card spans down x=30: native [[8,696],[705,712]] | web [[8,696],[705,712]]
+- card spans down x=300: native [[8,696]] | web [[8,696]]
+- card spans down x=1000: native [[8,696],[707,713]] | web [[8,696]]  <-- DIFFERS
+- top-left corner backdrop px (12x12 box): native 120 | web 115  <-- DIFFERS
+- sidebar head content box (x 8..248, y 8..52): native [8,8,248,46] | web [8,8,248,46]
+- main head toggle box (x 8..200): native [8,8,200,46] | web [8,8,200,46]
+- main head, right 120px: native [1063,8,1092,36.5] | web [1062.5,8,1092,36.5] (within 2px)
+- colour at window edge (2,2): native 5,5,5 | web 5,5,5
+- colour at sidebar head (30,30): native 22,22,22 | web 22,22,22
+- colour at gutter (252,300): native 0,0,0 | web 22,22,22  <-- DIFFERS
+- colour at status bar (600,718): native 5,5,5 | web 5,5,5
+
+## drawer  (native 2200x1440, web 2200x1440)
+- card spans along y=300: native [[8,248],[256,578],[586,1092]] | web [[8,248],[256,578],[586,1092]]
+- card spans along y=30 (head row): native [[8,248],[256,578],[586,1092]] | web [[8,248],[256,578],[586,1092]]
+- card spans down x=30: native [[8,696],[705,712]] | web [[8,696],[705,712]]
+- card spans down x=300: native [[8,696]] | web [[8,696]]
+- card spans down x=1000: native [[8,696],[707,713]] | web [[8,696]]  <-- DIFFERS
+- top-left corner backdrop px (12x12 box): native 120 | web 115  <-- DIFFERS
+- sidebar head content box (x 8..248, y 8..52): native [8,8,248,36.5] | web [8,8,248,36.5]
+- main head, right 120px: native [1063,8,1092,36.5] | web [1062.5,8,1092,36.5] (within 2px)
+- drawer head content box: native [586,8,1092,44] | web [586,8,1092,44]
+- main head content (x 256..578): native [256,8,578,46] | web [256,8,578,46]
+- colour at window edge (2,2): native 5,5,5 | web 5,5,5
+- colour at sidebar head (30,30): native 22,22,22 | web 22,22,22
+- colour at gutter (252,300): native 5,5,5 | web 5,5,5
+- colour at status bar (600,718): native 5,5,5 | web 5,5,5
+
+## Notes on the lines marked DIFFERS and other differences
+- Native left, web right in every side-by-side. Both drawn at 2x, 1100x720 logical px, dark theme.
+- Card spans, gutters (8 px), head toggles, drawer toggle and layer colours (backdrop 0x050505, card 0x161616) match within 0.5 px.
+- "card spans down x=1000": native has an extra 707..713 span, the status line text on the backdrop; the web fixture's status line is empty there.
+- "corner backdrop px": 120 vs 115 of 144 in the 12x12 corner box, anti-aliasing of the arc only.
+- "colour at gutter (252,300)" in collapsed: that point is inside the main card; native draws the black terminal canvas (no core in the test, "Agent unavailable"), web draws the project home page. Content, not shell.
+- The drawer tab row is about 3 px wider natively (font metrics).
+- The native sidebar shows no host header in the fixture; the web does.
+- The native drawer always offers Files, Git and Browser; the web hides Git for a folder that is not a Git workspace.
+- Traffic lights are drawn by the system and are in neither capture; their placement (22, 23) is not verified without a real window.
+- The tabs strip's empty area does not drag the window; the sidebar head, main head and an 8 px top strip do.
