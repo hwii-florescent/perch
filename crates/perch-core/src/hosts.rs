@@ -89,6 +89,10 @@ pub struct SshHost {
     /// The literal `{port}` is replaced with the remote port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_cmd: Option<String>,
+    /// Forward this computer's SSH agent to the remote core (`ssh -A`). Off unless the person
+    /// turns it on: a forwarded agent lets anything on that host sign with these keys.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forward_agent: bool,
 }
 
 impl Default for SshHost {
@@ -102,6 +106,7 @@ impl Default for SshHost {
             mode: default_mode(),
             direct_url: None,
             remote_cmd: None,
+            forward_agent: false,
         }
     }
 }

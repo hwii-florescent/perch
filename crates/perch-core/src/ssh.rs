@@ -228,8 +228,55 @@ pub async fn exec_with_fallback(
     Ok(out)
 }
 
+/// The hub's tunnel to a remote core: forward `local_port` here to the core's `remote_port` there
+/// and keep the process alive with a remote sleep. The SSH agent is forwarded only when the host
+/// opted in (`forwardAgent`); then the remote command also points `~/.ssh/perch_auth_sock` at
+/// this connection's agent so a core started under tmux keeps a live one.
+pub fn tunnel_args(
+    ssh_host: &str,
+    local_port: u16,
+    remote_port: u16,
+    forward_agent: bool,
+) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    if forward_agent {
+        args.push("-A".into());
+    }
+    args.extend(
+        [
+            "-L",
+            &format!("{local_port}:127.0.0.1:{remote_port}"),
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "BatchMode=yes",
+            ssh_host,
+        ]
+        .map(String::from),
+    );
+    args.push(if forward_agent {
+        r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec sleep infinity"#
+    } else {
+        "exec sleep infinity"
+    }
+    .into());
+    args
+}
+
+/// What the auto-started remote core is told about the agent: the stable socket when the agent is
+/// forwarded, nothing otherwise.
+pub fn agent_socket_export(forward_agent: bool) -> &'static str {
+    if forward_agent {
+        "export SSH_AUTH_SOCK=$HOME/.ssh/perch_auth_sock;"
+    } else {
+        ""
+    }
+}
+
 /// The `ssh` to run: `PERCH_SSH` when set (a wrapper or a stand-in), else the one on PATH.
-fn ssh_program() -> std::ffi::OsString {
+pub(crate) fn ssh_program() -> std::ffi::OsString {
     std::env::var_os("PERCH_SSH").unwrap_or_else(|| "ssh".into())
 }
 
@@ -695,6 +742,32 @@ mod tests {
             ..Default::default()
         };
         assert!(no_cli.missing().unwrap().contains("claude or codex"));
+    }
+
+    /// Agent forwarding is the host's choice, never a default; host keys are always checked.
+    #[test]
+    fn the_tunnel_forwards_the_agent_only_when_the_host_opted_in() {
+        let plain = tunnel_args("box", 4000, 7788, false);
+        assert!(!plain
+            .iter()
+            .any(|a| a == "-A" || a.contains("ForwardAgent")));
+        assert!(!plain.iter().any(|a| a.contains("SSH_AUTH_SOCK")));
+        assert_eq!(plain.last().unwrap(), "exec sleep infinity");
+        assert!(agent_socket_export(false).is_empty());
+        let forwarded = tunnel_args("box", 4000, 7788, true);
+        assert_eq!(forwarded[0], "-A");
+        assert!(forwarded.last().unwrap().contains("perch_auth_sock"));
+        assert!(agent_socket_export(true).contains("perch_auth_sock"));
+        for args in [plain, forwarded, base_args("box"), base_args_plain("box")] {
+            assert!(args.contains(&"BatchMode=yes".to_string()));
+            assert!(!args
+                .iter()
+                .any(|a| a.contains("StrictHostKeyChecking") || a.contains("UserKnownHostsFile")));
+        }
+        // An old hosts.json has no field: the agent stays home.
+        let host: crate::hosts::SshHost =
+            serde_json::from_str(r#"{"id":"a","sshHost":"box"}"#).unwrap();
+        assert!(!host.forward_agent);
     }
 
     #[test]

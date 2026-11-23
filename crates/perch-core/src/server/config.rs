@@ -389,6 +389,7 @@ pub(super) fn host_to_wire(h: crate::hosts::SshHost) -> SshHostEntry {
         mode: h.mode,
         direct_url: h.direct_url,
         remote_cmd: h.remote_cmd,
+        forward_agent: h.forward_agent,
     }
 }
 
@@ -409,6 +410,7 @@ pub(super) fn wire_to_host(h: SshHostEntry) -> crate::hosts::SshHost {
         },
         direct_url: h.direct_url,
         remote_cmd: h.remote_cmd,
+        forward_agent: h.forward_agent,
     }
 }
 

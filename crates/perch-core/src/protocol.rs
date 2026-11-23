@@ -354,6 +354,9 @@ pub struct SshHostEntry {
     /// Default: the `perch-core` that Add machine installs (else `~/perch/target/debug/perch-core`), `--port {port}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_cmd: Option<String>,
+    /// Forward the SSH agent to this host (`ssh -A`); off unless set. Absent ⇒ off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forward_agent: bool,
 }
 
 impl Default for SshHostEntry {
@@ -367,6 +370,7 @@ impl Default for SshHostEntry {
             mode: default_mode(),
             direct_url: None,
             remote_cmd: None,
+            forward_agent: false,
         }
     }
 }
