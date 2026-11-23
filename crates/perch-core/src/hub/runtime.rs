@@ -1199,6 +1199,18 @@ mod tests {
         ));
         assert_eq!(next(&mut rx)["code"], "remote_unavailable");
         assert!(ws.try_recv().is_err());
+        // A Run for a host that relays terminals but does not own Run is refused here, never
+        // forwarded and never run on this computer.
+        let Remote { hub, mut ws, .. } = connected(&["runtime.relay.v1"]);
+        assert!(route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "workspace.run", "requestId": "0b7c1c5e-8f43-4c5e-9a43-0c0a5f8b1d2e",
+            "workspaceId": qualify("a", "w"), "command": "make"})
+        ));
+        assert_eq!(next(&mut rx)["code"], "remote_unavailable");
+        assert!(ws.try_recv().is_err());
         assert!(relayed_capabilities(&["terminal.open".into()]).is_empty());
         assert_eq!(
             relayed_capabilities(&["runtime.relay.v1".into(), "terminal.open".into()]).len(),
