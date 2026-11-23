@@ -344,13 +344,15 @@ async fn no_secret_reaches_the_log() {
         }
     }
     let log = Captured::default();
-    // A current-thread runtime: the core's tasks all run where this subscriber is set.
-    let _guard = tracing::subscriber::set_default(
+    // The process-wide subscriber (no other test sets one): a scoped one races other tests' threads
+    // over tracing's per-callsite cache and can miss lines. Other tests' lines land here too.
+    tracing::subscriber::set_global_default(
         tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
+            .with_env_filter("perch_core=trace,perchd=trace")
             .with_writer(log.clone())
             .finish(),
-    );
+    )
+    .expect("no other test sets the global subscriber");
 
     let root = std::env::temp_dir().join(format!("perch-quiet-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
