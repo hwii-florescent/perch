@@ -63,7 +63,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
             if (!connected || !supportsRun || !workspace)
                 return [];
             const command = query.trimStart().slice(1).trim();
-            const confirm = (text) => () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, command: text }); };
+            const confirm = (text) => () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, host: workspace.host, command: text }); };
             const saved = savedCommands.includes(command);
             const save = (next) => () => { setRunError(null); void Promise.resolve(actions.saveCommands?.(next)).catch((error) => setRunError(error instanceof Error ? error.message : String(error))); };
             return [
@@ -172,7 +172,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
         return null;
     if (runTarget)
         return _jsx(ConfirmDialog, {
-            message: `Run in a new terminal?\n\nHost: This computer\nFolder: ${runTarget.cwd}\n\n${runTarget.command}`,
+            message: `Run in a new terminal?\n\nHost: ${runTarget.host ?? "This computer"}\nFolder: ${runTarget.cwd}\n\n${runTarget.command}`,
             confirmLabel: "Run",
             busy: running,
             onCancel: () => { setRunTarget(null); requestAnimationFrame(() => inputRef.current?.focus()); },
@@ -231,7 +231,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
                         runMode && _jsx("p", {
                             className: "m-0 px-4 py-2 text-[0.78rem] text-subtext-0",
                             role: "status",
-                            children: !connected ? "Reconnect to run commands." : !workspace ? "Select a workspace first." : !supportsRun ? "Run needs an updated local core. Remote owned runs are not supported yet." : "Enter a shell command after >, or pick a saved one. You’ll confirm the host, folder and command before it starts in a new terminal."
+                            children: !connected ? "Reconnect to run commands." : !workspace ? "Select a workspace first." : !supportsRun ? "Run needs an updated core on this workspace's host." : "Enter a shell command after >, or pick a saved one. You’ll confirm the host, folder and command before it starts in a new terminal."
                         }),
                         commands.map((command, index) => _jsxs("button", {
                             type: "button",

@@ -71,6 +71,17 @@ impl ScreenFixture {
         }
     }
 
+    /// Adds state `id`, a copy of state `from` drawn `width` wide with `patch` over its data: a placement the web
+    /// reference does not have, for a test that reads the native boxes alone.
+    pub fn with_state(mut self, from: &str, id: &str, width: f64, patch: Value) -> Self {
+        let mut state = self.state(from).clone();
+        state["id"] = json!(id);
+        state["size"]["width"] = json!(width);
+        state["patch"] = patch;
+        self.raw["states"].as_array_mut().unwrap().push(state);
+        self
+    }
+
     pub fn states(&self) -> Vec<String> {
         self.raw["states"]
             .as_array()

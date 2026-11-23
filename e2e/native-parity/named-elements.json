@@ -3059,6 +3059,18 @@
           "description": "The dot after the path while the draft is unsaved."
         },
         {
+          "name": "files-ask-agent",
+          "selector": "[data-testid=\"workspace-file-ask-agent\"]",
+          "description": "Ask agent…, the first action of the header where Context Bridge is: its text on the same baseline as the other actions.",
+          "text": true
+        },
+        {
+          "name": "files-ask-agent-label",
+          "selector": "[data-testid=\"workspace-file-ask-agent\"]",
+          "description": "Its words (the text node only).",
+          "textRange": true
+        },
+        {
           "name": "files-save",
           "selector": ".workspace-files__save",
           "description": "Save: muted while saved, full colour with an unsaved draft.",
