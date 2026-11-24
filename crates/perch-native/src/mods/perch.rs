@@ -2210,7 +2210,10 @@ impl Perch {
         .function("themes", |_| Ok(to_host(&json!(theme::names()))))
         // The names of the light ones, for a page that groups the themes by it.
         .function("lightThemes", |_| {
-            let light: Vec<&str> = theme::names().into_iter().filter(|name| theme::resolve(name).light).collect();
+            let light: Vec<&str> = theme::names()
+                .into_iter()
+                .filter(|name| theme::resolve(name).light)
+                .collect();
             Ok(to_host(&json!(light)))
         })
         .function("commands", reader(KEYS, |perch, _| json!(perch.commands())))

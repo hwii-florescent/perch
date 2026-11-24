@@ -698,7 +698,10 @@ fn settings(rig: &mut Rig) {
     assert_eq!(sent(rig.asked()), [warn(true)]);
     core_saves(rig, json!({"warnCloseAgent": true}));
     assert!(
-        near(rig.switch("settings-warn-close-agent").three_quarters, on.three_quarters),
+        near(
+            rig.switch("settings-warn-close-agent").three_quarters,
+            on.three_quarters
+        ),
         "back on"
     );
     // The core answers what the pages ask of it; none of it is needed to draw them.

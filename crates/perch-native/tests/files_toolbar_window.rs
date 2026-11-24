@@ -61,7 +61,10 @@ fn main() {
             let [_, word_y, _, word_h] = at("files-ask-agent-label");
             let [save_x, save_y, save_w, save_h] = at("files-save");
 
-            assert!(title_w >= 60., "{label}: the path is squeezed to {title_w} px");
+            assert!(
+                title_w >= 60.,
+                "{label}: the path is squeezed to {title_w} px"
+            );
             for (name, left, w) in [("Ask agent", ask_x, ask_w), ("Save", save_x, save_w)] {
                 assert!(
                     left >= 0. && left + w <= width + 0.5,
