@@ -7,6 +7,22 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-23 — Settings cleanup (owner approved the audit's proposal)
+
+From `plans/261123-0126-non-bots-alpha-run/settings-cleanup-proposal.md`, built as proposed:
+
+- Sections in order of use: General, Appearance, Terminal, Keyboard, Notifications, Agents, Sub-sessions, Hosts,
+  Devices, Permissions, Mods. Sub-session limits have their own page (the 1–16 range stays); Notifications holds
+  only alerts and Usage. Search finds Hosts, the default folder and Keyboard commands.
+- Three button looks: primary for the one action a group wants, secondary for everything else, danger for removals.
+  Removing a mod or a host asks first. On/off settings use a switch, and an off switch is outlined so it reads as off
+  in every theme.
+- Renames: the UI/CLI row is titled "View for agent tabs"; host modes read "Runs Perch" and "SSH only" (stored values
+  `perch` and `direct` unchanged); the section is "Hosts"; copy says "computer" for a machine.
+- A host is edited in place. Removing it drops it from `hosts.json` and stops its connection; it does not touch its
+  sessions or remote processes, and the confirmation says so. "Forward my SSH agent" is a per-host switch under
+  More options, off by default.
+
 ## 2026-11-23 — Git views keep a repository's clean filters on; SSH agent forwarding is per host (owner)
 
 - Perch's status and diff views run a repository's configured clean/process filters, so git-lfs repositories read
