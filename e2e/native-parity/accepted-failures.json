@@ -58,14 +58,6 @@
       "reason": "Known (docs/TESTING.md): Keyboard draws one group of bindings at a time; the engine cuts a script over its per-frame budget and 113 rows are over it."
     },
     {
-      "state": "settings/notifications/dark",
-      "reason": "Known (docs/TESTING.md): the long Notifications page drifts up to 3 px down, as the engine sets line heights in half pixels."
-    },
-    {
-      "state": "settings/notifications/light",
-      "reason": "Known (docs/TESTING.md): the long Notifications page drifts up to 3 px down, as the engine sets line heights in half pixels."
-    },
-    {
       "state": "start/workspace-long-name/dark",
       "reason": "The path hint wraps to 2 lines, the web's to 3."
     },

@@ -99,7 +99,8 @@ test("numeric settings stay inside their rows at desktop and phone widths", asyn
       await page.getByTestId(`settings-nav-${section}`).click();
       if (section === "hosts") {
         // The port belongs to a host that runs its own Perch, under More options.
-        await page.getByTestId("host-more-options").click();
+        const more = page.getByTestId("host-more-options");
+        if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
         await choose(page.getByTestId("host-mode-input"), "perch");
       }
       const inputs = page.getByTestId("settings-modal").locator('input[type="number"]');
