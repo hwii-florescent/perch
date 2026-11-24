@@ -48,7 +48,7 @@ interface Screen {
   /** The per-viewer settings (localStorage) a state's `view` selects, written before the screen mounts. */
   storage?: (view: Json) => Record<string, string>;
   /** What a state's `view` sets in the app's own stores once the screen's source is loaded (a store that read its device settings when it was first imported). */
-  ready?: (view: Json) => Promise<void>;
+  ready?: (view: Json, props: Json) => Promise<void>;
   /** The props the host gives the screen: the fixture's, plus the callbacks (no-ops: nothing here acts). */
   props?: (fixed: Json) => Json;
   /** A selector that matches once the screen has what its host answered (a listing), waited for before the first step so a step does not act on a screen still loading. */
@@ -263,6 +263,19 @@ const SCREENS: Record<string, Screen> = {
       ...fixed, onClose: noop,
       actions: { switchTo: noop, searchFiles: noop, openFile: noop, newTerminal: noop, startAgent: noop, manageAgents: noop, run: async () => {} },
     }),
+    // The workspace search has no core to answer here: the store answers a typed query with the state's `search`
+    // (its matches, or none), and with a search still loading when the state gives none, never with its
+    // "Disconnected" error (red), which neither the fixture nor the native window means to show.
+    ready: async (_view, props) => {
+      const { useWorkspaceFilesStore } = await import("../../../packages/web/src/filesystemStore");
+      useWorkspaceFilesStore.setState({
+        searchFiles: (id: string, query: string) => {
+          const answer = props.search ?? { query, entries: [], truncated: false, state: "loading" };
+          useWorkspaceFilesStore.setState((s) => ({ searches: { ...s.searches, [id]: answer } }));
+          return null;
+        },
+      } as never);
+    },
     Probe: PropsProbe,
   },
   files: {
@@ -533,7 +546,7 @@ const props = Object.fromEntries(Object.entries({ ...(fixture.props ?? {}), ...(
 if (screen.clock !== undefined) { const now = screen.clock; Date.now = () => now; }
 if (screenName === "chat") installCore(chatCore(state, props));
 const { default: Component } = await screen.load(state.via);
-await screen.ready?.(state.view ?? {});
+await screen.ready?.(state.view ?? {}, props);
 const { Probe } = screen;
 const { width, height } = state.size ?? fixture.size;
 const Shown = Component as ComponentType<Json>;

@@ -1386,6 +1386,17 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
             perch.set_files(workspace, view["files"].clone());
             perch.set_fetch(std::sync::Arc::new(FixtureMedia));
         }
+        // The Navigator's file search as the window's store answers the typed query: the state's
+        // `search`, or none yet (the screen's "Searching files…").
+        "navigator" => {
+            let props = fixture.props(capture.state).unwrap_or_default();
+            if let Some(workspace) = props["workspace"]["id"].as_str() {
+                perch.set_files(
+                    workspace,
+                    json!({"trees": {}, "documents": {}, "previews": {}, "search": props["search"], "wrap": false}),
+                );
+            }
+        }
         "memory" => {
             perch.set_asker(fixture_answers(fixture, capture.state));
             // The memory page's clock is held at this instant (a file's "5m ago").
