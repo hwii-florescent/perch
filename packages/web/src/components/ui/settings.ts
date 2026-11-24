@@ -12,7 +12,7 @@ const FIELD = "rounded-ui bg-surface-1 text-fg [font-family:inherit]";
 // On a phone (<=700px) fields are touch-sized, inputs take a whole line and rows wrap.
 export const SELECT = `${FIELD} px-2 py-[0.3rem] text-[0.8rem] max-[700px]:min-h-11 focus:[outline:1px_solid_var(--accent)]`;
 export const SELECT_HOST = `${SELECT} min-w-[5.5rem] shrink-0`;
-const INPUT_BASE = `${FIELD} min-w-0 px-[0.55rem] py-[0.35rem] text-[0.82rem] max-[700px]:min-h-11 focus:[outline:1px_solid_var(--accent)]`;
+const INPUT_BASE = `${FIELD} min-h-[1.7rem] min-w-0 px-[0.55rem] py-[0.35rem] text-[0.82rem] max-[700px]:min-h-11 focus:[outline:1px_solid_var(--accent)]`;
 export const INPUT = `${INPUT_BASE} flex-1 max-[700px]:flex-[1_1_100%]`;
 export const INPUT_PORT = `${INPUT_BASE} w-20 flex-[0_0_5rem] max-[700px]:w-24 max-[700px]:flex-[1_1_6rem]`;
 export const INPUT_WIDE = `${INPUT_BASE} flex-[1_1_100%]`;
@@ -24,6 +24,9 @@ export const HOST_ROW = `settings-modal__host-row ${ROW}`;
 export const NAME = "min-w-0 overflow-hidden font-semibold text-ellipsis whitespace-nowrap text-fg";
 export const ADDR = "min-w-0 flex-1 max-[700px]:basis-full overflow-hidden text-[0.78rem] text-ellipsis whitespace-nowrap text-subtext-0";
 
-const BTN = "shrink-0 cursor-pointer rounded-ui px-[0.7rem] py-[0.35rem] max-[700px]:min-h-11 text-[0.82rem] font-semibold text-panel-bg [border:none] [font-family:inherit] [transition:opacity_0.12s_ease] hover:opacity-[0.85]";
-export const BTN_PRIMARY = `${BTN} bg-accent`;
-export const BTN_DANGER = `${BTN} ml-auto bg-red`;
+// Three button looks in Settings. Primary: the accent fill, at most one per group. Secondary: the select's look, for every
+// other action. Danger: red text, only inside a confirm or an edit form.
+const BTN = "shrink-0 cursor-pointer rounded-ui px-[0.7rem] py-[0.35rem] max-[700px]:min-h-11 text-[0.82rem] [border:none] [font-family:inherit] [transition:opacity_0.12s_ease] hover:opacity-[0.85] disabled:cursor-default disabled:opacity-[0.55]";
+export const BTN_PRIMARY = `${BTN} bg-accent font-semibold text-panel-bg`;
+export const BTN_SECONDARY = `${BTN} bg-surface-1 text-fg`;
+export const BTN_DANGER = `${BTN} bg-surface-1 text-red`;

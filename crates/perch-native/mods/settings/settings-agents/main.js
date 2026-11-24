@@ -13,8 +13,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! `perch mod clone stock:settings-agents` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
-import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass } from "@perch/sdk";
-const TOGGLE = "cursor-pointer rounded-ui bg-transparent px-[0.6rem] py-[0.25rem] text-[0.8rem] text-subtext-0 [border:0] [font:inherit] hover:text-fg focus-visible:[outline:2px_solid_var(--accent)] disabled:cursor-default disabled:opacity-[0.55] max-[700px]:min-h-9";
+import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, Switch } from "@perch/sdk";
 export default function AgentsSettings({ connected, hostId, hosts, hostName, catalog, agents, configurable, discoverable, actions }) {
     const [installPrompt, setInstallPrompt] = useState(null);
     useEffect(() => { setInstallPrompt(null); }, [hostId, connected, configurable]);
@@ -32,23 +31,17 @@ export default function AgentsSettings({ connected, hostId, hosts, hostName, cat
                     className: "text-[0.75rem] font-medium text-accent",
                     children: "Default"
                 }),
-                configurable && _jsx("div", {
-                    className: "flex items-center gap-0 rounded-ui bg-surface-1 p-[2px]",
-                    role: "group",
-                    "aria-label": `${entry.displayName} availability`,
-                    children: [true, false].map((value) => _jsx("button", {
-                        type: "button",
-                        className: cn(TOGGLE, "aria-pressed:bg-surface-0 aria-pressed:text-fg"),
-                        "aria-pressed": enabled === value,
-                        disabled: busy,
-                        onClick: () => {
-                            if (value && !entry.available)
-                                setInstallPrompt(entry);
-                            else
-                                actions.setEnabled(entry.id, value);
-                        },
-                        children: value ? "Enabled" : "Disabled"
-                    }, String(value)))
+                configurable && _jsx(Switch, {
+                    label: `${entry.displayName} enabled`,
+                    testId: `agent-enabled-${entry.id}`,
+                    checked: enabled,
+                    disabled: busy,
+                    onChange: (on) => {
+                        if (on && !entry.available)
+                            setInstallPrompt(entry);
+                        else
+                            actions.setEnabled(entry.id, on);
+                    }
                 }),
                 configurable && entry.available && enabled && !entry.isDefault && _jsx("button", {
                     type: "button",
@@ -84,8 +77,8 @@ export default function AgentsSettings({ connected, hostId, hosts, hostName, cat
         "data-testid": "agent-catalog",
         children: [
             _jsx(SettingsGroup, { children: _jsxs(SettingRow, {
-                    title: "Host",
-                    description: "Run your agent\u2019s CLI in a workspace folder. Install links open each agent\u2019s setup instructions; Refresh checks this host again.",
+                    title: "Computer",
+                    description: "Which computer\u2019s agents to show. Install links open each agent\u2019s setup instructions; Refresh checks this computer again.",
                     children: [
                         _jsx(Select, {
                             className: select,
@@ -93,7 +86,7 @@ export default function AgentsSettings({ connected, hostId, hosts, hostName, cat
                             value: hostId,
                             onChange: actions.selectHost,
                             options: [
-                                { value: "local", label: "This host" }, ...hosts.map((host) => ({ value: host.id, label: host.name }))
+                                { value: "local", label: "This computer" }, ...hosts.map((host) => ({ value: host.id, label: host.name }))
                             ]
                         }),
                         _jsx("button", {

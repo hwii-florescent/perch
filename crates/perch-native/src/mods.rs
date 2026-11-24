@@ -510,6 +510,10 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/settings/settings-general/main.js"),
     ),
     (
+        "settings/settings-hosts/host-fields.js",
+        include_str!("../mods/settings/settings-hosts/host-fields.js"),
+    ),
+    (
         "settings/settings-hosts/machine-check.js",
         include_str!("../mods/settings/settings-hosts/machine-check.js"),
     ),
@@ -522,12 +526,16 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/settings/settings-keyboard/main.js"),
     ),
     (
-        "settings/settings-notifications/draft.js",
-        include_str!("../mods/settings/settings-notifications/draft.js"),
-    ),
-    (
         "settings/settings-notifications/main.js",
         include_str!("../mods/settings/settings-notifications/main.js"),
+    ),
+    (
+        "settings/settings-sub-sessions/draft.js",
+        include_str!("../mods/settings/settings-sub-sessions/draft.js"),
+    ),
+    (
+        "settings/settings-sub-sessions/main.js",
+        include_str!("../mods/settings/settings-sub-sessions/main.js"),
     ),
     (
         "settings/settings-terminal/draft.js",

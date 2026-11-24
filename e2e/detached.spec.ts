@@ -153,8 +153,9 @@ test("D1. hosts editor exposes the perch/direct mode select", async ({ page }) =
   await choose(addMode, "direct");
   await expectChoice(addMode, "direct");
 
-  // The existing direct host's row select reflects (and can change) its mode.
-  const rowMode = page.locator(`[data-testid="host-mode-${DIRECT_HOST_NAME}"]`);
+  // The existing direct host's Edit panel reflects (and can change) its mode.
+  await page.locator(`[data-testid="host-edit-${DIRECT_HOST_NAME}"]`).click();
+  const rowMode = page.locator('[data-testid="host-edit-mode"]');
   await expect(rowMode).toBeVisible({ timeout: 10000 });
   await expectChoice(rowMode, "direct");
 });

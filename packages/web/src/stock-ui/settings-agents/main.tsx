@@ -11,9 +11,8 @@
 //! `perch mod clone stock:settings-agents` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
-import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, type AgentsSettingsProps, type SettingsAgent } from "@perch/sdk";
+import { cn, ConfirmDialog, Select, SettingRow, SettingsGroup, settingsClass, Switch, type AgentsSettingsProps, type SettingsAgent } from "@perch/sdk";
 
-const TOGGLE = "cursor-pointer rounded-ui bg-transparent px-[0.6rem] py-[0.25rem] text-[0.8rem] text-subtext-0 [border:0] [font:inherit] hover:text-fg focus-visible:[outline:2px_solid_var(--accent)] disabled:cursor-default disabled:opacity-[0.55] max-[700px]:min-h-9";
 
 export default function AgentsSettings({ connected, hostId, hosts, hostName, catalog, agents, configurable, discoverable, actions }: AgentsSettingsProps) {
   const [installPrompt, setInstallPrompt] = useState<SettingsAgent | null>(null);
@@ -26,13 +25,11 @@ export default function AgentsSettings({ connected, hostId, hosts, hostName, cat
     const enabled = entry.enabled !== false;
     return <SettingRow key={entry.id} testId={`agent-catalog-${entry.id}`} title={entry.displayName} description={entry.launchCommand ?? entry.executable ?? entry.id}>
       {entry.isDefault && <span className="text-[0.75rem] font-medium text-accent">Default</span>}
-      {configurable && <div className="flex items-center gap-0 rounded-ui bg-surface-1 p-[2px]" role="group" aria-label={`${entry.displayName} availability`}>
-        {[true, false].map((value) => <button type="button" className={cn(TOGGLE, "aria-pressed:bg-surface-0 aria-pressed:text-fg")} key={String(value)} aria-pressed={enabled === value} disabled={busy}
-          onClick={() => {
-            if (value && !entry.available) setInstallPrompt(entry);
-            else actions.setEnabled(entry.id, value);
-          }}>{value ? "Enabled" : "Disabled"}</button>)}
-      </div>}
+      {configurable && <Switch label={`${entry.displayName} enabled`} testId={`agent-enabled-${entry.id}`} checked={enabled} disabled={busy}
+        onChange={(on) => {
+          if (on && !entry.available) setInstallPrompt(entry);
+          else actions.setEnabled(entry.id, on);
+        }} />}
       {configurable && entry.available && enabled && !entry.isDefault && <button type="button" className={select} disabled={busy}
         onClick={() => actions.setDefault(entry.id)}>Set default</button>}
       {entry.homepageUrl?.startsWith("https://") && <a className={cn(select, "flex items-center gap-1 no-underline")} href={entry.homepageUrl} target="_blank" rel="noopener noreferrer"
@@ -41,9 +38,9 @@ export default function AgentsSettings({ connected, hostId, hosts, hostName, cat
   }
   return <div data-testid="agent-catalog">
     <SettingsGroup>
-      <SettingRow title="Host" description="Run your agent’s CLI in a workspace folder. Install links open each agent’s setup instructions; Refresh checks this host again.">
+      <SettingRow title="Computer" description="Which computer’s agents to show. Install links open each agent’s setup instructions; Refresh checks this computer again.">
         <Select className={select} ariaLabel="Agent host" value={hostId} onChange={actions.selectHost}
-          options={[{ value: "local", label: "This host" }, ...hosts.map((host) => ({ value: host.id, label: host.name }))]} />
+          options={[{ value: "local", label: "This computer" }, ...hosts.map((host) => ({ value: host.id, label: host.name }))]} />
         <button type="button" className={select} disabled={busy || !discoverable} onClick={() => actions.refresh()}>Refresh</button>
       </SettingRow>
     </SettingsGroup>

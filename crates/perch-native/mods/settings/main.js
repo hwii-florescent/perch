@@ -15,13 +15,14 @@ import { closeWith, screen } from "./screen.js";
 import { runningHost } from "./host.js";
 import { Component, createElement as h, useEffect, useState } from "react";
 import { cn, ghostButton, SettingsQuery } from "@perch/sdk";
-import { useAgentsProps, useAppearanceProps, useDevicesProps, useGeneralProps, useHostsProps, keyboardPages, useKeyboardProps, useNotificationsProps, useTerminalProps } from "./settings-props.js";
+import { useAgentsProps, useAppearanceProps, useDevicesProps, useGeneralProps, useHostsProps, keyboardPages, useKeyboardProps, useNotificationsProps, useSubSessionsProps, useTerminalProps } from "./settings-props.js";
 import General from "./settings-general/main.js";
 import Appearance from "./settings-appearance/main.js";
 import Agents from "./settings-agents/main.js";
 import Keyboard from "./settings-keyboard/main.js";
 import Terminal from "./settings-terminal/main.js";
 import Notifications from "./settings-notifications/main.js";
+import SubSessions from "./settings-sub-sessions/main.js";
 import Hosts from "./settings-hosts/main.js";
 import Devices from "./settings-devices/main.js";
 
@@ -71,17 +72,19 @@ function KeyboardSection() {
 }
 
 const page = (Page, useProps) => function Section() { return h(Page, useProps()); };
+// By how often a person comes (as `SettingsPage.tsx` lists them): the recovery page, Mods, last.
 const TABS = [
   { id: "general", label: "General", Content: page(General, useGeneralProps) },
   { id: "appearance", label: "Appearance", Content: page(Appearance, useAppearanceProps) },
-  { id: "agents", label: "Agents", Content: page(Agents, useAgentsProps) },
-  { id: "mods", label: "Mods", Content: Mods },
-  { id: "keyboard", label: "Keyboard", Content: KeyboardSection },
   { id: "terminal", label: "Terminal", Content: page(Terminal, useTerminalProps) },
+  { id: "keyboard", label: "Keyboard", Content: KeyboardSection },
   { id: "notifications", label: "Notifications", Content: page(Notifications, useNotificationsProps) },
-  { id: "hosts", label: "SSH hosts", Content: page(Hosts, useHostsProps) },
+  { id: "agents", label: "Agents", Content: page(Agents, useAgentsProps) },
+  { id: "sub-sessions", label: "Sub-sessions", Content: page(SubSessions, useSubSessionsProps) },
+  { id: "hosts", label: "Hosts", Content: page(Hosts, useHostsProps) },
   { id: "devices", label: "Devices", Content: page(Devices, useDevicesProps) },
   { id: "permissions", label: "Permissions", Content: Permissions },
+  { id: "mods", label: "Mods", Content: Mods },
 ];
 
 /** The settings search field. Escape clears the text first, so a second Escape closes the page. */
@@ -95,20 +98,41 @@ function SearchBox({ value, onChange }) {
   });
 }
 
-/** Every matching row across the sections, grouped under the section name. Keyboard has no rows to filter, so it
- * appears (whole) only when its name matches. */
+/** The most Keyboard rows a search draws: every row costs script time (see `KEYBOARD_PAGE_ROWS`) and the results draw every
+ * section at once. ponytail: the web lists every match; a search that draws a long list without rebuilding it each frame
+ * would too. */
+const KEYBOARD_RESULT_ROWS = 8;
+
+/** The Keyboard rows a search matches, by their name or a reason they have no key, at most `KEYBOARD_RESULT_ROWS`: the
+ * rest are counted, and the page lists them all. */
+function KeyboardResults({ q }) {
+  const props = useKeyboardProps();
+  const has = (text) => typeof text === "string" && text.toLowerCase().includes(q);
+  let room = KEYBOARD_RESULT_ROWS;
+  let more = 0;
+  const groups = props.groups
+    .map((group) => has(group.title) ? group : { ...group, rows: group.rows.filter((row) => has(row.description) || has(row.conflict)) })
+    .filter((group) => group.rows.length > 0)
+    .map((group) => {
+      const rows = group.rows.slice(0, room);
+      room -= rows.length;
+      more += group.rows.length - rows.length;
+      return { ...group, rows };
+    })
+    .filter((group) => group.rows.length > 0);
+  return h(SettingsQuery.Provider, { value: "" },
+    h(Keyboard, { ...props, groups }),
+    more > 0 && h("p", { className: "m-0 mb-4 text-[0.8rem] text-subtext-0", "data-testid": "keyboard-more" }, `${more} more in Keyboard.`));
+}
+
+/** Every matching row across the sections, grouped under the section name. */
 function SettingsResults({ query }) {
   const q = query.trim().toLowerCase();
   return h("div", { className: "[&:not(:has([data-setting-row]))>[data-none]]:block", "data-testid": "settings-results" },
-    ...TABS.map(({ id, label, Content }) => {
-      const whole = id === "keyboard";
-      if (whole && !label.toLowerCase().includes(q)) return null;
-      return h("div", { key: id, "data-testid": `settings-result-${id}`, className: "not-has-[[data-setting-row]]:hidden" },
-        h("h2", { className: "m-0 mb-3 text-[0.75rem] font-medium tracking-[0.04em] text-subtext-0 uppercase" }, label),
-        h(SettingsQuery.Provider, { value: whole ? "" : q },
-          whole && h("span", { "data-setting-row": true, hidden: true }),
-          h(Content)));
-    }),
+    ...TABS.map(({ id, label, Content }) =>
+      h("div", { key: id, "data-testid": `settings-result-${id}`, className: "not-has-[[data-setting-row]]:hidden" },
+        h("h2", { className: "m-0 mb-3 text-[0.9rem] font-medium text-fg" }, label),
+        id === "keyboard" ? h(KeyboardResults, { q }) : h(SettingsQuery.Provider, { value: q }, h(Content)))),
     h("p", { className: "m-0 hidden text-[0.85rem] text-subtext-0", "data-none": true }, `No settings match “${query.trim()}”.`));
 }
 
@@ -127,7 +151,7 @@ function Settings({ page: opened }) {
       h("div", { className: "flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-2 pb-3" },
         ...TABS.map(({ id, label }) => h("button", {
           key: id, type: "button",
-          className: cn(ghostButton, "px-[0.65rem] py-[0.4rem] text-left text-[0.85rem]", !searching && id === current.id && "bg-surface-1 text-fg"),
+          className: cn(ghostButton, "h-[29px] px-[0.65rem] py-0 text-left text-[0.85rem]", !searching && id === current.id && "bg-surface-1 text-fg"),
           "data-testid": `settings-nav-${id}`, "aria-current": !searching && id === current.id ? "page" : undefined,
           onClick: () => { setQuery(""); setTab(id); },
         }, label)))),

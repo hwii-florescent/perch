@@ -15,11 +15,12 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! `perch mod clone stock:settings-keyboard` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useRef, useState } from "react";
-import { cn, SettingRow, SettingsGroup } from "@perch/sdk";
+import { cn, SettingRow, SettingsGroup, settingsClass } from "@perch/sdk";
 const CHIP = "min-w-24 cursor-pointer rounded-ui bg-surface-1 px-2 py-[0.2rem] text-center [font-family:ui-monospace,SFMono-Regular,Menlo,monospace] text-[0.75rem] hover:bg-overlay-0";
 const ICON = "cursor-pointer rounded-ui bg-transparent px-[0.4rem] py-[0.1rem] text-[0.85rem] leading-none text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg focus-visible:bg-surface-1 focus-visible:text-fg";
 export default function KeyboardSettings({ groups, hasOverrides, actions }) {
     const [recording, setRecording] = useState(null);
+    const [howOpen, setHowOpen] = useState(false);
     const [note, setNote] = useState(null);
     const latest = useRef(actions);
     latest.current = actions;
@@ -50,16 +51,34 @@ export default function KeyboardSettings({ groups, hasOverrides, actions }) {
         return () => window.removeEventListener("keydown", onKey, true);
     }, [recording]);
     return (_jsxs(_Fragment, { children: [_jsxs("div", {
-                className: "mb-4 flex items-center justify-between gap-4 text-[0.78rem] text-subtext-0",
+                className: "mb-4 text-[0.78rem] text-subtext-0",
                 children: [
-                    _jsx("span", { children: "Click a key to record a new one, \u00D7 for no shortcut, \u21BA for the default. Leader and resize rows configure follow-up keys. Global Ctrl/Alt overrides also take precedence in terminals. Ordinary editing, arrows, Enter, Tab and Escape stay native." }),
-                    _jsx("button", {
-                        type: "button",
-                        className: cn(ICON, "shrink-0 text-[0.78rem]"),
-                        "data-testid": "keybindings-reset-all",
-                        disabled: !hasOverrides,
-                        onClick: () => actions.resetAll(),
-                        children: "Reset all"
+                    _jsxs("div", {
+                        className: "flex items-center gap-2",
+                        children: [
+                            _jsx("span", { children: "Click a shortcut to record a new one." }),
+                            _jsx("button", {
+                                type: "button",
+                                className: cn(settingsClass.secondary, "shrink-0"),
+                                "data-testid": "keybindings-reset-all",
+                                disabled: !hasOverrides,
+                                onClick: () => actions.resetAll(),
+                                children: "Reset all"
+                            }),
+                            _jsx("button", {
+                                type: "button",
+                                className: "cursor-pointer bg-transparent p-0 text-[0.78rem] text-subtext-0 underline [border:0] [font:inherit] hover:text-fg",
+                                "data-testid": "keybindings-how",
+                                "aria-expanded": howOpen,
+                                onClick: () => setHowOpen(!howOpen),
+                                children: "How keys work"
+                            })
+                        ]
+                    }),
+                    howOpen && _jsx("p", {
+                        className: "m-0 mt-2",
+                        "data-testid": "keybindings-how-text",
+                        children: "\u00D7 gives a command no shortcut, \u21BA puts back the default. Leader and resize rows configure follow-up keys. Global Ctrl/Alt overrides also take precedence in terminals. Ordinary editing, arrows, Enter, Tab and Escape stay native."
                     })
                 ]
             }), groups.map((group) => (_jsx(SettingsGroup, {

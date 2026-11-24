@@ -1,5 +1,5 @@
-//! General settings, the stock screen `stock:settings-general`: the chat mode and agent warnings, the interface
-//! toggle, the browser's search and history, and the default working directory. Settings > General shows it (the
+//! General settings, the stock screen `stock:settings-general`: how agent tabs are viewed and what Enter does while an
+//! agent works, tab behaviour, the browser's search and history, and the folder new sessions start in. Settings > General shows it (the
 //! phone keeps Perch's own); or the person's package chosen for it (`perch mod use stock:settings-general <id>`) with
 //! the same props.
 //!
@@ -11,12 +11,12 @@
 //! `perch mod clone stock:settings-general` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
-import { ModeSwitch, Select, SettingRow, SettingsGroup, settingsClass, Switch, type GeneralSettingsProps } from "@perch/sdk";
+import { cn, ModeSwitch, Select, SettingRow, SettingsGroup, settingsClass, Switch, type GeneralSettingsProps } from "@perch/sdk";
 import { useDraft } from "./draft";
 
 type Props = GeneralSettingsProps;
 
-function ChatMode({ settings, isMobile, agentChoices, actions }: Props) {
+function Chat({ settings, isMobile, paneLabels, sendWhileWorking, actions }: Props) {
   // Optimistic local mirror: the control flips on click, the saved value follows once it lands.
   const [chatMode, setChatMode] = useState<"ui" | "cli">(settings?.chatMode ?? "cli");
   useEffect(() => {
@@ -30,10 +30,24 @@ function ChatMode({ settings, isMobile, agentChoices, actions }: Props) {
   };
 
   return (
-    <SettingsGroup title="Chat mode">
-      <SettingRow title="UI / CLI" description="CLI shows each agent's terminal; UI shows the native chat over the same agent. Agents without a chat view always use the terminal.">
+    <SettingsGroup title="Chat">
+      <SettingRow title="View for agent tabs" description="CLI shows each agent's terminal; UI shows the native chat over the same agent. Agents without a chat view always use the terminal.">
         <ModeSwitch mode={chatMode} onChange={handleChange} testId="settings-chat-mode" />
       </SettingRow>
+      {/* Its label sits on a tab the phone doesn't have. */}
+      {!isMobile && <SettingRow title="Agent on the chat tab" description={'Show the active agent on the chat pane\'s tab (e.g. "Chat · claude").'}>
+        <Switch label="Show the active agent on the chat pane's tab" testId="settings-pane-labels" checked={paneLabels} onChange={actions.setPaneLabels} />
+      </SettingRow>}
+      <SettingRow title="Enter while the agent is working" description="Steer puts your message into the running turn; Queue runs it after the turn. Alt/Option+Enter does the other one. Claude and OpenCode have no separate steer, so they always take it their own way. Kept on this device only.">
+        <Select className={settingsClass.select} testId="settings-chat-send-while-working" ariaLabel="Enter while the agent is working" value={sendWhileWorking} onChange={(value) => actions.setSendWhileWorking(value === "queue" ? "queue" : "steer")} options={[{ value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }]} />
+      </SettingRow>
+    </SettingsGroup>
+  );
+}
+
+function Tabs({ settings, isMobile, agentChoices, actions }: Props) {
+  return (
+    <SettingsGroup title="Tabs">
       <SettingRow title="Warn before closing an agent" description="Ask first when closing a tab that runs an agent. Terminals close without asking.">
         <Switch label="Warn before closing an agent" testId="settings-warn-close-agent" checked={settings?.warnCloseAgent !== false} onChange={(on) => actions.updateSettings({ warnCloseAgent: on })} />
       </SettingRow>
@@ -54,19 +68,14 @@ function ChatMode({ settings, isMobile, agentChoices, actions }: Props) {
   );
 }
 
-function Interface({ paneLabels, isMobile, actions }: Props) {
-  // Its only row labels a tab the phone doesn't have.
-  if (isMobile) return null;
-  return (
-    <SettingsGroup title="Interface">
-      <SettingRow title="Agent on the chat tab" description={'Show the active agent on the chat pane\'s tab (e.g. "Chat · claude").'}>
-        <Switch label="Show the active agent on the chat pane's tab" testId="settings-pane-labels" checked={paneLabels} onChange={actions.setPaneLabels} />
-      </SettingRow>
-    </SettingsGroup>
-  );
-}
-
 function Browser({ settings, searchEngines, actions }: Props) {
+  // The history is a convenience list, so clearing it asks nothing; the row says it happened for a moment.
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = setTimeout(() => setCleared(false), 3000);
+    return () => clearTimeout(timer);
+  }, [cleared]);
   return (
     <SettingsGroup title="Browser">
       <SettingRow title="Default search engine" description="Used for searches from the address bar in browser tabs and the drawer.">
@@ -83,49 +92,42 @@ function Browser({ settings, searchEngines, actions }: Props) {
       <SettingRow title="Search suggestions" description="Ask the search engine to complete what you type in the address bar. Off by default: everything you type, even if you never search, is sent to the engine. Addresses are never sent.">
         <Switch label="Search suggestions" testId="settings-browser-search-suggestions" checked={settings?.browserSearchSuggestions === true} onChange={(on) => actions.updateSettings({ browserSearchSuggestions: on })} />
       </SettingRow>
-      <SettingRow title="Browsing history" description="Pages suggested in the address bar. Kept on this device only.">
-        <button type="button" className={settingsClass.select} data-testid="settings-browser-clear-history" onClick={() => actions.clearBrowsingHistory()}>Clear history</button>
+      <SettingRow title="Browsing history" description={cleared ? "Cleared." : "Pages suggested in the address bar. Kept on this device only."}>
+        <button type="button" className={settingsClass.secondary} data-testid="settings-browser-clear-history" onClick={() => { actions.clearBrowsingHistory(); setCleared(true); }}>Clear history</button>
       </SettingRow>
     </SettingsGroup>
   );
 }
 
-function DefaultCwd({ settings, actions }: Props) {
-  const [cwd, setCwd] = useDraft("settings:general:defaultCwd", settings?.defaultCwd ?? "");
-
+function NewSessions({ settings, actions }: Props) {
+  const saved = settings?.defaultCwd ?? "";
+  const [cwd, setCwd] = useDraft("settings:general:defaultCwd", saved);
   const handleSave = () => {
     const val = cwd.trim();
     setCwd(val);
     actions.updateSettings({ defaultCwd: val === "" ? null : val });
   };
-
   return (
-    <SettingsGroup title="Default Working Directory">
-      <div className="py-3">
-      <div className={settingsClass.addRow}>
+    <SettingsGroup title="New sessions">
+      <SettingRow title="Default folder" description="Where a new session starts when it has no project. Empty: the folder Perch was started in.">
         <input
           type="text"
-          className={settingsClass.inputWide}
+          className={cn(settingsClass.input, "w-[16rem] flex-none")}
           placeholder="/path/to/your/project"
+          aria-label="Default folder"
+          data-testid="settings-default-cwd"
           value={cwd}
           onChange={(e) => setCwd(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleSave()}
         />
-        <button
-          type="button"
-          className={settingsClass.primary}
-          onClick={handleSave}
-        >
+        <button type="button" className={settingsClass.primary} data-testid="settings-default-cwd-save" disabled={cwd.trim() === saved} onClick={handleSave}>
           Save
         </button>
-      </div>
-      <p className={settingsClass.muted}>
-        Used as the cwd for new sessions. Leave empty to use the server process directory.
-      </p>
-      </div>
+      </SettingRow>
     </SettingsGroup>
   );
 }
 
 export default function GeneralSettings(props: Props) {
-  return <><ChatMode {...props} /><Interface {...props} /><Browser {...props} /><DefaultCwd {...props} /></>;
+  return <><Chat {...props} /><Tabs {...props} /><Browser {...props} /><NewSessions {...props} /></>;
 }

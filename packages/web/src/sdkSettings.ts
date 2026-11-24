@@ -5,7 +5,7 @@ import { useContext } from "react";
 import { ModeSwitch } from "./components/ModeSwitch";
 import { QrCode } from "./components/QrCode";
 import { SettingRow, SettingsGroup, SettingsQuery } from "./components/ui/setting-row";
-import { ADD_ROW, ADDR, BTN_DANGER, BTN_PRIMARY, CATALOG_TOGGLE, EMPTY, HOST_ROW, INPUT, INPUT_PORT, INPUT_WIDE, LIST, MUTED, NAME, SELECT, SELECT_HOST } from "./components/ui/settings";
+import { ADD_ROW, ADDR, BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, CATALOG_TOGGLE, EMPTY, HOST_ROW, INPUT, INPUT_PORT, INPUT_WIDE, LIST, MUTED, NAME, SELECT, SELECT_HOST } from "./components/ui/settings";
 import { Switch } from "./components/ui/switch";
 
 export { ModeSwitch, QrCode, SettingRow, SettingsGroup, Switch };
@@ -17,7 +17,7 @@ export const useSettingsQuery = (): string => useContext(SettingsQuery);
 export const settingsClass = {
   select: SELECT, selectHost: SELECT_HOST, input: INPUT, inputPort: INPUT_PORT, inputWide: INPUT_WIDE, addRow: ADD_ROW,
   list: LIST, hostRow: HOST_ROW, name: NAME, addr: ADDR, muted: MUTED, empty: EMPTY,
-  primary: BTN_PRIMARY, danger: BTN_DANGER, catalogToggle: CATALOG_TOGGLE,
+  primary: BTN_PRIMARY, secondary: BTN_SECONDARY, danger: BTN_DANGER, catalogToggle: CATALOG_TOGGLE,
 };
 
 /** What `sdkSurface()` adds in 1.8. */

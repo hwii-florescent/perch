@@ -2073,12 +2073,12 @@ declare module "@perch/sdk" {
   export function useSettingsQuery(): string;
   /** (1.8) A Settings block: a quiet heading above one rounded card. It is Perch's own, so the Settings search
    * filters a copy's rows (and hides a group with none). */
-  export function SettingsGroup(props: { title?: string; children: ReactNode; testId?: string; ariaLabel?: string }): ReactElement;
+  export function SettingsGroup(props: { title?: string; /** A line under the title that says what the group is for. */ description?: ReactNode; children: ReactNode; testId?: string; ariaLabel?: string }): ReactElement;
   /** (1.8) One setting in a card: label and description on the left, the control on the right. While the person
    * searches Settings it renders only if its `title` or a text `description` matches. */
   export function SettingRow(props: { title: string; description?: ReactNode; children?: ReactNode; testId?: string }): ReactElement | null;
   /** (1.8) Perch's on/off switch (a checkbox with `role="switch"`). */
-  export function Switch(props: { checked: boolean; onChange(checked: boolean): void; testId?: string; label: string }): ReactElement;
+  export function Switch(props: { checked: boolean; onChange(checked: boolean): void; testId?: string; label: string; disabled?: boolean }): ReactElement;
   /** (1.8) Perch's UI / CLI switch. */
   export function ModeSwitch(props: { mode: "ui" | "cli"; onChange(mode: "ui" | "cli"): void; testId?: string; disabled?: boolean }): ReactElement;
   /** (1.8) A QR code for `text`, black on white with a quiet zone whatever the theme (scanners need it). */
@@ -2087,7 +2087,7 @@ declare module "@perch/sdk" {
   export const settingsClass: {
     select: string; selectHost: string; input: string; inputPort: string; inputWide: string; addRow: string;
     list: string; hostRow: string; name: string; addr: string; muted: string; empty: string;
-    primary: string; danger: string; catalogToggle: string;
+    primary: string; secondary: string; danger: string; catalogToggle: string;
   };
 
   /** (1.8) The settings the pages read, as the core keeps them. Fields Perch adds later arrive as `unknown`. */
@@ -2134,16 +2134,19 @@ declare module "@perch/sdk" {
   /** `stock:settings-general`: the chat mode, interface and browser rows, and the default working directory. */
   export interface GeneralSettingsProps {
     settings: PerchSettings | null;
-    /** A phone-width screen: the preview-tabs row and the Interface group do not apply. */
+    /** A phone-width screen: the preview-tabs and chat-tab rows do not apply. */
     isMobile: boolean;
     /** The agents a click on an empty workspace can start. */
     agentChoices: { id: string; label: string }[];
     searchEngines: { id: string; label: string }[];
     /** Show the active agent on the chat pane's tab (kept on this device). */
     paneLabels: boolean;
+    /** What Enter does while the agent works (kept on this device). */
+    sendWhileWorking: "steer" | "queue";
     actions: {
       updateSettings(change: SettingsChange): void;
       setPaneLabels(on: boolean): void;
+      setSendWhileWorking(mode: "steer" | "queue"): void;
       clearBrowsingHistory(): void;
     };
   }
@@ -2153,6 +2156,8 @@ declare module "@perch/sdk" {
     settings: PerchSettings | null;
     /** Every theme the person can pick, built in and their own. */
     themes: string[];
+    /** The light ones among `themes`; the rest are dark. */
+    lightThemes: string[];
     /** Chat text sizes (kept on this device) and the one in use. */
     chatTextSizes: { value: string; label: string }[];
     chatTextSize: string;
@@ -2250,7 +2255,7 @@ declare module "@perch/sdk" {
     alerts?: boolean;
     alertStyle?: "none" | "banner" | "alert" | "unknown";
   }
-  /** `stock:settings-notifications`: delivery, permission, usage alerts, sub-session limits and summary models. */
+  /** `stock:settings-notifications`: delivery, permission and usage alerts. */
   export interface NotificationsSettingsProps {
     settings: PerchSettings | null;
     native: boolean;
@@ -2261,7 +2266,7 @@ declare module "@perch/sdk" {
     error: string | null;
     /** What the last test notification said. */
     testResult: string | null;
-    /** The models each installed harness offers, by harness id (`claude`, `codex`, `pi`, `omp`). */
+    /** Not read by Perch's own page since the sub-session rows moved to `stock:settings-sub-sessions`; still given. */
     models: Record<string, { id: string; label: string }[]>;
     actions: {
       updateSettings(change: SettingsChange): void;
@@ -2271,7 +2276,15 @@ declare module "@perch/sdk" {
     };
   }
 
-  /** A computer of Settings > SSH hosts. */
+  /** `stock:settings-sub-sessions`: whether leads start sub-sessions without asking, the limits on a run and the summary models. */
+  export interface SubSessionsSettingsProps {
+    settings: PerchSettings | null;
+    /** The models each installed harness offers, by harness id (`claude`, `codex`, `pi`, `omp`). */
+    models: Record<string, { id: string; label: string }[]>;
+    actions: { updateSettings(change: SettingsChange): void };
+  }
+
+  /** A computer of Settings > Hosts. */
   export interface SshHostEntry {
     id: string;
     name: string;
@@ -2304,7 +2317,7 @@ declare module "@perch/sdk" {
     loginArgv?: string[];
   }
   /** The new-host form as typed (strings, trimmed by Perch). */
-  export interface NewHostForm { name: string; sshHost: string; port: string; mode: "perch" | "direct"; directUrl: string; remoteCmd: string }
+  export interface NewHostForm { name: string; sshHost: string; port: string; mode: "perch" | "direct"; directUrl: string; remoteCmd: string; /** Absent: off. */ forwardAgent?: boolean }
   /** `stock:settings-hosts`: the configured computers and the form that adds one. */
   export interface HostsSettingsProps {
     hosts: SshHostEntry[];
@@ -2320,7 +2333,7 @@ declare module "@perch/sdk" {
     actions: {
       /** Adds the host if the form has a name and an ssh host; false when it did not. */
       addHost(form: NewHostForm): boolean;
-      /** Saves a change to a host (its mode, its switch). */
+      /** Saves a change to a host (its switch, or what its Edit panel changed). */
       upsertHost(host: SshHostEntry): void;
       deleteHost(id: string): void;
       /** Looks at `sshHost` over ssh. `onCore` runs if perch-core is found there. */

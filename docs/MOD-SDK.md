@@ -556,15 +556,18 @@ What stays Perch's whatever copy shows:
 
 Each Settings page but Mods is a stock screen: `settings-general`,
 `settings-appearance`, `settings-agents`, `settings-keyboard`,
-`settings-terminal`, `settings-notifications`, `settings-hosts`,
-`settings-devices` and `settings-permissions` (macOS desktop only). Perch keeps
+`settings-terminal`, `settings-notifications`, `settings-sub-sessions`,
+`settings-hosts`, `settings-devices` and `settings-permissions` (macOS desktop only). Perch keeps
 the frame (the list of pages, search and close) and Settings > Mods, which is the
 way back from any copy.
 
 - `SettingsGroup`, `SettingRow`, `Switch`, `ModeSwitch`, `QrCode` and
   `settingsClass`: the parts the pages are drawn with. A `SettingRow` hides
   itself when the frame's search does not match its title or description;
-  `useSettingsQuery()` gives that search for anything else that should hide.
+  `useSettingsQuery()` gives that search for anything else that should hide. A bare
+  `input`, `select` or `textarea` given straight to a row with no label of its own is
+  named by the row's title. `settingsClass` has three button looks: `primary` (one per
+  group), `secondary` (every other action) and `danger` (only inside a confirm or an edit form).
 - The settings themselves, and every engine behind a page (the machine check and
   install over ssh, pairing, the relay, notification permission, the keyboard
   recorder), are Perch's. A page gets their state and actions in props, so a copy

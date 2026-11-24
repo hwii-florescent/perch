@@ -20,6 +20,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import { choose } from "./select";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -94,8 +95,14 @@ test("numeric settings stay inside their rows at desktop and phone widths", asyn
   for (const width of [1512, 900, 701, 700, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await openSettings(page);
-    for (const section of ["notifications", "terminal", "hosts"]) {
+    for (const section of ["sub-sessions", "terminal", "hosts"]) {
       await page.getByTestId(`settings-nav-${section}`).click();
+      if (section === "hosts") {
+        // The port belongs to a host that runs its own Perch, under More options.
+        const more = page.getByTestId("host-more-options");
+        if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+        await choose(page.getByTestId("host-mode-input"), "perch");
+      }
       const inputs = page.getByTestId("settings-modal").locator('input[type="number"]');
       await expect(inputs.first()).toBeVisible();
       const bounds = await inputs.evaluateAll((fields) => fields.map((field) => {
@@ -108,7 +115,7 @@ test("numeric settings stay inside their rows at desktop and phone widths", asyn
         expect(bound.left, `${width}px ${section}: ${bound.testId} left edge`).toBeGreaterThanOrEqual(bound.containerLeft - 1);
         expect(bound.right, `${width}px ${section}: ${bound.testId} right edge`).toBeLessThanOrEqual(bound.containerRight + 1);
       }
-      if (section === "notifications" && (width === 1512 || width === 390)) {
+      if (section === "sub-sessions" && (width === 1512 || width === 390)) {
         await page.getByTestId("settings-maxLiveSubSessions").scrollIntoViewIfNeeded();
         await page.screenshot({ path: `artifacts/settings-numeric-${width}.png` });
       }
@@ -178,12 +185,19 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
 
     await page.screenshot({ path: "artifacts/D2-host-added.png" });
 
-    // Toggle enabled off — find the checkbox in the row containing "test-pod"
-    const hostRow = modal.locator('.settings-modal__host-row', { hasText: "test-pod" });
-    const enabledCheckbox = hostRow.locator('input[type="checkbox"]');
+    // Toggle enabled off — the switch of the row for "test-pod"
+    const enabledCheckbox = modal.locator('[data-testid="host-enabled-test-pod"]');
     await expect(enabledCheckbox).toBeChecked({ timeout: 3000 });
     await enabledCheckbox.click();
     await expect(enabledCheckbox).not.toBeChecked({ timeout: 3000 });
+
+    // Edit: Forward my SSH agent is off for a new host; turn it on and save.
+    await modal.locator('[data-testid="host-edit-test-pod"]').click();
+    const forward = modal.locator('[data-testid="host-edit-forwardAgent"]');
+    await expect(forward).not.toBeChecked();
+    await forward.click();
+    await modal.locator('[data-testid="host-save-test-pod"]').click();
+    await expect(modal.locator('[data-testid="host-editor-test-pod"]')).toHaveCount(0);
 
     await page.screenshot({ path: "artifacts/D2-host-disabled.png" });
 
@@ -192,14 +206,15 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
     await openSettings(page);
     await page.locator('[data-testid="settings-nav-hosts"]').click();
 
-    const hostRowAfter = modal.locator('.settings-modal__host-row', { hasText: "test-pod" });
-    const checkboxAfter = hostRowAfter.locator('input[type="checkbox"]');
-    await expect(checkboxAfter).not.toBeChecked({ timeout: 5000 });
+    await expect(modal.locator('[data-testid="host-enabled-test-pod"]')).not.toBeChecked({ timeout: 5000 });
+    await modal.locator('[data-testid="host-edit-test-pod"]').click();
+    await expect(modal.locator('[data-testid="host-edit-forwardAgent"]')).toBeChecked({ timeout: 5000 });
 
     await page.screenshot({ path: "artifacts/D2-host-persisted.png" });
 
-    // Delete the host
+    // Delete the host, after the question
     await modal.locator('[data-testid="host-delete-test-pod"]').click();
+    await page.locator('[data-testid="confirm-accept"]').click();
 
     // Row should disappear
     await expect(modal.locator('text="test-pod"')).not.toBeVisible({ timeout: 5000 });
@@ -226,10 +241,10 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
     await expect(candidate).toBeVisible({ timeout: 10000 });
     const testId = await candidate.getAttribute("data-testid");
     const row = () => modal.locator(`[data-testid="${testId}"]`);
-    const toggle = (label: "Enabled" | "Disabled") => row().locator("button", { hasText: label });
+    const toggle = () => row().getByRole("switch");
 
-    await toggle("Disabled").click();
-    await expect(toggle("Disabled")).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
+    await toggle().click();
+    await expect(toggle()).not.toBeChecked({ timeout: 5000 });
 
     await page.screenshot({ path: "artifacts/D3-agent-disabled.png" });
 
@@ -241,13 +256,13 @@ test.describe("Stage D: settings modal + SSH hosts CRUD", () => {
     // Reopen Settings: the agent is still disabled
     await openSettings(page);
     await page.locator('[data-testid="settings-nav-agents"]').click();
-    await expect(toggle("Disabled")).toHaveAttribute("aria-pressed", "true", { timeout: 8000 });
+    await expect(toggle()).not.toBeChecked({ timeout: 8000 });
 
     await page.screenshot({ path: "artifacts/D3-agent-persisted.png" });
 
     // Turn it back on (installed, so no install prompt) and verify
-    await toggle("Enabled").click();
-    await expect(toggle("Enabled")).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
+    await toggle().click();
+    await expect(toggle()).toBeChecked({ timeout: 5000 });
 
     await page.screenshot({ path: "artifacts/D3-agent-restored.png" });
 

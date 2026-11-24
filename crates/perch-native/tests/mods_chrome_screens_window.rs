@@ -212,46 +212,26 @@ impl Rig {
             .unwrap()
     }
 
-    /// The first switch below the first Settings row (the chat mode's), read from the pixels:
-    /// its track's colour at the ends, the colours a quarter and three quarters across on its
-    /// centre line (a knob drawn in the track makes one differ), and its centre in the window.
-    fn switch(&mut self) -> Switch {
-        let row = self.record("settings-row").expect("a row is drawn").bounds;
+    /// The switch with `test_id`, read from the pixels: its track's colour at the left end, the colours a
+    /// quarter and three quarters across on its centre line (a knob drawn in the track makes one differ), and
+    /// its centre in the window.
+    fn switch(&mut self, test_id: &str) -> Switch {
+        let name = by_test_id(self, test_id);
+        let track = self.record(&name).expect("the switch is drawn").bounds;
         let image = self.image();
         let scale = image.width() as f32 / WIDTH;
-        let pixel = |x: u32, y: u32| {
+        let at = |x: u32, y: u32| {
             let p = image.get_pixel(x, y).0;
             [p[0], p[1], p[2]]
         };
-        // Down the column through the middle of a track (it ends 18 px in from the row's right,
-        // 36 px long) from the first row's bottom: the next thing drawn there is the switch.
-        let column = ((f32::from(row.right()) - 36.) * scale) as u32;
-        let mut y = (f32::from(row.bottom()) * scale) as u32 + 2;
-        let fill = pixel(column, y);
-        while near(pixel(column, y), fill) {
-            y += 1;
-        }
-        let top = y;
-        while !near(pixel(column, y), fill) {
-            y += 1;
-        }
-        let y = (top + y) / 2;
-        let at = |x: u32| pixel(x, y);
-        // The row's own fill in its right padding; the track is what differs from it to the left.
-        let mut x = (f32::from(row.right()) * scale) as u32 - 8;
-        while near(at(x), fill) {
-            x -= 1;
-        }
-        let right = x;
-        while !near(at(x), fill) {
-            x -= 1;
-        }
-        let (left, width) = (x, right - x);
+        let left = (f32::from(track.left()) * scale) as u32;
+        let width = (f32::from(track.size.width) * scale) as u32;
+        let y = ((f32::from(track.top()) + f32::from(track.size.height) / 2.) * scale) as u32;
         assert!(width as f32 > 30. * scale, "a track is drawn: {width} px");
         Switch {
-            track: at(left + 4),
-            quarter: at(left + width / 4),
-            three_quarters: at(left + 3 * width / 4),
+            track: at(left + 4, y),
+            quarter: at(left + width / 4, y),
+            three_quarters: at(left + 3 * width / 4, y),
             center: ((left + width / 2) as f32 / scale, y as f32 / scale),
         }
     }
@@ -614,17 +594,18 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
 }
 
 /// The sections of Settings, top to bottom, as the web lists them.
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 11] = [
     "general",
     "appearance",
-    "agents",
-    "mods",
-    "keyboard",
     "terminal",
+    "keyboard",
     "notifications",
+    "agents",
+    "sub-sessions",
     "hosts",
     "devices",
     "permissions",
+    "mods",
 ];
 
 /// The core's `settings.current` after it saved `keybindings`, as every follower receives it.
@@ -681,7 +662,7 @@ fn settings(rig: &mut Rig) {
     rig.shot("settings-general");
     // "Warn before closing an agent" is on: its knob (the switch's `::before`) is drawn at the
     // track's right end in another colour; the switch is not a blank pill.
-    let on = rig.switch();
+    let on = rig.switch("settings-warn-close-agent");
     assert!(
         near(on.quarter, on.track),
         "on: the left of the track is bare: {on:?}"
@@ -700,7 +681,7 @@ fn settings(rig: &mut Rig) {
     );
     core_saves(rig, json!({"warnCloseAgent": false}));
     rig.shot("settings-switch-off");
-    let off = rig.switch();
+    let off = rig.switch("settings-warn-close-agent");
     assert!(
         !near(off.quarter, off.track),
         "off: the knob is at the left: {off:?}"
@@ -717,7 +698,7 @@ fn settings(rig: &mut Rig) {
     assert_eq!(sent(rig.asked()), [warn(true)]);
     core_saves(rig, json!({"warnCloseAgent": true}));
     assert!(
-        near(rig.switch().three_quarters, on.three_quarters),
+        near(rig.switch("settings-warn-close-agent").three_quarters, on.three_quarters),
         "back on"
     );
     // The core answers what the pages ask of it; none of it is needed to draw them.

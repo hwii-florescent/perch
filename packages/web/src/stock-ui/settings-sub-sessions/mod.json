@@ -1,0 +1,6 @@
+{
+  "name": "Settings: Sub-sessions",
+  "description": "whether leads start sub-sessions without asking, the limits on a run, and the model that summarises finished turns",
+  "version": "1.0.0",
+  "api": "^1.8"
+}

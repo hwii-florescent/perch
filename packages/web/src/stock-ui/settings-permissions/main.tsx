@@ -28,12 +28,9 @@ function PermissionMark({ state, label, name }: { state: MacPermissionState; lab
 
 export default function PermissionsSettings({ report, pending, error, actions }: PermissionsSettingsProps) {
   const [confirmRestart, setConfirmRestart] = useState(false);
-  const { catalogToggle: toggle, muted } = settingsClass;
+  const { secondary: toggle, muted } = settingsClass;
   return (
     <div data-testid="mac-permissions">
-      <p className="m-0 mb-4 text-[0.85rem] text-fg">
-        Choose what perch and the tools you run may access. Allow opens macOS System Settings; you still decide there. All permissions are optional.
-      </p>
       {report?.host?.attribution === "severed" && (
         <div className="mb-4 text-[0.8rem] text-fg" role="status" data-testid="host-severed">
           <p className="m-0">Terminals run from an older perch build that was replaced, so macOS no longer applies perch's permissions to them. Restarting the terminal host fixes that.</p>
@@ -48,7 +45,7 @@ export default function PermissionsSettings({ report, pending, error, actions }:
           )}
         </div>
       )}
-      <SettingsGroup>
+      <SettingsGroup description="Choose what perch and the tools you run may access. Allow opens macOS System Settings; you still decide there. All permissions are optional.">
         {!report && <p className="m-0 py-4 text-[0.8rem] text-subtext-0" role="status">{pending ? "Checking macOS access…" : "Permission status unavailable. Try Refresh."}</p>}
         {report?.app.checks.map((check) => (
           <SettingRow key={check.id} title={check.title} description={check.description}>
@@ -61,11 +58,11 @@ export default function PermissionsSettings({ report, pending, error, actions }:
             </button>
           </SettingRow>
         ))}
-      </SettingsGroup>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={toggle} disabled={pending !== null} onClick={() => actions.refresh()}>Refresh</button>
+        <SettingRow title="Check again" description="Refresh reads what macOS says now. Verify terminals runs a short read-only shell through the terminal host and compares it with the app.">
+          <button type="button" className={toggle} disabled={pending !== null} onClick={() => actions.refresh()}>Refresh</button>
         <button type="button" className={toggle} disabled={pending !== null} onClick={() => actions.verify()}>{pending === "permissions_verify" ? "Verifying…" : "Verify terminals"}</button>
-      </div>
+        </SettingRow>
+      </SettingsGroup>
       {error && <p className="mt-2 text-[0.8rem] text-red" role="alert">Could not check or request permission: {error}</p>}
       {report?.terminal && <p className={muted} role="status" data-testid="permission-comparison">
         {report.comparison === "match" ? "App and terminal checks match. Matching checks can include permissions that are not granted." : report.comparison === "different" ? "App and terminal access differ. Review the individual marks before relying on a grant." : "Some checks could not be verified. Compare the app and terminal marks above."}

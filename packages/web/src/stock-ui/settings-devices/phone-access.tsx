@@ -60,8 +60,8 @@ function OwnRelayRow({ saved, status, title, actions }: { saved: string; status:
         onChange={(event) => setUrl(event.target.value)}
         onKeyDown={(event) => event.key === "Enter" && save()}
       />
-      <button type="button" className={button({ variant: "soft", size: "sm" })} data-testid="relay-save" disabled={url.trim() === saved} onClick={save}>
-        {url.trim() === "" ? "Turn off" : "Save"}
+      <button type="button" className={settingsClass.secondary} data-testid="relay-save" disabled={url.trim() === saved} onClick={save}>
+        {saved !== "" && url.trim() === "" ? "Turn off" : "Save"}
       </button>
     </SettingRow>
   );
@@ -145,7 +145,7 @@ export function PhoneAccessRows({ status, saved, kind, onKind, actions }: { stat
                 {" "}Until then the phone must be on this Wi-Fi, which many campus, office and apartment networks block. This updates by itself.
               </span>
               {status!.tailscale === "missing" && (
-                <button type="button" className={button({ variant: "soft", size: "sm" })} data-testid="phone-get-tailscale" onClick={() => actions.openExternal("https://tailscale.com/download")}>
+                <button type="button" className={settingsClass.secondary} data-testid="phone-get-tailscale" onClick={() => actions.openExternal("https://tailscale.com/download")}>
                   Get Tailscale
                 </button>
               )}

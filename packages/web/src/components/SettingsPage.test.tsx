@@ -188,7 +188,7 @@ it("saves a sub-session limit only when it is in range and follows the saved val
   const root = createRoot(host);
   try {
     await act(async () => root.render(<SettingsPage />));
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-notifications"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-sub-sessions"]')!.click());
     const live = host.querySelector<HTMLInputElement>('[data-testid="settings-maxLiveSubSessions"]')!;
     expect(live.value).toBe("4");
     expect(host.querySelector('[data-testid="settings-maxLeadWakesPerRun"]')).toBeNull();
@@ -219,7 +219,7 @@ it("turns the sub-session summaries off and saves a model only when it changed",
   const root = createRoot(host);
   try {
     await act(async () => root.render(<SettingsPage />));
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-notifications"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-sub-sessions"]')!.click());
     const toggle = host.querySelector<HTMLInputElement>('[data-testid="settings-reporter-enabled"]')!;
     expect(toggle.checked).toBe(true);
     await act(async () => toggle.click());
@@ -264,7 +264,7 @@ it("narrows an installed harness's models as you type and saves the one picked",
   const root = createRoot(host);
   try {
     await act(async () => root.render(<SettingsPage />));
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-notifications"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-sub-sessions"]')!.click());
     const omp = host.querySelector<HTMLInputElement>('[data-testid="settings-reporter-omp-model"]')!;
     // Harnesses the core did not list keep the plain text field.
     expect(host.querySelector<HTMLInputElement>('[data-testid="settings-reporter-pi-model"]')!.getAttribute("role")).toBeNull();
@@ -301,6 +301,75 @@ it("offers the supported engines in General and follows the saved setting", asyn
     expect(updateSettings).toHaveBeenCalledWith({ browserSearchEngine: "duckduckgo" });
     act(() => usePerchStore.setState({ settings: { theme: "perch", browserSearchEngine: "brave" } as never }));
     expect(select.dataset.value).toBe("brave");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("lists the sections by how often they are used, finds Keyboard and Hosts rows by search, and keeps sub-session rows off Notifications", async () => {
+  window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;
+  usePerchStore.setState({ settingsOpen: true, settings: { theme: "perch" } as never, fetchSettings: vi.fn(), fetchHosts: vi.fn(), updateSettings: vi.fn() });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const ids = () => [...host.querySelectorAll<HTMLElement>('nav [data-testid^="settings-nav-"]')].map((nav) => nav.dataset.testid!.slice("settings-nav-".length));
+  const search = async (text: string) => {
+    const field = host.querySelector<HTMLInputElement>('[data-testid="settings-search"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text); field.dispatchEvent(new Event("input", { bubbles: true })); });
+  };
+  try {
+    await act(async () => root.render(<SettingsPage />));
+    expect(ids()).toEqual(["general", "appearance", "terminal", "keyboard", "notifications", "agents", "sub-sessions", "hosts", "devices", "mods"]);
+    expect(host.querySelector('[data-testid="settings-nav-hosts"]')!.textContent).toBe("Hosts");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-notifications"]')!.click());
+    expect(host.querySelector('[data-testid="settings-maxLiveSubSessions"]')).toBeNull();
+    expect(host.querySelector('[data-testid="settings-usage-limit-alert"]')).not.toBeNull();
+    await search("toggle sidebar");
+    expect(host.querySelector('[data-testid="settings-result-keyboard"]')?.textContent).toContain("Toggle sidebar");
+    await search("ssh host");
+    expect(host.querySelector('[data-testid="settings-result-hosts"]')?.textContent).toContain("SSH host");
+    await search("starting and limits");
+    expect(host.querySelector('[data-testid="settings-result-sub-sessions"]')?.textContent).toContain("Live sub-sessions per run");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("groups General by what it changes, saves the default folder only when it differs, and moves Enter-while-working out of Appearance", async () => {
+  window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;
+  const updateSettings = vi.fn();
+  usePerchStore.setState({ settingsOpen: true, settings: { theme: "perch", defaultCwd: "/work" } as never, fetchSettings: vi.fn(), fetchHosts: vi.fn(), updateSettings });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const type = async (box: HTMLInputElement, value: string) => {
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, value); box.dispatchEvent(new Event("input", { bubbles: true })); });
+  };
+  const titles = () => [...host.querySelectorAll("h3")].map((title) => title.textContent);
+  try {
+    await act(async () => root.render(<SettingsPage />));
+    expect(titles()).toEqual(["Chat", "Tabs", "Browser", "New sessions"]);
+    expect(host.textContent).toContain("View for agent tabs");
+    expect(host.querySelector('[data-testid="settings-chat-send-while-working"]')).not.toBeNull();
+    const save = host.querySelector<HTMLButtonElement>('[data-testid="settings-default-cwd-save"]')!;
+    const folder = host.querySelector<HTMLInputElement>('[data-testid="settings-default-cwd"]')!;
+    expect(folder.getAttribute("aria-label")).toBe("Default folder");
+    expect(save.disabled).toBe(true);
+    await type(folder, "/other");
+    expect(save.disabled).toBe(false);
+    await act(async () => save.click());
+    expect(updateSettings).toHaveBeenCalledWith({ defaultCwd: "/other" });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-appearance"]')!.click());
+    expect(host.querySelector('[data-testid="settings-chat-send-while-working"]')).toBeNull();
+    expect(titles()).toEqual(["Theme", "Chat", "Layout"]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-terminal"]')!.click());
+    const scrollback = host.querySelector<HTMLInputElement>('[data-testid="settings-terminal-scrollback"]')!;
+    expect(scrollback.getAttribute("aria-label")).toBe("Scrollback lines");
+    await type(scrollback, "5");
+    expect(host.textContent).toContain("Enter a whole number from 100 to 100000");
+    expect(host.textContent).not.toContain("Remote file drops");
   } finally {
     act(() => root.unmount());
     host.remove();

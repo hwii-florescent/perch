@@ -2,12 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ModInfo } from "@perch/shared";
 import { usePerchStore } from "../store";
 import { cloneMod, currentMods, enableMod, refreshMods, removeMod, setLayout, subscribeMods, useForStock } from "../mods";
+import Confirm from "../stock-ui/confirm/main";
 import Select from "../stock-ui/select/main";
 import { SELECT } from "./ui/settings";
 import { SettingsGroup, SettingRow } from "./ui/setting-row";
 import { Switch } from "./ui/switch";
-import { GHOST_BUTTON } from "./ui/icon-button";
-import { MUTED } from "./ui/settings";
+import { BTN_SECONDARY, MUTED } from "./ui/settings";
 import { resetWindowStore, windowStoreProblem, WINDOWS_KEY } from "../modUi";
 import { SDK_VERSION, sdkSatisfies } from "../mod-runtime";
 import { isPhoneScreen, setPhoneMods, useIsPhoneDevice, usePhoneModsOn } from "../phoneMods";
@@ -77,6 +77,8 @@ export function ModsSection() {
   const installed = state?.mods.filter((mod) => mod.origin !== "stock");
   const stock = state?.mods.filter((mod) => mod.origin === "stock");
   const [message, setMessage] = useState<string | null>(null);
+  // A removal waits for a yes: the folder (or file) moves to mods-removed/, which is easy to undo but not obvious.
+  const [removing, setRemoving] = useState<{ id: string; kind: "mod" | "layout"; name: string } | null>(null);
   // Read once per visit: it only changes when this page resets it.
   const [windowProblem, setWindowProblem] = useState(windowStoreProblem);
 
@@ -85,7 +87,7 @@ export function ModsSection() {
 
   return (
     <>
-      <SettingsGroup title="Mods">
+      <SettingsGroup title="Safety">
         <SettingRow title="Turn all mods off" description="A mod is a folder you or an agent wrote that changes Perch and runs inside it with your full access. Turn this on if one breaks the page. Pressing ctrl+alt+shift+Escape or starting Perch with PERCH_MODS=off does the same.">
           <Switch label="Turn all mods off" testId="settings-mods-off" checked={off} onChange={(checked) => updateSettings({ mods: { off: checked } })} />
         </SettingRow>
@@ -116,7 +118,7 @@ export function ModsSection() {
           : <p className={`${MUTED} py-3`}>Loading…</p>)}
         {installed?.length === 0 && <p className={`${MUTED} py-3`}>No mods yet. Ask an agent in a Perch session to make one, or add a folder with a main.js to {state?.folder}.</p>}
         {installed?.map((mod) => (
-          <div key={mod.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-1 py-[0.8rem] last:border-b-0" data-testid={`mod-${mod.id}`}>
+          <div key={mod.id} className="flex flex-wrap items-center justify-between gap-2 py-[0.8rem]" data-testid={`mod-${mod.id}`}>
             <div className="min-w-0">
               <div className="text-[0.85rem] font-medium text-fg">{mod.name}</div>
               {mod.description && <div className={MUTED}>{mod.description}</div>}
@@ -126,11 +128,11 @@ export function ModsSection() {
             </div>
             <div className="flex gap-2">
               {!mod.error && (
-                <button type="button" className={GHOST_BUTTON} onClick={async () => setMessage((await enableMod(mod.id, !mod.enabled))?.error ?? null)}>
+                <button type="button" className={BTN_SECONDARY} onClick={async () => setMessage((await enableMod(mod.id, !mod.enabled))?.error ?? null)}>
                   {mod.enabled ? "Turn off" : "Turn on"}
                 </button>
               )}
-              <button type="button" className={GHOST_BUTTON} title="Moves the folder to mods-removed/ beside mods/" data-testid={`mod-${mod.id}-remove`} onClick={async () => setMessage((await removeMod(mod.id, "mod"))?.error ?? null)}>Remove</button>
+              <button type="button" className={BTN_SECONDARY} title="Moves the folder to mods-removed/ beside mods/" data-testid={`mod-${mod.id}-remove`} onClick={() => setRemoving({ id: mod.id, kind: "mod", name: mod.name })}>Remove</button>
             </div>
           </div>
         ))}
@@ -147,7 +149,7 @@ export function ModsSection() {
           }))];
           const choice = mine.find((mod) => mod.id === chosen);
           return (
-            <div key={screen.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-1 py-[0.8rem] last:border-b-0" data-testid={`screen-${screen.id}`}>
+            <div key={screen.id} className="flex flex-wrap items-center justify-between gap-2 py-[0.8rem]" data-testid={`screen-${screen.id}`}>
               <div className="min-w-0 flex-1">
                 <div className="text-[0.85rem] font-medium text-fg">{screen.name}</div>
                 <div className={MUTED} data-testid={`screen-${screen.id}-status`}>
@@ -157,7 +159,7 @@ export function ModsSection() {
               <div className="flex items-center gap-2">
                 <Select className={SELECT} ariaLabel={`Show for ${screen.name}`} testId={`screen-${screen.id}-use`} value={chosen} options={options}
                   onChange={async (value) => setMessage((await useForStock(screen.id, value || null))?.error ?? null)} />
-                <button type="button" className={GHOST_BUTTON} data-testid={`screen-${screen.id}-copy`} title={`Copies Perch's ${screen.name} into your mods folder to edit, and shows the copy here`}
+                <button type="button" className={BTN_SECONDARY} data-testid={`screen-${screen.id}-copy`} title={`Copies Perch's ${screen.name} into your mods folder to edit, and shows the copy here`}
                   onClick={async () => {
                     try {
                       const made = await cloneMod(screen.id, freeId(screen.id, state?.mods ?? []));
@@ -173,7 +175,7 @@ export function ModsSection() {
       </SettingsGroup>
       <SettingsGroup title="Window layout">
         {[SHIPPED_WINDOW, ...(state?.layouts ?? [])].map((layout: WindowRow) => (
-          <div key={layout.id ?? "stock"} className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-1 py-[0.8rem] last:border-b-0" data-testid={`layout-${layout.id ?? "stock"}`}>
+          <div key={layout.id ?? "stock"} className="flex flex-wrap items-center justify-between gap-2 py-[0.8rem]" data-testid={`layout-${layout.id ?? "stock"}`}>
             {layout.preview && <img src={layout.preview} alt="" className="h-12 w-20 shrink-0 rounded-ui object-cover" data-testid={`layout-${layout.id}-preview`} />}
             <div className="min-w-0 flex-1">
               <div className="text-[0.85rem] font-medium text-fg">{layout.name}</div>
@@ -182,11 +184,11 @@ export function ModsSection() {
             </div>
             <div className="flex gap-2">
               {!layout.error && (state?.layout ?? null) !== layout.id && (
-                <button type="button" className={GHOST_BUTTON} onClick={async () => setMessage((await setLayout(layout.id))?.error ?? null)}>Use</button>
+                <button type="button" className={BTN_SECONDARY} onClick={async () => setMessage((await setLayout(layout.id))?.error ?? null)}>Use</button>
               )}
               {/* The stock window is a layout file too (`stock:main`): copy it to edit, and use the copy. */}
               {layout.id === null && (
-                <button type="button" className={GHOST_BUTTON} data-testid="layout-stock-copy" title="Copies Perch's window into your layouts folder as a file to edit, and uses the copy"
+                <button type="button" className={BTN_SECONDARY} data-testid="layout-stock-copy" title="Copies Perch's window into your layouts folder as a file to edit, and uses the copy"
                   onClick={async () => {
                     try {
                       const made = await cloneMod(STOCK_LAYOUT, freeLayoutId(state?.layouts ?? []));
@@ -197,18 +199,30 @@ export function ModsSection() {
                   }}>Make my copy</button>
               )}
               {layout.id && (
-                <button type="button" className={GHOST_BUTTON} title="Moves the file to mods-removed/ beside layouts/" data-testid={`layout-${layout.id}-remove`} onClick={async () => setMessage((await removeMod(layout.id!, "layout"))?.error ?? null)}>Remove</button>
+                <button type="button" className={BTN_SECONDARY} title="Moves the file to mods-removed/ beside layouts/" data-testid={`layout-${layout.id}-remove`} onClick={() => setRemoving({ id: layout.id!, kind: "layout", name: layout.name })}>Remove</button>
               )}
             </div>
           </div>
         ))}
         {windowProblem && (
           <SettingRow title="Saved mod windows" description={`${windowProblem} Mod windows are remembered for this run only.`}>
-            <button type="button" className={GHOST_BUTTON} data-testid="mod-windows-reset" title={`Deletes ${WINDOWS_KEY} on this device: window spots, sizes and kept windows`}
+            <button type="button" className={BTN_SECONDARY} data-testid="mod-windows-reset" title={`Deletes ${WINDOWS_KEY} on this device: window spots, sizes and kept windows`}
               onClick={() => { resetWindowStore(); setWindowProblem(null); }}>Reset</button>
           </SettingRow>
         )}
       </SettingsGroup>
+      {removing && (
+        <Confirm
+          message={`Remove ${removing.name}? Its ${removing.kind === "mod" ? "folder moves to mods-removed/ beside mods/" : "file moves to mods-removed/ beside layouts/"}, so nothing is deleted.`}
+          confirmLabel="Remove"
+          onCancel={() => setRemoving(null)}
+          onConfirm={async () => {
+            const { id, kind } = removing;
+            setRemoving(null);
+            setMessage((await removeMod(id, kind))?.error ?? null);
+          }}
+        />
+      )}
     </>
   );
 }

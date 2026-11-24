@@ -647,6 +647,7 @@ export function copyFor(cx, screen) {
       return perch.recordKey(id, { key, metaKey: !!metaKey, ctrlKey: !!ctrlKey, altKey: !!altKey, shiftKey: !!shiftKey });
     },
     themes: () => perch.themes(),
+    lightThemes: () => perch.lightThemes(),
     /** An https link a click on an anchor opens in the browser. */
     openLink: (url) => { perch.run("link.open", { url: String(url) }).catch(answer((error) => console.error(`perch.run link.open: ${error?.message ?? error}`))); },
     /** The screen wants Escape for itself (`want`: a search text to clear, a key being recorded) or lets the window

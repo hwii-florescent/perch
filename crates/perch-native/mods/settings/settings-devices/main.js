@@ -13,13 +13,13 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! `perch mod clone stock:settings-devices` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useState } from "react";
-import { QrCode, SettingsGroup, settingsClass } from "@perch/sdk";
+import { QrCode, SettingRow, SettingsGroup, settingsClass } from "@perch/sdk";
 import { PhoneAccessRows, pickAddress } from "./phone-access.js";
 export default function DevicesSettings({ settings, isMobile, phone, devices, pairing, actions }) {
     const [addressKind, setAddressKind] = useState(null);
     const address = pickAddress(phone, addressKind);
     const [now, setNow] = useState(() => Date.now());
-    const { muted, empty, list, hostRow, name, addr } = settingsClass;
+    const { muted } = settingsClass;
     // Only ticks while a code is on screen: the countdown is the only reason this page needs a clock at all.
     useEffect(() => {
         if (!pairing)
@@ -30,7 +30,7 @@ export default function DevicesSettings({ settings, isMobile, phone, devices, pa
     }, [pairing]);
     const remaining = pairing ? Math.max(0, Math.round((pairing.expiresAt - now) / 1000)) : 0;
     return (_jsxs(_Fragment, { children: [!isMobile && (_jsx(SettingsGroup, {
-                title: "Phone access",
+                title: "Reach this computer",
                 testId: "settings-phone-access",
                 children: _jsx(PhoneAccessRows, {
                     status: phone,
@@ -39,87 +39,77 @@ export default function DevicesSettings({ settings, isMobile, phone, devices, pa
                     onKind: setAddressKind,
                     actions: actions
                 })
-            })), _jsx(SettingsGroup, {
+            })), _jsxs(SettingsGroup, {
+                title: "Paired devices",
                 testId: "settings-devices",
-                children: _jsxs("div", {
-                    className: "py-3",
-                    children: [
-                        _jsx("p", {
-                            className: muted,
-                            children: "Anything reaching this host from another machine needs a paired device. Local access never does."
-                        }),
-                        pairing ? (_jsxs("div", {
-                            className: "my-2 flex flex-wrap items-center gap-[0.8rem] rounded-ui bg-surface-0 px-3 py-[0.6rem]",
-                            "data-testid": "pair-code",
-                            children: [
-                                address && _jsx(QrCode, { text: actions.pairLink(address.url, pairing.code) }),
-                                _jsxs("div", {
-                                    className: "flex min-w-0 flex-1 basis-[14rem] flex-col gap-[0.4rem]",
-                                    children: [
-                                        _jsx("strong", {
-                                            className: "tracking-[0.22em] [font:1.15rem/1_var(--font-mono)]",
-                                            children: pairing.code
-                                        }),
-                                        _jsxs("span", {
-                                            className: muted,
-                                            children: [
-                                                address ? (address.kind === "relay" ? "Scan the QR with the phone." : "Scan the QR with the phone, or open the address above and enter the code.") : "Enter it on the other device.",
-                                                " Expires in ",
-                                                Math.floor(remaining / 60),
-                                                ":",
-                                                String(remaining % 60).padStart(2, "0"),
-                                                "."
-                                            ]
-                                        })
-                                    ]
-                                }),
-                                _jsx("button", {
-                                    type: "button",
-                                    "data-testid": "pair-cancel",
-                                    onClick: () => actions.pairCancel(),
-                                    children: "Cancel"
-                                })
-                            ]
-                        })) : phone?.enabled === false && !phone.relay ? (_jsx("p", {
-                            className: muted,
-                            "data-testid": "pair-needs-access",
-                            children: "Turn on Phone access or set a relay to pair a phone."
-                        })) : (_jsx("button", {
+                children: [
+                    _jsx(SettingRow, {
+                        title: "Pair a device",
+                        description: "Another computer or phone needs to be paired to reach this one. This computer never does.",
+                        children: pairing ? (_jsx("button", {
                             type: "button",
+                            className: settingsClass.secondary,
+                            "data-testid": "pair-cancel",
+                            onClick: () => actions.pairCancel(),
+                            children: "Cancel"
+                        })) : phone?.enabled === false && !phone.relay ? null : (_jsx("button", {
+                            type: "button",
+                            className: settingsClass.primary,
                             "data-testid": "pair-start",
                             onClick: () => actions.pairStart(),
                             children: "Pair a device"
-                        })),
-                        devices.length === 0 ? (_jsx("p", {
-                            className: empty,
-                            children: "No paired devices."
-                        })) : (_jsx("ul", {
-                            className: list,
-                            "data-testid": "paired-devices",
-                            children: devices.map((device) => (_jsxs("li", {
-                                className: hostRow,
+                        }))
+                    }),
+                    pairing ? (_jsxs("div", {
+                        className: "my-2 flex flex-wrap items-center gap-[0.8rem] rounded-ui bg-surface-0 px-3 py-[0.6rem]",
+                        "data-testid": "pair-code",
+                        children: [
+                            address && _jsx(QrCode, { text: actions.pairLink(address.url, pairing.code) }),
+                            _jsxs("div", {
+                                className: "flex min-w-0 flex-1 basis-[14rem] flex-col gap-[0.4rem]",
                                 children: [
-                                    _jsx("span", {
-                                        className: name,
-                                        children: device.name
+                                    _jsx("strong", {
+                                        className: "tracking-[0.22em] [font:1.15rem/1_var(--font-mono)]",
+                                        children: pairing.code
                                     }),
                                     _jsxs("span", {
-                                        className: addr,
+                                        className: muted,
                                         children: [
-                                            "last seen ",
-                                            new Date(device.lastSeenAt).toLocaleString()
+                                            address ? (address.kind === "relay" ? "Scan the QR with the phone." : "Scan the QR with the phone, or open the address above and enter the code.") : "Enter it on the other device.",
+                                            " Expires in ",
+                                            Math.floor(remaining / 60),
+                                            ":",
+                                            String(remaining % 60).padStart(2, "0"),
+                                            "."
                                         ]
-                                    }),
-                                    _jsx("button", {
-                                        type: "button",
-                                        "data-testid": `device-revoke-${device.id}`,
-                                        onClick: () => actions.revoke(device.id),
-                                        children: "Revoke"
                                     })
                                 ]
-                            }, device.id)))
-                        }))
-                    ]
-                })
+                            })
+                        ]
+                    })) : phone?.enabled === false && !phone.relay ? (_jsx("p", {
+                        className: `${muted} pb-3`,
+                        "data-testid": "pair-needs-access",
+                        children: "Turn on Phone access or set a relay to pair a phone."
+                    })) : null,
+                    devices.length > 0 && _jsx("ul", {
+                        className: "m-0 list-none p-0",
+                        "data-testid": "paired-devices",
+                        children: devices.map((device) => (_jsx("li", { children: _jsx(SettingRow, {
+                                title: device.name,
+                                description: `Last seen ${new Date(device.lastSeenAt).toLocaleString()}`,
+                                children: _jsx("button", {
+                                    type: "button",
+                                    className: settingsClass.secondary,
+                                    "data-testid": `device-revoke-${device.id}`,
+                                    onClick: () => actions.revoke(device.id),
+                                    children: "Revoke"
+                                })
+                            }) }, device.id)))
+                    }),
+                    devices.length === 0 && _jsx("p", {
+                        className: `${muted} py-3`,
+                        children: "No devices yet."
+                    })
+                ]
             })] }));
 }

@@ -13,7 +13,7 @@ vi.mock("../store", () => ({
 }));
 // Settings > Mods uses the stock Select source; it gets the SDK's own leaf primitives, not the whole app graph.
 vi.mock("@perch/sdk", async () => ({
-  Chevron: (await import("./ui/chevron")).Chevron, cn: (await import("../lib/cn")).cn, menuPanel: (await import("./ui/menu")).menuPanel,
+  buttonClass: (await import("./ui/button")).button, Slot: ({ children }: { children: unknown }) => children, Chevron: (await import("./ui/chevron")).Chevron, cn: (await import("../lib/cn")).cn, menuPanel: (await import("./ui/menu")).menuPanel,
   useDismissOnOutsideClick: (await import("./popoverPosition")).useDismissOnOutsideClick,
 }));
 import { ModsSection } from "./ModsSection";
@@ -23,7 +23,7 @@ const mod = (over: Partial<ModInfo> = {}): ModInfo => ({ id: "board", name: "Boa
 let host: HTMLDivElement, root: Root;
 const q = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); mods.enableMod.mockClear(); mods.updateSettings.mockClear(); mods.state = null; mods.capabilities = ["mods.v1"]; });
+afterEach(() => { act(() => root.unmount()); host.remove(); mods.enableMod.mockClear(); mods.removeMod.mockClear(); mods.updateSettings.mockClear(); mods.state = null; mods.capabilities = ["mods.v1"]; });
 
 describe("Settings > Mods", () => {
   it("says so when the computer's Perch is too old to list mods, and when it was started in safe mode", async () => {
@@ -54,6 +54,9 @@ describe("Settings > Mods", () => {
     await act(async () => q("mod-old")!.querySelector("button")!.click());
     expect(mods.enableMod).toHaveBeenCalledWith("old", true);
     await act(async () => q("mod-bad-remove")!.click());
+    expect(mods.removeMod).not.toHaveBeenCalled(); // asks first
+    expect(document.body.textContent).toContain("Remove Bad?");
+    await act(async () => q("confirm-accept")!.click());
     expect(mods.removeMod).toHaveBeenCalledWith("bad", "mod");
   });
 
@@ -73,6 +76,7 @@ describe("Settings > Mods", () => {
     expect(mods.setLayout).toHaveBeenCalledWith(null);
     expect(q("layout-stock-remove")).toBeNull();
     await act(async () => q("layout-solo-remove")!.click());
+    await act(async () => q("confirm-accept")!.click());
     expect(mods.removeMod).toHaveBeenCalledWith("solo", "layout");
   });
 

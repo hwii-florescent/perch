@@ -93,27 +93,27 @@ test("configured providers retain identity and isolation across desktop and mobi
       await expect(current.getByRole("region", { name: "Available to install", exact: true }).getByTestId("agent-catalog-fixture-missing")).toBeVisible();
       await expect(current.getByTestId("agent-catalog-opencode").getByRole("link")).toHaveAttribute("href", /^https:\/\//);
       const missing = current.getByTestId("agent-catalog-fixture-missing");
-      await missing.getByRole("button", { name: "Disabled", exact: true }).click();
-      await expect(missing.getByRole("button", { name: "Disabled", exact: true })).toHaveAttribute("aria-pressed", "true");
-      await missing.getByRole("button", { name: "Enabled", exact: true }).click();
-      await expect(current.getByRole("dialog", { name: "Confirm", exact: true })).toContainText("Unavailable fixture isn’t installed on this host");
+      await missing.getByRole("switch").click();
+      await expect(missing.getByRole("switch")).not.toBeChecked();
+      await missing.getByRole("switch").click();
+      await expect(current.getByRole("dialog", { name: "Confirm", exact: true })).toContainText("Unavailable fixture isn’t installed on this computer");
       await current.screenshot({ path: path.join(shots, `harness-install-prompt-${current === page ? "desktop" : "mobile"}-${testInfo.project.name}.png`) });
       expect(await current.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await current.getByTestId("confirm-cancel").click();
-      await expect(missing.getByRole("button", { name: "Disabled", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(missing.getByRole("switch")).not.toBeChecked();
     }
-    await page.getByTestId("agent-catalog-fixture-missing").getByRole("button", { name: "Enabled", exact: true }).click();
+    await page.getByTestId("agent-catalog-fixture-missing").getByRole("switch").click();
     await page.getByTestId("confirm-accept").click();
-    await expect(phone.getByTestId("agent-catalog-fixture-missing").getByRole("button", { name: "Enabled", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(phone.getByTestId("agent-catalog-fixture-missing").getByRole("switch")).toBeChecked();
     await expect(page.getByRole("region", { name: "Installed agents", exact: true }).getByTestId("agent-catalog-fixture-missing")).toHaveCount(0);
     const desktopBeta = page.getByTestId("agent-catalog-fixture-beta");
     const phoneBeta = phone.getByTestId("agent-catalog-fixture-beta");
-    await desktopBeta.getByRole("button", { name: "Disabled", exact: true }).click();
-    await expect(phoneBeta.getByRole("button", { name: "Disabled", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await desktopBeta.getByRole("switch").click();
+    await expect(phoneBeta.getByRole("switch")).not.toBeChecked();
     await phone.getByTestId("settings-back").click();
     await phone.getByRole("button", { name: "Close settings", exact: true }).click();
     await expect(phone.getByTestId("cli-start-agent-fixture-beta")).toHaveCount(0);
-    await desktopBeta.getByRole("button", { name: "Enabled", exact: true }).click();
+    await desktopBeta.getByRole("switch").click();
     await desktopBeta.getByRole("button", { name: "Set default", exact: true }).click();
     await expect(desktopBeta.getByText("Default", { exact: true })).toBeVisible();
     // The host's default agent is the first button.

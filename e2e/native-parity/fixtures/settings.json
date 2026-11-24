@@ -1,7 +1,7 @@
 {
   "schema": "perch-native-parity-fixture/1",
   "screen": "settings",
-  "note": "Settings as the Mac app draws it: the whole window at the native client's default size, the section list on the left (room for the traffic lights), the search and the chosen section on the right (components/SettingsPage.tsx; each section is the stock screen `settingsRoutes.tsx` binds). Data: the sidebar fixture's store (dataFrom: the computers) with `settings` (the core's `settings.current`) and the agents the host lists; nothing answers a core, so a section that asks for something (devices, the notification models) shows what it shows with no answer. A section is chosen by `steps`; the page opens on General. Permissions is the Mac app's own section and is not drawn here (no Tauri bridge in the reference); Mods is Perch's recovery page.",
+  "note": "Settings as the Mac app draws it: the whole window at the native client's default size, the section list on the left (room for the traffic lights), the search and the chosen section on the right (components/SettingsPage.tsx; each section is the stock screen `settingsRoutes.tsx` binds). Data: the sidebar fixture's store (dataFrom: the computers) with `settings` (the core's `settings.current`), a `serverInfo` that lists the agent catalog's capabilities, and the agents the host lists; nothing answers a core, so a section that asks for something (devices, the notification models) shows what it shows with no answer. A section is chosen by `steps`; the page opens on General. Permissions is the Mac app's own section and is not drawn here (no Tauri bridge in the reference); Mods is Perch's recovery page.",
   "dataFrom": "sidebar",
   "size": {
     "width": 1100,
@@ -12,6 +12,17 @@
     "height": 720
   },
   "data": {
+    "serverInfo": {
+      "type": "server.info",
+      "hostname": "studio",
+      "isSsh": false,
+      "platform": "macOS",
+      "capabilities": [
+        "workspace.snapshot",
+        "agent.manifest.list",
+        "agent.provider.configure"
+      ]
+    },
     "settings": {
       "defaultCwd": null,
       "theme": "perch",
@@ -143,8 +154,17 @@
       ]
     },
     {
+      "id": "sub-sessions",
+      "title": "Sub-sessions: starting, limits and summaries",
+      "steps": [
+        {
+          "click": "[data-testid=\"settings-nav-sub-sessions\"]"
+        }
+      ]
+    },
+    {
       "id": "hosts",
-      "title": "SSH hosts: the computers Perch reaches",
+      "title": "Hosts: the computers Perch reaches",
       "steps": [
         {
           "click": "[data-testid=\"settings-nav-hosts\"]"
@@ -167,7 +187,7 @@
         {
           "type": {
             "selector": "[data-testid=\"settings-search\"]",
-            "text": "scroll"
+            "text": "scrollback"
           }
         }
       ]

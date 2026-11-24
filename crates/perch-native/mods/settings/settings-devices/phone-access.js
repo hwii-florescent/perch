@@ -56,11 +56,11 @@ function OwnRelayRow({ saved, status, title, actions }) {
             }),
             _jsx("button", {
                 type: "button",
-                className: button({ variant: "soft", size: "sm" }),
+                className: settingsClass.secondary,
                 "data-testid": "relay-save",
                 disabled: url.trim() === saved,
                 onClick: save,
-                children: url.trim() === "" ? "Turn off" : "Save"
+                children: saved !== "" && url.trim() === "" ? "Turn off" : "Save"
             })
         ]
     }));
@@ -162,7 +162,7 @@ export function PhoneAccessRows({ status, saved, kind, onKind, actions }) {
                             }),
                             status.tailscale === "missing" && (_jsx("button", {
                                 type: "button",
-                                className: button({ variant: "soft", size: "sm" }),
+                                className: settingsClass.secondary,
                                 "data-testid": "phone-get-tailscale",
                                 onClick: () => actions.openExternal("https://tailscale.com/download"),
                                 children: "Get Tailscale"
