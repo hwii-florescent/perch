@@ -3523,6 +3523,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
+    /// The Bots Project is no Project a client removes or starts a session in, though its Workspaces stay in
+    /// the snapshot for its bots' chats: removing it by id leaves it and its leads, and a session asked for at a
+    /// home or at its folder is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_bots_project_is_neither_removed_nor_a_place_for_sessions() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Resident", "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let lead = start_with(&app, &id, |_, _| Ok(())).unwrap();
+        let homes = core
+            .db
+            .list_projects("local", true)
+            .unwrap()
+            .into_iter()
+            .find(|project| is_bots_project(&app, project))
+            .unwrap();
+        let refused = core
+            .ask(
+                json!({"type": "project.remove", "requestId": "rm", "projectId": homes.id}),
+                "error",
+            )
+            .await;
+        assert_eq!(refused["code"], "project_not_found", "{refused}");
+        assert!(core.db.get_project(&homes.id).unwrap().is_some());
+        assert!(
+            core.db.get_session(&lead).unwrap().is_some(),
+            "its lead stays"
+        );
+        let home = home_of(&app, &core.db.bot(&id).unwrap().unwrap()).unwrap();
+        for cwd in [home, bots_root(&app)] {
+            let refused = core
+                .ask(json!({"type": "session.create", "cwd": cwd}), "error")
+                .await;
+            assert!(
+                refused["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not a project"),
+                "{refused}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
     /// A bot's own token never reaches its agent from its home: Soul > Edit and the bot's own memory writes refuse
     /// it, and one put into its files outside Perch is taken out of its rules and its first message.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

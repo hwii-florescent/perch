@@ -1198,7 +1198,8 @@ pub(super) fn handle_project_remove(
     request_id: String,
     project_id: String,
 ) {
-    let Some(project) = local_project(&state.app, &project_id) else {
+    // The Bots Project is no Project a person removes: its sessions are bots' leads.
+    let Some(project) = listed_local_project(&state.app, &project_id) else {
         fail(
             &state.out_tx,
             request_id,

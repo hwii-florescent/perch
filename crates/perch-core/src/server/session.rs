@@ -628,7 +628,22 @@ pub(super) fn handle_session_create(
     // a folder becomes a project). Once started, the session stays in that
     // project whatever the terminal later cd's into.
     let requested = if let Some(cwd) = cwd.filter(|cwd| cwd != "~") {
-        let listed = state.app.db.listed_workspace_at("local", &cwd);
+        // The Bots Project's folders are bots' homes, not a Project a session is started in.
+        let listed = state
+            .app
+            .db
+            .listed_workspace_at("local", &cwd)
+            .map(|found| {
+                found.filter(|workspace| {
+                    state
+                        .app
+                        .db
+                        .get_project(&workspace.project_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|project| super::workspace::listed(&state.app, &project))
+                })
+            });
         if !matches!(listed, Ok(Some(_))) || !std::path::Path::new(&cwd).is_dir() {
             let _ = state.out_tx.send(ServerMessage::Error {
                 message: format!(
