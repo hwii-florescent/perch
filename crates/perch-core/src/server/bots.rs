@@ -3076,8 +3076,7 @@ mod tests {
             |_| Ok(()),
             |_| Err("no bridge".into()),
         )
-        .err()
-        .expect("an unconfirmed first message fails the Start");
+        .expect_err("an unconfirmed first message fails the Start");
         assert!(!failed.confirmed_absent && failed.message.contains("no bridge"));
         // An agent that did not run is given no message.
         let given = std::cell::Cell::new(false);
@@ -3192,7 +3191,7 @@ mod tests {
         std::fs::write(core.nest.join("LOCKED.md"), "Locked instructions.").unwrap();
         std::fs::set_permissions(
             core.nest.join("LOCKED.md"),
-            std::fs::Permissions::from_mode(0),
+            std::fs::Permissions::from_mode(0o0),
         )
         .unwrap();
         std::fs::write(core.nest.join("EMPTY.md"), "  \n").unwrap();
