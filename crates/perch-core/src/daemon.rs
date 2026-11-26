@@ -388,6 +388,19 @@ fn session_state_with(client: &Client, key: &str) -> anyhow::Result<RuntimeState
     })
 }
 
+/// Whether `key`'s whole process group is confirmed gone: no session, or one whose leader exited and
+/// whose original group perchd saw empty (`group_stopped`). A leader that exited while a process it
+/// started still runs is `Alive`; lost contact is `Unknown`.
+pub fn group_state(key: &str) -> RuntimeState {
+    match client().and_then(|client| Ok(client.session(key)?)) {
+        Ok(None) => RuntimeState::Exited,
+        Ok(Some(info)) if info.alive => RuntimeState::Alive,
+        Ok(Some(info)) if info.pid.is_none() || info.cleanup.group_stopped => RuntimeState::Exited,
+        Ok(Some(_)) => RuntimeState::Alive,
+        Err(_) => RuntimeState::Unknown,
+    }
+}
+
 /// Conservative compatibility check: unknown must not authorize replacement.
 pub fn session_alive(key: &str) -> bool {
     session_state(key) != RuntimeState::Exited

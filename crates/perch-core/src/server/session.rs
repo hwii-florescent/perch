@@ -904,6 +904,13 @@ pub(super) fn delete_session(
     session_id: &str,
     stop_sub_sessions: bool,
 ) -> anyhow::Result<()> {
+    // A bot's lead closes under its bot's lock, as the bot's Start and Stop do: a Start cannot launch into a
+    // session being closed, nor a close remove one a Start is launching.
+    let bot_lock = app
+        .db
+        .bot_for_lead(session_id)?
+        .map(|bot| super::bots::bot_lock(app, &bot.id));
+    let _bot = bot_lock.as_ref().map(|lock| lock.lock().unwrap());
     if stop_sub_sessions {
         // A lead's live children stop first, each confirmed like a person's kill. If one cannot
         // be shown stopped the lead is kept: unknown is not exit. (Takes the operation lock.)

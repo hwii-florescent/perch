@@ -1158,10 +1158,11 @@ fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result<(), String
     } else {
         closing().remove(lead);
     }
+    // A leader that exited is not enough: a process it started may still run in its group.
     let stopped = if state_of(app, bot) == "stopped" {
-        Ok(())
+        group_gone(app, bot, lead)
     } else {
-        stop_agent(app, bot, lead)
+        stop_agent(app, bot, lead).and_then(|()| group_gone(app, bot, lead))
     };
     let outcome = stopped.and_then(|()| {
         if !close_children {
@@ -1178,6 +1179,31 @@ fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result<(), String
     notify_session_updated(app, lead);
     announce(app);
     outcome
+}
+
+/// Whether every process of the lead's agent is confirmed gone (`daemon::group_state`), its leader and what
+/// it started: before that, nothing of the lead is cleaned up, and a retry asks again.
+fn group_gone(app: &AppState, bot: &BotRow, lead: &str) -> Result<(), String> {
+    let Some(row) = app
+        .db
+        .get_session(lead)
+        .map_err(|error| error.to_string())?
+    else {
+        // A deleted session's agent was stopped before it was deleted.
+        return Ok(());
+    };
+    let key = key_of(app, lead, &lead_agent(&row, bot)).map_err(|(_, message)| message)?;
+    match crate::daemon::group_state(&crate::agent_runtime::terminal_key(&key)) {
+        crate::daemon::RuntimeState::Exited => Ok(()),
+        crate::daemon::RuntimeState::Alive => Err(
+            "The bot's agent has exited, but a process it started is still running. Stop that process, then try again."
+                .into(),
+        ),
+        crate::daemon::RuntimeState::Unknown => Err(
+            "Perch cannot tell whether every process of the bot stopped; it may still be running. Try again."
+                .into(),
+        ),
+    }
 }
 
 /// Stop the agent of the bot's lead, confirmed.
@@ -3130,6 +3156,110 @@ mod tests {
         assert!(start_with(&app, &id, |_, _| Ok(())).is_err());
         assert_eq!(core.db.bots_with_instructions_file().unwrap().len(), 1);
         assert!(!read(&core.root.join("bots").join("careful").join("SOUL.md")).contains("Old"));
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A launcher that runs, where the lead's agent would be, a shell that leaves a helper of its own
+    /// behind in its process group and exits: the leader stops, the group does not until the helper ends.
+    fn leave_a_helper(app: &AppState, launch: &BotLaunch, seconds: u32) -> String {
+        let key = key_of(app, launch.session_id, launch.agent).unwrap();
+        let terminal = crate::agent_runtime::terminal_key(&key);
+        crate::daemon::client()
+            .unwrap()
+            .create(
+                &terminal,
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    format!("(trap '' HUP; sleep {seconds}) & exit 0"),
+                ],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        terminal
+    }
+
+    /// A lead whose agent exited while a process it started still runs is not a confirmed stop: Delete keeps
+    /// the bot (and its tokens and connectors) until the whole group is gone, then goes ahead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lead_whose_helper_survives_is_not_cleaned_up_until_it_ends() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Helper", "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let terminal = std::sync::Mutex::new(String::new());
+        start_with(&app, &id, |app, launch| {
+            *terminal.lock().unwrap() = leave_a_helper(app, launch, 3);
+            Ok(())
+        })
+        .unwrap();
+        let terminal = terminal.lock().unwrap().clone();
+        let bot = core.db.bot(&id).unwrap().unwrap();
+        wait_until("the leader exits", || state_of(&app, &bot) == "stopped");
+        assert_eq!(
+            crate::daemon::group_state(&terminal),
+            crate::daemon::RuntimeState::Alive
+        );
+        let refused = delete(&app, &id, false, Some(0)).unwrap_err();
+        assert!(
+            refused.contains("still running") && refused.contains("not deleted"),
+            "{refused}"
+        );
+        assert!(
+            core.db.bot(&id).unwrap().is_some(),
+            "the bot stays for a retry"
+        );
+        wait_until("the helper ends", || {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
+        });
+        delete(&app, &id, false, Some(0)).unwrap();
+        assert!(core.db.bot(&id).unwrap().is_none());
+        crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Closing a bot's lead as an ordinary session waits for a Start in flight, as the bot's own Stop does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn closing_a_bots_lead_waits_for_its_start() {
+        let mut core = core().await;
+        let saved = core.save(json!({"name": "Racer", "agent": "claude"})).await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let launcher = HeldLauncher::new();
+        let starting = {
+            let (app, id, launcher) = (app.clone(), id.clone(), launcher.clone());
+            std::thread::spawn(move || {
+                start_with(&app, &id, |app, launch| launcher.launch(app, launch))
+            })
+        };
+        wait_until("the launch begins", || {
+            launcher.launches.load(std::sync::atomic::Ordering::SeqCst) == 1
+        });
+        let lead = core.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
+        let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let closing = {
+            let (app, lead, closed) = (app.clone(), lead.clone(), closed.clone());
+            std::thread::spawn(move || {
+                let outcome = super::super::session::delete_session(&app, &lead, true);
+                closed.store(true, std::sync::atomic::Ordering::SeqCst);
+                outcome
+            })
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !closed.load(std::sync::atomic::Ordering::SeqCst),
+            "the close waits for the Start"
+        );
+        launcher.open();
+        assert_eq!(starting.join().unwrap().unwrap(), lead);
+        closing.join().unwrap().unwrap();
+        assert!(core.db.get_session(&lead).unwrap().is_none());
+        launcher.clean();
         let _ = std::fs::remove_dir_all(&core.root);
     }
 }
