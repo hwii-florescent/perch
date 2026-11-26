@@ -375,10 +375,19 @@ impl ChatGrants {
         let unreadable = |error: std::io::Error| {
             HostError::new(format!("Perch could not read the file: {error}"))
         };
-        let file = std::fs::File::open(&path).map_err(unreadable)?;
-        // The open file is checked, not the path: what is read is what was picked.
         let Some(identity) = identity else {
             return Err(HostError::new("That is not a file Perch can read as text."));
+        };
+        // Opened without blocking, then the open file is checked, not the path: what is read is what was picked,
+        // and a FIFO or a device put at its path since opens at once and is refused instead of waited on.
+        let file = {
+            #[cfg(unix)]
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            options.custom_flags(libc::O_NONBLOCK);
+            options.open(&path).map_err(unreadable)?
         };
         if file.metadata().ok().as_ref().and_then(file_identity) != Some(identity) {
             return Err(HostError::new(
@@ -3847,6 +3856,22 @@ mod tests {
         // The picked file replaced by another at its path: refused.
         std::fs::rename(&other, &soul).unwrap();
         assert!(ChatGrants::text(&grants, "stock:settings", &handle(0)).is_err());
+        // ... and by a FIFO no one writes: refused at once, not waited on.
+        std::fs::remove_file(&soul).unwrap();
+        let fifo = std::ffi::CString::new(soul.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let grants = std::sync::Arc::new(grants);
+        let (done, answered) = std::sync::mpsc::channel();
+        let (asked, at) = (grants.clone(), handle(0));
+        std::thread::spawn(move || {
+            let _ = done.send(ChatGrants::text(&asked, "stock:settings", &at).is_err());
+        });
+        assert!(
+            answered
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("a FIFO at the picked path blocked the read"),
+            "a FIFO is no text"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
