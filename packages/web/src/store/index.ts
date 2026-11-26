@@ -1,6 +1,6 @@
 import { bindContextBridgeStore, handleContextBridgeMessage } from "../contextBridge";
 import { handleNativeUiMessage } from "../nativeUi";
-import { handleAgentTerminalMessage, sendAgentTerminalInput, resizeAgentTerminal, afterResizeQuiet } from "../agentTerminals";
+import { handleAgentTerminalMessage, sendAgentTerminalInput, resizeAgentTerminal, afterResizeQuiet, onStopNotConfirmed } from "../agentTerminals";
 import { create } from "zustand";
 import type { HarnessModels, AgentAttach, AgentControlChannel, AgentControlLease, AgentKind, AgentLifecycleStatus, AgentManifestListMessage, AgentManifestSummary, AccountUsage, SpendSummary, UsageRedeemResultMessage, ClientMessage, CommandEntry, FsBrowseResultMessage, ProjectSummary, ServerInfoMessage, ServerMessage, SessionSummary, SettingsData, SettingsPatch, SshHostEntry, TerminalProfile, HostInfoMessage, WorktreeEntry, WorktreeListMessage, WorktreeCreateMessage, WorktreeRemoveMessage, WorktreeListResultMessage, WorktreeDoneMessage, WorktreeErrorMessage, WorktreeJob, WorktreeJobStartMessage, WorktreeJobStartedMessage, WorktreeBranchDeleteMessage, WorkspaceSummary } from "@perch/shared";
 import { socket } from "../ws";
@@ -1674,6 +1674,13 @@ export const usePerchStore = create<PerchState>((set, get) => ({
   },
 }));
 bindContextBridgeStore(usePerchStore.getState);
+// A remote stop that was refused or not confirmed is said, as the terminal host's health is: shown, never acted on.
+onStopNotConfirmed((sessionId, title, detail) => usePerchStore.setState((state) => {
+  const id = `stop:${sessionId}`;
+  const session = state.sessions.find((candidate) => candidate.id === sessionId);
+  const body = session?.title ? `${session.title} · ${detail}` : detail;
+  return { toasts: [...state.toasts.filter((toast) => toast.sessionId !== id), { id: newId(), sessionId: id, title, body, kind: "usage", level: "error", timeout: 60_000 }] };
+}));
 
 /** Sessions whose deletion is being applied right now (see `deleteSession`). */
 export const deletingSessionIds = new Set<string>();

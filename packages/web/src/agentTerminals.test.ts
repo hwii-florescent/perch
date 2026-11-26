@@ -6,7 +6,7 @@ import type { AgentControlLease, AgentLifecycleStatus, AgentTerminalOpenedMessag
 const transport = vi.hoisted(() => ({ send: vi.fn(), connection: (_: boolean) => {} }));
 vi.mock("./ws", () => ({ socket: { send: transport.send, onConnectionChange: (handler: (connected: boolean) => void) => { transport.connection = handler; } } }));
 import { emitTerminalData } from "./terminalBus";
-import { handleAgentTerminalMessage, openAgentTerminal, sendAgentTerminalInput, resizeAgentTerminal, canStopAgent, RESIZE_QUIET_MS, agentHostLost, stopAgent } from "./agentTerminals";
+import { handleAgentTerminalMessage, openAgentTerminal, sendAgentTerminalInput, resizeAgentTerminal, canStopAgent, RESIZE_QUIET_MS, agentHostLost, stopAgent, onStopNotConfirmed } from "./agentTerminals";
 
 beforeEach(() => transport.send.mockClear());
 afterEach(() => { transport.connection(false); vi.useRealTimers(); });
@@ -284,7 +284,16 @@ it("names a remote agent's host and process, follows only that host's status and
 
   // A remote stop is correlated and names the process it means.
   expect(stopAgent("session")).toBe(true);
-  expect(transport.send.mock.calls.at(-1)![0]).toMatchObject({ type: "terminal.kill", terminalId, requestId: expect.any(String), expectedIncarnation: "inc-1" });
+  const kill = transport.send.mock.calls.at(-1)![0];
+  expect(kill).toMatchObject({ type: "terminal.kill", terminalId, requestId: expect.any(String), expectedIncarnation: "inc-1" });
+  // Its outcome reaches the person: an unknown one is said, a confirmed one is quiet.
+  const shown: string[][] = [];
+  onStopNotConfirmed((...said) => shown.push(said));
+  expect(handleAgentTerminalMessage({ type: "error", requestId: kill.requestId, code: "remote_outcome_unknown", message: "The host disconnected", retryable: false } as never)).toBe(true);
+  expect(shown).toEqual([["session", "Stop not confirmed", "The host disconnected"]]);
+  expect(stopAgent("session")).toBe(true);
+  expect(handleAgentTerminalMessage({ type: "terminal.kill.result", requestId: transport.send.mock.calls.at(-1)![0].requestId, terminalId } as never)).toBe(true);
+  expect(shown).toHaveLength(1);
 
   // The host going away voids the lease: nothing more is typed or stopped from this view.
   agentHostLost("box");
