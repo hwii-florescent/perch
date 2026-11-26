@@ -207,6 +207,14 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
     .sort((a, b) => (sortByAttention ? Number(b.project.favorite) - Number(a.project.favorite) || a.urgent - b.urgent : 0) || a.at - b.at)
     .map((entry) => entry.info);
 
+  // The Bots group: one row per bot, its lead, by the bot's name, whatever the terminal filter says. Their homes are in
+  // the Bots Project, which the core lists to no one (DECISIONS 2026-11-26).
+  const isBotLead = (session: SessionSummary) => !!session.botName && !session.parentSessionId;
+  const bots = allSessions
+    .filter((session) => (session.hostId ?? "local") === hostId && isBotLead(session))
+    .sort((a, b) => a.botName!.localeCompare(b.botName!))
+    .map(info);
+
   // Every listed session of the host, newest first; the core's order does not apply to this list.
   const hostSessions = sessions.filter((session) => (session.hostId ?? "local") === hostId).sort((a, b) => b.createdAt - a.createdAt);
   // By status, newest first: the mirror of the strips' order (each workspace in its strip's order, then the core's
@@ -216,10 +224,11 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
   const groups = groupByStatus(statusChats, needIds, held);
   const inOrder = [...visible.map((entry) => entry.info), ...(quickchat ? [quickchat] : [])];
   const known = new Set(inOrder.map((project) => project.id));
-  /** `list` split by project, in the projects' order (Quickchat last); others under "Other". */
+  /** `list` split by project, in the projects' order (Quickchat last), then bots' leads under "Bots"; others under "Other". */
+  const groupOf = (session: SessionSummary) => (session.projectId && known.has(session.projectId) ? session.projectId : isBotLead(session) ? "bots" : "other");
   const byProject = (list: SessionSummary[]) =>
-    [...inOrder.map((project) => ({ id: project.id, name: project.name, project })), { id: "other", name: "Other", project: null }].flatMap((group) => {
-      const rows = list.filter((session) => (session.projectId && known.has(session.projectId) ? session.projectId : "other") === group.id);
+    [...inOrder.map((project) => ({ id: project.id, name: project.name, project })), { id: "bots", name: "Bots", project: null }, { id: "other", name: "Other", project: null }].flatMap((group) => {
+      const rows = list.filter((session) => groupOf(session) === group.id);
       return rows.length ? [{ ...group, sessions: rows.map(info) }] : [];
     });
   const status: Sdk.StatusGroup[] = reachable
@@ -238,7 +247,7 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
     loading: snapshot?.state === "loading",
     error: snapshot?.state === "error" ? snapshot.error || "Workspace could not be loaded." : undefined,
     reorderable: canReorder && !sortByAttention,
-    projects: shownProjects, quickchat,
+    projects: shownProjects, quickchat, bots,
     sessions: hostSessions.map(info),
     status,
     needsYou: reachable ? groups.needs.length : 0,

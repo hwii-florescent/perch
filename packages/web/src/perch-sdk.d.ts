@@ -545,6 +545,9 @@ declare module "@perch/sdk" {
     /** The projects, favourites first, then the order the core keeps (or by attention, when asked). Not Quickchat. */
     projects: ProjectInfo[];
     quickchat: ProjectInfo | null;
+    /** The host's bots, one row each: its lead session, by the bot's name (`SessionInfo.bot`). Their homes' Project is
+     * not one of `projects`. Absent from clients before bots had homes. */
+    bots?: SessionInfo[];
     /** Every listed session of the host, newest first. */
     sessions: SessionInfo[];
     /** The listed sessions by status, newest first in each, empty sections left out. */

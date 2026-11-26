@@ -30,16 +30,18 @@ export type ProjectNavState = Pick<
   workspaces?: WorkspaceRecord[];
   /** The cores' chat order (`workspace.order`); absent = each strip keeps its own order. */
   workspaceOrderByHost?: PerchState["workspaceOrderByHost"];
-  /** Optional; with it, Quickchat's sessions (no project) are left out of `projectsForHost`. */
+  /** Optional; with it, Quickchat's sessions and bots' leads in their homes (no project) are left out of `projectsForHost`. */
   workspaceProjects?: PerchState["workspaceProjects"];
 };
 
-/** Projects belonging to `hostId`, newest-first. A Quickchat is no project. */
+/** Projects belonging to `hostId`, newest-first. A Quickchat is no project, nor a bot's home (its Project is listed to no one). */
 export function projectsForHost(state: ProjectNavState, hostId: string): ProjectGroup[] {
   const map = new Map<string, ProjectGroup>();
   const quickchats = new Set(state.workspaceProjects?.filter((project) => project.quickchat).map((project) => project.id));
+  const listed = state.workspaceProjects && new Set(state.workspaceProjects.map((project) => project.id));
+  const inHome = (s: SessionSummary) => !!listed && !!s.botName && !s.parentSessionId && !listed.has(s.projectId ?? "");
   for (const s of state.sessions) {
-    if ((s.hostId ?? "local") !== hostId || quickchats.has(s.projectId ?? "")) continue;
+    if ((s.hostId ?? "local") !== hostId || quickchats.has(s.projectId ?? "") || inHome(s)) continue;
     const cwd = s.cwd ?? "(unknown)";
     const key = `${hostId}:${cwd}`;
     let group = map.get(key);

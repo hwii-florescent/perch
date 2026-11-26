@@ -320,16 +320,26 @@ impl ChatGrants {
     /// The text of the file behind `handle` when screen `screen` was given it and it has not expired: a page's
     /// `File.text()` for a file the person picked (Settings > Bots' Import... and Browse...). UTF-8, at most
     /// `PICKED_TEXT_BYTES`; anything else is refused, naked paths included.
-    fn text(grants: &std::sync::Mutex<Self>, screen: &str, handle: &str) -> Result<String, HostError> {
+    fn text(
+        grants: &std::sync::Mutex<Self>,
+        screen: &str,
+        handle: &str,
+    ) -> Result<String, HostError> {
         use std::io::Read;
         let path = {
-            let grants = grants.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let grants = grants
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             grants
                 .by_handle
                 .get(handle)
                 .filter(|grant| grant.screen == screen && grant.at.elapsed() < CHAT_GRANT_TTL)
                 .map(|grant| grant.path.clone())
-                .ok_or_else(|| HostError::new("This file was not picked on this screen, or that was too long ago."))?
+                .ok_or_else(|| {
+                    HostError::new(
+                        "This file was not picked on this screen, or that was too long ago.",
+                    )
+                })?
         };
         let mut bytes = Vec::new();
         std::fs::File::open(&path)
@@ -3709,12 +3719,31 @@ mod tests {
         std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
         let grants = std::sync::Mutex::new(ChatGrants::default());
         let described = |path: &std::path::Path| json!({ "name": "f", "type": "text/markdown", "size": 1, "path": path.to_string_lossy(), "preview": null });
-        let given = ChatGrants::grant(&grants, "stock:settings", vec![described(&soul), described(&binary)]);
-        let (text, other) = (given[0]["handle"].as_str().unwrap(), given[1]["handle"].as_str().unwrap());
-        assert_eq!(ChatGrants::text(&grants, "stock:settings", text).unwrap(), "I answer in haiku.");
-        assert!(ChatGrants::text(&grants, "stock:settings", other).is_err(), "not text");
-        assert!(ChatGrants::text(&grants, "chat#alpha", text).is_err(), "picked on another screen");
-        assert!(ChatGrants::text(&grants, "stock:settings", &soul.to_string_lossy()).is_err(), "a path is no handle");
+        let given = ChatGrants::grant(
+            &grants,
+            "stock:settings",
+            vec![described(&soul), described(&binary)],
+        );
+        let (text, other) = (
+            given[0]["handle"].as_str().unwrap(),
+            given[1]["handle"].as_str().unwrap(),
+        );
+        assert_eq!(
+            ChatGrants::text(&grants, "stock:settings", text).unwrap(),
+            "I answer in haiku."
+        );
+        assert!(
+            ChatGrants::text(&grants, "stock:settings", other).is_err(),
+            "not text"
+        );
+        assert!(
+            ChatGrants::text(&grants, "chat#alpha", text).is_err(),
+            "picked on another screen"
+        );
+        assert!(
+            ChatGrants::text(&grants, "stock:settings", &soul.to_string_lossy()).is_err(),
+            "a path is no handle"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

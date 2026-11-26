@@ -52,7 +52,8 @@ test("Settings > Bots asks for the list again when the core says a bot changed, 
     navigation: () => navigation,
     hosts: () => [],
     agentChoices: () => choices,
-    ask: async (kind) => { asked.push(kind); return { bots: [{ id: "b1", sourceProblems: asked.length > 1 ? {} : { telegram: "refused" } }] }; },
+    // The page also asks for the agents' models once; only its `bots.*` asks are counted.
+    ask: async (kind) => { if (kind.startsWith("bots.")) asked.push(kind); return { bots: [{ id: "b1", sourceProblems: asked.length > 1 ? {} : { telegram: "refused" } }] }; },
     chatBroadcasts: () => broadcasts,
   };
   const tell = (message) => {

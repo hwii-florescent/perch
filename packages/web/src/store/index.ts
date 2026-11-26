@@ -1065,8 +1065,9 @@ export const usePerchStore = create<PerchState>((set, get) => ({
     const newHostId = s?.hostId ?? "local";
     // Opening a session from *anywhere* (sidebar row, tab, Navigator, mobile
     // switcher, toast) re-scopes the nav onto that session's host + project.
-    // A Quickchat is no project: it keeps whichever project was active.
-    const quickchat = !!s && isQuickchatId(get(), s.projectId);
+    // A Quickchat is no project: it keeps whichever project was active. Neither is a bot's home, whose Project the core
+    // lists to no one (its lead is in the sidebar's Bots group).
+    const quickchat = !!s && (isQuickchatId(get(), s.projectId) || (!!s.botName && !get().workspaceProjects.some((project) => project.id === s.projectId)));
     const newProject = quickchat ? get().activeProject : s?.cwd ? { hostId: newHostId, cwd: s.cwd } : get().activeProject;
     const stableProjectId = quickchat ? get().activeProjectId : s?.projectId ?? get().workspaceProjects.find(
       (project) => project.hostId === newHostId && project.path === s?.cwd,

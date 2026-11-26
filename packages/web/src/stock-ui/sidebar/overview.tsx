@@ -73,7 +73,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   const nav = useNavigation({ showTerminals, sortByAttention: attentionSort });
   const hosts = useHosts();
   const adding = useAddProject();
-  const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, activeWorkspaceId, activeSessionId: sessionId } = nav;
+  const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], activeWorkspaceId, activeSessionId: sessionId } = nav;
   const showNestHints = nav.shortcuts;
 
   // Which host the Add project dialog registers on; starts as the active one.
@@ -463,6 +463,30 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
     );
   })();
 
+  // After Quickchat: one row per bot, its lead, which opens its chat. Bots are managed in Settings > Bots.
+  const botsKey = `bots:${activeHostId}`;
+  const botsSection = bots.length > 0 && (
+    <div className="flex flex-col gap-[2px]" data-testid="workspace-bots">
+      <div className="group/ph flex items-stretch rounded-ui hover:bg-surface-1">
+        <button
+          type="button"
+          className="flex min-h-8 flex-1 cursor-pointer items-center gap-[0.35rem] rounded-ui py-1 pr-[0.55rem] pl-[0.75rem] text-left text-[14px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:pl-4 min-[701px]:text-[0.62rem] min-[701px]:tracking-[0.045em] min-[701px]:uppercase"
+          data-testid="workspace-bots-collapse"
+          aria-expanded={!collapsed.includes(botsKey)}
+          onClick={() => toggleCollapsed(botsKey)}
+        >
+          Bots
+          <Chevron open={!collapsed.includes(botsKey)} />
+        </button>
+      </div>
+      {!collapsed.includes(botsKey) && (
+        <div className="flex flex-col gap-[2px] pt-[2px] pr-[0.3rem] pl-[0.4rem]">
+          {sessionList(bots, "bots", "tree")}
+        </div>
+      )}
+    </div>
+  );
+
   function renderWorkspace(project: ProjectInfo, workspace: WorkspaceInfo): ReactElement {
     const workspaceActive = workspace.id === activeWorkspaceId;
     return (
@@ -807,6 +831,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
         {organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : <>
           {shownProjects.map(renderProject)}
           {chatsSection}
+          {botsSection}
         </>}
       </div>
       {menu && <RowMenu {...menu} onClose={() => setMenu(null)} />}

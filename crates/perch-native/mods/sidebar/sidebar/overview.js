@@ -57,7 +57,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     const nav = useNavigation({ showTerminals, sortByAttention: attentionSort });
     const hosts = useHosts();
     const adding = useAddProject();
-    const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, activeWorkspaceId, activeSessionId: sessionId } = nav;
+    const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], activeWorkspaceId, activeSessionId: sessionId } = nav;
     const showNestHints = nav.shortcuts;
     // Which host the Add project dialog registers on; starts as the active one.
     const [addHostId, setAddHostId] = useState(activeHostId);
@@ -505,6 +505,32 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             ]
         }));
     })();
+    // After Quickchat: one row per bot, its lead, which opens its chat. Bots are managed in Settings > Bots.
+    const botsKey = `bots:${activeHostId}`;
+    const botsSection = bots.length > 0 && (_jsxs("div", {
+        className: "flex flex-col gap-[2px]",
+        "data-testid": "workspace-bots",
+        children: [
+            _jsx("div", {
+                className: "group/ph flex items-stretch rounded-ui hover:bg-surface-1",
+                children: _jsxs("button", {
+                    type: "button",
+                    className: "flex min-h-8 flex-1 cursor-pointer items-center gap-[0.35rem] rounded-ui py-1 pr-[0.55rem] pl-[0.75rem] text-left text-[14px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:pl-4 min-[701px]:text-[0.62rem] min-[701px]:tracking-[0.045em] min-[701px]:uppercase",
+                    "data-testid": "workspace-bots-collapse",
+                    "aria-expanded": !collapsed.includes(botsKey),
+                    onClick: () => toggleCollapsed(botsKey),
+                    children: [
+                        "Bots",
+                        _jsx(Chevron, { open: !collapsed.includes(botsKey) })
+                    ]
+                })
+            }),
+            !collapsed.includes(botsKey) && (_jsx("div", {
+                className: "flex flex-col gap-[2px] pt-[2px] pr-[0.3rem] pl-[0.4rem]",
+                children: sessionList(bots, "bots", "tree")
+            }))
+        ]
+    }));
     function renderWorkspace(project, workspace) {
         const workspaceActive = workspace.id === activeWorkspaceId;
         return (_jsxs("div", {
@@ -930,7 +956,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             _jsx("div", {
                 className: "flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-[3px] py-[3px] [&>*]:shrink-0",
                 "data-testid": "project-list",
-                children: organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : _jsxs(_Fragment, { children: [shownProjects.map(renderProject), chatsSection] })
+                children: organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : _jsxs(_Fragment, { children: [shownProjects.map(renderProject), chatsSection, botsSection] })
             }),
             menu && _jsx(RowMenu, {
                 ...menu,
