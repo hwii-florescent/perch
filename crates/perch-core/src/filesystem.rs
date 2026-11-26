@@ -508,6 +508,8 @@ impl FileService {
         let mut examined = 0;
         let mut truncated = false;
         let started = std::time::Instant::now();
+        // Also polled between ignore rules, so one entry's matching cannot outlive the search.
+        let out_of_budget = || !current() || started.elapsed().as_secs() >= 2;
         // ponytail: bounded traversal (20k entries / 2s), not an index. A hit in the
         // unvisited rest of a huge workspace is missed; add an incremental index if
         // large workspaces need full search.
@@ -529,7 +531,12 @@ impl FileService {
             for entry in listing.entries {
                 examined += 1;
                 let is_dir = entry.kind == EntryKind::Directory;
-                if search::ignored(&ignores, &entry.path, is_dir) {
+                let Ok(hidden) = search::ignored(&ignores, &entry.path, is_dir, &out_of_budget)
+                else {
+                    truncated = true;
+                    break 'walk;
+                };
+                if hidden {
                 } else if is_dir {
                     if !matches!(
                         entry.name.as_str(),
@@ -551,7 +558,7 @@ impl FileService {
                         hits.push((score, entry));
                     }
                 }
-                if !current() || examined >= 20_000 || started.elapsed().as_secs() >= 2 {
+                if out_of_budget() || examined >= 20_000 {
                     truncated = true;
                     break 'walk;
                 }
