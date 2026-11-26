@@ -110,10 +110,19 @@ function TokenRow({ bot, source, slot, label, actions, disabled }) {
         ]
     });
 }
+/** The most a picked file may hold: what the longest soul or memory file can take (16,000 characters of up to four
+ * bytes each), as the native window reads it. */
+const PICKED_TEXT_BYTES = 64_000;
 /** A button that opens the system's Open panel for one Markdown file (a file input, as the chat's attach does), and
- * hands on the text the client read from it: Import... for SOUL.md, Browse... for MEMORY.md. No path is typed. */
-function PickText({ label, testId, disabled, onText }) {
+ * hands on the text the client read from it: Import... for SOUL.md, Browse... for MEMORY.md. No path is typed. A file
+ * that cannot be read as text says why (`onError`), beside the control. */
+function PickText({ label, testId, disabled, onText, onError }) {
     const picker = useRef(null);
+    const read = (chosen) => {
+        if (chosen.size > PICKED_TEXT_BYTES)
+            return onError("The file is too long to read as text here.");
+        void chosen.text().then(onText, (error) => onError(error instanceof Error ? error.message : String(error || "Perch could not read the file.")));
+    };
     return _jsxs(_Fragment, { children: [_jsx("input", {
                 ref: picker,
                 type: "file",
@@ -121,7 +130,7 @@ function PickText({ label, testId, disabled, onText }) {
                 hidden: true,
                 "data-testid": `${testId}-input`,
                 onChange: (event) => { const chosen = event.target.files?.[0]; event.target.value = ""; if (chosen)
-                    void chosen.text().then(onText); }
+                    read(chosen); }
             }), _jsx("button", {
                 type: "button",
                 className: small(),
@@ -325,7 +334,8 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                                     label: "Import\u2026",
                                     testId: "bot-soul-import",
                                     disabled: !connected,
-                                    onText: importText("soul")
+                                    onText: importText("soul"),
+                                    onError: setHomeNote
                                 })
                             ]
                         }), _jsx(SettingRow, {
@@ -336,7 +346,8 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                                 label: "Browse\u2026",
                                 testId: "bot-memory-browse",
                                 disabled: !connected,
-                                onText: importText("memory")
+                                onText: importText("memory"),
+                                onError: setHomeNote
                             })
                         }), homeNote && _jsx("p", {
                             className: cn(muted, "text-red"),

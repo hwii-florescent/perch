@@ -252,11 +252,36 @@ struct ChatGrants {
     seq: u64,
 }
 
-/// One file a person gave a screen: the screen's key (`chat#<session>`), where the file is, and when.
+/// One file a person gave a screen: the screen's key (`chat#<session>`), where the file is, which file it was then
+/// (`file_identity`; none when it was no regular file), and when.
 struct ChatGrant {
     screen: String,
     path: std::path::PathBuf,
+    identity: Option<(u64, u64)>,
     at: std::time::Instant,
+}
+
+/// Which file `meta` is (device and inode): a file read later must be the one the person chose, not one put at
+/// its path since, a link's target included. None for anything but a regular file.
+#[cfg(unix)]
+fn file_identity(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    meta.is_file().then(|| (meta.dev(), meta.ino()))
+}
+
+// ponytail: no inode off Unix, so a file replaced there between pick and read is not caught; use the file index.
+#[cfg(not(unix))]
+fn file_identity(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    meta.is_file().then_some((0, 0))
+}
+
+/// The files a picker answer gives: the first alone when the input takes one (Settings > Bots' Import... and
+/// Browse...), as a browser's single-file input does.
+fn picked_paths(mut paths: Vec<String>, multiple: bool) -> Vec<String> {
+    if !multiple {
+        paths.truncate(1);
+    }
+    paths
 }
 
 impl ChatGrants {
@@ -278,11 +303,16 @@ impl ChatGrants {
                 grants.seq += 1;
                 let handle = format!("perch-file:{}", grants.seq);
                 let path = std::path::PathBuf::from(path.as_str().unwrap_or_default());
+                let identity = std::fs::metadata(&path)
+                    .ok()
+                    .as_ref()
+                    .and_then(file_identity);
                 grants.by_handle.insert(
                     handle.clone(),
                     ChatGrant {
                         screen: screen.to_string(),
                         path,
+                        identity,
                         at: std::time::Instant::now(),
                     },
                 );
@@ -319,14 +349,15 @@ impl ChatGrants {
 impl ChatGrants {
     /// The text of the file behind `handle` when screen `screen` was given it and it has not expired: a page's
     /// `File.text()` for a file the person picked (Settings > Bots' Import... and Browse...). UTF-8, at most
-    /// `PICKED_TEXT_BYTES`; anything else is refused, naked paths included.
+    /// `PICKED_TEXT_BYTES`, and the very file picked: one replaced at its path since (or a link moved) is refused,
+    /// as is anything else, naked paths included.
     fn text(
         grants: &std::sync::Mutex<Self>,
         screen: &str,
         handle: &str,
     ) -> Result<String, HostError> {
         use std::io::Read;
-        let path = {
+        let (path, identity) = {
             let grants = grants
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -334,17 +365,30 @@ impl ChatGrants {
                 .by_handle
                 .get(handle)
                 .filter(|grant| grant.screen == screen && grant.at.elapsed() < CHAT_GRANT_TTL)
-                .map(|grant| grant.path.clone())
+                .map(|grant| (grant.path.clone(), grant.identity))
                 .ok_or_else(|| {
                     HostError::new(
                         "This file was not picked on this screen, or that was too long ago.",
                     )
                 })?
         };
+        let unreadable = |error: std::io::Error| {
+            HostError::new(format!("Perch could not read the file: {error}"))
+        };
+        let file = std::fs::File::open(&path).map_err(unreadable)?;
+        // The open file is checked, not the path: what is read is what was picked.
+        let Some(identity) = identity else {
+            return Err(HostError::new("That is not a file Perch can read as text."));
+        };
+        if file.metadata().ok().as_ref().and_then(file_identity) != Some(identity) {
+            return Err(HostError::new(
+                "The file changed after you picked it. Pick it again.",
+            ));
+        }
         let mut bytes = Vec::new();
-        std::fs::File::open(&path)
-            .and_then(|file| file.take(PICKED_TEXT_BYTES + 1).read_to_end(&mut bytes))
-            .map_err(|error| HostError::new(format!("Perch could not read the file: {error}")))?;
+        file.take(PICKED_TEXT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
         if bytes.len() as u64 > PICKED_TEXT_BYTES {
             return Err(HostError::new("The file is too long to read as text here."));
         }
@@ -1026,7 +1070,9 @@ impl Perch {
             })
             // A file input's `click()` (`chooseFiles` in `renderer.mjs`): the system's open panel, the files the person
             // chose as `File`s (an empty list when they cancel). A test answers through the asker instead of opening one.
-            .async_function("chatPickFiles", move |_| {
+            .async_function("chatPickFiles", move |args| {
+                // A file input with `multiple` takes several, as the chat's does; any other takes one.
+                let multiple = matches!(args.get(0).map(from_host), Some(Value::Bool(true)));
                 // A page's file input opens only on the person's click or key; so does the panel.
                 if !matches!(gpui_shell::gesture::current(), Some(gpui_shell::gesture::Gesture::Key(_) | gpui_shell::gesture::Gesture::Press)) {
                     return Err(HostError::new(NO_GESTURE));
@@ -1046,8 +1092,8 @@ impl Perch {
                             cx.prompt_for_paths(gpui::PathPromptOptions {
                                 files: true,
                                 directories: false,
-                                multiple: true,
-                                prompt: Some("Attach".into()),
+                                multiple,
+                                prompt: Some(if multiple { "Attach" } else { "Open" }.into()),
                             })
                         })
                         .ok_or_else(|| HostError::new("No app to open the file picker in."))?,
@@ -1068,7 +1114,7 @@ impl Perch {
                             Err(_) => vec![],
                         },
                     };
-                    let files: Vec<Value> = paths
+                    let files: Vec<Value> = picked_paths(paths, multiple)
                         .iter()
                         .map(|p| super::chat_files::described(std::path::Path::new(p), Some(&previews)))
                         .collect();
@@ -3744,6 +3790,63 @@ mod tests {
             ChatGrants::text(&grants, "stock:settings", &soul.to_string_lossy()).is_err(),
             "a path is no handle"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file picked on a screen, as the picker's answer is described (`chat_files::described`), reads only while it
+    /// is the file picked: replaced at its path, or a link moved to another file, it is refused; a single-file
+    /// input takes the first of several answered.
+    #[test]
+    fn a_picked_file_reads_only_while_it_is_the_one_picked() {
+        let dir = std::env::temp_dir().join(format!("perch-pinned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (soul, other, link) = (
+            dir.join("SOUL.md"),
+            dir.join("secret.md"),
+            dir.join("link.md"),
+        );
+        std::fs::write(&soul, "I answer in haiku.").unwrap();
+        std::fs::write(&other, "not picked").unwrap();
+        std::os::unix::fs::symlink(&soul, &link).unwrap();
+        let picked = picked_paths(
+            vec![
+                soul.to_string_lossy().into_owned(),
+                other.to_string_lossy().into_owned(),
+            ],
+            false,
+        );
+        assert_eq!(picked.len(), 1, "a single-file input takes one");
+        let grants = std::sync::Mutex::new(ChatGrants::default());
+        let files = [&soul, &link, &dir]
+            .iter()
+            .map(|p| super::super::chat_files::described(p, None))
+            .collect();
+        let given = ChatGrants::grant(&grants, "stock:settings", files);
+        let handle = |i: usize| given[i]["handle"].as_str().unwrap().to_string();
+        assert_eq!(
+            ChatGrants::text(&grants, "stock:settings", &handle(0)).unwrap(),
+            "I answer in haiku."
+        );
+        assert_eq!(
+            ChatGrants::text(&grants, "stock:settings", &handle(1)).unwrap(),
+            "I answer in haiku."
+        );
+        assert!(
+            ChatGrants::text(&grants, "stock:settings", &handle(2)).is_err(),
+            "a folder is no text"
+        );
+        // The link now points at another file: refused, not followed to it.
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        let moved = ChatGrants::text(&grants, "stock:settings", &handle(1)).unwrap_err();
+        assert!(
+            moved.to_string().contains("changed after you picked it"),
+            "{moved}"
+        );
+        // The picked file replaced by another at its path: refused.
+        std::fs::rename(&other, &soul).unwrap();
+        assert!(ChatGrants::text(&grants, "stock:settings", &handle(0)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

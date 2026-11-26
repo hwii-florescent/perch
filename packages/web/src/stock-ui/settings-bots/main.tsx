@@ -81,13 +81,22 @@ function TokenRow({ bot, source, slot, label, actions, disabled }: { bot: Settin
   </SettingRow>;
 }
 
+/** The most a picked file may hold: what the longest soul or memory file can take (16,000 characters of up to four
+ * bytes each), as the native window reads it. */
+const PICKED_TEXT_BYTES = 64_000;
+
 /** A button that opens the system's Open panel for one Markdown file (a file input, as the chat's attach does), and
- * hands on the text the client read from it: Import... for SOUL.md, Browse... for MEMORY.md. No path is typed. */
-function PickText({ label, testId, disabled, onText }: { label: string; testId: string; disabled: boolean; onText: (text: string) => void }) {
+ * hands on the text the client read from it: Import... for SOUL.md, Browse... for MEMORY.md. No path is typed. A file
+ * that cannot be read as text says why (`onError`), beside the control. */
+function PickText({ label, testId, disabled, onText, onError }: { label: string; testId: string; disabled: boolean; onText: (text: string) => void; onError: (why: string) => void }) {
   const picker = useRef<HTMLInputElement>(null);
+  const read = (chosen: File) => {
+    if (chosen.size > PICKED_TEXT_BYTES) return onError("The file is too long to read as text here.");
+    void chosen.text().then(onText, (error: unknown) => onError(error instanceof Error ? error.message : String(error || "Perch could not read the file.")));
+  };
   return <>
     <input ref={picker} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden data-testid={`${testId}-input`}
-      onChange={(event) => { const chosen = event.target.files?.[0]; event.target.value = ""; if (chosen) void chosen.text().then(onText); }} />
+      onChange={(event) => { const chosen = event.target.files?.[0]; event.target.value = ""; if (chosen) read(chosen); }} />
     <button type="button" className={small()} data-testid={testId} disabled={disabled} onClick={() => picker.current?.click()}>{label}</button>
   </>;
 }
@@ -179,10 +188,10 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
       {saved?.memoryId ? <>
         <SettingRow testId="bot-soul" title="Soul" description={`Who the bot is: SOUL.md in ${saved.home ?? "its home folder"}. You write it; the bot changes it only when you ask.`}>
           <button type="button" className={small()} data-testid="bot-soul-edit" onClick={() => setOpen(true)}>Edit</button>
-          {actions.importFile && <PickText label="Import…" testId="bot-soul-import" disabled={!connected} onText={importText("soul")} />}
+          {actions.importFile && <PickText label="Import…" testId="bot-soul-import" disabled={!connected} onText={importText("soul")} onError={setHomeNote} />}
         </SettingRow>
         <SettingRow testId="bot-memory" title="Memory" description="What it remembers: MEMORY.md, one dated line per fact, given to it as data at the start of each session. The bot keeps it; Browse… preloads it from a .md file.">
-          {actions.importFile && <PickText label="Browse…" testId="bot-memory-browse" disabled={!connected} onText={importText("memory")} />}
+          {actions.importFile && <PickText label="Browse…" testId="bot-memory-browse" disabled={!connected} onText={importText("memory")} onError={setHomeNote} />}
         </SettingRow>
         {homeNote && <p className={cn(muted, "text-red")} role="alert" data-testid="bot-home-error">{homeNote}</p>}
       </> : <SettingRow title="Soul" description="Save the bot first: its home folder, with SOUL.md and MEMORY.md, is made then." />}

@@ -10382,7 +10382,7 @@ function F2(n, a, i = {}) {
     G() && (Se.flushPassiveEffects(), Se.flushSyncWork(), b() !== y && (y = b(), p.document_events = Sp(r)));
   };
   r.afterCommit = z, r.chooseFiles = (h) => {
-    h.props.disabled || Promise.resolve(r.perch?.pickFiles?.()).then((x) => {
+    h.props.disabled || Promise.resolve(r.perch?.pickFiles?.(!!h.props.multiple)).then((x) => {
       if (!(!x?.length || !G())) {
         h.picked = x;
         try {

@@ -183,6 +183,20 @@ it("the form offers the agent's models with free text, its efforts only when it 
   expect(importFile).toHaveBeenLastCalledWith("b1", "memory", "2026-11-26: a fact.");
   expect(t.q("bot-home-error")?.textContent).toContain("longer than");
   expect(t.q("bot-memory-open")).toBeNull();
+  // A file the client cannot read says why beside the control, and nothing is sent.
+  const sent = importFile.mock.calls.length;
+  const unreadable = t.q("bot-soul-import-input") as HTMLInputElement;
+  const broken = new File(["x"], "soul.md");
+  broken.text = () => Promise.reject(new Error("The file changed after you picked it. Pick it again."));
+  await act(async () => {
+    Object.defineProperty(unreadable, "files", { configurable: true, value: [broken] });
+    unreadable.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  expect(t.q("bot-home-error")?.textContent).toContain("changed after you picked it");
+  await act(async () => { choose(t.q("bot-memory-browse-input") as HTMLInputElement, "x".repeat(64_001)); await new Promise((r) => setTimeout(r, 0)); });
+  expect(t.q("bot-home-error")?.textContent).toContain("too long");
+  expect(importFile.mock.calls.length).toBe(sent);
   t.done();
   // A core without homes offers neither, even for a bot that has a home.
   const pi = mount({ bots: [bot({ agent: "pi", memoryId: "bot:triage" })], efforts: { claude: ["low"] } });

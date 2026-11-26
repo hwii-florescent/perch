@@ -263,7 +263,8 @@ export function mount(perch, Component, options = {}) {
    * `File`s in `target.files`. Nothing chosen, or the screen gone meanwhile, fires nothing. */
   document.chooseFiles = (input) => {
     if (input.props.disabled) return;
-    Promise.resolve(document.perch?.pickFiles?.()).then((files) => {
+    // A single-file input (no `multiple`) gets one file, as in a browser.
+    Promise.resolve(document.perch?.pickFiles?.(!!input.props.multiple)).then((files) => {
       if (!files?.length || !alive()) return;
       input.picked = files;
       try { handle.dispatch(input, "change", {}); } finally { delete input.picked; }
