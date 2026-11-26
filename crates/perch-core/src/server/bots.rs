@@ -3458,6 +3458,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
+    /// The ordinary Resume agent and Retry of a bot lead's terminal never launch or wake its agent: only Start does,
+    /// with its memory first. Nothing is registered for the refused open.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_terminal_never_starts_its_agent() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Asleep", "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let lead = start_with(&app, &id, |_, _| Ok(())).unwrap();
+        let refused = core
+            .ask(
+                json!({"type": "agent.terminal.open", "requestId": "view-1", "sessionId": lead,
+                       "providerId": "claude", "viewId": "view-1", "cols": 80, "rows": 24}),
+                "error",
+            )
+            .await;
+        assert!(
+            refused.to_string().contains("Start in Settings > Bots"),
+            "{refused}"
+        );
+        let key = key_of(&app, &lead, "claude").unwrap();
+        assert!(
+            app.agent_runtime.snapshot(&key).is_err(),
+            "nothing registered"
+        );
+        assert!(app.agent_terminals.runtime_identity(&lead).is_none());
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
     /// A bot's own token never reaches its agent from its home: Soul > Edit and the bot's own memory writes refuse
     /// it, and one put into its files outside Perch is taken out of its rules and its first message.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -14,6 +14,10 @@
 use super::*;
 use agents::lifecycle_control_key;
 
+/// Why a bot's lead is not started from its terminal.
+pub(super) const BOT_LEAD_STARTS_IN_SETTINGS: &str =
+    "This is a bot's session: start it with Start in Settings > Bots, which gives it its memory first.";
+
 /// Resolve the durable session and provider identity before touching a PTY.
 /// Serialize first allocation across connections; a live process always keeps
 /// its existing continuation identity, even if another view has stale state.
@@ -42,7 +46,7 @@ fn open_agent_terminal(
         "persistent agent views are not supported by this remote host"
     );
     let client = connection_client_identity(state).map_err(anyhow::Error::msg)?;
-    let (registration, cwd, extra_args, resume_existing) = {
+    let (registration, cwd, extra_args, resume_existing, bot_lead) = {
         let _guard = state.app.foundation_lock.lock().unwrap();
         let row = state
             .app
@@ -67,6 +71,16 @@ fn open_agent_terminal(
             .get(provider_id)
             .ok_or_else(|| anyhow::anyhow!("unknown provider {provider_id}"))?;
         let live = state.app.agent_runtime.runtime(&key);
+        // A bot's lead starts only through its bot's Start, which gives its agent its memory first
+        // (`server/bots.rs`): here it is attached to while its agent runs, never launched or woken.
+        let bot_lead = state.app.db.bot_for_lead(session_id)?.is_some();
+        anyhow::ensure!(
+            !bot_lead
+                || live.is_some()
+                || crate::daemon::session_state(&crate::agent_runtime::terminal_key(&key))
+                    == crate::daemon::RuntimeState::Alive,
+            BOT_LEAD_STARTS_IN_SETTINGS
+        );
         if live.is_none() && row.cli_provider_id.as_deref() != Some(provider_id) {
             let (_, preferences) = state.app.db.provider_preferences()?;
             anyhow::ensure!(
@@ -191,7 +205,7 @@ fn open_agent_terminal(
                 .set_cli_title(session_id, title.as_deref().unwrap_or("Terminal"))?;
         }
         persist_agent_runtime(&state.app, &key)?;
-        (registration, row.cwd, extra, resume)
+        (registration, row.cwd, extra, resume, bot_lead)
     };
     let key = registration.key.clone();
     // Serializes opens/releases on this connection. The host spawn reservation
@@ -260,6 +274,9 @@ fn open_agent_terminal(
     // recorded provider session; it never falls back to a fresh one, so an
     // attach either restores the same conversation or fails loudly.
     let result = match result {
+        Err(crate::agent_runtime::RuntimeAdapterError::RequiresWake(_)) if bot_lead => {
+            return Err(anyhow::anyhow!(BOT_LEAD_STARTS_IN_SETTINGS));
+        }
         Err(crate::agent_runtime::RuntimeAdapterError::RequiresWake(_)) => {
             let (on_data, on_exit) = listeners();
             let woken = state.app.agent_runtime.wake_cli_with_args(
