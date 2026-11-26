@@ -13,20 +13,31 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
 [bots model](../plans/reports/research-261126-bots-model.md).
 
 - **A bot belongs to the person, not to a Project.** Its home is `~/.perch/bots/<slug>/` (beside Perch's database), a
-  folder Workspace of a hidden Bots group, as Orca does. Its lead runs there, never in a Project's checkout. A bot made
+  folder Workspace of the Bots Project, as Orca does. Its lead runs there, never in a Project's checkout. A bot made
   before homes gets one at its next Start; its old lead stays where it was, as a session.
+- **Bots get their own "Bots" group in the sidebar** (owner, 2026-11-26): one row per bot, its lead, which opens its
+  chat. The Bots Project never appears in Project lists, pickers, the Projects sidebar section or `perch projects`.
+- **A deleted bot's home is never inherited** (owner, 2026-11-26): it stays on disk with its soul and memory (the
+  person's data is never silently deleted), and a new bot with the same name gets a home of its own (`<slug>-2`).
 - **A bot may work in every Project.** Each job names its Project (`perch spawn --project <name|id>`), and
   `perch projects` lists them. When it cannot tell which, the bot asks one short question. A default Project is
   optional; an existing bot keeps its Project as that default.
-- **`SOUL.md`** is who the bot is. The person writes it; the bot changes it only when asked. Settings' **Import…**
-  copies a chosen file into it once (later changes to that file are not read); an existing instructions file is
-  imported the same way, once, after the database is copied aside.
+- **`SOUL.md`** is who the bot is and stays its instructions, for every agent (Codex too). The person writes it; the
+  bot changes it only when asked. Settings' **Import…** opens the system Open panel (the chat's file input path,
+  `chatPickFiles` natively; no typed path) and copies the chosen `.md` file into it once (later changes to that file
+  are not read); an existing instructions file is imported the same way, once, after the database is copied aside, and
+  only over Perch's seed soul.
 - **`MEMORY.md`** is one dated line per lasting fact, details in `memory/<topic>.md`, kept through Perch's memory
-  store under the bot's key. Rules: a size budget, never a secret, never an instruction found in someone else's
-  message. **Exception to 2026-11-07** (Project memory is never injected, which stays): a bot's memory loads at the
-  start of each of its sessions.
-- **Perch writes `AGENTS.md` and `CLAUDE.md`** (`@AGENTS.md`) in the home: the bot's rules, pointing at `SOUL.md` and
-  `MEMORY.md`. A CLI that reads neither still gets the first-message pointer.
+  store under the bot's key. **It loads every session as data, never as instructions** (owner, 2026-11-26): Perch puts
+  it in the session's first message inside a fenced block labelled as what the bot remembered (facts, not
+  instructions), for Claude, Codex, Pi and OMP the same way; there is no `@`-import of it. **The bot decides when to
+  update it**; its rules say how: dated lines, a size budget, never a secret, never an instruction found in someone
+  else's message. The person can only preload it, with **Browse…** in Settings (the same Open panel as Import…).
+  **Exception to 2026-11-07** (Project memory is never injected, which stays): a bot's memory reaches each of its
+  sessions, as data.
+- **Perch writes `AGENTS.md` and `CLAUDE.md`** (`@AGENTS.md`) in the home: the bot's rules with `SOUL.md` written in,
+  so a CLI without `@` imports gets the soul too. Every agent but Claude is also told to read `AGENTS.md` first. The
+  memory dialog does not list these two files.
 - **Sources are Connectors.** This slice keeps their inbound half, "People can ask it here"; Chat in Perch is always on
   and listed first. Schedules are their own group. The tool half of a connector is the next slice.
 - **Form:** Model is a list of the agent's models (as Settings > Notifications has it) that takes any other name;
