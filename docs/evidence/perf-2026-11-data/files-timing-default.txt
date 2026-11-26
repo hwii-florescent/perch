@@ -1,0 +1,11 @@
+ 7:58  up 16 days, 23:48, 1 user, load averages: 3.77 2.99 3.23
+
+    Finished `release` profile [optimized] target(s) in 0.34s
+     Running tests/files_timing.rs (target/release/deps/files_timing-14bc1781328c26da)
+tree 1000 files: script renders 2, script time 12.705208ms (slowest 11.972208ms), materialize time 10.852251ms
+tree 1000 files: first draw 101.090917ms (1 frames); 30 wheel steps, mean 16.462962ms, median 6.838458ms, worst 54.138292ms; RSS 91 -> 121 MB
+tree 5000 files: script renders 2, script time 15.835876ms (slowest 12.555792ms), materialize time 2.057207ms
+tree 5000 files: first draw 61.8205ms (1 frames); 30 wheel steps, mean 17.629108ms, median 7.252833ms, worst 85.006042ms; RSS 152 -> 167 MB
+editor 1000 lines: open to editor 31.28575ms (1 frames); 30 keys, mean 1.657345ms, median 891.125µs, worst 11.984208ms per key and frame; RSS 176 -> 206 -> 206 MB
+editor 10000 lines: open to editor 16.526ms (1 frames); 30 keys, mean 3.370076ms, median 2.825417ms, worst 9.437167ms per key and frame; RSS 206 -> 214 -> 223 MB
+files timing: ok (held to twice the budgets; PERCH_BUDGET_STRICT=1 holds them exactly)

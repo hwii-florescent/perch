@@ -1,0 +1,22 @@
+ 7:39  up 16 days, 23:30, 1 user, load averages: 2.04 3.04 3.34
+warning: field `panel` is never read
+   --> crates/perch-native/src/diff/element.rs:166:5
+    |
+165 | struct Colors {
+    |        ------ field in this struct
+166 |     panel: Hsla,
+    |     ^^^^^
+    |
+    = note: `Colors` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `perch-native` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.34s
+     Running tests/files_timing.rs (target/release/deps/files_timing-14bc1781328c26da)
+tree 1000 files: script renders 2, script time 12.803876ms (slowest 12.080584ms), materialize time 124.466626ms
+tree 1000 files: first draw 216.757376ms (1 frames); 30 wheel steps, mean 17.562297ms, median 8.106708ms, worst 58.228791ms; RSS 91 -> 122 MB
+
+thread 'main' (113706961) panicked at crates/perch-native/tests/files_timing.rs:203:9:
+tree 1000: wheel step: 17.562297ms, budget 16ms (held to 16ms)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+error: test failed, to rerun pass `-p perch-native --test files_timing`

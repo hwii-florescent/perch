@@ -274,6 +274,7 @@ Use these IDs in tests and release evidence. Prefer existing tests/helpers and e
 ## 8. Performance gate
 
 Full proposed budgets/methodology are in PRODUCT-STRATEGY section 18. They are targets, not measurements or advertising copy.
+The latest measurements, including what they leave open, are in [evidence/perf-2026-11.md](evidence/perf-2026-11.md).
 
 Minimum release evidence:
 
@@ -281,7 +282,7 @@ Minimum release evidence:
 - [ ] Aggregate owned-process memory and idle CPU for 0/1/5/20 terminals, with workload/scrollback recorded.
 - [ ] Local echo and under-load response distribution; parser time distinguished from actual display timing.
 - [ ] ASCII/ANSI throughput, queue depth, retention/gap behavior and no-viewer capture.
-- [ ] Project/tree/file/Git timings on defined repositories.
+- [x] Project/tree/file/Git timings on defined repositories ([evidence](evidence/perf-2026-11.md)).
 - [ ] Real remote reconnect and echo overhead with RTT recorded.
 - [ ] Comparison with the pre-change baseline; no unexplained regressions.
 

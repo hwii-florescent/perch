@@ -1,0 +1,29 @@
+{
+  "environment": {
+    "date": "2026-11-24T11:53:06.226Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "3.22 3.84 3.64",
+    "node": "v26.10.0"
+  },
+  "vt": {
+    "ascii": [
+      "file 67108900 bytes, 100x30, chunks of 32768 bytes",
+      "perchd Screen::process: 802.4 MiB/s (median of 3, 0.080 s)",
+      "client Vt::write: 775.4 MiB/s (median of 3, 0.083 s)",
+      "client Vt::write + frame per chunk: 284.9 MiB/s (median of 3, 0.225 s)",
+      "client Vt::frame after a chunk: n=2049 min=0.056 p50=0.067 p95=0.073 p99=0.075 max=0.098 ms"
+    ],
+    "ansi": [
+      "file 16777241 bytes, 100x30, chunks of 32768 bytes",
+      "perchd Screen::process: 213.1 MiB/s (median of 3, 0.075 s)",
+      "client Vt::write: 216.5 MiB/s (median of 3, 0.074 s)",
+      "client Vt::write + frame per chunk: 140.2 MiB/s (median of 3, 0.114 s)",
+      "client Vt::frame after a chunk: n=513 min=0.066 p50=0.071 p95=0.076 p99=0.078 max=0.086 ms"
+    ]
+  }
+}

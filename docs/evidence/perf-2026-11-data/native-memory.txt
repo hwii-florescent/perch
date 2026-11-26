@@ -1,0 +1,63 @@
+ 7:41  up 16 days, 23:31, 1 user, load averages: 2.14 2.84 3.24
+Tue Nov 24 07:41:04 EST 2026 machine: Mac16,8 Apple M4 Pro, 24 GB, macOS 27.2
+display: 3024 x 1964 Retina
+console locked: Yes
+frontmost at start: "loginwindow" ASN:0x0-0x1001: (in front) 
+scratch: /private/var/folders/8v/yf5khj_1561gf2c40xsrz7r40000gn/T/perch-measure.U3Zeb3
+binary sizes (bytes): 57032608 examples/measure_offscreen;26210432 perch-core;
+== native client (headless core + daemon)
+  workspaces: tree 25073175-bce4-499f-ad4a-26b3e19a4ea2, code 90735a70-831a-42b9-9a64-c3e6d0c23a42; page http://127.0.0.1:50349/page.html
+- native state a hidden=offscreen
+  native a hidden=offscreen samples: 89.5 85.5 84.8 MB
+    measure_offscreen [36831] 84.8 MB: Malloc Small 45.3, Owned physical footprint (unmapped) (graphics) 22.4, IOAccelerator (graphics) 7.5
+- native state b hidden=offscreen
+  native b hidden=offscreen samples: 121.5 117.5 116.8 MB
+    measure_offscreen [38106] 116.8 MB: Malloc Small 62.6, Owned physical footprint (unmapped) (graphics) 34.4, IOAccelerator (graphics) 7.5
+- native state d hidden=offscreen
+  native d hidden=offscreen samples: 221.4 221.4 221.4 MB
+    measure_offscreen [39386] 221.4 MB: Owned physical footprint (unmapped) (graphics) 130.4, Malloc Small 64.1, IOAccelerator (graphics) 10.5
+- native state t hidden=offscreen
+  native t hidden=offscreen samples: 104.8 104.8 104.0 MB
+    measure_offscreen [41192] 104.0 MB: Malloc Small 68.5, Owned physical footprint (unmapped) (graphics) 18.4, IOAccelerator (graphics) 7.5
+- native state e hidden=offscreen
+  native e hidden=offscreen samples: 146.1 138.1 137.4 MB
+    measure_offscreen [42824] 137.4 MB: Malloc Small 99.6, Owned physical footprint (unmapped) (graphics) 18.4, IOAccelerator (graphics) 7.5
+- native state f hidden=offscreen
+  native f hidden=offscreen samples: 240.0 240.0 240.0 MB
+    measure_offscreen [44659] 240.0 MB: Owned physical footprint (unmapped) (graphics) 130.4, Malloc Small 83.3, IOAccelerator (graphics) 10.5
+- native state c hidden=offscreen
+  native c hidden=offscreen samples: 130.5 126.5 126.5 MB
+    measure_offscreen [46256] 126.5 MB: Malloc Small 86.7, Owned physical footprint (unmapped) (graphics) 18.4, IOAccelerator (graphics) 8.2
+- core and daemon footprint (native run, sessions idle)
+
+Physical footprint, MB, median of the samples
+state                     Tauri app  WebKit page   Tauri est.  native hid. native shown  native+coreest.-nat+core
+idle, nothing shown               -            -            -         85.5            -            -            -
+one terminal                      -            -            -        117.5            -            -            -
+four splits                       -            -            -        126.5            -            -            -
+one busy TUI                      -            -            -        221.4            -            -            -
+
+Tauri app: the real perch-desktop (hidden test window) plus its WebKit helpers, its core inside; only the
+idle state can be reached without an input event. WebKit page: the same page in headless WebKit (WebContent,
+GPU, Networking). Tauri est. = Tauri app idle + (WebKit page - WebKit page idle). native: perch-native alone;
+native+core adds the headless core it needs. est.-nat+core is Tauri est. minus native shown plus core.
+Headless core 16.1 MB and daemon 9.5 MB (native run, two idle sessions).
+
+frontmost app log:
+  07:41:04 start: "loginwindow" ASN:0x0-0x1001: (in front) 
+  07:41:07 native a hidden=offscreen launch: before=["loginwindow" ASN:0x0-0x1001: (in front) ] after=["loginwindow" ASN:0x0-0x1001: (in front) ]
+  07:41:22 native b hidden=offscreen launch: before=["loginwindow" ASN:0x0-0x1001: (in front) ] after=["loginwindow" ASN:0x0-0x1001: (in front) ]
+  07:41:37 native d hidden=offscreen launch: before=["loginwindow" ASN:0x0-0x1001: (in front) ] after=["loginwindow" ASN:0x0-0x1001: (in front) ]
+  07:41:52 native t hidden=offscreen launch: before=["loginwindow" ASN:0x0-0x1001: (in front) ] after=["loginwindow" ASN:0x0-0x1001: (in front) ]
+  07:42:07 native e hidden=offscreen launch: before=["loginwindow" ASN:0x0-0x1001: (in front) ] after=["loginwindow" ASN:0x0-0x1001: (in front) ]
+  07:42:22 native f hidden=offscreen launch: before=["loginwindow" ASN:0x0-0x1001: (in front) ] after=["loginwindow" ASN:0x0-0x1001: (in front) ]
+  07:42:38 native c hidden=offscreen launch: before=["loginwindow" ASN:0x0-0x1001: (in front) ] after=["loginwindow" ASN:0x0-0x1001: (in front) ]
+
+Budgets, native client, window hidden (median MB over state a of this run)
+state                                 measured                budget
+a idle (offscreen, not judged)         85.5 MB
+t files, 5,000 entries                +19.3 MB                +60 MB  ok
+e 10,000-line file open               +52.6 MB     +35 +1x15 view JS  OVER
+f review, 5,000 lines                +154.5 MB                +80 MB  OVER
+error: a memory budget is exceeded
+scratch kept at /private/var/folders/8v/yf5khj_1561gf2c40xsrz7r40000gn/T/perch-measure.U3Zeb3

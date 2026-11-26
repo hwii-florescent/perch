@@ -1,0 +1,276 @@
+{
+  "environment": {
+    "date": "2026-11-24T10:15:42.408Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "2.22 2.44 3.00",
+    "node": "v26.10.0"
+  },
+  "files": [
+    {
+      "repoTracked": 2594,
+      "label": "this repository",
+      "path": "<repository>",
+      "projectCreateMsCold": 47.103958000000006,
+      "workspaceSnapshotMs": {
+        "n": 20,
+        "min": 0.13,
+        "p50": 0.15,
+        "p95": 0.24,
+        "p99": 0.3,
+        "max": 0.3
+      },
+      "treeRootMs": {
+        "cold": 0.37,
+        "warm": {
+          "n": 30,
+          "min": 0.18,
+          "p50": 0.19,
+          "p95": 0.21,
+          "p99": 0.23,
+          "max": 0.23
+        }
+      },
+      "treeSubdirMs": {
+        "cold": 0.27,
+        "warm": {
+          "n": 30,
+          "min": 0.19,
+          "p50": 0.21,
+          "p95": 0.26,
+          "p99": 0.27,
+          "max": 0.27
+        }
+      },
+      "openBigTextFileMs": {
+        "cold": 1.01,
+        "warm": {
+          "n": 30,
+          "min": 0.33,
+          "p50": 0.36,
+          "p95": 0.39,
+          "p99": 0.39,
+          "max": 0.39
+        }
+      },
+      "fileOpened": "docs/TESTING.md",
+      "searchMs[TESTING]": {
+        "cold": 127.89,
+        "warm": {
+          "n": 30,
+          "min": 57.55,
+          "p50": 58.64,
+          "p95": 61.98,
+          "p99": 62.47,
+          "max": 62.47
+        }
+      },
+      "searchMs[termview]": {
+        "cold": 57.71,
+        "warm": {
+          "n": 30,
+          "min": 56.33,
+          "p50": 57.94,
+          "p95": 61.44,
+          "p99": 63.7,
+          "max": 63.7
+        }
+      },
+      "searchMs[vt.rs]": {
+        "cold": 58.28,
+        "warm": {
+          "n": 30,
+          "min": 56.86,
+          "p50": 59.91,
+          "p95": 87.38,
+          "p99": 93.64,
+          "max": 93.64
+        }
+      },
+      "searchMs[zzzz]": {
+        "cold": 78.83,
+        "warm": {
+          "n": 30,
+          "min": 56.86,
+          "p50": 69.73,
+          "p95": 82.64,
+          "p99": 84.76,
+          "max": 84.76
+        }
+      },
+      "searchHits": {
+        "TESTING": {
+          "entries": 200,
+          "truncated": true
+        },
+        "termview": {
+          "entries": 30,
+          "truncated": true
+        },
+        "vt.rs": {
+          "entries": 200,
+          "truncated": true
+        },
+        "zzzz": {
+          "entries": 5,
+          "truncated": true
+        }
+      },
+      "gitStatusMs": {
+        "cold": 145.16,
+        "warm": {
+          "n": 30,
+          "min": 137.62,
+          "p50": 139.31,
+          "p95": 151.15,
+          "p99": 154.32,
+          "max": 154.32
+        }
+      },
+      "gitStatusEntries": 7
+    },
+    {
+      "repoTracked": 12002,
+      "label": "generated 12002-file tree",
+      "path": "/private/var/folders/8v/yf5khj_1561gf2c40xsrz7r40000gn/T/perch-perf-gen-klGbSd",
+      "projectCreateMsCold": 79.76795800000036,
+      "workspaceSnapshotMs": {
+        "n": 20,
+        "min": 0.1,
+        "p50": 0.12,
+        "p95": 0.17,
+        "p99": 0.22,
+        "max": 0.22
+      },
+      "treeRootMs": {
+        "cold": 0.44,
+        "warm": {
+          "n": 30,
+          "min": 0.13,
+          "p50": 0.14,
+          "p95": 0.18,
+          "p99": 0.18,
+          "max": 0.18
+        }
+      },
+      "treeSubdirMs": {
+        "cold": 0.54,
+        "warm": {
+          "n": 30,
+          "min": 0.36,
+          "p50": 0.38,
+          "p95": 0.42,
+          "p99": 0.42,
+          "max": 0.42
+        }
+      },
+      "flatDirectory": {
+        "entriesInPage": 1000,
+        "truncated": true
+      },
+      "openBigTextFileMs": {
+        "cold": 0.53,
+        "warm": {
+          "n": 30,
+          "min": 0.48,
+          "p50": 0.49,
+          "p95": 0.64,
+          "p99": 1.01,
+          "max": 1.01
+        }
+      },
+      "fileOpened": "big-100k.txt",
+      "searchMs[file09999]": {
+        "cold": 35.67,
+        "warm": {
+          "n": 30,
+          "min": 31.97,
+          "p50": 39.17,
+          "p95": 42.38,
+          "p99": 43.18,
+          "max": 43.18
+        }
+      },
+      "searchMs[file0099]": {
+        "cold": 40.11,
+        "warm": {
+          "n": 30,
+          "min": 27.41,
+          "p50": 29.13,
+          "p95": 37.09,
+          "p99": 39.5,
+          "max": 39.5
+        }
+      },
+      "searchMs[mod0050]": {
+        "cold": 29.22,
+        "warm": {
+          "n": 30,
+          "min": 27.58,
+          "p50": 28.9,
+          "p95": 32.16,
+          "p99": 33.37,
+          "max": 33.37
+        }
+      },
+      "searchMs[zzzz]": {
+        "cold": 31.59,
+        "warm": {
+          "n": 30,
+          "min": 26.79,
+          "p50": 27.88,
+          "p95": 30.85,
+          "p99": 31.99,
+          "max": 31.99
+        }
+      },
+      "searchHits": {
+        "file09999": {
+          "entries": 1,
+          "truncated": true
+        },
+        "file0099": {
+          "entries": 37,
+          "truncated": true
+        },
+        "mod0050": {
+          "entries": 200,
+          "truncated": true
+        },
+        "zzzz": {
+          "entries": 0,
+          "truncated": true
+        }
+      },
+      "gitStatusMs": {
+        "cold": 46.68,
+        "warm": {
+          "n": 30,
+          "min": 42.88,
+          "p50": 44.59,
+          "p95": 46.08,
+          "p99": 57.52,
+          "max": 57.52
+        }
+      },
+      "gitStatusEntries": 0,
+      "gitStatusDirtyMs": {
+        "entries": 150,
+        "cold": 45.12,
+        "warm": {
+          "n": 10,
+          "min": 43.97,
+          "p50": 45.34,
+          "p95": 46.44,
+          "p99": 46.44,
+          "max": 46.44
+        }
+      }
+    }
+  ],
+  "filesLoadAfter": "2.64 2.52 3.01"
+}
