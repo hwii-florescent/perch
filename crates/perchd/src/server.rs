@@ -39,6 +39,9 @@ pub const LOG_CAP: u64 = 8 * 1024 * 1024;
 /// A subscriber this far behind is dropped rather than allowed to buffer
 /// without bound; it reattaches from its last seq and loses nothing.
 const MAX_QUEUED: usize = 16 * 1024 * 1024;
+/// What a queued frame costs beyond its bytes, so the byte budget also bounds
+/// a flood of tiny frames.
+const FRAME_COST: usize = 64;
 const CHUNK: usize = 64 * 1024;
 /// Exited sessions' history is deleted this long after its last write.
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -434,15 +437,24 @@ struct Meta {
 /// written to the socket, which is what backpressure is measured against.
 #[derive(Clone)]
 struct Outbox {
-    tx: mpsc::SyncSender<Vec<u8>>,
+    tx: mpsc::Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
     socket: Arc<UnixStream>,
 }
 
 impl Outbox {
+    /// Only bytes bound the queue: live output goes out in frames as small as
+    /// one pty read (1 KiB), so a frame-count cap would end a connection that
+    /// pauses for a few milliseconds during a flood, long before its budget.
+    fn new(socket: UnixStream) -> (Self, mpsc::Receiver<Vec<u8>>) {
+        let (tx, rx) = mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let socket = Arc::new(socket);
+        (Self { tx, queued, socket }, rx)
+    }
     fn send(&self, frame: &Frame) {
         let bytes = proto::encode(frame);
-        let len = bytes.len();
+        let len = bytes.len() + FRAME_COST;
         let reserved = self
             .queued
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |queued| {
@@ -451,7 +463,7 @@ impl Outbox {
             .is_ok();
         if !reserved {
             let _ = self.socket.shutdown(std::net::Shutdown::Both);
-        } else if self.tx.try_send(bytes).is_err() {
+        } else if self.tx.send(bytes).is_err() {
             self.queued.fetch_sub(len, Ordering::SeqCst);
             let _ = self.socket.shutdown(std::net::Shutdown::Both);
         }
@@ -603,19 +615,14 @@ fn serve_conn(state: Arc<State>, stream: UnixStream, conn: u64) {
     };
     state.conns.fetch_add(1, Ordering::SeqCst);
     state.touch();
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(2048);
-    let outbox = Outbox {
-        tx,
-        queued: Arc::new(AtomicUsize::new(0)),
-        socket: Arc::new(socket),
-    };
+    let (outbox, rx) = Outbox::new(socket);
 
     let writer_queue = outbox.queued.clone();
     let _ = write_half.set_write_timeout(Some(Duration::from_secs(10)));
     let (writer_done_tx, writer_done) = mpsc::channel::<()>();
     spawn_named(format!("perchd-conn-{conn}-out"), move || {
         for bytes in rx {
-            let len = bytes.len();
+            let len = bytes.len() + FRAME_COST;
             if write_half.write_all(&bytes).is_err() {
                 break;
             }
@@ -1749,13 +1756,8 @@ mod tests {
         pump_output(&state.dir, &session, &mut io::Cursor::new(b"still running"));
         assert_eq!(session.inner.lock("test").seq, 13);
 
-        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(64);
         let (socket, _peer) = UnixStream::pair().unwrap();
-        let out = Outbox {
-            tx,
-            queued: Arc::new(AtomicUsize::new(0)),
-            socket: Arc::new(socket),
-        };
+        let (out, rx) = Outbox::new(socket);
         let send = |rid, req| handle(&state, 1, &out, ClientMsg { rid, req });
         send(
             1,
@@ -1802,6 +1804,32 @@ mod tests {
         assert!(inner.subscribers.contains_key(&1));
         drop(inner);
         fs::remove_dir_all(&state.dir).unwrap();
+    }
+
+    // The core's reader pauses while a new viewer joins; a flood of 1 KiB
+    // output frames meanwhile must not cut its whole daemon connection.
+    #[test]
+    fn a_briefly_stalled_connection_keeps_a_flood_of_small_frames() {
+        let (socket, peer) = UnixStream::pair().unwrap();
+        let (out, rx) = Outbox::new(socket);
+        let frame = Frame::Data {
+            id: "shell".into(),
+            seq: 0,
+            bytes: vec![b'x'; 1024],
+        };
+        for _ in 0..4096 {
+            out.send(&frame);
+        }
+        peer.set_nonblocking(true).unwrap();
+        let open =
+            matches!((&peer).read(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock);
+        assert!(open, "4 MiB of 1 KiB frames shut the connection");
+        assert_eq!(rx.try_iter().count(), 4096);
+        // The byte budget still bounds it, counting each frame's cost.
+        for _ in 0..MAX_QUEUED / 1024 {
+            out.send(&frame);
+        }
+        assert_eq!((&peer).read(&mut [0]).unwrap(), 0, "over budget: shut");
     }
 
     pub(super) const PANIC_ID: &str = "panics-in-snapshot";
