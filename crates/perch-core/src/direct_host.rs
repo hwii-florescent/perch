@@ -34,7 +34,8 @@ pub fn cli_attach_argv(
     cwd: &str,
     agent: AgentKind,
     provider_id: Option<&str>,
-) -> Vec<String> {
+    forward_agent: bool,
+) -> Result<Vec<String>, String> {
     let q = ssh::shell_quote;
     let cli = match agent {
         AgentKind::Claude => {
@@ -49,24 +50,21 @@ pub fn cli_attach_argv(
             None => "exec codex".to_string(),
         },
     };
-    let inner = format!("{} cd {} || exit 1; {cli}", ssh::REMOTE_PATH_PREFIX, q(cwd));
+    // tmux keeps the environment it started with, so the CLI is given the stable agent socket.
+    let inner = format!(
+        "{} {} cd {} || exit 1; {cli}",
+        ssh::REMOTE_PATH_PREFIX,
+        ssh::agent_socket_export(forward_agent),
+        q(cwd)
+    );
     let tmux = format!(
         "tmux new-session -A -s {} {}",
         q(&format!("perch-cli-{session_id}")),
         q(&inner)
     );
-    let mut argv = vec![
-        "ssh".to_string(),
-        "-tt".to_string(),
-        "-o".to_string(),
-        "BatchMode=yes".to_string(),
-        "-o".to_string(),
-        "ServerAliveInterval=15".to_string(),
-    ];
-    argv.extend(ssh::mux_opts());
-    argv.push(ssh_host.to_string());
-    argv.push(tmux);
-    argv
+    let mut argv = vec!["ssh".to_string()];
+    argv.extend(ssh::attach_args(ssh_host, &tmux, forward_agent)?);
+    Ok(argv)
 }
 
 /// Kill the CLI-mode tmux session for `session_id` on a direct host —
@@ -143,7 +141,15 @@ mod tests {
 
     #[test]
     fn cli_attach_goes_through_tmux_attach_or_create() {
-        let argv = cli_attach_argv("pod", "sess-1", "/tmp/w", AgentKind::Claude, Some("cs-1"));
+        let argv = cli_attach_argv(
+            "pod",
+            "sess-1",
+            "/tmp/w",
+            AgentKind::Claude,
+            Some("cs-1"),
+            false,
+        )
+        .unwrap();
         assert_eq!(argv[0], "ssh");
         assert!(argv.contains(&"-tt".to_string()));
         let remote = argv.last().unwrap();
@@ -155,5 +161,30 @@ mod tests {
         assert!(unescaped.contains("--resume 'cs-1'"), "{unescaped}");
         assert!(unescaped.contains("cd '/tmp/w'"), "{unescaped}");
         assert!(unescaped.contains("exec claude"), "{unescaped}");
+    }
+
+    /// A host's `forwardAgent` reaches the terminal a person works in, and only when it is on.
+    #[test]
+    fn cli_attach_forwards_the_agent_only_when_the_host_opted_in() {
+        let attach = |on| cli_attach_argv("pod", "s", "/w", AgentKind::Claude, None, on).unwrap();
+        let on = attach(true);
+        assert!(on.contains(&"-A".to_string()));
+        assert!(on.contains(&"ControlMaster=no".to_string()), "{on:?}");
+        let remote = on.last().unwrap();
+        assert!(
+            remote.starts_with("mkdir -p ~/.ssh; ln -sf \"$SSH_AUTH_SOCK\""),
+            "{remote}"
+        );
+        assert!(
+            remote.contains("export SSH_AUTH_SOCK=$HOME/.ssh/perch_auth_sock;"),
+            "{remote}"
+        );
+        let off = attach(false);
+        assert!(!off.contains(&"-A".to_string()));
+        assert!(off.contains(&"ControlMaster=auto".to_string()));
+        assert!(!off.last().unwrap().contains("SSH_AUTH_SOCK"));
+        assert!(
+            cli_attach_argv("-oProxyCommand=x", "s", "/w", AgentKind::Codex, None, true).is_err()
+        );
     }
 }
