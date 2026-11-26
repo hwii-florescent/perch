@@ -977,10 +977,17 @@ pub(super) fn handle_terminal_create(
             &runtime_cwd,
             attach.agent,
             provider_id.as_deref(),
+            host.forward_agent,
         );
         // cwd is `None`: the *local* pty just runs ssh, and the remote
         // cd happens inside the tmux command.
-        match state.terminals.create(cols, rows, None, Some(argv), false) {
+        let created = argv.and_then(|argv| {
+            state
+                .terminals
+                .create(cols, rows, None, Some(argv), false)
+                .map_err(|err| err.to_string())
+        });
+        match created {
             Ok(terminal_id) => {
                 let _ = state.app.db.create_session_on_host(
                     &attach.session_id,

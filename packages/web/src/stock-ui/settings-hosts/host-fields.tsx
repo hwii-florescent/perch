@@ -48,7 +48,7 @@ export function HostFields({ draft, onChange, more, testId }: {
         </>
       )}
       {more && (
-        <SettingRow title="Forward my SSH agent" description="Lets commands on this host use the keys in this computer's ssh-agent, for example to git push. Anyone with root on that host can use them while Perch is connected. Saving reconnects to the host to apply it.">
+        <SettingRow title="Forward my SSH agent" description={`Lets commands on this host use the keys in this computer's ssh-agent, for example to git push. Anyone with root on that host can use them while ${draft.mode === "perch" ? "Perch is connected. Saving reconnects to the host to apply it." : "an agent tab is connected. It applies to agent tabs opened after saving; an agent already running there gets it once restarted."}`}>
           <Switch label="Forward my SSH agent" testId={testId("forwardAgent")} checked={draft.forwardAgent} onChange={(forwardAgent) => onChange({ forwardAgent })} />
         </SettingRow>
       )}

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
-import { SHORTCUTS, bindableCombo, registerCommand, effectiveSpec, keybindEntries, shortcutsBoundTo, shortcutFor, terminalKeyHandler, useLeaderKey, nestShortcutHints, tabShortcutHints, useNestShortcutHints, shortcutAppliesTo } from "./keybinds";
+import { SHORTCUTS, bindableCombo, registerCommand, effectiveSpec, keybindEntries, shortcutsBoundTo, shortcutFor, terminalKeyHandler, useLeaderKey, nestShortcutHints, tabShortcutHints, useNestShortcutHints, useTabShortcutHints, shortcutAppliesTo } from "./keybinds";
 import { IS_MAC, comboMatches, formatCombo, normalizeCombo, parseCombo, recordCombo } from "./keyCombo";
 import { usePerchStore } from "./store";
 
@@ -164,6 +164,34 @@ it("clears passive nest hints on key release, window blur and document hiding", 
     env.IS_REACT_ACT_ENVIRONMENT = previous;
     usePerchStore.setState({ settings });
     host.remove();
+  }
+});
+
+it("re-renders a tab strip only when a held modifier changes its hints", async () => {
+  let renders = 0;
+  function Hints() { renders += 1; return createElement("span", null, useTabShortcutHints(2).filter(Boolean).join(" ")); }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  const settings = usePerchStore.getState().settings;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  usePerchStore.setState({ settings: { keybindings: { "tabs.jump1": "ctrl+shift+1" } } as never });
+  await act(async () => { root.render(createElement(Hints)); });
+  const send = (type: string, init: KeyboardEventInit) => act(async () => { document.dispatchEvent(new KeyboardEvent(type, init)); });
+  try {
+    await send("keydown", { key: "Shift", shiftKey: true });
+    await send("keyup", { key: "Shift" });
+    expect(renders).toBe(1);
+    await send("keydown", { key: "Shift", ctrlKey: true, shiftKey: true });
+    expect(host.textContent).toBe("1");
+    await send("keyup", { key: "Shift" });
+    expect(host.textContent).toBe("");
+    expect(renders).toBe(3);
+  } finally {
+    await act(async () => { root.unmount(); });
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+    usePerchStore.setState({ settings });
   }
 });
 

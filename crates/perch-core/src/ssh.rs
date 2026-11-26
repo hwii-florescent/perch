@@ -264,11 +264,44 @@ pub fn tunnel_args(
     // tunnel leaves nothing behind (a `sleep` would run on). `cat` behaves alike on GNU and BSD
     // hosts (BSD `sleep` has no `infinity`, as on macOS).
     args.push(if forward_agent {
-        r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock; exec cat >/dev/null"#
+        format!("{LINK_AGENT_SOCKET} exec cat >/dev/null")
     } else {
-        "exec cat >/dev/null"
+        "exec cat >/dev/null".into()
+    });
+    Ok(args)
+}
+
+/// Points the stable `~/.ssh/perch_auth_sock` at this connection's forwarded agent, for a process
+/// that outlives the connection (a core or a CLI under tmux).
+const LINK_AGENT_SOCKET: &str =
+    r#"mkdir -p ~/.ssh; ln -sf "$SSH_AUTH_SOCK" ~/.ssh/perch_auth_sock;"#;
+
+/// The interactive `ssh -tt` a person works in on a direct host, ending with the remote `command`.
+/// With `forward_agent` it forwards the SSH agent over a connection of its own: a master shared with
+/// the background calls would refuse the agent if one of them had opened it, and would keep
+/// forwarding after this terminal closed.
+/// ponytail: one stable socket per host, so closing the newest agent tab leaves older ones without
+/// an agent until one is attached again; a master of their own would share one.
+pub fn attach_args(
+    ssh_host: &str,
+    command: &str,
+    forward_agent: bool,
+) -> Result<Vec<String>, String> {
+    validate_ssh_host(ssh_host)?;
+    let mut args: Vec<String> = ["-tt", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15"]
+        .map(String::from)
+        .into();
+    if forward_agent {
+        args.extend(["-A", "-o", "ControlMaster=no", "-o", "ControlPath=none"].map(String::from));
+    } else {
+        args.extend(mux_opts());
     }
-    .into());
+    args.push(ssh_host.into());
+    args.push(if forward_agent {
+        format!("{LINK_AGENT_SOCKET} {command}")
+    } else {
+        command.into()
+    });
     Ok(args)
 }
 
