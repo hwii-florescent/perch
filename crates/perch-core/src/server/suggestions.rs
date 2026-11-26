@@ -163,7 +163,7 @@ pub(super) async fn suggest(
         // start but Perch could not place is never made.
         let project = if bot {
             Some(
-                super::bots::job_workspace(app, &caller.session_id, named.as_deref())
+                super::bots::job_workspace(app, &caller.session_id, named.as_deref(), false)
                     .map_err(bad)?
                     .project_id,
             )
@@ -217,7 +217,7 @@ pub(super) async fn suggest_spawn(
     // A bot's job names its Project now, so a name Perch cannot place is refused before a card is made.
     let project = if bot_job {
         Some(
-            super::bots::job_workspace(app, &caller.session_id, request.project.as_deref())
+            super::bots::job_workspace(app, &caller.session_id, request.project.as_deref(), false)
                 .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
                 .project_id,
         )

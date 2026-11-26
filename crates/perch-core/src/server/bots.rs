@@ -506,12 +506,13 @@ pub(super) fn job_projects(app: &AppState) -> Result<Vec<crate::db::ProjectRow>,
 }
 
 /// The Workspace a job of the bot led by `lead` runs in (a checkout of it is made for the job): the
-/// Project `named` by its id or its name, else the bot's default Project, else a refusal that says to
-/// name one. Never the bot's home.
+/// Project `named` by its id or its name (`by_id_only`: by its id alone, for a card placed by it), else the bot's
+/// default Project, else a refusal that says to name one. Never the bot's home.
 pub(super) fn job_workspace(
     app: &AppState,
     lead: &str,
     named: Option<&str>,
+    by_id_only: bool,
 ) -> Result<crate::db::WorkspaceRow, String> {
     const LIST: &str = "`perch projects` lists them";
     let bot = app
@@ -523,6 +524,12 @@ pub(super) fn job_workspace(
     let project = match named {
         Some(name) => match projects.iter().find(|project| project.id == name) {
             Some(project) => project,
+            // A card's Project was placed by its id when it was made: that Project or none, never a name.
+            None if by_id_only => {
+                return Err(format!(
+                    "The Project this job was placed in is gone or no longer takes jobs; {LIST}."
+                ))
+            }
             None => {
                 let called: Vec<_> = projects
                     .iter()
@@ -2996,16 +3003,16 @@ mod tests {
 
         // By id, and the default with none named.
         assert_eq!(
-            job_workspace(&app, "lead", Some(&web.id))
+            job_workspace(&app, "lead", Some(&web.id), false)
                 .unwrap()
                 .project_id,
             web.id
         );
         assert_eq!(
-            job_workspace(&app, "lead", None).unwrap().project_id,
+            job_workspace(&app, "lead", None, false).unwrap().project_id,
             core.project
         );
-        let unknown = job_workspace(&app, "lead", Some("nowhere")).unwrap_err();
+        let unknown = job_workspace(&app, "lead", Some("nowhere"), false).unwrap_err();
         assert!(unknown.contains("perch projects"), "{unknown}");
         // Never another host's Project or the Bots Project, though each exists and is named by its id.
         let (remote, _) = core
@@ -3013,7 +3020,7 @@ mod tests {
             .create_project("remote-1", "/srv/web", Some("Remote"), None)
             .unwrap();
         assert!(
-            job_workspace(&app, "lead", Some(&remote.id)).is_err(),
+            job_workspace(&app, "lead", Some(&remote.id), false).is_err(),
             "another host's Project"
         );
         let homes = core
@@ -3024,7 +3031,7 @@ mod tests {
             .find(|project| is_bots_project(&app, project))
             .expect("the bot's home is in the Bots Project");
         assert!(
-            job_workspace(&app, "lead", Some(&homes.id)).is_err(),
+            job_workspace(&app, "lead", Some(&homes.id), false).is_err(),
             "the Bots Project"
         );
         assert!(!job_projects(&app)
@@ -3032,10 +3039,32 @@ mod tests {
             .iter()
             .any(|p| p.id == homes.id || p.id == remote.id));
 
+        // A card placed in a Project by its id: that Project or none, even when another one is called by that id.
+        let gone = Uuid::new_v4().to_string();
+        let namesake = core.root.join("namesake");
+        std::fs::create_dir_all(&namesake).unwrap();
+        let (called, _) = core
+            .db
+            .create_project("local", &namesake.to_string_lossy(), Some(&gone), None)
+            .unwrap();
+        let refused = job_workspace(&app, "lead", Some(&gone), true).unwrap_err();
+        assert!(refused.contains("is gone"), "{refused}");
+        assert_eq!(
+            job_workspace(&app, "lead", Some(&gone), false)
+                .unwrap()
+                .project_id,
+            called.id,
+            "a name asked for now is looked up"
+        );
+        // An explicit empty Project is refused, never read as the default.
+        for empty in [json!(""), json!("   ")] {
+            assert!(super::super::sub_sessions::project_field(&empty).is_err());
+        }
+
         let mut draft = core.db.bot(&id).unwrap().unwrap().bot;
         draft.project_id.clear();
         save(&app, draft).unwrap();
-        let none = job_workspace(&app, "lead", None).unwrap_err();
+        let none = job_workspace(&app, "lead", None, false).unwrap_err();
         assert!(none.contains("--project"), "{none}");
         let _ = std::fs::remove_dir_all(&core.root);
     }

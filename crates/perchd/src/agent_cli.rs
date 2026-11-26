@@ -444,7 +444,7 @@ fn parse_spawn(args: &[String]) -> Result<SpawnArgs, String> {
             "--key" => parsed.key = Some(value("--key")?),
             "--name" => parsed.name = Some(name_words(&mut words, SPAWN_USAGE)?),
             "--worktree" => parsed.worktree = true,
-            "--project" => parsed.project = Some(value("--project")?),
+            "--project" => parsed.project = Some(project_name(value("--project")?, SPAWN_USAGE)?),
             "--quiet-after" => {
                 parsed.quiet_after = Some(quiet_minutes(&value("--quiet-after")?, SPAWN_USAGE)?);
             }
@@ -523,6 +523,14 @@ const SUGGEST_USAGE: &str =
      [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text> \
      [more options and --task <text> for each further task]";
 
+/// A `--project` value: a Project's name or id, never empty (which would mean no Project at all).
+fn project_name(value: String, usage: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err(format!("--project needs a Project's name or id. {usage}"));
+    }
+    Ok(value)
+}
+
 /// The option words that end a task's text on a suggest line. A task that has to contain one of them
 /// as a word of its own is passed as one quoted argument.
 fn is_suggest_word(word: &str) -> bool {
@@ -561,7 +569,7 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
                     "--agent" => agent = Some(value),
                     "--model" => model = Some(value),
                     "--effort" => effort = Some(value),
-                    "--project" => project = Some(value),
+                    "--project" => project = Some(project_name(value, SUGGEST_USAGE)?),
                     "--quiet-after" => quiet_after = Some(quiet_minutes(&value, SUGGEST_USAGE)?),
                     _ => parsed.key = Some(value),
                 }
@@ -2415,6 +2423,10 @@ mod tests {
             }
         );
         let job = parse_spawn(&words("--agent claude --project perch --task fix it")).unwrap();
+        // An empty Project is refused, never sent as no Project (the bot's default).
+        let empty = |line: &[&str]| line.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        assert!(parse_spawn(&empty(&["--agent", "pi", "--project", " ", "--task", "x"])).is_err());
+        assert!(parse_suggest(&empty(&["--project", "", "--task", "x"])).is_err());
         assert_eq!(job.project.as_deref(), Some("perch"));
         let long = parse_spawn(&words("--agent pi --quiet-after 45 --task refactor")).unwrap();
         assert_eq!(long.quiet_after, Some(45));

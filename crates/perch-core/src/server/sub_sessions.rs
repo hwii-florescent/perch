@@ -202,11 +202,13 @@ impl SpawnRequest {
 }
 
 /// The `project` of a spawn or suggestion (`--project`): absent or null for none, else a Project's name or id.
-/// Any other value is refused, never read as none.
+/// Any other value, an empty name included, is refused, never read as none.
 pub(super) fn project_field(value: &Value) -> Result<Option<String>, String> {
     match value {
         Value::Null => Ok(None),
-        Value::String(project) => Ok(Some(project.trim().to_string()).filter(|p| !p.is_empty())),
+        Value::String(project) if !project.trim().is_empty() => {
+            Ok(Some(project.trim().to_string()))
+        }
         _ => Err("--project names a Project by its name or its id".into()),
     }
 }
@@ -296,8 +298,14 @@ pub(super) async fn start_with(
     check_project(app, caller, request.project.as_deref())?;
     let bot_job = leads_a_bot(app, &caller.session_id);
     let workspace = if bot_job {
-        super::bots::job_workspace(app, &caller.session_id, request.project.as_deref())
-            .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
+        // A card's Project is the id it was placed in (`suggestions.rs`), never looked up by name again.
+        super::bots::job_workspace(
+            app,
+            &caller.session_id,
+            request.project.as_deref(),
+            request.card.is_some(),
+        )
+        .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
     } else {
         let id = lead
             .workspace_id
