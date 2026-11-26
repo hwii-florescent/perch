@@ -1798,7 +1798,7 @@ declare module "@perch/sdk" {
 
   /** `stock:memory`: a project's memory files. Every write names the revision it is based on; a stale one comes back
    * with `conflict` and nothing saved. Null: the core did not answer. */
-  export interface MemoryEntry { name: string; size: number; revision: string; author: { kind: "person" | "agent" | "mod" | "outside"; session?: string; label: string }; updatedAt: number; summary: string }
+  export interface MemoryEntry { name: string; size: number; revision: string; author: { kind: "person" | "agent" | "mod" | "perch" | "outside"; session?: string; label: string }; updatedAt: number; summary: string }
   export interface MemoryState { projectId: string; files: MemoryEntry[]; maxFiles: number; maxChars: number; name?: string; conflict?: boolean; /** True when the Project's agents are not to use its memory. */ off?: boolean; error?: string }
   export interface MemoryScreenProps {
     projectId: string;
@@ -2372,11 +2372,15 @@ declare module "@perch/sdk" {
   export interface SettingsBot {
     id: string;
     name: string;
-    projectId: string;
+    /** The default Project of a job that names none; absent: none (the bot works in every Project). */
+    projectId?: string;
     agent: string;
     model?: string;
     effort?: string;
-    instructionsFile?: string;
+    /** The bot's home folder, where its lead runs (`SOUL.md`, `MEMORY.md`). */
+    home?: string;
+    /** The `projectId` a `MemoryDialog` opens the home's files with. */
+    memoryId?: string;
     /** `ask`: each job is a Pending decision; `start`: the sub-session limits admit it. */
     approval: string;
     /** `now`: replies are posted at once; `outbox`: each waits as a Pending decision. */
@@ -2395,7 +2399,7 @@ declare module "@perch/sdk" {
     scheduleRuns?: Record<string, number>;
   }
   /** What Save sends: a bot without `id` is new. */
-  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "scheduleRuns" | "leadSessionId" | "approval" | "posting"> & { id?: string; approval?: string; posting?: string };
+  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "scheduleRuns" | "leadSessionId" | "approval" | "posting" | "home" | "memoryId"> & { id?: string; approval?: string; posting?: string };
   /** `stock:settings-bots`: the bots on this computer, each an always-running session with its sources. Every change is
    * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
   export interface BotsSettingsProps {
@@ -2406,11 +2410,17 @@ declare module "@perch/sdk" {
     bots: SettingsBot[] | null;
     projects: { id: string; name: string }[];
     agents: { id: string; label: string }[];
+    /** The models each installed agent offers, by agent id (as Settings > Notifications gets them); any other name may be typed. */
+    models?: Record<string, { id: string; label: string }[]>;
+    /** The effort levels each agent takes, from the core; an agent not listed has no effort setting. */
+    efforts?: Record<string, string[]>;
     /** Why the last change was refused, in the core's words. */
     error: string | null;
     actions: {
       /** Saves a bot; resolves with its id, or why it was refused. */
       save(bot: SettingsBotDraft): Promise<{ id?: string; error?: string }>;
+      /** Copies the file at `path` once into the bot's `SOUL.md`; absent when the core cannot (`bots.home.v1`). */
+      importSoul?(botId: string, path: string): Promise<{ error?: string }>;
       /** Keeps a token (`value`) or removes it (null); resolves with whether one is set now. */
       setSecret(botId: string, source: string, slot: string, value: string | null): Promise<{ set: boolean; error?: string }>;
       start(botId: string): void;

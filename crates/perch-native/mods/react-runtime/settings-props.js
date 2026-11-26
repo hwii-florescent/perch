@@ -333,6 +333,15 @@ function botsLifecycleKey(bots, sessions) {
     .join("|");
 }
 
+/** The Projects a bot's job can run in (`settingsRoutes.tsx` `botProjects`): this computer's, without the one that
+ * holds the bots' homes. */
+function botProjects(projects, bots) {
+  const homes = new Set((bots ?? []).flatMap((bot) => (bot.home ? [bot.home.replace(/\/[^/]+$/, "")] : [])));
+  return projects
+    .filter((project) => (project.hostId ?? "local") === "local" && !homes.has(project.path))
+    .map((project) => ({ id: project.id, name: project.name || project.path }));
+}
+
 /** The web's `BotsSettings` (`settingsRoutes.tsx`): the core's bots (`bots.*`, capability `bots.v1`). Every answer is
  * the whole list; a token is sent once and only whether one is set comes back. */
 export function useBotsProps() {
@@ -340,14 +349,17 @@ export function useBotsProps() {
   const available = useHostSnapshot((perch) => perch.coreCan("bots.v1", "local"));
   const { projects, sessions } = useNavigation();
   const { choices } = useAgentChoices("local");
+  const homes = useHostSnapshot((perch) => perch.coreCan("bots.home.v1", "local"));
+  const [models] = useAsked("agent.models.list");
   const [bots, setBots] = useState(null);
+  const [efforts, setEfforts] = useState({});
   const [error, setError] = useState(null);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   // An answer is `bots.state` without its kind and id: the list, and why a change was refused.
   const settle = useCallback((got) => {
     if (!mounted.current) return got;
-    if (got && Array.isArray(got.bots)) { setBots(got.bots); setError(got.error ?? null); }
+    if (got && Array.isArray(got.bots)) { setBots(got.bots); setEfforts(got.efforts ?? {}); setError(got.error ?? null); }
     else setError(got?.error ?? "Perch did not answer. Look at the list before trying again.");
     return got;
   }, []);
@@ -374,10 +386,15 @@ export function useBotsProps() {
     seenLifecycle.current = lifecycle;
   }, [lifecycle, refresh]);
   return {
-    connected, available, bots, error,
-    projects: (projects ?? []).filter((project) => (project.hostId ?? "local") === "local").map((project) => ({ id: project.id, name: project.name || project.path })),
+    connected, available, bots, error, efforts,
+    projects: botProjects(projects ?? [], bots),
     agents: choices.map((choice) => ({ id: choice.id, label: choice.label })),
+    models: Object.fromEntries((models?.harnesses ?? []).map((harness) => [harness.id, harness.models])),
     actions: {
+      ...(homes ? { importSoul: (botId, path) => ask("bots.soul.import", { botId, path }).then((got) => {
+        settle(got);
+        return got && Array.isArray(got.bots) ? { error: got.error } : { error: got?.error ?? "Perch did not answer." };
+      }) } : {}),
       save: (bot) => ask("bots.save", { bot }).then((got) => {
         settle(got);
         return got && Array.isArray(got.bots) ? { id: got.saved, error: got.error } : { error: got?.error ?? "Perch did not answer." };

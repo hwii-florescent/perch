@@ -82,12 +82,12 @@ it("a new bot starts at Ask and Post at once, and its tokens wait until it is sa
   expect(t.q("bots-empty")).not.toBeNull();
   act(() => t.q("bot-new")!.click());
   t.type(t.q("bot-field-name") as HTMLInputElement, "Support");
-  act(() => document.querySelector<HTMLInputElement>('[aria-label="Use Slack"]')!.click());
+  act(() => t.q("bot-connector-slack")!.click());
   expect(document.querySelector('input[type="password"]')).toBeNull();
   t.type(t.q("bot-allow-slack") as HTMLInputElement, "U01, U02 U01");
   await act(async () => t.q("bot-save")!.click());
   expect(t.actions.save).toHaveBeenCalledWith(expect.objectContaining({
-    name: "Support", projectId: "p1", agent: "claude", approval: "ask", posting: "now", sources: [{ kind: "slack" }],
+    name: "Support", projectId: "", agent: "claude", approval: "ask", posting: "now", sources: [{ kind: "slack" }],
     allowlist: [{ source: "slack", userId: "U01" }, { source: "slack", userId: "U02" }, { source: "slack", userId: "U01" }],
   }));
   t.done();
@@ -100,7 +100,7 @@ it("Stop and Delete of a bot with sub-sessions ask what becomes of them", () => 
   expect(t.actions.stop).not.toHaveBeenCalled();
   act(() => t.q("bot-stop-sub-sessions")!.click());
   expect(t.actions.stop).toHaveBeenCalledWith("b1", true, 2);
-  act(() => t.button("Delete").click());
+  act(() => t.button("Delete…").click());
   act(() => t.button("Keep them as sessions").click());
   expect(t.actions.remove).toHaveBeenCalledWith("b1", false, 2);
   t.done();
@@ -108,8 +108,8 @@ it("Stop and Delete of a bot with sub-sessions ask what becomes of them", () => 
 
 it("a sub-session that appears while Delete asks changes the question, and the answer carries the count it showed", () => {
   const t = mount({ bots: [bot({ state: "running", subSessions: 0 })] });
-  act(() => t.button("Delete").click());
-  expect(document.body.textContent).toContain("Its session and transcript stay");
+  act(() => t.button("Delete…").click());
+  expect(document.body.textContent).toContain("Its session, transcript and home folder stay");
   t.render({ bots: [bot({ state: "running", subSessions: 1 })] });
   expect(document.body.textContent).toContain("It has 1 sub-session");
   act(() => t.q("bot-stop-sub-sessions")!.click());
@@ -141,4 +141,37 @@ it("every source's problem shows under it while the editor is open, and goes whe
   expect(q("bot-problem-telegram")).toBeNull();
   expect(q("bot-problem-slack")?.textContent).toBe(slack);
   done();
+});
+
+it("the form offers the agent's models with free text, its efforts only when it has some, and Import... copies a file into the soul", async () => {
+  const importSoul = vi.fn().mockResolvedValue({});
+  const t = mount({
+    bots: [bot({ home: "/Users/me/.perch/bots/triage", memoryId: "bot:triage" })],
+    agents: [{ id: "claude", label: "Claude" }, { id: "pi", label: "Pi" }],
+    models: { claude: [{ id: "claude-haiku-4-5", label: "Haiku" }] },
+    efforts: { claude: ["low", "high"] },
+  });
+  t.actions.save.mockResolvedValue({});
+  Object.assign(t.actions, { importSoul });
+  t.render({ actions: { ...t.actions, importSoul } });
+  act(() => t.button("Edit").click());
+  expect(t.q("bot-connector-chat")?.textContent).toContain("Always on");
+  expect(t.q("bot-field-effort")).not.toBeNull();
+  expect(t.q("bot-soul")?.textContent).toContain("/Users/me/.perch/bots/triage");
+  expect(t.q("bot-field-project")?.textContent).toContain("perch");
+  t.type(t.q("bot-field-model") as HTMLInputElement, "my-own-model");
+  await act(async () => t.q("bot-save")!.click());
+  expect(t.actions.save).toHaveBeenLastCalledWith(expect.objectContaining({ model: "my-own-model" }));
+  act(() => t.button("Edit").click());
+  act(() => t.q("bot-soul-import-open")!.click());
+  t.type(t.q("bot-soul-import-path") as HTMLInputElement, " ~/BOT.md ");
+  await act(async () => t.q("bot-soul-import-run")!.click());
+  expect(importSoul).toHaveBeenCalledWith("b1", "~/BOT.md");
+  expect(t.q("bot-soul-import")).toBeNull();
+  t.done();
+  const pi = mount({ bots: [bot({ agent: "pi" })], efforts: { claude: ["low"] } });
+  act(() => pi.button("Edit").click());
+  expect(pi.q("bot-field-effort")).toBeNull();
+  expect(pi.q("bot-soul-import-open")).toBeNull();
+  pi.done();
 });

@@ -32,8 +32,9 @@ it("a schedule shows when it was last triggered, and Save sends its days, time, 
   act(() => button("Edit").click());
   expect(host.querySelector("[data-testid=bot-schedule-last-s1]")?.textContent).toBe(lastTriggered(bot.scheduleRuns!.s1));
   expect(lastTriggered(undefined)).toBe("Not triggered yet");
-  expect(field("Mon for Digest").checked).toBe(true);
-  expect(field("Tue for Digest").checked).toBe(false);
+  expect(field("Mon for Digest").getAttribute("aria-pressed")).toBe("true");
+  expect(field("Tue for Digest").getAttribute("aria-pressed")).toBe("false");
+  expect(field("Time of Digest").type).toBe("time");
 
   act(() => host.querySelector<HTMLButtonElement>("[data-testid=bot-schedule-add]")!.click());
   const added = host.querySelectorAll("[data-testid^=bot-schedule-s]")[1] as HTMLElement;

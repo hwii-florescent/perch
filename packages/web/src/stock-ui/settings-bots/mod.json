@@ -1,6 +1,6 @@
 {
   "name": "Settings: Bots",
-  "description": "the bots on this computer: each an always-running session people message from Telegram, Slack, a schedule, GitHub or Linear",
+  "description": "the bots on this computer: each your always-running session with its soul and memory, that people message from Perch, Telegram, Slack, GitHub, Linear or a schedule",
   "version": "1.0.0",
   "api": "^1.16"
 }

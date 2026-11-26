@@ -3,7 +3,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! The Slack source's setup in Settings > Bots: the app manifest to paste into Slack (one Slack app per bot, Socket
 //! Mode, the scopes and events the core's connector reads, `crates/perch-core/src/bots/sources/slack.rs`) and where
 //! each token comes from. Registered by one line in `main.tsx`.
-import { cn, CopyButton, settingsClass } from "@perch/sdk";
+import { buttonClass, cn, CopyButton, settingsClass } from "@perch/sdk";
 /** The bot's Slack app, as Slack's "From a manifest" takes it. */
 export function slackManifest(name) {
     const shown = name.trim().slice(0, 35) || "Perch bot";
@@ -54,7 +54,7 @@ export function SlackSetup({ name }) {
                         text: manifest,
                         label: "Copy manifest",
                         testId: "bot-slack-manifest-copy",
-                        className: settingsClass.select
+                        className: buttonClass({ size: "sm" })
                     })
                 ]
             }),

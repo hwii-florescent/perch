@@ -43,7 +43,7 @@ it("the bot editor shows the Slack setup only while the bot uses Slack", () => {
   const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
   act(() => button("Edit").click());
   expect(host.querySelector("[data-testid=bot-slack-setup]")).not.toBeNull();
-  act(() => host.querySelector<HTMLInputElement>("[aria-label='Use Slack']")!.click());
+  act(() => host.querySelector<HTMLInputElement>("[data-testid=bot-connector-slack]")!.click());
   expect(host.querySelector("[data-testid=bot-slack-setup]")).toBeNull();
   act(() => button("Done").click());
   act(() => root.unmount());

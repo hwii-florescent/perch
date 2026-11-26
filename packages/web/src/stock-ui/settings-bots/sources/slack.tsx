@@ -1,7 +1,7 @@
 //! The Slack source's setup in Settings > Bots: the app manifest to paste into Slack (one Slack app per bot, Socket
 //! Mode, the scopes and events the core's connector reads, `crates/perch-core/src/bots/sources/slack.rs`) and where
 //! each token comes from. Registered by one line in `main.tsx`.
-import { cn, CopyButton, settingsClass } from "@perch/sdk";
+import { buttonClass, cn, CopyButton, settingsClass } from "@perch/sdk";
 
 /** The bot's Slack app, as Slack's "From a manifest" takes it. */
 export function slackManifest(name: string): string {
@@ -39,7 +39,7 @@ export function SlackSetup({ name }: { name: string }) {
     </ol>
     <div className="flex items-center justify-between">
       <span className={muted}>App manifest</span>
-      <CopyButton text={manifest} label="Copy manifest" testId="bot-slack-manifest-copy" className={settingsClass.select} />
+      <CopyButton text={manifest} label="Copy manifest" testId="bot-slack-manifest-copy" className={buttonClass({ size: "sm" })} />
     </div>
     <pre data-testid="bot-slack-manifest" className="max-h-[16rem] overflow-auto rounded bg-surface-0 p-2 text-[0.72rem]">{manifest}</pre>
   </div>;

@@ -4,5 +4,5 @@ import { SettingRow } from "@perch/sdk";
 
 export default function TelegramSource() {
   return <SettingRow testId="bot-telegram-help" title="Telegram setup"
-    description="Make a bot with @BotFather and give Perch its token, and let no other program read that token. People message it directly, or mention it or reply to it in a group it was added to. In a group, Telegram's Privacy Mode (on for a new bot) holds back messages that only mention the bot: for mentions to arrive, turn it off in @BotFather (/setprivacy, Disable), then remove the bot from the group and add it again. Replies to the bot arrive either way. To find someone's user id, have them message the bot: Perch turns them away and the bot's chat shows their id." />;
+    description="Make a bot with @BotFather and paste its token below; no other program may read that token. For mentions in a group, turn off Privacy Mode (/setprivacy, Disable), then add the bot to the group again. Someone not on the list who messages the bot is turned away, and the bot's chat shows their id." />;
 }

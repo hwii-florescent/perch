@@ -4,7 +4,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! days of the week, a local time, and the chat or channel of another of the bot's sources its reply is posted to
 //! (docs/DECISIONS.md "2026-11-22 — Perch bots"). No cron syntax. The schedules are the `schedule` source's settings,
 //! saved with the bot; the core checks them (`bots/sources/schedules.rs`) and says when each was last triggered.
-import { cn, Select, SettingRow, settingsClass } from "@perch/sdk";
+import { buttonClass, Select, segmentClass, SettingRow, settingsClass } from "@perch/sdk";
 /** 0 is Sunday, as the core counts them. */
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** The sources a schedule may post to, and what their id there is. */
@@ -23,7 +23,7 @@ export function lastTriggered(at) {
 }
 const newId = () => `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
 export default function ScheduleFields({ draft, setDraft, lastRuns }) {
-    const { input, inputWide, select, danger, muted } = settingsClass;
+    const { inputWide, select, muted } = settingsClass;
     const schedules = schedulesOf(draft);
     const targets = (draft.sources ?? []).map((source) => source.kind).filter((kind) => kind in TARGETS);
     const put = (next) => setDraft({ ...draft, sources: (draft.sources ?? []).map((source) => source.kind === "schedule" ? { ...source, config: { ...source.config, schedules: next } } : source) });
@@ -47,7 +47,7 @@ export default function ScheduleFields({ draft, setDraft, lastRuns }) {
                             }),
                             children: _jsx("button", {
                                 type: "button",
-                                className: danger,
+                                className: buttonClass({ size: "sm", tone: "danger" }),
                                 onClick: () => put(schedules.filter((other) => other.id !== schedule.id)),
                                 children: "Remove"
                             })
@@ -57,37 +57,42 @@ export default function ScheduleFields({ draft, setDraft, lastRuns }) {
                             description: "Its runs reach the bot as \u201CSchedule \u00B7 <name>\u201D.",
                             children: _jsx("input", {
                                 type: "text",
-                                className: input,
+                                className: inputWide,
                                 "aria-label": `Name of ${name}`,
                                 value: schedule.name,
                                 onChange: (event) => change(schedule.id, { name: event.target.value })
                             })
                         }),
-                        _jsxs(SettingRow, {
-                            title: "Days and time",
-                            description: "24-hour, this computer\u2019s time. A time missed while it slept runs once when it wakes.",
-                            children: [
-                                DAYS.map((day, index) => _jsxs("label", {
-                                    className: "flex cursor-pointer items-center gap-[0.2rem] text-[0.78rem] text-subtext-0",
-                                    children: [
-                                        _jsx("input", {
-                                            type: "checkbox",
-                                            checked: schedule.days.includes(index),
-                                            "aria-label": `${day} for ${name}`,
-                                            onChange: (event) => change(schedule.id, { days: event.target.checked ? [...schedule.days, index].sort() : schedule.days.filter((other) => other !== index) })
-                                        }),
-                                        _jsx("span", { children: day })
-                                    ]
-                                }, day)),
-                                _jsx("input", {
-                                    type: "text",
-                                    className: cn(input, "w-[4.5rem]"),
-                                    "aria-label": `Time of ${name}`,
-                                    placeholder: "09:00",
-                                    value: schedule.time,
-                                    onChange: (event) => change(schedule.id, { time: event.target.value })
+                        _jsx(SettingRow, {
+                            title: "Days",
+                            description: "A time missed while this computer slept runs once when it wakes.",
+                            children: _jsx("div", {
+                                className: "flex gap-[0.2rem]",
+                                role: "group",
+                                "aria-label": `Days of ${name}`,
+                                children: DAYS.map((day, index) => {
+                                    const on = schedule.days.includes(index);
+                                    return _jsx("button", {
+                                        type: "button",
+                                        className: segmentClass({ active: on }),
+                                        "aria-pressed": on,
+                                        "aria-label": `${day} for ${name}`,
+                                        onClick: () => change(schedule.id, { days: on ? schedule.days.filter((other) => other !== index) : [...schedule.days, index].sort() }),
+                                        children: day
+                                    }, day);
                                 })
-                            ]
+                            })
+                        }),
+                        _jsx(SettingRow, {
+                            title: "Time",
+                            description: "This computer\u2019s time.",
+                            children: _jsx("input", {
+                                type: "time",
+                                className: inputWide,
+                                "aria-label": `Time of ${name}`,
+                                value: schedule.time,
+                                onChange: (event) => change(schedule.id, { time: event.target.value })
+                            })
                         }),
                         _jsx(SettingRow, {
                             title: "Prompt",
@@ -113,7 +118,7 @@ export default function ScheduleFields({ draft, setDraft, lastRuns }) {
                                 }),
                                 targets.length > 0 && _jsx("input", {
                                     type: "text",
-                                    className: input,
+                                    className: inputWide,
                                     "aria-label": `${target?.id ?? "Chat id"} for ${name}`,
                                     placeholder: target?.id ?? "Chat id",
                                     value: schedule.target.threadId,
@@ -132,7 +137,7 @@ export default function ScheduleFields({ draft, setDraft, lastRuns }) {
                 className: "flex justify-end",
                 children: _jsx("button", {
                     type: "button",
-                    className: select,
+                    className: buttonClass({ size: "sm" }),
                     "data-testid": "bot-schedule-add",
                     onClick: add,
                     children: "Add schedule"
