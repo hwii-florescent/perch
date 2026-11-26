@@ -221,7 +221,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
       <button type="button" className={small()} onClick={onDone}>{draft.id ? "Done" : "Cancel"}</button>
       <button type="button" className={buttonClass({ variant: "primary", size: "sm" })} data-testid="bot-save" disabled={busy || !connected} onClick={save}>Save</button>
     </div>
-    {open && saved?.memoryId && <MemoryDialog projectId={saved.memoryId} name={saved.name} onClose={() => setOpen(false)} />}
+    {open && saved?.memoryId && <MemoryDialog projectId={saved.memoryId} name={saved.name} only="SOUL.md" onClose={() => setOpen(false)} />}
   </div>;
 }
 

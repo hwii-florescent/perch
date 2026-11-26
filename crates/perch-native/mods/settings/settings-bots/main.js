@@ -460,6 +460,7 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
             open && saved?.memoryId && _jsx(MemoryDialog, {
                 projectId: saved.memoryId,
                 name: saved.name,
+                only: "SOUL.md",
                 onClose: () => setOpen(false)
             })
         ]

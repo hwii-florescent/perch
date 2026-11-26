@@ -29,6 +29,8 @@ function props(raw) {
   return {
     projectId,
     name: String(raw.name ?? ""),
+    // One file alone (a bot's SOUL.md from Settings > Bots): no list, New, Delete or switch.
+    only: typeof raw.only === "string" && raw.only ? raw.only : undefined,
     onClose: () => closeWith(null),
     list: () => ask("memory.list", {}),
     get: (name) => ask("memory.get", { name }),

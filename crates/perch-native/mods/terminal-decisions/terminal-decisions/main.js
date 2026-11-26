@@ -21,7 +21,9 @@ const FIELD = "rounded-ui bg-surface-1 px-2 py-1 text-inherit [border:0] [font:i
 const NO_LEASE = "Another view holds this terminal's input. Take control of the terminal to answer these.";
 /** What the task will run with, as the person would read it. */
 export function optionsLine(item) {
-    return [item.agent, item.model, item.effort ? `effort ${item.effort}` : undefined, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
+    // A bot's job names the Project its Start runs in, so the person sees which repository they approve.
+    const project = item.projectId ? `in ${item.projectName ?? "a Project that is gone"}` : undefined;
+    return [project, item.agent, item.model, item.effort ? `effort ${item.effort}` : undefined, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
 }
 /** Who a held message is from. */
 export function senderLine(message) {

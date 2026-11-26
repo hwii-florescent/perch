@@ -148,7 +148,7 @@ const OVERLAY_SCREENS = {
   },
   memory: {
     screen: "memory",
-    props: (p) => ({ projectId: p.projectId, name: p.name }),
+    props: (p) => ({ projectId: p.projectId, name: p.name, only: p.only }),
     result: (p) => p.onClose?.(),
   },
   confirm: {

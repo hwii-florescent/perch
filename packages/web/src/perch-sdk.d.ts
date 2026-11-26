@@ -628,7 +628,7 @@ declare module "@perch/sdk" {
   /** The instructions of a project or workspace (what every new session there starts with); drawn by Perch. */
   export function InstructionsDialog(props: { scope: "project" | "workspace"; id: string; name: string; onClose(): void }): ReactElement;
   /** A project's memory files; drawn by Perch. */
-  export function MemoryDialog(props: { projectId: string; name: string; onClose(): void }): ReactElement;
+  export function MemoryDialog(props: { projectId: string; name: string; onClose(): void; /** Open this one file alone: no list, delete or switch. */ only?: string }): ReactElement;
   /** Perch's folder browser on `hostId` (typed path or browse); `onUseFolder` gets the chosen folder. */
   export function FolderBrowser(props: { hostId: string; onUseFolder(path: string): void }): ReactElement;
   /** What a modal is given (`Dialog`, and the `stock:dialog` screen or a package chosen in its place). */
@@ -1817,6 +1817,8 @@ declare module "@perch/sdk" {
     remove(file: string, revision: string): Promise<MemoryState | null>;
     /** Let the Project's agents use its memory or not; absent when the core cannot. */
     setEnabled?(enabled: boolean): Promise<MemoryState | null>;
+    /** Edit this one file alone (a bot's `SOUL.md`): it opens at once, with no file list, New, Delete or switch. */
+    only?: string;
   }
 
   /** `stock:close-guard`: closing an agent's tab stops it for everyone. */

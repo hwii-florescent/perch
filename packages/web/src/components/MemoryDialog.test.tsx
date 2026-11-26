@@ -147,3 +147,18 @@ it("offers the switch only when the core has it, and sends the opposite of what 
   await click("memory-enabled");
   expect(lastRequest()).toMatchObject({ type: "memory.enable", enabled: true });
 });
+
+it("one file alone (a bot's soul) opens at once with no list, New, Delete or switch, and saving it closes", async () => {
+  await act(async () => { root.render(<MemoryDialog projectId="p1" name="Bot" only="SOUL.md" onClose={onClose} />); });
+  await state([entry("SOUL.md", "s1"), entry("MEMORY.md", "m1")]);
+  expect(lastRequest()).toMatchObject({ type: "memory.get", projectId: "p1", name: "SOUL.md" });
+  await file("I am a bot.", entry("SOUL.md", "s1"));
+  expect(q<HTMLTextAreaElement>("memory-text").value).toBe("I am a bot.");
+  for (const id of ["memory-new", "memory-enabled", "memory-row-MEMORY.md", "memory-delete-MEMORY.md", "memory-delete-SOUL.md"]) expect(q(id)).toBeNull();
+  expect(q("memory-dialog").textContent).not.toContain("information, not instructions");
+  await type("memory-text", "I am kinder.");
+  await click("memory-save");
+  expect(lastRequest()).toMatchObject({ type: "memory.set", name: "SOUL.md", text: "I am kinder.", baseRevision: "s1" });
+  await state([entry("SOUL.md", "s2"), entry("MEMORY.md", "m1")]);
+  expect(onClose).toHaveBeenCalled();
+});
