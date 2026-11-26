@@ -43,15 +43,17 @@ pub(super) fn publish_project_pair(
     workspace: crate::db::WorkspaceRow,
 ) {
     let revision = next_snapshot_revision_locked(app);
-    broadcast_foundation(
-        app,
-        ServerMessage::ProjectUpdated {
-            request_id: None,
-            project: project_to_wire(project),
-            snapshot_epoch: app.snapshot_epoch.clone(),
-            snapshot_revision: revision,
-        },
-    );
+    if listed(app, &project) {
+        broadcast_foundation(
+            app,
+            ServerMessage::ProjectUpdated {
+                request_id: None,
+                project: project_to_wire(project),
+                snapshot_epoch: app.snapshot_epoch.clone(),
+                snapshot_revision: revision,
+            },
+        );
+    }
     broadcast_foundation(
         app,
         ServerMessage::WorkspaceUpdated {
@@ -61,6 +63,13 @@ pub(super) fn publish_project_pair(
             snapshot_revision: revision,
         },
     );
+}
+
+/// Whether `project` is one a client lists. The Bots Project, which holds only bots' homes, is not
+/// (DECISIONS 2026-11-26): no Project list, picker or sidebar section shows it, and a bot's lead is
+/// shown in the sidebar's Bots group by the bot it leads (`SessionSummary::bot_name`).
+pub(super) fn listed(app: &AppState, project: &crate::db::ProjectRow) -> bool {
+    !super::bots::is_bots_project(app, project)
 }
 
 pub(super) fn project_to_wire(row: crate::db::ProjectRow) -> ProjectSummary {
@@ -194,7 +203,11 @@ fn workspace_snapshot_locked(
                 host_id: "local".to_string(),
                 snapshot_epoch: state.app.snapshot_epoch.clone(),
                 snapshot_revision: current_snapshot_revision_locked(&state.app),
-                projects: projects.into_iter().map(project_to_wire).collect(),
+                projects: projects
+                    .into_iter()
+                    .filter(|project| listed(&state.app, project))
+                    .map(project_to_wire)
+                    .collect(),
                 workspaces: workspaces.into_iter().map(workspace_to_wire).collect(),
                 active_project_id,
                 active_workspace_id,
@@ -1008,7 +1021,11 @@ pub(super) fn handle_project_list(
                 host_id: "local".to_string(),
                 snapshot_epoch: state.app.snapshot_epoch.clone(),
                 snapshot_revision: current_snapshot_revision_locked(&state.app),
-                projects: projects.into_iter().map(project_to_wire).collect(),
+                projects: projects
+                    .into_iter()
+                    .filter(|project| listed(&state.app, project))
+                    .map(project_to_wire)
+                    .collect(),
             });
         }
         Err(err) => {

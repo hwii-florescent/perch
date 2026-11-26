@@ -12,12 +12,12 @@
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:settings-bots` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
-import { useState } from "react";
+import { useRef, useState } from "react";
 import TelegramSource from "./sources/telegram";
 import ScheduleFields from "./sources/schedules";
 import GithubSource from "./sources/github";
 import LinearSource from "./sources/linear";
-import { buttonClass, cn, ConfirmDialog, Dialog, MemoryDialog, Select, SettingRow, SettingsGroup, settingsClass, Switch, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
+import { buttonClass, cn, ConfirmDialog, MemoryDialog, Select, SettingRow, SettingsGroup, settingsClass, Switch, useResourceState, type BotsSettingsProps, type SettingsBot, type SettingsBotDraft } from "@perch/sdk";
 import { SlackSetup } from "./sources/slack";
 
 /** Why Start waits while Perch cannot tell whether the bot runs (the core refuses it with the same words). */
@@ -81,31 +81,15 @@ function TokenRow({ bot, source, slot, label, actions, disabled }: { bot: Settin
   </SettingRow>;
 }
 
-/** Import...: the path of a file to copy once into the bot's SOUL.md. */
-function ImportSoul({ bot, importSoul, onClose }: { bot: SettingsBot; importSoul: NonNullable<BotsSettingsProps["actions"]["importSoul"]>; onClose: () => void }) {
-  const [path, setPath] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const { inputWide, muted } = settingsClass;
-  const run = () => {
-    setBusy(true);
-    setError(null);
-    void importSoul(bot.id, path.trim()).then((answer) => {
-      setBusy(false);
-      if (answer.error) setError(answer.error);
-      else onClose();
-    });
-  };
-  return <Dialog title={`Import a soul for ${bot.name}`} onClose={onClose} testId="bot-soul-import">
-    <p className={muted}>Perch copies the file once into SOUL.md. Later changes to the file are not read.</p>
-    <input type="text" className={cn(inputWide, "my-3 w-full")} aria-label="File to import" data-testid="bot-soul-import-path" placeholder="~/notes/BOT.md" spellCheck={false}
-      value={path} onChange={(event) => setPath(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && path.trim()) run(); }} />
-    {error && <p className={cn(muted, "text-red")} role="alert" data-testid="bot-soul-import-error">{error}</p>}
-    <div className="flex justify-end gap-2">
-      <button type="button" className={small()} onClick={onClose}>Cancel</button>
-      <button type="button" className={buttonClass({ variant: "primary", size: "sm" })} data-testid="bot-soul-import-run" disabled={busy || !path.trim()} onClick={run}>Import</button>
-    </div>
-  </Dialog>;
+/** A button that opens the system's Open panel for one Markdown file (a file input, as the chat's attach does), and
+ * hands on the text the client read from it: Import... for SOUL.md, Browse... for MEMORY.md. No path is typed. */
+function PickText({ label, testId, disabled, onText }: { label: string; testId: string; disabled: boolean; onText: (text: string) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return <>
+    <input ref={picker} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden data-testid={`${testId}-input`}
+      onChange={(event) => { const chosen = event.target.files?.[0]; event.target.value = ""; if (chosen) void chosen.text().then(onText); }} />
+    <button type="button" className={small()} data-testid={testId} disabled={disabled} onClick={() => picker.current?.click()}>{label}</button>
+  </>;
 }
 
 /** The editor of one bot: its settings, its soul and memory, its connectors with who may ask, its schedules and (once
@@ -114,7 +98,13 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
   const { connected, projects, agents, actions } = props;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<"memory" | "import" | null>(null);
+  const [open, setOpen] = useState(false);
+  const [homeNote, setHomeNote] = useState<string | null>(null);
+  const importText = (file: "soul" | "memory") => (text: string) => {
+    if (!saved || !actions.importFile) return;
+    setHomeNote(null);
+    void actions.importFile(saved.id, file, text).then((answer) => setHomeNote(answer.error ?? null));
+  };
   const { inputWide, select, muted } = settingsClass;
   const sources = draft.sources ?? [];
   const has = (kind: string) => sources.some((source) => source.kind === kind);
@@ -139,9 +129,10 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
     setError(null);
     void actions.save(draft).then((answer) => {
       setBusy(false);
+      // A bot kept whose home or tokens then failed still has its id: the next Save edits it, never a second bot.
+      if (!draft.id && answer.id) setDraft({ ...draft, id: answer.id });
       if (answer.error) setError(answer.error);
-      else if (!draft.id && answer.id) setDraft({ ...draft, id: answer.id });
-      else onDone();
+      else if (draft.id) onDone();
     });
   };
   // The model is the agent's own list (Settings > Notifications' list), with the agent's default first; any other name
@@ -187,12 +178,13 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
     <SettingsGroup title="Soul and memory" ariaLabel="Soul and memory">
       {saved?.memoryId ? <>
         <SettingRow testId="bot-soul" title="Soul" description={`Who the bot is: SOUL.md in ${saved.home ?? "its home folder"}. You write it; the bot changes it only when you ask.`}>
-          <button type="button" className={small()} data-testid="bot-soul-edit" onClick={() => setOpen("memory")}>Edit</button>
-          {actions.importSoul && <button type="button" className={small()} data-testid="bot-soul-import-open" disabled={!connected} onClick={() => setOpen("import")}>Import…</button>}
+          <button type="button" className={small()} data-testid="bot-soul-edit" onClick={() => setOpen(true)}>Edit</button>
+          {actions.importFile && <PickText label="Import…" testId="bot-soul-import" disabled={!connected} onText={importText("soul")} />}
         </SettingRow>
-        <SettingRow testId="bot-memory" title="Memory" description="What it remembers: MEMORY.md, one dated line per fact, loaded in every session; details in memory/.">
-          <button type="button" className={small()} data-testid="bot-memory-open" onClick={() => setOpen("memory")}>Open</button>
+        <SettingRow testId="bot-memory" title="Memory" description="What it remembers: MEMORY.md, one dated line per fact, given to it as data at the start of each session. The bot keeps it; Browse… preloads it from a .md file.">
+          {actions.importFile && <PickText label="Browse…" testId="bot-memory-browse" disabled={!connected} onText={importText("memory")} />}
         </SettingRow>
+        {homeNote && <p className={cn(muted, "text-red")} role="alert" data-testid="bot-home-error">{homeNote}</p>}
       </> : <SettingRow title="Soul" description="Save the bot first: its home folder, with SOUL.md and MEMORY.md, is made then." />}
     </SettingsGroup>
     <SettingsGroup title="Connectors" ariaLabel="Connectors">
@@ -229,8 +221,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
       <button type="button" className={small()} onClick={onDone}>{draft.id ? "Done" : "Cancel"}</button>
       <button type="button" className={buttonClass({ variant: "primary", size: "sm" })} data-testid="bot-save" disabled={busy || !connected} onClick={save}>Save</button>
     </div>
-    {open === "memory" && saved?.memoryId && <MemoryDialog projectId={saved.memoryId} name={saved.name} onClose={() => setOpen(null)} />}
-    {open === "import" && saved && actions.importSoul && <ImportSoul bot={saved} importSoul={actions.importSoul} onClose={() => setOpen(null)} />}
+    {open && saved?.memoryId && <MemoryDialog projectId={saved.memoryId} name={saved.name} onClose={() => setOpen(false)} />}
   </div>;
 }
 
@@ -238,8 +229,11 @@ export default function BotsSettings(props: BotsSettingsProps) {
   const { connected, available, bots, projects, agents, error, actions } = props;
   const [draft, setDraft] = useResourceState<SettingsBotDraft | null>("settings:bots:draft", null);
   const [asking, setAsking] = useState<{ bot: SettingsBot; action: "stop" | "delete" } | null>(null);
+  // The editor is one per opening, not per id: a new bot that gets its id at Save keeps what the form shows (its error too).
+  const [opened, setOpened] = useState(0);
+  const edit = (next: SettingsBotDraft) => { setOpened((n) => n + 1); setDraft(next); };
   const { muted } = settingsClass;
-  if (!available) return <p className={muted} role="status" data-testid="settings-bots">This computer’s Perch core does not run bots. Update it to use them.</p>;
+  if (!available) return <p className={muted} role="status" data-testid="settings-bots">This computer’s Perch core does not run bots, or keeps them the older way. Update it to use them.</p>;
   // The question follows the list while it is open: a sub-session that starts or ends meanwhile changes it, and the
   // answer carries the count it showed, so the core refuses a choice made against another.
   const askedBot = asking && (bots?.find((bot) => bot.id === asking.bot.id) ?? asking.bot);
@@ -255,7 +249,7 @@ export default function BotsSettings(props: BotsSettingsProps) {
     if (asking.action === "delete" && draft?.id === askedBot.id) setDraft(null);
     setAsking(null);
   };
-  const editing = draft && <Editor key={draft.id ?? "new"} draft={draft} setDraft={setDraft} saved={bots?.find((bot) => bot.id === draft.id)} props={props} onDone={() => setDraft(null)} />;
+  const editing = draft && <Editor key={opened} draft={draft} setDraft={setDraft} saved={bots?.find((bot) => bot.id === draft.id)} props={props} onDone={() => setDraft(null)} />;
   const projectName = (id?: string) => !id ? "Every Project" : projects.find((project) => project.id === id)?.name ?? "A Project not on this computer";
   const agentName = (id: string) => agents.find((agent) => agent.id === id)?.label ?? id;
   const connectors = (bot: SettingsBot) => ["Chat in Perch", ...bot.sources.map((source) => SOURCES.find((known) => known.kind === source.kind)?.label ?? source.kind)].join(", ");
@@ -272,12 +266,12 @@ export default function BotsSettings(props: BotsSettingsProps) {
           {bot.state === "running"
             ? <button type="button" className={small()} disabled={!connected} onClick={() => ask(bot, "stop")}>Stop</button>
             : <button type="button" className={small()} disabled={!connected || bot.state === "unknown"} title={bot.state === "unknown" ? UNKNOWN_START : undefined} data-testid={`bot-start-${bot.id}`} onClick={() => actions.start(bot.id)}>Start</button>}
-          <button type="button" className={small()} onClick={() => setDraft(draftOf(bot))}>Edit</button>
+          <button type="button" className={small()} onClick={() => edit(draftOf(bot))}>Edit</button>
           <button type="button" className={small()} data-testid={`bot-delete-${bot.id}`} disabled={!connected} onClick={() => ask(bot, "delete")}>Delete…</button>
         </SettingRow>)}
       </SettingsGroup>
       <div className="flex justify-end">
-        <button type="button" className={buttonClass({ variant: "primary", size: "sm" })} data-testid="bot-new" disabled={!connected || bots === null} onClick={() => setDraft(blank(agents))}>New bot</button>
+        <button type="button" className={buttonClass({ variant: "primary", size: "sm" })} data-testid="bot-new" disabled={!connected || bots === null} onClick={() => edit(blank(agents))}>New bot</button>
       </div>
     </>}
     {asking && askedBot && (askedBot.subSessions

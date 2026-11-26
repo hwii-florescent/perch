@@ -157,6 +157,26 @@ pub(super) async fn suggest(
             ),
             None => None,
         };
+        let named = entry["project"]
+            .as_str()
+            .map(str::trim)
+            .filter(|project| !project.is_empty());
+        // A bot's job runs in a Project, placed now as `perch spawn` places it: a card the person could
+        // start but Perch could not place is never made.
+        let project = if bot {
+            Some(
+                super::bots::job_workspace(app, &caller.session_id, named)
+                    .map_err(bad)?
+                    .project_id,
+            )
+        } else if named.is_some() {
+            return Err(bad(
+                "--project is for a bot's jobs; a sub-session of yours runs in your own Workspace"
+                    .into(),
+            ));
+        } else {
+            None
+        };
         items.push(Suggested {
             task: super::bot_engine::job_task(origin.as_ref(), &task),
             name: entry["name"].as_str().map(str::to_string),
@@ -165,7 +185,7 @@ pub(super) async fn suggest(
             effort,
             worktree: bot || entry["worktree"].as_bool().unwrap_or(false),
             quiet_after,
-            project: None,
+            project,
         });
     }
     suggestions::check_batch(items.len(), 0, app.db.limits().waiting_cards as usize)
@@ -1622,6 +1642,87 @@ mod tests {
             "Start tried the worktree, which a plain folder cannot have: {answer}"
         );
         assert_eq!(run.db.sub_sessions_of("lead").unwrap().len(), before);
+    }
+
+    /// A bot's `perch suggest` places each task's Project when the card is made, as `perch spawn` does: one it
+    /// cannot place makes no card the person could press Start on and see fail. `--project` and
+    /// `perch projects` are a bot lead's alone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_suggested_job_is_placed_in_its_project_when_the_card_is_made() {
+        let run = run().await;
+        let suggest = |key: &str, project: Option<&str>| json!({"session": "lead", "key": key, "suggestions": [{"task": "look at the logs", "project": project}]});
+        let (status, answer) =
+            call(&run, "suggest", &run.lead_token, suggest("p0", Some("x"))).await;
+        assert_eq!(status, 400, "an ordinary lead names no Project: {answer}");
+        let (status, _) = call(
+            &run,
+            "projects",
+            &run.lead_token,
+            json!({"session": "lead"}),
+        )
+        .await;
+        assert_eq!(status, 403, "perch projects is a bot lead's");
+
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let bot = crate::bots::validate(crate::protocol::BotDraft {
+            id: None,
+            name: "Triage".into(),
+            project_id: String::new(),
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            approval: Some("ask".into()),
+            posting: None,
+            allowlist: Vec::new(),
+            sources: Vec::new(),
+        })
+        .unwrap();
+        let id = run.db.save_bot(&bot).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let before = run.db.suggestions_of("lead").unwrap().len();
+        let (status, answer) = call(&run, "suggest", &run.lead_token, suggest("p1", None)).await;
+        assert_eq!(status, 400, "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("--project"),
+            "{answer}"
+        );
+        assert_eq!(
+            run.db.suggestions_of("lead").unwrap().len(),
+            before,
+            "no card it cannot start"
+        );
+        let (status, answer) = call(
+            &run,
+            "suggest",
+            &run.lead_token,
+            suggest("p2", Some(&project)),
+        )
+        .await;
+        assert_eq!(status, 200, "{answer}");
+        let rows = run.db.suggestions_of("lead").unwrap();
+        assert_eq!(
+            rows.last().unwrap().project.as_deref(),
+            Some(project.as_str())
+        );
+        let (status, listed) = call(
+            &run,
+            "projects",
+            &run.lead_token,
+            json!({"session": "lead"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{listed}");
+        assert!(listed["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == project.as_str()));
     }
 
     /// `whoami` says `bot` for a bot's lead and its sub-sessions, so `perch guide` offers

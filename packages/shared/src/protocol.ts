@@ -1777,12 +1777,14 @@ export interface BotsSecretSetMessage {
   value?: string;
 }
 
-/** Copy the file at `path` once into the bot's `SOUL.md` (capability `bots.home.v1`). Answered with `bots.state`. */
-export interface BotsSoulImportMessage {
-  type: "bots.soul.import";
+/** Copy `text`, a file the person chose (read by the client), once into the bot's `SOUL.md` (`file` "soul", Import...)
+ * or `MEMORY.md` ("memory", Browse...) (capability `bots.home.v1`). Answered with `bots.state`. */
+export interface BotsHomeImportMessage {
+  type: "bots.home.import";
   requestId: string;
   botId: string;
-  path: string;
+  file: "soul" | "memory";
+  text: string;
 }
 
 /** Start a stopped bot's lead. Answered with `bots.state`. */
@@ -2998,7 +3000,7 @@ export type ClientMessage =
   | BotsListMessage
   | BotsSaveMessage
   | BotsSecretSetMessage
-  | BotsSoulImportMessage
+  | BotsHomeImportMessage
   | BotsStartMessage
   | BotsStopMessage
   | BotsDeleteMessage

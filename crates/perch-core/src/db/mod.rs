@@ -63,6 +63,9 @@ pub struct HistoryDb {
     /// sets them from Settings at boot and whenever they change; the defaults are today's numbers.
     // ponytail: held here, not passed to each call, so the many admission paths keep their signatures.
     limits: Mutex<crate::sub_sessions::RunLimits>,
+    /// The folder bots' homes are in (`<data dir>/bots`), set by the core at boot: a new bot's home name is
+    /// never one a folder there already has, so a deleted bot's home is never inherited (`db::bots`).
+    bots_root: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// Borrow the application's existing SQLite connection for bounded auxiliary
@@ -98,6 +101,7 @@ impl HistoryDb {
         let db = Self {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
+            bots_root: Mutex::new(None),
         };
         db.migrate()?;
         Ok(db)
@@ -157,6 +161,10 @@ impl HistoryDb {
 
     pub fn set_limits(&self, limits: crate::sub_sessions::RunLimits) {
         *self.limits.lock().unwrap() = limits;
+    }
+
+    pub fn set_bots_root(&self, root: std::path::PathBuf) {
+        *self.bots_root.lock().unwrap() = Some(root);
     }
 
     /// Additive migration: creates the full-shape tables for fresh installs,

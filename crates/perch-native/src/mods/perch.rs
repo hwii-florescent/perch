@@ -316,6 +316,36 @@ impl ChatGrants {
     }
 }
 
+impl ChatGrants {
+    /// The text of the file behind `handle` when screen `screen` was given it and it has not expired: a page's
+    /// `File.text()` for a file the person picked (Settings > Bots' Import... and Browse...). UTF-8, at most
+    /// `PICKED_TEXT_BYTES`; anything else is refused, naked paths included.
+    fn text(grants: &std::sync::Mutex<Self>, screen: &str, handle: &str) -> Result<String, HostError> {
+        use std::io::Read;
+        let path = {
+            let grants = grants.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            grants
+                .by_handle
+                .get(handle)
+                .filter(|grant| grant.screen == screen && grant.at.elapsed() < CHAT_GRANT_TTL)
+                .map(|grant| grant.path.clone())
+                .ok_or_else(|| HostError::new("This file was not picked on this screen, or that was too long ago."))?
+        };
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|file| file.take(PICKED_TEXT_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(|error| HostError::new(format!("Perch could not read the file: {error}")))?;
+        if bytes.len() as u64 > PICKED_TEXT_BYTES {
+            return Err(HostError::new("The file is too long to read as text here."));
+        }
+        String::from_utf8(bytes).map_err(|_| HostError::new("The file is not text."))
+    }
+}
+
+/// The most a screen reads of a picked file as text: what the longest memory file can take (16,000 characters of
+/// at most four bytes each).
+const PICKED_TEXT_BYTES: u64 = 64_000;
+
 /// How long a screen may stage a file it was given: an attachment is uploaded as soon as it is attached.
 const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -950,6 +980,7 @@ impl Perch {
         );
         let (pasted_id, dropped_id, uploader_id, picker_id) =
             (id.clone(), id.clone(), id.clone(), id.clone());
+        let (reader_grants, reader_grants_id) = (self.clone(), id.clone());
         module
             // A paste's and a drop's files (`chat_files`), and the upload that stages one with the core. As in a page,
             // the clipboard is read only while the person's paste is handled, and a drop hands over only the files the
@@ -1033,6 +1064,9 @@ impl Perch {
                         .collect();
                     Ok(to_host(&Value::Array(ChatGrants::grant(&grants, &screen, files))))
                 })
+            })
+            .function("chatPickedText", move |args| {
+                ChatGrants::text(&reader_grants.0.chat_grants, &reader_grants_id, args.string(0)?).map(|text| HostValue::Str(text))
             })
             .async_function("chatUpload", move |args| {
                 let session_id = args.string(0)?.to_string();
@@ -3663,6 +3697,25 @@ mod tests {
         assert!(ChatGrants::granted(&grants, "chat#alpha", "alpha", handle).is_err());
         ChatGrants::grant(&grants, "chat#alpha", vec![]);
         assert!(grants.lock().unwrap().by_handle.is_empty());
+    }
+
+    #[test]
+    fn a_screen_reads_as_text_only_a_file_picked_on_it() {
+        let dir = std::env::temp_dir().join(format!("perch-picked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let soul = dir.join("SOUL.md");
+        std::fs::write(&soul, "I answer in haiku.").unwrap();
+        let binary = dir.join("x.bin");
+        std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
+        let grants = std::sync::Mutex::new(ChatGrants::default());
+        let described = |path: &std::path::Path| json!({ "name": "f", "type": "text/markdown", "size": 1, "path": path.to_string_lossy(), "preview": null });
+        let given = ChatGrants::grant(&grants, "stock:settings", vec![described(&soul), described(&binary)]);
+        let (text, other) = (given[0]["handle"].as_str().unwrap(), given[1]["handle"].as_str().unwrap());
+        assert_eq!(ChatGrants::text(&grants, "stock:settings", text).unwrap(), "I answer in haiku.");
+        assert!(ChatGrants::text(&grants, "stock:settings", other).is_err(), "not text");
+        assert!(ChatGrants::text(&grants, "chat#alpha", text).is_err(), "picked on another screen");
+        assert!(ChatGrants::text(&grants, "stock:settings", &soul.to_string_lossy()).is_err(), "a path is no handle");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

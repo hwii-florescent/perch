@@ -264,16 +264,24 @@ fn row_of(row: &rusqlite::Row) -> rusqlite::Result<BotRow> {
     })
 }
 
-/// A home folder name for `name` that no other bot has: `crate::bots::slug_of`, then `-2`, `-3`, ….
-fn unique_slug(conn: &rusqlite::Connection, name: &str) -> anyhow::Result<String> {
+/// A home folder name for `name` that no other bot has and no folder in `root` (the bots' homes) has:
+/// `crate::bots::slug_of`, then `-2`, `-3`, …. A deleted bot's home stays on disk with its soul and memory,
+/// so a new bot of the same name gets a home of its own rather than inheriting it.
+fn unique_slug(
+    conn: &rusqlite::Connection,
+    root: Option<&std::path::Path>,
+    name: &str,
+) -> anyhow::Result<String> {
     let base = crate::bots::slug_of(name);
     let taken = |slug: &str| -> anyhow::Result<bool> {
-        Ok(conn
-            .query_row("SELECT 1 FROM bots WHERE slug = ?1", params![slug], |_| {
-                Ok(())
-            })
-            .optional()?
-            .is_some())
+        let on_disk = root.is_some_and(|root| std::fs::symlink_metadata(root.join(slug)).is_ok());
+        Ok(on_disk
+            || conn
+                .query_row("SELECT 1 FROM bots WHERE slug = ?1", params![slug], |_| {
+                    Ok(())
+                })
+                .optional()?
+                .is_some())
     };
     let mut slug = base.clone();
     let mut n = 1;
@@ -387,7 +395,8 @@ impl HistoryDb {
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
         for (id, name) in homeless {
-            let slug = unique_slug(conn, &name)?;
+            // Bots kept before homes existed: no home of theirs is on disk yet.
+            let slug = unique_slug(conn, None, &name)?;
             conn.execute("UPDATE bots SET slug = ?2 WHERE id = ?1", params![id, slug])?;
         }
         // The parts of a reply already sent came after them too.
@@ -552,7 +561,8 @@ impl HistoryDb {
             }
             None => {
                 let id = Uuid::new_v4().to_string();
-                let slug = unique_slug(&tx, &bot.name)?;
+                let root = self.bots_root.lock().unwrap().clone();
+                let slug = unique_slug(&tx, root.as_deref(), &bot.name)?;
                 tx.execute(
                     "INSERT INTO bots (name, project_id, agent, model, effort, approval, posting,
                         allowlist, sources, updated_at, id, slug, created_at)
@@ -663,6 +673,16 @@ impl HistoryDb {
         self.conn.lock().unwrap().execute(
             "UPDATE bots SET instructions_file = NULL WHERE id = ?1",
             params![id],
+        )?;
+        Ok(())
+    }
+
+    /// Point a bot at a Project id that may not exist (tests of a bot whose Project is gone).
+    #[cfg(test)]
+    pub fn set_bot_project_for_tests(&self, id: &str, project_id: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE bots SET project_id = ?2 WHERE id = ?1",
+            params![id, project_id],
         )?;
         Ok(())
     }

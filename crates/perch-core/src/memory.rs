@@ -356,13 +356,22 @@ fn names(dir: &Path) -> std::io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// The index: every file with its size, revision, author and summary, by name.
+/// The index: every file with its size, revision, author and summary, by name. A bot's home leaves out
+/// the files Perch writes there (`bots::GENERATED`), which an edit could not keep.
 pub fn list(root: &Path, project_id: &str) -> Result<Vec<Entry>, Error> {
     let dir = folder(root, project_id)?;
     let _guard = lock();
     let provenance = load_provenance(&dir);
+    let generated: &[&str] = if project_id.starts_with(BOT_PREFIX) {
+        &crate::bots::GENERATED
+    } else {
+        &[]
+    };
     let mut entries = Vec::new();
     for name in names(&dir)? {
+        if generated.contains(&name.as_str()) {
+            continue;
+        }
         if let Some(loaded) = load(&dir.join(&name))? {
             entries.push(entry_of(&name, &loaded, provenance.get(&name)));
         }

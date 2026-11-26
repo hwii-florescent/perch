@@ -1830,13 +1830,15 @@ pub enum ClientMessage {
         value: Option<String>,
     },
 
-    /// Copy the file at `path` on this computer once into the bot's `SOUL.md` (capability
-    /// `bots.home.v1`). Answered with `bots.state`, or its `error`.
-    #[serde(rename = "bots.soul.import", rename_all = "camelCase")]
-    BotsSoulImport {
+    /// Copy `text`, a file the person chose (read by the client), once into the bot's `SOUL.md`
+    /// (`file` "soul", Import...) or `MEMORY.md` ("memory", Browse...) (capability `bots.home.v1`).
+    /// Answered with `bots.state`, or its `error`.
+    #[serde(rename = "bots.home.import", rename_all = "camelCase")]
+    BotsHomeImport {
         request_id: String,
         bot_id: String,
-        path: String,
+        file: String,
+        text: String,
     },
 
     /// Start a stopped bot's lead session (capability `bots.v1`). Answered with `bots.state`.

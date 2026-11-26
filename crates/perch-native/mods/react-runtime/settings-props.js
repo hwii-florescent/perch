@@ -386,12 +386,13 @@ export function useBotsProps() {
     seenLifecycle.current = lifecycle;
   }, [lifecycle, refresh]);
   return {
-    connected, available, bots, error, efforts,
+    // A core with bots but not their homes keeps the older form's fields, which this one no longer sends.
+    connected, available: available && homes, bots, error, efforts,
     projects: botProjects(projects ?? [], bots),
     agents: choices.map((choice) => ({ id: choice.id, label: choice.label })),
     models: Object.fromEntries((models?.harnesses ?? []).map((harness) => [harness.id, harness.models])),
     actions: {
-      ...(homes ? { importSoul: (botId, path) => ask("bots.soul.import", { botId, path }).then((got) => {
+      ...(homes ? { importFile: (botId, file, text) => ask("bots.home.import", { botId, file, text }).then((got) => {
         settle(got);
         return got && Array.isArray(got.bots) ? { error: got.error } : { error: got?.error ?? "Perch did not answer." };
       }) } : {}),

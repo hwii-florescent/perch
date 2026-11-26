@@ -494,13 +494,14 @@ struct SuggestedTask {
     model: Option<String>,
     effort: Option<String>,
     worktree: bool,
+    project: Option<String>,
     quiet_after: Option<u64>,
     task: String,
 }
 
 const SUGGEST_USAGE: &str =
     "usage: perch suggest [--agent <claude|codex|pi|omp>] [--model <name>] [--effort <level>] \
-     [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text> \
+     [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text> \
      [more options and --task <text> for each further task]";
 
 /// The option words that end a task's text on a suggest line. A task that has to contain one of them
@@ -514,6 +515,7 @@ fn is_suggest_word(word: &str) -> bool {
             | "--effort"
             | "--name"
             | "--worktree"
+            | "--project"
             | "--quiet-after"
             | "--key"
     )
@@ -526,10 +528,11 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
     };
     let (mut agent, mut model, mut effort, mut name, mut worktree, mut quiet_after) =
         (None, None, None, None, false, None);
+    let mut project = None;
     let mut words = args.iter().peekable();
     while let Some(word) = words.next() {
         match word.as_str() {
-            "--agent" | "--model" | "--effort" | "--quiet-after" | "--key" => {
+            "--agent" | "--model" | "--effort" | "--project" | "--quiet-after" | "--key" => {
                 let name = word.as_str();
                 let value = words
                     .next()
@@ -539,6 +542,7 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
                     "--agent" => agent = Some(value),
                     "--model" => model = Some(value),
                     "--effort" => effort = Some(value),
+                    "--project" => project = Some(value),
                     "--quiet-after" => quiet_after = Some(quiet_minutes(&value, SUGGEST_USAGE)?),
                     _ => parsed.key = Some(value),
                 }
@@ -562,6 +566,7 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
                     model: model.take(),
                     effort: effort.take(),
                     worktree: std::mem::take(&mut worktree),
+                    project: project.take(),
                     quiet_after: quiet_after.take(),
                     task,
                 });
@@ -574,10 +579,11 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
         || effort.is_some()
         || name.is_some()
         || worktree
+        || project.is_some()
         || quiet_after.is_some()
     {
         return Err(format!(
-            "put --agent, --model, --effort, --name, --worktree and --quiet-after before the --task they belong to. {SUGGEST_USAGE}"
+            "put --agent, --model, --effort, --name, --worktree, --project and --quiet-after before the --task they belong to. {SUGGEST_USAGE}"
         ));
     }
     if parsed.suggestions.is_empty() {
@@ -619,6 +625,7 @@ fn suggest(args: &[String]) -> Result<(), String> {
                 "model": task.model,
                 "effort": task.effort,
                 "worktree": task.worktree,
+                "project": task.project,
                 "quietAfter": task.quiet_after,
             })
         })
@@ -2416,6 +2423,20 @@ mod tests {
             ]
         );
         assert!(parse_suggest(&words("--task a --effort high"))
+            .unwrap_err()
+            .contains("before the --task"));
+        let jobs = parse_suggest(&words("--project perch --task a --task b")).unwrap();
+        let projects: Vec<_> = jobs
+            .suggestions
+            .iter()
+            .map(|t| t.project.as_deref())
+            .collect();
+        assert_eq!(
+            projects,
+            [Some("perch"), None],
+            "--project belongs to the --task after it"
+        );
+        assert!(parse_suggest(&words("--task a --project perch"))
             .unwrap_err()
             .contains("before the --task"));
         assert!(parse_suggest(&words("--quiet-after soon --task a"))

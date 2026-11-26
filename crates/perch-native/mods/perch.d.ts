@@ -470,6 +470,8 @@ declare module "perch" {
   /** Opens the system's file picker (a file input's `click()`), only on the person's click or key; the files chosen,
    * none if cancelled. */
   export function chatPickFiles(): Promise<ChatFile[]>;
+  /** The text of a file picked on this screen (`chatPickFiles`), by its handle: a page's `File.text()`. */
+  export function chatPickedText(handle: string): string;
   /** Stages the file `handle` names (a `ChatFile`'s, given to this screen, whose key is `chat#<sessionId>`) with the core
    * for session `sessionId` (the web's `POST upload`); refuses any other string. Settles with the copy's absolute `path`
    * and `name`. */

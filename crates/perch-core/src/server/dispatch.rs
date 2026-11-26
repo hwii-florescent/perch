@@ -321,11 +321,12 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             slot,
             value,
         } => super::bots::handle_secret_set(state, request_id, bot_id, source, slot, value),
-        ClientMessage::BotsSoulImport {
+        ClientMessage::BotsHomeImport {
             request_id,
             bot_id,
-            path,
-        } => super::bots::handle_soul_import(state, request_id, bot_id, path),
+            file,
+            text,
+        } => super::bots::handle_home_import(state, request_id, bot_id, file, text),
         ClientMessage::BotsStart { request_id, bot_id } => {
             super::bots::handle_start(state, request_id, bot_id)
         }

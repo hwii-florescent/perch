@@ -284,8 +284,16 @@ pub(super) async fn projects(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err((status, error)) = authorize(&state, &peer, &headers, &body) {
-        return refuse(status, error);
+    let identity = match authorize(&state, &peer, &headers, &body) {
+        Ok(identity) => identity,
+        Err((status, error)) => return refuse(status, error),
+    };
+    // Only a bot's lead names a Project for a job; anyone else's sub-session runs in its own Workspace.
+    if !super::sub_sessions::leads_a_bot(&state, &identity.session_id) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "perch projects is for a bot's lead: its jobs name a Project with --project",
+        );
     }
     match super::bots::job_projects(&state) {
         Ok(projects) => Json(json!({

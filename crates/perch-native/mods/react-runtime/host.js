@@ -511,7 +511,8 @@ export function copyFor(cx, screen) {
     pasteData: () => perch.chatClipboard(),
     droppedFiles: (paths) => perch.chatFiles(paths),
     // The window's open panel for a file input's `click()` (`chooseFiles`): the chosen files as `File`s, none if cancelled.
-    pickFiles: () => perch.chatPickFiles(),
+    // Each reads as text the way a page's `File.text()` does, through its handle (Settings > Bots' Import... and Browse...).
+    pickFiles: () => perch.chatPickFiles().then((files) => files.map((file) => ({ ...file, text: async () => perch.chatPickedText(file.handle) }))),
     chatUpload: (session, handle) => perch.chatUpload(session, handle),
     // The picture the core staged for a sent message, as a copy the screen's `<img>` reads (`useAttachmentPreview`).
     chatPicture: (path) => perch.chatPicture(path),

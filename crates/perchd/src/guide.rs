@@ -35,12 +35,12 @@ pub const COMMANDS: &str = "
                           omp those and auto. An agent without a level, or a level it does not take,
                           is refused, never ignored; with none, the agent's own default applies.
                           `perch list` shows what each sub-session started as and what it reports.
-  perch suggest [--agent <a>] [--model <m>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text> [more --task ...]
+  perch suggest [--agent <a>] [--model <m>] [--effort <level>] [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text> [more --task ...]
                           Put one or more tasks in front of the person as a card in your
                           chat. They press Start (or Start all), choose Options, or have
                           you do it here; nothing starts until they do, and a Start goes
                           through the same limits as `perch spawn`. Options written before
-                          a --task belong to it. Up to 5 tasks a card, 10 waiting at once.
+                          a --task belong to it; a bot's --project is placed as spawn's is. Up to 5 tasks a card, 10 waiting at once.
                           Write each task as complete as for spawn. `perch list` shows
                           which are waiting and which started.
   perch suggestions [--json]

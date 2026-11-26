@@ -143,8 +143,14 @@ it("every source's problem shows under it while the editor is open, and goes whe
   done();
 });
 
-it("the form offers the agent's models with free text, its efforts only when it has some, and Import... copies a file into the soul", async () => {
-  const importSoul = vi.fn().mockResolvedValue({});
+/** Choose `text` as a file in the hidden file input `testId`, as the system's Open panel would. */
+function choose(input: HTMLInputElement, text: string) {
+  Object.defineProperty(input, "files", { configurable: true, value: [new File([text], "chosen.md", { type: "text/markdown" })] });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+it("the form offers the agent's models with free text, its efforts only when it has some, and Import... and Browse... copy a chosen file", async () => {
+  const importFile = vi.fn().mockResolvedValue({});
   const t = mount({
     bots: [bot({ home: "/Users/me/.perch/bots/triage", memoryId: "bot:triage" })],
     agents: [{ id: "claude", label: "Claude" }, { id: "pi", label: "Pi" }],
@@ -152,8 +158,8 @@ it("the form offers the agent's models with free text, its efforts only when it 
     efforts: { claude: ["low", "high"] },
   });
   t.actions.save.mockResolvedValue({});
-  Object.assign(t.actions, { importSoul });
-  t.render({ actions: { ...t.actions, importSoul } });
+  Object.assign(t.actions, { importFile });
+  t.render({ actions: { ...t.actions, importFile } });
   act(() => t.button("Edit").click());
   expect(t.q("bot-connector-chat")?.textContent).toContain("Always on");
   expect(t.q("bot-field-effort")).not.toBeNull();
@@ -163,15 +169,40 @@ it("the form offers the agent's models with free text, its efforts only when it 
   await act(async () => t.q("bot-save")!.click());
   expect(t.actions.save).toHaveBeenLastCalledWith(expect.objectContaining({ model: "my-own-model" }));
   act(() => t.button("Edit").click());
-  act(() => t.q("bot-soul-import-open")!.click());
-  t.type(t.q("bot-soul-import-path") as HTMLInputElement, " ~/BOT.md ");
-  await act(async () => t.q("bot-soul-import-run")!.click());
-  expect(importSoul).toHaveBeenCalledWith("b1", "~/BOT.md");
-  expect(t.q("bot-soul-import")).toBeNull();
+  // No path is typed: each button opens the file input, whose chosen file's text is sent.
+  const soul = t.q("bot-soul-import-input") as HTMLInputElement;
+  expect(soul.type).toBe("file");
+  let opened = 0;
+  soul.click = () => { opened += 1; };
+  act(() => t.q("bot-soul-import")!.click());
+  expect(opened).toBe(1);
+  await act(async () => { choose(soul, "I answer in haiku."); await new Promise((r) => setTimeout(r, 0)); });
+  expect(importFile).toHaveBeenCalledWith("b1", "soul", "I answer in haiku.");
+  importFile.mockResolvedValueOnce({ error: "MEMORY.md is longer than Perch keeps." });
+  await act(async () => { choose(t.q("bot-memory-browse-input") as HTMLInputElement, "2026-11-26: a fact."); await new Promise((r) => setTimeout(r, 0)); });
+  expect(importFile).toHaveBeenLastCalledWith("b1", "memory", "2026-11-26: a fact.");
+  expect(t.q("bot-home-error")?.textContent).toContain("longer than");
+  expect(t.q("bot-memory-open")).toBeNull();
   t.done();
-  const pi = mount({ bots: [bot({ agent: "pi" })], efforts: { claude: ["low"] } });
+  // A core without homes offers neither, even for a bot that has a home.
+  const pi = mount({ bots: [bot({ agent: "pi", memoryId: "bot:triage" })], efforts: { claude: ["low"] } });
   act(() => pi.button("Edit").click());
   expect(pi.q("bot-field-effort")).toBeNull();
-  expect(pi.q("bot-soul-import-open")).toBeNull();
+  expect(pi.q("bot-soul-edit")).not.toBeNull();
+  expect(pi.q("bot-soul-import")).toBeNull();
+  expect(pi.q("bot-memory-browse")).toBeNull();
   pi.done();
+});
+
+it("a new bot kept with an error keeps its id, so the next Save edits it instead of making another", async () => {
+  const t = mount({ bots: [] });
+  t.actions.save.mockResolvedValueOnce({ id: "b9", error: "Perch could not make the bot's home folder." });
+  act(() => t.q("bot-new")!.click());
+  t.type(t.q("bot-field-name") as HTMLInputElement, "Triage");
+  await act(async () => t.q("bot-save")!.click());
+  expect(t.q("bot-editor-error")?.textContent).toContain("home folder");
+  t.actions.save.mockResolvedValueOnce({ id: "b9" });
+  await act(async () => t.q("bot-save")!.click());
+  expect(t.actions.save).toHaveBeenLastCalledWith(expect.objectContaining({ id: "b9", name: "Triage" }));
+  t.done();
 });

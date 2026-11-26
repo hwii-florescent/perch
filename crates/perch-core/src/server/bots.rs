@@ -161,13 +161,22 @@ fn answer(
     request_id: String,
     work: impl FnOnce(&AppState) -> Result<Option<String>, String> + Send + 'static,
 ) {
+    answer_with(state, request_id, move |app| match work(app) {
+        Ok(saved) => (saved, None),
+        Err(error) => (None, Some(error)),
+    });
+}
+
+/// [`answer`] for a change that can be kept and still fail after: `saved` and `error` together.
+fn answer_with(
+    state: &Arc<ConnState>,
+    request_id: String,
+    work: impl FnOnce(&AppState) -> (Option<String>, Option<String>) + Send + 'static,
+) {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let app = &state.app;
-        let (saved, mut error) = match work(app) {
-            Ok(saved) => (saved, None),
-            Err(error) => (None, Some(error)),
-        };
+        let (saved, mut error) = work(app);
         let bots = list(app).unwrap_or_else(|failure| {
             error.get_or_insert_with(|| format!("Perch could not read its bots: {failure}"));
             Vec::new()
@@ -237,7 +246,12 @@ pub(super) fn handle_list(state: &Arc<ConnState>, request_id: String) {
 }
 
 pub(super) fn handle_save(state: &Arc<ConnState>, request_id: String, draft: BotDraft) {
-    answer(state, request_id, move |app| save(app, draft).map(Some));
+    // A bot kept whose home or tokens then failed still answers with its id, so the form edits it from then on
+    // rather than making a second bot at the next Save.
+    answer_with(state, request_id, move |app| match save(app, draft) {
+        Ok(id) => (Some(id), None),
+        Err(Unsaved { kept, error }) => (kept, Some(error)),
+    });
 }
 
 /// Whether `agent` can run a bot on this core and `model` is one its launch can pass, by the
@@ -272,7 +286,20 @@ fn check_agent(app: &AppState, agent: &str, model: Option<&str>) -> Result<(), S
 /// Project, each new GitHub login looked up) is done first, then the record is kept, so a refused Save (the
 /// database's own refusal included) leaves the bot as it was, every token with it. Only once the record no
 /// longer names a source taken off does it lose its tokens and its connector.
-pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
+/// Why a Save did not fully go through, and the bot's id when its record was kept all the same.
+#[derive(Debug)]
+pub(super) struct Unsaved {
+    pub kept: Option<String>,
+    pub error: String,
+}
+
+impl From<String> for Unsaved {
+    fn from(error: String) -> Self {
+        Self { kept: None, error }
+    }
+}
+
+pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, Unsaved> {
     let mut bot = crate::bots::validate(draft)?;
     check_agent(app, &bot.agent, bot.model.as_deref())?;
     // The default Project is optional: a bot works in every Project, and a job names its own.
@@ -284,7 +311,7 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
             .flatten()
             .is_some_and(|project| project.host_id == "local" && !is_bots_project(app, &project));
     if !local {
-        return Err("That Project is not on this computer.".into());
+        return Err(String::from("That Project is not on this computer.").into());
     }
     let lock = bot.id.as_deref().map(|id| bot_lock(app, id));
     let _held = lock.as_ref().map(|lock| lock.lock().unwrap());
@@ -340,7 +367,13 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
         Err(error) => Err(error),
     };
     announce(app);
-    cleared.and(homed).map(|()| id)
+    cleared
+        .and(homed)
+        .map(|()| id.clone())
+        .map_err(|error| Unsaved {
+            kept: Some(id),
+            error,
+        })
 }
 
 /// The folder all bots' homes are in, `<data dir>/bots`: the Bots Project's.
@@ -361,10 +394,21 @@ pub(super) fn home_of(app: &AppState, bot: &BotRow) -> Result<std::path::PathBuf
         .map_err(|error| error.to_string())
 }
 
+/// The bot's `MEMORY.md` as it is now, for its first message; a note in its place when it cannot be read.
+fn home_memory(app: &AppState, bot: &BotRow) -> String {
+    crate::memory::read(
+        &app.memory_root,
+        &crate::memory::bot_key(&bot.slug),
+        crate::bots::MEMORY,
+    )
+    .map(|file| file.text)
+    .unwrap_or_else(|error| format!("(Perch could not read MEMORY.md: {error})"))
+}
+
 /// Make the bot's home ready and return its Workspace: the folder (0700) and its `memory/` folder,
-/// `SOUL.md` and `MEMORY.md` seeded once and never overwritten, `AGENTS.md` and `CLAUDE.md` written
-/// again whenever they differ from the rules (`bots::agents_md`), and the folder registered as a
-/// Workspace of the Bots Project (a plain folder: no Git, no checkout of anyone's).
+/// `SOUL.md` and `MEMORY.md` seeded once and never overwritten, `AGENTS.md` (the rules with the soul
+/// written in, `bots::agents_md`) and `CLAUDE.md` written again whenever they differ, and the folder
+/// registered as a Workspace of the Bots Project (a plain folder: no Git, no checkout of anyone's).
 pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::WorkspaceRow, String> {
     use crate::memory::{self, Author, Error};
     use std::os::unix::fs::DirBuilderExt;
@@ -377,39 +421,39 @@ pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::Wor
         .create(home.join(crate::bots::TOPICS))
         .map_err(|error| failed(error.into()))?;
     let root = &app.memory_root;
-    let files = [
-        (
-            crate::bots::SOUL,
-            crate::bots::soul_seed(&bot.bot.name),
-            false,
-        ),
-        (
-            crate::bots::MEMORY,
-            crate::bots::MEMORY_SEED.to_string(),
-            false,
-        ),
+    // The person's own files are seeded once and then stay as they are, however they read.
+    let seeds = [
+        (crate::bots::SOUL, crate::bots::soul_seed(&bot.bot.name)),
+        (crate::bots::MEMORY, crate::bots::MEMORY_SEED.to_string()),
+    ];
+    for (name, text) in seeds {
+        if let Err(Error::NotFound(_)) = memory::read(root, &key, name) {
+            match memory::write(root, &key, name, &text, None, &Author::perch()) {
+                // Written meanwhile by someone else: theirs stays.
+                Ok(_) | Err(Error::Conflict(_)) => {}
+                Err(error) => return Err(failed(error)),
+            }
+        }
+    }
+    // The rules carry the soul as it is now, so they are written again whenever either changed.
+    let soul = memory::read(root, &key, crate::bots::SOUL)
+        .map(|file| file.text)
+        .unwrap_or_else(|error| format!("(Perch could not read SOUL.md: {error})"));
+    let generated = [
         (
             crate::bots::AGENTS_FILE,
-            crate::bots::agents_md(&bot.bot.name),
-            true,
+            crate::bots::agents_md(&bot.bot.name, &soul),
         ),
-        (
-            crate::bots::CLAUDE_FILE,
-            crate::bots::CLAUDE_MD.to_string(),
-            true,
-        ),
+        (crate::bots::CLAUDE_FILE, crate::bots::CLAUDE_MD.to_string()),
     ];
-    for (name, text, generated) in files {
+    for (name, text) in generated {
         let base = match memory::read(root, &key, name) {
             Err(Error::NotFound(_)) => None,
-            Ok(file) if generated && file.text != text => Some(file.entry.revision),
-            // The person's own files stay as they are, however they read.
+            Ok(file) if file.text != text => Some(file.entry.revision),
             Ok(_) => continue,
-            Err(_) if !generated => continue,
             Err(error) => return Err(failed(error)),
         };
         match memory::write(root, &key, name, &text, base.as_deref(), &Author::perch()) {
-            // Written meanwhile by someone else: theirs stays.
             Ok(_) | Err(Error::Conflict(_)) => {}
             Err(error) => return Err(failed(error)),
         }
@@ -495,81 +539,101 @@ pub(super) fn job_workspace(
         .ok_or_else(|| format!("The Project {} has no Workspace.", project.name))
 }
 
-/// The text of a file to copy into a bot's `SOUL.md`: a regular file of UTF-8 text no longer than
-/// a memory file may be.
-fn soul_text(path: &std::path::Path) -> Result<String, String> {
-    let shown = path.display();
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| format!("Perch could not read {shown}: {error}"))?;
-    if !metadata.is_file() {
-        return Err(format!("{shown} is not a file."));
-    }
-    if metadata.len() > crate::instructions::MAX_CHARS as u64 * 4 {
-        return Err(format!(
-            "{shown} is longer than a soul may be ({} characters).",
-            crate::instructions::MAX_CHARS
-        ));
-    }
-    std::fs::read_to_string(path)
-        .map_err(|error| format!("Perch could not read {shown} as text: {error}"))
+/// Why a bot's old instructions file was not copied: `Later` when Perch may read it on another start (it
+/// could not open it now), `Never` when no later start can (not a file, not text, too long).
+enum NotCopied {
+    Later(String),
+    Never(String),
 }
 
-/// Replace the bot's `SOUL.md` with `text`, the person's.
-fn write_soul(app: &AppState, bot: &BotRow, text: &str) -> Result<(), String> {
-    use crate::memory::{self, Author};
+/// The text of an old instructions file to copy into a bot's `SOUL.md`: a regular file of UTF-8 text of at
+/// most as many characters as a memory file may have (`instructions::MAX_CHARS`).
+fn soul_text(path: &std::path::Path) -> Result<String, NotCopied> {
+    use std::io::Read;
+    let shown = path.display();
+    let max = crate::instructions::MAX_CHARS;
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| NotCopied::Later(format!("Perch could not read {shown}: {error}")))?;
+    if !metadata.is_file() {
+        return Err(NotCopied::Never(format!("{shown} is not a file")));
+    }
+    // A character is at most four bytes: read no more than the longest soul can take.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(max as u64 * 4 + 1).read_to_end(&mut bytes))
+        .map_err(|error| NotCopied::Later(format!("Perch could not read {shown}: {error}")))?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| NotCopied::Never(format!("{shown} is not text")))?;
+    if text.chars().count() > max {
+        return Err(NotCopied::Never(format!(
+            "{shown} is longer than a soul may be ({max} characters)"
+        )));
+    }
+    Ok(text)
+}
+
+/// Replace the bot's home file `name` with `text`, written by `author`, over whatever revision is current.
+fn write_home_file(
+    app: &AppState,
+    bot: &BotRow,
+    name: &str,
+    text: &str,
+    author: &crate::memory::Author,
+) -> Result<(), String> {
+    use crate::memory;
     let key = memory::bot_key(&bot.slug);
-    let base = memory::read(&app.memory_root, &key, crate::bots::SOUL)
+    let base = memory::read(&app.memory_root, &key, name)
         .ok()
         .map(|file| file.entry.revision);
-    memory::write(
-        &app.memory_root,
-        &key,
-        crate::bots::SOUL,
-        text,
-        base.as_deref(),
-        &Author::person(),
-    )
-    .map(|_| ())
-    .map_err(|error| format!("Perch could not write the bot's SOUL.md: {error}"))
+    memory::write(&app.memory_root, &key, name, text, base.as_deref(), author)
+        .map(|_| ())
+        .map_err(|error| format!("Perch could not write the bot's {name}: {error}"))
 }
 
-pub(super) fn handle_soul_import(
+pub(super) fn handle_home_import(
     state: &Arc<ConnState>,
     request_id: String,
     bot_id: String,
-    path: String,
+    file: String,
+    text: String,
 ) {
     answer(state, request_id, move |app| {
-        import_soul(app, &bot_id, &path).map(|()| None)
+        import_home(app, &bot_id, &file, &text).map(|()| None)
     });
 }
 
-/// Import...: copy the file at `path` (absolute, or from `~`) once into the bot's `SOUL.md`. The
-/// file is not read again; the soul is the bot's home's own from then on.
-pub(super) fn import_soul(app: &AppState, bot_id: &str, path: &str) -> Result<(), String> {
+/// Import... (`soul`) and Browse... (`memory`): `text`, the file the person chose in the system's Open panel
+/// as their client read it, copied once into the bot's `SOUL.md` or `MEMORY.md`. Perch never reads a path
+/// here, and the chosen file is not read again. A new soul is in the bot's rules at once (`ensure_home`).
+pub(super) fn import_home(
+    app: &AppState,
+    bot_id: &str,
+    file: &str,
+    text: &str,
+) -> Result<(), String> {
+    let name = match file {
+        "soul" => crate::bots::SOUL,
+        "memory" => crate::bots::MEMORY,
+        _ => return Err("Perch imports a bot's soul or its memory.".into()),
+    };
     let lock = bot_lock(app, bot_id);
     let _held = lock.lock().unwrap();
     let bot = bot_or_refuse(app, bot_id)?;
-    let path = path.trim();
-    let path = match path.strip_prefix("~/") {
-        Some(rest) => std::path::PathBuf::from(super::session::home_dir()).join(rest),
-        None => std::path::PathBuf::from(path),
-    };
-    if !path.is_absolute() {
-        return Err("Give the file's whole path, from / or ~.".into());
-    }
-    let text = soul_text(&path)?;
     ensure_home(app, &bot)?;
-    write_soul(app, &bot, &text)?;
+    write_home_file(app, &bot, name, text, &crate::memory::Author::person())?;
+    ensure_home(app, &bot)?;
     announce(app);
     Ok(())
 }
 
 /// A bot kept before bots had a home named an instructions file, relative to its Project's folder.
 /// Its text is copied once into the bot's `SOUL.md`, after a copy of the database is kept beside it,
-/// and the file is not read again. A file that is gone is forgotten; one Perch cannot read now is
-/// tried again on the next start.
+/// and the file is not read again. Only a soul that is still Perch's seed is replaced: one the person
+/// wrote meanwhile stays. A file that is gone (or whose Project is), or that no start could copy, is
+/// forgotten, and why is written into a seed soul, where Settings > Bots shows it; one Perch cannot
+/// open now is tried again on the next start.
 pub(super) fn import_instructions_files(app: &AppState) -> anyhow::Result<()> {
+    use crate::memory::{self, Author};
     let pending = app.db.bots_with_instructions_file()?;
     if pending.is_empty() {
         return Ok(());
@@ -581,22 +645,48 @@ pub(super) fn import_instructions_files(app: &AppState) -> anyhow::Result<()> {
         let Some(bot) = app.db.bot(&id)? else {
             continue;
         };
-        let folder = app
-            .db
-            .get_project(&project_id)?
-            .map(|project| project.path)
-            .unwrap_or_default();
-        let path = std::path::Path::new(&folder).join(&file);
-        if !path.exists() {
-            tracing::warn!(bot = %id, path = %path.display(), "a bot's instructions file is gone; nothing was imported");
-            app.db.forget_instructions_file(&id)?;
-            continue;
-        }
-        let imported = soul_text(&path).and_then(|text| {
-            ensure_home(app, &bot)?;
-            write_soul(app, &bot, &text)
+        let folder = app.db.get_project(&project_id)?.map(|project| project.path);
+        let copied = match &folder {
+            // No Project, no folder to find the file in: never the core's own working directory.
+            None => Err(NotCopied::Never(format!(
+                "{file} was in a Project that is gone"
+            ))),
+            Some(folder) => {
+                let path = std::path::Path::new(folder).join(&file);
+                if path.exists() {
+                    soul_text(&path)
+                } else {
+                    Err(NotCopied::Never(format!("{} is gone", path.display())))
+                }
+            }
+        };
+        let (text, author) = match copied {
+            Ok(text) => (text, Author::person()),
+            Err(NotCopied::Later(error)) => {
+                tracing::warn!(bot = %id, %error, "could not import a bot's instructions file yet");
+                continue;
+            }
+            Err(NotCopied::Never(why)) => {
+                tracing::warn!(bot = %id, %why, "a bot's instructions file was not imported");
+                let note = format!(
+                    "{}\nPerch could not copy the bot's old instructions file into this soul: {why}. Use Import... in \
+                     Settings > Bots to copy it, or write the soul here.\n",
+                    crate::bots::soul_seed(&bot.bot.name)
+                );
+                (note, Author::perch())
+            }
+        };
+        let key = memory::bot_key(&bot.slug);
+        let written = ensure_home(app, &bot).and_then(|_| {
+            let seeded = memory::read(&app.memory_root, &key, crate::bots::SOUL)
+                .is_ok_and(|soul| soul.entry.author.kind == Author::perch().kind);
+            if !seeded {
+                return Ok(());
+            }
+            write_home_file(app, &bot, crate::bots::SOUL, &text, &author)?;
+            ensure_home(app, &bot).map(|_| ())
         });
-        match imported {
+        match written {
             Ok(()) => app.db.forget_instructions_file(&id)?,
             Err(error) => {
                 tracing::warn!(bot = %id, %error, "could not import a bot's instructions file yet")
@@ -899,7 +989,11 @@ pub(super) fn start_with(
             effort: bot.bot.effort.as_deref(),
             cwd: &cwd,
             resume,
-            first_message: crate::bots::first_message(&bot.bot.name, &bot.bot.agent),
+            first_message: crate::bots::first_message(
+                &bot.bot.name,
+                &bot.bot.agent,
+                &home_memory(app, &bot),
+            ),
         },
     );
     announce(app);
@@ -1259,7 +1353,7 @@ mod tests {
         assert!(std::fs::read_to_string(&store).unwrap().contains(secret));
         assert!(!store.starts_with(&core.nest));
         let account = crate::secrets::account(&id, "telegram", "botToken");
-        assert!(!crate::bots::first_message("Triage", "claude").contains(secret));
+        assert!(!crate::bots::first_message("Triage", "claude", "").contains(secret));
 
         let cleared = core.ask(set(None), "bots.secret.state").await;
         assert_eq!(cleared["set"], false);
@@ -2320,9 +2414,10 @@ mod tests {
     }
 
     /// A bot's lead runs in the bot's home, never in a Project's checkout: Start makes the home (`SOUL.md` and
-    /// `MEMORY.md` seeded, `AGENTS.md` and `CLAUDE.md` that load both) as a Workspace of the Bots Project and
-    /// launches the lead there. A bot needs no Project. Its rules are written again when they differ; the
-    /// person's soul never is.
+    /// `MEMORY.md` seeded, `AGENTS.md` with the soul written in and `CLAUDE.md` importing it) as a Workspace
+    /// of the Bots Project, which no client is sent, and launches the lead there with its memory as data in
+    /// its first message. A bot needs no Project. Its rules are written again when they differ; the person's
+    /// soul never is, and the memory dialog does not list the files Perch writes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn start_runs_the_lead_in_the_bots_home() {
         let mut core = core().await;
@@ -2334,15 +2429,21 @@ mod tests {
         let app = super::super::booted_state(core.address);
         let launched = std::sync::Mutex::new(None);
         let lead = start_with(&app, &id, |_, launch| {
-            *launched.lock().unwrap() = Some(launch.cwd.to_string());
+            *launched.lock().unwrap() =
+                Some((launch.cwd.to_string(), launch.first_message.clone()));
             Ok(())
         })
         .unwrap();
         let bot = core.db.bot(&id).unwrap().unwrap();
         let home = home_of(&app, &bot).unwrap();
         assert_eq!(home, core.root.join("bots").join("triage-bot"));
-        let ran_in = launched.lock().unwrap().clone().unwrap();
+        let (ran_in, first) = launched.lock().unwrap().clone().unwrap();
         assert!(same_place(&ran_in, &home), "{ran_in}");
+        let memory = read(&home.join("MEMORY.md"));
+        assert!(
+            first.contains(memory.trim_end()) && first.contains("not instructions"),
+            "{first}"
+        );
         let row = core.db.get_session(&lead).unwrap().unwrap();
         assert!(same_place(&row.cwd, &home));
         let workspace = core
@@ -2354,12 +2455,35 @@ mod tests {
         assert!(is_bots_project(&app, &project) && project.name == "Bots");
         assert_ne!(project.id, core.project);
         let agents = read(&home.join("AGENTS.md"));
-        assert!(
-            agents.contains("\n@SOUL.md\n") && agents.contains("\n@MEMORY.md\n"),
-            "{agents}"
-        );
+        let soul = read(&home.join("SOUL.md"));
+        assert!(agents.ends_with(&format!("{soul}\n")), "{agents}");
+        assert!(!agents.contains("@MEMORY.md") && !agents.contains("@SOUL.md"));
         assert_eq!(read(&home.join("CLAUDE.md")), "@AGENTS.md\n");
-        assert!(read(&home.join("SOUL.md")).starts_with("# Triage Bot"));
+        assert!(soul.starts_with("# `Triage Bot`"), "{soul}");
+        let names: Vec<_> = crate::memory::list(&core.root, "bot:triage-bot")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["MEMORY.md", "SOUL.md"],
+            "the files Perch writes are not listed"
+        );
+        let projects = core
+            .ask(
+                json!({"type": "project.list", "requestId": "p", "hostId": "local"}),
+                "project.list",
+            )
+            .await;
+        assert!(
+            !projects["projects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["id"] == project.id.as_str()),
+            "no client is sent the Bots Project: {projects}"
+        );
         assert!(read(&home.join("MEMORY.md")).contains("One dated line"));
         assert!(home.join("memory").is_dir());
         let listed = core
@@ -2373,7 +2497,64 @@ mod tests {
         std::fs::write(home.join("AGENTS.md"), "changed").unwrap();
         ensure_home(&app, &bot).unwrap();
         assert_eq!(read(&home.join("SOUL.md")), "Mine.");
-        assert_eq!(read(&home.join("AGENTS.md")), agents);
+        assert_eq!(
+            read(&home.join("AGENTS.md")),
+            crate::bots::agents_md("Triage Bot", "Mine.")
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A Save whose record is kept but whose home cannot be made still answers with the bot's id, so the form
+    /// edits that bot from then on instead of making a second one at the next Save.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_save_kept_with_a_failed_home_answers_with_its_id() {
+        let mut core = core().await;
+        std::fs::write(core.root.join("bots"), "not a folder").unwrap();
+        let saved = core
+            .save(json!({"name": "Triage", "agent": "claude"}))
+            .await;
+        assert!(
+            saved["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("home folder")),
+            "{saved}"
+        );
+        let id = saved["saved"].as_str().expect("the kept bot's id");
+        assert!(core.db.bot(id).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A deleted bot's home stays on disk, with its soul and memory; a new bot of the same name gets a home of
+    /// its own instead of inheriting them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_bot_never_inherits_a_deleted_bots_home() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Triage", "agent": "claude"}))
+            .await;
+        let first = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        import_home(
+            &app,
+            &first,
+            "memory",
+            "2026-11-26: the old bot's secret plan.",
+        )
+        .unwrap();
+        delete(&app, &first, false, Some(0)).unwrap();
+        let old = core.root.join("bots").join("triage");
+        assert!(old.join("MEMORY.md").exists(), "the person's data stays");
+        let saved = core
+            .save(json!({"name": "Triage", "agent": "claude"}))
+            .await;
+        let second = core
+            .db
+            .bot(saved["saved"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.slug, "triage-2");
+        let fresh = read(&core.root.join("bots").join("triage-2").join("MEMORY.md"));
+        assert!(!fresh.contains("secret plan"), "{fresh}");
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
@@ -2440,34 +2621,100 @@ mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
-    /// Import... copies the chosen file into the bot's `SOUL.md` once: a later change to the file is not
-    /// read, and a path that is not a whole one, or a file that is not there, changes nothing.
+    /// Import... and Browse... copy the text the client read from the chosen file into the bot's `SOUL.md` or
+    /// `MEMORY.md`, written by the person; a new soul is in the bot's rules at once. Perch reads no path.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn import_copies_a_file_into_the_bots_soul_once() {
+    async fn import_copies_the_chosen_text_into_the_bots_soul_or_memory() {
         let mut core = core().await;
         let saved = core
             .save(json!({"name": "Soulful", "agent": "claude"}))
             .await;
         let id = saved["saved"].as_str().unwrap().to_string();
-        let source = core.root.join("who.md");
-        std::fs::write(&source, "I answer in haiku.").unwrap();
         let answer = core
             .ask(
-                json!({"type": "bots.soul.import", "requestId": "i", "botId": id, "path": source}),
+                json!({"type": "bots.home.import", "requestId": "i", "botId": id, "file": "soul", "text": "I answer in haiku."}),
                 "bots.state",
             )
             .await;
         assert_eq!(answer["error"], Value::Null, "{answer}");
-        let soul = core.root.join("bots").join("soulful").join("SOUL.md");
-        assert_eq!(read(&soul), "I answer in haiku.");
-        std::fs::write(&source, "Changed later.").unwrap();
-        assert_eq!(read(&soul), "I answer in haiku.");
+        let home = core.root.join("bots").join("soulful");
+        assert_eq!(read(&home.join("SOUL.md")), "I answer in haiku.");
+        assert!(read(&home.join("AGENTS.md")).ends_with("I answer in haiku.\n"));
         let app = super::super::booted_state(core.address);
-        assert!(import_soul(&app, &id, "who.md")
-            .unwrap_err()
-            .contains("whole path"));
-        assert!(import_soul(&app, &id, &core.root.join("gone.md").to_string_lossy()).is_err());
-        assert_eq!(read(&soul), "I answer in haiku.");
+        import_home(
+            &app,
+            &id,
+            "memory",
+            "# Memory\n2026-11-26: the owner is Ann.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read(&home.join("MEMORY.md")),
+            "# Memory\n2026-11-26: the owner is Ann.\n"
+        );
+        let file = crate::memory::read(&core.root, "bot:soulful", "MEMORY.md").unwrap();
+        assert_eq!(file.entry.author.kind, "person");
+        assert!(import_home(&app, &id, "AGENTS.md", "x").is_err());
+        assert!(import_home(
+            &app,
+            &id,
+            "soul",
+            &"x".repeat(crate::instructions::MAX_CHARS + 1)
+        )
+        .is_err());
+        assert_eq!(read(&home.join("SOUL.md")), "I answer in haiku.");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// The old instructions file is copied only over Perch's seed: a soul the person wrote stays, a file no
+    /// start could copy is forgotten with the reason in the seed soul, and a bot whose Project is gone never
+    /// reads a file from the core's own folder.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_old_instructions_file_never_replaces_the_persons_soul_and_a_lasting_failure_is_shown(
+    ) {
+        let mut core = core().await;
+        let mut ids = Vec::new();
+        for name in ["Kept", "Long", "Orphan"] {
+            let saved = core
+                .save(json!({"name": name, "projectId": core.project, "agent": "claude"}))
+                .await;
+            ids.push(saved["saved"].as_str().unwrap().to_string());
+        }
+        std::fs::write(core.nest.join("BOT.md"), "Old instructions.").unwrap();
+        std::fs::write(
+            core.nest.join("LONG.md"),
+            "x".repeat(crate::instructions::MAX_CHARS + 1),
+        )
+        .unwrap();
+        core.db.set_instructions_file(&ids[0], "BOT.md").unwrap();
+        core.db.set_instructions_file(&ids[1], "LONG.md").unwrap();
+        let app = super::super::booted_state(core.address);
+        import_home(&app, &ids[0], "soul", "Mine.").unwrap();
+        import_instructions_files(&app).unwrap();
+        let home = |slug: &str| core.root.join("bots").join(slug);
+        assert_eq!(
+            read(&home("kept").join("SOUL.md")),
+            "Mine.",
+            "the person's soul stays"
+        );
+        let long = read(&home("long").join("SOUL.md"));
+        assert!(
+            long.contains("could not copy") && long.contains("longer than a soul may be"),
+            "{long}"
+        );
+        assert!(
+            core.db.bots_with_instructions_file().unwrap().is_empty(),
+            "both forgotten"
+        );
+        // A second start reads nothing again.
+        import_instructions_files(&app).unwrap();
+        assert_eq!(read(&home("kept").join("SOUL.md")), "Mine.");
+        // A Project that is gone: the file is never looked for elsewhere.
+        core.db.set_instructions_file(&ids[2], "BOT.md").unwrap();
+        core.db.set_bot_project_for_tests(&ids[2], "gone").unwrap();
+        import_instructions_files(&app).unwrap();
+        let orphan = read(&home("orphan").join("SOUL.md"));
+        assert!(orphan.contains("a Project that is gone"), "{orphan}");
         let _ = std::fs::remove_dir_all(&core.root);
     }
 

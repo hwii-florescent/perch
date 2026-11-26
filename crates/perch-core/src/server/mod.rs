@@ -632,6 +632,7 @@ pub async fn run(
         .map(Path::to_path_buf)
         .or_else(|| crate::db::default_db_path().parent().map(Path::to_path_buf))
         .unwrap_or_default();
+    db.set_bots_root(memory_root.join("bots"));
     let state = AppState {
         db,
         secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),

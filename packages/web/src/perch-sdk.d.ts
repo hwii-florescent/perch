@@ -2404,7 +2404,7 @@ declare module "@perch/sdk" {
    * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
   export interface BotsSettingsProps {
     connected: boolean;
-    /** The core runs bots (`bots.v1`). */
+    /** The core runs bots with their homes (`bots.v1` and `bots.home.v1`). */
     available: boolean;
     /** Null until the core answers. */
     bots: SettingsBot[] | null;
@@ -2417,10 +2417,11 @@ declare module "@perch/sdk" {
     /** Why the last change was refused, in the core's words. */
     error: string | null;
     actions: {
-      /** Saves a bot; resolves with its id, or why it was refused. */
+      /** Saves a bot; resolves with its id, or why it was refused (with its id too when the bot was kept all the same). */
       save(bot: SettingsBotDraft): Promise<{ id?: string; error?: string }>;
-      /** Copies the file at `path` once into the bot's `SOUL.md`; absent when the core cannot (`bots.home.v1`). */
-      importSoul?(botId: string, path: string): Promise<{ error?: string }>;
+      /** Copies `text`, read from a file the person chose, once into the bot's `SOUL.md` (`soul`) or `MEMORY.md`
+       * (`memory`); absent when the core cannot (`bots.home.v1`). */
+      importFile?(botId: string, file: "soul" | "memory", text: string): Promise<{ error?: string }>;
       /** Keeps a token (`value`) or removes it (null); resolves with whether one is set now. */
       setSecret(botId: string, source: string, slot: string, value: string | null): Promise<{ set: boolean; error?: string }>;
       start(botId: string): void;

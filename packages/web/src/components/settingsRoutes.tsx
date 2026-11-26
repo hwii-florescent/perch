@@ -333,13 +333,14 @@ export function BotsSettings() {
     seenLifecycle.current = lifecycle;
   }, [lifecycle, refresh]);
   const props: BotsSettingsProps = {
-    connected, available, bots, error, efforts,
+    // A core with bots but not their homes keeps the older form's fields, which this one no longer sends.
+    connected, available: available && homes, bots, error, efforts,
     projects: botProjects(projects, bots),
     agents: choices.map((choice) => ({ id: choice.id, label: choice.label })),
     models: Object.fromEntries((harnessModels ?? []).map((harness) => [harness.id, harness.models])),
     actions: {
-      ...(homes ? { importSoul: async (botId: string, path: string) => {
-        const answer = settle(await send({ type: "bots.soul.import", botId, path }));
+      ...(homes ? { importFile: async (botId: string, file: "soul" | "memory", text: string) => {
+        const answer = settle(await send({ type: "bots.home.import", botId, file, text }));
         return answer?.type === "bots.state" ? { error: answer.error } : { error: "Perch did not answer." };
       } } : {}),
       save: async (bot) => {
