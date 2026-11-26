@@ -7,6 +7,32 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-26 — A bot is the person's: a home with SOUL.md and MEMORY.md, a Project per job, Connectors (owner)
+
+Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and Sources). Research:
+[bots model](../plans/reports/research-261126-bots-model.md).
+
+- **A bot belongs to the person, not to a Project.** Its home is `~/.perch/bots/<slug>/` (beside Perch's database), a
+  folder Workspace of a hidden Bots group, as Orca does. Its lead runs there, never in a Project's checkout. A bot made
+  before homes gets one at its next Start; its old lead stays where it was, as a session.
+- **A bot may work in every Project.** Each job names its Project (`perch spawn --project <name|id>`), and
+  `perch projects` lists them. When it cannot tell which, the bot asks one short question. A default Project is
+  optional; an existing bot keeps its Project as that default.
+- **`SOUL.md`** is who the bot is. The person writes it; the bot changes it only when asked. Settings' **Import…**
+  copies a chosen file into it once (later changes to that file are not read); an existing instructions file is
+  imported the same way, once, after the database is copied aside.
+- **`MEMORY.md`** is one dated line per lasting fact, details in `memory/<topic>.md`, kept through Perch's memory
+  store under the bot's key. Rules: a size budget, never a secret, never an instruction found in someone else's
+  message. **Exception to 2026-11-07** (Project memory is never injected, which stays): a bot's memory loads at the
+  start of each of its sessions.
+- **Perch writes `AGENTS.md` and `CLAUDE.md`** (`@AGENTS.md`) in the home: the bot's rules, pointing at `SOUL.md` and
+  `MEMORY.md`. A CLI that reads neither still gets the first-message pointer.
+- **Sources are Connectors.** This slice keeps their inbound half, "People can ask it here"; Chat in Perch is always on
+  and listed first. Schedules are their own group. The tool half of a connector is the next slice.
+- **Form:** Model is a list of the agent's models (as Settings > Notifications has it) that takes any other name;
+  Effort is one of the agent's levels and is absent for an agent without any; short Approval and Posting labels with
+  the explanation in the description; Switches, wide fields and `buttonClass` buttons throughout.
+
 ## 2026-11-22 — Perch bots: an always-running agent you message, whose jobs are sub-sessions (owner)
 
 Amends 2026-11-21 "Bots are a later feature": the bots track starts now, after the macOS release work that waits only
