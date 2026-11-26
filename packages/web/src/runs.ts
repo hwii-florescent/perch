@@ -31,7 +31,9 @@ export function saveProjectCommands(projectId: string, commands: string[]): Prom
 const RECONCILE_MS = 120_000;
 
 /** A remote Run whose reply was lost: it ran exactly when the host's session list, read after the host returns, holds
- * its deterministic session `run-<requestId>`. Nothing is resent; with no answer in time the outcome stays unknown. */
+ * its deterministic session `run-<requestId>`. Only a list the hub tags as this host's fresh one counts: any other
+ * (another host's update, a reply to our own request) carries this host's rows from before the drop. Nothing is resent;
+ * with no answer in time the outcome stays unknown. */
 function reconcileLostRun(hostId: string, requestId: string): Promise<string> {
   const sessionId = `run-${requestId}`;
   return new Promise((resolve, reject) => {
@@ -42,7 +44,7 @@ function reconcileLostRun(hostId: string, requestId: string): Promise<string> {
       if (message.type === "host.info" && message.hostId === hostId) {
         if (message.state !== "connected") away = true;
         else if (away) back = true;
-      } else if (message.type === "session.list" && back) {
+      } else if (message.type === "session.list" && back && message.refreshedHostId === hostId) {
         if (message.sessions.some((session) => session.id === sessionId)) finish(undefined, sessionId);
         else finish(new Error("Run was not started on the host; nothing ran."));
       }

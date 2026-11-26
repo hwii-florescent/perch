@@ -1164,6 +1164,25 @@ mod tests {
         assert!(rx.try_recv().is_err(), "nothing refused");
     }
 
+    /// A lost remote Run is settled only by that host's own fresh list, so the broadcast names
+    /// the host whose list it carries: every other host's cached rows may predate a drop.
+    #[tokio::test]
+    async fn a_broadcast_session_list_names_the_host_it_refreshed() {
+        let remote = relayed();
+        let mut events = remote.hub.subscribe_events();
+        remote
+            .hub
+            .handle_remote_message(
+                "a",
+                "remote",
+                &json!({"type": "session.list", "sessions": []}).to_string(),
+            )
+            .await;
+        let broadcast = serde_json::to_value(&*events.try_recv().unwrap()).unwrap();
+        assert_eq!(broadcast["type"], "session.list");
+        assert_eq!(broadcast["refreshedHostId"], "a");
+    }
+
     #[tokio::test]
     async fn qualified_or_unknown_runtime_requests_never_reach_local_handlers() {
         let Remote { hub, mut ws, .. } = relayed();

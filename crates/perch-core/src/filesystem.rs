@@ -508,6 +508,8 @@ impl FileService {
         let mut examined = 0;
         let mut truncated = false;
         let started = std::time::Instant::now();
+        // Also polled between ignore rules, so one entry's matching cannot outlive the search.
+        let out_of_budget = || !current() || started.elapsed().as_secs() >= 2;
         // ponytail: bounded traversal (20k entries / 2s), not an index. A hit in the
         // unvisited rest of a huge workspace is missed; add an incremental index if
         // large workspaces need full search.
@@ -529,7 +531,12 @@ impl FileService {
             for entry in listing.entries {
                 examined += 1;
                 let is_dir = entry.kind == EntryKind::Directory;
-                if search::ignored(&ignores, &entry.path, is_dir) {
+                let Ok(hidden) = search::ignored(&ignores, &entry.path, is_dir, &out_of_budget)
+                else {
+                    truncated = true;
+                    break 'walk;
+                };
+                if hidden {
                 } else if is_dir {
                     if !matches!(
                         entry.name.as_str(),
@@ -551,7 +558,7 @@ impl FileService {
                         hits.push((score, entry));
                     }
                 }
-                if !current() || examined >= 20_000 || started.elapsed().as_secs() >= 2 {
+                if out_of_budget() || examined >= 20_000 {
                     truncated = true;
                     break 'walk;
                 }
@@ -2044,9 +2051,40 @@ impl CStringPath {
     }
 }
 
-/// Kinds of file the system runs or installs when opened, not shows.
-const RUNNABLE_KINDS: [&str; 10] = [
-    "app", "command", "terminal", "tool", "workflow", "scpt", "scptd", "pkg", "mpkg", "dmg",
+/// Kinds of file the system runs, installs or follows elsewhere when opened, not shows: apps
+/// and scripts, installers and system bundles, and location files that open their stored URL
+/// or target (any scheme, an app included).
+// ponytail: a denylist; a kind macOS adds later passes until listed. An allowlist of passive
+// documents is stricter but refuses legitimate files, so it waits for the owner.
+const RUNNABLE_KINDS: [&str; 28] = [
+    "app",
+    "command",
+    "terminal",
+    "tool",
+    "workflow",
+    "action",
+    "scpt",
+    "scptd",
+    "jar",
+    "pkg",
+    "mpkg",
+    "dmg",
+    "mobileconfig",
+    "prefpane",
+    "saver",
+    "kext",
+    "plugin",
+    "bundle",
+    "appex",
+    "xpc",
+    "osax",
+    "qlgenerator",
+    "mdimporter",
+    "shortcut",
+    "webloc",
+    "inetloc",
+    "fileloc",
+    "url",
 ];
 
 /// Whether opening `path` with the system (`open`, `xdg-open`) shows a file rather than runs
@@ -2575,6 +2613,28 @@ mod tests {
             !shows_when_opened(&file("setup.PKG", 0o644)),
             "installer, any case"
         );
+        for followed in [
+            "docs/setup.inetloc",
+            "site.webloc",
+            "target.fileloc",
+            "x.url",
+        ] {
+            assert!(
+                !shows_when_opened(&file(followed, 0o644)),
+                "{followed} opens what it points at"
+            );
+        }
+        for installs in [
+            "tool.jar",
+            "x.prefPane/Contents/Info.plist",
+            "a.mobileconfig",
+            "b.shortcut",
+        ] {
+            assert!(
+                !shows_when_opened(&file(installs, 0o644)),
+                "{installs} runs or installs"
+            );
+        }
         let link = root.join("innocent.txt");
         std::os::unix::fs::symlink(root.join("go.command"), &link).unwrap();
         assert!(!shows_when_opened(&link), "a link to something runnable");

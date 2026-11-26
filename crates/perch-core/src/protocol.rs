@@ -2831,6 +2831,10 @@ pub enum ServerMessage {
         /// has run in them yet. The hub routes their panes and shows them to no one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unlisted_session_ids: Option<Vec<String>>,
+        /// Only on a hub's broadcast: the host whose own fresh list it carries. Other hosts' rows
+        /// in it may be from before a disconnect, so only this host's are current.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refreshed_host_id: Option<String>,
     },
 
     #[serde(rename = "session.updated", rename_all = "camelCase")]

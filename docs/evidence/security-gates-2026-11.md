@@ -143,8 +143,10 @@ intent, local workspaces only).
 - Gap fixed: a terminal or Markdown `file:`/absolute-path link printed by a remote host's program
   opened the same path on this computer (web: Perch's browser or `open_in_default_app`; native:
   `open`). Web `openTerminalLink` and native `links::resolve` (now told whether the terminal runs
-  here) refuse such paths for a remote workspace; web links still open. Tests: `links.test.ts`
-  desktop case, `terminal::links::tests::a_path_opens_only_when_it_shows_a_plain_file`.
+  here) refuse such paths unless the printing session is known to be local (the web reads the
+  terminal's or chat's own session host, not the focused workspace; an unknown host counts as
+  remote); web links still open. Tests: `links.test.ts` desktop case,
+  `terminal::links::tests::a_path_opens_only_when_it_shows_a_plain_file`.
 - Gap fixed (found by the saved-command test, same class as the project-open gate): `worktree::run_git`
   ran `git status` for the worktree listing without `-c core.fsmonitor=false`, so adding a folder
   again ran the repository's `core.fsmonitor` and its `post-index-change` hook. It now passes the

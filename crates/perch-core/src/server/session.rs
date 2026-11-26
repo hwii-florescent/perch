@@ -795,6 +795,7 @@ pub(super) fn handle_session_list(state: &Arc<ConnState>, with_unlisted: bool) {
     let _ = state.out_tx.send(ServerMessage::SessionList {
         sessions,
         unlisted_session_ids,
+        refreshed_host_id: None,
     });
 }
 

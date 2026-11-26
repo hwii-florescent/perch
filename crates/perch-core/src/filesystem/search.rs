@@ -89,7 +89,58 @@ struct Rule {
     dir_only: bool,
     /// Has a slash: matches the path under the file's folder, not any name at any depth.
     anchored: bool,
-    pattern: Vec<char>,
+    pattern: Vec<Tok>,
+}
+
+/// One compiled glob step. `*`/`**` stay in place while they consume, so matching is a set of
+/// positions walked once over the text: O(pattern x text), never backtracking.
+enum Tok {
+    Char(char),
+    /// `?`: one char inside a name.
+    One,
+    Class {
+        body: Vec<char>,
+        negated: bool,
+    },
+    /// `*`: any run inside a name.
+    Star,
+    /// `**` not followed by a slash: any run, across folders.
+    Any,
+    /// `**/`: nothing, or any run that ends in a slash.
+    AnyDir,
+}
+
+/// The longest rule, in chars, that is matched; git's own paths stop at 4096 bytes.
+const MAX_RULE: usize = 4_096;
+
+fn compile(p: &[char]) -> Vec<Tok> {
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < p.len() {
+        let (tok, used) = match p[i] {
+            '*' if p.get(i + 1) == Some(&'*') => match p.get(i + 2) {
+                Some('/') => (Tok::AnyDir, 3),
+                _ => (Tok::Any, 2),
+            },
+            '*' => (Tok::Star, 1),
+            '?' => (Tok::One, 1),
+            '[' => match class(&p[i + 1..]) {
+                Some((body, negated, used)) => (
+                    Tok::Class {
+                        body: body.to_vec(),
+                        negated,
+                    },
+                    used + 1,
+                ),
+                None => (Tok::Char('['), 1),
+            },
+            '\\' if i + 1 < p.len() => (Tok::Char(p[i + 1]), 2),
+            c => (Tok::Char(c), 1),
+        };
+        toks.push(tok);
+        i += used;
+    }
+    toks
 }
 
 /// The rules of one ignore file and the folder they apply under ("" or "a/b/").
@@ -123,14 +174,17 @@ impl IgnoreFile {
             };
             let anchored = line.contains('/');
             let line = line.strip_prefix('/').unwrap_or(line);
-            if line.is_empty() {
+            let pattern: Vec<char> = line.chars().collect();
+            // ponytail: a rule longer than MAX_RULE is dropped (git would apply it), which
+            // bounds one glob to MAX_RULE x path between budget checks.
+            if pattern.is_empty() || pattern.len() > MAX_RULE {
                 continue;
             }
             rules.push(Rule {
                 negated,
                 dir_only,
                 anchored,
-                pattern: line.chars().collect(),
+                pattern: compile(&pattern),
             });
         }
         Self {
@@ -140,74 +194,102 @@ impl IgnoreFile {
     }
 
     /// `Some(true)` ignored, `Some(false)` re-included by a `!` rule, `None` no rule applies.
-    /// The last matching rule wins.
-    fn verdict(&self, path: &str, is_dir: bool) -> Option<bool> {
-        let rel = path.strip_prefix(self.base.as_str())?;
+    /// The last matching rule wins. `Err(Stopped)` once `stop` says so, checked per rule.
+    fn verdict(
+        &self,
+        path: &str,
+        is_dir: bool,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<bool>, Stopped> {
+        let Some(rel) = path.strip_prefix(self.base.as_str()) else {
+            return Ok(None);
+        };
         let name = rel.rsplit('/').next().unwrap_or(rel);
         let rel: Vec<char> = rel.chars().collect();
         let name: Vec<char> = name.chars().collect();
-        self.rules
-            .iter()
-            .rev()
-            .find(|rule| {
-                (!rule.dir_only || is_dir)
-                    && glob(&rule.pattern, if rule.anchored { &rel } else { &name })
-            })
-            .map(|rule| !rule.negated)
+        for rule in self.rules.iter().rev() {
+            if stop() {
+                return Err(Stopped);
+            }
+            if (!rule.dir_only || is_dir)
+                && glob(&rule.pattern, if rule.anchored { &rel } else { &name })
+            {
+                return Ok(Some(!rule.negated));
+            }
+        }
+        Ok(None)
     }
 }
 
+/// The search's budget or a newer search ended matching mid-entry.
+#[derive(Debug)]
+pub(super) struct Stopped;
+
 /// Whether the ignore files (root first, deeper ones later) hide `path`: a deeper file's
-/// verdict beats a shallower one's.
-pub(super) fn ignored(files: &[std::rc::Rc<IgnoreFile>], path: &str, is_dir: bool) -> bool {
-    files
-        .iter()
-        .rev()
-        .find_map(|file| file.verdict(path, is_dir))
-        .unwrap_or(false)
+/// verdict beats a shallower one's. `stop` is polled between rules.
+pub(super) fn ignored(
+    files: &[std::rc::Rc<IgnoreFile>],
+    path: &str,
+    is_dir: bool,
+    stop: &dyn Fn() -> bool,
+) -> Result<bool, Stopped> {
+    for file in files.iter().rev() {
+        if let Some(verdict) = file.verdict(path, is_dir, stop)? {
+            return Ok(verdict);
+        }
+    }
+    Ok(false)
 }
 
 /// Gitignore globbing: `*` and `?` stay inside a name, `**` crosses folders, `[a-z]` and `[!a]`
-/// are classes, a backslash escapes.
-fn glob(p: &[char], t: &[char]) -> bool {
-    match p.first() {
-        None => t.is_empty(),
-        Some('*') if p.get(1) == Some(&'*') => {
-            let rest = &p[2..];
-            match rest.first() {
-                None => true,
-                Some('/') => {
-                    let rest = &rest[1..];
-                    glob(rest, t) || (0..t.len()).any(|i| t[i] == '/' && glob(rest, &t[i + 1..]))
-                }
-                Some(_) => (0..=t.len()).any(|i| glob(rest, &t[i..])),
+/// are classes, a backslash escapes. Walks the text once with the set of live pattern
+/// positions, so a hostile pattern costs O(pattern x text), not exponential backtracking.
+fn glob(p: &[Tok], t: &[char]) -> bool {
+    let n = p.len();
+    // Positions a `*`-like token can skip to without consuming.
+    let close = |live: &mut [bool]| {
+        for i in 0..n {
+            if live[i] && matches!(p[i], Tok::Star | Tok::Any | Tok::AnyDir) {
+                live[i + 1] = true;
             }
         }
-        Some('*') => {
-            let mut i = 0;
-            loop {
-                if glob(&p[1..], &t[i..]) {
-                    return true;
+    };
+    let mut live = vec![false; n + 1];
+    let mut next = vec![false; n + 1];
+    live[0] = true;
+    close(&mut live);
+    for &c in t {
+        next.fill(false);
+        let mut any = false;
+        for i in 0..n {
+            if !live[i] {
+                continue;
+            }
+            any = true;
+            match &p[i] {
+                Tok::Char(x) if *x == c => next[i + 1] = true,
+                Tok::One if c != '/' => next[i + 1] = true,
+                Tok::Class { body, negated } if c != '/' && in_class(body, c) != *negated => {
+                    next[i + 1] = true
                 }
-                if i < t.len() && t[i] != '/' {
-                    i += 1;
-                } else {
-                    return false;
+                Tok::Star if c != '/' => next[i] = true,
+                Tok::Any => next[i] = true,
+                Tok::AnyDir => {
+                    next[i] = true;
+                    if c == '/' {
+                        next[i + 1] = true;
+                    }
                 }
+                _ => {}
             }
         }
-        Some('?') => t.first().is_some_and(|&c| c != '/') && glob(&p[1..], &t[1..]),
-        Some('[') => match class(&p[1..]) {
-            Some((body, negated, used)) => {
-                t.first()
-                    .is_some_and(|&c| c != '/' && in_class(body, c) != negated)
-                    && glob(&p[used + 1..], &t[1..])
-            }
-            None => t.first() == Some(&'[') && glob(&p[1..], &t[1..]),
-        },
-        Some('\\') if p.len() > 1 => t.first() == Some(&p[1]) && glob(&p[2..], &t[1..]),
-        Some(&c) => t.first() == Some(&c) && glob(&p[1..], &t[1..]),
+        if !any {
+            return false;
+        }
+        std::mem::swap(&mut live, &mut next);
+        close(&mut live);
     }
+    live[n]
 }
 
 /// `[...]` after its opening bracket: its body, whether it is negated, and how many pattern
@@ -307,7 +389,7 @@ mod tests {
             "",
             "# c\n*.log\n/build\ntmp/\ndocs/**/gen\n!keep.log\n\\#hash\nsrc/*.o\n[ab]x\n",
         )]);
-        let hid = |p: &str, dir: bool| ignored(&root, p, dir);
+        let hid = |p: &str, dir: bool| ignored(&root, p, dir, &|| false).unwrap();
         assert!(hid("a.log", false) && hid("deep/er/a.log", false));
         assert!(!hid("keep.log", false) && !hid("deep/keep.log", false));
         assert!(hid("build", true) && !hid("sub/build", true));
@@ -320,12 +402,25 @@ mod tests {
     }
 
     #[test]
+    fn a_hostile_rule_matches_in_linear_time_and_the_search_can_stop_it() {
+        // Backtracking took about a minute for 8 stars on 60 chars; this is 12 on 400.
+        let hostile = files(&[("", &format!("{}**b", "**a".repeat(12)))]);
+        let name = "a".repeat(400);
+        let started = std::time::Instant::now();
+        assert!(!ignored(&hostile, &name, false, &|| false).unwrap());
+        assert!(ignored(&hostile, &format!("{name}b"), false, &|| false).unwrap());
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        assert!(ignored(&hostile, &name, false, &|| true).is_err());
+    }
+
+    #[test]
     fn nested_ignore_files_apply_below_their_folder_and_override_the_parent() {
         let chain = files(&[("", "*.gen\nvendor.txt\n"), ("pkg/", "!a.gen\n/local\n")]);
-        assert!(ignored(&chain, "x.gen", false) && ignored(&chain, "pkg/b.gen", false));
-        assert!(!ignored(&chain, "pkg/a.gen", false));
-        assert!(ignored(&chain, "pkg/local", true) && !ignored(&chain, "pkg/sub/local", true));
-        assert!(!ignored(&chain, "other/local", true));
-        assert!(ignored(&chain, "pkg/vendor.txt", false));
+        let hid = |p: &str, dir: bool| ignored(&chain, p, dir, &|| false).unwrap();
+        assert!(hid("x.gen", false) && hid("pkg/b.gen", false));
+        assert!(!hid("pkg/a.gen", false));
+        assert!(hid("pkg/local", true) && !hid("pkg/sub/local", true));
+        assert!(!hid("other/local", true));
+        assert!(hid("pkg/vendor.txt", false));
     }
 }

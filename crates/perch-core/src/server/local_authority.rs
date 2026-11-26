@@ -343,14 +343,27 @@ async fn no_secret_reaches_the_log() {
             self.clone()
         }
     }
+    use tracing_subscriber::layer::{Layer, SubscriberExt};
     let log = Captured::default();
     // The process-wide subscriber (no other test sets one): a scoped one races other tests' threads
-    // over tracing's per-callsite cache and can miss lines. Other tests' lines land here too.
+    // over tracing's per-callsite cache and can miss lines. Other tests' lines land here too, but
+    // only while `capturing`: a per-event filter, so once this test ends the binary's later tests
+    // neither format nor buffer anything.
+    let capturing = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let open = capturing.clone();
     tracing::subscriber::set_global_default(
-        tracing_subscriber::fmt()
-            .with_env_filter("perch_core=trace,perchd=trace")
-            .with_writer(log.clone())
-            .finish(),
+        tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(log.clone())
+                .with_filter(tracing_subscriber::filter::dynamic_filter_fn(
+                    move |meta, _| {
+                        open.load(std::sync::atomic::Ordering::Relaxed)
+                            && ["perch_core", "perchd"]
+                                .iter()
+                                .any(|crate_name| meta.target().starts_with(crate_name))
+                    },
+                )),
+        ),
     )
     .expect("no other test sets the global subscriber");
 
@@ -431,6 +444,14 @@ async fn no_secret_reaches_the_log() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     server.abort();
     let _ = server.await;
+    capturing.store(false, std::sync::atomic::Ordering::Relaxed);
+    let captured = log.0.lock().unwrap().len();
+    tracing::trace!(target: "perch_core", "after the capture");
+    assert_eq!(
+        log.0.lock().unwrap().len(),
+        captured,
+        "nothing is captured once the test ends"
+    );
 
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(!text.is_empty(), "the capture saw the core's log");
