@@ -438,6 +438,23 @@ pub(super) fn listed(app: &AppState, lead_session_id: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A job's Project as a card names it: its name, with its folder when another Project on its host has the same
+/// name, so two same-named repositories are never two identical cards. None when it is gone.
+fn shown_name(app: &AppState, id: &str) -> Option<String> {
+    let project = app.db.get_project(id).ok().flatten()?;
+    let namesake = app
+        .db
+        .list_projects(&project.host_id, false)
+        .unwrap_or_default()
+        .iter()
+        .any(|other| other.id != project.id && other.name == project.name);
+    Some(if namesake {
+        format!("{} ({})", project.name, project.path)
+    } else {
+        project.name
+    })
+}
+
 /// Cards still worth showing: something waits, or a sub-session started from one still runs.
 pub(super) fn cards(app: &AppState, lead_session_id: &str) -> Vec<SuggestionCard> {
     let mut cards: Vec<(String, Vec<(SuggestionItem, bool)>)> = Vec::new();
@@ -454,13 +471,7 @@ pub(super) fn cards(app: &AppState, lead_session_id: &str) -> Vec<SuggestionCard
             child_session_id: row.child_session_id.clone(),
             dispatch,
             reason: row.reason.clone(),
-            project_name: row.project.as_deref().and_then(|id| {
-                app.db
-                    .get_project(id)
-                    .ok()
-                    .flatten()
-                    .map(|project| project.name)
-            }),
+            project_name: row.project.as_deref().and_then(|id| shown_name(app, id)),
             project_id: row.project.clone(),
         };
         match cards.iter_mut().find(|(id, _)| *id == row.card_id) {
@@ -1751,9 +1762,27 @@ mod tests {
             .flat_map(|card| card.items)
             .find(|item| item.id == rows.last().unwrap().id)
             .unwrap();
-        let name = run.db.get_project(&project).unwrap().unwrap().name;
+        let placed = run.db.get_project(&project).unwrap().unwrap();
         assert_eq!(shown.project_id.as_deref(), Some(project.as_str()));
-        assert_eq!(shown.project_name.as_deref(), Some(name.as_str()));
+        assert_eq!(shown.project_name.as_deref(), Some(placed.name.as_str()));
+        // Another Project of the same name: the card says which folder, so the two never look alike.
+        run.db
+            .create_project(
+                "local",
+                "/tmp/perch-namesake-elsewhere",
+                Some(&placed.name),
+                None,
+            )
+            .unwrap();
+        let shown = cards(&app, "lead")
+            .into_iter()
+            .flat_map(|card| card.items)
+            .find(|item| item.id == rows.last().unwrap().id)
+            .unwrap();
+        assert_eq!(
+            shown.project_name.as_deref(),
+            Some(format!("{} ({})", placed.name, placed.path).as_str())
+        );
         let (status, listed) = call(
             &run,
             "projects",

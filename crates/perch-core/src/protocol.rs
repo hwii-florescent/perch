@@ -502,7 +502,8 @@ pub struct SuggestionItem {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
     /// A bot's job: the Project its Start runs in (resolved when the card was made), and that Project's
-    /// name now; no name when the Project is gone, and Start then refuses.
+    /// name now, with its folder when another Project has the same name; no name when the Project is gone,
+    /// and Start then refuses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

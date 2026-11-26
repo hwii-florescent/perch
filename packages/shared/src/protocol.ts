@@ -1547,7 +1547,8 @@ export interface SuggestionItem {
   dispatch?: string;
   reason?: string;
   /** A bot's job: the Project its Start runs in (resolved when the card was made), and that Project's name
-   * now; no name when the Project is gone, and Start then refuses. */
+   * now, with its folder when another Project has the same name; no name when the Project is gone, and Start
+   * then refuses. */
   projectId?: string;
   projectName?: string;
 }
