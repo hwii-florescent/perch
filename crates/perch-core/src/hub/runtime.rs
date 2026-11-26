@@ -15,7 +15,11 @@
 //!   for is refused here.
 //! - Mutations are sent once. Input is never queued: a bounded per-host budget,
 //!   and nothing is held across a disconnect. A disconnect fails in-flight
-//!   requests as `remote_outcome_unknown` and keeps closes/stops as unconfirmed.
+//!   requests as `remote_outcome_unknown`; the browser settles a lost close or
+//!   stop by reading the terminal's state. Input is never overtaken by a frame
+//!   queued after it.
+//! - A request whose browser left, or whose reply timed out, is kept for a while:
+//!   a view or lease its late reply grants is released at the remote, never kept.
 
 use super::workspace::{qualify, split};
 use super::*;
@@ -29,6 +33,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub(super) const INPUT_BUDGET: usize = 256 * 1024;
 const MAX_PENDING: usize = 128;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an abandoned request waits for a late reply to release.
+const ABANDONED_FOR: Duration = Duration::from_secs(300);
 
 /// One input frame and the budget it holds until the socket has written it.
 pub(super) type InputFrame = (String, OwnedSemaphorePermit);
@@ -44,19 +50,6 @@ enum Kind {
     Run,
 }
 
-/// A close or stop whose outcome is unknown: its reply was lost to a
-/// disconnect or a timeout. Resolved only by a read; never resent.
-/// ponytail: in memory, so a hub core restart forgets it (nothing is then
-/// claimed, the browser re-reads truth on reconnect); a table would keep it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnconfirmedStop {
-    pub host_id: String,
-    /// The remote's own terminal id.
-    pub terminal_id: String,
-    pub expected_incarnation: Option<String>,
-    pub since: Instant,
-}
-
 struct Pending {
     host: String,
     kind: Kind,
@@ -64,7 +57,6 @@ struct Pending {
     tx: Outbox,
     request_id: String,
     view: Option<String>,
-    stop: Option<(String, Option<String>)>,
 }
 
 struct View {
@@ -81,6 +73,8 @@ struct View {
 #[derive(Clone)]
 struct Lease {
     conn: String,
+    /// Where to tell that connection it lost the lease to another one.
+    tx: Outbox,
     generation: u64,
 }
 
@@ -96,7 +90,11 @@ pub(super) struct RuntimeRelay {
     /// (host, session, agent, channel) → the browser connection granted it.
     leases: Mutex<HashMap<LeaseKey, Lease>>,
     inputs: Mutex<HashMap<String, InputSink>>,
-    unconfirmed: Mutex<Vec<UnconfirmedStop>>,
+    /// Request id → a request nobody waits for any more (its browser left or it
+    /// timed out), and since when.
+    /// ponytail: pruned by age on insert, so a remote that never answers keeps
+    /// at most what MAX_PENDING admits in ABANDONED_FOR.
+    abandoned: Mutex<HashMap<String, (Instant, Pending)>>,
 }
 
 fn error(request_id: Option<String>, code: &str, message: impl Into<String>) -> ServerMessage {
@@ -167,18 +165,6 @@ impl HubManager {
         rx
     }
 
-    /// Closes and stops whose outcome a disconnect or timeout left unknown.
-    pub fn unconfirmed_stops(&self, host: &str) -> Vec<UnconfirmedStop> {
-        self.runtime_relay
-            .unconfirmed
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|stop| stop.host_id == host)
-            .cloned()
-            .collect()
-    }
-
     /// Called before local dispatch. true means handled, including refusal.
     pub fn route_runtime_request(
         self: &Arc<Self>,
@@ -202,16 +188,9 @@ impl HubManager {
                 view_id,
                 ..
             } => match session_host(host_id, session_id) {
-                Ok(Some(host)) => self.send_request(
-                    conn,
-                    tx,
-                    raw,
-                    host,
-                    Kind::Open,
-                    request_id,
-                    Some(view_id),
-                    None,
-                ),
+                Ok(Some(host)) => {
+                    self.send_request(conn, tx, raw, host, Kind::Open, request_id, Some(view_id))
+                }
                 Ok(None) => false,
                 Err(message) => refuse(Some(request_id), "invalid_remote_identity", message),
             },
@@ -221,7 +200,7 @@ impl HubManager {
                 host_id,
             } => match session_host(host_id, session_id) {
                 Ok(Some(host)) => {
-                    self.send_request(conn, tx, raw, host, Kind::List, request_id, None, None)
+                    self.send_request(conn, tx, raw, host, Kind::List, request_id, None)
                 }
                 Ok(None) => false,
                 Err(message) => refuse(Some(request_id), "invalid_remote_identity", message),
@@ -241,7 +220,6 @@ impl HubManager {
                     Kind::AgentOpen,
                     request_id,
                     Some(view_id),
-                    None,
                 ),
                 Ok(None) => false,
                 Err(message) => refuse(Some(request_id), "invalid_remote_identity", message),
@@ -250,8 +228,8 @@ impl HubManager {
                 request_id,
                 session_id,
                 terminal_id,
-                expected_incarnation,
                 host_id,
+                ..
             } => {
                 let qualified = match split(terminal_id) {
                     Ok(qualified) => qualified,
@@ -278,22 +256,11 @@ impl HubManager {
                         )
                     }
                 };
-                let local = split(terminal_id).ok().flatten().map(|(_, id)| id);
-                self.send_request(
-                    conn,
-                    tx,
-                    raw,
-                    host,
-                    Kind::Close,
-                    request_id,
-                    None,
-                    local.map(|id| (id, expected_incarnation.clone())),
-                )
+                self.send_request(conn, tx, raw, host, Kind::Close, request_id, None)
             }
             C::TerminalKill {
                 terminal_id,
                 request_id,
-                expected_incarnation,
                 ..
             } => {
                 let (host, local) = match split(terminal_id) {
@@ -319,16 +286,7 @@ impl HubManager {
                         "Open this agent and take control of it before stopping it",
                     );
                 }
-                self.send_request(
-                    conn,
-                    tx,
-                    raw,
-                    host,
-                    Kind::Kill,
-                    request_id,
-                    None,
-                    Some((local, expected_incarnation.clone())),
-                )
+                self.send_request(conn, tx, raw, host, Kind::Kill, request_id, None)
             }
             C::AgentControlAcquire {
                 request_id,
@@ -358,7 +316,7 @@ impl HubManager {
                         "Another view controls this agent",
                     );
                 }
-                self.send_request(conn, tx, raw, host, Kind::Control, request_id, None, None)
+                self.send_request(conn, tx, raw, host, Kind::Control, request_id, None)
             }
             C::AgentControlRelease {
                 request_id,
@@ -389,7 +347,7 @@ impl HubManager {
                         "This view does not hold that control",
                     );
                 }
-                self.send_request(conn, tx, raw, host, Kind::Control, request_id, None, None)
+                self.send_request(conn, tx, raw, host, Kind::Control, request_id, None)
             }
             C::WorkspaceRun {
                 request_id,
@@ -397,7 +355,7 @@ impl HubManager {
                 ..
             } => match split(workspace_id) {
                 Ok(Some((host, _))) => {
-                    self.send_request(conn, tx, raw, host, Kind::Run, request_id, None, None)
+                    self.send_request(conn, tx, raw, host, Kind::Run, request_id, None)
                 }
                 Ok(None) => false,
                 Err(message) => refuse(Some(request_id), "invalid_remote_identity", message),
@@ -510,7 +468,6 @@ impl HubManager {
         kind: Kind,
         request_id: &str,
         view: Option<&String>,
-        stop: Option<(String, Option<String>)>,
     ) -> bool {
         let refuse = |code: &str, message: &str| {
             let _ = tx.send(error(Some(request_id.to_string()), code, message));
@@ -562,7 +519,6 @@ impl HubManager {
             tx: tx.clone(),
             request_id: request_id.to_string(),
             view: view.cloned(),
-            stop,
         };
         // Register and enqueue under the connection lock, so a disconnect
         // cannot miss an in-flight request. Nothing is queued for reconnect.
@@ -592,31 +548,72 @@ impl HubManager {
             if let Some(hub) = hub.upgrade() {
                 let pending = hub.runtime_relay.pending.lock().unwrap().remove(&id);
                 if let Some(pending) = pending {
-                    hub.outcome_unknown(pending, "The host did not answer in time");
+                    hub.outcome_unknown(&pending, "The host did not answer in time");
+                    hub.abandon(id, pending);
                 }
             }
         });
         true
     }
 
-    fn outcome_unknown(&self, pending: Pending, why: &str) {
-        if let Some((terminal_id, expected_incarnation)) = pending.stop {
-            self.runtime_relay
-                .unconfirmed
-                .lock()
-                .unwrap()
-                .push(UnconfirmedStop {
-                    host_id: pending.host,
-                    terminal_id,
-                    expected_incarnation,
-                    since: Instant::now(),
-                });
-        }
+    fn outcome_unknown(&self, pending: &Pending, why: &str) {
         let _ = pending.tx.send(error(
-            Some(pending.request_id),
+            Some(pending.request_id.clone()),
             "remote_outcome_unknown",
             format!("{why}; the outcome is unknown. Read the terminal's state before trying again; nothing was resent."),
         ));
+    }
+
+    /// Nobody waits for this request any more. What its late reply opens or
+    /// grants is released at the remote (`release_late`); nothing else needs it.
+    fn abandon(&self, id: String, pending: Pending) {
+        if !matches!(pending.kind, Kind::Open | Kind::AgentOpen | Kind::Control) {
+            return;
+        }
+        let mut abandoned = self.runtime_relay.abandoned.lock().unwrap();
+        abandoned.retain(|_, (since, _)| since.elapsed() < ABANDONED_FOR);
+        abandoned.insert(id, (Instant::now(), pending));
+    }
+
+    /// A late reply to an abandoned request: release the view or lease it
+    /// grants, so the remote does not keep a viewer or a lease nobody holds.
+    fn release_late(&self, host: &str, pending: &Pending, message: &ServerMessage) {
+        let view = pending
+            .view
+            .as_deref()
+            .and_then(|view_id| remote_view(&pending.conn, view_id));
+        let release = match message {
+            ServerMessage::TerminalOpened { terminal, .. } => view.map(|view| {
+                json!({"type": "terminal.release", "terminalId": terminal.id, "viewId": view})
+            }),
+            ServerMessage::AgentTerminalOpened { status, .. } => view.map(|view| {
+                json!({"type": "agent.terminal.release", "sessionId": status.key.session_id,
+                    "providerId": status.key.agent_id, "viewId": view})
+            }),
+            // The remote sees one client: a lease another connection here
+            // holds is the same lease, and stays.
+            ServerMessage::AgentControl {
+                session_id,
+                agent_id,
+                channel,
+                lease: Some(lease),
+                ..
+            } if !self.runtime_relay.leases.lock().unwrap().contains_key(&(
+                host.to_string(),
+                session_id.clone(),
+                agent_id.clone(),
+                channel_name(channel),
+            )) =>
+            {
+                Some(json!({"type": "agent.control.release",
+                    "requestId": uuid::Uuid::new_v4().to_string(), "sessionId": session_id,
+                    "agentId": agent_id, "channel": channel_name(channel), "generation": lease.generation}))
+            }
+            _ => None,
+        };
+        if let Some(release) = release {
+            let _ = self.forward(host, &release.to_string());
+        }
     }
 
     fn holds_view(&self, host: &str, terminal: &str, conn: &str) -> bool {
@@ -772,7 +769,18 @@ impl HubManager {
             }
         };
         let Some(pending) = pending else {
-            return false;
+            let late = {
+                let mut abandoned = self.runtime_relay.abandoned.lock().unwrap();
+                match abandoned.get(request_id) {
+                    Some((_, pending)) if pending.host == host => abandoned.remove(request_id),
+                    _ => None,
+                }
+            };
+            let Some((_, pending)) = late else {
+                return false;
+            };
+            self.release_late(host, &pending, message);
+            return true;
         };
         let mut reply = message.clone();
         match &mut reply {
@@ -809,6 +817,7 @@ impl HubManager {
                 agent_id,
                 channel,
                 lease,
+                status,
                 ..
             } => {
                 let key = (
@@ -820,13 +829,35 @@ impl HubManager {
                 let mut leases = self.runtime_relay.leases.lock().unwrap();
                 match lease {
                     Some(lease) => {
-                        leases.insert(
+                        let previous = leases.insert(
                             key,
                             Lease {
                                 conn: pending.conn.clone(),
+                                tx: pending.tx.clone(),
                                 generation: lease.generation,
                             },
                         );
+                        // The remote sees one client, so taking over from
+                        // another browser here changes nothing there: tell
+                        // the one that held it that it no longer does.
+                        if let (Some(previous), Some(status)) = (
+                            previous.filter(|previous| previous.conn != pending.conn),
+                            status,
+                        ) {
+                            let mut status = status.clone();
+                            match channel {
+                                crate::agent_fleet::ControlChannel::Input => {
+                                    status.input_owner = None
+                                }
+                                crate::agent_fleet::ControlChannel::Resize => {
+                                    status.resize_owner = None
+                                }
+                            }
+                            let _ = previous.tx.send(ServerMessage::AgentLifecycleChanged {
+                                host_id: host.to_string(),
+                                status,
+                            });
+                        }
                     }
                     None => {
                         leases.remove(&key);
@@ -932,8 +963,9 @@ impl HubManager {
     }
 
     /// The host's socket is gone: every in-flight request's outcome is
-    /// unknown (closes and stops are kept as unconfirmed), and its views,
-    /// leases and queued input are dropped. Nothing is resent or reopened.
+    /// unknown, and its views, leases, abandoned requests and queued input are
+    /// dropped (the remote dropped them with the socket). Nothing is resent or
+    /// reopened.
     pub(super) fn fail_runtime_requests(&self, host: &str) {
         let failed: Vec<Pending> = {
             let mut requests = self.runtime_relay.pending.lock().unwrap();
@@ -945,8 +977,13 @@ impl HubManager {
             ids.iter().filter_map(|id| requests.remove(id)).collect()
         };
         for pending in failed {
-            self.outcome_unknown(pending, "The host disconnected");
+            self.outcome_unknown(&pending, "The host disconnected");
         }
+        self.runtime_relay
+            .abandoned
+            .lock()
+            .unwrap()
+            .retain(|_, (_, pending)| pending.host != host);
         self.runtime_relay
             .views
             .lock()
@@ -960,14 +997,23 @@ impl HubManager {
         self.runtime_relay.inputs.lock().unwrap().remove(host);
     }
 
-    /// A browser connection closed: forget its requests, release its views
+    /// A browser connection closed: abandon its requests, release its views
     /// and the leases it held at each remote, so another browser can take them.
     pub(super) fn unregister_runtime_connection(&self, conn: &str) {
-        self.runtime_relay
-            .pending
-            .lock()
-            .unwrap()
-            .retain(|_, pending| pending.conn != conn);
+        let left: Vec<(String, Pending)> = {
+            let mut requests = self.runtime_relay.pending.lock().unwrap();
+            let ids: Vec<String> = requests
+                .iter()
+                .filter(|(_, pending)| pending.conn == conn)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| requests.remove(&id).map(|pending| (id, pending)))
+                .collect()
+        };
+        for (id, pending) in left {
+            self.abandon(id, pending);
+        }
         let mut releases = Vec::new();
         self.runtime_relay
             .views
@@ -1009,6 +1055,21 @@ impl HubManager {
             // A disconnected host dropped these views and leases itself.
             let _ = self.forward(&host, &message.to_string());
         }
+    }
+}
+
+/// The next frame for a host's socket, with the input budget it holds until
+/// written. Input goes first, so a key is never overtaken by a close, stop,
+/// release or resize queued after it.
+pub(super) async fn next_outgoing(
+    frames: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    input: &mut tokio::sync::mpsc::UnboundedReceiver<InputFrame>,
+) -> Option<(String, Option<OwnedSemaphorePermit>)> {
+    tokio::select! {
+        biased;
+        Some((text, budget)) = input.recv() => Some((text, Some(budget))),
+        Some(text) = frames.recv() => Some((text, None)),
+        else => None,
     }
 }
 
@@ -1318,15 +1379,6 @@ mod tests {
         let unknown = next(&mut rx);
         assert_eq!(unknown["requestId"], "close");
         assert_eq!(unknown["code"], "remote_outcome_unknown");
-        let stops = remote.hub.unconfirmed_stops("a");
-        assert_eq!(stops.len(), 1);
-        assert_eq!(
-            (
-                stops[0].terminal_id.as_str(),
-                stops[0].expected_incarnation.as_deref()
-            ),
-            ("t", Some("i1"))
-        );
 
         // Reconnect: nothing is resent or reopened, and a late reply settles nothing.
         let (ws_tx, mut ws) = tokio::sync::mpsc::unbounded_channel();
@@ -1535,5 +1587,209 @@ mod tests {
         ));
         assert_eq!(next(&mut rx)["sessionId"], session);
         assert_eq!(hub.route_for_session(&session).as_deref(), Some("a"));
+    }
+
+    /// Each of `conns` opens a view of the remote agent terminal "t".
+    fn open_agents(remote: &mut Remote, conns: [(&str, &Outbox, &mut Browser); 2]) {
+        for (conn, tx, rx) in conns {
+            assert!(route(
+                &remote.hub,
+                conn,
+                tx,
+                json!({"type": "agent.terminal.open", "requestId": "v",
+                "sessionId": "s", "providerId": "claude", "viewId": "v", "cols": 80, "rows": 24, "hostId": "a"})
+            ));
+            let forwarded = sent(&mut remote.ws);
+            assert!(reply(
+                &remote.hub,
+                "a",
+                json!({"type": "agent.terminal.opened",
+                "requestId": forwarded["requestId"], "terminalId": "t", "status": status(), "replay": ""})
+            ));
+            assert_eq!(next(rx)["terminalId"], qualify("a", "t"));
+        }
+    }
+
+    /// Takes input control for `conn`; the remote, seeing one client, grants the same lease each time.
+    fn take_control(remote: &mut Remote, conn: &str, tx: &Outbox, rx: &mut Browser) {
+        let lease = json!({"clientId": "hub", "deviceId": "hub", "generation": 7, "acquiredAtMs": 1, "lastActivityMs": 1});
+        assert!(route(
+            &remote.hub,
+            conn,
+            tx,
+            json!({"type": "agent.control.acquire", "requestId": "take",
+            "sessionId": "s", "agentId": "claude", "channel": "input"})
+        ));
+        let acquire = sent(&mut remote.ws);
+        let mut owned = status();
+        owned["inputOwner"] = lease.clone();
+        assert!(reply(
+            &remote.hub,
+            "a",
+            json!({"type": "agent.control", "requestId": acquire["requestId"],
+            "sessionId": "s", "agentId": "claude", "channel": "input", "lease": lease, "status": owned})
+        ));
+        assert_eq!(next(rx)["requestId"], "take");
+    }
+
+    #[tokio::test]
+    async fn a_browser_taking_control_tells_the_one_that_held_it() {
+        let mut remote = relayed();
+        let (one, mut one_rx) = crate::ws_outbox::channel();
+        let (two, mut two_rx) = crate::ws_outbox::channel();
+        open_agents(
+            &mut remote,
+            [("one", &one, &mut one_rx), ("two", &two, &mut two_rx)],
+        );
+        take_control(&mut remote, "one", &one, &mut one_rx);
+        assert!(one_rx.try_recv().is_err(), "nobody held it before");
+
+        take_control(&mut remote, "two", &two, &mut two_rx);
+        let lost = next(&mut one_rx);
+        assert_eq!(
+            (lost["type"].as_str(), lost["hostId"].as_str()),
+            (Some("agent.lifecycle.changed"), Some("a"))
+        );
+        assert!(lost["status"].get("inputOwner").is_none(), "{lost}");
+        assert!(two_rx.try_recv().is_err());
+        // Taking it again from the same browser tells no one.
+        take_control(&mut remote, "two", &two, &mut two_rx);
+        assert!(one_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn what_a_late_reply_opens_or_grants_for_a_browser_that_left_is_released() {
+        let mut remote = relayed();
+        let (one, mut one_rx) = crate::ws_outbox::channel();
+        let (two, mut two_rx) = crate::ws_outbox::channel();
+        let (three, mut three_rx) = crate::ws_outbox::channel();
+        // A shell open, and a control taken, whose browser leaves before the remote answers.
+        assert!(route(
+            &remote.hub,
+            "one",
+            &one,
+            json!({"type": "terminal.open", "requestId": "open",
+            "sessionId": "s", "paneId": "p", "viewId": "v", "cols": 80, "rows": 24, "hostId": "a"})
+        ));
+        let open = sent(&mut remote.ws);
+        assert!(route(
+            &remote.hub,
+            "one",
+            &one,
+            json!({"type": "agent.control.acquire", "requestId": "take",
+            "sessionId": "s", "agentId": "claude", "channel": "input"})
+        ));
+        let acquire = sent(&mut remote.ws);
+        remote.hub.unregister_all_for_connection("one");
+        assert!(remote.ws.try_recv().is_err(), "nothing was held yet");
+
+        assert!(reply(
+            &remote.hub,
+            "a",
+            json!({"type": "terminal.opened",
+            "requestId": open["requestId"], "terminal": shell("t"), "replay": ""})
+        ));
+        let release = sent(&mut remote.ws);
+        assert_eq!(
+            (
+                release["type"].as_str(),
+                release["terminalId"].as_str(),
+                release["viewId"].as_str()
+            ),
+            (Some("terminal.release"), Some("t"), open["viewId"].as_str())
+        );
+        let lease = json!({"clientId": "hub", "deviceId": "hub", "generation": 7, "acquiredAtMs": 1, "lastActivityMs": 1});
+        assert!(reply(
+            &remote.hub,
+            "a",
+            json!({"type": "agent.control", "requestId": acquire["requestId"],
+            "sessionId": "s", "agentId": "claude", "channel": "input", "lease": lease})
+        ));
+        let release = sent(&mut remote.ws);
+        assert_eq!(
+            (release["type"].as_str(), release["generation"].as_u64()),
+            (Some("agent.control.release"), Some(7))
+        );
+        assert!(one_rx.try_recv().is_err());
+        assert!(remote.hub.runtime_relay.views.lock().unwrap().is_empty());
+
+        // A lease another browser here holds is the same lease at the remote: a late grant leaves it.
+        open_agents(
+            &mut remote,
+            [("two", &two, &mut two_rx), ("three", &three, &mut three_rx)],
+        );
+        take_control(&mut remote, "two", &two, &mut two_rx);
+        assert!(route(
+            &remote.hub,
+            "three",
+            &three,
+            json!({"type": "agent.control.acquire", "requestId": "take",
+            "sessionId": "s", "agentId": "claude", "channel": "input"})
+        ));
+        let acquire = sent(&mut remote.ws);
+        remote.hub.unregister_all_for_connection("three");
+        while remote.ws.try_recv().is_ok() {}
+        assert!(reply(
+            &remote.hub,
+            "a",
+            json!({"type": "agent.control", "requestId": acquire["requestId"],
+            "sessionId": "s", "agentId": "claude", "channel": "input", "lease": lease})
+        ));
+        assert!(remote.ws.try_recv().is_err(), "the held lease was released");
+    }
+
+    #[tokio::test]
+    async fn a_host_going_away_answers_its_workspace_and_runtime_requests_at_once() {
+        let remote = connected(&["runtime.relay.v1", "fs.read"]);
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        let read = json!({"type": "fs.read", "requestId": "read", "workspaceId": qualify("a", "w"), "path": "f"});
+        let message = serde_json::from_value(read.clone()).unwrap();
+        assert!(remote
+            .hub
+            .route_workspace_request("one", &tx, &message, &read.to_string()));
+        assert!(route(
+            &remote.hub,
+            "one",
+            &tx,
+            json!({"type": "terminal.list", "requestId": "list", "sessionId": "s", "hostId": "a"})
+        ));
+        remote.hub.connection_gone("a");
+        let mut answered: Vec<(Value, Value)> = Vec::new();
+        while let Ok((text, _)) = rx.try_recv() {
+            let message: Value = serde_json::from_str(&text).unwrap();
+            answered.push((message["requestId"].clone(), message["code"].clone()));
+        }
+        answered.sort_by_key(|(id, _)| id.to_string());
+        assert_eq!(
+            answered,
+            [
+                (json!("list"), json!("remote_outcome_unknown")),
+                (json!("read"), json!("remote_outcome_unknown")),
+            ]
+        );
+        assert!(!remote.hub.forward("a", "{}"));
+    }
+
+    #[tokio::test]
+    async fn input_is_written_before_a_frame_queued_after_it() {
+        let budget = Arc::new(Semaphore::new(64));
+        // Unordered, a select would pick either about half the time.
+        for _ in 0..32 {
+            let (frames_tx, mut frames) = tokio::sync::mpsc::unbounded_channel();
+            let (input_tx, mut input) = tokio::sync::mpsc::unbounded_channel();
+            input_tx
+                .send((
+                    "key".to_string(),
+                    budget.clone().try_acquire_owned().unwrap(),
+                ))
+                .unwrap();
+            frames_tx.send("close".to_string()).unwrap();
+            let (first, held) = next_outgoing(&mut frames, &mut input).await.unwrap();
+            assert_eq!((first.as_str(), held.is_some()), ("key", true));
+            assert_eq!(
+                next_outgoing(&mut frames, &mut input).await.unwrap().0,
+                "close"
+            );
+        }
     }
 }

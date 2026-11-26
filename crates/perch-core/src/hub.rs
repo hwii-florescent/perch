@@ -18,8 +18,6 @@ use std::sync::{Arc, Mutex};
 mod runtime;
 pub(crate) mod workspace;
 
-pub use runtime::UnconfirmedStop;
-
 use crate::ws_outbox::Sender as Outbox;
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc::UnboundedSender;
@@ -608,12 +606,9 @@ impl HubManager {
             // holds its byte budget until written, so a stalled socket
             // refuses input instead of queueing it.
             let sink_task = tokio::spawn(async move {
-                loop {
-                    let text = tokio::select! {
-                        Some(text) = ws_rx.recv() => text,
-                        Some((text, _budget)) = input_rx.recv() => text,
-                        else => break,
-                    };
+                while let Some((text, _budget)) =
+                    runtime::next_outgoing(&mut ws_rx, &mut input_rx).await
+                {
                     if ws_sink.send(WsMessage::Text(text)).await.is_err() {
                         break;
                     }
@@ -645,17 +640,14 @@ impl HubManager {
                     }
                     _ = shutdown_rx.changed() => {
                         sink_task.abort();
-                        self.connections.lock().unwrap().remove(&host_id);
-                        self.fail_runtime_requests(&host_id);
+                        self.connection_gone(&host_id);
                         return;
                     }
                 }
             }
 
             sink_task.abort();
-            self.connections.lock().unwrap().remove(&host_id);
-            self.fail_workspace_requests(&host_id);
-            self.fail_runtime_requests(&host_id);
+            self.connection_gone(&host_id);
 
             tracing::warn!("[hub] {host_id}: disconnected ({disconnect_reason}), reconnecting…");
             self.set_host_state(&host_id, &host_name, HostState::Error(disconnect_reason));
@@ -667,6 +659,14 @@ impl HubManager {
             }
             backoff_ms = (backoff_ms * 2).min(MAX_BACKOFF_MS);
         }
+    }
+
+    /// A host's socket is gone (it closed, failed, or the host was disabled or
+    /// deleted): every request in flight on it is answered as unknown at once.
+    pub(crate) fn connection_gone(&self, host_id: &str) {
+        self.connections.lock().unwrap().remove(host_id);
+        self.fail_workspace_requests(host_id);
+        self.fail_runtime_requests(host_id);
     }
 
     /// The connection state machine for a `mode: "direct"` host.

@@ -110,8 +110,9 @@ export function PersistentTerminal({ active, sessionId, paneId, layoutPanelId, o
   const connected = usePerchStore((state) => state.connected);
   const hostId = usePerchStore((state) => state.sessions.find((session) => session.id === sessionId)?.hostId ?? "local");
   const hostUp = usePerchStore((state) => hostId === "local" || state.hostStates[hostId]?.state === "connected");
-  // The process a reattach names, so it attaches to exactly that one and never starts another.
-  const [attach, setAttach] = useState<{ incarnation?: string; nonce: number }>({ nonce: 0 });
+  // The process a reattach names in its pane, so it attaches to exactly that one and never starts another; any
+  // other pane opens without it.
+  const [attach, setAttach] = useState<{ paneId?: string; incarnation?: string; nonce: number }>({ nonce: 0 });
   // A close whose reply was lost: unknown until the shell's state is read; then maybe offered again, never resent.
   const [closeUnknown, setCloseUnknown] = useState(false);
   const [closeAgain, setCloseAgain] = useState(false);
@@ -146,7 +147,7 @@ export function PersistentTerminal({ active, sessionId, paneId, layoutPanelId, o
     if (!connected || !selected || !container.current) return;
     setClosed(false);
     const surface = container.current;
-    const shown = showTerminal(shellTerminalKey(sessionId, selected), sessionId, surface, () => new ShellView(sessionId, selected, surface, hostId, attach.incarnation), { borrow });
+    const shown = showTerminal(shellTerminalKey(sessionId, selected), sessionId, surface, () => new ShellView(sessionId, selected, surface, hostId, attach.paneId === selected ? attach.incarnation : undefined), { borrow });
     setView(shown.view);
     const stopPaste = attachClipboardImagePaste(surface, () => shown.view.inputId);
     setFileDrop(null);
@@ -190,7 +191,7 @@ export function PersistentTerminal({ active, sessionId, paneId, layoutPanelId, o
   /** Attach to the process `incarnation` names, and only that one: a new view whose replay repaints the screen. */
   function reattach(incarnation: string) {
     if (selected) forgetTerminal(shellTerminalKey(sessionId, selected));
-    setAttach((previous) => ({ incarnation, nonce: previous.nonce + 1 }));
+    setAttach((previous) => ({ paneId: selected ?? undefined, incarnation, nonce: previous.nonce + 1 }));
   }
 
   // Back from a remote host's absence, or after a close whose reply was lost: read the pane's shell (the remote decides)

@@ -24,6 +24,12 @@ const pending = new Map<string, Pending>();
 // Only that plain message: a callback would keep its view's xterm alive.
 const retired = new Map<string, ClientMessage | undefined>();
 const views = new Map<string, View>();
+/** Remote stops in flight: request id → the agent's session. A refusal or an unknown outcome is shown (`onStopNotConfirmed`). */
+const stops = new Map<string, string>();
+let stopNotConfirmed: (sessionId: string, title: string, detail: string) => void = () => {};
+/** Where a remote stop that was refused, or whose outcome is unknown, is shown: the store's notifications. */
+export function onStopNotConfirmed(show: typeof stopNotConfirmed): void { stopNotConfirmed = show; }
+const UNKNOWN_STOP = new Set(["remote_outcome_unknown", "stop_unconfirmed", "runtime_state_unknown"]);
 /** Each open view's way to take the PTY size back, by view id (see `takeBackAllSizes`). */
 const takeBacks = new Map<string, { terminalId: () => string | undefined; take: () => Promise<void> }>();
 
@@ -101,6 +107,12 @@ export function handleAgentTerminalMessage(message: ServerMessage): boolean {
     return message.hostId === "local";
   }
   if (!("requestId" in message) || !message.requestId) return false;
+  const stop = stops.get(message.requestId);
+  if (stop !== undefined && (message.type === "error" || message.type === "terminal.kill.result")) {
+    stops.delete(message.requestId);
+    if (message.type === "error") stopNotConfirmed(stop, UNKNOWN_STOP.has(message.code ?? "") ? "Stop not confirmed" : "Agent not stopped", message.message);
+    return true;
+  }
   const item = pending.get(message.requestId);
   if (!item) {
     const releaseLate = retired.get(message.requestId);
@@ -144,6 +156,8 @@ socket.onConnectionChange((connected) => {
     item.reject(new Error("Connection lost. The agent will reconnect when the host returns."));
   }
   pending.clear();
+  for (const sessionId of stops.values()) stopNotConfirmed(sessionId, "Stop not confirmed", "The connection was lost before the host answered. Check the agent before stopping it again.");
+  stops.clear();
   views.clear();
   ownClientId = undefined;
 });
@@ -191,10 +205,15 @@ export function stopAgent(sessionId: string, stopSubSessions = false): boolean {
   for (const [terminalId, view] of views) {
     if (view.status.key.sessionId !== sessionId || !view.leases.input) continue;
     // A remote stop is correlated and names the process it means, so a later one under the same key is never
-    // stopped by it; its refusal or an unknown outcome reaches the chat's error line.
-    const remote = view.hostId !== "local"
-      ? { requestId: newId(), ...(view.status.runtimeIncarnation ? { expectedIncarnation: view.status.runtimeIncarnation } : {}) }
+    // stopped by it; its refusal or an unknown outcome is shown as a notification.
+    const requestId = view.hostId !== "local" ? newId() : undefined;
+    const remote = requestId
+      ? { requestId, ...(view.status.runtimeIncarnation ? { expectedIncarnation: view.status.runtimeIncarnation } : {}) }
       : {};
+    if (requestId) {
+      stops.set(requestId, sessionId);
+      if (stops.size > 64) stops.delete(stops.keys().next().value!);
+    }
     socket.send({ type: "terminal.kill", terminalId, ...(stopSubSessions ? { stopSubSessions } : {}), ...remote });
     return true;
   }
