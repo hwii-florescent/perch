@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
 const stops = vi.hoisted(() => [] as unknown[][]);
-vi.mock("./agentTerminals", () => ({ isWatchingAgent: () => false, stopAgent: (...args: unknown[]) => { stops.push(args); return true; } }));
+vi.mock("./agentTerminals", () => ({ onStopNotConfirmed: () => {}, isWatchingAgent: () => false, stopAgent: (...args: unknown[]) => { stops.push(args); return true; } }));
 const { usePerchStore } = await import("./store");
 const { requestCloseSession, requestStopAgent, useCloseGuard } = await import("./closeGuard");
 const { default: CloseGuard } = await import("./stock-ui/close-guard/main");

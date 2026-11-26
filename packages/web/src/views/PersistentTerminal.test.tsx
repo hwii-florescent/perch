@@ -15,7 +15,7 @@ vi.mock("../workspaceTerminals", () => ({
   openWorkspaceTerminal: vi.fn((_session: string, paneId: string, _cols: number, _rows: number,
     onReady: (row: WorkspaceTerminal, replay: string) => void, _onData: unknown, target: { expectedIncarnation?: string }) => {
     shells.opens.push(target);
-    const row = shells.rows.find((candidate) => candidate.paneId === paneId) ?? { ...shells.rows[0], paneId, id: paneId };
+    const row = shells.rows.find((candidate) => candidate.paneId === paneId) ?? ({ ...shells.rows[0], paneId, id: paneId } as WorkspaceTerminal);
     queueMicrotask(() => onReady(row, ""));
     return { ready: Promise.resolve(), release: () => {} };
   }),

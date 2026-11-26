@@ -10,7 +10,7 @@ vi.mock("../../suggestions", async (original) => ({
   useSuggestions: () => ({ cards: mocks.cards, refresh: () => {} }),
   actOnSuggestion: mocks.act,
 }));
-vi.mock("../../agentTerminals", () => ({ agentInputGeneration: mocks.generation }));
+vi.mock("../../agentTerminals", () => ({ onStopNotConfirmed: () => {}, agentInputGeneration: mocks.generation }));
 import { waitingCount } from "../../suggestions";
 import { usePerchStore } from "../../store";
 import { TerminalSuggestions } from "./TerminalSuggestions";

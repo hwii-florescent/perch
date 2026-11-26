@@ -10,7 +10,7 @@ vi.mock("./links", async (original) => ({ ...await original<typeof import("./lin
 vi.mock("./browserNative", async (original) => ({ ...await original<typeof import("./browserNative")>(), get nativeBrowser() { return mocks.native; } }));
 vi.mock("./keyCombo", async (original) => ({ ...await original<typeof import("./keyCombo")>(), get IS_MAC() { return mocks.mac; } }));
 vi.mock("./tiledPanes", () => ({ getPaneController: () => ({ closeActiveTerminalPanel: mocks.paneClose }), splitActiveTab: vi.fn() }));
-vi.mock("./agentTerminals", () => ({ isWatchingAgent: mocks.watching }));
+vi.mock("./agentTerminals", () => ({ onStopNotConfirmed: () => {}, isWatchingAgent: mocks.watching }));
 vi.mock("./terminalKeeper", async (original) => ({ ...await original<typeof import("./terminalKeeper")>(), forgetSessionTerminals: mocks.forget }));
 
 const { CLOSE_TAB_EVENT, NATIVE_COMMAND_EVENT, SHORTCUTS, nativeShortcutBindings, nativeShortcutModes, useLeaderKey } = await import("./keybinds");

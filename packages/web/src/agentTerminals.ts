@@ -206,11 +206,12 @@ export function stopAgent(sessionId: string, stopSubSessions = false): boolean {
     if (view.status.key.sessionId !== sessionId || !view.leases.input) continue;
     // A remote stop is correlated and names the process it means, so a later one under the same key is never
     // stopped by it; its refusal or an unknown outcome is shown as a notification.
-    const remote = view.hostId !== "local"
-      ? { requestId: newId(), ...(view.status.runtimeIncarnation ? { expectedIncarnation: view.status.runtimeIncarnation } : {}) }
+    const requestId = view.hostId !== "local" ? newId() : undefined;
+    const remote = requestId
+      ? { requestId, ...(view.status.runtimeIncarnation ? { expectedIncarnation: view.status.runtimeIncarnation } : {}) }
       : {};
-    if (remote.requestId) {
-      stops.set(remote.requestId, sessionId);
+    if (requestId) {
+      stops.set(requestId, sessionId);
       if (stops.size > 64) stops.delete(stops.keys().next().value!);
     }
     socket.send({ type: "terminal.kill", terminalId, ...(stopSubSessions ? { stopSubSessions } : {}), ...remote });
