@@ -27,6 +27,9 @@ pub const MAX_FILES: usize = 64;
 const MAX_NAME_BYTES: usize = 64;
 /// More than any text of [`MAX_CHARS`] characters needs; a longer file was put there outside Perch.
 const MAX_BYTES: u64 = MAX_CHARS as u64 * 4;
+/// The largest file Perch writes itself ([`write_generated`]): a bot's rules, which carry its whole soul
+/// (at most [`MAX_BYTES`]) beside a page of Perch's own text.
+pub const GENERATED_MAX_BYTES: usize = MAX_BYTES as usize + 16 * 1024;
 const PROVENANCE: &str = ".provenance.json";
 /// Present in a Project's folder when its agents are not to use memory. A file, not a column: the
 /// folder is the whole of a Project's memory, so the switch travels and is removed with it. Its
@@ -158,7 +161,8 @@ pub fn check_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_text(text: &str) -> Result<String, Error> {
+/// The text a memory file may hold, normalised (CRLF to LF), or why not.
+pub(crate) fn check_text(text: &str) -> Result<String, Error> {
     let text = text.replace("\r\n", "\n");
     if text.trim().is_empty() {
         return Err(Error::Invalid(
@@ -184,6 +188,31 @@ pub const BOT_PREFIX: &str = "bot:";
 /// The memory key of the bot whose home folder is `slug`.
 pub fn bot_key(slug: &str) -> String {
     format!("{BOT_PREFIX}{slug}")
+}
+
+/// The folder a key names, refused when a folder below `root` on the way to it is a link or not a folder:
+/// Perch never reads or writes memory through a link (a home replaced by a link to elsewhere included).
+/// A part not made yet is fine; the write that makes it makes a real folder.
+// ponytail: checked by path, then used by path; a same-user process swapping a folder for a link
+// between the two is not covered. Upgrade path: openat(2) from a held directory handle.
+pub fn checked_folder(root: &Path, project_id: &str) -> Result<PathBuf, Error> {
+    let dir = folder(root, project_id)?;
+    let mut at = root.to_path_buf();
+    for part in dir.strip_prefix(root).unwrap_or(&dir).components() {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(Error::Invalid(format!(
+                    "{} is a link or not a folder; Perch does not follow it",
+                    at.display()
+                )))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(dir)
 }
 
 /// The folder a key names: a Project's `<root>/memory/<project id>`, or a bot's home
@@ -313,13 +342,14 @@ fn load_provenance(dir: &Path) -> Provenance {
 }
 
 /// Write `bytes` as `dir/name` through a temp file in the same folder and a rename, so a reader
-/// sees the old file or the new one and a failure leaves no temp file behind.
+/// sees the old file or the new one and a failure leaves no temp file behind. The temp file is new
+/// (`O_EXCL`, which never follows a link) under a name of its own, so nothing already at a temp
+/// name, a link included, is written through.
 fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = dir.join(format!(".{name}.tmp"));
+    let temporary = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
     let written = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&temporary)
         .and_then(|mut file| {
@@ -359,7 +389,7 @@ fn names(dir: &Path) -> std::io::Result<Vec<String>> {
 /// The index: every file with its size, revision, author and summary, by name. A bot's home leaves out
 /// the files Perch writes there (`bots::GENERATED`), which an edit could not keep.
 pub fn list(root: &Path, project_id: &str) -> Result<Vec<Entry>, Error> {
-    let dir = folder(root, project_id)?;
+    let dir = checked_folder(root, project_id)?;
     let _guard = lock();
     let provenance = load_provenance(&dir);
     let generated: &[&str] = if project_id.starts_with(BOT_PREFIX) {
@@ -381,7 +411,7 @@ pub fn list(root: &Path, project_id: &str) -> Result<Vec<Entry>, Error> {
 
 pub fn read(root: &Path, project_id: &str, name: &str) -> Result<File, Error> {
     check_name(name)?;
-    let dir = folder(root, project_id)?;
+    let dir = checked_folder(root, project_id)?;
     let _guard = lock();
     let loaded = load(&dir.join(name))?
         .ok_or_else(|| Error::NotFound(format!("there is no memory file named {name}")))?;
@@ -415,8 +445,9 @@ pub fn write(
     author: &Author,
 ) -> Result<Entry, Error> {
     check_name(name)?;
+    not_generated(project_id, name)?;
     let text = check_text(text)?;
-    let dir = folder(root, project_id)?;
+    let dir = checked_folder(root, project_id)?;
     let _guard = lock();
     let current = load(&dir.join(name))?;
     match (&current, base) {
@@ -471,10 +502,66 @@ pub fn write(
     })
 }
 
+/// A bot's `AGENTS.md` and `CLAUDE.md` are Perch's (`bots::GENERATED`): only [`write_generated`] writes them.
+fn not_generated(project_id: &str, name: &str) -> Result<(), Error> {
+    if project_id.starts_with(BOT_PREFIX) && crate::bots::GENERATED.contains(&name) {
+        return Err(Error::Invalid(format!(
+            "Perch writes the bot's {name} itself; change the bot in its SOUL.md instead"
+        )));
+    }
+    Ok(())
+}
+
+/// Write a file Perch makes itself (a bot's rules, `bots::GENERATED`) as `text`, replacing whatever is
+/// there: no revision to name, since nobody else writes it. Its limit is [`GENERATED_MAX_BYTES`], sized
+/// for the largest soul a bot's rules carry. `Ok(false)` when it already held exactly `text`.
+pub fn write_generated(
+    root: &Path,
+    project_id: &str,
+    name: &str,
+    text: &str,
+) -> Result<bool, Error> {
+    check_name(name)?;
+    if text.len() > GENERATED_MAX_BYTES || text.contains('\0') {
+        return Err(Error::Invalid(format!(
+            "{name} would be larger than Perch writes ({GENERATED_MAX_BYTES} bytes)"
+        )));
+    }
+    let dir = checked_folder(root, project_id)?;
+    let _guard = lock();
+    let path = dir.join(name);
+    let same = match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            meta.len() == text.len() as u64 && std::fs::read(&path)? == text.as_bytes()
+        }
+        _ => false,
+    };
+    if same {
+        return Ok(false);
+    }
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    atomic_write(&dir, name, text.as_bytes())?;
+    let mut provenance = load_provenance(&dir);
+    provenance.insert(
+        name.into(),
+        Recorded {
+            author: Author::perch(),
+            updated_at: now_millis(),
+            revision: revision_of(text.as_bytes()),
+        },
+    );
+    save_provenance(&dir, &provenance)?;
+    Ok(true)
+}
+
 /// Remove `name`, only if it is still at revision `base`.
 pub fn delete(root: &Path, project_id: &str, name: &str, base: &str) -> Result<(), Error> {
     check_name(name)?;
-    let dir = folder(root, project_id)?;
+    not_generated(project_id, name)?;
+    let dir = checked_folder(root, project_id)?;
     let _guard = lock();
     let current = load(&dir.join(name))?
         .ok_or_else(|| Error::NotFound(format!("there is no memory file named {name}")))?;
@@ -492,13 +579,13 @@ pub fn delete(root: &Path, project_id: &str, name: &str, base: &str) -> Result<(
 /// Whether the Project's agents may use its memory. On unless the folder holds the off marker.
 /// An unreadable folder counts as on: this only withholds, never destroys.
 pub fn enabled(root: &Path, project_id: &str) -> Result<bool, Error> {
-    Ok(!folder(root, project_id)?.join(OFF).exists())
+    Ok(!checked_folder(root, project_id)?.join(OFF).exists())
 }
 
 /// Turn the Project's agents' use of memory on or off. The files stay as they are and people keep
 /// reading and editing them.
 pub fn set_enabled(root: &Path, project_id: &str, on: bool) -> Result<(), Error> {
-    let dir = folder(root, project_id)?;
+    let dir = checked_folder(root, project_id)?;
     let _guard = lock();
     let marker = dir.join(OFF);
     if on {
@@ -754,7 +841,11 @@ mod tests {
         // A failed rename removes its temp file.
         std::fs::create_dir(root.dir().join("dir.md")).unwrap();
         assert!(atomic_write(&root.dir(), "dir.md", b"x").is_err());
-        assert!(!root.dir().join(".dir.md.tmp").exists());
+        assert!(!std::fs::read_dir(root.dir()).unwrap().any(|item| item
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
     }
 
     #[test]
@@ -790,6 +881,73 @@ mod tests {
             read(&root.0, "proj-1", "huge.md"),
             Err(Error::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn a_folder_or_temp_name_replaced_by_a_link_is_never_written_through() {
+        let root = Root::new();
+        let elsewhere = root.0.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("SOUL.md"), "theirs").unwrap();
+        // A bot's home that is a link to another folder.
+        std::fs::create_dir_all(root.0.join("bots")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.0.join("bots").join("linked")).unwrap();
+        let key = bot_key("linked");
+        assert!(matches!(list(&root.0, &key), Err(Error::Invalid(_))));
+        assert!(matches!(
+            read(&root.0, &key, "SOUL.md"),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            write(
+                &root.0,
+                &key,
+                "SOUL.md",
+                "mine",
+                Some(&revision_of(b"theirs")),
+                &Author::person()
+            ),
+            Err(Error::Invalid(_))
+        ));
+        assert!(write_generated(&root.0, &key, "AGENTS.md", "rules").is_err());
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join("SOUL.md")).unwrap(),
+            "theirs"
+        );
+        assert!(!elsewhere.join("AGENTS.md").exists());
+        // A link at the old fixed temp name is left alone, and so is what it points at.
+        put(&root, "a.md", "one", None).unwrap();
+        let target = root.0.join("target.txt");
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, root.dir().join(".a.md.tmp")).unwrap();
+        put(&root, "a.md", "two", Some(&revision_of(b"one"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        assert_eq!(read(&root.0, "proj-1", "a.md").unwrap().text, "two");
+    }
+
+    #[test]
+    fn a_bots_generated_files_are_written_only_by_perch_and_hold_the_largest_soul() {
+        let root = Root::new();
+        let key = bot_key("b1");
+        for name in crate::bots::GENERATED {
+            assert!(matches!(
+                write(&root.0, &key, name, "x", None, &Author::agent("s", "a")),
+                Err(Error::Invalid(_))
+            ));
+        }
+        let soul = "é".repeat(MAX_CHARS);
+        let rules = crate::bots::agents_md(&"n".repeat(crate::bots::MAX_NAME_CHARS), &soul);
+        assert!(write_generated(&root.0, &key, "AGENTS.md", &rules).unwrap());
+        assert!(
+            !write_generated(&root.0, &key, "AGENTS.md", &rules).unwrap(),
+            "unchanged"
+        );
+        assert!(matches!(
+            delete(&root.0, &key, "AGENTS.md", &revision_of(rules.as_bytes())),
+            Err(Error::Invalid(_))
+        ));
+        // A Project's memory has no generated files: AGENTS.md is an ordinary name there.
+        assert!(put(&root, "AGENTS.md", "x", None).is_ok());
     }
 
     #[test]

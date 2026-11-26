@@ -600,20 +600,24 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
         &row.provider_id,
         row.model.as_deref(),
         effort.as_deref(),
-        sub_sessions::first_message(&row.parent_session_id, &row.task),
+        Some(sub_sessions::first_message(
+            &row.parent_session_id,
+            &row.task,
+        )),
         cwd,
     )
 }
 
-/// Start `provider` in `session_id` with nobody viewing it, `first_message` as its first message:
-/// a sub-session's launch, and a bot's lead (`server/bots.rs`). Blocking: it talks to perchd.
+/// Start `provider` in `session_id` with nobody viewing it, `first_message` (when there is one) as its
+/// first message, on its command line: a sub-session's launch, and a bot's lead (`server/bots.rs`), which
+/// gets its first message as a prompt instead. Blocking: it talks to perchd.
 pub(super) fn launch_agent(
     app: &AppState,
     session_id: &str,
     provider: &str,
     model: Option<&str>,
     effort: Option<&str>,
-    first_message: String,
+    first_message: Option<String>,
     cwd: &str,
 ) -> Result<(), LaunchFailure> {
     let key = key_of(app, session_id, provider).map_err(|(_, message)| LaunchFailure {
@@ -646,7 +650,7 @@ pub(super) fn launch_agent(
     };
     extra.extend(bridge_args(&key, provider, true).map_err(|error| failure(error.to_string()))?);
     // The task is the last argument: the agent reads it as its first message.
-    extra.push(first_message);
+    extra.extend(first_message);
 
     let registration = AgentRegistration {
         key: key.clone(),

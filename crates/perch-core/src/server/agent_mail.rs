@@ -321,6 +321,11 @@ pub(super) trait World {
         start_only: bool,
         claim: &dyn Fn() -> bool,
     ) -> Delivery;
+    /// Whether the receiver, a bot's lead, is being given its session's first message, which nothing
+    /// goes ahead of (`deliver_first_message`).
+    fn first_message_pending(&self, _session: &str) -> bool {
+        false
+    }
 }
 
 pub(super) enum Pass {
@@ -372,6 +377,12 @@ pub(super) fn pass(db: &HistoryDb, world: &dyn World, target: &str, now_ms: i64)
     let Some(first) = owed.first() else {
         return Pass::Idle;
     };
+    // A bot's lead is reading its session's first message, its memory: nothing goes ahead of it.
+    if world.first_message_pending(target) {
+        let reason = "the bot is reading its first message".to_string();
+        let _ = db.set_mail_wait(&all_ids, &reason);
+        return Pass::Waiting(reason);
+    }
     // One message per delivery; every waiting note of a lead goes in one roster.
     let batch: Vec<&MailRow> = match first.kind {
         MailKind::Message | MailKind::Steer | MailKind::External => vec![first],
@@ -571,6 +582,10 @@ fn mail_client() -> Result<ClientIdentity, String> {
 }
 
 impl World for AppWorld<'_> {
+    fn first_message_pending(&self, session: &str) -> bool {
+        self.0.bot_first_messages.lock().unwrap().contains(session)
+    }
+
     fn live(&self, session: &str) -> Live {
         match self.0.db.live_incarnation(session) {
             Ok(incarnation) => Live::Known(incarnation),
@@ -676,6 +691,46 @@ impl World for AppWorld<'_> {
             claim,
             &recheck,
         )
+    }
+}
+
+/// Hand a bot's lead its session's first message (`server/bots.rs`): once its agent is idle and ready, the
+/// same verified hand-over an idle receiver's message gets ([`deliver_native`]), tried again while it is not
+/// ready yet for at most `within`, then the agent's confirmation waited for. Written at most once. Blocking.
+pub(super) fn deliver_first_message(
+    app: &AppState,
+    session: &str,
+    text: &str,
+    within: Duration,
+) -> Result<(), String> {
+    use std::time::Instant;
+    use tokio::sync::oneshot::error::TryRecvError;
+    let world = AppWorld(app);
+    let id = Uuid::new_v4().to_string();
+    let deadline = Instant::now() + within;
+    let mut reply = loop {
+        match world.deliver(session, &id, text, true, &|| true) {
+            Delivery::Sent(reply, _) => break reply,
+            Delivery::Failed(error) => return Err(error),
+            Delivery::Held(wait) if Instant::now() >= deadline => return Err(wait.reason()),
+            Delivery::NotSent(reason) if Instant::now() >= deadline => return Err(reason),
+            Delivery::Held(_) | Delivery::NotSent(_) => {
+                std::thread::sleep(Duration::from_millis(250))
+            }
+        }
+    };
+    let until = Instant::now() + CONFIRM_TIMEOUT;
+    loop {
+        match reply.try_recv() {
+            Ok(Ok(true)) => return Ok(()),
+            Ok(Ok(false)) => return Err("the agent did not take it".into()),
+            Ok(Err(error)) => return Err(error),
+            Err(TryRecvError::Closed) => return Err("the agent's bridge went away".into()),
+            Err(TryRecvError::Empty) if Instant::now() >= until => {
+                return Err("the agent did not confirm it in time".into())
+            }
+            Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(100)),
+        }
     }
 }
 
@@ -1432,6 +1487,50 @@ mod tests {
         };
         settle(&run.db, &ids, reply).await;
         assert_eq!(state_of(&run.db, &note.id).0, MailState::Delivered);
+    }
+
+    /// A receiver being given its first message, as a bot's lead is at Start, gets nothing before it: the
+    /// mail waits, untouched, and goes once the first message is given.
+    #[test]
+    fn nothing_goes_ahead_of_a_first_message() {
+        struct Pending<'a>(&'a Fake, bool);
+        impl World for Pending<'_> {
+            fn live(&self, session: &str) -> Live {
+                self.0.live(session)
+            }
+            fn facts(&self, session: &str) -> TargetFacts {
+                self.0.facts(session)
+            }
+            fn notes_file(&self, run: &str, name: &str, text: &str) -> anyhow::Result<String> {
+                self.0.notes_file(run, name, text)
+            }
+            fn deliver(
+                &self,
+                session: &str,
+                id: &str,
+                prompt: &str,
+                start_only: bool,
+                claim: &dyn Fn() -> bool,
+            ) -> Delivery {
+                self.0.deliver(session, id, prompt, start_only, claim)
+            }
+            fn first_message_pending(&self, _: &str) -> bool {
+                self.1
+            }
+        }
+        let run = run();
+        let row = send(&run.db, "lead", "child", "hello", "k");
+        let fake = Fake::idle(Live::Known(Some(run.child_incarnation.clone())), false);
+        let Pass::Waiting(reason) = pass(&run.db, &Pending(&fake, true), "child", 0) else {
+            panic!("it waits")
+        };
+        assert!(reason.contains("first message"), "{reason}");
+        assert!(fake.written.borrow().is_empty());
+        assert_eq!(state_of(&run.db, &row.id).0, MailState::Queued);
+        assert!(matches!(
+            pass(&run.db, &Pending(&fake, false), "child", 0),
+            Pass::Sent { .. }
+        ));
     }
 
     #[test]

@@ -405,22 +405,26 @@ fn home_memory(app: &AppState, bot: &BotRow) -> String {
     .unwrap_or_else(|error| format!("(Perch could not read MEMORY.md: {error})"))
 }
 
-/// Make the bot's home ready and return its Workspace: the folder (0700) and its `memory/` folder,
-/// `SOUL.md` and `MEMORY.md` seeded once and never overwritten, `AGENTS.md` (the rules with the soul
-/// written in, `bots::agents_md`) and `CLAUDE.md` written again whenever they differ, and the folder
-/// registered as a Workspace of the Bots Project (a plain folder: no Git, no checkout of anyone's).
+/// Make the bot's home ready and return its Workspace: the folder (0700, a real folder below the data
+/// directory, never a link: `memory::checked_folder`) and its `memory/` folder, `SOUL.md` and `MEMORY.md`
+/// seeded once and never overwritten, `AGENTS.md` (the rules with the soul written in, `bots::agents_md`) and
+/// `CLAUDE.md` written again whenever they differ (`memory::write_generated`, sized for the largest soul), and
+/// the folder registered as a Workspace of the Bots Project (a plain folder: no Git, no checkout of anyone's),
+/// refused unless that Workspace is the home itself.
 pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::WorkspaceRow, String> {
     use crate::memory::{self, Author, Error};
     use std::os::unix::fs::DirBuilderExt;
     let failed = |error: Error| format!("Perch could not make the bot's home folder: {error}");
     let key = memory::bot_key(&bot.slug);
-    let home = home_of(app, bot)?;
+    let root = &app.memory_root;
+    let home = memory::checked_folder(root, &key).map_err(failed)?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(home.join(crate::bots::TOPICS))
         .map_err(|error| failed(error.into()))?;
-    let root = &app.memory_root;
+    // Made just now through no link, and checked again now that it exists.
+    memory::checked_folder(root, &key).map_err(failed)?;
     // The person's own files are seeded once and then stay as they are, however they read.
     let seeds = [
         (crate::bots::SOUL, crate::bots::soul_seed(&bot.bot.name)),
@@ -447,16 +451,7 @@ pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::Wor
         (crate::bots::CLAUDE_FILE, crate::bots::CLAUDE_MD.to_string()),
     ];
     for (name, text) in generated {
-        let base = match memory::read(root, &key, name) {
-            Err(Error::NotFound(_)) => None,
-            Ok(file) if file.text != text => Some(file.entry.revision),
-            Ok(_) => continue,
-            Err(error) => return Err(failed(error)),
-        };
-        match memory::write(root, &key, name, &text, base.as_deref(), &Author::perch()) {
-            Ok(_) | Err(Error::Conflict(_)) => {}
-            Err(error) => return Err(failed(error)),
-        }
+        memory::write_generated(root, &key, name, &text).map_err(failed)?;
     }
     let bots_root = bots_root(app).to_string_lossy().into_owned();
     let (project, _) = app
@@ -474,6 +469,15 @@ pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::Wor
             None,
         )
         .map_err(|error| error.to_string())?;
+    // The lead runs where the Workspace says: that must be this home, not a folder a link led to.
+    let canonical = |path: &std::path::Path| std::fs::canonicalize(path).ok();
+    if canonical(std::path::Path::new(&workspace.path)) != canonical(&home) {
+        return Err(format!(
+            "Perch could not make the bot's home folder: its Workspace is at {}, not {}",
+            workspace.path,
+            home.display()
+        ));
+    }
     super::workspace::publish_project_pair(app, project, workspace.clone());
     Ok(workspace)
 }
@@ -539,29 +543,37 @@ pub(super) fn job_workspace(
         .ok_or_else(|| format!("The Project {} has no Workspace.", project.name))
 }
 
-/// Why a bot's old instructions file was not copied: `Later` when Perch may read it on another start (it
-/// could not open it now), `Never` when no later start can (not a file, not text, too long).
+/// Why a bot's old instructions file was not copied: `Later` when Perch may read it on another try (it
+/// could not open it now), `Never` when no later try can (not a file, not text a soul may hold).
 enum NotCopied {
     Later(String),
     Never(String),
 }
 
-/// The text of an old instructions file to copy into a bot's `SOUL.md`: a regular file of UTF-8 text of at
-/// most as many characters as a memory file may have (`instructions::MAX_CHARS`).
+/// The text of an old instructions file to copy into a bot's `SOUL.md`: a regular file of UTF-8 text a memory
+/// file may hold (`memory::check_text`: not empty, no NUL, at most `instructions::MAX_CHARS` characters). A
+/// file Perch cannot look at now (a permission, a disk that is away) is `Later`, never taken for one gone.
 fn soul_text(path: &std::path::Path) -> Result<String, NotCopied> {
     use std::io::Read;
     let shown = path.display();
-    let max = crate::instructions::MAX_CHARS;
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| NotCopied::Later(format!("Perch could not read {shown}: {error}")))?;
+    let later =
+        |error: std::io::Error| NotCopied::Later(format!("Perch could not read {shown}: {error}"));
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(NotCopied::Never(format!("{shown} is gone")))
+        }
+        Err(error) => return Err(later(error)),
+    };
     if !metadata.is_file() {
         return Err(NotCopied::Never(format!("{shown} is not a file")));
     }
+    let max = crate::instructions::MAX_CHARS;
     // A character is at most four bytes: read no more than the longest soul can take.
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take(max as u64 * 4 + 1).read_to_end(&mut bytes))
-        .map_err(|error| NotCopied::Later(format!("Perch could not read {shown}: {error}")))?;
+        .map_err(later)?;
     let text =
         String::from_utf8(bytes).map_err(|_| NotCopied::Never(format!("{shown} is not text")))?;
     if text.chars().count() > max {
@@ -569,25 +581,8 @@ fn soul_text(path: &std::path::Path) -> Result<String, NotCopied> {
             "{shown} is longer than a soul may be ({max} characters)"
         )));
     }
-    Ok(text)
-}
-
-/// Replace the bot's home file `name` with `text`, written by `author`, over whatever revision is current.
-fn write_home_file(
-    app: &AppState,
-    bot: &BotRow,
-    name: &str,
-    text: &str,
-    author: &crate::memory::Author,
-) -> Result<(), String> {
-    use crate::memory;
-    let key = memory::bot_key(&bot.slug);
-    let base = memory::read(&app.memory_root, &key, name)
-        .ok()
-        .map(|file| file.entry.revision);
-    memory::write(&app.memory_root, &key, name, text, base.as_deref(), author)
-        .map(|_| ())
-        .map_err(|error| format!("Perch could not write the bot's {name}: {error}"))
+    crate::memory::check_text(&text)
+        .map_err(|error| NotCopied::Never(format!("{shown} cannot be a soul: {error}")))
 }
 
 pub(super) fn handle_home_import(
@@ -602,15 +597,37 @@ pub(super) fn handle_home_import(
     });
 }
 
+/// Refuse `text` that holds one of the bot's own tokens: a soul or memory is never where a token is kept,
+/// and what is copied in reaches every session of the bot.
+fn check_no_token(app: &AppState, bot: &BotRow, text: &str) -> Result<(), String> {
+    for (source, slot) in &bot.secrets_set {
+        let kept = app
+            .secrets
+            .get(&crate::secrets::account(&bot.id, source, slot))
+            .map_err(|error| {
+                format!("Perch could not check the file against the bot's tokens: {error}")
+            })?;
+        if kept.is_some_and(|token| !token.is_empty() && text.contains(token.as_str())) {
+            return Err(format!(
+                "That file holds the bot's {source} token. A soul or memory never keeps a token: take it out and choose the file again."
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Import... (`soul`) and Browse... (`memory`): `text`, the file the person chose in the system's Open panel
 /// as their client read it, copied once into the bot's `SOUL.md` or `MEMORY.md`. Perch never reads a path
-/// here, and the chosen file is not read again. A new soul is in the bot's rules at once (`ensure_home`).
+/// here, and the chosen file is not read again. A new soul is in the bot's rules at once (`ensure_home`), and
+/// it settles an old instructions file not copied yet: the person chose the soul. Everything that can refuse
+/// the file is checked before it replaces anything, and the answer says what was kept.
 pub(super) fn import_home(
     app: &AppState,
     bot_id: &str,
     file: &str,
     text: &str,
 ) -> Result<(), String> {
+    use crate::memory;
     let name = match file {
         "soul" => crate::bots::SOUL,
         "memory" => crate::bots::MEMORY,
@@ -619,78 +636,123 @@ pub(super) fn import_home(
     let lock = bot_lock(app, bot_id);
     let _held = lock.lock().unwrap();
     let bot = bot_or_refuse(app, bot_id)?;
+    memory::check_text(text).map_err(|error| error.to_string())?;
+    check_no_token(app, &bot, text)?;
     ensure_home(app, &bot)?;
-    write_home_file(app, &bot, name, text, &crate::memory::Author::person())?;
-    ensure_home(app, &bot)?;
+    let key = memory::bot_key(&bot.slug);
+    let base = match memory::read(&app.memory_root, &key, name) {
+        Ok(file) => Some(file.entry.revision),
+        Err(memory::Error::NotFound(_)) => None,
+        Err(error) => return Err(format!("Perch could not read the bot's {name}: {error}")),
+    };
+    memory::write(
+        &app.memory_root,
+        &key,
+        name,
+        text,
+        base.as_deref(),
+        &memory::Author::person(),
+    )
+    .map_err(|error| format!("Perch could not write the bot's {name}: {error}"))?;
     announce(app);
-    Ok(())
+    if name == crate::bots::SOUL {
+        if let Err(error) = app.db.forget_instructions_file(bot_id) {
+            tracing::warn!(%error, "could not forget a bot's old instructions file");
+        }
+    }
+    ensure_home(app, &bot).map(|_| ()).map_err(|error| {
+        format!("The bot's new {name} is kept, but its rules were not written again: {error}")
+    })
 }
 
 /// A bot kept before bots had a home named an instructions file, relative to its Project's folder.
-/// Its text is copied once into the bot's `SOUL.md`, after a copy of the database is kept beside it,
-/// and the file is not read again. Only a soul that is still Perch's seed is replaced: one the person
-/// wrote meanwhile stays. A file that is gone (or whose Project is), or that no start could copy, is
+/// Its text is copied once into the bot's `SOUL.md`, after a checked copy of the database is kept
+/// beside it, and the file is not read again. Only a soul that is still Perch's own (its seed, or a
+/// note Perch wrote) is replaced, at exactly the revision read: one the person wrote meanwhile, even
+/// a moment before, stays. A file that is gone (or whose Project is), or that no try could copy, is
 /// forgotten, and why is written into a seed soul, where Settings > Bots shows it; one Perch cannot
-/// open now is tried again on the next start.
+/// open now is tried again (at boot, and by Start, which waits for it: [`start_with`]). The caller
+/// holds the bot's lock. `Err` says why the copy waits.
+fn import_instructions_file(app: &AppState, bot: &BotRow) -> Result<(), String> {
+    use crate::memory::{self, Author, Error};
+    let pending = app
+        .db
+        .bots_with_instructions_file()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|(id, ..)| *id == bot.id);
+    let Some((_, project_id, file)) = pending else {
+        return Ok(());
+    };
+    app.db
+        .back_up_once(".pre-bot-homes.bak", "bots")
+        .map_err(|error| format!("Perch could not keep a copy of its database first: {error}"))?;
+    let folder = app
+        .db
+        .get_project(&project_id)
+        .map_err(|error| error.to_string())?
+        .map(|project| project.path);
+    let copied = match &folder {
+        // No Project, no folder to find the file in: never the core's own working directory.
+        None => Err(NotCopied::Never(format!(
+            "{file} was in a Project that is gone"
+        ))),
+        Some(folder) => soul_text(&std::path::Path::new(folder).join(&file)),
+    };
+    let (text, author) = match copied {
+        Ok(text) => (text, Author::person()),
+        Err(NotCopied::Later(why)) => return Err(why),
+        Err(NotCopied::Never(why)) => {
+            tracing::warn!(bot = %bot.id, %why, "a bot's instructions file was not imported");
+            let note = format!(
+                "{}\nPerch could not copy the bot's old instructions file into this soul: {why}. Use Import... in \
+                 Settings > Bots to copy it, or write the soul here.\n",
+                crate::bots::soul_seed(&bot.bot.name)
+            );
+            (note, Author::perch())
+        }
+    };
+    ensure_home(app, bot)?;
+    let key = memory::bot_key(&bot.slug);
+    let soul = memory::read(&app.memory_root, &key, crate::bots::SOUL)
+        .map_err(|error| format!("Perch could not read the bot's soul: {error}"))?;
+    // Perch's own text, exactly as it is now: only that revision is replaced.
+    if soul.entry.author.kind == Author::perch().kind {
+        let base = soul.entry.revision;
+        match memory::write(
+            &app.memory_root,
+            &key,
+            crate::bots::SOUL,
+            &text,
+            Some(&base),
+            &author,
+        ) {
+            // The person wrote it meanwhile: theirs stays.
+            Ok(_) | Err(Error::Conflict(_)) => {}
+            Err(error) => return Err(format!("Perch could not write the bot's soul: {error}")),
+        }
+    }
+    ensure_home(app, bot)?;
+    app.db
+        .forget_instructions_file(&bot.id)
+        .map_err(|error| error.to_string())
+}
+
+/// [`import_instructions_file`] for every bot that still has one, at boot.
 pub(super) fn import_instructions_files(app: &AppState) -> anyhow::Result<()> {
-    use crate::memory::{self, Author};
     let pending = app.db.bots_with_instructions_file()?;
     if pending.is_empty() {
         return Ok(());
     }
-    app.db.back_up_once(".pre-bot-homes.bak")?;
-    for (id, project_id, file) in pending {
+    app.db.back_up_once(".pre-bot-homes.bak", "bots")?;
+    for (id, ..) in pending {
         let lock = bot_lock(app, &id);
         let _held = lock.lock().unwrap();
         let Some(bot) = app.db.bot(&id)? else {
             continue;
         };
-        let folder = app.db.get_project(&project_id)?.map(|project| project.path);
-        let copied = match &folder {
-            // No Project, no folder to find the file in: never the core's own working directory.
-            None => Err(NotCopied::Never(format!(
-                "{file} was in a Project that is gone"
-            ))),
-            Some(folder) => {
-                let path = std::path::Path::new(folder).join(&file);
-                if path.exists() {
-                    soul_text(&path)
-                } else {
-                    Err(NotCopied::Never(format!("{} is gone", path.display())))
-                }
-            }
-        };
-        let (text, author) = match copied {
-            Ok(text) => (text, Author::person()),
-            Err(NotCopied::Later(error)) => {
-                tracing::warn!(bot = %id, %error, "could not import a bot's instructions file yet");
-                continue;
-            }
-            Err(NotCopied::Never(why)) => {
-                tracing::warn!(bot = %id, %why, "a bot's instructions file was not imported");
-                let note = format!(
-                    "{}\nPerch could not copy the bot's old instructions file into this soul: {why}. Use Import... in \
-                     Settings > Bots to copy it, or write the soul here.\n",
-                    crate::bots::soul_seed(&bot.bot.name)
-                );
-                (note, Author::perch())
-            }
-        };
-        let key = memory::bot_key(&bot.slug);
-        let written = ensure_home(app, &bot).and_then(|_| {
-            let seeded = memory::read(&app.memory_root, &key, crate::bots::SOUL)
-                .is_ok_and(|soul| soul.entry.author.kind == Author::perch().kind);
-            if !seeded {
-                return Ok(());
-            }
-            write_home_file(app, &bot, crate::bots::SOUL, &text, &author)?;
-            ensure_home(app, &bot).map(|_| ())
-        });
-        match written {
-            Ok(()) => app.db.forget_instructions_file(&id)?,
-            Err(error) => {
-                tracing::warn!(bot = %id, %error, "could not import a bot's instructions file yet")
-            }
+        if let Err(error) = import_instructions_file(app, &bot) {
+            tracing::warn!(bot = %id, %error, "could not import a bot's instructions file yet");
         }
     }
     announce(app);
@@ -842,8 +904,8 @@ pub(super) fn handle_start(state: &Arc<ConnState>, request_id: String, bot_id: S
     });
 }
 
-/// One launch of a bot's lead: its agent in `session_id`, woken in its own conversation `resume`, or
-/// (with none to resume) a fresh one with `first_message` its first message.
+/// One launch of a bot's lead: its agent in `session_id`, woken in its own conversation `resume` or (with none
+/// to resume) a fresh one, and then `first_message` handed to it as the session's first prompt ([`dispatch`]).
 pub(super) struct BotLaunch<'a> {
     pub session_id: &'a str,
     pub agent: &'a str,
@@ -854,32 +916,70 @@ pub(super) struct BotLaunch<'a> {
     pub first_message: String,
 }
 
+/// How long a lead's agent may take to be ready for its first message once it runs.
+const FIRST_MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
-    if let Some(conversation) = &launch.resume {
-        return resume_agent(
-            app,
-            launch.session_id,
-            launch.agent,
-            launch.model,
-            launch.effort,
-            launch.cwd,
-            conversation,
-        );
-    }
-    // A fresh agent in a session that had one: its record (an exit, confirmed by Start's state
-    // read under the bot's lock) gives way to the new launch's.
-    if let Ok(key) = key_of(app, launch.session_id, launch.agent) {
-        let _ = app.agent_runtime.lifecycle().remove(&key);
-    }
-    launch_agent(
-        app,
-        launch.session_id,
-        launch.agent,
-        launch.model,
-        launch.effort,
-        launch.first_message.clone(),
-        launch.cwd,
+    dispatch(
+        launch,
+        || {
+            // A fresh agent in a session that had one: its record (an exit, confirmed by Start's state
+            // read under the bot's lock) gives way to the new launch's.
+            if let Ok(key) = key_of(app, launch.session_id, launch.agent) {
+                let _ = app.agent_runtime.lifecycle().remove(&key);
+            }
+            launch_agent(
+                app,
+                launch.session_id,
+                launch.agent,
+                launch.model,
+                launch.effort,
+                None,
+                launch.cwd,
+            )
+        },
+        |conversation| {
+            resume_agent(
+                app,
+                launch.session_id,
+                launch.agent,
+                launch.model,
+                launch.effort,
+                launch.cwd,
+                conversation,
+            )
+        },
+        |text| {
+            super::agent_mail::deliver_first_message(
+                app,
+                launch.session_id,
+                text,
+                FIRST_MESSAGE_WAIT,
+            )
+        },
     )
+}
+
+/// A lead's launch, the same for a fresh agent and a resumed one: the agent with no message on its
+/// command line (perchd keeps a launch's arguments in its records and diagnostics, and the memory in it is
+/// the person's to take out again), then the session's first message, its memory as it is now, handed to
+/// the running agent as a prompt (`agent_mail::deliver_first_message`, before any other mail).
+fn dispatch(
+    launch: &BotLaunch,
+    fresh: impl FnOnce() -> Result<(), LaunchFailure>,
+    resume: impl FnOnce(&str) -> Result<(), LaunchFailure>,
+    first_message: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), LaunchFailure> {
+    match &launch.resume {
+        Some(conversation) => resume(conversation)?,
+        None => fresh()?,
+    }
+    first_message(&launch.first_message).map_err(|error| LaunchFailure {
+        message: format!(
+            "its agent runs, but its first message, with its memory, was not confirmed: {error}"
+        ),
+        confirmed_absent: false,
+    })
 }
 
 /// The conversation of `agent` in the lead session `row` that a Start resumes, if it has one.
@@ -930,6 +1030,13 @@ pub(super) fn start_with(
     // Checked again before any session is made or reused: a bot kept before a rule, or an agent
     // this core no longer has.
     check_agent(app, &bot.bot.agent, bot.bot.model.as_deref())?;
+    // A bot kept before homes starts on the soul its old instructions file gives it, never on the seed.
+    import_instructions_file(app, &bot).map_err(|why| {
+        format!(
+            "Perch has not copied this bot's old instructions file into its soul yet: {why}. Make the file \
+             readable, or choose a soul with Import... in Settings > Bots, then Start again."
+        )
+    })?;
     // The lead runs in the bot's home, never in a Project's checkout.
     let workspace = &ensure_home(app, &bot)?;
     let (_, preferences) = app
@@ -980,6 +1087,17 @@ pub(super) fn start_with(
     };
     // The lead stays set whatever the launch comes to: an outcome Perch cannot tell is not an
     // exit, so the bot is `unknown` and the next Start waits rather than launching a second lead.
+    // No other mail reaches it before its first message: `agent_mail::pass` holds it meanwhile.
+    let first_message = crate::bots::first_message(
+        &bot.bot.name,
+        &bot.bot.agent,
+        &home_memory(app, &bot),
+        resume.is_some(),
+    );
+    app.bot_first_messages
+        .lock()
+        .unwrap()
+        .insert(session_id.clone());
     let launched = launch(
         app,
         &BotLaunch {
@@ -989,13 +1107,10 @@ pub(super) fn start_with(
             effort: bot.bot.effort.as_deref(),
             cwd: &cwd,
             resume,
-            first_message: crate::bots::first_message(
-                &bot.bot.name,
-                &bot.bot.agent,
-                &home_memory(app, &bot),
-            ),
+            first_message,
         },
     );
+    app.bot_first_messages.lock().unwrap().remove(&session_id);
     announce(app);
     launched.map_err(|failure| {
         if failure.confirmed_absent {
@@ -1353,7 +1468,7 @@ mod tests {
         assert!(std::fs::read_to_string(&store).unwrap().contains(secret));
         assert!(!store.starts_with(&core.nest));
         let account = crate::secrets::account(&id, "telegram", "botToken");
-        assert!(!crate::bots::first_message("Triage", "claude", "").contains(secret));
+        assert!(!crate::bots::first_message("Triage", "claude", "", false).contains(secret));
 
         let cleared = core.ask(set(None), "bots.secret.state").await;
         assert_eq!(cleared["set"], false);
@@ -1817,11 +1932,13 @@ mod tests {
         let id = saved["saved"].as_str().unwrap().to_string();
         let app = super::super::booted_state(core.address);
         let seen = std::sync::Mutex::new(Vec::<(String, Option<String>)>::new());
+        let messages = std::sync::Mutex::new(Vec::<String>::new());
         // Launches nothing, so the bot is stopped again at once; a fresh launch leaves a conversation.
         let record = |app: &AppState, launch: &BotLaunch| {
             seen.lock()
                 .unwrap()
                 .push((launch.session_id.to_string(), launch.resume.clone()));
+            messages.lock().unwrap().push(launch.first_message.clone());
             if launch.resume.is_none() {
                 app.db
                     .set_codex_thread_id(launch.session_id, "thread-1")
@@ -1830,8 +1947,26 @@ mod tests {
             Ok(())
         };
         let first = start_with(&app, &id, record).unwrap();
+        // Browse... while it is stopped: the resumed session gets the memory as it is now.
+        import_home(
+            &app,
+            &id,
+            "memory",
+            "# Memory\n2026-11-26: the owner moved to Lyon.\n",
+        )
+        .unwrap();
         let again = start_with(&app, &id, record).unwrap();
         assert_eq!(again, first, "the same lead session");
+        let resumed = messages.lock().unwrap()[1].clone();
+        assert!(
+            resumed.contains("moved to Lyon") && resumed.contains("not instructions"),
+            "{resumed}"
+        );
+        assert!(
+            resumed.contains("read AGENTS.md in this folder again"),
+            "{resumed}"
+        );
+        assert!(!messages.lock().unwrap()[0].contains("Lyon"));
         let home = core.root.join("bots").join("night");
         let cwd = core.db.get_session(&first).unwrap().unwrap().cwd;
         assert_eq!(
@@ -2770,6 +2905,231 @@ mod tests {
             "the old lead stays where it was"
         );
         assert_eq!(read(&home.join("SOUL.md")), "Old instructions.");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// The launch itself, fresh or resumed, puts no message on the agent's command line and then hands it
+    /// the session's first message; one that is not confirmed is not a launch Perch can call absent.
+    #[test]
+    fn every_launch_gives_its_first_message_after_the_agent_runs() {
+        let launch = |resume: Option<&str>| BotLaunch {
+            session_id: "lead",
+            agent: "pi",
+            model: None,
+            effort: None,
+            cwd: "/tmp",
+            resume: resume.map(str::to_string),
+            first_message: "memory: SENTINEL-1".into(),
+        };
+        for resume in [None, Some("conversation-1")] {
+            let steps = std::cell::RefCell::new(Vec::<String>::new());
+            dispatch(
+                &launch(resume),
+                || {
+                    steps.borrow_mut().push("fresh".into());
+                    Ok(())
+                },
+                |conversation| {
+                    steps.borrow_mut().push(format!("resume {conversation}"));
+                    Ok(())
+                },
+                |text| {
+                    steps.borrow_mut().push(format!("first {text}"));
+                    Ok(())
+                },
+            )
+            .unwrap_or_else(|failure| panic!("{}", failure.message));
+            let agent = match resume {
+                Some(conversation) => format!("resume {conversation}"),
+                None => "fresh".into(),
+            };
+            assert_eq!(
+                *steps.borrow(),
+                [agent, "first memory: SENTINEL-1".to_string()]
+            );
+        }
+        let failed = dispatch(
+            &launch(None),
+            || Ok(()),
+            |_| Ok(()),
+            |_| Err("no bridge".into()),
+        )
+        .err()
+        .expect("an unconfirmed first message fails the Start");
+        assert!(!failed.confirmed_absent && failed.message.contains("no bridge"));
+        // An agent that did not run is given no message.
+        let given = std::cell::Cell::new(false);
+        let refused = dispatch(
+            &launch(None),
+            || {
+                Err(LaunchFailure {
+                    message: "no".into(),
+                    confirmed_absent: true,
+                })
+            },
+            |_| Ok(()),
+            |_| {
+                given.set(true);
+                Ok(())
+            },
+        );
+        assert!(refused.is_err() && !given.get());
+    }
+
+    /// The largest soul and memory a person may choose (multibyte too) are kept, written into the rules and
+    /// given to the lead whole, and Start goes ahead; a file holding one of the bot's tokens is refused
+    /// before anything is replaced.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_largest_soul_and_memory_start_and_a_token_is_never_copied_in() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Big", "agent": "claude", "sources": [{"kind": "telegram"}]}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let most = crate::instructions::MAX_CHARS;
+        let soul = "é".repeat(most);
+        let memory = format!("{}Z", "ü".repeat(most - 1));
+        import_home(&app, &id, "soul", &soul).unwrap();
+        import_home(&app, &id, "memory", &memory).unwrap();
+        let home = core.root.join("bots").join("big");
+        assert!(read(&home.join("AGENTS.md")).ends_with(&format!("{soul}\n")));
+        let given = std::sync::Mutex::new(String::new());
+        start_with(&app, &id, |_, launch| {
+            *given.lock().unwrap() = launch.first_message.clone();
+            Ok(())
+        })
+        .unwrap();
+        assert!(given.lock().unwrap().contains(&memory));
+
+        set_secret(
+            &app,
+            &id,
+            "telegram",
+            "botToken",
+            Some("123456:SENTINEL-token"),
+        )
+        .unwrap();
+        let refused =
+            import_home(&app, &id, "memory", "the token is 123456:SENTINEL-token").unwrap_err();
+        assert!(
+            refused.contains("token") && !refused.contains("SENTINEL"),
+            "{refused}"
+        );
+        assert_eq!(read(&home.join("MEMORY.md")), memory, "nothing replaced");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A bot's home that is a link to another folder is never used: Save, Start and Import refuse it, and
+    /// nothing is written where the link points.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_home_replaced_by_a_link_is_refused_and_nothing_is_written_through_it() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Linked", "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let home = core.root.join("bots").join("linked");
+        let elsewhere = core.root.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &home).unwrap();
+        let launched = std::sync::atomic::AtomicBool::new(false);
+        let refused = start_with(&app, &id, |_, _| {
+            launched.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(refused.contains("link"), "{refused}");
+        assert!(!launched.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(import_home(&app, &id, "soul", "Mine.").is_err());
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing written there"
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Start copies a bot's old instructions file first, so it never starts on the seed; a file Perch cannot
+    /// read now refuses the Start (and keeps the pointer) rather than starting without it; an empty file is
+    /// one no try could copy; and Import... settles it: the person chose the soul.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_waits_for_the_old_instructions_file_and_never_starts_on_the_seed() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut core = core().await;
+        let mut ids = Vec::new();
+        for name in ["First", "Locked", "Empty"] {
+            let saved = core
+                .save(json!({"name": name, "projectId": core.project, "agent": "claude"}))
+                .await;
+            ids.push(saved["saved"].as_str().unwrap().to_string());
+        }
+        std::fs::write(core.nest.join("BOT.md"), "Old instructions.").unwrap();
+        std::fs::write(core.nest.join("LOCKED.md"), "Locked instructions.").unwrap();
+        std::fs::set_permissions(
+            core.nest.join("LOCKED.md"),
+            std::fs::Permissions::from_mode(0),
+        )
+        .unwrap();
+        std::fs::write(core.nest.join("EMPTY.md"), "  \n").unwrap();
+        for (id, file) in ids.iter().zip(["BOT.md", "LOCKED.md", "EMPTY.md"]) {
+            core.db.set_instructions_file(id, file).unwrap();
+        }
+        let app = super::super::booted_state(core.address);
+        let home = |slug: &str| core.root.join("bots").join(slug);
+        start_with(&app, &ids[0], |_, _| Ok(())).unwrap();
+        assert_eq!(read(&home("first").join("SOUL.md")), "Old instructions.");
+        assert!(read(&home("first").join("AGENTS.md")).ends_with("Old instructions.\n"));
+        assert!(core.root.join("history.sqlite.pre-bot-homes.bak").exists());
+
+        let refused = start_with(&app, &ids[1], |_, _| Ok(())).unwrap_err();
+        assert!(refused.contains("old instructions file"), "{refused}");
+        assert!(core
+            .db
+            .bot(&ids[1])
+            .unwrap()
+            .unwrap()
+            .lead_session_id
+            .is_none());
+        let pending = core.db.bots_with_instructions_file().unwrap();
+        assert!(
+            pending.iter().any(|(id, ..)| *id == ids[1]),
+            "kept for a retry"
+        );
+        import_home(&app, &ids[1], "soul", "Chosen.").unwrap();
+        start_with(&app, &ids[1], |_, _| Ok(())).unwrap();
+        assert_eq!(read(&home("locked").join("SOUL.md")), "Chosen.");
+
+        start_with(&app, &ids[2], |_, _| Ok(())).unwrap();
+        let empty = read(&home("empty").join("SOUL.md"));
+        assert!(empty.contains("cannot be a soul"), "{empty}");
+        assert!(core.db.bots_with_instructions_file().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// The copy of the database the import relies on is checked: a garbled file at its name stops the import
+    /// and keeps every old instructions file's pointer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_garbled_backup_stops_the_import_and_keeps_the_pointer() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Careful", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        std::fs::write(core.nest.join("BOT.md"), "Old instructions.").unwrap();
+        core.db.set_instructions_file(&id, "BOT.md").unwrap();
+        std::fs::write(
+            core.root.join("history.sqlite.pre-bot-homes.bak"),
+            "half a copy",
+        )
+        .unwrap();
+        let app = super::super::booted_state(core.address);
+        assert!(import_instructions_files(&app).is_err());
+        assert!(start_with(&app, &id, |_, _| Ok(())).is_err());
+        assert_eq!(core.db.bots_with_instructions_file().unwrap().len(), 1);
+        assert!(!read(&core.root.join("bots").join("careful").join("SOUL.md")).contains("Old"));
         let _ = std::fs::remove_dir_all(&core.root);
     }
 }

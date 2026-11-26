@@ -426,7 +426,7 @@ pub(super) fn remove_legacy_chats(app: &AppState) -> anyhow::Result<usize> {
         let sessions = app.db.project_session_ids(&project.id)?;
         let (gone, live): (Vec<_>, Vec<_>) = sessions.into_iter().partition(|id| ended(app, id));
         if !gone.is_empty() || live.is_empty() {
-            app.db.back_up_once(".pre-quickchat.bak")?;
+            app.db.back_up_once(".pre-quickchat.bak", "sessions")?;
         }
         for id in &gone {
             delete_session(app, id, true)?;

@@ -264,6 +264,17 @@ fn row_of(row: &rusqlite::Row) -> rusqlite::Result<BotRow> {
     })
 }
 
+fn has_table(conn: &Connection, name: &str) -> anyhow::Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 /// A home folder name for `name` that no other bot has and no folder in `root` (the bots' homes) has:
 /// `crate::bots::slug_of`, then `-2`, `-3`, …. A deleted bot's home stays on disk with its soul and memory,
 /// so a new bot of the same name gets a home of its own rather than inheriting it.
@@ -394,9 +405,13 @@ impl HistoryDb {
             )?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
+        // The homes are beside the database (`server::bots::bots_root`): a folder already there is never taken.
+        let path: String = conn.query_row("PRAGMA database_list", [], |row| row.get(2))?;
+        let root = (!path.is_empty())
+            .then(|| Path::new(&path).parent().map(|dir| dir.join("bots")))
+            .flatten();
         for (id, name) in homeless {
-            // Bots kept before homes existed: no home of theirs is on disk yet.
-            let slug = unique_slug(conn, None, &name)?;
+            let slug = unique_slug(conn, root.as_deref(), &name)?;
             conn.execute("UPDATE bots SET slug = ?2 WHERE id = ?1", params![id, slug])?;
         }
         // The parts of a reply already sent came after them too.
@@ -415,33 +430,41 @@ impl HistoryDb {
     /// backup's name; an existing backup that is not a whole database refuses the migration rather
     /// than going on without one.
     pub(super) fn back_up_before_bots(conn: &Connection, path: &Path) -> anyhow::Result<()> {
-        let table = |name: &str| -> anyhow::Result<bool> {
-            Ok(conn
-                .query_row(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                    params![name],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some())
-        };
-        if !table("sessions")? || table("bot_posts")? {
+        if !has_table(conn, "sessions")? || has_table(conn, "bot_posts")? {
             return Ok(());
         }
+        Self::back_up_checked(conn, path, ".pre-bots.bak", "sessions")
+    }
+
+    /// The first open that gives bots their homes (the `slug` column, then the Project a job names) keeps a
+    /// checked copy beside the database first (`<db>.pre-bot-homes.bak`), before any of those changes; the
+    /// copy of each bot's old instructions file into its soul (`server::bots`) relies on the same copy.
+    pub(super) fn back_up_before_bot_homes(conn: &Connection, path: &Path) -> anyhow::Result<()> {
+        if !has_table(conn, "bots")? || Self::has_column(conn, "bots", "slug")? {
+            return Ok(());
+        }
+        Self::back_up_checked(conn, path, ".pre-bot-homes.bak", "bots")
+    }
+
+    /// A consistent copy of the database as `<path><suffix>`, never over an earlier one. It is written to a
+    /// temporary sibling, checked (whole, and holding `table`), then renamed, so an interrupted copy never
+    /// takes the backup's name; an existing backup that is not a whole database refuses the change rather
+    /// than going on without one.
+    pub(super) fn back_up_checked(
+        conn: &Connection,
+        path: &Path,
+        suffix: &str,
+        table: &str,
+    ) -> anyhow::Result<()> {
         let mut backup = path.as_os_str().to_owned();
-        backup.push(".pre-bots.bak");
+        backup.push(suffix);
         let backup = PathBuf::from(backup);
         let usable = |copy: &Path| -> bool {
             let check = || -> anyhow::Result<bool> {
                 let copy =
                     Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
                 let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-                let sessions: i64 = copy.query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                Ok(quick == "ok" && sessions == 1)
+                Ok(quick == "ok" && has_table(&copy, table)?)
             };
             check().unwrap_or(false)
         };
@@ -461,7 +484,7 @@ impl HistoryDb {
         conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
         if !usable(&partial) {
             let _ = std::fs::remove_file(&partial);
-            anyhow::bail!("the copy of the history made before adding bots did not check out");
+            anyhow::bail!("the copy of the history made before this change did not check out");
         }
         std::fs::rename(&partial, &backup)?;
         Ok(())
@@ -1431,6 +1454,48 @@ mod tests {
             std::fs::metadata(&backup).unwrap().modified().unwrap(),
             modified
         );
+    }
+
+    /// A database whose bots have no homes yet is copied aside, checked, before the first home change;
+    /// a garbled copy at the backup's name refuses the change; and a bot kept from before homes never
+    /// takes a home folder already on disk.
+    #[test]
+    fn homes_come_after_a_checked_copy_and_never_take_a_folder_on_disk() {
+        let dir = std::env::temp_dir().join(format!("perch-bot-homes-bak-{}", Uuid::new_v4()));
+        let path = dir.join("history.sqlite");
+        let older = || {
+            let _ = std::fs::remove_dir_all(&dir);
+            let db = HistoryDb::open(&path).unwrap();
+            let id = db.save_bot(&draft("")).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch("ALTER TABLE bots DROP COLUMN slug")
+                .unwrap();
+            id
+        };
+        let backup = dir.join("history.sqlite.pre-bot-homes.bak");
+        let id = older();
+        std::fs::create_dir_all(dir.join("bots").join("triage")).unwrap();
+        let db = HistoryDb::open(&path).unwrap();
+        assert_eq!(db.bot(&id).unwrap().unwrap().slug, "triage-2");
+        let copy = Connection::open(&backup).unwrap();
+        assert!(
+            !HistoryDb::has_column(&copy, "bots", "slug").unwrap(),
+            "copied before"
+        );
+        drop((copy, db));
+
+        older();
+        std::fs::write(&backup, "not a database").unwrap();
+        let refused = HistoryDb::open(&path).err().expect("the change is refused");
+        assert!(
+            refused.to_string().contains("not a whole copy"),
+            "{refused}"
+        );
+        let conn = Connection::open(&path).unwrap();
+        assert!(!HistoryDb::has_column(&conn, "bots", "slug").unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A copy cut off midway (the process killed during it) never stands in for the backup: an
