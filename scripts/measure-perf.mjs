@@ -450,7 +450,7 @@ async function echoSuite() {
     await sleep(500); release(c, f); await sleep(1000);
     log('echo: other terminal flooding, no viewer');
     res.zshOtherTerminalFloodUnwatched = await echoSamples(c, a, 'x', N, { reset: '\x15' });
-    // Stop that flood without attaching to it: re-attaching a flooding terminal that nobody watches does not answer (see the evidence file).
+    // Stop that flood without attaching to it, so the next measurement starts from an idle machine.
     for (const r of s.processes().children) if (/^yes /.test(r.command)) process.kill(r.pid, 'SIGTERM');
     await sleep(800);
     // The terminal being typed into is the one that streams: a program that answers keys while it prints.
@@ -698,8 +698,8 @@ async function measureRepo(label, dir, { bigFile, subDir, queries, dirty }) {
   return r;
 }
 
-// Attaching to a terminal whose output is still streaming with nobody watching: the open is answered, and the lease request after it
-// is not (the core and the daemon sit idle). Kept as its own suite so the failure is one command to reproduce.
+// Attaching to a terminal whose output is still streaming with nobody watching: the open and the lease request after it must both be
+// answered (they were not while perchd's attach queues were capped by frame count; see the evidence file).
 async function attachSuite() {
   const s = new Stack('attach');
   const out = [];
