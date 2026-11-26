@@ -81,6 +81,7 @@ fn main() {
     });
 
     // The executor's clock is this loop's: it follows the real one, one frame at a time.
+    let mut first_frame = false;
     loop {
         // A run loop drains its autorelease pool every turn; this loop has none of its own.
         objc2::rc::autoreleasepool(|_| {
@@ -108,6 +109,11 @@ fn main() {
             if let Err(error) = cx.present(window.into()) {
                 eprintln!("measure_offscreen: {error}");
                 std::process::exit(1);
+            }
+            // The first frame drawn and rendered, for the start-up timing (scripts/measure-perf-native.mjs).
+            if !first_frame {
+                first_frame = true;
+                eprintln!("measure_offscreen: first frame");
             }
             cx.advance_clock(FRAME);
             std::thread::sleep(FRAME);

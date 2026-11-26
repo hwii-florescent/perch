@@ -499,6 +499,15 @@ three failures for the same reason.
   streams through the native terminal and through perchd's repaint) and fails when the file is stale
   (`PERCH_UPDATE_FIXTURES=1` regenerates it); `terminalVtParity.test.ts` compares every cell with xterm.js.
   The known differences are listed in that test.
+- `node scripts/measure-perf.mjs <startup|terminals|echo|throughput|files|attach|all> [--out file.json]` measures the core and
+  daemon over WebSocket against a private core, daemon, database and HOME: cold and warm start to an echoing shell, memory and
+  idle CPU for 0/1/5/20 terminals, echo latency idle and under flood, ASCII/ANSI throughput with and without a viewer,
+  replay gaps, a slow consumer, project/tree/file/search/Git timings, and attaching to a terminal that is still printing.
+  `node scripts/measure-perf-native.mjs <vt|echo|start|all>` adds the native client's side (run `cargo build --release -p
+  perch-native --examples` first): the emulator's parse speed, key to drawn frame in a headless view, and start-up to the
+  first frame offscreen. Neither opens a window or takes focus; both record commit, hardware and load with every result.
+  Run long suites under `caffeinate -s -i`: the Mac's maintenance sleep freezes an unattended run for minutes. The results
+  of the last full run are in `docs/evidence/perf-2026-11.md`.
 - `scripts/measure-native-memory.sh` measures the footprint of the native client and the Tauri app in
   four states with scratch state. It opens real windows, so it uses `PERCH_NATIVE_TEST=1` (the window is
   ordered in without the keyboard and the app is never activated; `test_mode.rs`) and
