@@ -1187,6 +1187,7 @@ impl HubManager {
             ServerMessage::SessionList {
                 sessions,
                 unlisted_session_ids,
+                ..
             } => {
                 {
                     let mut remote_sessions = self.remote_sessions.lock().unwrap();
@@ -1214,7 +1215,7 @@ impl HubManager {
                 // per-connection handler merges with local sessions when it
                 // assembles the actual response for `session.list` from the
                 // client — here we simply broadcast the remote portion).
-                self.broadcast_merged_session_list();
+                self.broadcast_merged_session_list(host_id);
             }
 
             // ----------------------------------------------------------------
@@ -1685,8 +1686,9 @@ impl HubManager {
     /// Broadcast the full merged session list (remote-only portion) on the hub
     /// events channel.  Server.rs merges local sessions on top when responding
     /// to `session.list` client requests; here we broadcast so all connections'
-    /// sidebars update.
-    fn broadcast_merged_session_list(&self) {
+    /// sidebars update. Tagged with the host whose fresh list prompted it: the
+    /// others' cached rows may predate a disconnect.
+    fn broadcast_merged_session_list(&self, refreshed_host_id: &str) {
         let sessions: Vec<SessionSummary> = self
             .remote_session_cache
             .lock()
@@ -1706,6 +1708,7 @@ impl HubManager {
             .send(Arc::new(ServerMessage::SessionList {
                 sessions,
                 unlisted_session_ids: None,
+                refreshed_host_id: Some(refreshed_host_id.to_string()),
             }));
     }
 

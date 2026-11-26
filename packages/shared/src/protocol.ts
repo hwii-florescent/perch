@@ -3085,6 +3085,9 @@ export interface SessionListResponseMessage {
   /** Only for a hub that asked (`withUnlisted`): ids of sessions not listed because nothing
    * has run in them yet, for routing only. */
   unlistedSessionIds?: string[];
+  /** Only on a hub's broadcast: the host whose own fresh list it carries. Other hosts' rows in it
+   * may be from before a disconnect, so only this host's are current. */
+  refreshedHostId?: string;
 }
 
 /** Pushed by the server whenever a session's metadata changes (e.g. status

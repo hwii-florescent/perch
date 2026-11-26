@@ -2689,12 +2689,17 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                     // list until the next client-initiated `session.list`, so
                     // merge the local rows back on top here.
                     let out = match &*msg {
-                        ServerMessage::SessionList { sessions, .. } => {
+                        ServerMessage::SessionList {
+                            sessions,
+                            refreshed_host_id,
+                            ..
+                        } => {
                             let mut merged = local_sessions_snapshot(&hub_app);
                             merged.extend(sessions.iter().cloned());
                             ServerMessage::SessionList {
                                 sessions: merged,
                                 unlisted_session_ids: None,
+                                refreshed_host_id: refreshed_host_id.clone(),
                             }
                         }
                         other => other.clone(),

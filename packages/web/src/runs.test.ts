@@ -38,14 +38,20 @@ it("settles a remote Run whose reply was lost by the host's session list, never 
   deliver({ type: "session.list", sessions: [] });
   deliver({ type: "host.info", hostId: "box", state: "disconnected" });
   deliver({ type: "host.info", hostId: "box", state: "connected" });
-  deliver({ type: "session.list", sessions: [{ id: ran.sessionId }] });
+  deliver({ type: "session.list", sessions: [{ id: ran.sessionId }], refreshedHostId: "box" });
   expect(await ran.result).toBe(ran.sessionId);
 
   const lost = lose();
-  const absent = expect(lost.result).rejects.toThrow("nothing ran");
+  let settled = false;
+  const absent = expect(lost.result.finally(() => { settled = true; })).rejects.toThrow("nothing ran");
   deliver({ type: "host.info", hostId: "box", state: "disconnected" });
   deliver({ type: "host.info", hostId: "box", state: "connected" });
+  // Lists that are not the host's own fresh one hold its rows from before the drop.
+  deliver({ type: "session.list", sessions: [], refreshedHostId: "other" });
   deliver({ type: "session.list", sessions: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(settled).toBe(false);
+  deliver({ type: "session.list", sessions: [], refreshedHostId: "box" });
   await absent;
 
   const unanswered = expect(lose().result).rejects.toThrow("unknown");
