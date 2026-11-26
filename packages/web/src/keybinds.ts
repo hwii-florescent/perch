@@ -10,7 +10,7 @@
  * stays with xterm and the PTY. Leader/resize modes cancel on unmatched input:
  * unclaimed text passes through; another app command cannot run behind a cancel.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { usePerchStore, effectiveActiveProject, effectiveWorkspace } from "./store";
 import { activateTab, currentTabs } from "./workspaceTabs";
 import { getPaneController as getDockviewController, splitActiveTab } from "./tiledPanes";
@@ -288,17 +288,24 @@ export function tabShortcutHints(held: HeldModifiers | null, count: number, mac 
   return hints;
 }
 
-/** The modifiers held now. Passive: modifier presses still belong to the focused terminal/input. */
-function useHeldModifiers(): HeldModifiers | null {
-  const [held, setHeld] = useState<HeldModifiers | null>(null);
+/** `hintsFor` the modifiers held now, re-rendering only when those hints change (Shift while typing hints
+ * nothing). Passive: modifier presses still belong to the focused terminal/input. */
+function useHeldHints(hintsFor: (held: HeldModifiers | null) => (string | null)[]): (string | null)[] {
+  const held = useRef<HeldModifiers | null>(null);
+  const latest = useRef(hintsFor);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   usePerchStore((state) => state.settings?.keybindings);
+  const hints = hintsFor(held.current);
+  const drawn = useRef("");
+  latest.current = hintsFor;
+  drawn.current = JSON.stringify(hints);
   useEffect(() => {
-    const update = (event: KeyboardEvent) => {
-      const next = { ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey };
-      setHeld((current) => current?.ctrlKey === next.ctrlKey && current.shiftKey === next.shiftKey &&
-        current.altKey === next.altKey && current.metaKey === next.metaKey ? current : next);
+    const set = (next: HeldModifiers | null) => {
+      held.current = next;
+      if (JSON.stringify(latest.current(next)) !== drawn.current) redraw();
     };
-    const clear = () => setHeld(null);
+    const update = ({ ctrlKey, shiftKey, altKey, metaKey }: KeyboardEvent) => set({ ctrlKey, shiftKey, altKey, metaKey });
+    const clear = () => set(null);
     const visibility = () => { if (document.hidden) clear(); };
     document.addEventListener("keydown", update);
     document.addEventListener("keyup", update);
@@ -311,15 +318,15 @@ function useHeldModifiers(): HeldModifiers | null {
       document.removeEventListener("visibilitychange", visibility);
     };
   }, []);
-  return held;
+  return hints;
 }
 
 export function useNestShortcutHints(): (string | null)[] {
-  return nestShortcutHints(useHeldModifiers());
+  return useHeldHints((held) => nestShortcutHints(held));
 }
 
 export function useTabShortcutHints(count: number): (string | null)[] {
-  return tabShortcutHints(useHeldModifiers(), count);
+  return useHeldHints((held) => tabShortcutHints(held, count));
 }
 
 /** Two shortcuts can fire on the same keystroke unless one is terminal-only and the other terminal-free. */
