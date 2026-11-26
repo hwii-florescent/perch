@@ -81,6 +81,31 @@ fn whoami_without_the_variables_names_them_and_does_not_guess() {
 }
 
 #[test]
+fn the_binary_dispatches_every_agent_verb_and_refuses_only_unknown_ones() {
+    let dir = temp("dispatch");
+    // A verb that reaches the agent client asks for the session's identity (exit 1); one the binary
+    // does not dispatch is a usage error (exit 2) and never gets that far.
+    for args in [&["projects"][..], &["reply", "hi"], &["whoami"]] {
+        let output = perch(&dir, args, false);
+        let message = text(&output);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {message}");
+        assert!(
+            message.contains("PERCH_SESSION and PERCH_TOKEN are not set"),
+            "{args:?}: {message}"
+        );
+    }
+    let output = perch(&dir, &["no-such-verb"], false);
+    assert_eq!(output.status.code(), Some(2));
+    let usage = text(&output);
+    assert!(
+        usage.contains("|projects|") && usage.contains("|reply|"),
+        "{usage}"
+    );
+    assert!(!usage.contains("__launch"), "{usage}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn whoami_finds_the_core_through_the_file_on_every_call() {
     let dir = temp("discovery");
     let me = std::process::id();

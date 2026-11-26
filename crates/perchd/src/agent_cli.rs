@@ -2024,6 +2024,35 @@ fn guide(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Every agent verb [`run`] takes: the `perch` binary dispatches exactly these to it, so a verb added
+/// here is reachable from the shipped command (`bin/perch.rs`).
+pub const VERBS: [&str; 24] = [
+    "whoami",
+    "projects",
+    "report",
+    "guide",
+    "spawn",
+    "suggest",
+    "suggestions",
+    "start",
+    "dismiss",
+    "read",
+    "search",
+    "open",
+    "list",
+    "stop",
+    "send",
+    "inbox",
+    "cancel",
+    "reply",
+    "steer",
+    "interrupt",
+    "memory",
+    "mod",
+    "exec",
+    "__launch",
+];
+
 /// Run an agent verb. `Err` is the line to print after `perch: `.
 pub fn run(command: &str, args: &[String]) -> Result<(), String> {
     if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
