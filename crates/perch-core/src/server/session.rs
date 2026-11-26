@@ -911,7 +911,12 @@ pub(super) fn delete_session(
         .bot_for_lead(session_id)?
         .map(|bot| super::bots::bot_lock(app, &bot.id));
     let _bot = bot_lock.as_ref().map(|lock| lock.lock().unwrap());
-    if stop_sub_sessions {
+    if let Some(bot) = app.db.bot_for_lead(session_id)? {
+        // The bot's own close guard: its agent's whole process group confirmed gone, its children
+        // stopped or kept, as its Stop and Delete do (`bots::stop`).
+        super::bots::stop(app, &bot, stop_sub_sessions)
+            .map_err(|error| anyhow::anyhow!("{error} The session was not closed."))?;
+    } else if stop_sub_sessions {
         // A lead's live children stop first, each confirmed like a person's kill. If one cannot
         // be shown stopped the lead is kept: unknown is not exit. (Takes the operation lock.)
         super::sub_sessions::stop_children_of(app, session_id)

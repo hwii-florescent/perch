@@ -1183,6 +1183,11 @@ pub(super) fn start_with(
         "unknown" => return Err(crate::bots::UNKNOWN_START.into()),
         _ => {}
     }
+    // A leader that exited is not enough: a process it started may still run in its group, beside which a
+    // new launch would run (the same proof Stop, Delete and Close ask for: [`group_gone`]).
+    if let Some(lead) = &bot.lead_session_id {
+        group_gone(app, &bot, lead)?;
+    }
     // Checked again before any session is made or reused: a bot kept before a rule, or an agent
     // this core no longer has.
     check_agent(app, &bot.bot.agent, bot.bot.model.as_deref())?;
@@ -1295,7 +1300,7 @@ pub(super) fn handle_stop(
 /// (a stop Perch cannot confirm, a launch still in flight) is an error: the children stay the lead's,
 /// with their records, for a retry. Without `close_children` (the person's explicit keep) they become
 /// ordinary sessions in the lead's place once it has stopped.
-fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result<(), String> {
+pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result<(), String> {
     let Some(lead) = &bot.lead_session_id else {
         return Ok(());
     };
@@ -3678,6 +3683,43 @@ mod tests {
         });
         delete(&app, &id, false, Some(0)).unwrap();
         assert!(core.db.bot(&id).unwrap().is_none());
+        crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Closing a bot's lead as an ordinary session, with nothing of its runtime attached, and a Start both ask for
+    /// the proof its Stop does: while a process its agent started still runs, the session stays and nothing is
+    /// launched beside it; once that ends, both go ahead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lead_whose_helper_survives_is_neither_closed_nor_started_again() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Leftover", "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let terminal = std::sync::Mutex::new(String::new());
+        let lead = start_with(&app, &id, |app, launch| {
+            *terminal.lock().unwrap() = leave_a_helper(app, launch, 3);
+            Ok(())
+        })
+        .unwrap();
+        let terminal = terminal.lock().unwrap().clone();
+        let bot = core.db.bot(&id).unwrap().unwrap();
+        wait_until("the leader exits", || state_of(&app, &bot) == "stopped");
+        let refused = start_with(&app, &id, |_, _| Ok(())).unwrap_err();
+        assert!(refused.contains("still running"), "{refused}");
+        let refused = super::super::session::delete_session(&app, &lead, false).unwrap_err();
+        assert!(refused.to_string().contains("still running"), "{refused}");
+        assert!(
+            core.db.get_session(&lead).unwrap().is_some(),
+            "the session stays"
+        );
+        wait_until("the helper ends", || {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
+        });
+        super::super::session::delete_session(&app, &lead, false).unwrap();
+        assert!(core.db.get_session(&lead).unwrap().is_none());
         crate::daemon::terminate(&terminal);
         let _ = std::fs::remove_dir_all(&core.root);
     }
