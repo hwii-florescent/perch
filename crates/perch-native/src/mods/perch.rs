@@ -1076,7 +1076,7 @@ impl Perch {
                 })
             })
             .function("chatPickedText", move |args| {
-                ChatGrants::text(&reader_grants.0.chat_grants, &reader_grants_id, args.string(0)?).map(|text| HostValue::Str(text))
+                ChatGrants::text(&reader_grants.0.chat_grants, &reader_grants_id, args.string(0)?).map(HostValue::Str)
             })
             .async_function("chatUpload", move |args| {
                 let session_id = args.string(0)?.to_string();

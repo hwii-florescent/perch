@@ -1832,6 +1832,13 @@ mod tests {
         let first = start_with(&app, &id, record).unwrap();
         let again = start_with(&app, &id, record).unwrap();
         assert_eq!(again, first, "the same lead session");
+        let home = core.root.join("bots").join("night");
+        let cwd = core.db.get_session(&first).unwrap().unwrap().cwd;
+        assert_eq!(
+            std::fs::canonicalize(&cwd).unwrap(),
+            std::fs::canonicalize(&home).unwrap(),
+            "the resumed lead runs in the bot's home"
+        );
         assert_eq!(
             core.db
                 .bot(&id)
