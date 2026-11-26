@@ -15,7 +15,7 @@ vi.mock("../workspaceTerminals", () => ({
   openWorkspaceTerminal: vi.fn((_session: string, paneId: string, _cols: number, _rows: number,
     onReady: (row: WorkspaceTerminal, replay: string) => void, _onData: unknown, target: { expectedIncarnation?: string }) => {
     shells.opens.push(target);
-    const row = shells.rows.find((candidate) => candidate.paneId === paneId)!;
+    const row = shells.rows.find((candidate) => candidate.paneId === paneId) ?? { ...shells.rows[0], paneId, id: paneId };
     queueMicrotask(() => onReady(row, ""));
     return { ready: Promise.resolve(), release: () => {} };
   }),
@@ -77,5 +77,10 @@ it("settles a lost close by a read and attaches a replacing process only on a cl
   await settle();
   expect(shells.opens.at(-1)).toEqual({ hostId: "box", expectedIncarnation: "inc-2" });
   expect(shells.closes).toBe(1);
+
+  // The reattach named that pane's process only: a new shell opens without it, so the remote may start one.
+  await act(async () => (into.querySelector('[data-testid="terminal-new-shell"]') as HTMLElement).click());
+  await settle();
+  expect(shells.opens.at(-1)).toEqual({ hostId: "box", expectedIncarnation: undefined });
   await act(async () => root.unmount());
 });
