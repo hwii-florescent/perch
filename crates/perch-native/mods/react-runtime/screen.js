@@ -133,7 +133,7 @@ const SETTINGS_EVENT = "perch:sidebar-settings";
 const ROOT_ID = "screen-root";
 
 /** The mod class for stock screen `id` drawn by `Component`. `options.container`: the style of the box the screen
- * fills (as the web's layout gives it); `options.props`: props from `perch.props()` (default `resultProps`);
+ * fills (as the web's layout gives it); `options.props`: props from `perch.props()` and the screen's host (default `resultProps`);
  * `options.names`: the names of its elements, as the parity table's, for a screen the table has none for;
  * `options.alsoNamed`: stock screens drawn inside it whose table names its elements get too. */
 export function screen(id, Component, options = {}) {
@@ -171,7 +171,7 @@ export function screen(id, Component, options = {}) {
     mountTree() {
       const { copy } = this;
       this.raw = JSON.stringify(screenProps());
-      const props = { ...toProps(JSON.parse(this.raw)), key: this.mounts };
+      const props = { ...toProps(JSON.parse(this.raw), copy.host), key: this.mounts };
       const handle = mount(copy.host, Component, { container: options.container, names: naming() ? namesOf(id, options) : null, props });
       copy.attach(handle);
       this.handle = entered(copy, handle);
@@ -223,7 +223,7 @@ export function screen(id, Component, options = {}) {
             if (moved) this.mounts += 1;
             if (raw !== this.raw || moved) {
               this.raw = raw;
-              this.handle.update({ ...toProps(JSON.parse(raw)), key: this.mounts });
+              this.handle.update({ ...toProps(JSON.parse(raw), copy.host), key: this.mounts });
             }
             this.handle.flush();
             task.notify();

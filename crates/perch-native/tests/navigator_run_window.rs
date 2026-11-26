@@ -35,8 +35,13 @@ fn message(value: Value) -> ServerMessage {
 /// recent files, Run and saved commands; session `alpha` is an agent in it, and three Run
 /// terminals stand for the three states.
 fn state() -> State {
+    state_saving(&["npm test"])
+}
+
+/// [`state`] with the project's saved Run commands `saved`.
+fn state_saving(saved: &[&str]) -> State {
     let project = json!({"id": "p", "hostId": "local", "name": "Work", "path": "/work",
-        "favorite": false, "createdAt": 0, "updatedAt": 0, "settings": {"commands": ["npm test"]}});
+        "favorite": false, "createdAt": 0, "updatedAt": 0, "settings": {"commands": saved}});
     let mut state = State::default();
     state.connect();
     state.apply(&message(json!({
@@ -385,7 +390,55 @@ fn run_confirmation(rig: &mut Rig, toggle: &str) {
     rig.press("escape");
 }
 
-/// A file opened here is that workspace's most recent, once, and goes to the next search.
+/// "Save command" sends the whole list for the workspace's project and keeps the Navigator open,
+/// as on the web: a refusal shows in the palette, and the saved list follows the core.
+fn saved_commands(rig: &mut Rig, toggle: &str) {
+    rig.ws(|ws, _, cx| ws.show_session("alpha", cx).unwrap());
+    rig.draw();
+    rig.press(toggle);
+    rig.type_text("> make");
+    rig.asked();
+    for answer in [Err("invalid_command".to_string()), Ok(json!({}))] {
+        rig.click("navigator-command:save");
+        let mut asked: Vec<_> = rig
+            .asked()
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Ask { frame, reply } => Some((frame, reply)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked.len(), 1, "one press, one request");
+        let (frame, reply) = asked.pop().unwrap();
+        assert_eq!(frame["type"], "project.commands");
+        assert_eq!(frame["projectId"], "p");
+        assert_eq!(frame["commands"], json!(["npm test", "make"]));
+        assert_eq!(rig.open_screens(), ["navigator"], "the Navigator stays");
+        let refused = answer.is_err();
+        reply.send(answer).unwrap();
+        rig.cx.run_until_parked();
+        rig.draw();
+        if refused {
+            rig.shot("navigator-save-refused");
+        }
+    }
+    let model = state_saving(&["npm test", "make"]).model();
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.apply(perch_native::client::Update::Model(model), cx)
+        })
+    });
+    let commands = rig.keys("navigator-command");
+    assert!(
+        commands.iter().any(|k| k == "unsave"),
+        "the open palette offers Forget: {commands:?}"
+    );
+    assert_eq!(rig.open_screens(), ["navigator"]);
+    rig.press("escape");
+}
+
+/// A file opened here is that workspace's most recent, once, and goes to the next search; a file
+/// picked from that search opens in the workspace the Navigator opened on.
 fn recent_files(rig: &mut Rig) {
     rig.ws(|ws, _, cx| {
         ws.open_file("w", "src/a.rs", false, cx);
@@ -397,6 +450,43 @@ fn recent_files(rig: &mut Rig) {
         recent,
         Some(vec!["src/a.rs".to_string(), "src/b.rs".to_string()])
     );
+
+    let toggle = if cfg!(target_os = "macos") {
+        "cmd-p"
+    } else {
+        "ctrl-p"
+    };
+    // Back on the session's tab: it names the Navigator's workspace.
+    rig.ws(|ws, _, cx| ws.show_session("alpha", cx).unwrap());
+    rig.draw();
+    rig.asked();
+    rig.press(toggle);
+    rig.type_text("c");
+    let mut searches = Vec::new();
+    for _ in 0..10 {
+        rig.draw();
+        searches.extend(rig.asked().into_iter().filter_map(|c| match c {
+            Command::Send(frame) if frame["type"] == "fs.search" => Some(frame),
+            _ => None,
+        }));
+        if searches.iter().any(|f| f["query"] == "c") {
+            break;
+        }
+    }
+    let search = searches.pop().expect("the Navigator searches");
+    assert_eq!(search["workspaceId"], "w");
+    assert_eq!(search["recent"], json!(["src/a.rs", "src/b.rs"]));
+    let found = message(
+        json!({"type": "fs.search.result", "requestId": search["requestId"],
+        "workspaceId": "w", "query": "c", "truncated": false,
+        "entries": [{"name": "c.rs", "path": "src/c.rs", "kind": "file", "size": 1,
+        "readonly": false, "executable": false}]}),
+    );
+    rig.ws(|ws, _, cx| ws.with_files(|files, now| files.handle(&found, now), cx));
+    rig.click("navigator-command:file:src/c.rs");
+    assert!(rig.open_screens().is_empty(), "the Navigator closed");
+    let recent = rig.ws(|ws, _, _| ws.files().recent()["w"].first().cloned());
+    assert_eq!(recent.as_deref(), Some("src/c.rs"), "opened in `w`");
 }
 
 fn main() {
@@ -449,6 +539,7 @@ fn main() {
     props(&mut rig, toggle);
     run_confirmation(&mut rig, toggle);
     recent_files(&mut rig);
+    saved_commands(&mut rig, toggle);
 
     rig.cx
         .update_window(rig.window.into(), |_, window, _| window.remove_window())

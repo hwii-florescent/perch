@@ -405,6 +405,7 @@ impl Workspace {
             let connected = sidebar.read(cx).model().connected;
             this.files_connected(connected, cx);
             this.refresh_bridge(cx);
+            this.refresh_navigator(cx);
             let scp = this.scp_hosts(cx);
             for view in this.panes.values().filter_map(|pane| pane.view.as_ref()) {
                 view.update(cx, |view, _| {
@@ -1431,7 +1432,8 @@ impl Workspace {
         let record = session
             .and_then(|s| s.workspace_id.as_ref())
             .and_then(|id| store.workspaces.iter().find(|w| w.id == *id));
-        let workspace = record.map(|w| json!({ "id": w.id, "path": w.path }));
+        let workspace =
+            record.map(|w| json!({ "id": w.id, "projectId": w.project_id, "path": w.path }));
         let capable = |name: &str| {
             let Some(record) = record.filter(|_| model.connected) else {
                 return false;
@@ -1444,14 +1446,7 @@ impl Workspace {
             capabilities.is_some_and(|list| list.iter().any(|c| c == name))
         };
         let local = record.is_some_and(|w| w.host_id == LOCAL);
-        let saved: Vec<&str> = record
-            .and_then(|w| store.projects.iter().find(|p| p.id == w.project_id))
-            .and_then(|p| p.settings.as_ref())
-            .and_then(|settings| settings["commands"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
+        let saved = record.map_or_else(Vec::new, |w| saved_commands(store, &w.project_id));
         let cwd = session.map(|s| s.current_cwd.clone().unwrap_or_else(|| s.cwd.clone()));
         let sessions: Vec<Value> = store
             .sessions
@@ -1487,6 +1482,25 @@ impl Workspace {
             "agentCwd": cwd,
             "terminalCwd": cwd,
         })
+    }
+
+    /// An open Navigator's saved commands follow the core's project: it stays open while it
+    /// saves or forgets one.
+    fn refresh_navigator(&mut self, cx: &mut Context<Self>) {
+        let Some(mut props) = self.screens.props("navigator").cloned() else {
+            return;
+        };
+        let Some(project) = props["workspace"]["projectId"].as_str() else {
+            return;
+        };
+        let saved = json!(saved_commands(
+            &self.sidebar.read(cx).model().store,
+            project
+        ));
+        if props["savedCommands"] != saved {
+            props["savedCommands"] = saved;
+            self.update_screen("navigator", props, cx);
+        }
     }
 
     /// What the Navigator closed with: one of its `actions`, or a command. `workspace` is the
@@ -1532,39 +1546,6 @@ impl Workspace {
                     return Err("Run is for the workspace the Navigator opened on.".into());
                 }
                 self.run_confirmed(target, command, cx)
-            }
-            Some("saveCommands") => {
-                let commands: Vec<Value> = args
-                    .first()
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .ok_or("saveCommands needs the commands.")?;
-                let project = workspace
-                    .and_then(|id| {
-                        let model = self.sidebar.read(cx).model();
-                        model
-                            .store
-                            .workspaces
-                            .iter()
-                            .find(|w| w.id == id)
-                            .map(|w| w.project_id.clone())
-                    })
-                    .ok_or("Select a workspace first.")?;
-                let frame = json!({ "type": "project.commands", "projectId": project, "commands": commands });
-                let answer = self.ask(frame, cx);
-                cx.spawn(async move |this, cx| {
-                    let failed = match answer.await {
-                        Ok(Ok(_)) => return,
-                        Ok(Err(error)) => error,
-                        Err(_) => "The core did not confirm the saved commands.".into(),
-                    };
-                    let _ = this.update(cx, |this, cx| {
-                        this.notice = Some(failed);
-                        cx.notify();
-                    });
-                })
-                .detach();
-                Ok(())
             }
             Some(other) => Err(format!("The native window cannot {other} yet.")),
         }
@@ -5408,6 +5389,20 @@ impl Workspace {
 pub fn file_tab(id: &str) -> Option<(&str, &str)> {
     id.split_once('\n')
         .filter(|_| !is_browser_tab(id) && review_tab(id).is_none())
+}
+
+/// Project `id`'s saved Run commands.
+fn saved_commands<'a>(store: &'a navigation::Store, id: &str) -> Vec<&'a str> {
+    store
+        .projects
+        .iter()
+        .find(|p| p.id == id)
+        .and_then(|p| p.settings.as_ref())
+        .and_then(|settings| settings["commands"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 fn word(args: &[Value], at: usize) -> Option<String> {

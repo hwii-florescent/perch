@@ -1041,6 +1041,11 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
         ],
     ),
     ("memory.list", &[("projectId", Field::Text)]),
+    // The Navigator: a project's saved Run commands, the whole list.
+    (
+        "project.commands",
+        &[("projectId", Field::Text), ("commands", Field::Texts)],
+    ),
     // Project home: the Project's threads grouped by state (`project.overview`).
     ("project.overview.get", &[("projectId", Field::Text)]),
     // A browser page's address bar: remembered pages and the engine's suggestions for what is typed.
@@ -1443,12 +1448,13 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
             request_id,
             session_id,
         } => Some((request_id, Ok(json!({ "sessionId": session_id })))),
-        // A project change the window asked for (the saved Run commands): the project is in the
-        // broadcast the sidebar follows; the answer only says it was taken.
+        // A project change a screen asked for (the saved Run commands): the project is in the
+        // broadcast the sidebar follows; the answer only says it was taken (not null, which a
+        // screen reads as no answer).
         ServerMessage::ProjectUpdated {
             request_id: Some(request_id),
             ..
-        } => Some((request_id, Ok(Value::Null))),
+        } => Some((request_id, Ok(json!({})))),
         // The core sends the project's snapshot to the connection that created it only.
         ServerMessage::WorkspaceSnapshot { request_id, .. } => Some((request_id, Ok(Value::Null))),
         ServerMessage::Error {
@@ -2236,6 +2242,13 @@ mod tests {
             "path": "/home/dev", "parent": "/home", "home": "/home/dev",
             "entries": [{"name": "code", "path": "/home/dev/code", "isGitRepo": true}]}),
         );
+        // A saved project is an answer a screen can tell from none.
+        let saved = message(json!({"type": "project.updated", "requestId": "native-9",
+            "snapshotEpoch": "e", "snapshotRevision": 2,
+            "project": {"id": "p", "hostId": "local", "name": "Work", "path": "/work",
+                "favorite": false, "createdAt": 0, "updatedAt": 0}}));
+        let (id, answer) = answer_of(&saved).expect("a save answers");
+        assert_eq!((id, answer), ("native-9", Ok(json!({}))));
         let (id, answer) = answer_of(&listing).expect("a listing answers");
         assert_eq!(id, "b1");
         assert_eq!(
