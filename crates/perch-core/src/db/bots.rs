@@ -326,7 +326,21 @@ fn unique_slug(
 ) -> anyhow::Result<String> {
     let base = crate::bots::slug_of(name);
     let taken = |slug: &str| -> anyhow::Result<bool> {
-        let on_disk = root.is_some_and(|root| std::fs::symlink_metadata(root.join(slug)).is_ok());
+        // Only a folder certainly absent is free: one Perch cannot look at now may be a deleted bot's home.
+        let on_disk = match root.map(|root| std::fs::symlink_metadata(root.join(slug))) {
+            None => false,
+            Some(Ok(_)) => true,
+            // No folder can be there: nothing at that path, or no folder on the way to it.
+            Some(Err(error))
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ENOTDIR) =>
+            {
+                false
+            }
+            Some(Err(error)) => return Err(anyhow::anyhow!(
+                "Perch could not look at the bots' homes to choose a folder for this one: {error}"
+            )),
+        };
         Ok(on_disk
             || conn
                 .query_row("SELECT 1 FROM bots WHERE slug = ?1", params![slug], |_| {
@@ -1567,6 +1581,25 @@ mod tests {
         assert_eq!(db.bot(&first).unwrap().unwrap().slug, "triage");
         assert_eq!(db.bot_by_slug("triage").unwrap().unwrap().id, first);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A home folder Perch cannot look at may be a deleted bot's: no slug is chosen past it.
+    #[test]
+    fn a_home_perch_cannot_look_at_is_never_taken_for_free() {
+        use std::os::unix::fs::PermissionsExt;
+        let homes = std::env::temp_dir().join(format!("perch-bot-homes-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(homes.join("triage")).unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE bots (slug TEXT)").unwrap();
+        std::fs::set_permissions(&homes, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let chosen = unique_slug(&conn, Some(&homes), "Triage");
+        std::fs::set_permissions(&homes, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(chosen.is_err(), "{chosen:?}");
+        assert_eq!(
+            unique_slug(&conn, Some(&homes), "Triage").unwrap(),
+            "triage-2"
+        );
+        let _ = std::fs::remove_dir_all(&homes);
     }
 
     fn draft(project: &str) -> BotDraft {

@@ -413,25 +413,19 @@ fn home_memory(app: &AppState, bot: &BotRow) -> String {
 }
 
 /// Make the bot's home ready and return its Workspace: the folder (0700, a real folder below the data
-/// directory, never a link: `memory::checked_folder`) and its `memory/` folder, `SOUL.md` and `MEMORY.md`
+/// directory, never a link: `memory::make_folder`) and its `memory/` folder, `SOUL.md` and `MEMORY.md`
 /// seeded once and never overwritten, `AGENTS.md` (the rules with the soul written in, `bots::agents_md`) and
 /// `CLAUDE.md` written again whenever they differ (`memory::write_generated`, sized for the largest soul), and
 /// the folder registered as a Workspace of the Bots Project (a plain folder: no Git, no checkout of anyone's),
 /// refused unless that Workspace is the home itself.
 pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::WorkspaceRow, String> {
     use crate::memory::{self, Author, Error};
-    use std::os::unix::fs::DirBuilderExt;
     let failed = |error: Error| format!("Perch could not make the bot's home folder: {error}");
     let key = memory::bot_key(&bot.slug);
     let root = &app.memory_root;
-    let home = memory::checked_folder(root, &key).map_err(failed)?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(home.join(crate::bots::TOPICS))
-        .map_err(|error| failed(error.into()))?;
-    // Made just now through no link, and checked again now that it exists.
-    memory::checked_folder(root, &key).map_err(failed)?;
+    // Made, its memory/ folder too, through no link, and held open: what the Workspace names must be it.
+    let pinned = memory::make_folder(root, &key, crate::bots::TOPICS).map_err(failed)?;
+    let home = memory::folder(root, &key).map_err(failed)?;
     // The person's own files are seeded once and then stay as they are, however they read.
     let seeds = [
         (crate::bots::SOUL, crate::bots::soul_seed(&bot.bot.name)),
@@ -478,9 +472,16 @@ pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::Wor
             None,
         )
         .map_err(|error| error.to_string())?;
-    // The lead runs where the Workspace says: that must be this home, not a folder a link led to.
-    let canonical = |path: &std::path::Path| std::fs::canonicalize(path).ok();
-    if canonical(std::path::Path::new(&workspace.path)) != canonical(&home) {
+    // The lead runs where the Workspace says: that must be the very folder made above, not one a link or a
+    // rename put at its path since.
+    let same = |path: &str| {
+        use std::os::unix::fs::MetadataExt;
+        let found = std::fs::metadata(path)
+            .ok()
+            .map(|meta| (meta.dev(), meta.ino()));
+        found.is_some() && found == pinned.identity().ok()
+    };
+    if !same(&workspace.path) {
         return Err(format!(
             "Perch could not make the bot's home folder: its Workspace is at {}, not {}",
             workspace.path,
@@ -574,21 +575,27 @@ fn soul_text(path: &std::path::Path) -> Result<String, NotCopied> {
     let shown = path.display();
     let later =
         |error: std::io::Error| NotCopied::Later(format!("Perch could not read {shown}: {error}"));
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
+    use std::os::unix::fs::OpenOptionsExt;
+    // Opened without blocking, then checked: a FIFO or a device put at the path opens at once and is refused.
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(NotCopied::Never(format!("{shown} is gone")))
         }
         Err(error) => return Err(later(error)),
     };
-    if !metadata.is_file() {
+    if !file.metadata().map_err(later)?.is_file() {
         return Err(NotCopied::Never(format!("{shown} is not a file")));
     }
     let max = crate::instructions::MAX_CHARS;
     // A character is at most four bytes: read no more than the longest soul can take.
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(max as u64 * 4 + 1).read_to_end(&mut bytes))
+    file.take(max as u64 * 4 + 1)
+        .read_to_end(&mut bytes)
         .map_err(later)?;
     let text =
         String::from_utf8(bytes).map_err(|_| NotCopied::Never(format!("{shown} is not text")))?;
