@@ -1,7 +1,8 @@
 # What remains
 
 Current planning entry point, audited 2026-11-07 at `3aa0afb` (source and doc
-inspection, not a fresh acceptance run); the native client section was refreshed 2026-11-21. Update this file when a gap closes; do
+inspection, not a fresh acceptance run); the native client section was refreshed 2026-11-21 and the alpha
+work against `3b8b2b3d` on 2026-11-26. Update this file when a gap closes; do
 not keep another build order in architecture, research or the parity inventory.
 Done slices are described by the code (module `//!` headers) and ARCHITECTURE, not here.
 
@@ -51,11 +52,37 @@ release checkboxes.
 
 ## Remaining alpha work
 
-Priority recommendation: remote workspace → Quick Open → explicit Run, with
-resource/attention completion alongside them. This is not a dependency chain;
-safety fixes land whenever needed.
+Priority recommendation: the remote workspace first, with browsing, resource and
+attention completion alongside it. This is not a dependency chain; safety fixes
+land whenever needed.
 
-### 1. Complete one managed remote workspace path
+### 1. Finish the managed remote workspace path
+
+- Consent-based compatible-runtime install/update; preserve running execution.
+- Prove D3 on an explicitly authorized actual Linux host, including cleanup.
+  No host means blocked evidence, not a loopback or localhost-SSH substitute.
+- Relay attention (item 4).
+- Show each relayed mutation reconciling a lost reply (Git stage/commit, review edits,
+  `fs.mutate`, project and worktree create/remove): today it is only answered unknown.
+- Behind a hub every browser shares the remote's one client id, so a view that lost the
+  resize lease can take it back locally and its resizes are then dropped (input is not
+  affected; `packages/web/src/agentTerminals.ts`).
+
+Start: `crates/perch-core/src/hub.rs`, `hub/runtime.rs`, `ssh.rs`,
+`packages/web/src/surfaceSync.ts`, `e2e/remote-runtime.spec.ts`.
+
+### 2. Session-free browsing and native Navigator gaps
+
+- Finish session-free connect/browsing. Canonical files need no session parent,
+  but today's WS client still resumes/creates a session when connecting.
+- Native Navigator takes its workspace from the active session only, so with a file tab
+  focused it has no file search, recent files, Run or saved commands.
+- Native Run and saved commands on a remote workspace (the web has both).
+
+Start: `packages/web/src/ws.ts`, `crates/perch-native/src/workspace.rs` (`navigator_props`).
+Do not silently rebind existing shortcuts; Cmd-P currently opens Navigator, not a file finder.
+
+### Also landed: owned remote runtimes
 
 First slice implemented: host-qualified inventory and workspaces/worktrees, text
 files/durable drafts/search, Git/review and canonical file/diff surfaces with
@@ -75,18 +102,7 @@ Over real OpenSSH (a localhost sshd, macOS at both ends) the tunnel, auto-start,
 tunnel, a hub restart and an in-flight close were probed; the probe found and fixed a tunnel that
 never stayed up on a macOS host ([evidence](evidence/remote-runtime-2026-11.md)).
 
-Remaining:
-
-- Consent-based compatible-runtime install/update; preserve running execution.
-- Prove D3 on an explicitly authorized actual Linux host, including cleanup.
-  No host means blocked evidence, not a loopback or localhost-SSH substitute.
-- Relay attention (item 5). A remote session that has neither messages nor CLI activity is not in
-  its host's session list, so the hub has no route for it after a reconnect until it runs something.
-
-Start: `crates/perch-core/src/hub.rs`, `ssh.rs`,
-`packages/web/src/surfaceSync.ts`, `e2e/remote-git.spec.ts`.
-
-### 2. Workspace Quick Open and coherent actions
+### Also landed: Quick Open
 
 Implemented: typing in Navigator (Cmd-P) searches filenames in the selected workspace through `fs.search`
 (debounced, superseded searches cancel, local and relayed remote cores). The core ranks hits fuzzily
@@ -100,22 +116,17 @@ workspace, folders and capabilities when it opens, and its open, run and save op
 definitions in `workspaceActions.ts`; the explorer's file menu and the tab menu open and run through the
 same definitions with the target frozen when the menu opens. The core validates each (`fs.read`,
 `workspace.run.v1`, `project.commands.v1`). The native client runs the same stock Navigator: file search
-(`useWorkspaceFiles`), the window's recent files, saved commands and Run, each as the workspace's core
-advertises it (`tests/navigator_run_window.rs`). Remaining:
+(`useWorkspaceFiles`) and the window's recent files as the workspace's core advertises them, saved commands
+and Run on local workspaces only (`tests/navigator_run_window.rs`).
 
-- Finish session-free connect/browsing. Canonical files need no session parent,
-  but today's WS client still resumes/creates a session when connecting.
+Start: `packages/web/src/components/Navigator.tsx`, `workspaceActions.ts`, `keybinds.ts`,
+`crates/perch-core/src/filesystem.rs`.
 
-Start: `packages/web/src/components/Navigator.tsx`, `workspaceActions.ts`, `keybinds.ts`, `ws.ts`,
-`crates/perch-core/src/filesystem.rs`. Do not silently rebind existing shortcuts;
-Cmd-P currently opens Navigator, not a file finder.
+### Also landed: explicit Run in a new owned terminal
 
-### 3. Explicit Run in a new owned terminal
-
-Show host, cwd and a supported command, then run only on explicit confirmation.
-Give execution a visible terminal owner. Cancel creates nothing. Do not paste
-into a busy agent/shell, auto-run repository configuration or infer arbitrary
-commands from filenames. A scheduler is not needed for alpha.
+Contract: show host, cwd and command, run only on explicit confirmation, give execution a
+visible terminal owner, and never paste into a busy agent or shell, auto-run repository
+configuration or infer commands from filenames. A scheduler is not needed for alpha.
 
 Implemented, locally and on a remote workspace: `> command` in Navigator confirms host,
 folder and command, then `workspace.run.v1` starts a NEW owned terminal (the
@@ -154,7 +165,7 @@ relay is deployed yet. Open: a key-reset
 button, flow control for big files, a pinned bootstrap so the relay operator
 cannot swap the page, relay-aware push notifications.
 
-### 4. Finish resource actions, not a full editor
+### 3. Finish resource actions, not a full editor
 
 - Markdown preview and image zoom/dimensions/limits landed
   ([decision](DECISIONS.md)); still owed: real relay viewing and skipping the
@@ -167,7 +178,7 @@ cannot swap the page, relay-aware push notifications.
 Start: `packages/web/src/components/WorkspaceFiles.tsx`,
 `WorkspaceFileAsset.tsx`, `FileEntryMenu.tsx`, `crates/perch-core/src/filesystem.rs`.
 
-### 5. Extend attention across hosts
+### 4. Extend attention across hosts
 
 Local first slice is done. Remaining alpha work is verified remote question
 navigation, host-disconnect/reconnect dedupe and honest unsupported states.
@@ -413,8 +424,7 @@ version; the slices below replace their implied order.
   still shows Needs you), and the lead's chat has a compact family strip (state, waiting
   on you, last report). No tab or drawer, no decision gates: a lead asks in its own chat.
 - **Phone:** the same as desktop for viewing, messaging, stopping and answering a child
-  (with the input lease). Spawning runs only on the local core; remote runs wait for
-  owned remote runtimes (alpha item 1).
+  (with the input lease). Spawning runs only on the local core; remote spawning is not built.
 - **Provider terms:** recheck each release; allow the Codex app-server only on checked
   versions. A later Claude stream-json mode uses the user's own CLI and login, like the
   desktop app.
@@ -452,8 +462,8 @@ The ten questions these settle (as posed 2026-11-05; answers above):
    the core environment by default), tmux, resumed sessions, logs and remote launches.
 8. **Limits.** Children, depth, descendants, messages and turns are capped and enforced
    before dispatch; usage reported afterwards cannot stop runaway cost.
-9. Remote and phone: may a phone approve, message or stop a child? Remote runs wait for
-   owned remote runtimes (alpha item 1).
+9. Remote and phone: may a phone approve, message or stop a child? Remote spawning is
+   not built.
 10. Codex app-server and Claude structured sessions: re-check provider terms each release;
     Anthropic paused, not dropped, SDK subscription changes.
 
@@ -596,7 +606,7 @@ across providers ([DECISIONS](DECISIONS.md) 2026-11-07, compared in the
 7. **Archive.** Not planned: Close deletes, and Perch has no recycle bin ([DECISIONS](DECISIONS.md) 2026-11-10).
 
 Out of reach: cloud threads and the claude.ai `/project` bridge (needs a claude.ai
-login Perch cannot drive); remote runs wait for owned remote runtimes (alpha item 1).
+login Perch cannot drive); remote runs are not built.
 
 Later: Claude stream-json mode (queue cards, rewind, streaming); remote runs.
 
@@ -629,7 +639,7 @@ browser panes are enforced by `scripts/measure-native-memory.sh`.
   The transcript stays in Rust (`mods/chat_feed.rs`): the screen reads only the entries that changed, and the list
   draws the newest 60 blocks, more on Show earlier. Budget: `PERCH_MEASURE=chat` in `tests/screen_engine_measure.rs`.
 - **Project home:** `stock-ui/project-home` from the sidebar's Project menu and `project.home`.
-- **Settings:** General, Appearance, Agents, Keyboard, Terminal, Notifications, Hosts and Devices (phone
+- **Settings:** General, Appearance, Agents, Keyboard, Terminal, Sub-sessions, Notifications, Hosts and Devices (phone
   pairing) are the web's own sections. Memory and instructions screens run too.
 
 **Still Tauri-only:** Settings > Mods and Settings > Permissions as pages (natively they say where the
@@ -663,7 +673,7 @@ builds of the native client (untried), highlighting in Git review diffs.
   orchestration engine.
 - **Editor syntax colors** (landed, `editorSyntax.ts`): the manual desktop/WebKit and IME
   pass and refreshed visual baselines were never done; Git review diffs are not highlighted.
-- Saved runs; structured JSON/CSV/log viewers where useful; workspace-associated
+- Structured JSON/CSV/log viewers where useful; workspace-associated
   port forwarding/remote app preview; phone wide-terminal and delivery polish.
 - Sort chats by last updated; chrome font trial remains undecided.
 
@@ -673,6 +683,17 @@ builds of the native client (untried), highlighting in Git review diffs.
 D2 resource/action workflow, D3 real remote continuity, fault/security checks,
 measured performance, differentiation with target users, and clean packaged
 install/upgrade. Existing tests are starting points, not candidate certification.
+
+Open from the November 2026 runs:
+
+- Performance ([evidence](evidence/perf-2026-11.md)): only the project/tree/file/Git
+  timings gate is ticked. A viewer about 2 MiB behind is still disconnected (the core's
+  2,048-message queue, `ws_outbox.rs`; reconnect replays); strict `files_timing`, two
+  offscreen native memory budgets and perchd's 20-terminal memory target are missed;
+  real-window, real-remote and some baseline comparisons are unmeasured. The attach hang
+  during a flood is fixed.
+- Security ([evidence](evidence/security-gates-2026-11.md)): project-open, Run/external-open,
+  Markdown/HTML/SVG, untrusted web content and remote installer gates are open.
 
 Public README/demo, security/privacy/retention/support guidance and release
 notes remain work. GPL-3.0-only and THIRD_PARTY_NOTICES already exist; review

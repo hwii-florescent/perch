@@ -3,7 +3,7 @@
 ## Release intent and status
 
 Release contract recorded 2026-10-04. Implementation summary refreshed against
-`8dae768`; this documentation refresh does not certify a release candidate.
+`3b8b2b3d` (2026-11-26); this documentation refresh does not certify a release candidate.
 
 **Goal: the earliest differentiated release, not the earliest release of today's agent-terminal application.** The repository is already public. Here, launch means a publicly promoted, downloadable alpha with a demonstrated product distinction—not merely changing GitHub visibility or publishing a terminal wrapper.
 
@@ -24,8 +24,8 @@ These are source/test starting points, not new gate passes:
 
 | Area | Implemented locally | Still to complete / verify |
 |---|---|---|
-| Mixed canvas | Canonical surfaces, mixed strip/splits and per-viewer restoration; compatible remote file/diff surface routing (`surfaces.rs`, `surfaceSync.ts`, `e2e/mixed-tabs.spec.ts`, `e2e/remote-workspace.spec.ts`). | Candidate D1 recovery/migration/authority evidence; remote runtime integration; session-free connect. |
-| Resources | CodeMirror/durable drafts, file search, image/PDF/media, archive extraction/download and desktop default-app opening (`e2e/workspace-file-browser.spec.ts`). | File Quick Open, Markdown preview, image controls, Open With, explicit Run and candidate D2 trust/safety evidence. |
+| Mixed canvas | Canonical surfaces, mixed strip/splits and per-viewer restoration; compatible remote file/diff surface routing (`surfaces.rs`, `surfaceSync.ts`, `e2e/mixed-tabs.spec.ts`, `e2e/remote-workspace.spec.ts`). | Candidate D1 recovery/migration/authority evidence; session-free connect. |
+| Resources | CodeMirror/durable drafts, ranked Quick Open, Markdown preview, image controls, explicit Run, image/PDF/media, archive extraction/download and desktop default-app opening (`e2e/workspace-file-browser.spec.ts`). | Open With, unknown-file fallbacks, session-free browsing and candidate D2 trust/safety evidence. |
 | Context | Local bounded Context Bridge, Claude explicit delivery (`docs/CONTEXT-BRIDGE.md`). | Retest source/draft/busy-target boundaries; remote and other safe send transports are not implied. |
 | Attention | Local Needs You / Welcome Back (`e2e/needs-you.spec.ts`). | Remote question path/dedupe and documented deferred notification/device features. |
 | Durability | Tri-state liveness, fail-closed persistent launch, bounded output, gap/error disclosure, guarded deletion. | Candidate fault/load/close/restart evidence; implementation is not proof of every gate. |
@@ -146,10 +146,10 @@ Do not install missing providers merely to make a support matrix larger. Existin
 - [ ] Remote files use the same confinement, bounded access and versioned-save behavior.
 - [ ] Remote Git/diff and worktree creation/deletion appear in the actual workspace UI, not only legacy messages.
 - [ ] Capabilities reflect end-to-end routing support, not just what the remote advertises.
-- [x] Remote terminal/control/replay works through remote perchd without local fallback. (`remote-runtime.spec.ts` RR1/RR2/RR5 and the localhost-SSH probe: the hub's perchd starts nothing, leases are per browser behind the hub, a re-attach replays; [evidence](evidence/remote-runtime-2026-11.md))
+- [x] Remote terminal/control/replay works through remote perchd without local fallback. (Loopback and localhost SSH, not a real host; behind a hub a stale resize lease can be re-adopted, [ROADMAP](ROADMAP.md) item 1. `remote-runtime.spec.ts` RR1/RR2/RR5 and the localhost-SSH probe: the hub's perchd starts nothing, leases are per browser behind the hub, a re-attach replays; [evidence](evidence/remote-runtime-2026-11.md))
 - [ ] Reconnection reconciles uncertain operations and runtime incarnations; it does not duplicate processes or resend terminal input.
 - [ ] Offline inventory/drafts are preserved and visibly stale; unavailable mutations fail clearly.
-- [x] Remote close while offline cannot falsely report success. Keep a visible pending/failed intent; revalidate the intended incarnation before any later stop. (RR3/RR4, the probe's in-flight close, `PersistentTerminal.test.tsx` "Closing was not confirmed"; [evidence](evidence/remote-runtime-2026-11.md))
+- [x] Remote close while offline cannot falsely report success. Keep a visible pending/failed intent; revalidate the intended incarnation before any later stop. (Loopback and localhost SSH only. RR3/RR4, the probe's in-flight close, `PersistentTerminal.test.tsx` "Closing was not confirmed"; [evidence](evidence/remote-runtime-2026-11.md))
 - [ ] Incompatible daemon/runtime upgrade never silently ends live execution.
 
 **Not required:** full direct-mode replacement, port discovery, app-preview tunnels, remote file mirroring, cloud provisioning, every Linux distribution, or a hosted account service.
@@ -182,7 +182,7 @@ These gate all alpha promotion regardless of feature completion or performance e
 - [ ] Closing an owned runtime stops the intended managed execution; watcher dismissal only detaches.
 - [ ] App quit/core crash preserves execution; daemon loss/reboot restores stopped descriptors, not silently relaunched commands.
 - [ ] No automatic hibernation undermines the advertised live-process continuity promise on the supported path.
-- [ ] Output queues are bounded end to end; slow consumers cannot grow memory indefinitely.
+- [ ] Output queues are bounded end to end; slow consumers cannot grow memory indefinitely. perchd's queues are bounded by bytes; the core's viewer queue also caps at 2,048 messages and disconnects a viewer about 2 MiB behind ([evidence](evidence/perf-2026-11.md)).
 - [ ] Retention gaps and history-write failures are explicit. No unexplained loss within the supported retained range.
 - [ ] Replay handles ordering/sizing/Unicode and suppresses historical clipboard/notification/device-response side effects.
 - [ ] Common supported shell/agent descendants are not left orphaned by explicit close; limits of containment are documented.
@@ -203,13 +203,13 @@ These gate all alpha promotion regardless of feature completion or performance e
 Evidence: [security gates 2026-11](evidence/security-gates-2026-11.md).
 
 - [x] Loopback/network-binding defaults are reviewed, explicit and accurately documented.
-- [x] Origin/Host/authentication checks cover browser WS/HTTP, native clients, paired devices and new binary endpoints.
-- [x] Device revocation and disconnect behavior are tested; secrets do not leak through logs or URLs.
+- [x] Origin/Host/authentication checks cover browser WS/HTTP, native clients, paired devices and new binary endpoints. (Not checked: the mod file routes' cross-origin resource header.)
+- [x] Device revocation and disconnect behavior are tested; secrets do not leak through logs or URLs. (Only the core's logs were captured; a user-written `directUrl` may carry `?token=`.)
 - [x] SSH host verification remains enabled; agent forwarding is opt-in, not an implicit default.
 - [ ] Remote installer/update verifies the selected artifact and never restarts live work without consent.
 - [ ] Merely adding/opening a project never executes its setup/tasks/plugins/hooks. Hooks, fsmonitor, ext-diff and textconv are proven off ([evidence](evidence/security-gates-2026-11.md)); a repository-local Git clean filter still runs, an accepted risk (owner 2026-11-23).
-- [ ] Run/external-open actions validate scheme/path/host and require user intent.
-- [ ] Markdown/HTML/SVG cannot reach privileged DOM, Perch credentials or Tauri authority; adversarial file tests cover this.
+- [ ] Run/external-open actions validate scheme/path/host and require user intent. Tested ([evidence](evidence/security-gates-2026-11.md)); open: whether installing a mod is intent for its `tab.new`/`project.new` commands (owner), and child-webview navigation to custom schemes.
+- [ ] Markdown/HTML/SVG cannot reach privileged DOM, Perch credentials or Tauri authority; adversarial file tests cover this. Sanitizer, header and native tests pass; no end-to-end run in the real webview ([evidence](evidence/security-gates-2026-11.md)).
 - [ ] Untrusted web content has no access to privileged app DOM, credentials or Tauri authority. Existing native child-webview browser features require separate security evidence; browser presence does not waive the gate.
 
 ## 6. Completion and verification order
@@ -227,8 +227,8 @@ For the release candidate:
 2. Reuse existing local mixed-canvas/recovery tests to establish D1. Retain
    legacy state and runtime identity; fix any reproduced blocker, not a dated
    source-review hypothesis.
-3. Close remaining D2 gaps (Quick Open, explicit Run, Markdown/resource actions
-   and session-free browsing), then verify the non-Git/no-agent workflow.
+3. Close remaining D2 gaps (Open With, unknown-file fallbacks and
+   session-free browsing), then verify the non-Git/no-agent workflow.
 4. Complete D3 on an authorized actual Linux host, including file/Git/worktree
    operations, reconnect, no local fallback and confirmed cleanup. No host means
    this evidence is blocked, not waived.
@@ -282,7 +282,7 @@ Minimum release evidence:
 - [ ] Aggregate owned-process memory and idle CPU for 0/1/5/20 terminals, with workload/scrollback recorded.
 - [ ] Local echo and under-load response distribution; parser time distinguished from actual display timing.
 - [ ] ASCII/ANSI throughput, queue depth, retention/gap behavior and no-viewer capture.
-- [x] Project/tree/file/Git timings on defined repositories ([evidence](evidence/perf-2026-11.md)).
+- [x] Project/tree/file/Git timings on defined repositories ([evidence](evidence/perf-2026-11.md), measured at `93a7f150`).
 - [ ] Real remote reconnect and echo overhead with RTT recorded.
 - [ ] Comparison with the pre-change baseline; no unexplained regressions.
 
@@ -382,11 +382,11 @@ Maintain evidence against the actual candidate commit. Existing tests or earlier
 | Contracts/support envelope | Not verified | Decision record and affected invariant updates. |
 | D1 mixed restored canvas | Not verified | Candidate commit, scenario/test IDs, real probe. |
 | D2 resources/actions | Not verified | Safe-format/adversarial cases, no-agent workflow. |
-| D3 remote continuity | Not verified | Actual host platform, qualified identity/reconnect/cleanup evidence. |
+| D3 remote continuity | Not verified (loopback and [localhost SSH](evidence/remote-runtime-2026-11.md) only) | Actual host platform, qualified identity/reconnect/cleanup evidence. |
 | Attention | Not verified | Tested provider/version, question/resolution/dedupe evidence. |
 | Durability/data safety | Not verified | AT-04–09, AT-14–20 and migration/fault results. |
-| Security | Not verified | Auth/origin/trust/preview/remote review and tests. |
-| Performance | Not measured | Reproducible release-build distributions and approved exceptions. |
+| Security | Partial: four trust/network gates ([evidence](evidence/security-gates-2026-11.md)) | Auth/origin/trust/preview/remote review and tests. |
+| Performance | Partial: [measured](evidence/perf-2026-11.md) at `93a7f150`, one gate ticked, no approved exceptions | Reproducible release-build distributions and approved exceptions. |
 | Differentiation | Not tested | Comparison observations and owner go/no-go. |
 | Packaged install | Not verified | Actual installer/clean-environment/upgrade result. |
 | Public docs/license | Not complete | README, license decision, limitations/privacy/security/release notes. |
