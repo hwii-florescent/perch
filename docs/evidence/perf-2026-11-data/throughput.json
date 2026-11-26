@@ -1,0 +1,219 @@
+{
+  "environment": {
+    "date": "2026-11-24T11:34:30.334Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "2.05 4.08 3.67",
+    "node": "v26.10.0"
+  },
+  "throughput": {
+    "floodMiB": {
+      "ascii": 64,
+      "ansi": 16
+    },
+    "results": {
+      "ascii": {
+        "catToDevNullSeconds": 0.005581875000000025,
+        "viewerAttached": [
+          {
+            "completed": true,
+            "ended": null,
+            "seconds": 0.2307780829999999,
+            "mibPerSecond": 69.33200447431521,
+            "fileBytes": 16777225,
+            "bytesReceived": 16777538,
+            "frames": 16459,
+            "maxFrameChars": 1024,
+            "peakRssMiB": {}
+          },
+          {
+            "completed": true,
+            "ended": null,
+            "seconds": 0.23994879100000024,
+            "mibPerSecond": 66.68217421078761,
+            "fileBytes": 16777225,
+            "bytesReceived": 16777538,
+            "frames": 16481,
+            "maxFrameChars": 1024,
+            "peakRssMiB": {}
+          },
+          {
+            "completed": true,
+            "ended": null,
+            "seconds": 0.23603654199999982,
+            "mibPerSecond": 67.78741523475587,
+            "fileBytes": 16777225,
+            "bytesReceived": 16777538,
+            "frames": 16462,
+            "maxFrameChars": 1024,
+            "peakRssMiB": {}
+          }
+        ],
+        "coreAnswersAfterViewerRunsMs": 1.8514169999998558,
+        "noViewer": {
+          "seconds": 0.689000129699707,
+          "mibPerSecond": 92.88827617517153
+        },
+        "reattachAfterNoViewer": {
+          "attachMs": 50.297834000000876,
+          "replayBytes": 719582,
+          "lineNumbersFirst": 913547,
+          "lineNumbersLast": 919300,
+          "linesInReplay": 5754,
+          "lineNumberGaps": 0,
+          "totalLinesInFlood": 919300,
+          "endsWithMarker": true
+        }
+      },
+      "ansi": {
+        "catToDevNullSeconds": 0.005390541999999186,
+        "viewerAttached": [
+          {
+            "completed": false,
+            "ended": "the core closed the connection (1006 ) after 2036495 bytes",
+            "seconds": 0.06542108299999927,
+            "mibPerSecond": 21.034701274010725,
+            "fileBytes": 8388718,
+            "bytesReceived": 1442959,
+            "frames": 1494,
+            "maxFrameChars": 1024,
+            "peakRssMiB": {
+              "perchd": 129.859375
+            }
+          },
+          {
+            "completed": false,
+            "ended": "the core closed the connection (1006 ) after 868201 bytes",
+            "seconds": 0.0391634580000009,
+            "mibPerSecond": 14.765329849760274,
+            "fileBytes": 8388718,
+            "bytesReceived": 606351,
+            "frames": 681,
+            "maxFrameChars": 1024,
+            "peakRssMiB": {
+              "perchd": 143.078125
+            }
+          },
+          {
+            "completed": false,
+            "ended": "the core closed the connection (1006 ) after 3591593 bytes",
+            "seconds": 0.07528479100000005,
+            "mibPerSecond": 32.391840443938335,
+            "fileBytes": 8388718,
+            "bytesReceived": 2557071,
+            "frames": 2592,
+            "maxFrameChars": 1024,
+            "peakRssMiB": {
+              "core": 99.46875,
+              "perchd": 156.28125
+            }
+          }
+        ],
+        "coreAnswersAfterViewerRunsMs": 2.0292499999995925,
+        "noViewer": {
+          "seconds": 0.2090001106262207,
+          "mibPerSecond": 76.55509747778373
+        },
+        "noViewerError": "timed out waiting for agent.terminal.open"
+      },
+      "paced": {
+        "ascii": [
+          {
+            "offeredMiBPerSecond": 5,
+            "seconds": 4,
+            "completed": true,
+            "ended": null,
+            "bytesSent": 20971520,
+            "bytesReceived": 21259362,
+            "endLagMs": 66.83733400000347
+          },
+          {
+            "offeredMiBPerSecond": 20,
+            "seconds": 4,
+            "completed": true,
+            "ended": null,
+            "bytesSent": 83886080,
+            "bytesReceived": 85036608,
+            "endLagMs": 38.89891699999862
+          },
+          {
+            "offeredMiBPerSecond": 40,
+            "seconds": 4,
+            "completed": true,
+            "ended": null,
+            "bytesSent": 167772160,
+            "bytesReceived": 170072939,
+            "endLagMs": 36.79950000000099
+          }
+        ],
+        "ansi": [
+          {
+            "offeredMiBPerSecond": 1,
+            "seconds": 4,
+            "completed": true,
+            "ended": null,
+            "bytesSent": 4194304,
+            "bytesReceived": 4212034,
+            "endLagMs": 40.284583000000566
+          },
+          {
+            "offeredMiBPerSecond": 5,
+            "seconds": 4,
+            "completed": true,
+            "ended": null,
+            "bytesSent": 20971520,
+            "bytesReceived": 21058920,
+            "endLagMs": 37.25500000000466
+          },
+          {
+            "offeredMiBPerSecond": 10,
+            "seconds": 4,
+            "completed": true,
+            "ended": null,
+            "bytesSent": 41943040,
+            "bytesReceived": 42117649,
+            "endLagMs": 33.38708400000178
+          },
+          {
+            "offeredMiBPerSecond": 20,
+            "seconds": 4,
+            "completed": true,
+            "ended": null,
+            "bytesSent": 83886080,
+            "bytesReceived": 84234716,
+            "endLagMs": 31.65975000000617
+          }
+        ]
+      },
+      "slowConsumer": {
+        "stalledSeconds": 3,
+        "bytesDeliveredAtStall": 11023665,
+        "outcome": "the core closed the connection (1006 ) after 12704878 bytes",
+        "connectionClosedByCore": {
+          "code": 1006,
+          "reason": "",
+          "afterBytes": 12704878
+        },
+        "bytesDeliveredInTotal": 11556145,
+        "fileBytes": 67108900,
+        "corePlusPerchdRssMiB": {
+          "before": 532.1875,
+          "peakDuring": 0
+        },
+        "freshReplayOnReconnect": {
+          "replayBytes": 719110,
+          "firstLine": 913551,
+          "lastLine": 919300,
+          "lineGaps": 0,
+          "totalLinesInFlood": 919300
+        }
+      }
+    },
+    "note": "ASCII: 79-byte lines. ANSI: 12 colour/attribute changes per line (256-colour, truecolor, bold/underline, reset), deterministic. cat of the same file to /dev/null is the floor. Viewer = one node WebSocket reading every frame (no parser, no paint)."
+  },
+  "throughputLoadAfter": "2.34 3.62 3.52"
+}

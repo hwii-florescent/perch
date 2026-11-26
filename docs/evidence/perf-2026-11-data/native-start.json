@@ -1,0 +1,57 @@
+{
+  "environment": {
+    "date": "2026-11-24T12:39:33.529Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "1.85 3.11 3.38",
+    "node": "v26.10.0"
+  },
+  "start": {
+    "cold": {
+      "step1Ms": 362.991291,
+      "scriptDoneMs": 363.003708,
+      "firstFrameMs": 449.230291
+    },
+    "warm": {
+      "firstFrameMs": {
+        "n": 7,
+        "min": 467.89,
+        "p50": 477.18,
+        "p95": 517.36,
+        "p99": 517.36,
+        "max": 517.36
+      },
+      "step1Ms": {
+        "n": 7,
+        "min": 379.71,
+        "p50": 388.62,
+        "p95": 428.53,
+        "p99": 428.53,
+        "max": 428.53
+      },
+      "scriptDoneMs": {
+        "n": 7,
+        "min": 379.73,
+        "p50": 388.63,
+        "p95": 428.54,
+        "p99": 428.54,
+        "max": 428.54
+      }
+    },
+    "coldFirstFrameNoScript": 359.87024999999994,
+    "warmFirstFrameNoScript": {
+      "n": 7,
+      "min": 347.1,
+      "p50": 353.5,
+      "p95": 361.16,
+      "p99": 361.16,
+      "max": 361.16
+    },
+    "warmRuns": 7,
+    "note": "cold = the first launch on a fresh HOME (nothing cached by the client); warm = the next launches. The core and the shell are already running. Offscreen: no window, no display needed."
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "environment": {
+    "date": "2026-11-24T11:53:18.865Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "2.65 3.68 3.59",
+    "node": "v26.10.0"
+  },
+  "echo": {
+    "idle": [
+      "echo: key_down to a frame drawn with the key in it",
+      "  key to the echo in the view's emulator: n=300 min=0.570 p50=1.377 p95=2.176 p99=2.235 max=4.354 ms",
+      "  the draw call that showed it: n=300 min=0.020 p50=0.129 p95=0.153 p99=0.165 max=0.232 ms",
+      "  key to the drawn frame (total): n=300 min=0.592 p50=1.504 p95=2.324 p99=2.382 max=4.453 ms"
+    ],
+    "flood": [
+      "echo (another terminal flooding): key_down to a frame drawn with the key in it",
+      "  key to the echo in the view's emulator: n=300 min=0.342 p50=0.424 p95=0.486 p99=0.551 max=0.713 ms",
+      "  the draw call that showed it: n=300 min=0.018 p50=0.026 p95=0.039 p99=0.052 max=0.069 ms",
+      "  key to the drawn frame (total): n=300 min=0.363 p50=0.450 p95=0.516 p99=0.585 max=0.761 ms"
+    ]
+  }
+}

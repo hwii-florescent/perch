@@ -1,0 +1,32 @@
+{
+  "environment": {
+    "date": "2026-11-24T13:58:01.933Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "2.71 3.04 3.19",
+    "node": "v26.10.0"
+  },
+  "attach": [
+    {
+      "waitAfterReleaseMs": 2500,
+      "openMs": 46.514500000000226,
+      "replayBytes": 719109,
+      "acquire": {
+        "ms": 0.3705830000003516
+      }
+    },
+    {
+      "waitAfterReleaseMs": 300,
+      "openMs": "timed out waiting for agent.terminal.open"
+    },
+    {
+      "waitAfterReleaseMs": 150,
+      "openMs": "timed out waiting for agent.terminal.open"
+    }
+  ],
+  "attachLoadAfter": "3.15 3.00 3.16"
+}

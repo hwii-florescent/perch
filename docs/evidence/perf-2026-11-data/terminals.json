@@ -1,0 +1,400 @@
+{
+  "environment": {
+    "date": "2026-11-24T14:22:44.106Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "2.53 2.87 3.10",
+    "node": "v26.10.0"
+  },
+  "terminals": [
+    {
+      "terminals": 0,
+      "linesPerTerminal": 0,
+      "bytesPerTerminalApprox": 0,
+      "fillSeconds": 1.6700000000469119e-7,
+      "attached": {
+        "label": "attached (one connection watches all 0)",
+        "core": {
+          "rssMiB": 16.046875,
+          "cpuPct": 0.09,
+          "wakeupsPerSec": 14,
+          "footprintMiB": 5.4
+        },
+        "perchd": null,
+        "children": null,
+        "children_n": 0,
+        "aggregate": {
+          "rssMiB": 16.046875,
+          "footprintMiB": 5.4,
+          "cpuPct": 0.09,
+          "wakeupsPerSec": 14
+        },
+        "shells": {}
+      },
+      "detached": {
+        "label": "detached (no connection, shells keep running)",
+        "core": {
+          "rssMiB": 16.234375,
+          "cpuPct": 0.08,
+          "wakeupsPerSec": 14.8,
+          "footprintMiB": 5.4
+        },
+        "perchd": null,
+        "children": null,
+        "children_n": 0,
+        "aggregate": {
+          "rssMiB": 16.234375,
+          "footprintMiB": 5.4,
+          "cpuPct": 0.08,
+          "wakeupsPerSec": 14.8
+        },
+        "shells": {}
+      }
+    },
+    {
+      "terminals": 1,
+      "linesPerTerminal": 5000,
+      "bytesPerTerminalApprox": 385000,
+      "fillSeconds": 0.3011930410000059,
+      "attached": {
+        "label": "attached (one connection watches all 1)",
+        "core": {
+          "rssMiB": 24.203125,
+          "cpuPct": 0.33,
+          "wakeupsPerSec": 14.8,
+          "footprintMiB": 11.2
+        },
+        "perchd": {
+          "rssMiB": 13.125,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 7.3
+        },
+        "children": {
+          "rssMiB": 3.75,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 2.5
+        },
+        "children_n": 1,
+        "aggregate": {
+          "rssMiB": 41.078125,
+          "footprintMiB": 21,
+          "cpuPct": 0.34,
+          "wakeupsPerSec": 17.3
+        },
+        "shells": {
+          "/bin/zsh": 1
+        }
+      },
+      "detached": {
+        "label": "detached (no connection, shells keep running)",
+        "core": {
+          "rssMiB": 24.265625,
+          "cpuPct": 0.26,
+          "wakeupsPerSec": 15.5,
+          "footprintMiB": 11.2
+        },
+        "perchd": {
+          "rssMiB": 13.15625,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 7.3
+        },
+        "children": {
+          "rssMiB": 3.75,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 2.5
+        },
+        "children_n": 1,
+        "aggregate": {
+          "rssMiB": 41.171875,
+          "footprintMiB": 21,
+          "cpuPct": 0.27,
+          "wakeupsPerSec": 18
+        },
+        "shells": {
+          "/bin/zsh": 1
+        }
+      }
+    },
+    {
+      "terminals": 5,
+      "linesPerTerminal": 5000,
+      "bytesPerTerminalApprox": 385000,
+      "fillSeconds": 0.9682640410000167,
+      "attached": {
+        "label": "attached (one connection watches all 5)",
+        "core": {
+          "rssMiB": 43.171875,
+          "cpuPct": 0.33,
+          "wakeupsPerSec": 14.5,
+          "footprintMiB": 30.2
+        },
+        "perchd": {
+          "rssMiB": 30.171875,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 24.4
+        },
+        "children": {
+          "rssMiB": 18.765625,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 12.3
+        },
+        "children_n": 5,
+        "aggregate": {
+          "rssMiB": 92.109375,
+          "footprintMiB": 66.89999999999999,
+          "cpuPct": 0.34,
+          "wakeupsPerSec": 17
+        },
+        "shells": {
+          "/bin/zsh": 5
+        }
+      },
+      "detached": {
+        "label": "detached (no connection, shells keep running)",
+        "core": {
+          "rssMiB": 43.21875,
+          "cpuPct": 0.29,
+          "wakeupsPerSec": 14.9,
+          "footprintMiB": 30.4
+        },
+        "perchd": {
+          "rssMiB": 30.1875,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 24.4
+        },
+        "children": {
+          "rssMiB": 18.765625,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 12.3
+        },
+        "children_n": 5,
+        "aggregate": {
+          "rssMiB": 92.171875,
+          "footprintMiB": 67.1,
+          "cpuPct": 0.3,
+          "wakeupsPerSec": 17.4
+        },
+        "shells": {
+          "/bin/zsh": 5
+        }
+      }
+    },
+    {
+      "terminals": 20,
+      "linesPerTerminal": 5000,
+      "bytesPerTerminalApprox": 385000,
+      "fillSeconds": 3.473225625000021,
+      "attached": {
+        "label": "attached (one connection watches all 20)",
+        "core": {
+          "rssMiB": 113.5,
+          "cpuPct": 0.39,
+          "wakeupsPerSec": 14.6,
+          "footprintMiB": 100.6
+        },
+        "perchd": {
+          "rssMiB": 92.796875,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 87.1
+        },
+        "children": {
+          "rssMiB": 75.125,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 49.2
+        },
+        "children_n": 20,
+        "aggregate": {
+          "rssMiB": 281.421875,
+          "footprintMiB": 236.89999999999998,
+          "cpuPct": 0.4,
+          "wakeupsPerSec": 17.1
+        },
+        "shells": {
+          "/bin/zsh": 20
+        }
+      },
+      "detached": {
+        "label": "detached (no connection, shells keep running)",
+        "core": {
+          "rssMiB": 113.53125,
+          "cpuPct": 0.31,
+          "wakeupsPerSec": 15.3,
+          "footprintMiB": 100.7
+        },
+        "perchd": {
+          "rssMiB": 92.796875,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 87.1
+        },
+        "children": {
+          "rssMiB": 75.125,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 48.6
+        },
+        "children_n": 20,
+        "aggregate": {
+          "rssMiB": 281.453125,
+          "footprintMiB": 236.4,
+          "cpuPct": 0.32,
+          "wakeupsPerSec": 17.8
+        },
+        "shells": {
+          "/bin/zsh": 20
+        }
+      }
+    },
+    {
+      "terminals": 20,
+      "linesPerTerminal": 20,
+      "bytesPerTerminalApprox": 1540,
+      "fillSeconds": 3.4230150419999847,
+      "attached": {
+        "label": "attached (one connection watches all 20)",
+        "core": {
+          "rssMiB": 24.765625,
+          "cpuPct": 0.39,
+          "wakeupsPerSec": 14.6,
+          "footprintMiB": 11.8
+        },
+        "perchd": {
+          "rssMiB": 13.796875,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 8
+        },
+        "children": {
+          "rssMiB": 75.0625,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 49.1
+        },
+        "children_n": 20,
+        "aggregate": {
+          "rssMiB": 113.625,
+          "footprintMiB": 68.9,
+          "cpuPct": 0.4,
+          "wakeupsPerSec": 17.1
+        },
+        "shells": {
+          "/bin/zsh": 20
+        }
+      },
+      "detached": {
+        "label": "detached (no connection, shells keep running)",
+        "core": {
+          "rssMiB": 24.796875,
+          "cpuPct": 0.31,
+          "wakeupsPerSec": 15.3,
+          "footprintMiB": 12.1
+        },
+        "perchd": {
+          "rssMiB": 13.796875,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 8
+        },
+        "children": {
+          "rssMiB": 75.0625,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 49.1
+        },
+        "children_n": 20,
+        "aggregate": {
+          "rssMiB": 113.65625,
+          "footprintMiB": 69.2,
+          "cpuPct": 0.32,
+          "wakeupsPerSec": 17.8
+        },
+        "shells": {
+          "/bin/zsh": 20
+        }
+      }
+    },
+    {
+      "terminals": 1,
+      "linesPerTerminal": 200000,
+      "bytesPerTerminalApprox": 15400000,
+      "fillSeconds": 0.6259871670000139,
+      "attached": {
+        "label": "attached (one connection watches all 1)",
+        "core": {
+          "rssMiB": 33.90625,
+          "cpuPct": 0.29,
+          "wakeupsPerSec": 14.4,
+          "footprintMiB": 20.1
+        },
+        "perchd": {
+          "rssMiB": 34.234375,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 28
+        },
+        "children": {
+          "rssMiB": 3.75,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 2.5
+        },
+        "children_n": 1,
+        "aggregate": {
+          "rssMiB": 71.890625,
+          "footprintMiB": 50.6,
+          "cpuPct": 0.3,
+          "wakeupsPerSec": 16.9
+        },
+        "shells": {
+          "/bin/zsh": 1
+        }
+      },
+      "detached": {
+        "label": "detached (no connection, shells keep running)",
+        "core": {
+          "rssMiB": 34.015625,
+          "cpuPct": 0.27,
+          "wakeupsPerSec": 14.9,
+          "footprintMiB": 20
+        },
+        "perchd": {
+          "rssMiB": 34.28125,
+          "cpuPct": 0.01,
+          "wakeupsPerSec": 2.5,
+          "footprintMiB": 28
+        },
+        "children": {
+          "rssMiB": 3.75,
+          "cpuPct": 0,
+          "wakeupsPerSec": 0,
+          "footprintMiB": 2.5
+        },
+        "children_n": 1,
+        "aggregate": {
+          "rssMiB": 72.046875,
+          "footprintMiB": 50.5,
+          "cpuPct": 0.28,
+          "wakeupsPerSec": 17.4
+        },
+        "shells": {
+          "/bin/zsh": 1
+        }
+      }
+    }
+  ],
+  "terminalsLoadAfter": "1.07 1.57 2.30"
+}

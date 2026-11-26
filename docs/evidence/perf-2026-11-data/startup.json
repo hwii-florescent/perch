@@ -1,0 +1,102 @@
+{
+  "environment": {
+    "date": "2026-11-24T09:59:29.062Z",
+    "commit": "93a7f150",
+    "model": "Mac16,8",
+    "cpu": "Apple M4 Pro",
+    "cores": "14",
+    "ramGiB": 24,
+    "macos": "27.2",
+    "load": "2.47 3.14 4.32",
+    "node": "v26.10.0"
+  },
+  "startup": {
+    "runs": 10,
+    "coldCoreToShell": {
+      "coreReadyMs": {
+        "n": 10,
+        "min": 100.89,
+        "p50": 127.8,
+        "p95": 139.28,
+        "p99": 139.28,
+        "max": 139.28
+      },
+      "wsOpenMs": {
+        "n": 10,
+        "min": 1.11,
+        "p50": 1.79,
+        "p95": 16.97,
+        "p99": 16.97,
+        "max": 16.97
+      },
+      "sessionListMs": {
+        "n": 10,
+        "min": 0.72,
+        "p50": 1.66,
+        "p95": 1.89,
+        "p99": 1.89,
+        "max": 1.89
+      },
+      "createOpenEchoMs": {
+        "n": 10,
+        "min": 228.9,
+        "p50": 244.15,
+        "p95": 298.53,
+        "p99": 298.53,
+        "max": 298.53
+      },
+      "totalMs": {
+        "n": 10,
+        "min": 344.17,
+        "p50": 375.58,
+        "p95": 427.58,
+        "p99": 427.58,
+        "max": 427.58
+      }
+    },
+    "warmReattachToShell": {
+      "coreReadyMs": {
+        "n": 10,
+        "min": 70.19,
+        "p50": 75.15,
+        "p95": 76.69,
+        "p99": 76.69,
+        "max": 76.69
+      },
+      "wsOpenMs": {
+        "n": 10,
+        "min": 1,
+        "p50": 1.07,
+        "p95": 1.2,
+        "p99": 1.2,
+        "max": 1.2
+      },
+      "attachMs": {
+        "n": 10,
+        "min": 51.06,
+        "p50": 55.52,
+        "p95": 58.32,
+        "p99": 58.32,
+        "max": 58.32
+      },
+      "attachToEchoMs": {
+        "n": 10,
+        "min": 74.22,
+        "p50": 79.48,
+        "p95": 82.72,
+        "p99": 82.72,
+        "max": 82.72
+      },
+      "totalMs": {
+        "n": 10,
+        "min": 145.42,
+        "p50": 156.28,
+        "p95": 159.63,
+        "p99": 159.63,
+        "max": 159.63
+      }
+    },
+    "note": "cold = a new scratch state each run (no database, no daemon); warm = the same daemon and shell, core restarted. OS file cache is not purged (needs root)."
+  },
+  "startupLoadAfter": "2.58 3.11 4.29"
+}

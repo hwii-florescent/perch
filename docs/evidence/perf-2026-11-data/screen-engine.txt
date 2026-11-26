@@ -1,0 +1,35 @@
+ 7:40  up 16 days, 23:30, 1 user, load averages: 1.68 2.87 3.27
+warning: field `panel` is never read
+   --> crates/perch-native/src/diff/element.rs:166:5
+    |
+165 | struct Colors {
+    |        ------ field in this struct
+166 |     panel: Hsla,
+    |     ^^^^^
+    |
+    = note: `Colors` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `perch-native` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.31s
+     Running tests/screen_engine_measure.rs (target/release/deps/screen_engine_measure-ad7a4ea2b712d16d)
+chat 500 turns, 2000-line output: first draw 275.1 ms (slowest script render 24.3 ms); 40 messages drawn; error None
+chat update, changed entry only (median of 6): 96.1 ms (script render 9.5 ms, slowest 24.3 ms)
+chat update, every entry new (before) (median of 6): 84.1 ms (script render 9.5 ms, slowest 24.3 ms)
+chat wheel burst, from the end: 40 steps of 30 px in 563.4 ms: 5 script calls, script 15.1 ms, 1 script renders (slowest 24.3 ms); 40 messages drawn
+chat wheel burst, up through the history, round 0: 150 steps of 150 px in 4371.8 ms: 176 script calls, script 1310.8 ms, 30 script renders (slowest 34.3 ms); 80 messages drawn
+chat wheel burst, up through the history, round 1: 150 steps of 150 px in 4152.4 ms: 168 script calls, script 1037.9 ms, 28 script renders (slowest 34.3 ms); 80 messages drawn
+chat wheel burst, up through the history, round 2: 150 steps of 150 px in 4403.1 ms: 180 script calls, script 1138.4 ms, 30 script renders (slowest 34.3 ms); 80 messages drawn
+chat wheel burst, up through the history, round 3: 150 steps of 150 px in 3370.5 ms: 52 script calls, script 365.4 ms, 9 script renders (slowest 34.3 ms); 80 messages drawn
+chat wheel burst, up through the history, round 4: 150 steps of 150 px in 3008.4 ms: 6 script calls, script 0.1 ms, 1 script renders (slowest 34.3 ms); 80 messages drawn
+chat wheel burst, up through the history, round 5: 150 steps of 150 px in 3059.7 ms: 0 script calls, script 0.0 ms, 0 script renders (slowest 34.3 ms); 80 messages drawn
+chat wheel burst, back down: 150 steps of -150 px in 3166.7 ms: 25 script calls, script 156.8 ms, 5 script renders (slowest 34.3 ms); 100 messages drawn
+chat wheel burst, inside the window: 40 steps of 30 px in 804.3 ms: 10 script calls, script 45.8 ms, 2 script renders (slowest 34.3 ms); 80 messages drawn
+chat wheel burst: 10 script calls over 40 wheel steps inside the window; most messages drawn at once 80
+chat press 0 (open): 152.1 ms in all, 20 script calls, script 20.1 ms, 6 script renders taking 12.4 ms (slowest 7.1 ms)
+chat press 1 (fold): 119.1 ms in all, 11 script calls, script 10.7 ms, 3 script renders taking 6.9 ms (slowest 6.8 ms)
+chat press 2 (open): 118.1 ms in all, 11 script calls, script 9.5 ms, 3 script renders taking 7.0 ms (slowest 6.9 ms)
+chat press 3 (fold): 118.1 ms in all, 11 script calls, script 9.6 ms, 3 script renders taking 7.0 ms (slowest 6.9 ms)
+chat press 4 (open): 121.0 ms in all, 11 script calls, script 9.5 ms, 3 script renders taking 7.0 ms (slowest 6.9 ms)
+chat press 5 (fold): 121.4 ms in all, 11 script calls, script 9.5 ms, 3 script renders taking 7.0 ms (slowest 6.9 ms)
+chat press, 40 runs (of 80) drawn: slowest script render 7.1 ms (press 0); most script in one press 20.1 ms

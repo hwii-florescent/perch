@@ -1,0 +1,25 @@
+ 7:40  up 16 days, 23:30, 1 user, load averages: 1.88 2.97 3.31
+warning: field `panel` is never read
+   --> crates/perch-native/src/diff/element.rs:166:5
+    |
+165 | struct Colors {
+    |        ------ field in this struct
+166 |     panel: Hsla,
+    |     ^^^^^
+    |
+    = note: `Colors` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `perch-native` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.29s
+     Running tests/editor_engine.rs (target/release/deps/editor_engine-a728ba9e778fdd9b)
+ok: the editor behaves as the web's CodeEditor
+ok: a theme switch recolours an open editor
+typing during a slow background parse: worst key and frame 5.073ms; parse still running after the keys: true
+ok: typing stays quick during a slow background parse
+editor 10000 lines: the lines on screen were coloured 0 frame(s) after the first
+ok: the lines on screen are coloured in the first frame
+editor 1000 lines (20311 chars, highlighted): open 2.33775ms, first frame 9.93625ms, every line coloured 32.955084ms; typed 30 keys, mean 2.222398ms, median 2.169542ms, worst 3.081125ms per key and frame
+editor 10000 lines (209125 chars, highlighted): open 3.497667ms, first frame 13.467292ms, every line coloured 267.997292ms; typed 30 keys, mean 2.249727ms, median 2.182791ms, worst 3.045125ms per key and frame
+editor 50000 lines (5084157 chars, plain, over the cap): open 12.290917ms, first frame 35.258417ms, every line coloured 37.054209ms; typed 30 keys, mean 2.312877ms, median 2.208417ms, worst 3.373209ms per key and frame
+ok: editor timings
