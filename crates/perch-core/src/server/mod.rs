@@ -2952,13 +2952,6 @@ fn wall_clock_millis() -> i64 {
         .unwrap_or(0)
 }
 
-/// Forward a request to the remote host that owns `session_id`, if any.
-/// Registers the unicast pending-request key before forwarding so the hub
-/// can route the reply back to this exact connection, or fails with
-/// `host_unavailable` when the owning host is known but not connected.
-/// Returns `true` when the session is remote (handled or failed here) — the
-/// caller must return immediately in that case; `false` means the session is
-/// local and the caller should continue its own handling.
 /// Forward to a remote host, or tell the requester nothing was sent (the
 /// message's own `requestId` correlates the refusal): a disconnected host
 /// must never look like a request that ran or is still pending.
@@ -2977,6 +2970,13 @@ fn forward_or_fail(hub: &crate::hub::HubManager, tx: &Outbox, host_id: &str, jso
     });
 }
 
+/// Forward a request to the remote host that owns `session_id`, if any.
+/// Registers the unicast pending-request key before forwarding so the hub
+/// can route the reply back to this exact connection, or fails with
+/// `host_unavailable` when the owning host is known but not connected.
+/// Returns `true` when the session is remote (handled or failed here) — the
+/// caller must return immediately in that case; `false` means the session is
+/// local and the caller should continue its own handling.
 fn route_to_remote_host_or_fail(
     state: &Arc<ConnState>,
     session_id: &str,
