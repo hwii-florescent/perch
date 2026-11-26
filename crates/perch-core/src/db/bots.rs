@@ -337,9 +337,11 @@ fn unique_slug(
             {
                 false
             }
-            Some(Err(error)) => return Err(anyhow::anyhow!(
+            Some(Err(error)) => {
+                return Err(anyhow::anyhow!(
                 "Perch could not look at the bots' homes to choose a folder for this one: {error}"
-            )),
+            ))
+            }
         };
         Ok(on_disk
             || conn
