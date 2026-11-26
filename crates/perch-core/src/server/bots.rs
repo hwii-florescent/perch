@@ -383,8 +383,13 @@ fn bots_root(app: &AppState) -> std::path::PathBuf {
 
 /// Whether `project` is the Bots Project, which holds only bots' homes: it is no Project a job runs in.
 pub(super) fn is_bots_project(app: &AppState, project: &crate::db::ProjectRow) -> bool {
-    project.host_id == "local"
-        && project.path
+    is_bots_path(app, &project.host_id, &project.path)
+}
+
+/// Whether `path` on `host` is the Bots Project's folder.
+pub(super) fn is_bots_path(app: &AppState, host: &str, path: &str) -> bool {
+    host == "local"
+        && crate::db::canonical_path_for_host("local", path)
             == crate::db::canonical_path_for_host("local", &bots_root(app).to_string_lossy())
 }
 
@@ -3260,6 +3265,70 @@ mod tests {
         closing.join().unwrap().unwrap();
         assert!(core.db.get_session(&lead).unwrap().is_none());
         launcher.clean();
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// No client is told of the Bots Project, whatever changes it: a listening connection gets no
+    /// `project.updated` for it when a home is made, and adding its folder as a Project, renaming it or
+    /// focusing it as an ordinary Project is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn no_client_is_sent_the_bots_project_by_any_event() {
+        let mut core = core().await;
+        let (mut listener, _) = tokio_tungstenite::connect_async(
+            crate::hub::socket_request(&format!("ws://{}/ws", core.address), Some(&core.token))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let saved = core.save(json!({"name": "Quiet", "agent": "claude"})).await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let bot = core.db.bot(&id).unwrap().unwrap();
+        let home = ensure_home(&app, &bot).unwrap();
+        let bots_root = core.root.join("bots");
+        let created = core
+            .ask(
+                json!({"type": "project.create", "requestId": "c", "path": bots_root.to_string_lossy()}),
+                "error",
+            )
+            .await;
+        assert_eq!(created["code"], "reserved_project", "{created}");
+        for (kind, extra) in [
+            ("project.rename", json!({"name": "Mine"})),
+            ("project.focus", json!({})),
+        ] {
+            let mut message =
+                json!({"type": kind, "requestId": kind, "projectId": home.project_id});
+            message
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let refused = core.ask(message, "error").await;
+            assert_eq!(refused["code"], "project_not_found", "{kind}: {refused}");
+        }
+        let snapshot = core
+            .ask(
+                json!({"type": "workspace.snapshot", "requestId": "s"}),
+                "workspace.snapshot",
+            )
+            .await;
+        assert_ne!(
+            snapshot["activeProjectId"],
+            home.project_id.as_str(),
+            "{snapshot}"
+        );
+        let mut heard = Vec::new();
+        while let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text)))) =
+            tokio::time::timeout(Duration::from_millis(500), listener.next()).await
+        {
+            heard.push(text.to_string());
+        }
+        assert!(
+            !heard
+                .iter()
+                .any(|text| text.contains("project.updated") && text.contains(&home.project_id)),
+            "{heard:?}"
+        );
         let _ = std::fs::remove_dir_all(&core.root);
     }
 }

@@ -3060,7 +3060,15 @@ fn persist_agent_runtime(app: &AppState, key: &AgentKey) -> anyhow::Result<()> {
 /// Publish a foundation metadata row to every connected client. The caller
 /// holds `foundation_lock` through this call and the corresponding DB
 /// mutation, revision allocation, and local reply.
+/// Publish a foundation row event to every client. The Bots Project is listed nowhere (`workspace::listed`),
+/// so no event about it is published, whatever changed it; its Workspaces (bots' homes) still are, for the
+/// bots' chats.
 fn broadcast_foundation(app: &AppState, message: ServerMessage) {
+    if let ServerMessage::ProjectUpdated { project, .. } = &message {
+        if bots::is_bots_path(app, &project.host_id, &project.path) {
+            return;
+        }
+    }
     let _ = app.hub.hub_events_tx.send(Arc::new(message));
 }
 

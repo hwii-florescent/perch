@@ -65,6 +65,12 @@ pub(super) fn publish_project_pair(
     );
 }
 
+/// The local Project `project_id` if it is one a client lists: the Bots Project is not renamed or focused as
+/// an ordinary Project.
+fn listed_local_project(app: &AppState, project_id: &str) -> Option<crate::db::ProjectRow> {
+    local_project(app, project_id).filter(|project| listed(app, project))
+}
+
 /// Whether `project` is one a client lists. The Bots Project, which holds only bots' homes, is not
 /// (DECISIONS 2026-11-26): no Project list, picker or sidebar section shows it, and a bot's lead is
 /// shown in the sidebar's Bots group by the bot it leads (`SessionSummary::bot_name`).
@@ -188,6 +194,11 @@ fn workspace_snapshot_locked(
         .workspace_snapshot("local", project_id.as_deref())
     {
         Ok((projects, workspaces, active_project_id, active_workspace_id)) => {
+            // Focus is chosen among the Projects a client lists: never the Bots Project.
+            let projects: Vec<_> = projects
+                .into_iter()
+                .filter(|project| listed(&state.app, project))
+                .collect();
             let connection_project_id = state.active_project_id.lock().unwrap().clone();
             let connection_workspace_id = state.active_workspace_id.lock().unwrap().clone();
             let (active_project_id, active_workspace_id) = effective_focus(
@@ -203,11 +214,7 @@ fn workspace_snapshot_locked(
                 host_id: "local".to_string(),
                 snapshot_epoch: state.app.snapshot_epoch.clone(),
                 snapshot_revision: current_snapshot_revision_locked(&state.app),
-                projects: projects
-                    .into_iter()
-                    .filter(|project| listed(&state.app, project))
-                    .map(project_to_wire)
-                    .collect(),
+                projects: projects.into_iter().map(project_to_wire).collect(),
                 workspaces: workspaces.into_iter().map(workspace_to_wire).collect(),
                 active_project_id,
                 active_workspace_id,
@@ -1052,6 +1059,16 @@ pub(super) async fn handle_project_create(
         return;
     }
     let canonical = crate::db::canonical_path_for_host("local", &path);
+    if super::bots::is_bots_path(&state.app, "local", &canonical) {
+        fail(
+            &state.out_tx,
+            request_id,
+            "reserved_project",
+            "that folder holds Perch's bots' homes; it is not a Project",
+            false,
+        );
+        return;
+    }
     if !Path::new(&canonical).is_dir() {
         fail(
             &state.out_tx,
@@ -1141,7 +1158,7 @@ pub(super) fn handle_project_rename(
         return;
     }
     let _foundation_guard = state.app.foundation_lock.lock().unwrap();
-    let Some(project) = local_project(&state.app, &project_id) else {
+    let Some(project) = listed_local_project(&state.app, &project_id) else {
         fail(
             &state.out_tx,
             request_id,
@@ -1239,7 +1256,7 @@ pub(super) fn handle_project_remove(
 
 pub(super) fn handle_project_focus(state: &Arc<ConnState>, request_id: String, project_id: String) {
     let _foundation_guard = state.app.foundation_lock.lock().unwrap();
-    let Some(project) = local_project(&state.app, &project_id) else {
+    let Some(project) = listed_local_project(&state.app, &project_id) else {
         fail(
             &state.out_tx,
             request_id,
