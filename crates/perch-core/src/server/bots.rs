@@ -2732,16 +2732,39 @@ mod tests {
     }
 
     /// A bot's job runs in the Project it names (`perch spawn --project`, by name or id), else in the bot's
-    /// default Project; with neither, or a name no Project has, it is refused with how to list them. The
-    /// Bots Project is never one a job runs in.
+    /// default Project; with neither, or a name no Project has, it is refused with how to list them. The job is
+    /// placed in a checkout of that Project's repository, and starts there. Neither the Bots Project nor a
+    /// Project on another host is one a job runs in, named by its id or not.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_bots_job_runs_in_the_project_it_names() {
         let mut core = core().await;
-        let other = core.root.join("other");
-        std::fs::create_dir_all(&other).unwrap();
-        let (other, _) = core
+        let repo = core.root.join("web");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "first",
+            ],
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let repo = std::fs::canonicalize(&repo).unwrap();
+        let (web, web_workspace) = core
             .db
-            .create_project("local", &other.to_string_lossy(), Some("Other"), None)
+            .create_project("local", &repo.to_string_lossy(), Some("Web"), None)
             .unwrap();
         let saved = core
             .save(json!({"name": "Jobs", "projectId": core.project, "agent": "claude"}))
@@ -2752,18 +2775,76 @@ mod tests {
             .unwrap();
         core.db.set_bot_lead(&id, Some("lead")).unwrap();
         let app = super::super::booted_state(core.address);
+        let lead_workspace = core
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .workspace_id
+            .unwrap();
+        core.db
+            .issue_in_current_run(
+                &crate::agent_fleet::AgentKey::new(&lead_workspace, "lead", "claude").unwrap(),
+            )
+            .unwrap();
+        let identity = core
+            .db
+            .active_agent_identities()
+            .unwrap()
+            .into_iter()
+            .find(|identity| identity.session_id == "lead")
+            .unwrap();
+
+        // Placed: a checkout of the named Project's repository, under its Workspace, where the child starts.
         let request = super::super::sub_sessions::SpawnRequest::parse(
-            &json!({"agent": "claude", "task": "fix it", "key": "k1", "project": " other "}),
+            &json!({"agent": "claude", "task": "fix it", "key": "k1", "project": " web "}),
         )
         .unwrap();
-        assert_eq!(request.project.as_deref(), Some("other"));
-        let named = job_workspace(&app, "lead", request.project.as_deref()).unwrap();
-        assert_eq!(named.project_id, other.id);
+        let launched = Arc::new(std::sync::Mutex::new(None));
+        let seen = launched.clone();
+        let checkout = core.root.join("checkouts").join("fix-it");
+        let answer = super::super::sub_sessions::start_with(
+            &app,
+            &identity,
+            request,
+            Some(checkout.to_string_lossy().into_owned()),
+            move |_, row, cwd| {
+                *seen.lock().unwrap() = Some((row.child_session_id.clone(), cwd.to_string()));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap_or_else(|(_, why)| panic!("{why}"));
+        let (child, cwd) = launched
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("the fake launcher ran");
+        assert_eq!(answer["session"], child.as_str());
+        let checkout = std::fs::canonicalize(&checkout).unwrap();
         assert_eq!(
-            job_workspace(&app, "lead", Some(&other.id))
+            std::fs::canonicalize(&cwd).unwrap(),
+            checkout,
+            "it starts in its checkout"
+        );
+        assert_eq!(core.db.get_session(&child).unwrap().unwrap().cwd, cwd);
+        let placed = core
+            .db
+            .resolve_workspace(&core.db.sub_session(&child).unwrap().unwrap().workspace_id)
+            .unwrap();
+        assert_eq!(placed.project_id, web.id, "in the Project it named");
+        assert_eq!(
+            placed.parent_workspace_id.as_deref(),
+            Some(web_workspace.id.as_str())
+        );
+        assert_eq!(std::fs::canonicalize(&placed.path).unwrap(), checkout);
+
+        // By id, and the default with none named.
+        assert_eq!(
+            job_workspace(&app, "lead", Some(&web.id))
                 .unwrap()
                 .project_id,
-            other.id
+            web.id
         );
         assert_eq!(
             job_workspace(&app, "lead", None).unwrap().project_id,
@@ -2771,21 +2852,31 @@ mod tests {
         );
         let unknown = job_workspace(&app, "lead", Some("nowhere")).unwrap_err();
         assert!(unknown.contains("perch projects"), "{unknown}");
-        let homes: Vec<_> = job_projects(&app)
+        // Never another host's Project or the Bots Project, though each exists and is named by its id.
+        let (remote, _) = core
+            .db
+            .create_project("remote-1", "/srv/web", Some("Remote"), None)
+            .unwrap();
+        assert!(
+            job_workspace(&app, "lead", Some(&remote.id)).is_err(),
+            "another host's Project"
+        );
+        let homes = core
+            .db
+            .list_projects("local", true)
             .unwrap()
             .into_iter()
-            .map(|p| p.id)
-            .collect();
-        let bots = core
-            .db
-            .get_session(&core.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap())
-            .unwrap();
-        assert!(bots.is_some());
+            .find(|project| is_bots_project(&app, project))
+            .expect("the bot's home is in the Bots Project");
+        assert!(
+            job_workspace(&app, "lead", Some(&homes.id)).is_err(),
+            "the Bots Project"
+        );
         assert!(!job_projects(&app)
             .unwrap()
             .iter()
-            .any(|project| is_bots_project(&app, project)));
-        assert!(homes.contains(&other.id) && homes.contains(&core.project));
+            .any(|p| p.id == homes.id || p.id == remote.id));
+
         let mut draft = core.db.bot(&id).unwrap().unwrap().bot;
         draft.project_id.clear();
         save(&app, draft).unwrap();

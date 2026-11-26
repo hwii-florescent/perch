@@ -268,6 +268,18 @@ pub(super) async fn start(
     caller: &AgentIdentity,
     request: SpawnRequest,
 ) -> Result<Value, Failure> {
+    start_with(app, caller, request, None, launch).await
+}
+
+/// `start`, with the checkout a job is placed in (`None`: Perch's default) and the launcher given: a test
+/// places a real checkout and launches nothing.
+pub(super) async fn start_with(
+    app: &AppState,
+    caller: &AgentIdentity,
+    request: SpawnRequest,
+    checkout: Option<String>,
+    launcher: impl FnOnce(&AppState, &SubSessionRow, &str) -> Result<(), LaunchFailure> + Send + 'static,
+) -> Result<Value, Failure> {
     let lead = app
         .db
         .get_session(&caller.session_id)
@@ -391,13 +403,13 @@ pub(super) async fn start(
     let mut cwd = start_cwd;
     if request.worktree || bot_job {
         let name = checkout_name(request.name.as_deref(), &request.task);
-        cwd = place_in_worktree(app, &row, &workspace, &name, None).await?;
+        cwd = place_in_worktree(app, &row, &workspace, &name, checkout).await?;
     }
     place_beside_lead(app, &caller.session_id, &child_id);
 
     let launch_app = app.clone();
     let launch_row = row.clone();
-    let launched = tokio::task::spawn_blocking(move || launch(&launch_app, &launch_row, &cwd))
+    let launched = tokio::task::spawn_blocking(move || launcher(&launch_app, &launch_row, &cwd))
         .await
         .map_err(|error| internal("start the sub-session", error))?;
     match launched {
