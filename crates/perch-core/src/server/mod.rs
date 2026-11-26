@@ -932,6 +932,16 @@ pub async fn run(
             &format!("{base_path}agent/suggest"),
             post(agent::suggest).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
+        // The same, for a request that names a job's Project (`--project`): a core older than that field
+        // has no such route, so it refuses the request instead of ignoring the Project.
+        .route(
+            &format!("{base_path}agent/v2/spawn"),
+            post(agent::spawn).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/v2/suggest"),
+            post(agent::suggest).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
         .route(
             &format!("{base_path}agent/suggestions"),
             post(agent::suggestions_waiting).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),

@@ -29,8 +29,10 @@ export function startedWords(dispatch?: string): string {
 }
 
 /** What the task will run with, as the person would read it. */
-export function optionsLine(item: Pick<SuggestionItem, "agent" | "model" | "effort" | "worktree">): string {
-  return [item.agent, item.model, item.effort ? `effort ${item.effort}` : undefined, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
+export function optionsLine(item: Pick<SuggestionItem, "agent" | "model" | "effort" | "worktree" | "projectId" | "projectName">): string {
+  // A bot's job names the Project its Start runs in, so the person sees which repository they approve.
+  const project = item.projectId ? `in ${item.projectName ?? "a Project that is gone"}` : undefined;
+  return [project, item.agent, item.model, item.effort ? `effort ${item.effort}` : undefined, item.worktree ? "own worktree" : undefined].filter(Boolean).join(" · ");
 }
 
 interface ItemProps {

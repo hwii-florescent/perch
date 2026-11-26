@@ -1628,6 +1628,9 @@ declare module "@perch/sdk" {
     childSessionId?: string;
     dispatch?: string;
     reason?: string;
+    /** A bot's job: the Project its Start runs in, and that Project's name now; no name when it is gone. */
+    projectId?: string;
+    projectName?: string;
   }
   /** The tasks one `perch suggest` put in front of the person. */
   export interface SuggestionCard {

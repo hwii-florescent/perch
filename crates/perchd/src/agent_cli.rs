@@ -216,6 +216,19 @@ fn environment_from(read: impl Fn(&str) -> Option<String>) -> Result<Environment
     }
 }
 
+/// The routes of a request that names a job's Project: a core that does not know `--project` has none of
+/// them, so it refuses such a request rather than starting the job in the lead's own Project.
+const PROJECT_ROUTES: &str = "v2/";
+
+/// `route` for a spawn or suggest request, by whether it names a Project.
+fn job_route(route: &str, names_a_project: bool) -> String {
+    if names_a_project {
+        format!("{PROJECT_ROUTES}{route}")
+    } else {
+        route.to_string()
+    }
+}
+
 /// Ask the core as this agent. The core's own refusal text is what the agent should read.
 fn ask(route: &str, extra: Value) -> Result<Value, String> {
     let env = environment()?;
@@ -227,6 +240,12 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
     let (status, answer) = post(&core, route, &env.token, &body)?;
     if status == 200 {
         return Ok(answer);
+    }
+    if status == 404 && route.starts_with(PROJECT_ROUTES) {
+        return Err(
+            "this Perch is older than --project, so nothing was started or suggested: update Perch, or leave --project out"
+                .into(),
+        );
     }
     Err(answer["error"]
         .as_str()
@@ -453,7 +472,7 @@ fn spawn(args: &[String]) -> Result<(), String> {
         None => fresh_key()?,
     };
     let answer = ask(
-        "spawn",
+        &job_route("spawn", parsed.project.is_some()),
         json!({
             "agent": parsed.agent,
             "model": parsed.model,
@@ -630,7 +649,11 @@ fn suggest(args: &[String]) -> Result<(), String> {
             })
         })
         .collect();
-    let answer = ask("suggest", json!({ "suggestions": suggestions, "key": key }))?;
+    let route = job_route(
+        "suggest",
+        parsed.suggestions.iter().any(|task| task.project.is_some()),
+    );
+    let answer = ask(&route, json!({ "suggestions": suggestions, "key": key }))?;
     println!("{}", render_suggested(&answer));
     Ok(())
 }

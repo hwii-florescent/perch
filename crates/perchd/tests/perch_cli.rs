@@ -105,6 +105,50 @@ fn the_binary_dispatches_every_agent_verb_and_refuses_only_unknown_ones() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A job that names its Project goes to a route only a core that knows `--project` has: an older core
+/// refuses it (404) instead of starting the job in the lead's own Project, and the agent is told why.
+#[test]
+fn a_job_naming_a_project_is_never_sent_where_the_project_would_be_ignored() {
+    let dir = temp("older-core");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut seen = vec![0u8; 8192];
+        let n = stream.read(&mut seen).unwrap();
+        write!(stream, "HTTP/1.0 404 Not Found\r\n\r\n").unwrap();
+        String::from_utf8_lossy(&seen[..n]).into_owned()
+    });
+    write_core_file(
+        &dir,
+        &CoreAddress {
+            pid: std::process::id(),
+            port,
+            base_path: "/".into(),
+            local_token: None,
+        },
+    )
+    .unwrap();
+    let output = perch(
+        &dir,
+        &[
+            "spawn",
+            "--agent",
+            "claude",
+            "--project",
+            "web",
+            "--task",
+            "fix it",
+        ],
+        true,
+    );
+    let message = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert!(message.contains("older than --project"), "{message}");
+    assert!(seen.join().unwrap().starts_with("POST /agent/v2/spawn "));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn whoami_finds_the_core_through_the_file_on_every_call() {
     let dir = temp("discovery");

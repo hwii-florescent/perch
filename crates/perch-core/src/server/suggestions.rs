@@ -157,23 +157,16 @@ pub(super) async fn suggest(
             ),
             None => None,
         };
-        let named = entry["project"]
-            .as_str()
-            .map(str::trim)
-            .filter(|project| !project.is_empty());
+        let named = sub_sessions::project_field(&entry["project"]).map_err(bad)?;
+        sub_sessions::check_project(app, caller, named.as_deref())?;
         // A bot's job runs in a Project, placed now as `perch spawn` places it: a card the person could
         // start but Perch could not place is never made.
         let project = if bot {
             Some(
-                super::bots::job_workspace(app, &caller.session_id, named)
+                super::bots::job_workspace(app, &caller.session_id, named.as_deref())
                     .map_err(bad)?
                     .project_id,
             )
-        } else if named.is_some() {
-            return Err(bad(
-                "--project is for a bot's jobs; a sub-session of yours runs in your own Workspace"
-                    .into(),
-            ));
         } else {
             None
         };
@@ -215,6 +208,7 @@ pub(super) async fn suggest_spawn(
     request: SpawnRequest,
 ) -> Result<Value, Failure> {
     check_lead(app, caller)?;
+    sub_sessions::check_project(app, caller, request.project.as_deref())?;
     let run = asked_in(app, caller)?;
     let origin = super::bot_engine::origin_now(app, &caller.session_id)
         .await
@@ -460,6 +454,14 @@ pub(super) fn cards(app: &AppState, lead_session_id: &str) -> Vec<SuggestionCard
             child_session_id: row.child_session_id.clone(),
             dispatch,
             reason: row.reason.clone(),
+            project_name: row.project.as_deref().and_then(|id| {
+                app.db
+                    .get_project(id)
+                    .ok()
+                    .flatten()
+                    .map(|project| project.name)
+            }),
+            project_id: row.project.clone(),
         };
         match cards.iter_mut().find(|(id, _)| *id == row.card_id) {
             Some((_, items)) => items.push((item, live)),
@@ -1454,6 +1456,38 @@ mod tests {
 
     /// With leads not allowed to start without asking, `perch spawn` is a card and starts nothing; with
     /// the setting on it is the spawn it always was.
+    /// An ordinary lead's `--project` is refused by every way a job is asked for (a spawn that becomes a card
+    /// included), on the route a Project-naming request takes, and a Project that is not a name is refused,
+    /// never read as none. Nothing is kept.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_project_is_refused_for_an_ordinary_lead_whichever_way_it_asks() {
+        let run = run().await;
+        let app = super::super::booted_state(run.address);
+        for asks in [false, true] {
+            app.settings
+                .update(crate::settings::SettingsPatch {
+                    leads_start_without_asking: Some(!asks),
+                    ..Default::default()
+                })
+                .unwrap();
+            let spawn = json!({"session": "lead", "agent": "codex", "task": "fix it", "key": format!("p{asks}"), "project": "nest"});
+            let suggest = json!({"session": "lead", "key": format!("q{asks}"), "suggestions": [{"task": "fix it", "project": "nest"}]});
+            for (route, body) in [("v2/spawn", spawn), ("v2/suggest", suggest)] {
+                let (status, refused) = call(&run, route, &run.lead_token, body).await;
+                assert_eq!(status, 400, "{route} asks={asks}: {refused}");
+                assert!(
+                    refused["error"].as_str().unwrap().contains("bot's jobs"),
+                    "{refused}"
+                );
+            }
+        }
+        let typed =
+            json!({"session": "lead", "agent": "codex", "task": "x", "key": "t", "project": 7});
+        let (status, refused) = call(&run, "v2/spawn", &run.lead_token, typed).await;
+        assert_eq!(status, 400, "{refused}");
+        assert!(run.db.suggestions_of("lead").unwrap().is_empty());
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn spawn_is_a_card_unless_the_person_let_leads_start_without_asking() {
         let run = run().await;
@@ -1710,6 +1744,16 @@ mod tests {
             rows.last().unwrap().project.as_deref(),
             Some(project.as_str())
         );
+        // The card the person approves names that Project, by its name now.
+        let app = super::super::booted_state(run.address);
+        let shown = cards(&app, "lead")
+            .into_iter()
+            .flat_map(|card| card.items)
+            .find(|item| item.id == rows.last().unwrap().id)
+            .unwrap();
+        let name = run.db.get_project(&project).unwrap().unwrap().name;
+        assert_eq!(shown.project_id.as_deref(), Some(project.as_str()));
+        assert_eq!(shown.project_name.as_deref(), Some(name.as_str()));
         let (status, listed) = call(
             &run,
             "projects",

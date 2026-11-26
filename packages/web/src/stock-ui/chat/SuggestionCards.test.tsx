@@ -23,6 +23,9 @@ const outcome = (extra: object = {}) => Promise.resolve({ outcome: "started", ..
 it("words what a task will run with and where a started sub-session is", () => {
   expect(optionsLine({ agent: "codex", model: "gpt-5.6-luna", worktree: true })).toBe("codex · gpt-5.6-luna · own worktree");
   expect(optionsLine({ agent: "claude", worktree: false })).toBe("claude");
+  // A bot's job names the Project its Start runs in; one that is gone says so.
+  expect(optionsLine({ agent: "claude", worktree: true, projectId: "p1", projectName: "web" })).toBe("in web · claude · own worktree");
+  expect(optionsLine({ agent: "claude", worktree: true, projectId: "p1" })).toBe("in a Project that is gone · claude · own worktree");
   expect(startedWords("running")).toBe("Started");
   expect(startedWords("exited")).toBe("Finished");
   expect(startedWords("start_unknown")).toContain("not sure it started");

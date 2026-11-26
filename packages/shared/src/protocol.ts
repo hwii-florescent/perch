@@ -1546,6 +1546,10 @@ export interface SuggestionItem {
   childSessionId?: string;
   dispatch?: string;
   reason?: string;
+  /** A bot's job: the Project its Start runs in (resolved when the card was made), and that Project's name
+   * now; no name when the Project is gone, and Start then refuses. */
+  projectId?: string;
+  projectName?: string;
 }
 
 /** The tasks one `perch suggest` put in front of the person. */

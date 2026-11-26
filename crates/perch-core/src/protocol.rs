@@ -501,6 +501,12 @@ pub struct SuggestionItem {
     pub dispatch: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
+    /// A bot's job: the Project its Start runs in (resolved when the card was made), and that Project's
+    /// name now; no name when the Project is gone, and Start then refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
 }
 
 /// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,

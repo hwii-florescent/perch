@@ -194,15 +194,37 @@ impl SpawnRequest {
             name: body["name"].as_str().map(str::to_string),
             key,
             worktree: body["worktree"].as_bool().unwrap_or(false),
-            project: body["project"]
-                .as_str()
-                .map(str::trim)
-                .filter(|project| !project.is_empty())
-                .map(str::to_string),
+            project: project_field(&body["project"]).map_err(bad)?,
             quiet_after,
             card: None,
         })
     }
+}
+
+/// The `project` of a spawn or suggestion (`--project`): absent or null for none, else a Project's name or id.
+/// Any other value is refused, never read as none.
+pub(super) fn project_field(value: &Value) -> Result<Option<String>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(project) => Ok(Some(project.trim().to_string()).filter(|p| !p.is_empty())),
+        _ => Err("--project names a Project by its name or its id".into()),
+    }
+}
+
+/// Only a bot's lead names a Project for a job (`--project`); anyone else's sub-session runs in its own
+/// Workspace. Checked before a job is started or put on a card, by every way one is asked for.
+pub(super) fn check_project(
+    app: &AppState,
+    caller: &AgentIdentity,
+    project: Option<&str>,
+) -> Result<(), Failure> {
+    if project.is_some() && !leads_a_bot(app, &caller.session_id) {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "--project is for a bot's jobs; a sub-session of yours runs in your own Workspace",
+        ));
+    }
+    Ok(())
 }
 
 /// Name a new child after its work (`sub_sessions::session_name`) through the auto-title path, so the
@@ -259,15 +281,11 @@ pub(super) async fn start(
     }
     // A bot's lead runs in its home, so its job runs in the Project it names (or the bot's default),
     // in a checkout of its own; anyone else's sub-session runs in its lead's Workspace.
+    check_project(app, caller, request.project.as_deref())?;
     let bot_job = leads_a_bot(app, &caller.session_id);
     let workspace = if bot_job {
         super::bots::job_workspace(app, &caller.session_id, request.project.as_deref())
             .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
-    } else if request.project.is_some() {
-        return Err(fail(
-            StatusCode::BAD_REQUEST,
-            "--project is for a bot's jobs; a sub-session of yours runs in your own Workspace",
-        ));
     } else {
         let id = lead
             .workspace_id
