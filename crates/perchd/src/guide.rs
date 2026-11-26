@@ -5,6 +5,8 @@
 /// Every verb of the core, described in full (`perch guide commands`).
 pub const COMMANDS: &str = "
   perch whoami [--json]   Which session you are. Read-only.
+  perch projects [--json] The Projects on this computer a job can run in: name, id and folder.
+                          Read-only. A bot names one with `perch spawn --project`.
   perch report [--outcome succeeded|failed|blocked] [--files a,b] <text>
                           Say something specific to the session that started you: a result to
                           hand over, or what blocks you. A sub-session's lead is woken
@@ -13,9 +15,11 @@ pub const COMMANDS: &str = "
                           characters; for more, write a file and report its path. --outcome
                           and --files say how it went and which files it touched; they are
                           still your claim. Reading from standard input also works.
-  perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>
+  perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text>
                           Start a sub-session in this Workspace: an ordinary Perch session of its
-                          own, with its own agent. The task is its first message, so make it
+                          own, with its own agent. A bot's job runs in a Project instead, in a
+                          checkout of its own: --project names it (`perch projects` lists them),
+                          else the bot's default Project. The task is its first message, so make it
                           complete (up to 3000 characters; for more, write a file and name
                           its path). --name is what the sidebar, its tab, `perch list` and your
                           notes call it (a few words, about 40 characters; without it, the

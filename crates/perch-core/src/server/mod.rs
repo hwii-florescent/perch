@@ -846,6 +846,15 @@ pub async fn run(
     }
 
     spawn_legacy_chats_task(state.clone());
+    {
+        // A bot kept before bots had a home: its instructions file becomes its SOUL.md, once.
+        let app = state.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = bots::import_instructions_files(&app) {
+                tracing::warn!(%error, "could not import bots' instructions files");
+            }
+        });
+    }
     spawn_git_poll_task(state.clone());
     spawn_agent_idle_sweep_task(state.clone());
     spawn_daemon_health_task(state.clone());
@@ -905,6 +914,10 @@ pub async fn run(
         .route(
             &format!("{base_path}agent/report"),
             post(agent::report).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/projects"),
+            post(agent::projects).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             &format!("{base_path}agent/spawn"),
@@ -2881,6 +2894,7 @@ fn foundation_capabilities() -> Vec<String> {
         "suggestions.v1",
         "inbound.v1",
         "bots.v1",
+        "bots.home.v1",
         "fs.tree",
         "fs.search",
         "fs.extract",

@@ -165,6 +165,7 @@ pub(super) async fn suggest(
             effort,
             worktree: bot || entry["worktree"].as_bool().unwrap_or(false),
             quiet_after,
+            project: None,
         });
     }
     suggestions::check_batch(items.len(), 0, app.db.limits().waiting_cards as usize)
@@ -198,14 +199,26 @@ pub(super) async fn suggest_spawn(
     let origin = super::bot_engine::origin_now(app, &caller.session_id)
         .await
         .filter(|origin| origin.run == run);
+    let bot_job = sub_sessions::leads_a_bot(app, &caller.session_id);
+    // A bot's job names its Project now, so a name Perch cannot place is refused before a card is made.
+    let project = if bot_job {
+        Some(
+            super::bots::job_workspace(app, &caller.session_id, request.project.as_deref())
+                .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
+                .project_id,
+        )
+    } else {
+        None
+    };
     let item = Suggested {
         task: super::bot_engine::job_task(origin.as_ref(), &request.task),
         name: request.name,
         agent: request.agent,
         model: request.model,
         effort: request.effort,
-        worktree: request.worktree || sub_sessions::leads_a_bot(app, &caller.session_id),
+        worktree: request.worktree || bot_job,
         quiet_after: request.quiet_after,
+        project,
     };
     let added = app
         .db
@@ -557,6 +570,7 @@ async fn start_one(
         },
         worktree: chosen.worktree.unwrap_or(row.worktree),
         quiet_after: row.quiet_after,
+        project: row.project.clone(),
     };
     // The effort must be one the chosen agent takes: a card that switched agents may not carry the
     // first agent's level over, and nothing is silently dropped.
@@ -585,6 +599,7 @@ async fn start_one(
         key: key.clone(),
         effort: picked.effort.clone(),
         worktree: picked.worktree,
+        project: picked.project.clone(),
         quiet_after: picked.quiet_after,
         card: Some(row.id.clone()),
     };
@@ -1027,6 +1042,7 @@ mod tests {
             effort: None,
             worktree: false,
             quiet_after: None,
+            project: None,
         }
     }
 
@@ -1494,7 +1510,6 @@ mod tests {
                 agent: "claude".into(),
                 model: None,
                 effort: None,
-                instructions_file: None,
                 approval: Some(approval.into()),
                 posting: None,
                 allowlist: Vec::new(),
@@ -1573,7 +1588,6 @@ mod tests {
             agent: "claude".into(),
             model: None,
             effort: None,
-            instructions_file: None,
             approval: Some("ask".into()),
             posting: None,
             allowlist: Vec::new(),
@@ -1640,7 +1654,6 @@ mod tests {
             agent: "claude".into(),
             model: None,
             effort: None,
-            instructions_file: None,
             approval: None,
             posting: None,
             allowlist: Vec::new(),

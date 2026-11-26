@@ -143,6 +143,8 @@ pub(super) struct SpawnRequest {
     pub name: Option<String>,
     pub key: String,
     pub worktree: bool,
+    /// `--project`: the Project a bot's job runs in, by id or name; none: the bot's default Project.
+    pub project: Option<String>,
     /// Minutes of silence before `perch list` marks the child quiet; `None` = the default.
     pub quiet_after: Option<u32>,
     /// The suggested-task card a person started this from: a bot's job then answers the card's
@@ -192,6 +194,11 @@ impl SpawnRequest {
             name: body["name"].as_str().map(str::to_string),
             key,
             worktree: body["worktree"].as_bool().unwrap_or(false),
+            project: body["project"]
+                .as_str()
+                .map(str::trim)
+                .filter(|project| !project.is_empty())
+                .map(str::to_string),
             quiet_after,
             card: None,
         })
@@ -250,7 +257,18 @@ pub(super) async fn start(
             "sub-sessions can be started only from a session on this computer",
         ));
     }
-    let workspace = {
+    // A bot's lead runs in its home, so its job runs in the Project it names (or the bot's default),
+    // in a checkout of its own; anyone else's sub-session runs in its lead's Workspace.
+    let bot_job = leads_a_bot(app, &caller.session_id);
+    let workspace = if bot_job {
+        super::bots::job_workspace(app, &caller.session_id, request.project.as_deref())
+            .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
+    } else if request.project.is_some() {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "--project is for a bot's jobs; a sub-session of yours runs in your own Workspace",
+        ));
+    } else {
         let id = lead
             .workspace_id
             .as_deref()
@@ -258,6 +276,11 @@ pub(super) async fn start(
         app.db
             .resolve_workspace(id)
             .map_err(|error| fail(StatusCode::FORBIDDEN, error.to_string()))?
+    };
+    let start_cwd = if bot_job {
+        workspace.path.clone()
+    } else {
+        lead.cwd.clone()
     };
     let (_, preferences) = app
         .db
@@ -290,7 +313,7 @@ pub(super) async fn start(
         parent_session_id: &caller.session_id,
         parent_incarnation: &caller.incarnation,
         workspace: &workspace,
-        cwd: &lead.cwd,
+        cwd: &start_cwd,
         provider_id: &request.agent,
         model: request.model.as_deref(),
         spawn_key: &request.key,
@@ -347,8 +370,8 @@ pub(super) async fn start(
         }
     }
 
-    let mut cwd = lead.cwd.clone();
-    if request.worktree || leads_a_bot(app, &caller.session_id) {
+    let mut cwd = start_cwd;
+    if request.worktree || bot_job {
         let name = checkout_name(request.name.as_deref(), &request.task);
         cwd = place_in_worktree(app, &row, &workspace, &name, None).await?;
     }

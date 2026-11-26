@@ -135,7 +135,6 @@ fn draft(project: &str, posting: &str) -> BotDraft {
         agent: "claude".into(),
         model: None,
         effort: None,
-        instructions_file: None,
         approval: None,
         posting: Some(posting.into()),
         allowlist: vec![BotAllowEntry {

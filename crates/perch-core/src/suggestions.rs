@@ -66,6 +66,9 @@ pub struct Suggested {
     pub worktree: bool,
     /// Minutes of silence before `perch list` marks the started child quiet; none: the default.
     pub quiet_after: Option<u32>,
+    /// A bot's job: the Project it runs in (its id, `perch spawn --project` resolved); none: the bot's
+    /// default Project.
+    pub project: Option<String>,
 }
 
 /// A suggested task is a spawn task that cannot be read as a command when the person sends it to

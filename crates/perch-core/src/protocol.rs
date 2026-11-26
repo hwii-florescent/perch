@@ -528,21 +528,20 @@ pub struct BotSource {
 
 /// A bot as a person saves it (`bots.save`). Without `id` it is a new bot. `approval` is `ask`
 /// (the default: each job is a Pending decisions card) or `start`; `posting` is `now` (the
-/// default) or `outbox`.
+/// default) or `outbox`. `project_id` is the default Project of a job that names none; empty: none.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BotDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_id: String,
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instructions_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,14 +569,20 @@ pub struct BotSecretSlot {
 pub struct BotInfo {
     pub id: String,
     pub name: String,
+    /// The default Project of a job that names none; empty: none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_id: String,
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instructions_file: Option<String>,
+    /// The bot's home folder, where its lead runs (`SOUL.md`, `MEMORY.md`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home: String,
+    /// What `memory.*` takes as `projectId` for the home's files (`bot:<slug>`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub memory_id: String,
     pub approval: String,
     pub posting: String,
     pub allowlist: Vec<BotAllowEntry>,
@@ -1823,6 +1828,15 @@ pub enum ClientMessage {
         slot: String,
         #[serde(default)]
         value: Option<String>,
+    },
+
+    /// Copy the file at `path` on this computer once into the bot's `SOUL.md` (capability
+    /// `bots.home.v1`). Answered with `bots.state`, or its `error`.
+    #[serde(rename = "bots.soul.import", rename_all = "camelCase")]
+    BotsSoulImport {
+        request_id: String,
+        bot_id: String,
+        path: String,
     },
 
     /// Start a stopped bot's lead session (capability `bots.v1`). Answered with `bots.state`.
@@ -3180,6 +3194,9 @@ pub enum ServerMessage {
     BotsState {
         request_id: String,
         bots: Vec<BotInfo>,
+        /// The effort levels each agent takes; an agent not listed has no effort setting.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        efforts: std::collections::BTreeMap<String, Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

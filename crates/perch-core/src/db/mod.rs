@@ -661,6 +661,8 @@ impl HistoryDb {
             // The reasoning effort and quiet threshold a lead asked for (`perch suggest --effort`).
             ("suggestions", "effort", "TEXT"),
             ("suggestions", "quiet_after", "INTEGER"),
+            // The Project a bot's job runs in (`perch spawn --project`); NULL = the bot's default.
+            ("suggestions", "project_id", "TEXT"),
             // The reasoning effort a sub-session was launched with; NULL = the agent's default.
             ("sub_sessions", "effort", "TEXT"),
         ] {

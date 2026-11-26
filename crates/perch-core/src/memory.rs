@@ -91,6 +91,15 @@ impl Author {
         }
     }
 
+    /// A file Perch writes itself (a bot's generated `AGENTS.md`).
+    pub fn perch() -> Self {
+        Self {
+            kind: "perch".into(),
+            session: None,
+            label: "Perch".into(),
+        }
+    }
+
     fn outside() -> Self {
         Self {
             kind: "outside".into(),
@@ -169,9 +178,25 @@ fn check_text(text: &str) -> Result<String, Error> {
     Ok(text)
 }
 
-/// The Project's folder: `project_id` is letters, digits, `-` and `_`, so nothing climbs out.
-/// Not created here.
+/// What a bot's memory is keyed by: `bot:<slug>`, its home folder's name (`crate::bots`).
+pub const BOT_PREFIX: &str = "bot:";
+
+/// The memory key of the bot whose home folder is `slug`.
+pub fn bot_key(slug: &str) -> String {
+    format!("{BOT_PREFIX}{slug}")
+}
+
+/// The folder a key names: a Project's `<root>/memory/<project id>`, or a bot's home
+/// `<root>/bots/<slug>` for `bot:<slug>` (DECISIONS 2026-11-26). Either name is letters, digits, `-`
+/// and `_`, so nothing climbs out. Not created here.
 pub fn folder(root: &Path, project_id: &str) -> Result<PathBuf, Error> {
+    if let Some(slug) = project_id.strip_prefix(BOT_PREFIX) {
+        return Ok(root.join("bots").join(safe_key(slug)?));
+    }
+    Ok(root.join("memory").join(safe_key(project_id)?))
+}
+
+fn safe_key(project_id: &str) -> Result<&str, Error> {
     if project_id.is_empty()
         || project_id.len() > 128
         || !project_id
@@ -182,7 +207,7 @@ pub fn folder(root: &Path, project_id: &str) -> Result<PathBuf, Error> {
             "a project id is letters, digits, - and _".into(),
         ));
     }
-    Ok(root.join("memory").join(project_id))
+    Ok(project_id)
 }
 
 /// A short hash of the content: what a writer names as the revision it read.

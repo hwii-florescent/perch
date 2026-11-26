@@ -13,6 +13,14 @@ use crate::memory::{self, Author, Error};
 use serde_json::{json, Value};
 
 fn check_local(app: &AppState, project_id: &str) -> Result<(), Error> {
+    // A bot's home (`bot:<slug>`): bots are this computer's own.
+    if let Some(slug) = project_id.strip_prefix(memory::BOT_PREFIX) {
+        return match app.db.bot_by_slug(slug) {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(Error::NotFound("This bot does not exist.".into())),
+            Err(error) => Err(Error::Io(std::io::Error::other(error))),
+        };
+    }
     match app.db.get_project(project_id) {
         Ok(Some(project)) if project.host_id == "local" => Ok(()),
         Ok(Some(_)) => Err(Error::Invalid(
@@ -174,8 +182,16 @@ pub(super) fn handle_delete(
     ));
 }
 
-/// The Project the caller's session belongs to, on this computer.
+/// The Project the caller's session belongs to, on this computer; for a bot's lead, the bot's home
+/// (its `SOUL.md`, `MEMORY.md`), whose memory is always on.
 fn caller_project(app: &AppState, caller: &AgentIdentity) -> Result<String, Failure> {
+    if let Some(bot) = app
+        .db
+        .bot_for_lead(&caller.session_id)
+        .map_err(|error| internal("read the bots", error))?
+    {
+        return Ok(memory::bot_key(&bot.slug));
+    }
     let session = app
         .db
         .get_session(&caller.session_id)

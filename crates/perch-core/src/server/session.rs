@@ -398,7 +398,7 @@ pub(super) fn quickchat_pair(
         .create_project("local", &home_dir(), Some("Quickchat"), None)
 }
 
-fn home_dir() -> String {
+pub(super) fn home_dir() -> String {
     std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
 }
 

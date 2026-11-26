@@ -234,6 +234,24 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
         .unwrap_or_else(|| format!("the Perch core refused the request (status {status})")))
 }
 
+/// `perch projects`: the Projects a job can run in, one a line.
+fn projects(json_output: bool) -> Result<(), String> {
+    let answer = ask("projects", json!({}))?;
+    if json_output {
+        println!("{answer}");
+        return Ok(());
+    }
+    let listed = answer["projects"].as_array().cloned().unwrap_or_default();
+    if listed.is_empty() {
+        println!("No Projects on this computer.");
+    }
+    for project in listed {
+        let text = |key: &str| project[key].as_str().unwrap_or_default().to_string();
+        println!("{}  {}  {}", text("name"), text("id"), text("path"));
+    }
+    Ok(())
+}
+
 fn whoami(json_output: bool) -> Result<(), String> {
     let answer = ask("whoami", json!({}))?;
     if json_output {
@@ -353,10 +371,11 @@ struct SpawnArgs {
     name: Option<String>,
     key: Option<String>,
     worktree: bool,
+    project: Option<String>,
     quiet_after: Option<u64>,
 }
 
-const SPAWN_USAGE: &str = "usage: perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>";
+const SPAWN_USAGE: &str = "usage: perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text>";
 
 /// `--quiet-after`'s minutes, as the text of a number.
 fn quiet_minutes(text: &str, usage: &str) -> Result<u64, String> {
@@ -388,6 +407,7 @@ fn parse_spawn(args: &[String]) -> Result<SpawnArgs, String> {
         name: None,
         key: None,
         worktree: false,
+        project: None,
         quiet_after: None,
     };
     let mut words = args.iter().peekable();
@@ -405,6 +425,7 @@ fn parse_spawn(args: &[String]) -> Result<SpawnArgs, String> {
             "--key" => parsed.key = Some(value("--key")?),
             "--name" => parsed.name = Some(name_words(&mut words, SPAWN_USAGE)?),
             "--worktree" => parsed.worktree = true,
+            "--project" => parsed.project = Some(value("--project")?),
             "--quiet-after" => {
                 parsed.quiet_after = Some(quiet_minutes(&value("--quiet-after")?, SPAWN_USAGE)?);
             }
@@ -441,6 +462,7 @@ fn spawn(args: &[String]) -> Result<(), String> {
             "name": parsed.name,
             "key": key,
             "worktree": parsed.worktree,
+            "project": parsed.project,
             "quietAfter": parsed.quiet_after,
         }),
     )?;
@@ -2016,6 +2038,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
     match command {
         "__launch" => launch(args),
         "whoami" => whoami(args.iter().any(|arg| arg == "--json")),
+        "projects" => projects(args.iter().any(|arg| arg == "--json")),
         "report" => report(args),
         "spawn" => spawn(args),
         "suggest" => suggest(args),
@@ -2156,6 +2179,7 @@ mod tests {
         let short = short_guide();
         for verb in [
             "whoami",
+            "projects",
             "report",
             "spawn",
             "suggest",
@@ -2327,9 +2351,12 @@ mod tests {
                 name: None,
                 key: None,
                 worktree: true,
+                project: None,
                 quiet_after: None,
             }
         );
+        let job = parse_spawn(&words("--agent claude --project perch --task fix it")).unwrap();
+        assert_eq!(job.project.as_deref(), Some("perch"));
         let long = parse_spawn(&words("--agent pi --quiet-after 45 --task refactor")).unwrap();
         assert_eq!(long.quiet_after, Some(45));
         assert!(

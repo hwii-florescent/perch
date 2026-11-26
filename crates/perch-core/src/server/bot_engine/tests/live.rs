@@ -193,7 +193,6 @@ fn draft_of(project: &str, id: Option<&str>, kinds: &[&str]) -> BotDraft {
         agent: "claude".into(),
         model: None,
         effort: None,
-        instructions_file: None,
         approval: None,
         posting: None,
         allowlist: kinds
@@ -637,6 +636,7 @@ async fn a_job_asked_for_in_a_long_turn_gets_its_link_and_its_message() {
         effort: None,
         worktree: false,
         quiet_after: None,
+        project: None,
         card: None,
     };
 
@@ -790,6 +790,7 @@ async fn a_card_asked_for_across_a_reset_is_not_kept_in_the_next_run() {
                     effort: None,
                     worktree: false,
                     quiet_after: None,
+                    project: None,
                     card: None,
                 };
                 super::super::super::suggestions::suggest_spawn(&app, &caller, request).await

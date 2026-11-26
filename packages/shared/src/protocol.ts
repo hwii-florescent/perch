@@ -1708,11 +1708,11 @@ export interface BotSource {
 export interface BotDraft {
   id?: string;
   name: string;
-  projectId: string;
+  /** The default Project of a job that names none; absent: none. */
+  projectId?: string;
   agent: string;
   model?: string;
   effort?: string;
-  instructionsFile?: string;
   approval?: string;
   posting?: string;
   allowlist?: BotAllowEntry[];
@@ -1731,11 +1731,15 @@ export interface BotSecretSlot {
 export interface BotInfo {
   id: string;
   name: string;
-  projectId: string;
+  /** The default Project of a job that names none; absent: none. */
+  projectId?: string;
   agent: string;
   model?: string;
   effort?: string;
-  instructionsFile?: string;
+  /** The bot's home folder, where its lead runs (`SOUL.md`, `MEMORY.md`). */
+  home?: string;
+  /** What `memory.*` takes as `projectId` for the home's files (`bot:<slug>`). */
+  memoryId?: string;
   approval: string;
   posting: string;
   allowlist: BotAllowEntry[];
@@ -1773,6 +1777,14 @@ export interface BotsSecretSetMessage {
   value?: string;
 }
 
+/** Copy the file at `path` once into the bot's `SOUL.md` (capability `bots.home.v1`). Answered with `bots.state`. */
+export interface BotsSoulImportMessage {
+  type: "bots.soul.import";
+  requestId: string;
+  botId: string;
+  path: string;
+}
+
 /** Start a stopped bot's lead. Answered with `bots.state`. */
 export interface BotsStartMessage {
   type: "bots.start";
@@ -1807,6 +1819,8 @@ export interface BotsStateMessage {
   type: "bots.state";
   requestId: string;
   bots: BotInfo[];
+  /** The effort levels each agent takes; an agent not listed has no effort setting. */
+  efforts?: Record<string, string[]>;
   saved?: string;
   error?: string;
 }
@@ -1993,7 +2007,7 @@ export interface CrewStateMessage {
 /** Who wrote a memory file: `person`, `agent` (`session` is its session id) or `outside` (the
  * content on disk is not what Perch recorded: edited outside Perch). */
 export interface MemoryAuthor {
-  kind: "person" | "agent" | "mod" | "outside";
+  kind: "person" | "agent" | "mod" | "perch" | "outside";
   session?: string;
   label: string;
 }
@@ -2984,6 +2998,7 @@ export type ClientMessage =
   | BotsListMessage
   | BotsSaveMessage
   | BotsSecretSetMessage
+  | BotsSoulImportMessage
   | BotsStartMessage
   | BotsStopMessage
   | BotsDeleteMessage

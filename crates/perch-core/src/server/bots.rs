@@ -1,7 +1,8 @@
 //! `bots.*` on the core (capability `bots.v1`): list, save, set a secret, start, stop and delete a
 //! bot. The record's rules are `crate::bots`, the table `db/bots.rs`, the tokens `crate::secrets`.
 //!
-//! A bot's lead is an ordinary local session. Start resumes it: its own session again, its agent woken
+//! A bot's lead is an ordinary local session in the bot's home folder ([`ensure_home`]: a Workspace of the
+//! Bots Project, never a Project's checkout). Start resumes it: its own session again, its agent woken
 //! in its own conversation (`sub_sessions::resume_agent`); only a bot with no session to resume gets a
 //! new one, launched as a sub-session is (`sub_sessions::launch_agent`) with the bot's agent, model,
 //! effort and first message. Stop is a confirmed stop with the lead's sub-sessions kept or closed, by
@@ -83,13 +84,16 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
         .db
         .bot_event_times(&bot.id, crate::bots::sources::schedules::KIND)
         .unwrap_or_default();
+    let home = home_of(app, &bot)
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    let memory_id = crate::memory::bot_key(&bot.slug);
     let BotDraft {
         name,
         project_id,
         agent,
         model,
         effort,
-        instructions_file,
         approval,
         posting,
         allowlist,
@@ -103,7 +107,8 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
         agent,
         model,
         effort,
-        instructions_file,
+        home,
+        memory_id,
         approval: approval.unwrap_or_else(|| "ask".into()),
         posting: posting.unwrap_or_else(|| "now".into()),
         allowlist,
@@ -167,9 +172,21 @@ fn answer(
             error.get_or_insert_with(|| format!("Perch could not read its bots: {failure}"));
             Vec::new()
         });
+        let efforts = super::sub_sessions::AGENTS
+            .iter()
+            .filter_map(|agent| {
+                crate::sub_sessions::effort_levels(agent).map(|levels| {
+                    (
+                        agent.to_string(),
+                        levels.iter().map(|l| l.to_string()).collect(),
+                    )
+                })
+            })
+            .collect();
         let _ = state.out_tx.send(ServerMessage::BotsState {
             request_id,
             bots,
+            efforts,
             saved,
             error,
         });
@@ -258,12 +275,14 @@ fn check_agent(app: &AppState, agent: &str, model: Option<&str>) -> Result<(), S
 pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
     let mut bot = crate::bots::validate(draft)?;
     check_agent(app, &bot.agent, bot.model.as_deref())?;
-    let local = app
-        .db
-        .get_project(&bot.project_id)
-        .ok()
-        .flatten()
-        .is_some_and(|project| project.host_id == "local");
+    // The default Project is optional: a bot works in every Project, and a job names its own.
+    let local = bot.project_id.is_empty()
+        || app
+            .db
+            .get_project(&bot.project_id)
+            .ok()
+            .flatten()
+            .is_some_and(|project| project.host_id == "local" && !is_bots_project(app, &project));
     if !local {
         return Err("That Project is not on this computer.".into());
     }
@@ -315,8 +334,277 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, String> {
     if let Some(lead) = existing.and_then(|row| row.lead_session_id) {
         notify_session_updated(app, &lead);
     }
+    // Its home is there from the first Save, so its soul can be written before it ever starts.
+    let homed = match bot_or_refuse(app, &id) {
+        Ok(row) => ensure_home(app, &row).map(|_| ()),
+        Err(error) => Err(error),
+    };
     announce(app);
-    cleared.map(|()| id)
+    cleared.and(homed).map(|()| id)
+}
+
+/// The folder all bots' homes are in, `<data dir>/bots`: the Bots Project's.
+fn bots_root(app: &AppState) -> std::path::PathBuf {
+    app.memory_root.join("bots")
+}
+
+/// Whether `project` is the Bots Project, which holds only bots' homes: it is no Project a job runs in.
+pub(super) fn is_bots_project(app: &AppState, project: &crate::db::ProjectRow) -> bool {
+    project.host_id == "local"
+        && project.path
+            == crate::db::canonical_path_for_host("local", &bots_root(app).to_string_lossy())
+}
+
+/// The bot's home folder (`crate::bots`): `<data dir>/bots/<slug>`, its memory folder.
+pub(super) fn home_of(app: &AppState, bot: &BotRow) -> Result<std::path::PathBuf, String> {
+    crate::memory::folder(&app.memory_root, &crate::memory::bot_key(&bot.slug))
+        .map_err(|error| error.to_string())
+}
+
+/// Make the bot's home ready and return its Workspace: the folder (0700) and its `memory/` folder,
+/// `SOUL.md` and `MEMORY.md` seeded once and never overwritten, `AGENTS.md` and `CLAUDE.md` written
+/// again whenever they differ from the rules (`bots::agents_md`), and the folder registered as a
+/// Workspace of the Bots Project (a plain folder: no Git, no checkout of anyone's).
+pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::WorkspaceRow, String> {
+    use crate::memory::{self, Author, Error};
+    use std::os::unix::fs::DirBuilderExt;
+    let failed = |error: Error| format!("Perch could not make the bot's home folder: {error}");
+    let key = memory::bot_key(&bot.slug);
+    let home = home_of(app, bot)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home.join(crate::bots::TOPICS))
+        .map_err(|error| failed(error.into()))?;
+    let root = &app.memory_root;
+    let files = [
+        (
+            crate::bots::SOUL,
+            crate::bots::soul_seed(&bot.bot.name),
+            false,
+        ),
+        (
+            crate::bots::MEMORY,
+            crate::bots::MEMORY_SEED.to_string(),
+            false,
+        ),
+        (
+            crate::bots::AGENTS_FILE,
+            crate::bots::agents_md(&bot.bot.name),
+            true,
+        ),
+        (
+            crate::bots::CLAUDE_FILE,
+            crate::bots::CLAUDE_MD.to_string(),
+            true,
+        ),
+    ];
+    for (name, text, generated) in files {
+        let base = match memory::read(root, &key, name) {
+            Err(Error::NotFound(_)) => None,
+            Ok(file) if generated && file.text != text => Some(file.entry.revision),
+            // The person's own files stay as they are, however they read.
+            Ok(_) => continue,
+            Err(_) if !generated => continue,
+            Err(error) => return Err(failed(error)),
+        };
+        match memory::write(root, &key, name, &text, base.as_deref(), &Author::perch()) {
+            // Written meanwhile by someone else: theirs stays.
+            Ok(_) | Err(Error::Conflict(_)) => {}
+            Err(error) => return Err(failed(error)),
+        }
+    }
+    let bots_root = bots_root(app).to_string_lossy().into_owned();
+    let (project, _) = app
+        .db
+        .create_project("local", &bots_root, Some("Bots"), None)
+        .map_err(|error| error.to_string())?;
+    let workspace = app
+        .db
+        .create_worktree_workspace(
+            "local",
+            &bots_root,
+            &home.to_string_lossy(),
+            None,
+            None,
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+    super::workspace::publish_project_pair(app, project, workspace.clone());
+    Ok(workspace)
+}
+
+/// The Projects on this computer a bot's job may run in: every local one but the Bots Project and
+/// Quickchat, which hold no repository of the person's work.
+pub(super) fn job_projects(app: &AppState) -> Result<Vec<crate::db::ProjectRow>, String> {
+    Ok(app
+        .db
+        .list_projects("local", false)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|project| {
+            !is_bots_project(app, project) && !super::session::is_quickchat_project(project)
+        })
+        .collect())
+}
+
+/// The Workspace a job of the bot led by `lead` runs in (a checkout of it is made for the job): the
+/// Project `named` by its id or its name, else the bot's default Project, else a refusal that says to
+/// name one. Never the bot's home.
+pub(super) fn job_workspace(
+    app: &AppState,
+    lead: &str,
+    named: Option<&str>,
+) -> Result<crate::db::WorkspaceRow, String> {
+    const LIST: &str = "`perch projects` lists them";
+    let bot = app
+        .db
+        .bot_for_lead(lead)
+        .map_err(|error| error.to_string())?
+        .ok_or("Perch cannot tell which bot this session leads, so it starts no job.")?;
+    let projects = job_projects(app)?;
+    let project = match named {
+        Some(name) => match projects.iter().find(|project| project.id == name) {
+            Some(project) => project,
+            None => {
+                let called: Vec<_> = projects
+                    .iter()
+                    .filter(|project| project.name.eq_ignore_ascii_case(name))
+                    .collect();
+                match called[..] {
+                    [project] => project,
+                    [] => return Err(format!("No Project here is called {name:?}; {LIST}.")),
+                    _ => return Err(format!("Several Projects are called {name:?}: name one by its id; {LIST}.")),
+                }
+            }
+        },
+        None => projects
+            .iter()
+            .find(|project| project.id == bot.bot.project_id)
+            .ok_or_else(|| format!("This bot has no default Project: name the job's Project with --project <name|id>; {LIST}."))?,
+    };
+    let workspaces = app
+        .db
+        .list_workspaces("local", Some(&project.id))
+        .map_err(|error| error.to_string())?;
+    workspaces
+        .iter()
+        .find(|workspace| workspace.path == project.path)
+        .or(workspaces.first())
+        .cloned()
+        .ok_or_else(|| format!("The Project {} has no Workspace.", project.name))
+}
+
+/// The text of a file to copy into a bot's `SOUL.md`: a regular file of UTF-8 text no longer than
+/// a memory file may be.
+fn soul_text(path: &std::path::Path) -> Result<String, String> {
+    let shown = path.display();
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("Perch could not read {shown}: {error}"))?;
+    if !metadata.is_file() {
+        return Err(format!("{shown} is not a file."));
+    }
+    if metadata.len() > crate::instructions::MAX_CHARS as u64 * 4 {
+        return Err(format!(
+            "{shown} is longer than a soul may be ({} characters).",
+            crate::instructions::MAX_CHARS
+        ));
+    }
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("Perch could not read {shown} as text: {error}"))
+}
+
+/// Replace the bot's `SOUL.md` with `text`, the person's.
+fn write_soul(app: &AppState, bot: &BotRow, text: &str) -> Result<(), String> {
+    use crate::memory::{self, Author};
+    let key = memory::bot_key(&bot.slug);
+    let base = memory::read(&app.memory_root, &key, crate::bots::SOUL)
+        .ok()
+        .map(|file| file.entry.revision);
+    memory::write(
+        &app.memory_root,
+        &key,
+        crate::bots::SOUL,
+        text,
+        base.as_deref(),
+        &Author::person(),
+    )
+    .map(|_| ())
+    .map_err(|error| format!("Perch could not write the bot's SOUL.md: {error}"))
+}
+
+pub(super) fn handle_soul_import(
+    state: &Arc<ConnState>,
+    request_id: String,
+    bot_id: String,
+    path: String,
+) {
+    answer(state, request_id, move |app| {
+        import_soul(app, &bot_id, &path).map(|()| None)
+    });
+}
+
+/// Import...: copy the file at `path` (absolute, or from `~`) once into the bot's `SOUL.md`. The
+/// file is not read again; the soul is the bot's home's own from then on.
+pub(super) fn import_soul(app: &AppState, bot_id: &str, path: &str) -> Result<(), String> {
+    let lock = bot_lock(app, bot_id);
+    let _held = lock.lock().unwrap();
+    let bot = bot_or_refuse(app, bot_id)?;
+    let path = path.trim();
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => std::path::PathBuf::from(super::session::home_dir()).join(rest),
+        None => std::path::PathBuf::from(path),
+    };
+    if !path.is_absolute() {
+        return Err("Give the file's whole path, from / or ~.".into());
+    }
+    let text = soul_text(&path)?;
+    ensure_home(app, &bot)?;
+    write_soul(app, &bot, &text)?;
+    announce(app);
+    Ok(())
+}
+
+/// A bot kept before bots had a home named an instructions file, relative to its Project's folder.
+/// Its text is copied once into the bot's `SOUL.md`, after a copy of the database is kept beside it,
+/// and the file is not read again. A file that is gone is forgotten; one Perch cannot read now is
+/// tried again on the next start.
+pub(super) fn import_instructions_files(app: &AppState) -> anyhow::Result<()> {
+    let pending = app.db.bots_with_instructions_file()?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    app.db.back_up_once(".pre-bot-homes.bak")?;
+    for (id, project_id, file) in pending {
+        let lock = bot_lock(app, &id);
+        let _held = lock.lock().unwrap();
+        let Some(bot) = app.db.bot(&id)? else {
+            continue;
+        };
+        let folder = app
+            .db
+            .get_project(&project_id)?
+            .map(|project| project.path)
+            .unwrap_or_default();
+        let path = std::path::Path::new(&folder).join(&file);
+        if !path.exists() {
+            tracing::warn!(bot = %id, path = %path.display(), "a bot's instructions file is gone; nothing was imported");
+            app.db.forget_instructions_file(&id)?;
+            continue;
+        }
+        let imported = soul_text(&path).and_then(|text| {
+            ensure_home(app, &bot)?;
+            write_soul(app, &bot, &text)
+        });
+        match imported {
+            Ok(()) => app.db.forget_instructions_file(&id)?,
+            Err(error) => {
+                tracing::warn!(bot = %id, %error, "could not import a bot's instructions file yet")
+            }
+        }
+    }
+    announce(app);
+    Ok(())
 }
 
 /// Remove every token of the sources `gone` from `existing`, whose Save is already kept. Each that cannot be is
@@ -552,22 +840,8 @@ pub(super) fn start_with(
     // Checked again before any session is made or reused: a bot kept before a rule, or an agent
     // this core no longer has.
     check_agent(app, &bot.bot.agent, bot.bot.model.as_deref())?;
-    let project = app
-        .db
-        .get_project(&bot.bot.project_id)
-        .ok()
-        .flatten()
-        .filter(|project| project.host_id == "local")
-        .ok_or("The bot's Project is not on this computer.")?;
-    let workspaces = app
-        .db
-        .list_workspaces("local", Some(&project.id))
-        .map_err(|error| error.to_string())?;
-    let workspace = workspaces
-        .iter()
-        .find(|workspace| workspace.path == project.path)
-        .or(workspaces.first())
-        .ok_or("The bot's Project has no Workspace.")?;
+    // The lead runs in the bot's home, never in a Project's checkout.
+    let workspace = &ensure_home(app, &bot)?;
     let (_, preferences) = app
         .db
         .provider_preferences()
@@ -581,14 +855,15 @@ pub(super) fn start_with(
             bot.bot.agent
         ));
     }
-    // The bot's own session, while it exists and runs the bot's agent (another agent cannot take up
-    // its conversation): Start resumes it. A new session only when there is none.
+    // The bot's own session, while it exists, runs the bot's agent (another agent cannot take up its
+    // conversation) and is in its home: Start resumes it. A new session when there is none, or when the
+    // lead is one kept from before bots had a home, in a Project's checkout: that session stays there.
     let reused = match &bot.lead_session_id {
         Some(lead) => app
             .db
             .get_session(lead)
             .map_err(|error| error.to_string())?
-            .filter(|row| lead_agent(row, &bot) == bot.bot.agent)
+            .filter(|row| lead_agent(row, &bot) == bot.bot.agent && row.cwd == workspace.path)
             .map(|row| (lead.clone(), row)),
         None => None,
     };
@@ -624,10 +899,7 @@ pub(super) fn start_with(
             effort: bot.bot.effort.as_deref(),
             cwd: &cwd,
             resume,
-            first_message: crate::bots::first_message(
-                &bot.bot.name,
-                bot.bot.instructions_file.as_deref(),
-            ),
+            first_message: crate::bots::first_message(&bot.bot.name, &bot.bot.agent),
         },
     );
     announce(app);
@@ -987,7 +1259,7 @@ mod tests {
         assert!(std::fs::read_to_string(&store).unwrap().contains(secret));
         assert!(!store.starts_with(&core.nest));
         let account = crate::secrets::account(&id, "telegram", "botToken");
-        assert!(!crate::bots::first_message("Triage", None).contains(secret));
+        assert!(!crate::bots::first_message("Triage", "claude").contains(secret));
 
         let cleared = core.ask(set(None), "bots.secret.state").await;
         assert_eq!(cleared["set"], false);
@@ -1195,7 +1467,6 @@ mod tests {
             .await;
         let id = saved["saved"].as_str().unwrap().to_string();
         let app = super::super::booted_state(core.address);
-        let sessions = core.db.project_session_ids(&core.project).unwrap().len();
         let held = HeldLauncher::new();
         let start = |app: AppState, id: String, held: Arc<HeldLauncher>| {
             std::thread::spawn(move || {
@@ -1218,9 +1489,16 @@ mod tests {
         let second = second.join().unwrap();
         assert_eq!(second.unwrap_err(), "This bot is already running.");
         assert_eq!(held.most.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let home = core
+            .db
+            .get_session(&first)
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
         assert_eq!(
-            core.db.project_session_ids(&core.project).unwrap().len(),
-            sessions + 1,
+            core.db.project_session_ids(&home).unwrap().len(),
+            1,
             "one lead session"
         );
         assert_eq!(
@@ -1515,7 +1793,6 @@ mod tests {
             agent: "gemini".into(),
             model: None,
             effort: None,
-            instructions_file: None,
             approval: None,
             posting: None,
             allowlist: Vec::new(),
@@ -2031,6 +2308,214 @@ mod tests {
         assert_eq!(slack, ["appToken", "botToken"]);
         let store = std::fs::read_to_string(core.root.join(crate::secrets::FILE_NAME)).unwrap();
         assert!(store.contains("xapp-made-up") && store.contains("xoxb-made-up"));
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    fn read(path: &std::path::Path) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    fn same_place(a: &str, b: &std::path::Path) -> bool {
+        std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
+    }
+
+    /// A bot's lead runs in the bot's home, never in a Project's checkout: Start makes the home (`SOUL.md` and
+    /// `MEMORY.md` seeded, `AGENTS.md` and `CLAUDE.md` that load both) as a Workspace of the Bots Project and
+    /// launches the lead there. A bot needs no Project. Its rules are written again when they differ; the
+    /// person's soul never is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_runs_the_lead_in_the_bots_home() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Triage Bot", "agent": "claude"}))
+            .await;
+        assert_eq!(saved["error"], Value::Null, "{saved}");
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let launched = std::sync::Mutex::new(None);
+        let lead = start_with(&app, &id, |_, launch| {
+            *launched.lock().unwrap() = Some(launch.cwd.to_string());
+            Ok(())
+        })
+        .unwrap();
+        let bot = core.db.bot(&id).unwrap().unwrap();
+        let home = home_of(&app, &bot).unwrap();
+        assert_eq!(home, core.root.join("bots").join("triage-bot"));
+        let ran_in = launched.lock().unwrap().clone().unwrap();
+        assert!(same_place(&ran_in, &home), "{ran_in}");
+        let row = core.db.get_session(&lead).unwrap().unwrap();
+        assert!(same_place(&row.cwd, &home));
+        let workspace = core
+            .db
+            .get_workspace(row.workspace_id.as_deref().unwrap())
+            .unwrap()
+            .unwrap();
+        let project = core.db.get_project(&workspace.project_id).unwrap().unwrap();
+        assert!(is_bots_project(&app, &project) && project.name == "Bots");
+        assert_ne!(project.id, core.project);
+        let agents = read(&home.join("AGENTS.md"));
+        assert!(
+            agents.contains("\n@SOUL.md\n") && agents.contains("\n@MEMORY.md\n"),
+            "{agents}"
+        );
+        assert_eq!(read(&home.join("CLAUDE.md")), "@AGENTS.md\n");
+        assert!(read(&home.join("SOUL.md")).starts_with("# Triage Bot"));
+        assert!(read(&home.join("MEMORY.md")).contains("One dated line"));
+        assert!(home.join("memory").is_dir());
+        let listed = core
+            .ask(json!({"type": "bots.list", "requestId": "l"}), "bots.state")
+            .await;
+        assert_eq!(listed["bots"][0]["home"], home.display().to_string());
+        assert_eq!(listed["bots"][0]["memoryId"], "bot:triage-bot");
+        assert_eq!(listed["efforts"]["claude"][0], "low");
+
+        std::fs::write(home.join("SOUL.md"), "Mine.").unwrap();
+        std::fs::write(home.join("AGENTS.md"), "changed").unwrap();
+        ensure_home(&app, &bot).unwrap();
+        assert_eq!(read(&home.join("SOUL.md")), "Mine.");
+        assert_eq!(read(&home.join("AGENTS.md")), agents);
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A bot's job runs in the Project it names (`perch spawn --project`, by name or id), else in the bot's
+    /// default Project; with neither, or a name no Project has, it is refused with how to list them. The
+    /// Bots Project is never one a job runs in.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_job_runs_in_the_project_it_names() {
+        let mut core = core().await;
+        let other = core.root.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let (other, _) = core
+            .db
+            .create_project("local", &other.to_string_lossy(), Some("Other"), None)
+            .unwrap();
+        let saved = core
+            .save(json!({"name": "Jobs", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        core.db
+            .create_session_in_workspace("lead", &core.workspace, &core.nest.to_string_lossy())
+            .unwrap();
+        core.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let app = super::super::booted_state(core.address);
+        let request = super::super::sub_sessions::SpawnRequest::parse(
+            &json!({"agent": "claude", "task": "fix it", "key": "k1", "project": " other "}),
+        )
+        .unwrap();
+        assert_eq!(request.project.as_deref(), Some("other"));
+        let named = job_workspace(&app, "lead", request.project.as_deref()).unwrap();
+        assert_eq!(named.project_id, other.id);
+        assert_eq!(
+            job_workspace(&app, "lead", Some(&other.id))
+                .unwrap()
+                .project_id,
+            other.id
+        );
+        assert_eq!(
+            job_workspace(&app, "lead", None).unwrap().project_id,
+            core.project
+        );
+        let unknown = job_workspace(&app, "lead", Some("nowhere")).unwrap_err();
+        assert!(unknown.contains("perch projects"), "{unknown}");
+        let homes: Vec<_> = job_projects(&app)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let bots = core
+            .db
+            .get_session(&core.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap())
+            .unwrap();
+        assert!(bots.is_some());
+        assert!(!job_projects(&app)
+            .unwrap()
+            .iter()
+            .any(|project| is_bots_project(&app, project)));
+        assert!(homes.contains(&other.id) && homes.contains(&core.project));
+        let mut draft = core.db.bot(&id).unwrap().unwrap().bot;
+        draft.project_id.clear();
+        save(&app, draft).unwrap();
+        let none = job_workspace(&app, "lead", None).unwrap_err();
+        assert!(none.contains("--project"), "{none}");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Import... copies the chosen file into the bot's `SOUL.md` once: a later change to the file is not
+    /// read, and a path that is not a whole one, or a file that is not there, changes nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn import_copies_a_file_into_the_bots_soul_once() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Soulful", "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let source = core.root.join("who.md");
+        std::fs::write(&source, "I answer in haiku.").unwrap();
+        let answer = core
+            .ask(
+                json!({"type": "bots.soul.import", "requestId": "i", "botId": id, "path": source}),
+                "bots.state",
+            )
+            .await;
+        assert_eq!(answer["error"], Value::Null, "{answer}");
+        let soul = core.root.join("bots").join("soulful").join("SOUL.md");
+        assert_eq!(read(&soul), "I answer in haiku.");
+        std::fs::write(&source, "Changed later.").unwrap();
+        assert_eq!(read(&soul), "I answer in haiku.");
+        let app = super::super::booted_state(core.address);
+        assert!(import_soul(&app, &id, "who.md")
+            .unwrap_err()
+            .contains("whole path"));
+        assert!(import_soul(&app, &id, &core.root.join("gone.md").to_string_lossy()).is_err());
+        assert_eq!(read(&soul), "I answer in haiku.");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A bot kept before bots had a home keeps working: its instructions file (relative to its Project) is
+    /// copied once into its `SOUL.md` after the database is copied beside it, its Project stays its default,
+    /// and Start leaves the old lead in the Project's checkout and runs a new one in the home.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bot_kept_before_homes_keeps_working() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Veteran", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        std::fs::write(core.nest.join("BOT.md"), "Old instructions.").unwrap();
+        core.db.set_instructions_file(&id, "BOT.md").unwrap();
+        core.db
+            .create_session_in_workspace("old-lead", &core.workspace, &core.nest.to_string_lossy())
+            .unwrap();
+        core.db.set_cli_provider("old-lead", "claude").unwrap();
+        core.db.set_bot_lead(&id, Some("old-lead")).unwrap();
+        let app = super::super::booted_state(core.address);
+        import_instructions_files(&app).unwrap();
+        let home = core.root.join("bots").join("veteran");
+        assert_eq!(read(&home.join("SOUL.md")), "Old instructions.");
+        assert!(
+            core.db.bots_with_instructions_file().unwrap().is_empty(),
+            "read once"
+        );
+        assert!(
+            core.root.join("history.sqlite.pre-bot-homes.bak").exists(),
+            "a copy first"
+        );
+        assert_eq!(
+            core.db.bot(&id).unwrap().unwrap().bot.project_id,
+            core.project
+        );
+
+        let lead = start_with(&app, &id, |_, _| Ok(())).unwrap();
+        assert_ne!(lead, "old-lead");
+        assert!(same_place(
+            &core.db.get_session(&lead).unwrap().unwrap().cwd,
+            &home
+        ));
+        assert!(
+            core.db.get_session("old-lead").unwrap().is_some(),
+            "the old lead stays where it was"
+        );
+        assert_eq!(read(&home.join("SOUL.md")), "Old instructions.");
         let _ = std::fs::remove_dir_all(&core.root);
     }
 }

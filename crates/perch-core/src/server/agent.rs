@@ -276,6 +276,29 @@ fn asks_first(state: &AppState, lead: &str) -> bool {
     }
 }
 
+/// `POST {base}agent/projects`: `perch projects`, the Projects a job can run in (`bots::job_projects`).
+/// Read-only.
+pub(super) async fn projects(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err((status, error)) = authorize(&state, &peer, &headers, &body) {
+        return refuse(status, error);
+    }
+    match super::bots::job_projects(&state) {
+        Ok(projects) => Json(json!({
+            "projects": projects
+                .into_iter()
+                .map(|project| json!({"id": project.id, "name": project.name, "path": project.path}))
+                .collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    }
+}
+
 /// `POST {base}agent/spawn`: start a sub-session (`server/sub_sessions.rs`).
 pub(super) async fn spawn(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,

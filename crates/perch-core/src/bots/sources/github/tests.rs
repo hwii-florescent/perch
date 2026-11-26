@@ -681,7 +681,6 @@ fn a_bot_takes_only_the_github_settings_it_knows_and_never_repeats_a_value() {
         agent: "claude".into(),
         model: None,
         effort: None,
-        instructions_file: None,
         approval: None,
         posting: None,
         allowlist: vec![crate::protocol::BotAllowEntry {
@@ -813,7 +812,6 @@ fn a_sender_is_their_account_id_so_a_renamed_login_keeps_its_place_and_a_reused_
         agent: "claude".into(),
         model: None,
         effort: None,
-        instructions_file: None,
         approval: None,
         posting: None,
         allowlist: vec![allow("11", Some("alice")), allow("12345", None)],

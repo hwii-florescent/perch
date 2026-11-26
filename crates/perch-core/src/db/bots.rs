@@ -226,17 +226,18 @@ fn post_of(row: &rusqlite::Row) -> rusqlite::Result<BotPostRow> {
 }
 
 /// One stored bot: the person's settings, its current lead, and the (source, slot) pairs that hold
-/// a secret.
+/// a secret. `slug` names its home folder (`crate::bots`), chosen once when it was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotRow {
     pub id: String,
+    pub slug: String,
     pub bot: BotDraft,
     pub lead_session_id: Option<String>,
     pub secrets_set: Vec<(String, String)>,
 }
 
 const COLUMNS: &str =
-    "id, name, project_id, agent, model, effort, instructions_file, approval, posting,
+    "id, name, project_id, agent, model, effort, COALESCE(slug, ''), approval, posting,
      allowlist, sources, lead_session_id";
 
 fn row_of(row: &rusqlite::Row) -> rusqlite::Result<BotRow> {
@@ -251,16 +252,36 @@ fn row_of(row: &rusqlite::Row) -> rusqlite::Result<BotRow> {
             agent: row.get(3)?,
             model: row.get(4)?,
             effort: row.get(5)?,
-            instructions_file: row.get(6)?,
             approval: Some(row.get(7)?),
             posting: Some(row.get(8)?),
             allowlist: serde_json::from_str::<Vec<BotAllowEntry>>(&allowlist).unwrap_or_default(),
             sources: serde_json::from_str::<Vec<BotSource>>(&sources).unwrap_or_default(),
         },
         id,
+        slug: row.get(6)?,
         lead_session_id: row.get(11)?,
         secrets_set: Vec::new(),
     })
+}
+
+/// A home folder name for `name` that no other bot has: `crate::bots::slug_of`, then `-2`, `-3`, ….
+fn unique_slug(conn: &rusqlite::Connection, name: &str) -> anyhow::Result<String> {
+    let base = crate::bots::slug_of(name);
+    let taken = |slug: &str| -> anyhow::Result<bool> {
+        Ok(conn
+            .query_row("SELECT 1 FROM bots WHERE slug = ?1", params![slug], |_| {
+                Ok(())
+            })
+            .optional()?
+            .is_some())
+    };
+    let mut slug = base.clone();
+    let mut n = 1;
+    while taken(&slug)? {
+        n += 1;
+        slug = format!("{base}-{n}");
+    }
+    Ok(slug)
 }
 
 impl HistoryDb {
@@ -274,6 +295,7 @@ impl HistoryDb {
                 model TEXT,
                 effort TEXT,
                 instructions_file TEXT,
+                slug TEXT,
                 approval TEXT NOT NULL DEFAULT 'ask',
                 posting TEXT NOT NULL DEFAULT 'now',
                 allowlist TEXT NOT NULL DEFAULT '[]',
@@ -353,6 +375,20 @@ impl HistoryDb {
         // An event's link came after the first bots tables.
         if !Self::has_column(conn, "bot_events", "link")? {
             conn.execute("ALTER TABLE bot_events ADD COLUMN link TEXT", [])?;
+        }
+        // A bot's home folder came after them: each bot kept before it gets one, by its name.
+        if !Self::has_column(conn, "bots", "slug")? {
+            conn.execute("ALTER TABLE bots ADD COLUMN slug TEXT", [])?;
+        }
+        let homeless: Vec<(String, String)> = conn
+            .prepare(
+                "SELECT id, name FROM bots WHERE slug IS NULL OR slug = '' ORDER BY created_at, id",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, name) in homeless {
+            let slug = unique_slug(conn, &name)?;
+            conn.execute("UPDATE bots SET slug = ?2 WHERE id = ?1", params![id, slug])?;
         }
         // The parts of a reply already sent came after them too.
         if !Self::has_column(conn, "bot_posts", "parts_sent")? {
@@ -455,14 +491,17 @@ impl HistoryDb {
     pub fn save_bot(&self, bot: &BotDraft) -> anyhow::Result<String> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
+        // No default Project is allowed: each job then names its own.
         anyhow::ensure!(
-            tx.query_row(
-                "SELECT 1 FROM projects WHERE id = ?1",
-                params![bot.project_id],
-                |_| Ok(())
-            )
-            .optional()?
-            .is_some(),
+            bot.project_id.is_empty()
+                || tx
+                    .query_row(
+                        "SELECT 1 FROM projects WHERE id = ?1",
+                        params![bot.project_id],
+                        |_| Ok(())
+                    )
+                    .optional()?
+                    .is_some(),
             "That Project is not on this computer."
         );
         let now = now_millis();
@@ -474,7 +513,6 @@ impl HistoryDb {
             bot.agent,
             bot.model,
             bot.effort,
-            bot.instructions_file,
             bot.approval.as_deref().unwrap_or("ask"),
             bot.posting.as_deref().unwrap_or("now"),
             allowlist,
@@ -496,9 +534,8 @@ impl HistoryDb {
                     .is_some_and(|kept| on(&kept));
                 let changed = tx.execute(
                     "UPDATE bots SET name = ?1, project_id = ?2, agent = ?3, model = ?4, effort = ?5,
-                        instructions_file = ?6, approval = ?7, posting = ?8, allowlist = ?9,
-                        sources = ?10, updated_at = ?11
-                     WHERE id = ?12",
+                        approval = ?6, posting = ?7, allowlist = ?8, sources = ?9, updated_at = ?10
+                     WHERE id = ?11",
                     rusqlite::params_from_iter(fields.iter().copied().chain([id as &dyn rusqlite::ToSql])),
                 )?;
                 anyhow::ensure!(changed == 1, "That bot no longer exists.");
@@ -515,12 +552,16 @@ impl HistoryDb {
             }
             None => {
                 let id = Uuid::new_v4().to_string();
+                let slug = unique_slug(&tx, &bot.name)?;
                 tx.execute(
-                    "INSERT INTO bots (name, project_id, agent, model, effort, instructions_file,
-                        approval, posting, allowlist, sources, updated_at, id, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?11)",
+                    "INSERT INTO bots (name, project_id, agent, model, effort, approval, posting,
+                        allowlist, sources, updated_at, id, slug, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?10)",
                     rusqlite::params_from_iter(
-                        fields.iter().copied().chain([&id as &dyn rusqlite::ToSql]),
+                        fields
+                            .iter()
+                            .copied()
+                            .chain([&id as &dyn rusqlite::ToSql, &slug as &dyn rusqlite::ToSql]),
                     ),
                 )?;
                 if on(&bot.sources) {
@@ -601,6 +642,44 @@ impl HistoryDb {
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    /// Each bot that still names an instructions file (kept before bots had a home), with its
+    /// default Project: `(bot id, project id, file)`. Its text is imported once into `SOUL.md`.
+    pub fn bots_with_instructions_file(&self) -> anyhow::Result<Vec<(String, String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, project_id, instructions_file FROM bots
+             WHERE instructions_file IS NOT NULL AND instructions_file != '' ORDER BY created_at, id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// The bot's instructions file was imported (or there was nothing to import): it is not read again.
+    pub fn forget_instructions_file(&self, id: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE bots SET instructions_file = NULL WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    /// Name an instructions file as a bot kept before bots had a home did (tests of its import).
+    #[cfg(test)]
+    pub fn set_instructions_file(&self, id: &str, file: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE bots SET instructions_file = ?2 WHERE id = ?1",
+            params![id, file],
+        )?;
+        Ok(())
+    }
+
+    /// The bot whose home folder is `slug`.
+    pub fn bot_by_slug(&self, slug: &str) -> anyhow::Result<Option<BotRow>> {
+        Ok(self.bots()?.into_iter().find(|row| row.slug == slug))
     }
 
     /// The bot whose current lead is `session_id`.
@@ -1180,6 +1259,36 @@ impl HistoryDb {
 mod tests {
     use super::*;
 
+    /// A bot kept before bots had a home gets one named after it when the database opens, and a new
+    /// bot of the same name gets the next free one: no two bots share a home.
+    #[test]
+    fn every_bot_has_a_home_of_its_own_and_one_kept_before_gets_one() {
+        let path = std::env::temp_dir().join(format!("perch-bot-homes-{}.sqlite", Uuid::new_v4()));
+        let db = HistoryDb::open(&path).unwrap();
+        let (project, _) = db
+            .create_project("local", "/tmp/perch-bot-home-p", None, None)
+            .unwrap();
+        let first = db.save_bot(&draft(&project.id)).unwrap();
+        let second = db.save_bot(&draft("")).unwrap();
+        assert_eq!(db.bot(&first).unwrap().unwrap().slug, "triage");
+        assert_eq!(db.bot(&second).unwrap().unwrap().slug, "triage-2");
+        assert_eq!(
+            db.bot(&second).unwrap().unwrap().bot.project_id,
+            "",
+            "no default Project"
+        );
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE bots SET slug = NULL WHERE id = ?1", params![first])
+            .unwrap();
+        drop(db);
+        let db = HistoryDb::open(&path).unwrap();
+        assert_eq!(db.bot(&first).unwrap().unwrap().slug, "triage");
+        assert_eq!(db.bot_by_slug("triage").unwrap().unwrap().id, first);
+        let _ = std::fs::remove_file(&path);
+    }
+
     fn draft(project: &str) -> BotDraft {
         crate::bots::validate(BotDraft {
             id: None,
@@ -1188,7 +1297,6 @@ mod tests {
             agent: "claude".into(),
             model: None,
             effort: None,
-            instructions_file: None,
             approval: Some("start".into()),
             posting: None,
             allowlist: vec![BotAllowEntry {

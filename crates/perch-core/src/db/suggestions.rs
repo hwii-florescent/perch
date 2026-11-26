@@ -17,6 +17,8 @@ pub struct SuggestionRow {
     pub effort: Option<String>,
     pub quiet_after: Option<u32>,
     pub worktree: bool,
+    /// A bot's job: the Project it runs in; none: the bot's default.
+    pub project: Option<String>,
     pub state: SuggestionState,
     /// The sub-session the person started from it.
     pub child_session_id: Option<String>,
@@ -35,7 +37,7 @@ pub enum Added {
 }
 
 const COLUMNS: &str = "id, lead_session_id, card_id, position, task, agent, model, worktree,
-    state, child_session_id, reason, created_at, name, effort, quiet_after";
+    state, child_session_id, reason, created_at, name, effort, quiet_after, project_id";
 
 fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
     let state: String = row.get(8)?;
@@ -56,6 +58,7 @@ fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
         name: row.get(12)?,
         effort: row.get(13)?,
         quiet_after: row.get(14)?,
+        project: row.get(15)?,
     })
 }
 
@@ -120,9 +123,9 @@ impl HistoryDb {
                 "INSERT INTO suggestions
                     (id, lead_session_id, card_id, card_key, position, task, agent, model,
                      worktree, state, reason, created_at, updated_at, run_id, name, effort,
-                     quiet_after)
+                     quiet_after, project_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', '', ?10, ?10, ?11, ?12,
-                         ?13, ?14)",
+                         ?13, ?14, ?15)",
                 params![
                     uuid::Uuid::new_v4().to_string(),
                     lead_session_id,
@@ -137,7 +140,8 @@ impl HistoryDb {
                     run,
                     item.name,
                     item.effort,
-                    item.quiet_after
+                    item.quiet_after,
+                    item.project
                 ],
             )?;
         }
@@ -287,6 +291,7 @@ mod tests {
             effort: None,
             worktree: false,
             quiet_after: None,
+            project: None,
         }
     }
 

@@ -1083,6 +1083,11 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
         ],
     ),
     ("bots.start", &[("botId", Field::Text)]),
+    // Import...: the core copies the file once into the bot's SOUL.md (`bots.home.v1`).
+    (
+        "bots.soul.import",
+        &[("botId", Field::Text), ("path", Field::Text)],
+    ),
     (
         "bots.stop",
         &[
@@ -2217,6 +2222,10 @@ mod tests {
                 json!({"botId": "b", "source": "telegram", "slot": "botToken", "value": null}),
             ),
             ("bots.start", json!({"botId": "b"})),
+            (
+                "bots.soul.import",
+                json!({"botId": "b", "path": "/Users/me/BOT.md"}),
+            ),
             (
                 "bots.stop",
                 json!({"botId": "b", "stopSubSessions": true, "subSessions": 2}),
