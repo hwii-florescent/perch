@@ -400,8 +400,9 @@ advertises `runtime.relay.v1` (and `workspace.run.v1` for Run), routed by a `hos
 match the session's route or by a qualified `remote:` terminal/workspace id, never to a local
 handler. Mutations are sent once. Input is never queued: a per-host 256 KiB budget, and
 `input_not_delivered` past it or while the host is away. A disconnect answers in-flight requests
-`remote_outcome_unknown` and keeps closes/stops as unconfirmed (in memory) until a read settles
-them. A reconnect re-attach names the perchd incarnation it expects and can only attach
+`remote_outcome_unknown`; the browser settles a lost close or stop by reading the terminal's state,
+and nothing is resent. A late reply to a request whose browser left, or that timed out, releases the
+view or lease it grants at the remote. Input is never overtaken by a frame queued after it. A reconnect re-attach names the perchd incarnation it expects and can only attach
 (`runtime_exited`, `runtime_incarnation_changed`), so it never launches. Every browser behind
 the hub is one client to the remote, so the hub keeps views and leases per browser connection.
 The hub learns a remote session's route from the host's `session.list`; it asks with
