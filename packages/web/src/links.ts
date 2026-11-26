@@ -66,11 +66,13 @@ export function openExternal(raw: string): void {
 }
 
 /** A click on a link in a terminal or agent TUI: Cmd/Ctrl+click opens the OS browser,
- * a plain click opens perch's own browser tab in the workspace on screen. */
-export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, uri: string): void {
+ * a plain click opens perch's own browser tab in the workspace on screen. `hostId` is the host whose
+ * program printed the link (the terminal's or chat's session), `undefined` when unknown. */
+export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, uri: string, hostId: string | undefined): void {
   const workspace = effectiveWorkspace(usePerchStore.getState());
-  // A path a remote host's program printed names a file on that host, never one on this computer.
-  const local = tauriInvoke && (!workspace || workspace.hostId === "local") ? fileUrl(uri) : null;
+  // A path a remote host's program printed names a file on that host, never one on this computer: only a
+  // link from a known local origin opens a local file, whatever workspace is focused.
+  const local = tauriInvoke && hostId === "local" ? fileUrl(uri) : null;
   const url = local ?? webUrl(uri);
   if (!url) return;
   if (local && tauriInvoke && (event.metaKey || event.ctrlKey || !workspace)) {

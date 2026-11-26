@@ -56,7 +56,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     event.preventDefault();
     setLinkError(null);
     const href = anchor.getAttribute("href")?.trim() ?? "";
-    if (webUrl(href)) { openTerminalLink(event.nativeEvent, href); return; }
+    if (webUrl(href)) { openTerminalLink(event.nativeEvent, href, hostId); return; }
     if (!workspaceId || !couldBeFile(href)) return;
     const link = files.get(href);
     if (!link) return;

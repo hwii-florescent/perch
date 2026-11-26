@@ -42,7 +42,7 @@ export function WorkspaceMarkdownPreview({ workspaceId, path, content, local }: 
     if (!link) return;
     event.preventDefault();
     const href = link.getAttribute("href");
-    if (href) openTerminalLink(event.nativeEvent, href);
+    if (href) openTerminalLink(event.nativeEvent, href, local ? "local" : undefined);
   };
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-3 text-[0.8rem]" tabIndex={0} role="region" aria-label={`Rendered preview of ${path}`} data-testid="workspace-markdown-preview">

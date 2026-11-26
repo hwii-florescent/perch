@@ -470,8 +470,11 @@ export function createPerchTerminal(
   // link itself, in the OS default app. While a link is under the pointer its left click stays ours.
   const link = linkClickFilter();
   const hover = { hover: link.enter, leave: link.leave };
-  term.options.linkHandler = { allowNonHttpProtocols: true, activate: (event, uri) => openTerminalLink(event, uri), ...hover };
-  term.loadAddon(new WebLinksAddon((event, uri) => openTerminalLink(event, uri), hover));
+  // The host of the session this terminal belongs to, read at click time; unknown is not local.
+  const openLink = (event: MouseEvent, uri: string) =>
+    openTerminalLink(event, uri, usePerchStore.getState().sessions.find((s) => s.id === contextSessionId)?.hostId);
+  term.options.linkHandler = { allowNonHttpProtocols: true, activate: openLink, ...hover };
+  term.loadAddon(new WebLinksAddon(openLink, hover));
   const onData = term.onData.bind(term);
   const filtered: Terminal["onData"] = (listener) => onData((data) => { if (!link.swallows(data)) listener(data); });
   Object.defineProperty(term, "onData", { value: filtered });

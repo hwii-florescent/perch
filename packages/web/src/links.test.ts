@@ -72,15 +72,15 @@ describe("terminal links", () => {
     });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
 
-    openTerminalLink({ metaKey: false, ctrlKey: false }, "http://localhost:3000/");
+    openTerminalLink({ metaKey: false, ctrlKey: false }, "http://localhost:3000/", "local");
     expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w1", path: "http://localhost:3000/", kind: "browser" }]);
     expect(open).not.toHaveBeenCalled();
 
-    openTerminalLink({ metaKey: true, ctrlKey: false }, "https://example.com/");
+    openTerminalLink({ metaKey: true, ctrlKey: false }, "https://example.com/", "local");
     expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener");
     expect(useFileTabs.getState().tabs).toHaveLength(1);
 
-    openTerminalLink({ metaKey: false, ctrlKey: true }, "https://example.org/");
+    openTerminalLink({ metaKey: false, ctrlKey: true }, "https://example.org/", "local");
     expect(open).toHaveBeenCalledTimes(2);
     expect(useFileTabs.getState().tabs).toHaveLength(1);
   });
@@ -95,22 +95,24 @@ describe("terminal links", () => {
       tabs.setState({ tabs: [], active: null });
       store.setState({ activeWorkspaceId: "w1", workspaces: [{ id: "w1", hostId: "local", path: "/p" }] as never });
       const href = "file:///private/tmp/perch-separator-study/index.html";
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, href);
+      links.openTerminalLink({ metaKey: false, ctrlKey: false }, href, "local");
       expect(tabs.getState().tabs).toEqual([{ workspaceId: "w1", path: href, kind: "browser" }]);
       expect(invoke).not.toHaveBeenCalled();
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "/tmp/perch-separator-study/tray.png");
+      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "/tmp/perch-separator-study/tray.png", "local");
       expect(tabs.getState().tabs.at(-1)?.path).toBe("file:///tmp/perch-separator-study/tray.png");
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "//evil.example/x");
-      links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a%20b.png");
+      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "//evil.example/x", "local");
+      links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a%20b.png", "local");
       // A link a program printed may only open a file that shows (the desktop checks `link`).
       expect(invoke).toHaveBeenCalledWith("open_in_default_app", { path: "/tmp/a b.png", link: true });
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "file://evil.example/x");
+      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "file://evil.example/x", "local");
       expect(tabs.getState().tabs).toHaveLength(2);
-      // On a remote workspace a printed path is the remote's: nothing on this computer opens.
+      // A path a remote host printed is the remote's, and so is one from an unknown origin: nothing on
+      // this computer opens, even with a local workspace focused.
       invoke.mockClear();
-      store.setState({ activeWorkspaceId: "r1", workspaces: [{ id: "r1", hostId: "box", path: "/p" }] as never });
-      links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a.png");
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "/tmp/a.png");
+      for (const origin of ["box", undefined]) {
+        links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a.png", origin);
+        links.openTerminalLink({ metaKey: false, ctrlKey: false }, "/tmp/a.png", origin);
+      }
       expect(invoke).not.toHaveBeenCalled();
       expect(tabs.getState().tabs).toHaveLength(2);
       // The OS browser gets only http(s), whoever asks.
@@ -136,7 +138,7 @@ describe("terminal links", () => {
       workspaces: [{ id: "w2", hostId: "dev", path: "/p" }] as never,
     });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
-    openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///etc/passwd");
+    openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///etc/passwd", "local");
     expect(useFileTabs.getState().tabs).toEqual([]);
     expect(open).not.toHaveBeenCalled();
   });
