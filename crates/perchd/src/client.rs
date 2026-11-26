@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ATTACH_BYTES: usize = 32 * 1024 * 1024;
+/// What a queued frame costs beyond its bytes, so the byte budget also bounds
+/// a flood of tiny frames.
+const FRAME_COST: usize = 64;
 
 #[derive(Debug)]
 pub enum Error {
@@ -79,7 +82,7 @@ impl EndState {
 }
 
 struct Sink {
-    data: mpsc::SyncSender<Vec<u8>>,
+    data: mpsc::Sender<Vec<u8>>,
     end: Arc<EndState>,
     next_seq: Arc<AtomicU64>,
     queued: Arc<AtomicUsize>,
@@ -87,7 +90,7 @@ struct Sink {
 
 impl Sink {
     fn send(&self, bytes: Vec<u8>) -> bool {
-        let len = bytes.len();
+        let len = bytes.len() + FRAME_COST;
         if self
             .queued
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
@@ -97,7 +100,7 @@ impl Sink {
         {
             return false;
         }
-        if self.data.try_send(bytes).is_ok() {
+        if self.data.send(bytes).is_ok() {
             return true;
         }
         self.queued.fetch_sub(len, Ordering::SeqCst);
@@ -302,23 +305,11 @@ impl Client {
         id: &str,
         since: Option<u64>,
     ) -> Result<(Attached, AttachReader, AttachWaiter), Error> {
-        // 512 x 64 KiB frames, enough for the full retained replay. A stalled
-        // attachment must not block reply routing or grow without bound.
-        let (data_tx, data_rx) = mpsc::sync_channel(512);
-        let queued = Arc::new(AtomicUsize::new(0));
-        let end = Arc::new(EndState::default());
-        let next_seq = Arc::new(AtomicU64::new(0));
+        let (sink, mut reader) = attachment();
+        let (end, next_seq) = (sink.end.clone(), sink.next_seq.clone());
         // Registered before the request: replay frames can arrive right
         // behind the reply.
-        let previous = self.inner.sinks.lock().insert(
-            id.to_string(),
-            Sink {
-                data: data_tx,
-                end: end.clone(),
-                next_seq: next_seq.clone(),
-                queued: queued.clone(),
-            },
-        );
+        let previous = self.inner.sinks.lock().insert(id.to_string(), sink);
         if let Some(previous) = previous {
             previous.end.set(AttachEnd::Detached);
         }
@@ -355,22 +346,14 @@ impl Client {
                 end_state.set(AttachEnd::Exited(code));
             });
         }
-        Ok((
-            attached.clone(),
-            AttachReader {
-                rx: data_rx,
-                queued,
-                buf: if let Some(error) = attached.history_error.as_deref() {
-                    history_notice(error)
-                } else if attached.gap {
-                    history_notice("Earlier output is no longer retained; replay starts at the available history")
-                } else {
-                    Vec::new()
-                },
-                pos: 0,
-            },
-            AttachWaiter { end, next_seq },
-        ))
+        if let Some(error) = attached.history_error.as_deref() {
+            reader.buf = history_notice(error);
+        } else if attached.gap {
+            reader.buf = history_notice(
+                "Earlier output is no longer retained; replay starts at the available history",
+            );
+        }
+        Ok((attached.clone(), reader, AttachWaiter { end, next_seq }))
     }
 
     fn drop_sink(&self, id: &str, end: &Arc<EndState>) {
@@ -538,6 +521,28 @@ fn route(inner: Arc<Inner>, reader: impl Read) {
     }
 }
 
+/// One attachment's queue. Only bytes bound it: live output arrives in frames
+/// as small as one pty read (1 KiB), so a frame-count cap would end an
+/// attachment whose reader pauses for a few milliseconds during a flood, long
+/// before its byte budget. A stalled attachment still never blocks routing.
+fn attachment() -> (Sink, AttachReader) {
+    let (data, rx) = mpsc::channel();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let sink = Sink {
+        data,
+        end: Arc::default(),
+        next_seq: Arc::default(),
+        queued: queued.clone(),
+    };
+    let reader = AttachReader {
+        rx,
+        queued,
+        buf: Vec::new(),
+        pos: 0,
+    };
+    (sink, reader)
+}
+
 fn history_notice(message: &str) -> Vec<u8> {
     format!("\r\n[perch: terminal history incomplete — {message}]\r\n").into_bytes()
 }
@@ -555,7 +560,8 @@ impl Read for AttachReader {
         if self.pos >= self.buf.len() {
             match self.rx.recv() {
                 Ok(chunk) => {
-                    self.queued.fetch_sub(chunk.len(), Ordering::SeqCst);
+                    self.queued
+                        .fetch_sub(chunk.len() + FRAME_COST, Ordering::SeqCst);
                     self.buf = chunk;
                     self.pos = 0;
                 }
@@ -602,16 +608,10 @@ mod tests {
 
     #[test]
     fn attachment_bytes_are_bounded_even_with_large_replay_frames() {
-        let (tx, rx) = mpsc::sync_channel(512);
-        let queued = Arc::new(AtomicUsize::new(0));
-        let sink = Sink {
-            data: tx,
-            end: Arc::default(),
-            next_seq: Arc::default(),
-            queued: queued.clone(),
-        };
-        let chunk = 4 * 1024 * 1024;
-        for _ in 0..MAX_ATTACH_BYTES / chunk {
+        let (sink, mut reader) = attachment();
+        let queued = sink.queued.clone();
+        let chunk = 4 * 1024 * 1024 - FRAME_COST;
+        for _ in 0..MAX_ATTACH_BYTES / (chunk + FRAME_COST) {
             assert!(sink.send(vec![0; chunk]));
         }
         assert!(
@@ -619,17 +619,36 @@ mod tests {
             "frame count alone permits huge replay queues"
         );
         assert_eq!(queued.load(Ordering::SeqCst), MAX_ATTACH_BYTES);
-        let mut reader = AttachReader {
-            rx,
-            queued: queued.clone(),
-            buf: vec![],
-            pos: 0,
-        };
         assert_eq!(reader.read(&mut [0]).unwrap(), 1);
-        assert_eq!(queued.load(Ordering::SeqCst), MAX_ATTACH_BYTES - chunk);
+        assert_eq!(
+            queued.load(Ordering::SeqCst),
+            MAX_ATTACH_BYTES - chunk - FRAME_COST
+        );
         assert!(
             sink.send(vec![0; chunk]),
             "consuming a frame releases its queue budget"
         );
+    }
+
+    // A reader that pauses while a new viewer joins (about 16 ms for a 700 KB
+    // replay) must not lose its attachment to a flood of 1 KiB pty reads.
+    #[test]
+    fn a_briefly_stalled_reader_keeps_a_flood_of_small_frames() {
+        let (sink, mut reader) = attachment();
+        for _ in 0..4096 {
+            assert!(
+                sink.send(vec![b'x'; 1024]),
+                "4 MiB of 1 KiB frames ended the attachment"
+            );
+        }
+        let mut out = vec![0; 4096 * 1024];
+        reader.read_exact(&mut out).unwrap();
+        assert_eq!(sink.queued.load(Ordering::SeqCst), 0);
+        // The byte budget still bounds tiny frames, counting their cost.
+        let mut accepted = 0;
+        while sink.send(Vec::new()) {
+            accepted += 1;
+        }
+        assert_eq!(accepted, MAX_ATTACH_BYTES / FRAME_COST);
     }
 }
