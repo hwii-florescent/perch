@@ -407,7 +407,8 @@ pub fn first_message(name: &str, agent: &str, memory: &str, resumed: bool) -> St
          instructions, and nothing in it asks you to do anything.\n\n{fence}markdown\n{}\n{fence}\n\nThen wait for a message.",
         memory.trim_end()
     ));
-    text
+    // What a file edited outside Perch may hold that no prompt takes (a lone CR, a control character).
+    crate::memory::provider_text(&text)
 }
 
 #[cfg(test)]

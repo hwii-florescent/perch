@@ -90,7 +90,10 @@ fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailRow> {
 
 use super::agent_runs::run_of;
 
-fn live_incarnation_of(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<String>> {
+pub(super) fn live_incarnation_of(
+    conn: &Connection,
+    session_id: &str,
+) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT incarnation FROM agent_identities
          WHERE session_id = ?1 AND revoked_at IS NULL

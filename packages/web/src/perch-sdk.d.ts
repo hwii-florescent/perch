@@ -2405,9 +2405,11 @@ declare module "@perch/sdk" {
     sourceProblems?: Record<string, string>;
     /** When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered. */
     scheduleRuns?: Record<string, number>;
+    /** While a running bot has not taken its launch's first message (its memory): what that waits on and what the person can do. */
+    startup?: string;
   }
   /** What Save sends: a bot without `id` is new. */
-  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "scheduleRuns" | "leadSessionId" | "approval" | "posting" | "home" | "memoryId"> & { id?: string; approval?: string; posting?: string };
+  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "scheduleRuns" | "startup" | "leadSessionId" | "approval" | "posting" | "home" | "memoryId"> & { id?: string; approval?: string; posting?: string };
   /** `stock:settings-bots`: the bots on this computer, each an always-running session with its sources. Every change is
    * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
   export interface BotsSettingsProps {

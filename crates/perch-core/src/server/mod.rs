@@ -412,9 +412,6 @@ struct AppState {
     /// Leads a person is stopping together with their sub-sessions: their exit does not promote
     /// the children meanwhile (`sub_sessions::stop_lead`).
     leads_closing_children: Arc<Mutex<HashSet<String>>>,
-    /// Bot leads being given their session's first message: no other mail reaches them before it
-    /// (`server/bots.rs` `start_with`, `agent_mail::pass`).
-    bot_first_messages: Arc<Mutex<HashSet<String>>>,
     /// One lock per bot, held across each change to its lifecycle, sources or tokens
     /// (`server/bots.rs` `bot_lock`).
     bot_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
@@ -678,7 +675,6 @@ pub async fn run(
         snapshot_revision: Arc::new(AtomicU64::new(0)),
         foundation_lock: Arc::new(Mutex::new(())),
         leads_closing_children: Arc::new(Mutex::new(HashSet::new())),
-        bot_first_messages: Arc::new(Mutex::new(HashSet::new())),
         bot_locks: Arc::new(Mutex::new(HashMap::new())),
         worktree_jobs: Arc::new(Mutex::new(HashMap::new())),
         filesystem_services: Arc::new(Mutex::new(HashMap::new())),
@@ -808,6 +804,11 @@ pub async fn run(
     // Mail claimed when the last core stopped may have reached its receiver: never sent again.
     if let Err(error) = state.db.mark_delivering_mail_unconfirmed() {
         tracing::warn!("could not recover mail delivery states: {error}");
+    }
+    // So is a bot lead's first message (`agent_mail::first_message_pass`); one not written yet is written
+    // once its agent is ready, whichever core it is.
+    if let Err(error) = state.db.mark_delivering_bootstraps_unconfirmed() {
+        tracing::warn!("could not recover bots' first messages: {error}");
     }
     // A confirmed exit withdraws the mail still waiting for the process that ended.
     {

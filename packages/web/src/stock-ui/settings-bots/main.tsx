@@ -271,6 +271,7 @@ export default function BotsSettings(props: BotsSettingsProps) {
         {bots?.map((bot) => <SettingRow key={bot.id} testId={`bot-${bot.id}`} title={bot.name}
           description={[projectName(bot.projectId), agentName(bot.agent), connectors(bot)].join(" · ")}>
           {bot.state === "unknown" && <span className={cn(muted, "max-w-[16rem] text-[0.75rem]")} data-testid={`bot-unknown-${bot.id}`}>{UNKNOWN_START}</span>}
+          {bot.startup && <span className={cn(muted, "max-w-[16rem] text-[0.75rem]")} role="status" data-testid={`bot-startup-${bot.id}`}>{bot.startup}</span>}
           <span className={cn("text-[0.75rem]", bot.state === "running" ? "text-green" : "text-subtext-0")} data-testid={`bot-state-${bot.id}`}>{STATE_LABEL[bot.state]}</span>
           {bot.state === "running"
             ? <button type="button" className={small()} disabled={!connected} onClick={() => ask(bot, "stop")}>Stop</button>

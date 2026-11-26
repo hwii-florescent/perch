@@ -164,6 +164,7 @@ fn bot(posting: &str) -> Bot {
         .unwrap();
     let id = db.save_bot(&draft(&project.id, posting)).unwrap();
     db.set_bot_lead(&id, Some("lead")).unwrap();
+    db.bootstrap_delivered_for_tests("lead");
     let bot = db.bot(&id).unwrap().unwrap();
     Bot {
         path,

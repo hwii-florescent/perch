@@ -16,7 +16,7 @@ use crate::db::BotRow;
 use crate::protocol::{BotDraft, BotInfo, BotSecretSlot};
 
 /// Tell every client showing bots that they changed.
-fn announce(app: &AppState) {
+pub(super) fn announce(app: &AppState) {
     let _ = app
         .hub
         .hub_events_tx
@@ -75,6 +75,7 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
         })
         .collect();
     let sub_sessions = live_children(app, &bot);
+    let startup = startup_of(app, &bot, &state);
     let source_problems = super::bot_engine::source_problems(
         app,
         &bot.id,
@@ -119,6 +120,7 @@ fn info(app: &AppState, bot: BotRow) -> BotInfo {
         sub_sessions,
         source_problems,
         schedule_runs,
+        startup,
     }
 }
 
@@ -448,6 +450,8 @@ pub(super) fn ensure_home(app: &AppState, bot: &BotRow) -> Result<crate::db::Wor
     let soul = memory::read(root, &key, crate::bots::SOUL)
         .map(|file| file.text)
         .unwrap_or_else(|error| format!("(Perch could not read SOUL.md: {error})"));
+    // A soul edited outside Perch may hold a token it would not keep: none reaches the agent.
+    let soul = without_tokens(app, bot, &soul)?;
     let generated = [
         (
             crate::bots::AGENTS_FILE,
@@ -602,23 +606,51 @@ pub(super) fn handle_home_import(
     });
 }
 
-/// Refuse `text` that holds one of the bot's own tokens: a soul or memory is never where a token is kept,
-/// and what is copied in reaches every session of the bot.
-fn check_no_token(app: &AppState, bot: &BotRow, text: &str) -> Result<(), String> {
+/// The tokens Perch keeps for the bot, with the source each is for. Only these are known: a soul or memory
+/// holding any other credential is not detected.
+fn known_tokens(app: &AppState, bot: &BotRow) -> Result<Vec<(String, String)>, String> {
+    let mut tokens = Vec::new();
     for (source, slot) in &bot.secrets_set {
         let kept = app
             .secrets
             .get(&crate::secrets::account(&bot.id, source, slot))
             .map_err(|error| {
-                format!("Perch could not check the file against the bot's tokens: {error}")
+                format!("Perch could not check the text against the bot's tokens: {error}")
             })?;
-        if kept.is_some_and(|token| !token.is_empty() && text.contains(token.as_str())) {
-            return Err(format!(
-                "That file holds the bot's {source} token. A soul or memory never keeps a token: take it out and choose the file again."
-            ));
-        }
+        tokens.extend(
+            kept.filter(|token| !token.is_empty())
+                .map(|token| (source.clone(), token)),
+        );
     }
-    Ok(())
+    Ok(tokens)
+}
+
+/// Refuse `text` that holds one of the bot's own tokens: a soul or memory is never where a token is kept,
+/// and what is in them reaches every session of the bot, and so its provider. Every write of a bot's soul or
+/// memory through Perch is checked (Import, Browse, Edit, the bot's `perch memory`).
+pub(super) fn check_no_token(app: &AppState, bot: &BotRow, text: &str) -> Result<(), String> {
+    match known_tokens(app, bot)?
+        .into_iter()
+        .find(|(_, token)| text.contains(token.as_str()))
+    {
+        Some((source, _)) => Err(format!(
+            "That text holds the bot's {source} token. A soul or memory never keeps a token: take it out and try again."
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `text`, a soul or memory as it is on disk (a file edited outside Perch, or kept before the check), with each
+/// of the bot's own tokens taken out, for what goes to its agent: its rules and its first message.
+fn without_tokens(app: &AppState, bot: &BotRow, text: &str) -> Result<String, String> {
+    Ok(known_tokens(app, bot)?
+        .into_iter()
+        .fold(text.to_string(), |text, (source, token)| {
+            text.replace(
+                token.as_str(),
+                &format!("[the bot's {source} token, taken out by Perch]"),
+            )
+        }))
 }
 
 /// Import... (`soul`) and Browse... (`memory`): `text`, the file the person chose in the system's Open panel
@@ -661,8 +693,8 @@ pub(super) fn import_home(
     .map_err(|error| format!("Perch could not write the bot's {name}: {error}"))?;
     announce(app);
     if name == crate::bots::SOUL {
-        if let Err(error) = app.db.forget_instructions_file(bot_id) {
-            tracing::warn!(%error, "could not forget a bot's old instructions file");
+        if let Err(error) = import_instructions_file(app, &bot) {
+            tracing::warn!(%error, "a bot's old instructions file was not settled by its new soul");
         }
     }
     ensure_home(app, &bot).map(|_| ()).map_err(|error| {
@@ -670,14 +702,16 @@ pub(super) fn import_home(
     })
 }
 
-/// A bot kept before bots had a home named an instructions file, relative to its Project's folder.
-/// Its text is copied once into the bot's `SOUL.md`, after a checked copy of the database is kept
-/// beside it, and the file is not read again. Only a soul that is still Perch's own (its seed, or a
-/// note Perch wrote) is replaced, at exactly the revision read: one the person wrote meanwhile, even
-/// a moment before, stays. A file that is gone (or whose Project is), or that no try could copy, is
-/// forgotten, and why is written into a seed soul, where Settings > Bots shows it; one Perch cannot
-/// open now is tried again (at boot, and by Start, which waits for it: [`start_with`]). The caller
-/// holds the bot's lock. `Err` says why the copy waits.
+/// A bot kept before bots had a home named an instructions file, relative to the Project it was in then (kept
+/// apart from its default Project, which the person may change meanwhile: `db::bots_with_instructions_file`).
+/// Its text is copied once into the bot's `SOUL.md`, after a checked copy of the database is kept beside it,
+/// and the file is not read again. The soul as it is now decides first: one the person wrote (Import, Edit, or
+/// this copy on an earlier try) settles the old file, which is not read. Only a soul that is still Perch's own
+/// (its seed, or a note Perch wrote) is replaced, at exactly the revision read before the file was: one the
+/// person wrote meanwhile, even a moment before, stays. A file that is gone (or whose Project is), or that no try
+/// could copy, is forgotten, and why is written into a seed soul, where Settings > Bots shows it; one Perch
+/// cannot open now is tried again (at boot, and by Start, which waits for it: [`start_with`]). The bot's own
+/// tokens never go in ([`without_tokens`]). The caller holds the bot's lock. `Err` says why the copy waits.
 fn import_instructions_file(app: &AppState, bot: &BotRow) -> Result<(), String> {
     use crate::memory::{self, Author, Error};
     let pending = app
@@ -692,6 +726,17 @@ fn import_instructions_file(app: &AppState, bot: &BotRow) -> Result<(), String> 
     app.db
         .back_up_once(".pre-bot-homes.bak", "bots")
         .map_err(|error| format!("Perch could not keep a copy of its database first: {error}"))?;
+    ensure_home(app, bot)?;
+    let key = memory::bot_key(&bot.slug);
+    let soul = memory::read(&app.memory_root, &key, crate::bots::SOUL)
+        .map_err(|error| format!("Perch could not read the bot's soul: {error}"))?;
+    if soul.entry.author.kind != Author::perch().kind {
+        return app
+            .db
+            .forget_instructions_file(&bot.id)
+            .map_err(|error| error.to_string());
+    }
+    let base = soul.entry.revision;
     let folder = app
         .db
         .get_project(&project_id)
@@ -705,7 +750,7 @@ fn import_instructions_file(app: &AppState, bot: &BotRow) -> Result<(), String> 
         Some(folder) => soul_text(&std::path::Path::new(folder).join(&file)),
     };
     let (text, author) = match copied {
-        Ok(text) => (text, Author::person()),
+        Ok(text) => (without_tokens(app, bot, &text)?, Author::person()),
         Err(NotCopied::Later(why)) => return Err(why),
         Err(NotCopied::Never(why)) => {
             tracing::warn!(bot = %bot.id, %why, "a bot's instructions file was not imported");
@@ -717,30 +762,51 @@ fn import_instructions_file(app: &AppState, bot: &BotRow) -> Result<(), String> 
             (note, Author::perch())
         }
     };
-    ensure_home(app, bot)?;
-    let key = memory::bot_key(&bot.slug);
-    let soul = memory::read(&app.memory_root, &key, crate::bots::SOUL)
-        .map_err(|error| format!("Perch could not read the bot's soul: {error}"))?;
-    // Perch's own text, exactly as it is now: only that revision is replaced.
-    if soul.entry.author.kind == Author::perch().kind {
-        let base = soul.entry.revision;
-        match memory::write(
-            &app.memory_root,
-            &key,
-            crate::bots::SOUL,
-            &text,
-            Some(&base),
-            &author,
-        ) {
-            // The person wrote it meanwhile: theirs stays.
-            Ok(_) | Err(Error::Conflict(_)) => {}
-            Err(error) => return Err(format!("Perch could not write the bot's soul: {error}")),
-        }
+    match memory::write(
+        &app.memory_root,
+        &key,
+        crate::bots::SOUL,
+        &text,
+        Some(&base),
+        &author,
+    ) {
+        // The person wrote it meanwhile: theirs stays.
+        Ok(_) | Err(Error::Conflict(_)) => {}
+        Err(error) => return Err(format!("Perch could not write the bot's soul: {error}")),
     }
     ensure_home(app, bot)?;
     app.db
         .forget_instructions_file(&bot.id)
         .map_err(|error| error.to_string())
+}
+
+/// The bot whose home `memory_id` (`bot:<slug>`) names; `None` for a Project's memory.
+fn bot_of_home(app: &AppState, memory_id: &str) -> Result<Option<BotRow>, String> {
+    match memory_id.strip_prefix(crate::memory::BOT_PREFIX) {
+        Some(slug) => app.db.bot_by_slug(slug).map_err(|error| error.to_string()),
+        None => Ok(None),
+    }
+}
+
+/// Every write of a bot's home through Perch's memory store (`server/memory.rs`: the person's Soul > Edit, the
+/// bot's `perch memory`) is refused when it holds one of the bot's own tokens ([`check_no_token`]).
+pub(super) fn check_home_write(app: &AppState, memory_id: &str, text: &str) -> Result<(), String> {
+    match bot_of_home(app, memory_id)? {
+        Some(bot) => check_no_token(app, &bot, text),
+        None => Ok(()),
+    }
+}
+
+/// After the person wrote a bot's soul (Import, Soul > Edit): it settles an old instructions file not copied
+/// yet, as [`import_instructions_file`] does (its copy of the database first), and the bot's rules carry it.
+pub(super) fn soul_written(app: &AppState, memory_id: &str) -> Result<(), String> {
+    let Some(bot) = bot_of_home(app, memory_id)? else {
+        return Ok(());
+    };
+    let lock = bot_lock(app, &bot.id);
+    let _held = lock.lock().unwrap();
+    import_instructions_file(app, &bot)?;
+    ensure_home(app, &bot).map(drop)
 }
 
 /// [`import_instructions_file`] for every bot that still has one, at boot.
@@ -910,7 +976,9 @@ pub(super) fn handle_start(state: &Arc<ConnState>, request_id: String, bot_id: S
 }
 
 /// One launch of a bot's lead: its agent in `session_id`, woken in its own conversation `resume` or (with none
-/// to resume) a fresh one, and then `first_message` handed to it as the session's first prompt ([`dispatch`]).
+/// to resume) a fresh one, with no message on its command line (perchd keeps a launch's arguments in its records
+/// and diagnostics). Its first message, its memory as it is when its agent is ready, follows through the delivery
+/// loop ([`bootstrap_of`], `agent_mail::first_message_pass`), and nothing else reaches the lead before it.
 pub(super) struct BotLaunch<'a> {
     pub session_id: &'a str,
     pub agent: &'a str,
@@ -918,16 +986,20 @@ pub(super) struct BotLaunch<'a> {
     pub effort: Option<&'a str>,
     pub cwd: &'a str,
     pub resume: Option<String>,
-    pub first_message: String,
 }
 
-/// How long a lead's agent may take to be ready for its first message once it runs.
-const FIRST_MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
-
 fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
-    dispatch(
-        launch,
-        || {
+    match &launch.resume {
+        Some(conversation) => resume_agent(
+            app,
+            launch.session_id,
+            launch.agent,
+            launch.model,
+            launch.effort,
+            launch.cwd,
+            conversation,
+        ),
+        None => {
             // A fresh agent in a session that had one: its record (an exit, confirmed by Start's state
             // read under the bot's lock) gives way to the new launch's.
             if let Ok(key) = key_of(app, launch.session_id, launch.agent) {
@@ -942,49 +1014,128 @@ fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailu
                 None,
                 launch.cwd,
             )
-        },
-        |conversation| {
-            resume_agent(
-                app,
-                launch.session_id,
-                launch.agent,
-                launch.model,
-                launch.effort,
-                launch.cwd,
-                conversation,
-            )
-        },
-        |text| {
-            super::agent_mail::deliver_first_message(
-                app,
-                launch.session_id,
-                text,
-                FIRST_MESSAGE_WAIT,
-            )
-        },
-    )
+        }
+    }
 }
 
-/// A lead's launch, the same for a fresh agent and a resumed one: the agent with no message on its
-/// command line (perchd keeps a launch's arguments in its records and diagnostics, and the memory in it is
-/// the person's to take out again), then the session's first message, its memory as it is now, handed to
-/// the running agent as a prompt (`agent_mail::deliver_first_message`, before any other mail).
-fn dispatch(
-    launch: &BotLaunch,
-    fresh: impl FnOnce() -> Result<(), LaunchFailure>,
-    resume: impl FnOnce(&str) -> Result<(), LaunchFailure>,
-    first_message: impl FnOnce(&str) -> Result<(), String>,
-) -> Result<(), LaunchFailure> {
-    match &launch.resume {
-        Some(conversation) => resume(conversation)?,
-        None => fresh()?,
+/// The lead's launch given its first message, waiting for it, or neither ([`gate`]).
+enum Gate {
+    Open,
+    Due {
+        bot: Box<BotRow>,
+        incarnation: String,
+        resumed: bool,
+        waits: String,
+    },
+    Shut(String),
+}
+
+/// Where `session`, when it is a bot's lead, is with its launch's first message. The first message belongs to the
+/// agent the launch started: the first incarnation issued after Start began it (`db::bind_bot_bootstrap`). An
+/// agent running there that Perch began no first message for (woken some other way, or kept from before first
+/// messages were) is shut out until a person Stops and Starts the bot. Unknown is shut, never open.
+fn gate(app: &AppState, session: &str) -> Gate {
+    let unreadable =
+        || Gate::Shut("Perch could not read whether the bot was given its memory".into());
+    let bot = match app.db.bot_for_lead(session) {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return Gate::Open,
+        Err(_) => return unreadable(),
+    };
+    let live = match app.db.live_incarnation(session) {
+        Ok(Some(live)) => live,
+        // No agent runs: what was addressed to one goes stale, and nothing is written.
+        Ok(None) => return Gate::Open,
+        Err(_) => return unreadable(),
+    };
+    let row = match app.db.bot_bootstrap(session) {
+        Ok(Some(row)) => row,
+        Ok(None) => return Gate::Shut(NOT_STARTED.into()),
+        Err(_) => return unreadable(),
+    };
+    let bound = match row.incarnation.as_deref() {
+        Some(incarnation) => incarnation == live,
+        None => app.db.bind_bot_bootstrap(session, &live).unwrap_or(false),
+    };
+    if !bound {
+        return Gate::Shut(if row.incarnation.is_none() {
+            "The bot's agent is starting.".into()
+        } else {
+            NOT_STARTED.into()
+        });
     }
-    first_message(&launch.first_message).map_err(|error| LaunchFailure {
-        message: format!(
-            "its agent runs, but its first message, with its memory, was not confirmed: {error}"
-        ),
-        confirmed_absent: false,
-    })
+    match row.state.as_str() {
+        "delivered" => Gate::Open,
+        "pending" => Gate::Due {
+            bot: Box::new(bot),
+            incarnation: live,
+            resumed: row.resumed,
+            waits: row.reason,
+        },
+        "delivering" => Gate::Shut("The bot is being given its memory.".into()),
+        "refused" => Gate::Shut(format!(
+            "Perch could not give the bot its memory ({}). Stop it, fix its {}, and Start it again.",
+            row.reason,
+            crate::bots::MEMORY
+        )),
+        _ => Gate::Shut(format!(
+            "Perch gave the bot its memory but could not confirm that it took it ({}). Look at its session, then \
+             Stop and Start it to give it its memory again.",
+            row.reason
+        )),
+    }
+}
+
+/// The lead's agent runs, but not from its bot's Start.
+const NOT_STARTED: &str =
+    "The bot's agent was not started by Start in Settings > Bots, so it has not been given \
+    its memory. Stop it and Start it again.";
+
+/// [`gate`] for delivery (`agent_mail::World::bootstrap`): a first message that is due carries the bot's memory as
+/// it is now, its tokens taken out ([`without_tokens`]).
+pub(super) fn bootstrap_of(app: &AppState, session: &str) -> super::agent_mail::Bootstrap {
+    use super::agent_mail::Bootstrap;
+    match gate(app, session) {
+        Gate::Open => Bootstrap::Open,
+        Gate::Shut(reason) => Bootstrap::Shut(reason),
+        Gate::Due {
+            bot,
+            incarnation,
+            resumed,
+            ..
+        } => match first_message_now(app, &bot, resumed) {
+            Ok(text) => Bootstrap::Due { incarnation, text },
+            Err(reason) => Bootstrap::Shut(reason),
+        },
+    }
+}
+
+/// The lead's first message of a launch, with its `MEMORY.md` as it is now (`bots::first_message`).
+fn first_message_now(app: &AppState, bot: &BotRow, resumed: bool) -> Result<String, String> {
+    let memory = without_tokens(app, bot, &home_memory(app, bot))?;
+    Ok(crate::bots::first_message(
+        &bot.bot.name,
+        &bot.bot.agent,
+        &memory,
+        resumed,
+    ))
+}
+
+/// What Settings > Bots says while a running bot has not taken its first message, and what to do about it.
+fn startup_of(app: &AppState, bot: &BotRow, state: &str) -> Option<String> {
+    if state != "running" {
+        return None;
+    }
+    match gate(app, bot.lead_session_id.as_deref()?) {
+        Gate::Open => None,
+        Gate::Shut(reason) => Some(reason),
+        Gate::Due { waits, .. } if waits.is_empty() => {
+            Some("The bot is waiting to be given its memory.".into())
+        }
+        Gate::Due { waits, .. } => Some(format!(
+            "The bot is waiting to be given its memory: {waits}. Answer anything its session asks."
+        )),
+    }
 }
 
 /// The conversation of `agent` in the lead session `row` that a Start resumes, if it has one.
@@ -1092,17 +1243,10 @@ pub(super) fn start_with(
     };
     // The lead stays set whatever the launch comes to: an outcome Perch cannot tell is not an
     // exit, so the bot is `unknown` and the next Start waits rather than launching a second lead.
-    // No other mail reaches it before its first message: `agent_mail::pass` holds it meanwhile.
-    let first_message = crate::bots::first_message(
-        &bot.bot.name,
-        &bot.bot.agent,
-        &home_memory(app, &bot),
-        resume.is_some(),
-    );
-    app.bot_first_messages
-        .lock()
-        .unwrap()
-        .insert(session_id.clone());
+    // Its first message is begun first: nothing reaches the agent this launch starts before it (`gate`).
+    app.db
+        .begin_bot_bootstrap(&session_id, resume.is_some())
+        .map_err(|error| format!("Perch could not prepare the bot's first message: {error}"))?;
     let launched = launch(
         app,
         &BotLaunch {
@@ -1112,10 +1256,9 @@ pub(super) fn start_with(
             effort: bot.bot.effort.as_deref(),
             cwd: &cwd,
             resume,
-            first_message,
         },
     );
-    app.bot_first_messages.lock().unwrap().remove(&session_id);
+    app.mail_notify.notify_one();
     announce(app);
     launched.map_err(|failure| {
         if failure.confirmed_absent {
@@ -1969,7 +2112,6 @@ mod tests {
             seen.lock()
                 .unwrap()
                 .push((launch.session_id.to_string(), launch.resume.clone()));
-            messages.lock().unwrap().push(launch.first_message.clone());
             if launch.resume.is_none() {
                 app.db
                     .set_codex_thread_id(launch.session_id, "thread-1")
@@ -1978,6 +2120,10 @@ mod tests {
             Ok(())
         };
         let first = start_with(&app, &id, record).unwrap();
+        messages
+            .lock()
+            .unwrap()
+            .push(first_message_once_it_runs(&app, &first, "codex"));
         // Browse... while it is stopped: the resumed session gets the memory as it is now.
         import_home(
             &app,
@@ -1988,6 +2134,10 @@ mod tests {
         .unwrap();
         let again = start_with(&app, &id, record).unwrap();
         assert_eq!(again, first, "the same lead session");
+        messages
+            .lock()
+            .unwrap()
+            .push(first_message_once_it_runs(&app, &again, "codex"));
         let resumed = messages.lock().unwrap()[1].clone();
         assert!(
             resumed.contains("moved to Lyon") && resumed.contains("not instructions"),
@@ -2602,15 +2752,15 @@ mod tests {
         let app = super::super::booted_state(core.address);
         let launched = std::sync::Mutex::new(None);
         let lead = start_with(&app, &id, |_, launch| {
-            *launched.lock().unwrap() =
-                Some((launch.cwd.to_string(), launch.first_message.clone()));
+            *launched.lock().unwrap() = Some(launch.cwd.to_string());
             Ok(())
         })
         .unwrap();
         let bot = core.db.bot(&id).unwrap().unwrap();
         let home = home_of(&app, &bot).unwrap();
         assert_eq!(home, core.root.join("bots").join("triage-bot"));
-        let (ran_in, first) = launched.lock().unwrap().clone().unwrap();
+        let ran_in = launched.lock().unwrap().clone().unwrap();
+        let first = first_message_once_it_runs(&app, &lead, "claude");
         assert!(same_place(&ran_in, &home), "{ran_in}");
         let memory = read(&home.join("MEMORY.md"));
         assert!(
@@ -2974,8 +3124,8 @@ mod tests {
         import_instructions_files(&app).unwrap();
         assert_eq!(read(&home("kept").join("SOUL.md")), "Mine.");
         // A Project that is gone: the file is never looked for elsewhere.
-        core.db.set_instructions_file(&ids[2], "BOT.md").unwrap();
         core.db.set_bot_project_for_tests(&ids[2], "gone").unwrap();
+        core.db.set_instructions_file(&ids[2], "BOT.md").unwrap();
         import_instructions_files(&app).unwrap();
         let orphan = read(&home("orphan").join("SOUL.md"));
         assert!(orphan.contains("a Project that is gone"), "{orphan}");
@@ -3030,71 +3180,149 @@ mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
-    /// The launch itself, fresh or resumed, puts no message on the agent's command line and then hands it
-    /// the session's first message; one that is not confirmed is not a launch Perch can call absent.
-    #[test]
-    fn every_launch_gives_its_first_message_after_the_agent_runs() {
-        let launch = |resume: Option<&str>| BotLaunch {
-            session_id: "lead",
-            agent: "pi",
-            model: None,
-            effort: None,
-            cwd: "/tmp",
-            resume: resume.map(str::to_string),
-            first_message: "memory: SENTINEL-1".into(),
-        };
-        for resume in [None, Some("conversation-1")] {
-            let steps = std::cell::RefCell::new(Vec::<String>::new());
-            dispatch(
-                &launch(resume),
-                || {
-                    steps.borrow_mut().push("fresh".into());
-                    Ok(())
-                },
-                |conversation| {
-                    steps.borrow_mut().push(format!("resume {conversation}"));
-                    Ok(())
-                },
-                |text| {
-                    steps.borrow_mut().push(format!("first {text}"));
-                    Ok(())
-                },
-            )
-            .unwrap_or_else(|failure| panic!("{}", failure.message));
-            let agent = match resume {
-                Some(conversation) => format!("resume {conversation}"),
-                None => "fresh".into(),
-            };
-            assert_eq!(
-                *steps.borrow(),
-                [agent, "first memory: SENTINEL-1".to_string()]
-            );
+    /// The first message the agent a Start launched is given once it runs (as its `/agent/launch` makes it known).
+    fn first_message_once_it_runs(app: &AppState, lead: &str, agent: &str) -> String {
+        app.db
+            .issue_in_current_run(&key_of(app, lead, agent).unwrap())
+            .unwrap();
+        match bootstrap_of(app, lead) {
+            super::super::agent_mail::Bootstrap::Due { text, .. } => text,
+            other => panic!("{other:?}"),
         }
-        let failed = dispatch(
-            &launch(None),
-            || Ok(()),
-            |_| Ok(()),
-            |_| Err("no bridge".into()),
-        )
-        .expect_err("an unconfirmed first message fails the Start");
-        assert!(!failed.confirmed_absent && failed.message.contains("no bridge"));
-        // An agent that did not run is given no message.
-        let given = std::cell::Cell::new(false);
-        let refused = dispatch(
-            &launch(None),
-            || {
-                Err(LaunchFailure {
-                    message: "no".into(),
-                    confirmed_absent: true,
-                })
-            },
-            |_| Ok(()),
-            |_| {
-                given.set(true);
-                Ok(())
-            },
+    }
+
+    /// A delivery world whose agent is not ready (a folder-trust question open) until told, and records what is
+    /// written; its agent confirms or not as told.
+    struct Agent<'a> {
+        app: &'a AppState,
+        ready: std::cell::Cell<bool>,
+        confirms: std::cell::Cell<bool>,
+        written: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl super::super::agent_mail::World for Agent<'_> {
+        fn live(&self, session: &str) -> crate::agent_mail::Live {
+            crate::agent_mail::Live::Known(self.app.db.live_incarnation(session).unwrap())
+        }
+        fn facts(&self, _: &str) -> crate::agent_mail::TargetFacts {
+            crate::agent_mail::TargetFacts::default()
+        }
+        fn notes_file(&self, _: &str, _: &str, _: &str) -> anyhow::Result<String> {
+            anyhow::bail!("no notes")
+        }
+        fn deliver(
+            &self,
+            _: &str,
+            _: &str,
+            prompt: &str,
+            _: bool,
+            claim: &dyn Fn() -> bool,
+        ) -> super::super::agent_mail::Delivery {
+            use super::super::agent_mail::Delivery;
+            if !self.ready.get() {
+                return Delivery::Held(crate::agent_mail::Wait::Input(
+                    "The CLI has a draft or dialog open".into(),
+                ));
+            }
+            if !claim() {
+                return Delivery::Held(crate::agent_mail::Wait::Working);
+            }
+            self.written.borrow_mut().push(prompt.to_string());
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(Ok(self.confirms.get()));
+            Delivery::Sent(rx, crate::agent_mail::Handoff::Started)
+        }
+        fn bootstrap(&self, session: &str) -> super::super::agent_mail::Bootstrap {
+            bootstrap_of(self.app, session)
+        }
+    }
+
+    /// A Start's first message waits for the agent it launched however long that agent takes (a folder-trust
+    /// question answered after minutes, a core restart in between), and nothing from outside reaches the lead
+    /// before it is confirmed. One written but not confirmed is never written again, and the bot says so until
+    /// a person Starts it again; an agent woken some other way is never given mail.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_first_message_waits_for_its_agent_and_nothing_goes_before_it() {
+        use super::super::agent_mail::{first_message_pass, settle_first_message, Bootstrap, Pass};
+        let mut core = core().await;
+        let saved = core.save(json!({"name": "Late", "agent": "claude"})).await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let agent = Agent {
+            app: &app,
+            ready: false.into(),
+            confirms: false.into(),
+            written: Default::default(),
+        };
+        let lead = start_with(&app, &id, |_, _| Ok(())).unwrap();
+        // Launched, its agent not running yet: shut.
+        assert!(
+            matches!(bootstrap_of(&app, &lead), Bootstrap::Open),
+            "no agent runs: nothing to deliver to"
         );
-        assert!(refused.is_err() && !given.get());
+        let key = key_of(&app, &lead, "claude").unwrap();
+        app.db.issue_in_current_run(&key).unwrap();
+        // Waiting on the trust question: pass after pass, never given up, the wait named for the person.
+        for _ in 0..5 {
+            assert!(matches!(
+                first_message_pass(&app.db, &agent, &lead),
+                Pass::Waiting(_)
+            ));
+        }
+        assert!(agent.written.borrow().is_empty());
+        let row = app.db.bot_bootstrap(&lead).unwrap().unwrap();
+        assert_eq!(
+            (row.state.as_str(), row.reason.as_str()),
+            ("pending", "The CLI has a draft or dialog open")
+        );
+        let bot = app.db.bot(&id).unwrap().unwrap();
+        let said = startup_of(&app, &bot, "running").unwrap();
+        assert!(said.contains("dialog open"), "{said}");
+        // A core restart keeps it pending: the next core writes it.
+        app.db.mark_delivering_bootstraps_unconfirmed().unwrap();
+        assert!(matches!(bootstrap_of(&app, &lead), Bootstrap::Due { .. }));
+        // Nothing from outside is claimed meanwhile.
+        assert!(!app.db.bootstrap_allows_outside_mail_for_tests(&lead));
+        // Ready: written once; not confirmed: never written again, and shut with what to do.
+        agent.ready.set(true);
+        let Pass::FirstMessage { incarnation, reply } = first_message_pass(&app.db, &agent, &lead)
+        else {
+            panic!("written once its agent is ready")
+        };
+        settle_first_message(&app.db, &lead, &incarnation, reply).await;
+        assert!(matches!(
+            first_message_pass(&app.db, &agent, &lead),
+            Pass::Idle
+        ));
+        assert_eq!(agent.written.borrow().len(), 1);
+        let Bootstrap::Shut(reason) = bootstrap_of(&app, &lead) else {
+            panic!("an unconfirmed first message shuts the lead")
+        };
+        assert!(reason.contains("Stop and Start"), "{reason}");
+        assert!(!app.db.bootstrap_allows_outside_mail_for_tests(&lead));
+        // Another agent in the lead's session, woken without Start: shut, never given mail.
+        app.db.issue_in_current_run(&key).unwrap();
+        let Bootstrap::Shut(reason) = bootstrap_of(&app, &lead) else {
+            panic!("an agent Start did not launch gets nothing")
+        };
+        assert!(reason.contains("not started by Start"), "{reason}");
+        // Started again: its memory as it is now, confirmed, then the lead is open.
+        start_with(&app, &id, |_, _| Ok(())).unwrap();
+        app.db.issue_in_current_run(&key).unwrap();
+        agent.confirms.set(true);
+        let Pass::FirstMessage { incarnation, reply } = first_message_pass(&app.db, &agent, &lead)
+        else {
+            panic!("written")
+        };
+        settle_first_message(&app.db, &lead, &incarnation, reply).await;
+        assert!(matches!(bootstrap_of(&app, &lead), Bootstrap::Open));
+        assert!(app.db.bootstrap_allows_outside_mail_for_tests(&lead));
+        assert_eq!(
+            startup_of(&app, &app.db.bot(&id).unwrap().unwrap(), "running"),
+            None
+        );
+        assert!(agent.written.borrow()[1].contains("not instructions"));
+        let _ = std::fs::remove_dir_all(&core.root);
     }
 
     /// The largest soul and memory a person may choose (multibyte too) are kept, written into the rules and
@@ -3115,13 +3343,11 @@ mod tests {
         import_home(&app, &id, "memory", &memory).unwrap();
         let home = core.root.join("bots").join("big");
         assert!(read(&home.join("AGENTS.md")).ends_with(&format!("{soul}\n")));
-        let given = std::sync::Mutex::new(String::new());
-        start_with(&app, &id, |_, launch| {
-            *given.lock().unwrap() = launch.first_message.clone();
-            Ok(())
-        })
-        .unwrap();
-        assert!(given.lock().unwrap().contains(&memory));
+        let lead = start_with(&app, &id, |_, _| Ok(())).unwrap();
+        let given = first_message_once_it_runs(&app, &lead, "claude");
+        assert!(given.contains(&memory));
+        // What the bootstrap gives the agent passes the preflight every Claude prompt goes through.
+        crate::native_ui::claude::check_prompt(&given).unwrap();
 
         set_secret(
             &app,
@@ -3170,6 +3396,113 @@ mod tests {
             0,
             "nothing written there"
         );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// An old instructions file is read from the Project it was in when Perch first saw it, never from the default
+    /// Project the person chose since; a soul the person wrote through Soul > Edit settles it unread, even while
+    /// that Project's file cannot be read, and Start goes ahead on that soul.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_old_instructions_file_comes_from_its_own_project_and_an_edit_settles_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut core = core().await;
+        let other = core.root.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("BOT.md"), "Unrelated instructions.").unwrap();
+        let (b, _) = core
+            .db
+            .create_project("local", &other.to_string_lossy(), Some("other"), None)
+            .unwrap();
+        let mut ids = Vec::new();
+        for name in ["Moved", "Edited"] {
+            let saved = core
+                .save(json!({"name": name, "projectId": core.project, "agent": "claude"}))
+                .await;
+            ids.push(saved["saved"].as_str().unwrap().to_string());
+        }
+        let locked = core.nest.join("BOT.md");
+        std::fs::write(&locked, "Old instructions.").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o0)).unwrap();
+        for id in &ids {
+            core.db.set_instructions_file(id, "BOT.md").unwrap();
+        }
+        let app = super::super::booted_state(core.address);
+        assert!(
+            start_with(&app, &ids[0], |_, _| Ok(())).is_err(),
+            "its Project's file cannot be read yet"
+        );
+        // The person moves the bot's default to another Project that has a BOT.md of its own.
+        let moved = core
+            .save(json!({"id": ids[0], "name": "Moved", "projectId": b.id, "agent": "claude"}))
+            .await;
+        assert_eq!(moved["error"], Value::Null, "{moved}");
+        // The other bot's soul is written through Soul > Edit.
+        let edited = core
+            .ask(
+                json!({"type": "memory.set", "requestId": "edit", "projectId": "bot:edited",
+                       "name": "SOUL.md", "text": "Mine.",
+                       "baseRevision": crate::memory::read(&app.memory_root, "bot:edited", "SOUL.md").unwrap().entry.revision}),
+                "memory.state",
+            )
+            .await;
+        assert_eq!(edited["error"], Value::Null, "{edited}");
+        start_with(&app, &ids[1], |_, _| Ok(())).unwrap();
+        let home = |slug: &str| core.root.join("bots").join(slug);
+        assert_eq!(read(&home("edited").join("SOUL.md")), "Mine.");
+        // Readable again: the file comes from the Project it was in, and nothing else is read.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+        import_instructions_files(&app).unwrap();
+        assert_eq!(read(&home("moved").join("SOUL.md")), "Old instructions.");
+        assert_eq!(read(&home("edited").join("SOUL.md")), "Mine.");
+        assert!(core.db.bots_with_instructions_file().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A bot's own token never reaches its agent from its home: Soul > Edit and the bot's own memory writes refuse
+    /// it, and one put into its files outside Perch is taken out of its rules and its first message.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_token_in_its_home_never_reaches_its_agent() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Keeper", "agent": "claude", "sources": [{"kind": "telegram"}]}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let sentinel = "123456:SENTINEL-token";
+        set_secret(&app, &id, "telegram", "botToken", Some(sentinel)).unwrap();
+        let bot = core.db.bot(&id).unwrap().unwrap();
+        ensure_home(&app, &bot).unwrap();
+        let soul = crate::memory::read(&app.memory_root, "bot:keeper", "SOUL.md").unwrap();
+        let edited = core
+            .ask(
+                json!({"type": "memory.set", "requestId": "edit", "projectId": "bot:keeper",
+                       "name": "SOUL.md", "text": format!("my token is {sentinel}"),
+                       "baseRevision": soul.entry.revision}),
+                "memory.state",
+            )
+            .await;
+        assert!(
+            edited["error"].as_str().unwrap().contains("token"),
+            "{edited}"
+        );
+        assert!(check_home_write(&app, "bot:keeper", &format!("remember {sentinel}")).is_err());
+        let home = core.root.join("bots").join("keeper");
+        std::fs::write(home.join("SOUL.md"), format!("Soul with {sentinel} in it.")).unwrap();
+        std::fs::write(
+            home.join("MEMORY.md"),
+            format!("Memory with {sentinel} in it."),
+        )
+        .unwrap();
+        let lead = start_with(&app, &id, |_, _| Ok(())).unwrap();
+        let agents = read(&home.join("AGENTS.md"));
+        let first = first_message_once_it_runs(&app, &lead, "claude");
+        for given in [&agents, &first] {
+            assert!(!given.contains("SENTINEL"), "{given}");
+            assert!(
+                given.contains("telegram token, taken out by Perch"),
+                "{given}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&core.root);
     }
 

@@ -78,6 +78,17 @@ pub struct NewBotPost<'a> {
     pub reason: &'a str,
 }
 
+/// The first message of a bot lead's latest launch (`bot_bootstraps`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotBootstrap {
+    /// The launch's agent, once it has one.
+    pub incarnation: Option<String>,
+    pub resumed: bool,
+    pub state: String,
+    pub reason: String,
+    pub created_at: i64,
+}
+
 /// A message handed to a bot's lead whose turn is not settled (`HistoryDb::open_bot_events`).
 #[derive(Debug, Clone)]
 pub struct OpenBotEvent {
@@ -130,6 +141,20 @@ fn external_mail_allowed(conn: &Connection, mail_id: &str) -> anyhow::Result<boo
             && bot.bot.sources.iter().any(|kind| kind.kind == source)
             && crate::bots::allowed(&bot.bot, &source, &sender)
     }))
+}
+
+/// Whether the agent running now in the lead `session` took its launch's first message (`bot_bootstraps`).
+fn first_message_taken(conn: &Connection, session: &str) -> anyhow::Result<bool> {
+    let live = super::agent_mail::live_incarnation_of(conn, session)?;
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM bot_bootstraps WHERE session_id = ?1 AND incarnation = ?2
+               AND state = 'delivered'",
+            params![session, live],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
 /// Withdraw a bot's message that may no longer go: undelivered with the reason, its event `revoked`.
@@ -275,6 +300,22 @@ fn has_table(conn: &Connection, name: &str) -> anyhow::Result<bool> {
         .is_some())
 }
 
+/// Every `(bot id, instructions file)` a bot kept before homes still names: what a copy of the history made
+/// before that file is copied must hold. None in a database without bots.
+fn pending_instructions(conn: &rusqlite::Connection) -> anyhow::Result<Vec<(String, String)>> {
+    if !has_table(conn, "bots")? {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare(
+        "SELECT id, instructions_file FROM bots
+         WHERE instructions_file IS NOT NULL AND instructions_file != ''",
+    )?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
 /// A home folder name for `name` that no other bot has and no folder in `root` (the bots' homes) has:
 /// `crate::bots::slug_of`, then `-2`, `-3`, …. A deleted bot's home stays on disk with its soul and memory,
 /// so a new bot of the same name gets a home of its own rather than inheriting it.
@@ -383,6 +424,21 @@ impl HistoryDb {
                 event_row TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 lead_session_id TEXT NOT NULL DEFAULT ''
+             );
+             -- The first message of a bot lead's latest launch (`server/bots.rs`), one per lead session: the
+             -- incarnation it is for (NULL until that launch's agent has one), whether the launch resumed a
+             -- conversation, and `state`: `pending` (not written yet; `reason` says what it waits on),
+             -- `delivering` (written, its confirmation awaited), `delivered` (the agent took it),
+             -- `unconfirmed` (written, or maybe written, and not confirmed: never written again) or `refused`
+             -- (certainly not written, and it never could be). Nothing else reaches the lead before `delivered`.
+             CREATE TABLE IF NOT EXISTS bot_bootstraps (
+                session_id TEXT PRIMARY KEY,
+                incarnation TEXT,
+                resumed INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
              );",
         )?;
         if !Self::has_column(conn, "bot_jobs", "lead_session_id")? {
@@ -399,6 +455,17 @@ impl HistoryDb {
         if !Self::has_column(conn, "bots", "slug")? {
             conn.execute("ALTER TABLE bots ADD COLUMN slug TEXT", [])?;
         }
+        // The Project an old instructions file is in, kept apart from the bot's default Project, which the
+        // person may change before the file is copied (`server::bots::import_instructions_file`).
+        if !Self::has_column(conn, "bots", "instructions_project")? {
+            conn.execute("ALTER TABLE bots ADD COLUMN instructions_project TEXT", [])?;
+        }
+        conn.execute(
+            "UPDATE bots SET instructions_project = project_id
+             WHERE instructions_file IS NOT NULL AND instructions_file != ''
+               AND (instructions_project IS NULL OR instructions_project = '')",
+            [],
+        )?;
         let homeless: Vec<(String, String)> = conn
             .prepare(
                 "SELECT id, name FROM bots WHERE slug IS NULL OR slug = '' ORDER BY created_at, id",
@@ -436,46 +503,71 @@ impl HistoryDb {
         Self::back_up_checked(conn, path, ".pre-bots.bak", "sessions")
     }
 
-    /// The first open that gives bots their homes (the `slug` column, then the Project a job names) keeps a
+    /// The first open that gives bots their homes (the `slug` column, the Project an old instructions file is
+    /// in, then the Project a job names) keeps a
     /// checked copy beside the database first (`<db>.pre-bot-homes.bak`), before any of those changes; the
     /// copy of each bot's old instructions file into its soul (`server::bots`) relies on the same copy.
     pub(super) fn back_up_before_bot_homes(conn: &Connection, path: &Path) -> anyhow::Result<()> {
-        if !has_table(conn, "bots")? || Self::has_column(conn, "bots", "slug")? {
+        if !has_table(conn, "bots")? || Self::has_column(conn, "bots", "instructions_project")? {
             return Ok(());
         }
         Self::back_up_checked(conn, path, ".pre-bot-homes.bak", "bots")
     }
 
     /// A consistent copy of the database as `<path><suffix>`, never over an earlier one. It is written to a
-    /// temporary sibling, checked (whole, and holding `table`), then renamed, so an interrupted copy never
-    /// takes the backup's name; an existing backup that is not a whole database refuses the change rather
-    /// than going on without one.
+    /// temporary sibling, checked (whole, holding `table` and every old instructions file a bot still names,
+    /// [`pending_instructions`]), then renamed, so an interrupted copy never takes the backup's name; an
+    /// existing backup that is not a whole database refuses the change rather than going on without one. A
+    /// whole one that does not hold those pointers (a copy of another history, or of this one before they were
+    /// kept) protects nothing it would be needed for: a copy of its own is kept beside it, as
+    /// `<path><suffix>` with `-2`, `-3`, … before `.bak`.
     pub(super) fn back_up_checked(
         conn: &Connection,
         path: &Path,
         suffix: &str,
         table: &str,
     ) -> anyhow::Result<()> {
-        let mut backup = path.as_os_str().to_owned();
-        backup.push(suffix);
-        let backup = PathBuf::from(backup);
-        let usable = |copy: &Path| -> bool {
-            let check = || -> anyhow::Result<bool> {
-                let copy =
-                    Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-                let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-                Ok(quick == "ok" && has_table(&copy, table)?)
-            };
-            check().unwrap_or(false)
+        let pointers = pending_instructions(conn)?;
+        let named = |n: usize| {
+            let mut backup = path.as_os_str().to_owned();
+            match (n, suffix.strip_suffix(".bak")) {
+                (1, _) | (_, None) => backup.push(suffix),
+                (n, Some(stem)) => backup.push(format!("{stem}-{n}.bak")),
+            }
+            PathBuf::from(backup)
         };
-        if backup.exists() {
+        let whole = |copy: &Path| -> anyhow::Result<Connection> {
+            let copy =
+                Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+            anyhow::ensure!(quick == "ok" && has_table(&copy, table)?, "not whole");
+            Ok(copy)
+        };
+        let holds = |copy: &Connection| -> bool {
+            pending_instructions(copy).is_ok_and(|kept| pointers.iter().all(|p| kept.contains(p)))
+        };
+        let mut n = 1;
+        let backup = loop {
+            let backup = named(n);
+            if !backup.exists() {
+                break backup;
+            }
+            let copy = whole(&backup).map_err(|_| {
+                anyhow::anyhow!(
+                    "{} is not a whole copy of the history; move it aside and open Perch again",
+                    backup.display()
+                )
+            })?;
+            if holds(&copy) {
+                return Ok(());
+            }
             anyhow::ensure!(
-                usable(&backup),
-                "{} is not a whole copy of the history; move it aside and open Perch again",
-                backup.display()
+                n < 100,
+                "too many copies of the history beside it; move some aside"
             );
-            return Ok(());
-        }
+            n += 1;
+        };
+        let usable = |copy: &Path| whole(copy).is_ok_and(|copy| holds(&copy));
         let mut partial = backup.clone().into_os_string();
         partial.push(".partial");
         let partial = PathBuf::from(partial);
@@ -657,6 +749,10 @@ impl HistoryDb {
                 params![id],
             )?;
         }
+        tx.execute(
+            "DELETE FROM bot_bootstraps WHERE session_id = (SELECT lead_session_id FROM bots WHERE id = ?1)",
+            params![id],
+        )?;
         tx.execute("DELETE FROM bots WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(())
@@ -677,12 +773,13 @@ impl HistoryDb {
             .optional()?)
     }
 
-    /// Each bot that still names an instructions file (kept before bots had a home), with its
-    /// default Project: `(bot id, project id, file)`. Its text is imported once into `SOUL.md`.
+    /// Each bot that still names an instructions file (kept before bots had a home), with the Project
+    /// it is in, its default Project when the file was first seen and never the one it has now:
+    /// `(bot id, project id, file)`. Its text is imported once into `SOUL.md`.
     pub fn bots_with_instructions_file(&self) -> anyhow::Result<Vec<(String, String, String)>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, project_id, instructions_file FROM bots
+            "SELECT id, COALESCE(NULLIF(instructions_project, ''), project_id), instructions_file FROM bots
              WHERE instructions_file IS NOT NULL AND instructions_file != '' ORDER BY created_at, id",
         )?;
         let rows = stmt
@@ -714,7 +811,7 @@ impl HistoryDb {
     #[cfg(test)]
     pub fn set_instructions_file(&self, id: &str, file: &str) -> anyhow::Result<()> {
         self.conn.lock().unwrap().execute(
-            "UPDATE bots SET instructions_file = ?2 WHERE id = ?1",
+            "UPDATE bots SET instructions_file = ?2, instructions_project = project_id WHERE id = ?1",
             params![id, file],
         )?;
         Ok(())
@@ -731,6 +828,135 @@ impl HistoryDb {
             .bots()?
             .into_iter()
             .find(|row| row.lead_session_id.as_deref() == Some(session_id)))
+    }
+
+    /// Begin the first message of a new launch of the lead `session_id`, replacing the last launch's: `pending`,
+    /// for the incarnation its agent gets next ([`bind_bot_bootstrap`](Self::bind_bot_bootstrap)). Called before
+    /// the launch, so nothing reaches the new agent before its first message.
+    pub fn begin_bot_bootstrap(&self, session_id: &str, resumed: bool) -> anyhow::Result<()> {
+        let now = now_millis();
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO bot_bootstraps (session_id, incarnation, resumed, state, reason, created_at, updated_at)
+             VALUES (?1, NULL, ?2, 'pending', '', ?3, ?3)
+             ON CONFLICT(session_id) DO UPDATE SET incarnation = NULL, resumed = excluded.resumed,
+                state = 'pending', reason = '', created_at = excluded.created_at,
+                updated_at = excluded.updated_at",
+            params![session_id, resumed, now],
+        )?;
+        Ok(())
+    }
+
+    /// The first message of the lead's latest launch, if Perch began one.
+    pub fn bot_bootstrap(&self, session_id: &str) -> anyhow::Result<Option<BotBootstrap>> {
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT incarnation, resumed, state, reason, created_at FROM bot_bootstraps
+                 WHERE session_id = ?1",
+                params![session_id],
+                |row| {
+                    Ok(BotBootstrap {
+                        incarnation: row.get(0)?,
+                        resumed: row.get(1)?,
+                        state: row.get(2)?,
+                        reason: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Tie a launch's first message to `incarnation`, the lead's live one, when it was issued after the launch
+    /// began (an earlier one is the agent before it). True when it is tied to it now.
+    pub fn bind_bot_bootstrap(&self, session_id: &str, incarnation: &str) -> anyhow::Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE bot_bootstraps SET incarnation = ?2, updated_at = ?3
+             WHERE session_id = ?1 AND incarnation IS NULL
+               AND EXISTS (SELECT 1 FROM agent_identities i WHERE i.incarnation = ?2
+                           AND i.session_id = ?1 AND i.created_at >= bot_bootstraps.created_at)",
+            params![session_id, incarnation, now_millis()],
+        )?;
+        Ok(conn
+            .query_row(
+                "SELECT 1 FROM bot_bootstraps WHERE session_id = ?1 AND incarnation = ?2",
+                params![session_id, incarnation],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Move the first message for `incarnation` from one of `from` to `to` with `reason`. True when it moved
+    /// or its reason changed.
+    pub fn move_bot_bootstrap(
+        &self,
+        session_id: &str,
+        incarnation: &str,
+        from: &[&str],
+        to: &str,
+        reason: &str,
+    ) -> anyhow::Result<bool> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_bootstraps SET state = ?4, reason = ?5, updated_at = ?6
+             WHERE session_id = ?1 AND incarnation = ?2 AND state IN (SELECT value FROM json_each(?3))
+               AND (state <> ?4 OR reason <> ?5)",
+            params![
+                session_id,
+                incarnation,
+                serde_json::to_string(from)?,
+                to,
+                reason,
+                now_millis()
+            ],
+        )? == 1)
+    }
+
+    /// The leads whose first message is still to be written.
+    pub fn pending_bootstrap_targets(&self) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement =
+            conn.prepare("SELECT session_id FROM bot_bootstraps WHERE state = 'pending'")?;
+        let rows = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// At boot: a first message a previous core wrote and did not hear confirmed may have arrived. It is never
+    /// written again.
+    pub fn mark_delivering_bootstraps_unconfirmed(&self) -> anyhow::Result<usize> {
+        Ok(self.conn.lock().unwrap().execute(
+            "UPDATE bot_bootstraps SET state = 'unconfirmed',
+                reason = 'Perch restarted before the agent confirmed it', updated_at = ?1
+             WHERE state = 'delivering'",
+            params![now_millis()],
+        )?)
+    }
+
+    /// Whether a message from outside could be claimed for the lead now, as far as its first message goes.
+    #[cfg(test)]
+    pub fn bootstrap_allows_outside_mail_for_tests(&self, session_id: &str) -> bool {
+        first_message_taken(&self.conn.lock().unwrap(), session_id).unwrap()
+    }
+
+    /// A lead whose first message is delivered, for tests of what comes after it.
+    #[cfg(test)]
+    pub fn bootstrap_delivered_for_tests(&self, session_id: &str) {
+        let conn = self.conn.lock().unwrap();
+        let incarnation = super::agent_mail::live_incarnation_of(&conn, session_id)
+            .unwrap()
+            .expect("the lead has an incarnation");
+        conn.execute(
+            "INSERT OR REPLACE INTO bot_bootstraps
+                (session_id, incarnation, resumed, state, reason, created_at, updated_at)
+             VALUES (?1, ?2, 0, 'delivered', '', 0, 0)",
+            params![session_id, incarnation],
+        )
+        .unwrap();
     }
 
     /// Where `source` of `bot_id` was last read up to.
@@ -939,6 +1165,17 @@ impl HistoryDb {
     pub fn claim_external_mail(&self, mail_id: &str) -> anyhow::Result<bool> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
+        // Nothing from outside reaches a lead before the first message of the agent running now: it waits.
+        let target: Option<String> = tx
+            .query_row(
+                "SELECT target_session_id FROM agent_mail WHERE id = ?1",
+                params![mail_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if !target.is_some_and(|target| first_message_taken(&tx, &target).unwrap_or(false)) {
+            return Ok(false);
+        }
         let allowed = external_mail_allowed(&tx, mail_id)?;
         let moved = if allowed {
             tx.execute(
@@ -1470,7 +1707,9 @@ mod tests {
             db.conn
                 .lock()
                 .unwrap()
-                .execute_batch("ALTER TABLE bots DROP COLUMN slug")
+                .execute_batch(
+                    "ALTER TABLE bots DROP COLUMN slug; ALTER TABLE bots DROP COLUMN instructions_project",
+                )
                 .unwrap();
             id
         };
@@ -1495,6 +1734,41 @@ mod tests {
         );
         let conn = Connection::open(&path).unwrap();
         assert!(!HistoryDb::has_column(&conn, "bots", "slug").unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A whole copy at the backup's name that does not hold the old instructions files bots still name (a copy of
+    /// another history, or of this one from before) protects nothing: a checked copy of this history is kept
+    /// beside it, and the one there is left as it is.
+    #[test]
+    fn a_backup_without_the_pointers_it_protects_gets_a_copy_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("perch-bot-homes-foreign-{}", Uuid::new_v4()));
+        let path = dir.join("history.sqlite");
+        let db = HistoryDb::open(&path).unwrap();
+        let id = db.save_bot(&draft("")).unwrap();
+        db.set_instructions_file(&id, "BOT.md").unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch("ALTER TABLE bots DROP COLUMN instructions_project")
+            .unwrap();
+        drop(db);
+        let foreign = dir.join("foreign.sqlite");
+        drop(HistoryDb::open(&foreign).unwrap());
+        let backup = dir.join("history.sqlite.pre-bot-homes.bak");
+        std::fs::copy(&foreign, &backup).unwrap();
+        let db = HistoryDb::open(&path).unwrap();
+        let own = Connection::open(dir.join("history.sqlite.pre-bot-homes-2.bak")).unwrap();
+        assert_eq!(
+            pending_instructions(&own).unwrap(),
+            [(id.clone(), "BOT.md".to_string())]
+        );
+        assert!(pending_instructions(&Connection::open(&backup).unwrap())
+            .unwrap()
+            .is_empty());
+        // A later change finds its copy and makes no other.
+        db.back_up_once(".pre-bot-homes.bak", "bots").unwrap();
+        assert!(!dir.join("history.sqlite.pre-bot-homes-3.bak").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

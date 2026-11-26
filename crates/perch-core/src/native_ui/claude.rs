@@ -1010,19 +1010,25 @@ pub(super) fn example_placeholder(row: &str, on_cursor_row: bool, cursor_col: us
         && !inner.chars().any(char::is_control)
 }
 
+/// Whether `prompt` can be pasted into a CLI at all: no terminal control character but a newline or a tab. A
+/// refusal is about the text, so trying again never changes it.
+pub fn check_prompt(prompt: &str) -> anyhow::Result<()> {
+    ensure!(
+        !prompt
+            .chars()
+            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t'),
+        "A CLI prompt cannot contain terminal control characters"
+    );
+    Ok(())
+}
+
 /// Run only while the runtime's existing input authority is held. The capture
 /// is a preflight, never an acknowledgement; native hooks confirm acceptance.
 pub fn prepare_input(key: &AgentKey, prompt: Option<&str>) -> anyhow::Result<Option<String>> {
     if key.agent_id != "claude" {
         return Ok(None);
     }
-    ensure!(
-        !prompt
-            .unwrap_or_default()
-            .chars()
-            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t'),
-        "A CLI prompt cannot contain terminal control characters"
-    );
+    check_prompt(prompt.unwrap_or_default())?;
     let terminal = crate::shell_integration::pty_key(key);
     let client = crate::daemon::client().context("CLI prompt is unavailable")?;
     let session = client
@@ -1104,7 +1110,10 @@ fn submitted(event: &Value, payload: &Value) -> bool {
     }
     let picture = |line: &str| {
         let line = line.trim();
-        let ext = line.rsplit_once('.').map_or("", |(_, ext)| ext).to_ascii_lowercase();
+        let ext = line
+            .rsplit_once('.')
+            .map_or("", |(_, ext)| ext)
+            .to_ascii_lowercase();
         line.starts_with('/') && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
     };
     sent.lines().any(picture)
@@ -1739,7 +1748,10 @@ mod tests {
             "the file that is no picture must still be there"
         );
         assert!(
-            !submitted(&reported("What colour is it?\n/Users/me/.perch/uploads/s1/notes.txt"), &payload),
+            !submitted(
+                &reported("What colour is it?\n/Users/me/.perch/uploads/s1/notes.txt"),
+                &payload
+            ),
             "without a chip the picture went nowhere"
         );
     }

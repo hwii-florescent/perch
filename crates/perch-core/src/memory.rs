@@ -161,18 +161,40 @@ pub fn check_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The text a memory file may hold, normalised (CRLF to LF), or why not.
+/// The line endings a provider's prompt takes: CRLF and a lone CR (old Mac files) as LF.
+fn with_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Whether `c` can go into an agent's prompt as it is (`native_ui::claude::check_prompt`): every character but
+/// a terminal control, other than a newline or a tab.
+fn prompt_safe(c: char) -> bool {
+    !c.is_control() || matches!(c, '\n' | '\t')
+}
+
+/// `text` as it can be put into an agent's prompt: the line endings of [`check_text`], and any other control
+/// character, which a file edited outside Perch may hold, as U+FFFD. The file itself is not changed.
+pub fn provider_text(text: &str) -> String {
+    with_lf(text)
+        .chars()
+        .map(|c| if prompt_safe(c) { c } else { '\u{fffd}' })
+        .collect()
+}
+
+/// The text a memory file may hold, normalised (CRLF and a lone CR to LF), or why not: what it keeps can be
+/// put into an agent's prompt as it is ([`provider_text`] changes nothing in it).
 pub(crate) fn check_text(text: &str) -> Result<String, Error> {
-    let text = text.replace("\r\n", "\n");
+    let text = with_lf(text);
     if text.trim().is_empty() {
         return Err(Error::Invalid(
             "a memory file needs text; delete the file to remove it".into(),
         ));
     }
-    if text.contains('\0') {
-        return Err(Error::Invalid(
-            "a memory file cannot contain NUL characters".into(),
-        ));
+    if let Some(c) = text.chars().find(|c| !prompt_safe(*c)) {
+        return Err(Error::Invalid(format!(
+            "a memory file cannot contain control characters (it has U+{:04X}); only line breaks and tabs",
+            c as u32
+        )));
     }
     if text.chars().count() > MAX_CHARS {
         return Err(Error::Invalid(format!(
@@ -644,6 +666,34 @@ mod tests {
 
     fn put(root: &Root, name: &str, text: &str, base: Option<&str>) -> Result<Entry, Error> {
         write(&root.0, "proj-1", name, text, base, &Author::person())
+    }
+
+    /// What a memory file keeps (old Mac line endings too, the largest multibyte text), and what any file found on
+    /// disk becomes in a bot's first message, passes the preflight every Claude prompt goes through; a control
+    /// character no prompt takes is refused when it is kept.
+    #[test]
+    fn every_kept_or_found_memory_goes_into_a_prompt() {
+        use crate::bots::first_message;
+        use crate::native_ui::claude::check_prompt;
+        let kept = check_text("# Memory\r2026-11-26: an old Mac line\r\nnext").unwrap();
+        assert_eq!(kept, "# Memory\n2026-11-26: an old Mac line\nnext");
+        check_prompt(&first_message("Bot", "claude", &kept, false)).unwrap();
+        assert!(check_text("red \u{1b}[31m").is_err());
+        let most = "ü".repeat(MAX_CHARS);
+        check_prompt(&first_message(
+            "Bot",
+            "claude",
+            &check_text(&most).unwrap(),
+            false,
+        ))
+        .unwrap();
+        let found = "line\rnext\u{1b}[2J\u{7}\u{85}end";
+        let given = first_message("Bot", "claude", found, true);
+        check_prompt(&given).unwrap();
+        assert!(
+            given.contains("line\nnext") && given.contains("end"),
+            "{given}"
+        );
     }
 
     #[test]

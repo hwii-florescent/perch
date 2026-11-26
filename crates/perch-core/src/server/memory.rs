@@ -104,6 +104,9 @@ fn set_message(
     let outcome = check_local(app, &project_id)
         .and_then(|()| may_change(&project_id, Some(&name), true))
         .and_then(|()| {
+            super::bots::check_home_write(app, &project_id, text).map_err(Error::Invalid)
+        })
+        .and_then(|()| {
             memory::write(
                 &app.memory_root,
                 &project_id,
@@ -114,6 +117,12 @@ fn set_message(
             )
             .map(drop)
         });
+    // A soul the person wrote here counts as Import's does.
+    if outcome.is_ok() && name == crate::bots::SOUL {
+        if let Err(error) = super::bots::soul_written(app, &project_id) {
+            tracing::warn!(%error, "a bot's new soul was kept but not settled");
+        }
+    }
     state_message(app, request_id, project_id, Some(name), outcome)
 }
 
@@ -309,12 +318,15 @@ pub(super) fn agent_write(
 ) -> Result<Value, Failure> {
     let project_id = caller_project(app, caller)?;
     may_change(&project_id, Some(name_of(body)?), false).map_err(failure)?;
+    let text = body["text"].as_str().unwrap_or_default();
+    super::bots::check_home_write(app, &project_id, text)
+        .map_err(|error| failure(Error::Invalid(error)))?;
     let label = super::agent_mail::sender_label(app, &caller.session_id, &caller.provider_id);
     let entry = memory::write(
         &app.memory_root,
         &project_id,
         name_of(body)?,
-        body["text"].as_str().unwrap_or_default(),
+        text,
         body["base"].as_str().filter(|base| !base.is_empty()),
         &Author::agent(&caller.session_id, &label),
     )

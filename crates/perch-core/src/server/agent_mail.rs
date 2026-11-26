@@ -321,11 +321,23 @@ pub(super) trait World {
         start_only: bool,
         claim: &dyn Fn() -> bool,
     ) -> Delivery;
-    /// Whether the receiver, a bot's lead, is being given its session's first message, which nothing
-    /// goes ahead of (`deliver_first_message`).
-    fn first_message_pending(&self, _session: &str) -> bool {
-        false
+    /// Where the receiver, when it is a bot's lead, is with its launch's first message, which nothing goes
+    /// ahead of ([`first_message_pass`]).
+    fn bootstrap(&self, _session: &str) -> Bootstrap {
+        Bootstrap::Open
     }
+}
+
+/// A bot lead's first message of its launch (`server/bots.rs`: its memory as it is now), as delivery sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Bootstrap {
+    /// Not a bot's lead, or the agent running now took its first message: mail goes as usual.
+    Open,
+    /// Its first message is to be written now, as `text`, to the agent `incarnation`; nothing goes first.
+    Due { incarnation: String, text: String },
+    /// Nothing reaches it, for this reason: its first message is not written yet, or not confirmed, or the
+    /// agent running now was not started with one.
+    Shut(String),
 }
 
 pub(super) enum Pass {
@@ -335,6 +347,11 @@ pub(super) enum Pass {
     Waiting(String),
     Sent {
         ids: Vec<String>,
+        reply: oneshot::Receiver<Result<bool, String>>,
+    },
+    /// A bot lead's first message went to the agent `incarnation`: this answers whether it took it.
+    FirstMessage {
+        incarnation: String,
         reply: oneshot::Receiver<Result<bool, String>>,
     },
 }
@@ -377,9 +394,13 @@ pub(super) fn pass(db: &HistoryDb, world: &dyn World, target: &str, now_ms: i64)
     let Some(first) = owed.first() else {
         return Pass::Idle;
     };
-    // A bot's lead is reading its session's first message, its memory: nothing goes ahead of it.
-    if world.first_message_pending(target) {
-        let reason = "the bot is reading its first message".to_string();
+    // A bot's lead takes its launch's first message, its memory, before anything else.
+    let shut = match world.bootstrap(target) {
+        Bootstrap::Open => None,
+        Bootstrap::Due { .. } => Some("the bot has not been given its memory yet".to_string()),
+        Bootstrap::Shut(reason) => Some(reason),
+    };
+    if let Some(reason) = shut {
         let _ = db.set_mail_wait(&all_ids, &reason);
         return Pass::Waiting(reason);
     }
@@ -582,8 +603,8 @@ fn mail_client() -> Result<ClientIdentity, String> {
 }
 
 impl World for AppWorld<'_> {
-    fn first_message_pending(&self, session: &str) -> bool {
-        self.0.bot_first_messages.lock().unwrap().contains(session)
+    fn bootstrap(&self, session: &str) -> Bootstrap {
+        super::bots::bootstrap_of(self.0, session)
     }
 
     fn live(&self, session: &str) -> Live {
@@ -694,43 +715,62 @@ impl World for AppWorld<'_> {
     }
 }
 
-/// Hand a bot's lead its session's first message (`server/bots.rs`): once its agent is idle and ready, the
-/// same verified hand-over an idle receiver's message gets ([`deliver_native`]), tried again while it is not
-/// ready yet for at most `within`, then the agent's confirmation waited for. Written at most once. Blocking.
-pub(super) fn deliver_first_message(
-    app: &AppState,
-    session: &str,
-    text: &str,
-    within: Duration,
-) -> Result<(), String> {
-    use std::time::Instant;
-    use tokio::sync::oneshot::error::TryRecvError;
-    let world = AppWorld(app);
-    let id = Uuid::new_v4().to_string();
-    let deadline = Instant::now() + within;
-    let mut reply = loop {
-        match world.deliver(session, &id, text, true, &|| true) {
-            Delivery::Sent(reply, _) => break reply,
-            Delivery::Failed(error) => return Err(error),
-            Delivery::Held(wait) if Instant::now() >= deadline => return Err(wait.reason()),
-            Delivery::NotSent(reason) if Instant::now() >= deadline => return Err(reason),
-            Delivery::Held(_) | Delivery::NotSent(_) => {
-                std::thread::sleep(Duration::from_millis(250))
-            }
-        }
+/// Write a bot lead's first message (`server/bots.rs`), when it is [`Bootstrap::Due`]: the same verified hand-over
+/// an idle receiver's message gets ([`deliver_native`]), claimed (`pending` to `delivering`) just before its first
+/// byte, so it is written at most once. Until its agent is ready it stays `pending`, with what it waits on (a
+/// folder-trust question, the agent not reported yet), and a later pass tries again however long that takes;
+/// one certainly not written goes back to `pending`, one that can never be written is `refused`, and one that
+/// failed part way is `unconfirmed` and never written again. `Pass::FirstMessage` is settled by [`settle_first_message`].
+pub(super) fn first_message_pass(db: &HistoryDb, world: &dyn World, target: &str) -> Pass {
+    let Bootstrap::Due { incarnation, text } = world.bootstrap(target) else {
+        return Pass::Idle;
     };
-    let until = Instant::now() + CONFIRM_TIMEOUT;
-    loop {
-        match reply.try_recv() {
-            Ok(Ok(true)) => return Ok(()),
-            Ok(Ok(false)) => return Err("the agent did not take it".into()),
-            Ok(Err(error)) => return Err(error),
-            Err(TryRecvError::Closed) => return Err("the agent's bridge went away".into()),
-            Err(TryRecvError::Empty) if Instant::now() >= until => {
-                return Err("the agent did not confirm it in time".into())
-            }
-            Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(100)),
+    let moved = |from: &[&str], to: &str, reason: &str| {
+        db.move_bot_bootstrap(target, &incarnation, from, to, reason)
+            .unwrap_or(false)
+    };
+    if let Err(error) = crate::native_ui::claude::check_prompt(&text) {
+        moved(&["pending"], "refused", &error.to_string());
+        return Pass::Idle;
+    }
+    let id = format!("first-message-{incarnation}");
+    let claim = || moved(&["pending"], "delivering", "");
+    match world.deliver(target, &id, &text, true, &claim) {
+        Delivery::Held(wait) => {
+            let reason = wait.reason();
+            moved(&["pending"], "pending", &reason);
+            Pass::Waiting(reason)
         }
+        Delivery::NotSent(reason) => {
+            let reason = format!("it was not written: {reason}; Perch tries again");
+            moved(&["delivering"], "pending", &reason);
+            Pass::Waiting(reason)
+        }
+        Delivery::Failed(reason) => {
+            moved(&["delivering"], "unconfirmed", &reason);
+            Pass::Idle
+        }
+        Delivery::Sent(reply, _) => Pass::FirstMessage { incarnation, reply },
+    }
+}
+
+/// Settle a bot lead's first message from its agent's answer: only its confirmation makes it delivered.
+pub(super) async fn settle_first_message(
+    db: &HistoryDb,
+    target: &str,
+    incarnation: &str,
+    reply: oneshot::Receiver<Result<bool, String>>,
+) {
+    let (state, reason) = match tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
+        Ok(Ok(Ok(true))) => ("delivered", String::new()),
+        Ok(Ok(Ok(false))) => ("unconfirmed", "the agent did not take it".into()),
+        Ok(Ok(Err(error))) => ("unconfirmed", error),
+        Ok(Err(_)) => ("unconfirmed", "the agent's bridge went away".into()),
+        Err(_) => ("unconfirmed", "the agent did not confirm it in time".into()),
+    };
+    if let Err(error) = db.move_bot_bootstrap(target, incarnation, &["delivering"], state, &reason)
+    {
+        tracing::error!(%error, "could not record what became of a bot's first message");
     }
 }
 
@@ -858,6 +898,24 @@ pub(super) async fn run_deliveries(app: AppState) {
         tokio::select! {
             _ = app.mail_notify.notified() => {}
             _ = tokio::time::sleep(PASS_INTERVAL) => {}
+        }
+        // A bot lead's first message goes before its mail (`first_message_pass`).
+        for target in app.db.pending_bootstrap_targets().unwrap_or_default() {
+            let worker = app.clone();
+            let named = target.clone();
+            let before = app.db.bot_bootstrap(&target).ok().flatten();
+            let outcome = tokio::task::spawn_blocking(move || {
+                first_message_pass(&worker.db, &AppWorld(&worker), &target)
+            })
+            .await;
+            if let Ok(Pass::FirstMessage { incarnation, reply }) = outcome {
+                settle_first_message(&app.db, &named, &incarnation, reply).await;
+                app.mail_notify.notify_one();
+            }
+            // Settings > Bots shows where it is.
+            if app.db.bot_bootstrap(&named).ok().flatten() != before {
+                super::bots::announce(&app);
+            }
         }
         let Ok(targets) = app.db.queued_mail_targets() else {
             continue;
@@ -1514,8 +1572,12 @@ mod tests {
             ) -> Delivery {
                 self.0.deliver(session, id, prompt, start_only, claim)
             }
-            fn first_message_pending(&self, _: &str) -> bool {
-                self.1
+            fn bootstrap(&self, _: &str) -> Bootstrap {
+                if self.1 {
+                    Bootstrap::Shut("the bot has not been given its memory yet".into())
+                } else {
+                    Bootstrap::Open
+                }
             }
         }
         let run = run();
@@ -1524,7 +1586,7 @@ mod tests {
         let Pass::Waiting(reason) = pass(&run.db, &Pending(&fake, true), "child", 0) else {
             panic!("it waits")
         };
-        assert!(reason.contains("first message"), "{reason}");
+        assert!(reason.contains("memory"), "{reason}");
         assert!(fake.written.borrow().is_empty());
         assert_eq!(state_of(&run.db, &row.id).0, MailState::Queued);
         assert!(matches!(
