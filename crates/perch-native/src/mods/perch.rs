@@ -243,6 +243,9 @@ struct Data {
     applied: Option<Theme>,
     /// What each screen was opened with, by its key (`perch.props()`).
     props: HashMap<String, Value>,
+    /// Which opening of each floating screen is current, by its key (`set_opening`): a copy
+    /// loaded for an earlier opening closes nothing.
+    openings: HashMap<String, u64>,
     /// Each workspace's files as the window's store last published them (`FileStore::snapshot`).
     files: HashMap<String, Value>,
     /// Each workspace's review as the window's Git store last published it, without its diff.
@@ -650,6 +653,16 @@ impl Perch {
         if tabs {
             self.bump(TAB_HINTS);
         }
+    }
+
+    /// Floating screen `key` was opened afresh as `opening`: the copy loaded next is that
+    /// opening's, and its `perch.close` names it (`Workspace::screen_closed_by`).
+    pub fn set_opening(&self, key: &str, opening: u64) {
+        self.0
+            .data
+            .borrow_mut()
+            .openings
+            .insert(key.to_string(), opening);
     }
 
     /// Gives screen `key` its props (`perch.props()`); a change re-renders it. Call
@@ -1754,6 +1767,8 @@ impl Perch {
         let start = self.clone();
         let (props, props_id) = (self.clone(), id.clone());
         let (close, close_id) = (self.clone(), id.clone());
+        // The opening this copy was loaded for: its result answers that one, never a later one.
+        let opening = self.0.data.borrow().openings.get(&*id).copied();
         let opener = self.clone();
         let (notifier, notify_id) = (self.clone(), id.clone());
         self.chat_functions(
@@ -1767,7 +1782,7 @@ impl Perch {
         })
         .function("close", move |args| {
             let result = args.get(0).map(from_host).unwrap_or(Value::Null);
-            close.close_screen(&close_id, result)
+            close.close_screen(&close_id, opening, result)
         })
         .async_function("openScreen", move |args| {
             let screen = args.string(0)?.to_string();
@@ -2501,8 +2516,9 @@ impl Perch {
         Ok(rx)
     }
 
-    /// A floating screen closes itself with `result`; the window runs what it was opened for.
-    fn close_screen(&self, key: &str, result: Value) -> HostResult {
+    /// A floating screen closes itself with `result`; the window runs what it was opened for, if
+    /// `opening` is still the one open.
+    fn close_screen(&self, key: &str, opening: Option<u64>, result: Value) -> HostResult {
         let attached = self.0.attached.borrow();
         let attached = attached
             .as_ref()
@@ -2515,7 +2531,9 @@ impl Perch {
                     return;
                 };
                 let _ = handle.update(cx, |_, window, cx| {
-                    workspace.update(cx, |ws, cx| ws.screen_closed(&key, result, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.screen_closed_by(&key, opening, result, window, cx)
+                    })
                 });
             })
         })

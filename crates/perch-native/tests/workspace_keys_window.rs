@@ -9,10 +9,11 @@
 //! - Add project (Cmd+O): the sidebar's form, with the folder browser listing through the core.
 //! - Closing an agent's session that has no tab here asks first, as its tab's × does.
 //! - Closing a session the sidebar does not show, as a hidden terminal, ends it through the core.
-//! - A new project with a program (`project.new` with `argv`): asked first (a cancel does
-//!   nothing), added once confirmed, then the program run in
-//!   the workspace of the folder asked for once the core lists it, never in another project
-//!   listed meanwhile, and its terminal shown once listed. A refused add runs nothing.
+//! - A new project with a program (`project.new` with `argv`): the window's own Run question
+//!   asks first about the folder's real path (a cancel does nothing), that folder is added once
+//!   confirmed, then the program run in its workspace there once the core lists it, never in
+//!   another project listed meanwhile nor a worktree of it listed first, and its terminal shown
+//!   once listed. A refused add runs nothing.
 //! - A field of an in-flow screen that holds the keyboard lets go of it when its screen is no
 //!   longer drawn or loads again, so the terminal takes the keyboard back.
 //! - Holding the workspace keys' modifiers (Control+Shift) numbers the sidebar's workspaces, and
@@ -572,18 +573,27 @@ fn new_project_running(rig: &mut Rig) {
         .is_err());
 
     // A mod's, a key's or `perch mod do`'s program runs only once the person confirms the host,
-    // folder and command; a cancel adds and runs nothing.
+    // the folder's real path and the command in the window's own question, never a mod's screen;
+    // a cancel adds and runs nothing.
     let confirm = |rig: &mut Rig, key: &str| {
         run(rig).unwrap();
         assert_eq!(
-            rig.ws(|ws, _, _| ws.screens_open()),
-            ["confirm"],
+            rig.ws(|ws, _, _| ws.run_question()),
+            Some([
+                "This computer".to_string(),
+                "/new".to_string(),
+                "'claude' '--model' 'x' 'go'".to_string()
+            ]),
             "asked first"
+        );
+        assert!(
+            rig.ws(|ws, _, _| ws.screens_open()).is_empty(),
+            "no mod screen asks"
         );
         assert!(rig.asked().is_empty(), "nothing before the answer");
         assert!(rig.press(key));
         rig.draw();
-        assert!(rig.ws(|ws, _, _| ws.screens_open()).is_empty());
+        assert_eq!(rig.ws(|ws, _, _| ws.run_question()), None);
     };
     confirm(rig, "escape");
     assert!(rig.asked().is_empty(), "a cancel adds nothing");
@@ -594,7 +604,7 @@ fn new_project_running(rig: &mut Rig) {
             _ => None,
         });
         let (path, reply) = added.expect("the folder is added through the core");
-        assert_eq!(path, "/new/");
+        assert_eq!(path, "/new", "the folder confirmed");
         reply
     };
     let asked_run = |rig: &mut Rig| {
@@ -612,7 +622,7 @@ fn new_project_running(rig: &mut Rig) {
     assert!(asked_run(rig).is_none(), "nothing runs");
     assert!(rig
         .ws(|ws, _, _| ws.notice().map(str::to_string))
-        .is_some_and(|n| n.contains("not a folder") && n.contains("/new/ was not started")));
+        .is_some_and(|n| n.contains("not a folder") && n.contains("/new was not started")));
 
     // The folder is added, answered before the core lists it, while another device adds
     // `/b`, listed first. The program runs in the folder's own workspace, once listed.
@@ -634,7 +644,8 @@ fn new_project_running(rig: &mut Rig) {
             "path": "/work", "favorite": false, "createdAt": 0, "updatedAt": 0}, other, project]}),
         json!({"type": "workspace.snapshot", "requestId": "r", "hostId": "local",
             "snapshotEpoch": "e", "snapshotRevision": 2, "projects": [other, project],
-            "workspaces": [workspace("wb", "pb", "/b"), workspace("w2", "p2", "/new")]}),
+            "workspaces": [workspace("wb", "pb", "/b"), workspace("w2-pinned", "p2", "/new-worktrees/x"),
+                workspace("w2", "p2", "/new")]}),
     ];
     apply(rig, model(&listed));
     rig.cx.advance_clock(Duration::from_millis(200));
@@ -642,8 +653,9 @@ fn new_project_running(rig: &mut Rig) {
     let (frame, reply) = asked_run(rig).expect("the program is run through the core");
     assert_eq!(
         frame["workspaceId"], "w2",
-        "the folder's, not the other device's"
+        "the folder's, not the other device's nor a worktree listed first"
     );
+    assert_eq!(frame["expectedPath"], "/new", "the folder confirmed");
     assert_eq!(frame["command"], "'claude' '--model' 'x' 'go'");
     reply.send(Ok(json!({"sessionId": "run1"}))).unwrap();
     rig.draw();

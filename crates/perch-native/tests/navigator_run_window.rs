@@ -1,20 +1,22 @@
 //! The native Navigator's file search, recent files, Run and saved commands, through the stock
 //! screen in a real (offscreen) window: the screen reads what the workspace's core advertises, lists
-//! Run terminals with their confirmed state (Running, Exited, Unknown), asks first before a `>` command
-//! runs, and sends `workspace.run` for the workspace it opened on only after the confirmation.
+//! Run terminals with their confirmed state (Running, Exited, Unknown), and a `>` command goes to the
+//! window's own Run question (host, folder, command): `workspace.run` is sent for the workspace it
+//! opened on, with the folder confirmed, only on a fresh Enter, once.
 //!
 //! Offscreen, as the other render tests: no window is shown or focused, no core runs, and every
 //! event goes through the window's own dispatch.
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{
-    point, px, size, AppContext as _, Focusable as _, HeadlessAppContext, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Window, WindowHandle,
+    point, px, size, AppContext as _, Focusable as _, HeadlessAppContext, KeyDownEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Window,
+    WindowHandle,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
 use perch_native::browser::fake::{browsers, Calls};
-use perch_native::client::Command;
+use perch_native::client::{Command, Update};
 use perch_native::mods::{self, POLL};
 use perch_native::sidebar::State;
 use perch_native::ui::{OpenSession, Workspace};
@@ -236,6 +238,23 @@ impl Rig {
         self.draw();
     }
 
+    /// `spec` as a key held down from before (auto-repeat), not a fresh press.
+    fn held(&mut self, spec: &str) {
+        let keystroke = Keystroke::parse_with_os(spec, gpui::OperatingSystem::Mac).unwrap();
+        let held = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke,
+            is_held: true,
+            prefer_character_input: false,
+        });
+        self.cx
+            .update_window(self.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_event(held, cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.draw();
+    }
+
     /// Types `text` a key at a time where the keyboard is.
     fn type_text(&mut self, text: &str) {
         for c in text.chars() {
@@ -336,47 +355,86 @@ fn props(rig: &mut Rig, toggle: &str) {
     rig.press("escape");
 }
 
-/// `>` lists the saved command and the typed one; Run asks first; only the confirmation sends
-/// `workspace.run`, for the workspace the Navigator opened on.
+/// `>` lists the saved command and the typed one; Run goes to the window's own question, which shows
+/// the host, folder and command; only a fresh Enter there sends `workspace.run`, once, for the
+/// workspace the Navigator opened on and the folder confirmed.
 fn run_confirmation(rig: &mut Rig, toggle: &str) {
-    rig.press(toggle);
-    rig.type_text("> make");
-    let commands = rig.keys("navigator-command");
-    assert!(
-        commands.contains(&"run".to_string()),
-        "the typed command is offered: {commands:?}"
-    );
-    rig.press("enter");
-    assert!(rig.record("confirm-panel").is_some(), "Run asks first");
-    assert!(
-        !rig.asked()
-            .iter()
-            .any(|c| matches!(c, Command::Ask { frame, .. } if frame["type"] == "workspace.run")),
-        "nothing ran before the confirmation"
-    );
-    // Cancel keeps the palette and runs nothing.
-    rig.click("confirm-cancel");
-    assert!(rig.asked().is_empty(), "Cancel runs nothing");
+    let ran = |rig: &mut Rig| -> Vec<Value> {
+        rig.asked()
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Ask { frame, .. } if frame["type"] == "workspace.run" => Some(frame),
+                _ => None,
+            })
+            .collect()
+    };
+    let question = |rig: &mut Rig| rig.ws(|ws, _, _| ws.run_question());
+    let choose = |rig: &mut Rig| {
+        rig.press(toggle);
+        rig.type_text("> make");
+        let commands = rig.keys("navigator-command");
+        assert!(
+            commands.contains(&"run".to_string()),
+            "the typed command is offered: {commands:?}"
+        );
+        rig.press("enter");
+    };
+    choose(rig);
     assert_eq!(
-        rig.open_screens(),
-        ["navigator"],
-        "Cancel keeps the Navigator"
+        question(rig),
+        Some([
+            "This computer".to_string(),
+            "/work".to_string(),
+            "make".to_string()
+        ]),
+        "the window asks, about what will run"
     );
+    assert!(ran(rig).is_empty(), "nothing ran before the answer");
+    // Escape cancels: nothing runs.
+    rig.press("escape");
+    assert_eq!(question(rig), None);
+    assert!(ran(rig).is_empty(), "a cancel runs nothing");
 
+    choose(rig);
+    // An Enter held over from before is no press of Run.
+    rig.held("enter");
+    assert!(question(rig).is_some(), "a held Enter answers nothing");
+    assert!(ran(rig).is_empty());
     rig.press("enter");
-    rig.click("confirm-accept");
-    let ran: Vec<Value> = rig
-        .asked()
-        .into_iter()
-        .filter_map(|c| match c {
-            Command::Ask { frame, .. } if frame["type"] == "workspace.run" => Some(frame),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(ran.len(), 1, "one confirmation, one run: {ran:?}");
-    assert_eq!(ran[0]["workspaceId"], "w");
-    assert_eq!(ran[0]["command"], "make");
+    let frames = ran(rig);
+    assert_eq!(frames.len(), 1, "one confirmation, one run: {frames:?}");
+    assert_eq!(frames[0]["workspaceId"], "w");
+    assert_eq!(frames[0]["command"], "make");
+    assert_eq!(frames[0]["expectedPath"], "/work", "the folder confirmed");
+    assert_eq!(question(rig), None);
+    rig.press("enter");
+    assert!(ran(rig).is_empty(), "the next Enter runs nothing more");
     assert!(rig.open_screens().is_empty(), "the Navigator closed");
+
+    // The workspace moves while the question is up (a linked worktree's folder can change under
+    // the same id): the confirmed folder is not where it now leads, so nothing runs anywhere.
+    choose(rig);
+    let mut moved = state();
+    moved.apply(&message(json!({
+        "type": "workspace.snapshot", "requestId": "r2", "hostId": "local", "snapshotEpoch": "e",
+        "snapshotRevision": 2, "projects": [{"id": "p", "hostId": "local", "name": "Work",
+        "path": "/work", "favorite": false, "createdAt": 0, "updatedAt": 0}],
+        "workspaces": [{"id": "w", "projectId": "p", "hostId": "local", "path": "/moved",
+        "name": "main", "dirty": false, "state": "active", "createdAt": 0, "updatedAt": 0,
+        "pinned": false}]})));
+    let model = moved.model();
+    rig.ws(|ws, _, cx| {
+        ws.sidebar()
+            .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
+    });
+    rig.press("enter");
+    assert!(ran(rig).is_empty(), "a moved workspace runs nothing");
+    assert_eq!(question(rig), None);
+    rig.ws(|ws, _, cx| {
+        let model = state().model();
+        ws.sidebar()
+            .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
+    });
 
     // The project's saved command is listed under `>` and runs through the same confirmation.
     rig.press(toggle);

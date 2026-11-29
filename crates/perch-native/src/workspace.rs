@@ -69,6 +69,7 @@ mod chat;
 mod context_bridge;
 mod links;
 mod review;
+mod run_ask;
 mod suggestions;
 pub use browsing::is_browser_tab;
 pub use context_bridge::bridge_available;
@@ -263,6 +264,8 @@ pub struct Workspace {
     /// The tab whose close the close guard confirmed: the next close of it ends it, stopping its
     /// sub-sessions too if the guard said so.
     armed_close: Option<(String, bool)>,
+    /// The Run question, while it waits for the person (`run_ask`).
+    run_ask: Option<run_ask::RunAsk>,
     /// The room a lone pane has in the main area, as of the last draw: what a hidden pane is
     /// sized for.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -441,6 +444,7 @@ impl Workspace {
             history: History::default(),
             notice: None,
             armed_close: None,
+            run_ask: None,
             room: Rc::new(Cell::new(None)),
             clipboard: Rc::new(SystemClipboard),
             opener: Rc::new(open_in_system),
@@ -1345,6 +1349,11 @@ impl Workspace {
     }
 
     /// The floating screens open, bottom first.
+    /// Which opening of floating screen `id` is open (`Screens::opening`), if it is.
+    pub fn screen_opening(&self, id: &str) -> Option<u64> {
+        self.screens.opening(id)
+    }
+
     pub fn screens_open(&self) -> Vec<&'static str> {
         self.screens.floating.iter().map(|f| f.id).collect()
     }
@@ -1389,6 +1398,25 @@ impl Workspace {
     /// Gives an open floating screen new props; it re-renders. False when it is not open.
     pub fn update_screen(&mut self, id: &str, props: Value, cx: &mut Context<Self>) -> bool {
         self.screens.update(id, props, cx)
+    }
+
+    /// The copy of floating screen `id` loaded for `opening` closed itself with `result`: as
+    /// [`Self::screen_closed`], unless the screen was opened again since (that copy was replaced and
+    /// its result answers nothing). `None`: a copy loaded before any opening, as the start page.
+    pub fn screen_closed_by(
+        &mut self,
+        id: &str,
+        opening: Option<u64>,
+        result: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.screens.opening(id);
+        if open.is_some() && open != opening {
+            eprintln!("perch-native: dropped the result of a {id} screen that was replaced");
+            return;
+        }
+        self.screen_closed(id, result, window, cx);
     }
 
     /// A floating screen closed itself with `result`, or was dismissed (`null`): the keyboard
@@ -1538,14 +1566,36 @@ impl Workspace {
                 Ok(())
             }
             Some("run") => {
-                // The screen asked the person first (host, folder and command); the core checks
-                // the rest, and one request id is one run.
+                // The window asks the person (host, folder and command), never the screen; the
+                // core checks the rest, and one request id is one run.
                 let target = word(&args, 0).ok_or("run needs a workspace.")?;
                 let command = word(&args, 1).ok_or("run needs a command.")?;
                 if workspace != Some(target.as_str()) {
                     return Err("Run is for the workspace the Navigator opened on.".into());
                 }
-                self.run_confirmed(target, command, cx)
+                self.run_refusal(LOCAL, cx)?;
+                let folder = self
+                    .sidebar
+                    .read(cx)
+                    .model()
+                    .store
+                    .workspaces
+                    .iter()
+                    .find(|w| w.id == target && w.host_id == LOCAL)
+                    .map(|w| w.path.clone())
+                    .ok_or("Run needs a connected local workspace and an updated core.")?;
+                self.ask_run(
+                    "This computer",
+                    folder.clone(),
+                    command.clone(),
+                    move |this, cx| {
+                        if let Err(error) = this.run_confirmed(target, command, folder, cx) {
+                            this.notice = Some(error);
+                            cx.notify();
+                        }
+                    },
+                    cx,
+                )
             }
             Some(other) => Err(format!("The native window cannot {other} yet.")),
         }
@@ -4297,8 +4347,9 @@ impl Workspace {
 
     /// `project.new` with `argv`, from a mod, a key or `perch mod do`: installing a mod is not a
     /// person's intent to run a program (DECISIONS 2026-11-28, as Orca's plugins get no way to start
-    /// one), so the person confirms the host, folder and command first, as the Navigator's Run asks.
-    /// A cancel adds and runs nothing.
+    /// one), so the window's own Run question (`run_ask`) asks the person first, about the folder as
+    /// the core will list it (`~` expanded, links resolved): the one then added and run in. A cancel
+    /// adds and runs nothing.
     fn confirm_project_run(
         &mut self,
         host: String,
@@ -4308,31 +4359,19 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.run_refusal(&host, cx)?;
-        if !self.screens.has("confirm", cx) {
-            return Err(
-                "No mod draws the confirmation, so nothing was run. The stock one is \
-                        restored when the app starts."
-                    .into(),
-            );
-        }
-        let message =
-            format!("Run in a new terminal?\n\nHost: This computer\nFolder: {folder}\n\n{command}");
-        self.open_screen(
-            "confirm",
-            json!({ "message": message, "confirmLabel": "Run" }),
-            None,
-            Some(Box::new(move |this, result, _, cx| {
-                if result.get("confirmed").and_then(Value::as_bool) != Some(true) {
-                    return;
-                }
+        let folder = perch_core::db::canonical_path_for_host(&host, &folder);
+        self.ask_run(
+            "This computer",
+            folder.clone(),
+            command.clone(),
+            move |this, cx| {
                 if let Err(error) = this.new_project_running(host, folder, name, command, cx) {
                     this.notice = Some(error);
                     cx.notify();
                 }
-            })),
+            },
             cx,
-        );
-        Ok(())
+        )
     }
 
     /// Why a program cannot be run on `host` now, if it cannot.
@@ -4379,10 +4418,11 @@ impl Workspace {
         }
     }
 
-    /// The web's `project.new` with `argv`: add `folder` as a project on this computer, show it,
-    /// then run `command` in a new terminal of its workspace (`workspace.run`) and show that once
-    /// the core lists it. Each step waits for the core's answer; a refusal, or no answer, stops
-    /// there and says so. Nothing is retried.
+    /// The web's `project.new` with `argv`, once the person confirmed it: add `folder` (the real
+    /// path they were shown) as a project on this computer, show it, then run `command` in a new
+    /// terminal of the project's workspace at that folder (`workspace.run`, which the core refuses
+    /// if the workspace is elsewhere by then) and show that once the core lists it. Each step waits
+    /// for the core's answer; a refusal, or no answer, stops there and says so. Nothing is retried.
     fn new_project_running(
         &mut self,
         host: String,
@@ -4391,8 +4431,17 @@ impl Workspace {
         command: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        // The core may have gone, or changed, while the person was asked.
+        // The core may have gone, or changed, while the person was asked; so may a link in the path.
         self.run_refusal(&host, cx)?;
+        let now = perch_core::db::canonical_path_for_host(&host, &folder);
+        if now != folder {
+            return Err(format!(
+                "{} now leads to {} (you confirmed {}): nothing was added or run.",
+                perch_core::visible_text::visible(&folder),
+                perch_core::visible_text::visible(&now),
+                perch_core::visible_text::visible(&folder)
+            ));
+        }
         let store = &self.sidebar.read(cx).model().store;
         let known: HashSet<String> = store.projects.iter().map(|p| p.id.clone()).collect();
         let (reply, answer) = futures::channel::oneshot::channel();
@@ -4414,8 +4463,8 @@ impl Workspace {
             // apart. Another project listed meanwhile is never taken for it.
             let unlisted = || failed("The core added the project but has not listed it or its workspace".into());
             let tries = if added.is_ok() { 100 } else { 0 };
-            // The core lists the folder by its real path (`~` expanded, links resolved).
-            let listed_at = perch_core::db::canonical_path_for_host(&host, &folder);
+            // The core lists the folder by its real path: the one confirmed.
+            let listed_at = folder.clone();
             let mut workspace = added.and_then(|()| Err(unlisted()));
             for _ in 0..tries {
                 let found = this.update(cx, |this, cx| {
@@ -4428,7 +4477,14 @@ impl Workspace {
                         .filter(at_folder)
                         .find(|p| !known.contains(&p.id))
                         .or_else(|| store.projects.iter().find(at_folder))?;
-                    let (landing, _) = navigation::landing_workspace(&store, &created.id, None)?;
+                    // The project's workspace at the folder, never the one focus lands on (a
+                    // pinned worktree of it sorts first).
+                    let landing = store
+                        .workspaces
+                        .iter()
+                        .find(|w| w.project_id == created.id && w.host_id == host && w.path == listed_at)?
+                        .id
+                        .clone();
                     if let Some((_, perch)) = screens::mods(cx) {
                         if let Some(Err(error)) =
                             perch.run_own("project.focus", &json!({ "id": created.id }))
@@ -4450,7 +4506,8 @@ impl Workspace {
             }
             let started = match workspace {
                 Ok(workspace) => {
-                    let frame = json!({ "type": "workspace.run", "workspaceId": workspace, "command": command });
+                    let frame = json!({ "type": "workspace.run", "workspaceId": workspace,
+                        "command": command, "expectedPath": listed_at });
                     let asked = this.update(cx, |this, cx| this.ask(frame, cx));
                     match asked {
                         Ok(answer) => match answer.await {
@@ -4516,21 +4573,31 @@ impl Workspace {
     }
 
     /// Runs `command` in a NEW terminal of workspace `workspace` (`workspace.run`) and shows it
-    /// once the core lists it. The person was asked first; the core checks the workspace and the
+    /// once the core lists it. The person was asked first, about `folder`: a workspace that is
+    /// elsewhere by now runs nothing, here and in the core. The core checks the workspace and the
     /// command, and the request id makes it one run: a refusal, or no answer, is said and nothing is
     /// retried.
     fn run_confirmed(
         &mut self,
         workspace: String,
         command: String,
+        folder: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let model = self.sidebar.read(cx).model();
-        let local = model
+        let found = model
             .store
             .workspaces
             .iter()
-            .any(|w| w.id == workspace && w.host_id == LOCAL);
+            .find(|w| w.id == workspace && w.host_id == LOCAL);
+        if let Some(moved) = found.filter(|w| w.path != folder) {
+            return Err(format!(
+                "The workspace is now at {} (you confirmed {}); nothing ran.",
+                perch_core::visible_text::visible(&moved.path),
+                perch_core::visible_text::visible(&folder)
+            ));
+        }
+        let local = found.is_some();
         let can_run = model
             .store
             .local_capabilities
@@ -4540,7 +4607,8 @@ impl Workspace {
             return Err("Run needs a connected local workspace and an updated core.".into());
         }
         let answer = self.ask(
-            json!({ "type": "workspace.run", "workspaceId": workspace, "command": command }),
+            json!({ "type": "workspace.run", "workspaceId": workspace, "command": command,
+                "expectedPath": folder }),
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -5999,6 +6067,7 @@ impl gpui::Render for Workspace {
             .filter_map(|open| self.floating_view(open))
             .collect();
         let overlays = self.peek_view(cx).into_iter();
+        let run_ask = self.run_ask_view(&tokens, cx);
         // While a tab is pressed the window follows the pointer wherever it is, before anything
         // under it: what is under a drag does not react to it. While a press a mod follows lasts,
         // the pointer is forwarded to that mod, and only then.
@@ -6097,7 +6166,7 @@ impl gpui::Render for Workspace {
             .key_context("Workspace")
             .track_focus(&self.root_focus)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.key(&event.keystroke, window, cx) {
+                if this.run_ask_key(event, cx) || this.key(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -6138,6 +6207,7 @@ impl gpui::Render for Workspace {
             ))
             // Over the whole window: it opens where the pointer was, in window coordinates.
             .children(floating)
+            .children(run_ask)
             .children(follow)
             .children(columns)
             .children(pages_follow)

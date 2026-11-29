@@ -551,6 +551,37 @@ fn main() {
     rig.draw();
     assert!(rig.terminal_focused());
 
+    // Opened again, a confirmation replaces the open one: a result still on its way from the
+    // replaced copy answers neither question, and the open copy's own result still answers it.
+    let first = rig.open_confirm("First?");
+    let replaced = rig.ws(|ws, _, _| ws.screen_opening("confirm"));
+    let second = rig.open_confirm("Second?");
+    rig.ws(|ws, window, cx| {
+        ws.screen_closed_by(
+            "confirm",
+            replaced,
+            json!({ "confirmed": true }),
+            window,
+            cx,
+        )
+    });
+    rig.draw();
+    assert_eq!(
+        *first.borrow(),
+        None,
+        "a replaced question is never answered"
+    );
+    assert_eq!(
+        *second.borrow(),
+        None,
+        "nor is the open one by the replaced copy"
+    );
+    assert_eq!(rig.ws(|ws, _, _| ws.screens_open()), ["confirm"]);
+    rig.click("confirm-yes");
+    rig.draw();
+    assert_eq!(*second.borrow(), Some(json!({ "confirmed": true })));
+    rig.draw();
+
     // Wheel over boxes: one whose content fits does not move, nor does a clipped one; a scroller
     // with more content does; and none of it reaches the terminal under the modal.
     let history: String = (0..120).map(|n| format!("history {n}\r\n")).collect();

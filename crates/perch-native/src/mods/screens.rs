@@ -331,6 +331,9 @@ pub struct Floating {
     /// The screen wants Escape for itself (a search text to clear, a key being recorded): the window
     /// leaves it to the screen instead of dismissing it.
     pub takes_escape: bool,
+    /// Which opening this is: a result from the copy of an earlier one (replaced, its result still
+    /// on its way) answers nothing.
+    pub opening: u64,
     props: Value,
 }
 
@@ -360,6 +363,8 @@ pub struct Screens {
     leaving: Vec<Entity<ModView>>,
     /// The window's size at the last draw, in every floating screen's props.
     viewport: (f32, f32),
+    /// The last floating opening's number: each opening has its own (`Floating::opening`).
+    openings: u64,
 }
 
 /// How long a copy that leaves the window has for its final call (`View.close`).
@@ -456,7 +461,7 @@ impl Screens {
 
     /// Opens floating screen `id` with `props`; `on_result` runs when it closes. False when no mod
     /// draws it (the caller keeps its Rust view). One copy of a screen is open at a time: opening
-    /// it again replaces the open one, whose result is dropped.
+    /// it again replaces the open one, whose result is dropped, even one already on its way.
     pub fn open(
         &mut self,
         id: &str,
@@ -479,7 +484,9 @@ impl Screens {
                 self.leaving.extend(replaced.view);
                 replaced.focus_back
             });
+        self.openings += 1;
         if let Some((_, perch)) = mods(cx) {
+            perch.set_opening(screen.id, self.openings);
             perch.set_props(screen.id, props.clone());
             perch.flush(cx);
         }
@@ -490,9 +497,15 @@ impl Screens {
             on_result,
             focus_back,
             takes_escape: false,
+            opening: self.openings,
             props,
         });
         true
+    }
+
+    /// Which opening of floating screen `id` is open, if it is.
+    pub fn opening(&self, id: &str) -> Option<u64> {
+        self.floating.iter().find(|f| f.id == id).map(|f| f.opening)
     }
 
     /// Changes an open screen's props; it re-renders.
