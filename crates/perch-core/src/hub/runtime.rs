@@ -1526,6 +1526,18 @@ mod tests {
             assert!(ws.try_recv().is_err());
         }
         assert!(relayed_capabilities(&["terminal.open".into()]).is_empty());
+        // Run is published only with the cancel the hub requires to relay it, so no browser offers
+        // a Run this hub would refuse.
+        let caps =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|cap| cap.to_string()).collect() };
+        assert_eq!(
+            relayed_capabilities(&caps(&["runtime.relay.v1", "workspace.run.v2"])),
+            caps(&["runtime.relay.v1"])
+        );
+        assert_eq!(
+            relayed_capabilities(&caps(&["runtime.relay.v1", "workspace.run.v2", RUN_CANCEL])),
+            caps(&["runtime.relay.v1", "workspace.run.v2", RUN_CANCEL])
+        );
         assert_eq!(
             relayed_capabilities(&["runtime.relay.v1".into(), "terminal.open".into()]).len(),
             2

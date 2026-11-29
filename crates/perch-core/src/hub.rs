@@ -127,8 +127,14 @@ const RUNTIME_CAPABILITIES: &[&str] = &[
 
 fn relayed_capabilities(capabilities: &[String]) -> Vec<String> {
     let runtime = capabilities.iter().any(|cap| cap == "runtime.relay.v1");
+    // Run is relayed only to a remote that also drops a question on cancel at any time
+    // (`hub::runtime` refuses the rest), so it is advertised only with both.
+    let run = capabilities
+        .iter()
+        .any(|cap| cap == "workspace.run.cancel.v2");
     capabilities
         .iter()
+        .filter(|cap| run || cap.as_str() != "workspace.run.v2")
         .filter(|cap| {
             RELAYED_CAPABILITIES.iter().any(|allowed| {
                 if allowed.ends_with('.') {
