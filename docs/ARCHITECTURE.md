@@ -983,9 +983,11 @@ Adding or opening a project runs nothing it carries. Git reads go through
 `source_control::GitService`, which passes `-c core.fsmonitor=false` and, for diffs,
 `--no-ext-diff --no-textconv`; a repository's configured clean filter still runs when Git
 compares worktree content (git-lfs depends on it), which is an open decision. A link a program
-printed (terminal, agent chat, Markdown) opens a local file inside Perch (a file tab or Perch's browser)
-or shows it in Finder, never with its default app, so no kind of file is refused or launched
-(DECISIONS 2026-11-28). Evidence:
+printed (terminal, agent chat, Markdown) opens a local file inside Perch (its file tab, never the browser
+tab) or shows it in Finder, never with its default app, so no kind of file is refused or launched
+(DECISIONS 2026-11-28). A page in the desktop's child browser can go itself only to http(s) and
+`about:` documents, plus the one local file the UI asked that tab for (`browser::may_navigate`);
+popups stay in the tab under the same rule. Evidence:
 [security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.

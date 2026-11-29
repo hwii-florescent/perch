@@ -20,7 +20,10 @@ answers. nBot (MausBot) was not compared: there is no checkout of it here. Sourc
   file in the editor and a folder in the explorer, and hands nothing to the OS. Neither refuses a kind, so Perch
   keeps no list of kinds either: the blocklist (`RUNNABLE_KINDS`, `shows_when_opened`, the desktop's `link` flag)
   is removed, and no allowlist replaces it. Web (terminal, chat, Markdown preview): a click opens the file in Perch's
-  tab as before; Cmd/Ctrl+click shows it in Finder (`reveal_in_finder`), which launches nothing. Native terminal:
+  file tab (a terminal's file link is resolved by the core, `fs.links`, against the local workspace holding it; a
+  Markdown preview's relative link beside the document; a folder or a file in no workspace is shown in Finder), never
+  Perch's browser tab, where an HTML page would run; Cmd/Ctrl+click shows it in Finder (`reveal_in_finder`), which
+  launches nothing, and only when the program that printed it runs on this computer. Native terminal:
   Cmd+click opens a file of a local workspace in its file tab and shows anything else (a folder, a file in no
   workspace) in Finder (`open -R`). Orca's Shift+Cmd escape to the default app is not copied: it launches any kind,
   an `.app` folder included, which Perch's threat model forbids for program output. The explorer's explicit
@@ -31,7 +34,13 @@ answers. nBot (MausBot) was not compared: there is no checkout of it here. Sourc
   terminal already open). VS Code trusts installed extensions fully, but Orca is the reference. So `tab.new {argv}`
   and `project.new {argv}`, whoever asks (a mod's `api.run`, a key, `perch mod do`, Settings' Log in), show the
   Run confirmation with the host, folder and command first; a cancel runs nothing (on native, where only
-  `project.new` takes `argv`, it adds nothing either). This
+  `project.new` takes `argv`, it adds nothing either). The Run confirmation is Perch's own, not `stock:confirm` or a
+  slot (2026-11-09 now covers every confirmation but this one): a mod's screen could otherwise answer it. It shows
+  the host, folder and command as separate fields, bidi-isolated with any control or invisible formatting character
+  written out (`\u{202E}`), and such a command is refused; it runs exactly the folder it showed (the core refuses
+  `workspace.run` when the workspace has moved since, `expectedPath`), only on a person's fresh press (no repeat key,
+  no synthetic event), and once. On native a Navigator Run closes the palette before the question appears; on the web
+  a cancel returns to it. This
   amends 2026-11-15 only for these two commands: mods stay trusted code, and a web mod's own `api.socket`/`api.exec`
   is still not gated (2026-11-08).
 - **The iOS spike** (`plans/reports/code-review-261123-ios-spike.md`, "The five owner decisions"), as the review

@@ -509,7 +509,9 @@ checked layout content and its title, never the package's own data.
   reads the daemon (`POST /terminal/read`, target `<host>/<session>`). A remote
   host's terminal not on this page is refused, never read through a guess, and
   over a phone's relay only open terminals can be read.
-- `ConfirmDialog(props: ConfirmProps)`: every confirmation Perch asks, and yours.
+- `ConfirmDialog(props: ConfirmProps)`: every confirmation Perch asks but Run's, and yours.
+  Run's question (a program started by Navigator, `tab.new`/`project.new` with `argv`) is drawn by
+  Perch itself so no screen can answer it (DECISIONS 2026-11-28).
   The screen is `stock:confirm`; `perch mod use stock:confirm <id>` makes every
   opener, Perch's and every package's, show your copy with the same props.
   `onConfirm`/`onCancel` and `busy` belong to the caller.

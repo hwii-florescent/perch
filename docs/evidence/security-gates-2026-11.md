@@ -170,11 +170,22 @@ intent, local workspaces only).
   its program only after the person confirms; a cancel runs nothing" and the `project.new` case, native
   `tests/workspace_keys_window.rs` "new project running" (asked first; Escape adds nothing). Not
   covered: a web mod is trusted JavaScript with `api.socket` and `api.exec` (DECISIONS 2026-11-08), so
-  its own code can still start a program without asking; the confirmation is drawn by `stock:confirm`
-  or the package the person chose for it.
-- Why the box stays open: in-page navigation of the desktop/native child-webview browser to a custom
-  scheme (WKWebView refuses unknown schemes by default) has no test here; it belongs to the
-  untrusted web content gate.
+  its own code can still start a program without asking. The confirmation is Perch's own (`RunConfirm`,
+  native `workspace/run_ask.rs`), not `stock:confirm`, so a mod's screen or slot cannot answer it; it
+  answers once, only to a trusted fresh press, and runs the folder it showed (`expectedPath`, checked by
+  the core). Tests (jsdom and the native test window, not the real webview): `RunConfirm.test.tsx`,
+  `runs.confirm.test.ts`, `stock-ui/confirm/confirm.test.tsx`, `Navigator.test.tsx`,
+  `server::terminal::tests`, native `tests/navigator_run_window.rs`, `tests/mods_screens.rs`.
+- Changed: a page in the desktop's child browser may go itself (link, redirect, frame, popup kept in
+  the tab) only to http(s) and `about:`, plus the one local file the UI asked that tab for. Test:
+  `browser::script_tests::a_page_opens_only_the_web_by_itself` (the policy function only).
+- What the tests prove: the web cases run in jsdom with `tauri` IPC, the core's `fs.links` and the
+  socket mocked; the desktop case tests the policy function, not WKWebView calling it. Not run in the
+  real desktop or a real WKWebView here. Native terminal links activate on Cmd+click only (a plain
+  click selects text); the web activates on a plain click.
+- Why the box stays open: the child browser's navigation policy has no end-to-end run in a real
+  webview, and the native child webview has no such policy; both belong to the untrusted web content
+  gate.
 
 ### Markdown/HTML/SVG cannot reach privileged DOM, credentials or Tauri authority (not ticked)
 
