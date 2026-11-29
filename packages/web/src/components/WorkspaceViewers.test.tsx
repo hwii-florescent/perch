@@ -20,12 +20,16 @@ vi.mock("../relay/transport", () => ({
   useRelayUrl: (url: string) => (relay.on ? relay.url : url),
   relayDownload: vi.fn(),
 }));
+// The core's `fs.links`: which workspace paths name an existing file there.
+const fileLinks = vi.hoisted(() => ({ resolve: vi.fn(async (_workspace: string, _host: string, _hrefs: string[]) => [] as { href: string; path: string }[]) }));
+vi.mock("../views/nativeChat/fileLinks", async (real) => ({ ...(await real<typeof import("../views/nativeChat/fileLinks")>()), requestFileLinks: (workspace: string, hostId: string, hrefs: string[]) => fileLinks.resolve(workspace, hostId, hrefs) }));
 const openWindow = vi.spyOn(window, "open").mockImplementation(() => null);
 const { WorkspaceFilesView } = await import("../stock-ui/files/files");
 const { WorkspaceFileAsset } = await import("./WorkspaceFileAsset");
 const { MAX_IMAGE_BYTES } = await import("./WorkspaceImage");
 const { usePerchStore } = await import("../store");
 const { useWorkspaceFilesStore } = await import("../filesystemStore");
+const { useFileTabs } = await import("../fileTabs");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const base = { projectId: "p", path: "/tmp/w", name: "W", branch: "main", dirty: false, state: "active" as const, createdAt: 1, updatedAt: 1 };
@@ -118,8 +122,10 @@ it("relay pages cannot tunnel <img> fetches, so relative Markdown images stay pl
   expect(preview.querySelector(".md-placeholder")?.textContent).toBe("[image: x] pics/a.png");
 });
 
-it("links act only on click, never navigate the app, and only http(s) opens", async () => {
-  await openMarkdown("w", "README.md", "[web](https://example.com/x) [rel](./a.md) [js](javascript:alert(1))");
+it("links act only on click and never navigate the app: http(s) opens outside, a relative file link in Perch's file tab once the core finds it", async () => {
+  fileLinks.resolve.mockImplementation(async (_workspace, _host, [path]) => (path === "docs/a.md" ? [{ href: path, path }] : []));
+  useFileTabs.setState({ tabs: [], active: null });
+  await openMarkdown("w", "docs/README.md", '[web](https://example.com/x) [rel](./a.md) [js](javascript:alert(1)) [folder](./pics/) [up](../../x.md) <a data-file-path="../../etc/passwd">planted</a>');
   click(button("Preview"));
   const anchors = Array.from(get("workspace-markdown-preview")!.querySelectorAll("a"));
   expect(openWindow).not.toHaveBeenCalled();
@@ -127,12 +133,19 @@ it("links act only on click, never navigate the app, and only http(s) opens", as
   act(() => { anchors[0]!.dispatchEvent(event); });
   expect(event.defaultPrevented).toBe(true);
   expect(openWindow).toHaveBeenCalledWith("https://example.com/x", "_blank", "noopener");
+  // Only our resolution of a relative link survives: one the document wrote itself, or one climbing out, names nothing.
+  expect(anchors.map((anchor) => anchor.getAttribute("data-file-path"))).toEqual([null, "docs/a.md", null, "docs/pics", null, null]);
   for (const anchor of anchors.slice(1)) {
     expect(anchor.hasAttribute("href")).toBe(false);
-    const inert = new MouseEvent("click", { bubbles: true, cancelable: true });
-    act(() => { anchor.dispatchEvent(inert); });
-    expect(inert.defaultPrevented).toBe(true);
+    for (const type of ["click", "auxclick"]) {
+      const inert = new MouseEvent(type, { bubbles: true, cancelable: true });
+      await act(async () => { anchor.dispatchEvent(inert); });
+      expect(inert.defaultPrevented).toBe(true);
+    }
   }
+  expect(fileLinks.resolve.mock.calls).toEqual([["w", "local", ["docs/a.md"]], ["w", "local", ["docs/pics"]]]);
+  // The file opens in its tab; the folder, which is no file, opens nothing.
+  expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w", path: "docs/a.md" }]);
   expect(openWindow).toHaveBeenCalledTimes(1);
 });
 

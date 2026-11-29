@@ -1,5 +1,7 @@
 import { effectiveWorkspace, usePerchStore } from "./store";
 import { useFileTabs } from "./fileTabs";
+import { requestFileLinks } from "./views/nativeChat/fileLinks";
+import { openFileAction } from "./workspaceActions";
 
 export const BROWSER_SEARCH_ENGINES = [
   { id: "google", label: "Google", url: "https://www.google.com/search" },
@@ -23,8 +25,8 @@ export function webUrl(uri: string): string | null {
   return url && (url.protocol === "http:" || url.protocol === "https:") ? url.href : null;
 }
 
-/** A local `file:` URL (host empty or localhost) as an agent prints it, or null. Only the desktop
- * app's native browser can show one, so callers gate on `tauriInvoke`. */
+/** A local `file:` URL (host empty or localhost) as an agent prints it, or null. Only the desktop app names a file of
+ * this computer, so callers gate on `tauriInvoke`. */
 export function fileUrl(uri: string): string | null {
   // Agents also link a bare absolute path (`/tmp/index.html`) as written in their markdown.
   const url = parseUrl(/^\/(?!\/)/.test(uri) ? `file://${uri}` : uri);
@@ -65,24 +67,37 @@ export function openExternal(raw: string): void {
   else window.open(url, "_blank", "noopener");
 }
 
-/** A click on a link in a terminal or agent TUI: Cmd/Ctrl+click opens the OS browser,
- * a plain click opens perch's own browser tab in the workspace on screen. A local file opens inside Perch
- * (its browser tab shows it), as Orca and VS Code open a terminal's file link; Cmd/Ctrl+click shows it in
- * Finder, which launches nothing, so a program's link never reaches the OS's default app. `hostId` is the
- * host whose program printed the link (the terminal's or chat's session), `undefined` when unknown. */
+/** A click on a link in a terminal or agent TUI: Cmd/Ctrl+click opens a web link in the OS browser, a plain click in
+ * perch's own browser tab in the workspace on screen. A local file opens inside Perch, as VS Code opens a terminal's
+ * file link: the core resolves it (`fs.links`) to a file of the local workspace holding it, and a plain click opens it
+ * in that workspace's file tab, which shows any kind and runs nothing; a folder, a file in no workspace, or Cmd/Ctrl+
+ * click is shown in Finder, which launches nothing. A program's link never reaches the OS's default app, nor the
+ * browser tab, whose page could run. `hostId` is the host whose program printed the link (the terminal's or chat's
+ * session), `undefined` when unknown. */
 export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, uri: string, hostId: string | undefined): void {
-  const workspace = effectiveWorkspace(usePerchStore.getState());
   // A path a remote host's program printed names a file on that host, never one on this computer: only a
   // link from a known local origin opens a local file, whatever workspace is focused.
   const local = tauriInvoke && hostId === "local" ? fileUrl(uri) : null;
-  const url = local ?? webUrl(uri);
+  if (local) return void openLocalFile(event, local);
+  const url = webUrl(uri);
   if (!url) return;
-  if (local && tauriInvoke && (event.metaKey || event.ctrlKey || !workspace)) {
-    try {
-      void tauriInvoke("reveal_in_finder", { path: decodeURIComponent(new URL(local).pathname) }).catch(() => {});
-    } catch { /* a malformed escape names no file */ }
-    return;
-  }
+  const workspace = effectiveWorkspace(usePerchStore.getState());
   if (event.metaKey || event.ctrlKey || !workspace) openExternal(url);
   else useFileTabs.getState().open(workspace.id, url, "browser");
+}
+
+/** The local workspace whose folder holds `path` most closely (a worktree can sit inside its repository's). */
+const holdingWorkspace = (path: string) => usePerchStore.getState().workspaces
+  .filter((w) => w.hostId === "local" && (path === w.path || path.startsWith(`${w.path.replace(/\/+$/, "")}/`)))
+  .sort((a, b) => b.path.length - a.path.length)[0];
+
+async function openLocalFile(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, url: string): Promise<void> {
+  let path: string;
+  try { path = decodeURIComponent(new URL(url).pathname); } catch { return; /* a malformed escape names no file */ }
+  const reveal = () => tauriInvoke?.("reveal_in_finder", { path }).catch(() => {});
+  const workspace = event.metaKey || event.ctrlKey ? undefined : holdingWorkspace(path);
+  if (!workspace) return void reveal();
+  const [link] = await requestFileLinks(workspace.id, "local", [path]).catch(() => []);
+  if (link) openFileAction({ workspaceId: workspace.id, path: link.path });
+  else void reveal();
 }

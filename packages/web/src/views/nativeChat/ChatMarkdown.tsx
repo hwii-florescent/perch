@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
 import { splitMarkdown } from "../../markdown";
-import { usePerchStore } from "../../store";
-import { openFileAction } from "../../workspaceActions";
-import { openTerminalLink, tauriInvoke, webUrl } from "../../links";
-import { workspaceRecord } from "../../terminalScope";
-import { joinPath } from "../../fileOps";
+import { openTerminalLink, webUrl } from "../../links";
 import { cn } from "../../lib/cn";
 import "../../chatFont"; // applies the saved --chat-font-scale as soon as a chat can show
 import { CodeBlock } from "./CodeBlock";
@@ -13,6 +9,7 @@ import { SafeHtml } from "./SafeHtml";
 import { PerchUi } from "./UiBlocksView";
 import { parseUi } from "./uiBlocks";
 import { couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
+import { openFileLink } from "./openFileLink";
 
 const FILE_LINK = "cursor-pointer rounded-ui bg-surface-1 px-1 font-mono text-[0.9em] text-fg no-underline hover:text-accent";
 
@@ -22,7 +19,8 @@ const FILE_LINK = "cursor-pointer rounded-ui bg-surface-1 px-1 font-mono text-[0
  * is inserted (`SafeHtml`, nodes, never an HTML string); `perch-ui` blocks are parsed as plain data (`uiBlocks.ts`)
  * and drawn as text; code is highlighted by Perch's own grammar. A click on a link never navigates the app: a web
  * URL opens outside it, a link the core resolved to a file of the workspace (`fileLinks`) opens it as a tab
- * (Cmd/Ctrl: the default app, local desktop only), and anything else does nothing.
+ * (Cmd/Ctrl: shown in Finder, local desktop only; never its default app), and anything else, a middle click and an
+ * SVG link included, does nothing.
  */
 export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }) {
   const segments = useMemo(() => splitMarkdown(text, streaming), [text, streaming]);
@@ -42,7 +40,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
   }, [html, workspaceId, hostId, streaming]);
   useEffect(() => {
     for (const anchor of Array.from(body.current?.querySelectorAll("a[href]") ?? [])) {
-      const link = files.get(anchor.getAttribute("href")!.trim());
+      const link = files.get(anchor.getAttribute("href")?.trim() ?? "");
       if (!link) continue;
       anchor.classList.add(...FILE_LINK.split(" "));
       anchor.setAttribute("data-file-path", link.path);
@@ -50,9 +48,9 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     }
   }, [html, files]);
   const open = (event: MouseEvent<HTMLDivElement>) => {
-    const anchor = (event.target as Element).closest?.("a[href]");
+    // Any anchor, an SVG one (`xlink:href`) included: the app itself never navigates.
+    const anchor = (event.target as Element).closest?.("a");
     if (!anchor) return;
-    // Never navigate the app itself, even before file resolution or for an unsupported scheme.
     event.preventDefault();
     setLinkError(null);
     const href = anchor.getAttribute("href")?.trim() ?? "";
@@ -60,19 +58,12 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     if (!workspaceId || !couldBeFile(href)) return;
     const link = files.get(href);
     if (!link) return;
-    if (event.metaKey || event.ctrlKey) {
-      const workspace = workspaceRecord(usePerchStore.getState(), workspaceId);
-      if (!tauriInvoke || workspace?.hostId !== "local") {
-        setLinkError("Show in Finder is only available for local files in the desktop app.");
-        return;
-      }
-      // As a terminal's file link: shown in Finder, never handed to its default app (links.ts).
-      void tauriInvoke("reveal_in_finder", { path: joinPath(workspace.path.replace(/\/+$/, ""), link.path) })
-        .catch((error: unknown) => setLinkError(error instanceof Error ? error.message : String(error)));
-    } else openFileAction({ workspaceId, path: link.path });
+    void openFileLink(event, workspaceId, hostId, link).then(setLinkError);
   };
+  // A middle click or other auxiliary press on a link opens nothing either.
+  const aux = (event: MouseEvent<HTMLDivElement>) => { if ((event.target as Element).closest?.("a")) event.preventDefault(); };
   return <>
-    <div ref={body} onClick={open} className="message__markdown whitespace-normal" data-testid="chat-markdown">
+    <div ref={body} onClick={open} onAuxClick={aux} className="message__markdown whitespace-normal" data-testid="chat-markdown">
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
         const ui = segment.lang === "perch-ui" ? parseUi(segment.text) : null;

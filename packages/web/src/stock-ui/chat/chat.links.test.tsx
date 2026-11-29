@@ -126,12 +126,34 @@ it.each(["remote", "browser"])("never opens a local default app for a %s file cl
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("only available for local files");
 });
 
-it("shows default-app failures without navigating or falling back", async () => {
+it("shows a Finder failure without navigating or falling back", async () => {
   vi.mocked(requestFileLinks).mockResolvedValue([{ href: "report.pdf", path: "report.pdf" }]);
-  native.invoke.mockRejectedValueOnce(new Error("No application is associated with this file."));
+  native.invoke.mockRejectedValueOnce(new Error("not an existing absolute path"));
   await render("report.pdf");
   await click({ metaKey: true });
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("No application is associated");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("not an existing absolute path");
   expect(useFileTabs.getState().tabs).toEqual([]);
   expect(external).not.toHaveBeenCalled();
+});
+
+it("shows nothing in Finder when the printing session is another computer's, even in a local workspace", async () => {
+  vi.mocked(requestFileLinks).mockResolvedValue([{ href: "image.png", path: "image.png" }]);
+  await render("image.png", { workspaceId: "w", hostId: "box" });
+  await click({ metaKey: true });
+  expect(native.invoke).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("only available for local files");
+});
+
+it("a middle click or an SVG link never navigates the app", async () => {
+  await act(async () => root.render(<NativeMessage
+    message={{ id: "m", role: "assistant", text: '[web](https://example.com/) <svg><a xlink:href="https://evil.example/"><text>x</text></a></svg>', thinking: "", tools: [] }}
+    streaming={false} turn="t" fileLinkScope={scope}
+  />));
+  for (const anchor of Array.from(host.querySelectorAll("a"))) {
+    for (const type of ["auxclick", "click"]) {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: type === "auxclick" ? 1 : 0 });
+      await act(async () => { anchor.dispatchEvent(event); });
+      expect(event.defaultPrevented, `${type} on ${anchor.outerHTML}`).toBe(true);
+    }
+  }
 });

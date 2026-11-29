@@ -17,7 +17,8 @@ export function linkTargets(html: string): string[] {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const targets = new Set<string>();
   for (const anchor of Array.from(doc.querySelectorAll("a[href]"))) {
-    const href = anchor.getAttribute("href")!.trim();
+    // An SVG link's `xlink:href` matches `a[href]` but is no `href`.
+    const href = anchor.getAttribute("href")?.trim() ?? "";
     if (couldBeFile(href)) targets.add(href);
   }
   return [...targets];
@@ -38,3 +39,4 @@ export function requestFileLinks(workspaceId: string, hostId: string, hrefs: str
     socket.send(withHost({ type: "fs.links", requestId, workspaceId, hrefs }, hostId));
   });
 }
+

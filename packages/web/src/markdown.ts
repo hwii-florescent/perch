@@ -55,7 +55,7 @@ export function splitMarkdown(text: string, streaming: boolean): Segment[] {
 export const FILE_PREVIEW_MAX_CHARS = 200_000;
 
 const FILE_PREVIEW_TAGS = "a abbr b blockquote br code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input ins kbd li mark ol p pre q s samp small span strong sub summary sup table tbody td tfoot th thead tr u ul".split(" ");
-const FILE_PREVIEW_ATTRS = ["href", "rel", "src", "alt", "title", "class", "type", "checked", "disabled", "start", "colspan", "rowspan", "align"];
+const FILE_PREVIEW_ATTRS = ["href", "rel", "src", "alt", "title", "class", "type", "checked", "disabled", "start", "colspan", "rowspan", "align", "data-file-path"];
 // Elements that would fetch or embed something. Each becomes a text placeholder before sanitizing.
 const FETCHING = "img, video, audio, iframe, embed, object";
 const PASSIVE_DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp);/i;
@@ -80,8 +80,10 @@ function placeholder(doc: Document, element: Element, url: string): HTMLElement 
  * placeholders (alt text and the URL as text) unless `resolveImage` maps a relative
  * `src` to a confined same-origin URL, or it is an inline raster `data:` image.
  * Scripts, handlers, styles, SVG, srcset and unsafe URLs are dropped by the allowlist.
+ * A link that is not http(s) loses its `href`; when `resolveLink` maps it to a confined workspace path, that path is
+ * kept as `data-file-path` for the viewer's click to open (only ours: one the document wrote itself is dropped).
  */
-export function renderFilePreview(text: string, resolveImage: (src: string) => string | null = () => null): { html: string; truncated: boolean } {
+export function renderFilePreview(text: string, resolveImage: (src: string) => string | null = () => null, resolveLink: (href: string) => string | null = () => null): { html: string; truncated: boolean } {
   if (typeof window === "undefined") return { html: "", truncated: false };
   let source = text;
   const truncated = text.length > FILE_PREVIEW_MAX_CHARS;
@@ -113,6 +115,7 @@ export function renderFilePreview(text: string, resolveImage: (src: string) => s
     if (input.getAttribute("type") === "checkbox") input.setAttribute("disabled", "");
     else input.remove();
   }
+  for (const element of Array.from(doc.body.querySelectorAll("[data-file-path]"))) element.removeAttribute("data-file-path");
   for (const link of Array.from(doc.body.querySelectorAll("a"))) {
     const href = link.getAttribute("href") ?? "";
     // Only absolute http(s) links stay; the viewer's click handler decides how they open.
@@ -120,6 +123,8 @@ export function renderFilePreview(text: string, resolveImage: (src: string) => s
     else {
       if (href) link.setAttribute("title", href);
       link.removeAttribute("href");
+      const path = href ? resolveLink(href) : null;
+      if (path) link.setAttribute("data-file-path", path);
     }
   }
   filePurify ??= DOMPurify(window);

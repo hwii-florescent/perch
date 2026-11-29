@@ -85,43 +85,58 @@ describe("terminal links", () => {
     expect(useFileTabs.getState().tabs).toHaveLength(1);
   });
 
-  it("desktop: file: links open in Perch's browser, Cmd+click in the default app", () => {
+  it("desktop: a local file link opens in its workspace's file tab; a folder, a file in no workspace or Cmd+click in Finder; never its default app or a browser tab", async () => {
     vi.resetModules();
     const invoke = vi.fn().mockResolvedValue(undefined);
     (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
-    return import("./links").then(async (links) => {
-      const { useFileTabs: tabs } = await import("./fileTabs");
-      const { usePerchStore: store } = await import("./store");
-      tabs.setState({ tabs: [], active: null });
-      store.setState({ activeWorkspaceId: "w1", workspaces: [{ id: "w1", hostId: "local", path: "/p" }] as never });
-      const href = "file:///private/tmp/perch-separator-study/index.html";
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, href, "local");
-      expect(tabs.getState().tabs).toEqual([{ workspaceId: "w1", path: href, kind: "browser" }]);
-      expect(invoke).not.toHaveBeenCalled();
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "/tmp/perch-separator-study/tray.png", "local");
-      expect(tabs.getState().tabs.at(-1)?.path).toBe("file:///tmp/perch-separator-study/tray.png");
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "//evil.example/x", "local");
-      links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a%20b.png", "local");
-      // A link a program printed never reaches the file's default app: Cmd/Ctrl+click shows it in Finder.
-      expect(invoke).toHaveBeenCalledExactlyOnceWith("reveal_in_finder", { path: "/tmp/a b.png" });
-      links.openTerminalLink({ metaKey: false, ctrlKey: false }, "file://evil.example/x", "local");
-      expect(tabs.getState().tabs).toHaveLength(2);
-      // A path a remote host printed is the remote's, and so is one from an unknown origin: nothing on
-      // this computer opens, even with a local workspace focused.
-      invoke.mockClear();
-      for (const origin of ["box", undefined]) {
-        links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a.png", origin);
-        links.openTerminalLink({ metaKey: false, ctrlKey: false }, "/tmp/a.png", origin);
-      }
-      expect(invoke).not.toHaveBeenCalled();
-      expect(tabs.getState().tabs).toHaveLength(2);
-      // The OS browser gets only http(s), whoever asks.
-      for (const url of ["javascript:alert(1)", "file:///tmp/a.png", "vscode://x", "x-apple.systempreferences:"]) links.openExternal(url);
-      expect(invoke).not.toHaveBeenCalled();
-      links.openExternal("https://example.com/");
-      expect(invoke).toHaveBeenCalledExactlyOnceWith("open_external", { url: "https://example.com/" });
-      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    });
+    // The core's resolver (`fs.links`): only a file inside the workspace resolves; a folder does not.
+    const resolve = vi.fn(async (_workspace: string, _host: string, [path]: string[]) => (path === "/p/src/index.html" ? [{ href: path, path: "src/index.html" }] : []));
+    vi.doMock("./views/nativeChat/fileLinks", async (real) => ({ ...(await real<typeof import("./views/nativeChat/fileLinks")>()), requestFileLinks: resolve }));
+    const links = await import("./links");
+    const { useFileTabs: tabs } = await import("./fileTabs");
+    const { usePerchStore: store } = await import("./store");
+    tabs.setState({ tabs: [], active: null });
+    store.setState({ activeWorkspaceId: "r", workspaces: [{ id: "w1", hostId: "local", path: "/p" }, { id: "w2", hostId: "local", path: "/p/wt/" }, { id: "r", hostId: "box", path: "/p" }] as never });
+    const settle = () => new Promise((done) => setTimeout(done));
+    const plain = { metaKey: false, ctrlKey: false }, cmd = { metaKey: true, ctrlKey: false };
+
+    // An HTML page in a workspace opens in its file tab, whatever workspace is focused: shown, never run.
+    links.openTerminalLink(plain, "file:///p/src/index.html", "local");
+    await settle();
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("w1", "local", ["/p/src/index.html"]);
+    expect(tabs.getState().tabs).toEqual([{ workspaceId: "w1", path: "src/index.html" }]);
+    expect(invoke).not.toHaveBeenCalled();
+    // The innermost workspace is asked; what does not resolve to a file there (a folder) is shown in Finder.
+    links.openTerminalLink(plain, "/p/wt/docs", "local");
+    await settle();
+    expect(resolve).toHaveBeenLastCalledWith("w2", "local", ["/p/wt/docs"]);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("reveal_in_finder", { path: "/p/wt/docs" });
+    // A file in no workspace, and Cmd/Ctrl+click, go to Finder without asking.
+    resolve.mockClear(); invoke.mockClear();
+    links.openTerminalLink(plain, "/tmp/perch-separator-study/tray.png", "local");
+    links.openTerminalLink(cmd, "file:///p/src/a%20b.png", "local");
+    await settle();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(invoke.mock.calls).toEqual([["reveal_in_finder", { path: "/tmp/perch-separator-study/tray.png" }], ["reveal_in_finder", { path: "/p/src/a b.png" }]]);
+    expect(tabs.getState().tabs).toHaveLength(1);
+    // Another computer's link names no file here; a protocol-relative or foreign-host one is no local file.
+    invoke.mockClear();
+    for (const origin of ["box", undefined]) {
+      links.openTerminalLink(cmd, "file:///tmp/a.png", origin);
+      links.openTerminalLink(plain, "/tmp/a.png", origin);
+    }
+    links.openTerminalLink(plain, "//evil.example/x", "local");
+    links.openTerminalLink(plain, "file://evil.example/x", "local");
+    await settle();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(tabs.getState().tabs).toHaveLength(1);
+    // The OS browser gets only http(s), whoever asks.
+    for (const url of ["javascript:alert(1)", "file:///tmp/a.png", "vscode://x", "x-apple.systempreferences:"]) links.openExternal(url);
+    expect(invoke).not.toHaveBeenCalled();
+    links.openExternal("https://example.com/");
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("open_external", { url: "https://example.com/" });
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    vi.doUnmock("./views/nativeChat/fileLinks");
   });
 
   it("opens only http(s) in a new tab without the desktop app", () => {
