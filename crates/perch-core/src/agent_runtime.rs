@@ -81,7 +81,7 @@ pub type PersonTurnListener = Arc<dyn Fn(&AgentKey) + Send + Sync>;
 /// Instructions file. Returns the command and, for Codex, the arguments for its shared
 /// app-server. A provider without Instructions support is returned unchanged.
 /// `pinned` is what the session launches with, the Perch pointer included when it has one.
-fn with_instructions(
+pub(crate) fn with_instructions(
     key: &AgentKey,
     provider_id: &str,
     mut command: Vec<String>,

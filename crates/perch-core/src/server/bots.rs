@@ -1172,9 +1172,17 @@ pub(super) fn start_with(
             .db
             .pin_session_instructions(&session_id)
             .map_err(|error| error.to_string())?;
-        let given = crate::instructions::with_appended(pinned, text.clone()).file_text("codex");
-        if crate::instructions::codex_instructions(&given).len()
-            > crate::instructions::MAX_ARGUMENT_BYTES
+        // Measured as the runtime encodes it for the app-server (`agent_runtime::with_instructions`), with the Perch
+        // pointer a launch adds after the bot's text (`agent_identity::with_pointer`).
+        let given = crate::agent_identity::with_pointer(Some(&crate::instructions::with_appended(
+            pinned,
+            text.clone(),
+        )));
+        let server = crate::instructions::launch_args("codex", &given, std::path::Path::new(""))
+            .codex_server;
+        if server
+            .iter()
+            .any(|argument| argument.len() > crate::instructions::MAX_ARGUMENT_BYTES)
         {
             return Err(format!(
                 "Codex can be given at most {} KiB at launch, and this bot's soul and memory are more. Shorten \
@@ -3642,8 +3650,9 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
-    /// Codex is given a bot's launch text, after its session's Instructions, in one argument of its app-server's command
-    /// line: a text past what one argument carries is refused before anything launches, and starts once it fits.
+    /// Codex is given a bot's launch text, after its session's Instructions and before the Perch pointer, in one argument
+    /// of its app-server's command line: a Start whose argument, as the launch encodes it, is one byte past what one
+    /// argument carries is refused before anything launches, and one at the limit starts.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_codex_bots_launch_text_past_one_argument_is_refused() {
         let mut core = core().await;
@@ -3657,13 +3666,46 @@ pub(crate) mod tests {
             .set_instructions("workspace", &home.id, &"a".repeat(4000), &[])
             .unwrap();
         let most = crate::instructions::MAX_CHARS;
-        import_home(&app, &id, "soul", &"😀".repeat(most)).unwrap();
         import_home(&app, &id, "memory", &"😀".repeat(most)).unwrap();
-        let refused = start_with(&app, &id, |_, _| panic!("nothing launches")).unwrap_err();
-        assert!(refused.contains("at most 127 KiB"), "{refused}");
-        import_home(&app, &id, "soul", "Answer in French.").unwrap();
-        let (_, _, given) = start_capturing(&app, &id);
-        assert!(given.contains("Answer in French."));
+        // The widest argument the launch gives the app-server, recorded as the runtime encodes it.
+        let recorded = |app: &AppState, id: &str| -> Result<usize, String> {
+            let widest = std::sync::Mutex::new(0);
+            start_with(app, id, |app, launch| {
+                let text = app.bot_launches.lock().unwrap()[launch.session_id].clone();
+                let pinned = app.db.pin_session_instructions(launch.session_id).unwrap();
+                let pin = crate::agent_identity::with_pointer(Some(
+                    &crate::instructions::with_appended(pinned, text),
+                ));
+                let key = key_of(app, launch.session_id, "codex").unwrap();
+                let (_, server) = crate::agent_runtime::with_instructions(
+                    &key,
+                    "codex",
+                    vec!["codex".into()],
+                    Some(&pin),
+                )
+                .unwrap();
+                *widest.lock().unwrap() = server.iter().map(String::len).max().unwrap();
+                Ok(())
+            })?;
+            Ok(widest.into_inner().unwrap())
+        };
+        let limit = crate::instructions::MAX_ARGUMENT_BYTES;
+        import_home(&app, &id, "soul", "a").unwrap();
+        let fill = limit - recorded(&app, &id).unwrap() + 1;
+        let soul =
+            |extra: usize| format!("{}{}", "😀".repeat(fill / 4), "a".repeat(fill % 4 + extra));
+        import_home(&app, &id, "soul", &soul(1)).unwrap();
+        let refused = recorded(&app, &id).unwrap_err();
+        assert!(
+            refused.contains("at most 127 KiB"),
+            "one byte past the limit: {refused}"
+        );
+        import_home(&app, &id, "soul", &soul(0)).unwrap();
+        assert_eq!(
+            recorded(&app, &id).unwrap(),
+            limit,
+            "at the limit it launches"
+        );
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
