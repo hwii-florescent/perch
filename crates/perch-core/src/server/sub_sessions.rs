@@ -530,6 +530,22 @@ pub(super) fn promote_after_exit(app: &AppState, key: &AgentKey, sequence: u64) 
                 && snapshot.transition_sequence == sequence => {}
         _ => return AfterExit::Superseded,
     }
+    promote_once_group_gone(app, key)
+}
+
+/// Before a launch replaces the record of `key` (the caller holds `agent_operation_lock`): an exit of it still
+/// waiting to promote the lead's children (its worker saw a process of the group alive) is settled now, so the new
+/// launch never inherits them and that worker, finding the record replaced, has nothing left to decide.
+pub(super) fn settle_exit_before_launch(app: &AppState, key: &AgentKey) -> AfterExit {
+    match app.agent_runtime.lifecycle().get(key) {
+        Ok(snapshot) if snapshot.state == crate::agent_fleet::AgentState::Exited => {
+            promote_once_group_gone(app, key)
+        }
+        _ => AfterExit::Superseded,
+    }
+}
+
+fn promote_once_group_gone(app: &AppState, key: &AgentKey) -> AfterExit {
     match crate::daemon::group_state(&crate::agent_runtime::terminal_key(key)) {
         crate::daemon::RuntimeState::Exited => {}
         crate::daemon::RuntimeState::Alive | crate::daemon::RuntimeState::Unknown => {
@@ -2195,6 +2211,132 @@ pub(super) mod tests {
             let _ = promote_after_exit(&app, &key, exit.sequence);
             db.sub_session("child").unwrap().is_none()
         });
+        crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A lead's natural exit promotes its children whichever comes first, its worker's look once its group is gone or
+    /// a Start's launch replacing its record: the new launch (told apart by its provider session, not by a sequence
+    /// that each registration counts from zero) never takes them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lead_exit_promotes_its_children_before_a_new_launch_in_either_order() {
+        let root = std::env::temp_dir().join(format!("perch-sub-exit-order-{}", Uuid::new_v4()));
+        let nest = root.join("nest");
+        std::fs::create_dir_all(&nest).unwrap();
+        let (address, db) = boot(&root).await;
+        let app = crate::server::booted_state(address);
+        let (workspace, _) = lead_with_child(&db, &nest, SubState::Running);
+        let key = AgentKey::new(&workspace.id, "lead", "claude").unwrap();
+        let lifecycle = app.agent_runtime.lifecycle();
+        let run = |launch: &str| {
+            let _ = lifecycle.remove(&key);
+            lifecycle
+                .register(AgentRegistration {
+                    key: key.clone(),
+                    provider_id: "claude".into(),
+                    provider_session_id: Some(launch.into()),
+                    resumable: false,
+                    now_ms: 1,
+                })
+                .unwrap();
+            lifecycle
+                .signal(&key, crate::agent_fleet::ProviderSignal::Started, 2)
+                .unwrap();
+        };
+        let exit = || {
+            lifecycle
+                .signal(
+                    &key,
+                    crate::agent_fleet::ProviderSignal::ProcessExited { code: Some(0) },
+                    3,
+                )
+                .unwrap()
+                .sequence
+        };
+        let launch_of = || lifecycle.get(&key).unwrap().provider_session_id;
+        let terminal = crate::agent_runtime::terminal_key(&key);
+        let release = root.join("release");
+        run("first");
+        crate::daemon::client()
+            .unwrap()
+            .create(
+                &terminal,
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    format!(
+                        "trap '' HUP; (while [ ! -e '{}' ]; do sleep 0.05; done) & exit 0",
+                        release.display()
+                    ),
+                ],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        let first = exit();
+        let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            panic!("{what} did not happen");
+        };
+        wait_for("the helper is seen", &|| {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Alive
+        });
+        assert_eq!(
+            promote_after_exit(&app, &key, first),
+            AfterExit::Wait,
+            "the worker waits"
+        );
+        std::fs::write(&release, "").unwrap();
+        wait_for("the group is gone", &|| {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
+        });
+
+        // A Start wins the lock before the worker looks again.
+        crate::server::bots::replacing_launch(&app, "lead", "claude", || run("second"));
+        assert_eq!(launch_of().as_deref(), Some("second"));
+        assert_eq!(promote_after_exit(&app, &key, first), AfterExit::Superseded);
+        assert!(
+            db.sub_session("child").unwrap().is_none(),
+            "promoted before the new launch"
+        );
+
+        // The worker comes first: it promotes, and the Start after it finds nothing to take.
+        let lead = db.issue_in_current_run(&key).unwrap();
+        let cwd = nest.to_string_lossy().into_owned();
+        let Reserved::New(_) = db
+            .reserve_sub_session(&crate::db::SubSessionSpec {
+                child_session_id: "child-two",
+                parent_session_id: "lead",
+                parent_incarnation: &lead.incarnation,
+                workspace: &workspace,
+                cwd: &cwd,
+                provider_id: "codex",
+                model: None,
+                spawn_key: "k2",
+                task: "fix the lexer",
+            })
+            .unwrap()
+        else {
+            panic!("the second child should have been recorded");
+        };
+        db.move_sub_session("child-two", &[SubState::Starting], SubState::Running)
+            .unwrap();
+        let second = exit();
+        assert_eq!(
+            second, first,
+            "each registration counts its own transitions"
+        );
+        assert_eq!(promote_after_exit(&app, &key, second), AfterExit::Promoted);
+        assert!(db.sub_session("child-two").unwrap().is_none());
+        crate::server::bots::replacing_launch(&app, "lead", "claude", || run("third"));
+        assert_eq!(launch_of().as_deref(), Some("third"));
         crate::daemon::terminate(&terminal);
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -938,10 +938,30 @@ pub(super) fn launch_permit(
 }
 
 fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
-    // Under the lock a lead's natural-exit promotion holds from its state check to its last detach
-    // (`sub_sessions::promote_after_exit`), as an agent terminal's open does: a worker for an earlier exit either
-    // finishes before this launch replaces the lead's record or finds it replaced, and never detaches its children.
+    replacing_launch(app, launch.session_id, launch.agent, || {
+        launch_now(app, launch)
+    })
+}
+
+/// Run `launch`, which replaces the record of the lead `session_id`'s `agent`, under the lock a lead's natural-exit
+/// promotion holds from its state check to its last detach (`sub_sessions::promote_after_exit`), as an agent
+/// terminal's open does. An exit whose promotion still waits is settled first
+/// (`sub_sessions::settle_exit_before_launch`): whichever comes first, the earlier launch's children are promoted and
+/// the new launch never takes them.
+pub(super) fn replacing_launch<T>(
+    app: &AppState,
+    session_id: &str,
+    agent: &str,
+    launch: impl FnOnce() -> T,
+) -> T {
     let _operation = app.agent_operation_lock.lock().unwrap();
+    if let Ok(key) = key_of(app, session_id, agent) {
+        super::sub_sessions::settle_exit_before_launch(app, &key);
+    }
+    launch()
+}
+
+fn launch_now(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
     match &launch.resume {
         Some(conversation) => resume_agent(
             app,
