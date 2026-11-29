@@ -2419,18 +2419,19 @@ pub enum RunProgram {
 
 /// The first process of a Run's terminal, checking where it was started before it runs anything:
 /// its own working directory (`pwd -P`, the directory it is in, links resolved) must be the folder
-/// the person confirmed, and the same directory (its inode). So a folder moved and replaced, a link
-/// put in its place, or a folder gone (the daemon then starts the process elsewhere) between the
-/// question and the start runs nothing, whatever checked it before. Then the program, then the
-/// person's login shell in that folder.
-// ponytail: the inode alone names the directory (not its device): a different file system mounted
-// at the same real path with a directory of the same inode passes. Add the device if it matters.
-const RUN_WRAPPER: &str = r#"trap : INT; d=$1; n=$2; m=$3; shift 3; i=$(ls -di . 2>/dev/null); i=${i#"${i%%[! ]*}"}; i=${i%% *}; if [ "$(pwd -P 2>/dev/null)" != "$d" ] || [ "$i" != "$n" ]; then printf 'perch: this terminal did not start in the folder you confirmed (%s); nothing ran.\n' "$d"; exit 126; fi; printf '\033]133;C\007'; if [ "$m" = argv ]; then "$@"; else "${PERCH_SHELL:-${SHELL:-/bin/sh}}" -c "$1"; fi; s=$?; printf '\033]133;D;%s\007\n[exit %s]\n' "$s" "$s"; exec "${PERCH_SHELL:-${SHELL:-/bin/sh}}" -l"#;
+/// the person confirmed, and the same directory (its device and inode, `stat` of `.`). So a folder
+/// moved and replaced, a link put in its place, another file system mounted there, or a folder gone
+/// (the daemon then starts the process elsewhere) between the question and the start runs nothing,
+/// whatever checked it before. Then the program, then the person's login shell in that folder. A
+/// typed `argv` names an executable, found as `execvp` finds it (`env`, or the path itself when
+/// it has a `/`), never a shell builtin, function or alias of the same name, and gets exactly its
+/// arguments; only a Navigator's shell source goes to a shell.
+const RUN_WRAPPER: &str = r#"trap : INT; d=$1; n=$2; m=$3; shift 3; i=$(stat -c '%d:%i' . 2>/dev/null || stat -f '%d:%i' . 2>/dev/null); if [ "$(pwd -P 2>/dev/null)" != "$d" ] || [ "$i" != "$n" ]; then printf 'perch: this terminal did not start in the folder you confirmed (%s); nothing ran.\n' "$d"; exit 126; fi; printf '\033]133;C\007'; if [ "$m" = argv ]; then case $1 in */*) "$@" ;; *) /usr/bin/env -- "$@" ;; esac; else "${PERCH_SHELL:-${SHELL:-/bin/sh}}" -c "$1"; fi; s=$?; printf '\033]133;D;%s\007\n[exit %s]\n' "$s" "$s"; exec "${PERCH_SHELL:-${SHELL:-/bin/sh}}" -l"#;
 
-/// The launch arguments of a confirmed Run of `program` in `folder` (its real path and inode), for
-/// the terminal provider's wrapper (`RUN_WRAPPER`).
-pub fn run_launch(folder: &str, ino: u64, program: &RunProgram) -> Vec<String> {
-    let mut launch = vec![folder.to_owned(), ino.to_string()];
+/// The launch arguments of a confirmed Run of `program` in `folder` (its real path, device and
+/// inode), for the terminal provider's wrapper (`RUN_WRAPPER`).
+pub fn run_launch(folder: &str, dev: u64, ino: u64, program: &RunProgram) -> Vec<String> {
+    let mut launch = vec![folder.to_owned(), format!("{dev}:{ino}")];
     match program {
         RunProgram::Shell(command) => launch.extend(["sh".into(), command.clone()]),
         RunProgram::Argv(argv) => {
@@ -2459,13 +2460,35 @@ mod run_launch_tests {
     use std::path::Path;
 
     /// Start a Run's first process as the daemon does, in `cwd`, for `folder` as confirmed.
-    fn start(cwd: &Path, folder: &str, ino: u64, program: &RunProgram) -> (Option<i32>, String) {
+    fn start(
+        cwd: &Path,
+        folder: &str,
+        (dev, ino): (u64, u64),
+        program: &RunProgram,
+    ) -> (Option<i32>, String) {
+        start_with_path(
+            cwd,
+            folder,
+            (dev, ino),
+            program,
+            &std::env::var("PATH").unwrap(),
+        )
+    }
+
+    fn start_with_path(
+        cwd: &Path,
+        folder: &str,
+        (dev, ino): (u64, u64),
+        program: &RunProgram,
+        path: &str,
+    ) -> (Option<i32>, String) {
         let out = std::process::Command::new("/bin/sh")
             .arg("-c")
             .arg(RUN_WRAPPER)
             .arg("perch-run")
-            .args(run_launch(folder, ino, program))
+            .args(run_launch(folder, dev, ino, program))
             .current_dir(cwd)
+            .env("PATH", path)
             .env("PERCH_SHELL", "/bin/sh")
             .stdin(std::process::Stdio::null())
             .output()
@@ -2485,7 +2508,8 @@ mod run_launch_tests {
         let root = root.canonicalize().unwrap();
         let repo = root.join("my repo");
         let folder = repo.to_str().unwrap().to_owned();
-        let ino = std::fs::metadata(&repo).unwrap().ino();
+        let meta = std::fs::metadata(&repo).unwrap();
+        let ino = (meta.dev(), meta.ino());
         let argv = RunProgram::Argv(vec![
             "printf".into(),
             "%s|".into(),
@@ -2506,6 +2530,25 @@ mod run_launch_tests {
         );
         assert!(out.contains("ran-2"), "{out}");
 
+        // A program named like a shell builtin is the program on PATH, given exactly its arguments.
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("printf");
+        std::fs::write(&fake, "#!/bin/sh\nfor a; do echo \"[$a]\"; done\n").unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let (code, out) = start_with_path(&repo, &folder, ino, &argv, &path);
+        assert!(
+            out.contains("[%s|]\n[it's]\n[a b]\n") && !out.contains("it's|a b|"),
+            "the external program, not the builtin: {out}"
+        );
+        assert_eq!(code, Some(0));
+        // Named by its path, it runs as named.
+        let named = RunProgram::Argv(vec![fake.to_str().unwrap().into(), "x y".into()]);
+        let (_, out) = start(&repo, &folder, ino, &named);
+        assert!(out.contains("[x y]"), "{out}");
+
         let refused = |cwd: &Path| {
             let (code, out) = start(cwd, &folder, ino, &RunProgram::Shell("echo ran".into()));
             assert_eq!(code, Some(126), "{out}");
@@ -2514,6 +2557,9 @@ mod run_launch_tests {
                 "{out}"
             );
         };
+        // The same path and inode on another device is another directory.
+        let (code, out) = start(&repo, &folder, (ino.0 + 1, ino.1), &argv);
+        assert_eq!(code, Some(126), "{out}");
         // The daemon starts a process whose folder is gone in its own folder.
         refused(&root.join("other"));
         // Moved away, and another folder made at its path.

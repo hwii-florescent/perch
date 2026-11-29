@@ -33,6 +33,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub(super) const INPUT_BUDGET: usize = 256 * 1024;
 const MAX_PENDING: usize = 128;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Run questions one browser may have waiting at a remote; past it a new one is refused, never
+/// one dropped that a person may still answer.
+const RUN_MAX_WAITING: usize = 16;
+/// What lets a remote drop a Run question a person cancelled (`workspace.run.cancel`).
+const RUN_CANCEL: &str = "workspace.run.cancel.v1";
 /// How long an abandoned request waits for a late reply to release.
 const ABANDONED_FOR: Duration = Duration::from_secs(300);
 
@@ -52,6 +57,8 @@ enum Kind {
 }
 
 struct Pending {
+    /// This request, of all sent under the same id: a timer expires only the one it was armed for.
+    seq: u64,
     host: String,
     kind: Kind,
     conn: String,
@@ -98,7 +105,7 @@ pub(super) struct RuntimeRelay {
     abandoned: Mutex<HashMap<String, (Instant, Pending)>>,
     /// (host, Run request id) → the browser connection whose question the remote holds it for:
     /// the remote sees one client, so only this hub can keep another browser from confirming it.
-    /// ponytail: the oldest of MAX_PENDING is dropped, and runs nothing then.
+    /// At most RUN_MAX_WAITING per browser; a cancel or the browser leaving drops its own.
     run_asks: Mutex<std::collections::VecDeque<((String, String), String)>>,
 }
 
@@ -373,7 +380,39 @@ impl HubManager {
                         None => return false,
                     },
                 };
+                let waiting = self
+                    .runtime_relay
+                    .run_asks
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, asker)| asker == conn)
+                    .count();
+                if waiting >= RUN_MAX_WAITING {
+                    return refuse(
+                        Some(request_id),
+                        "workspace_run_failed",
+                        "Too many Run questions are waiting here; answer or cancel one first. Nothing was asked or run",
+                    );
+                }
                 self.send_request(conn, tx, raw, host, Kind::RunAsk, request_id, None)
+            }
+            C::WorkspaceRunCancel { request_id } => {
+                let held = {
+                    let mut asks = self.runtime_relay.run_asks.lock().unwrap();
+                    let at = asks
+                        .iter()
+                        .position(|((_, id), asker)| id == request_id && asker == conn);
+                    at.and_then(|at| asks.remove(at))
+                };
+                // Not a question this browser has at a remote: this core's own, if any.
+                let Some(((host, _), _)) = held else {
+                    return false;
+                };
+                if self.host_relays(&host, RUN_CANCEL) {
+                    let _ = self.forward(&host, raw);
+                }
+                true
             }
             C::WorkspaceRun {
                 request_id,
@@ -556,7 +595,10 @@ impl HubManager {
             _ => uuid::Uuid::new_v4().to_string(),
         };
         object.insert("requestId".into(), json!(id));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let pending = Pending {
+            seq,
             host: host.clone(),
             kind,
             conn: conn.to_string(),
@@ -590,7 +632,15 @@ impl HubManager {
         tokio::spawn(async move {
             tokio::time::sleep(REPLY_TIMEOUT).await;
             if let Some(hub) = hub.upgrade() {
-                let pending = hub.runtime_relay.pending.lock().unwrap().remove(&id);
+                // A Run's question and its confirmation share the id: the question's timer must
+                // not expire the confirmation sent after it was answered.
+                let pending = {
+                    let mut requests = hub.runtime_relay.pending.lock().unwrap();
+                    match requests.get(&id) {
+                        Some(pending) if pending.seq == seq => requests.remove(&id),
+                        _ => None,
+                    }
+                };
                 if let Some(pending) = pending {
                     hub.outcome_unknown(&pending, "The host did not answer in time");
                     hub.abandon(id, pending);
@@ -922,9 +972,6 @@ impl HubManager {
                 let mut asks = self.runtime_relay.run_asks.lock().unwrap();
                 let key = (host.to_string(), request_id.clone());
                 asks.retain(|(k, _)| *k != key);
-                if asks.len() >= MAX_PENDING {
-                    asks.pop_front();
-                }
                 asks.push_back((key, pending.conn.clone()));
             }
             ServerMessage::WorkspaceRunStarted { session_id, .. } => {
@@ -1114,6 +1161,23 @@ impl HubManager {
                 false
             },
         );
+        // Its Run questions: nobody can answer them any more.
+        self.runtime_relay
+            .run_asks
+            .lock()
+            .unwrap()
+            .retain(|((host, request_id), asker)| {
+                if asker != conn {
+                    return true;
+                }
+                if self.host_relays(host, RUN_CANCEL) {
+                    releases.push((
+                        host.clone(),
+                        json!({"type": "workspace.run.cancel", "requestId": request_id}),
+                    ));
+                }
+                false
+            });
         for (host, message) in releases {
             // A disconnected host dropped these views and leases itself.
             let _ = self.forward(&host, &message.to_string());
@@ -1687,6 +1751,148 @@ mod tests {
         ));
         assert_eq!(next(&mut rx)["sessionId"], session);
         assert_eq!(hub.route_for_session(&session).as_deref(), Some("a"));
+    }
+
+    /// A Run's question and its confirmation share one id; the question's reply timer, still armed
+    /// when the person confirms, must not expire the confirmation while the remote is running it.
+    #[tokio::test(start_paused = true)]
+    async fn a_run_question_timer_never_expires_its_confirmation() {
+        let Remote { hub, mut ws, .. } = relayed();
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        let id = "0b7c1c5e-8f43-4c5e-9a43-0c0a5f8b1d2e";
+        assert!(route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "workspace.run.ask", "requestId": id,
+            "workspaceId": qualify("a", "w"), "command": "make"})
+        ));
+        sent(&mut ws);
+        assert!(reply(
+            &hub,
+            "a",
+            json!({"type": "workspace.run.asked", "requestId": id,
+            "hostId": "local", "workspaceId": "w", "folder": "/srv/repo", "command": "make"})
+        ));
+        next(&mut rx);
+        // Let the question's timer start counting from its ask.
+        tokio::task::yield_now().await;
+        // The person reads it for most of the question's timeout, then confirms.
+        tokio::time::advance(REPLY_TIMEOUT - Duration::from_secs(2)).await;
+        assert!(route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "workspace.run", "requestId": id,
+            "workspaceId": qualify("a", "w"), "command": "make"})
+        ));
+        sent(&mut ws);
+        tokio::task::yield_now().await;
+        // The question's timer fires while the remote is still starting the Run.
+        tokio::time::advance(Duration::from_secs(5)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "nothing said the Run's outcome was unknown"
+        );
+        let session = format!("run-{id}");
+        assert!(reply(
+            &hub,
+            "a",
+            json!({"type": "workspace.run.started", "requestId": id,
+            "sessionId": session})
+        ));
+        assert_eq!(next(&mut rx)["sessionId"], session);
+        // Its own timer still settles a confirmation the remote never answers.
+        let late = "1b7c1c5e-8f43-4c5e-9a43-0c0a5f8b1d2e";
+        assert!(route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "workspace.run.ask", "requestId": late,
+            "workspaceId": qualify("a", "w"), "command": "make"})
+        ));
+        tokio::task::yield_now().await;
+        tokio::time::advance(REPLY_TIMEOUT + Duration::from_secs(1)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(next(&mut rx)["code"], "remote_outcome_unknown");
+    }
+
+    /// A browser's Run questions at a remote are dropped there when it cancels one or leaves, and a
+    /// browser with too many waiting is refused a new one rather than losing one it may answer.
+    #[tokio::test]
+    async fn a_cancelled_or_abandoned_remote_run_question_is_dropped_at_the_remote() {
+        let Remote { hub, mut ws, .. } =
+            connected(&["runtime.relay.v1", "workspace.run.v2", RUN_CANCEL]);
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        let ask = |hub: &Arc<HubManager>, ws: &mut UnboundedReceiver<String>, n: usize| {
+            let id = format!("00000000-0000-4000-8000-{n:012}");
+            assert!(route(
+                hub,
+                "one",
+                &tx,
+                json!({"type": "workspace.run.ask", "requestId": id,
+                "workspaceId": qualify("a", "w"), "command": "make"})
+            ));
+            sent(ws);
+            assert!(reply(
+                hub,
+                "a",
+                json!({"type": "workspace.run.asked", "requestId": id,
+                "hostId": "local", "workspaceId": "w", "folder": "/srv/repo", "command": "make"})
+            ));
+            id
+        };
+        let ids: Vec<String> = (0..RUN_MAX_WAITING)
+            .map(|n| ask(&hub, &mut ws, n))
+            .collect();
+        while rx.try_recv().is_ok() {}
+        assert!(route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "workspace.run.ask",
+            "requestId": "00000000-0000-4000-8000-999999999999",
+            "workspaceId": qualify("a", "w"), "command": "make"})
+        ));
+        assert_eq!(next(&mut rx)["code"], "workspace_run_failed");
+        assert!(
+            ws.try_recv().is_err(),
+            "the extra question never reached the remote"
+        );
+        // Another browser cannot cancel this one's question; its cancel stays local.
+        let (other, _other_rx) = crate::ws_outbox::channel();
+        let cancel = json!({"type": "workspace.run.cancel", "requestId": ids[0]});
+        assert!(!route(&hub, "two", &other, cancel.clone()));
+        assert!(route(&hub, "one", &tx, cancel));
+        assert_eq!(
+            sent(&mut ws),
+            json!({"type": "workspace.run.cancel", "requestId": ids[0]})
+        );
+        // A cancelled question cannot be confirmed, and it made room for a new one.
+        assert!(route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type": "workspace.run", "requestId": ids[0],
+            "workspaceId": qualify("a", "w"), "command": "make"})
+        ));
+        assert_eq!(next(&mut rx)["code"], "workspace_run_failed");
+        ask(&hub, &mut ws, 100);
+        // The browser leaving drops every question it still had there.
+        hub.unregister_runtime_connection("one");
+        let mut dropped = 0;
+        while let Ok(frame) = ws.try_recv() {
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(frame["type"], "workspace.run.cancel");
+            dropped += 1;
+        }
+        assert_eq!(dropped, RUN_MAX_WAITING);
+        assert!(hub.runtime_relay.run_asks.lock().unwrap().is_empty());
     }
 
     /// Each of `conns` opens a view of the remote agent terminal "t".

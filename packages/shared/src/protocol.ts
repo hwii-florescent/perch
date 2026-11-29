@@ -1350,6 +1350,12 @@ export interface WorkspaceRunMessage {
   command?: string;
   argv?: string[];
 }
+/** The person cancelled the Run asked as `requestId` (`workspace.run.cancel.v1`): the core drops what it held for it. No
+ * reply. */
+export interface WorkspaceRunCancelMessage {
+  type: "workspace.run.cancel";
+  requestId: string;
+}
 export interface WorkspaceRunStartedMessage {
   type: "workspace.run.started";
   requestId: string;
@@ -2945,6 +2951,7 @@ export type ClientMessage =
   | FsTreeMessage
   | WorkspaceRunAskMessage
   | WorkspaceRunMessage
+  | WorkspaceRunCancelMessage
   | FsSearchMessage
   | FsExtractMessage
   | FsMutateMessage

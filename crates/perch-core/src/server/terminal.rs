@@ -749,6 +749,11 @@ impl RunWire for RunProgram {
                     "Use a program and at most {RUN_MAX_ARGUMENTS} arguments, each of 1–4096 bytes \
                      without control or invisible formatting characters"
                 );
+                // `env` would read a bare `NAME=value` as a variable, not the program.
+                anyhow::ensure!(
+                    argv[0].contains('/') || !argv[0].contains('='),
+                    "A program named with '=' needs its path"
+                );
                 Ok(Self::Argv(argv))
             }
             _ => anyhow::bail!("Run takes a command or an argv, not both or neither"),
@@ -765,8 +770,8 @@ impl RunWire for RunProgram {
 
 /// Arguments a typed Run may pass: the launch adds its own three (`agent_runtime::run_launch`).
 const RUN_MAX_ARGUMENTS: usize = crate::agent_fleet::MAX_FIXED_ARGUMENTS - 3;
-/// Questions one connection may have waiting; asking another drops the oldest, which then runs
-/// nothing.
+/// Questions one connection may have waiting; past it a new one is refused, never one dropped that
+/// a person may still answer. A cancel drops its own (`workspace.run.cancel`).
 const RUN_MAX_WAITING: usize = 16;
 
 /// A folder as Run checks it: its real path (links resolved) and which directory it is. A folder
@@ -813,15 +818,17 @@ pub(crate) struct RunApproval {
 pub(super) struct RunAsks(std::collections::VecDeque<(String, RunApproval)>);
 
 impl RunAsks {
-    fn hold(&mut self, request_id: String, approval: RunApproval) {
+    fn hold(&mut self, request_id: String, approval: RunApproval) -> anyhow::Result<()> {
         self.0.retain(|(id, _)| *id != request_id);
-        if self.0.len() >= RUN_MAX_WAITING {
-            self.0.pop_front();
-        }
+        anyhow::ensure!(
+            self.0.len() < RUN_MAX_WAITING,
+            "Too many Run questions are waiting here; answer or cancel one first"
+        );
         self.0.push_back((request_id, approval));
+        Ok(())
     }
 
-    fn take(&mut self, request_id: &str) -> Option<RunApproval> {
+    pub(super) fn take(&mut self, request_id: &str) -> Option<RunApproval> {
         let at = self.0.iter().position(|(id, _)| id == request_id)?;
         self.0.remove(at).map(|(_, approval)| approval)
     }
@@ -915,7 +922,7 @@ pub(super) fn handle_workspace_run_ask(
                     folder,
                     program,
                 },
-            );
+            )?;
             Ok(asked)
         })();
         match result {
@@ -991,6 +998,7 @@ pub(super) fn handle_workspace_run(
             notify_session_updated(&state.app, &session_id);
             let launch = crate::agent_runtime::run_launch(
                 &approval.folder.path,
+                approval.folder.dev,
                 approval.folder.ino,
                 &approval.program,
             );
@@ -1748,6 +1756,8 @@ mod tests {
             "hidden in an argument"
         );
         assert!(argv(&[]).is_err() && argv(&["sh", ""]).is_err());
+        // `env` would set a bare `A=b` as a variable and run the next argument.
+        assert!(argv(&["A=b", "rm"]).is_err() && argv(&["./A=b"]).is_ok());
         assert!(RunProgram::from_wire(Some("ls".into()), Some(vec!["ls".into()])).is_err());
         assert!(RunProgram::from_wire(None, None).is_err());
     }
@@ -1764,7 +1774,7 @@ mod tests {
     fn one_approval_runs_once_for_the_request_it_was_asked_as() {
         let folder = RunFolder::of(&std::env::temp_dir().to_string_lossy()).unwrap();
         let mut asks = RunAsks::default();
-        asks.hold("a".into(), approval(Some("w"), &folder));
+        asks.hold("a".into(), approval(Some("w"), &folder)).unwrap();
         // A replacement question has its own id: it never inherits another's approval.
         assert!(asks.take("b").is_none());
         assert!(asks.take("a").is_some());
@@ -1772,14 +1782,21 @@ mod tests {
             asks.take("a").is_none(),
             "an answered question runs nothing again"
         );
-        for n in 0..20 {
-            asks.hold(format!("q{n}"), approval(Some("w"), &folder));
+        for n in 0..super::RUN_MAX_WAITING {
+            asks.hold(format!("q{n}"), approval(Some("w"), &folder))
+                .unwrap();
         }
-        assert!(
-            asks.take("q0").is_none(),
-            "the oldest of too many waiting is dropped"
-        );
-        assert!(asks.take("q19").is_some());
+        // Too many waiting refuses the new one; the oldest, maybe on screen, still runs.
+        assert!(asks
+            .hold("new".into(), approval(Some("w"), &folder))
+            .is_err());
+        assert!(asks.take("new").is_none());
+        // A cancel (`workspace.run.cancel`) drops its own, which then runs nothing, and makes room.
+        assert!(asks.take("q1").is_some());
+        assert!(asks
+            .hold("new".into(), approval(Some("w"), &folder))
+            .is_ok());
+        assert!(asks.take("q0").is_some() && asks.take("new").is_some());
     }
 
     #[test]

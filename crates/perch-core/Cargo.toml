@@ -50,3 +50,7 @@ tower = { version = "0.5", features = ["util"] }
 # Used only for CLI-attached terminal blocked-state (approval-prompt)
 # detection in server.rs — see `blocked_patterns`/`strip_ansi`.
 regex = "1"
+
+[dev-dependencies]
+# Paused-clock tests of the hub's reply timeouts.
+tokio = { version = "1", features = ["test-util"] }

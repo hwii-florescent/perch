@@ -122,6 +122,7 @@ const RUNTIME_CAPABILITIES: &[&str] = &[
     "agent.control.acquire",
     "agent.control.release",
     "workspace.run.v2",
+    "workspace.run.cancel.v1",
 ];
 
 fn relayed_capabilities(capabilities: &[String]) -> Vec<String> {

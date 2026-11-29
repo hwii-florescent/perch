@@ -42,10 +42,11 @@ export type RunQuestion = Readonly<{ requestId: string; hostId: string; host: st
  * waits behind the one on screen and never takes over its buttons. */
 export const useRunAsk = create<{ queue: (RunQuestion & { answer: (run: boolean) => void })[] }>(() => ({ queue: [] }));
 
-const runCapable = (hostId: string) => {
+const hostCapable = (hostId: string, capability: string) => {
   const state = usePerchStore.getState();
-  return (hostId === "local" ? state.serverInfo?.capabilities : state.workspaceCapabilitiesByHost?.[hostId])?.includes("workspace.run.v2") === true;
+  return (hostId === "local" ? state.serverInfo?.capabilities : state.workspaceCapabilitiesByHost?.[hostId])?.includes(capability) === true;
 };
+const runCapable = (hostId: string) => hostCapable(hostId, "workspace.run.v2");
 
 /** Ask the core to hold a Run of `program` in a workspace, or (`project.new`, before its project is added) at `folder`
  * on `hostId`. Resolves what the core will run, for the person to confirm; rejects, asking nothing, when the core
@@ -74,7 +75,8 @@ export function askRun(where: Readonly<{ workspaceId: string } | { hostId: strin
 }
 
 /** Show `question` to the person once the ones before it are answered. Resolves true only when they confirm it, false
- * when they cancel; the first answer counts. */
+ * when they cancel; the first answer counts. A cancel also drops the core's approval (`workspace.run.cancel`), so it
+ * can never run and no longer counts against the questions the core lets wait. */
 export function confirmRun(question: RunQuestion): Promise<boolean> {
   return new Promise((resolve) => {
     let answered = false;
@@ -82,6 +84,7 @@ export function confirmRun(question: RunQuestion): Promise<boolean> {
       if (answered) return;
       answered = true;
       useRunAsk.setState((state) => ({ queue: state.queue.filter((q) => q !== pending) }));
+      if (!run && socket.connected && hostCapable(question.hostId, "workspace.run.cancel.v1")) socket.send({ type: "workspace.run.cancel", requestId: question.requestId });
       resolve(run);
     } };
     useRunAsk.setState((state) => ({ queue: [...state.queue, pending] }));

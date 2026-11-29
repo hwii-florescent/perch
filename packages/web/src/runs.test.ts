@@ -13,10 +13,10 @@ const fake = {
 vi.mock("./ws", () => ({ socket: fake }));
 vi.mock("./store", () => ({ usePerchStore: { getState: () => ({
   workspaces: [{ id: "w", hostId: "local" }, { id: "remote", hostId: "other" }, { id: "far", hostId: "box" }],
-  serverInfo: { capabilities: ["workspace.run.v2"] }, workspaceCapabilitiesByHost: { box: ["workspace.run.v2"], other: ["workspace.run.v1"] },
+  serverInfo: { capabilities: ["workspace.run.v2", "workspace.run.cancel.v1"] }, workspaceCapabilitiesByHost: { box: ["workspace.run.v2"], other: ["workspace.run.v1"] },
   hosts: [{ id: "box", name: "devbox" }],
 }) } }));
-const { runConfirmed, askRun } = await import("./runs");
+const { runConfirmed, askRun, confirmRun, useRunAsk } = await import("./runs");
 /** A question the core answered for `hostId`; the confirmation reuses its request id. */
 let n = 0;
 const asked = (hostId: string) => ({ requestId: `q${++n}`, hostId, host: hostId, folder: "/repo", command: "printf hello" });
@@ -97,4 +97,21 @@ it("asks the core and shows what it answered; a core that cannot hold the questi
   await expect(askRun({ workspaceId: "remote" }, { command: "make" })).rejects.toThrow("nothing was asked");
   expect(sent).toHaveLength(2);
   expect(handlers.size + connections.size).toBe(0);
+});
+
+it("drops the core's approval when the person cancels, and only where the core can", async () => {
+  const answer = (run: boolean) => useRunAsk.getState().queue[0].answer(run);
+  const local = asked("local");
+  const cancelled = confirmRun(local);
+  answer(false);
+  expect(await cancelled).toBe(false);
+  expect(sent).toEqual([{ type: "workspace.run.cancel", requestId: local.requestId }]);
+  // A confirmation is the core's to take; an older host has no cancel to send.
+  const confirmed = confirmRun(asked("local"));
+  answer(true);
+  expect(await confirmed).toBe(true);
+  const older = confirmRun(asked("box"));
+  answer(false);
+  await older;
+  expect(sent).toHaveLength(1);
 });

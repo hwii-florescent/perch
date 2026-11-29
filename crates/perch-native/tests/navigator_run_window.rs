@@ -50,7 +50,7 @@ fn state_saving(saved: &[&str]) -> State {
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
         "capabilities": ["workspace.snapshot", "inbound.v1", "fs.search", "fs.search.recent.v1",
-            "workspace.run.v2", "project.commands.v1"]})));
+            "workspace.run.v2", "workspace.run.cancel.v1", "project.commands.v1"]})));
     state.apply(&message(json!({
         "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": [project]})));
@@ -414,7 +414,7 @@ fn run_confirmation(rig: &mut Rig, toggle: &str) {
         shown.extend(rest.iter().map(|s| s.to_string()));
         Some(shown)
     };
-    choose(rig);
+    let cancelled = choose(rig);
     assert_eq!(
         question(rig),
         shown("This computer", "/real/work", &["make"]),
@@ -425,7 +425,16 @@ fn run_confirmation(rig: &mut Rig, toggle: &str) {
     assert_eq!(rig.ws(|ws, _, _| ws.run_chosen()), Some(false));
     rig.press("enter");
     assert_eq!(question(rig), None);
-    assert!(ran(rig).is_empty(), "a cancel runs nothing");
+    let after = rig.asked();
+    assert!(
+        !after.iter().any(|c| matches!(c, Command::Ask { .. })),
+        "a cancel runs nothing"
+    );
+    assert!(
+        after.iter().any(|c| matches!(c, Command::Send(frame)
+            if frame["type"] == "workspace.run.cancel" && frame["requestId"] == cancelled.as_str())),
+        "and drops what the core held for it: {after:?}"
+    );
     // Escape cancels too.
     choose(rig);
     rig.press("escape");

@@ -11,8 +11,8 @@
 //! One question at a time, oldest first: a newer one waits and never takes over the one shown.
 //! Each opens with Cancel chosen, so an Enter meant for something else runs nothing; Tab moves
 //! between Cancel and Run, a fresh Enter answers the one chosen (one held over from before is not
-//! a press), Escape or a press outside cancels. A click answers only the question its button was
-//! drawn for. While a question is up the window keeps every key for it.
+//! a press), Escape or a press outside cancels, and a cancel drops the core's approval
+//! (`workspace.run.cancel`). A click answers only the question its button was drawn for. While a question is up the window keeps every key for it.
 
 use super::*;
 use perch_core::visible_text::visible;
@@ -124,6 +124,20 @@ impl Workspace {
         let ask = self.run_asks.pop_front().expect("the question on screen");
         if run {
             (ask.then)(self, ask.request_id, ask.folder, cx);
+        } else if self
+            .sidebar
+            .read(cx)
+            .model()
+            .store
+            .local_capabilities
+            .iter()
+            .any(|c| c == "workspace.run.cancel.v1")
+        {
+            // The core drops what it held, so it can never run and no longer waits.
+            self.send_to_core(
+                json!({"type": "workspace.run.cancel", "requestId": ask.request_id}),
+                cx,
+            );
         }
         cx.notify();
     }

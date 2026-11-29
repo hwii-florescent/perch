@@ -551,6 +551,9 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             command,
             argv,
         } => terminal::handle_workspace_run(state, request_id, workspace_id, command, argv),
+        ClientMessage::WorkspaceRunCancel { request_id } => {
+            state.run_asks.lock().unwrap().take(&request_id);
+        }
         ClientMessage::AgentTerminalOpen {
             request_id,
             session_id,
