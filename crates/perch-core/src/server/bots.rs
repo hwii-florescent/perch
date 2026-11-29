@@ -4231,8 +4231,9 @@ pub(crate) mod tests {
     }
 
     /// A launcher that runs, where the lead's agent would be, a shell that leaves a helper of its own
-    /// behind in its process group and exits: the leader stops, the group does not until the helper ends.
-    fn leave_a_helper(app: &AppState, launch: &BotLaunch, seconds: u32) -> String {
+    /// behind in its process group and exits: the leader stops, the group does not until the helper ends,
+    /// which it does once the test writes `release` (never on a timer a loaded machine could outrun).
+    fn leave_a_helper(app: &AppState, launch: &BotLaunch, release: &std::path::Path) -> String {
         let key = key_of(app, launch.session_id, launch.agent).unwrap();
         let terminal = crate::agent_runtime::terminal_key(&key);
         crate::daemon::client()
@@ -4242,7 +4243,10 @@ pub(crate) mod tests {
                 vec![
                     "/bin/sh".into(),
                     "-c".into(),
-                    format!("(trap '' HUP; sleep {seconds}) & exit 0"),
+                    format!(
+                        "trap '' HUP; (while [ ! -e '{}' ]; do sleep 0.05; done) & exit 0",
+                        release.display()
+                    ),
                 ],
                 None,
                 vec![],
@@ -4264,8 +4268,9 @@ pub(crate) mod tests {
         let id = saved["saved"].as_str().unwrap().to_string();
         let app = super::super::booted_state(core.address);
         let terminal = std::sync::Mutex::new(String::new());
+        let release = core.root.join("release");
         start_with(&app, &id, |app, launch| {
-            *terminal.lock().unwrap() = leave_a_helper(app, launch, 3);
+            *terminal.lock().unwrap() = leave_a_helper(app, launch, &release);
             Ok(())
         })
         .unwrap();
@@ -4285,6 +4290,7 @@ pub(crate) mod tests {
             core.db.bot(&id).unwrap().is_some(),
             "the bot stays for a retry"
         );
+        std::fs::write(&release, "").unwrap();
         wait_until("the helper ends", || {
             crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
         });
@@ -4306,8 +4312,9 @@ pub(crate) mod tests {
         let id = saved["saved"].as_str().unwrap().to_string();
         let app = super::super::booted_state(core.address);
         let terminal = std::sync::Mutex::new(String::new());
+        let release = core.root.join("release");
         let lead = start_with(&app, &id, |app, launch| {
-            *terminal.lock().unwrap() = leave_a_helper(app, launch, 3);
+            *terminal.lock().unwrap() = leave_a_helper(app, launch, &release);
             Ok(())
         })
         .unwrap();
@@ -4322,6 +4329,7 @@ pub(crate) mod tests {
             core.db.get_session(&lead).unwrap().is_some(),
             "the session stays"
         );
+        std::fs::write(&release, "").unwrap();
         wait_until("the helper ends", || {
             crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
         });
@@ -4342,8 +4350,9 @@ pub(crate) mod tests {
         let id = saved["saved"].as_str().unwrap().to_string();
         let app = super::super::booted_state(core.address);
         let terminal = std::sync::Mutex::new(String::new());
+        let release = core.root.join("release");
         let lead = start_with(&app, &id, |app, launch| {
-            *terminal.lock().unwrap() = leave_a_helper(app, launch, 3);
+            *terminal.lock().unwrap() = leave_a_helper(app, launch, &release);
             Ok(())
         })
         .unwrap();
@@ -4364,6 +4373,7 @@ pub(crate) mod tests {
                 .as_deref(),
             Some(lead.as_str())
         );
+        std::fs::write(&release, "").unwrap();
         wait_until("the helper ends", || {
             crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
         });

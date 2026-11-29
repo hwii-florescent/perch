@@ -2130,6 +2130,9 @@ pub(super) mod tests {
             .signal(&key, crate::agent_fleet::ProviderSignal::Started, 2)
             .unwrap();
         let terminal = crate::agent_runtime::terminal_key(&key);
+        // The helper ignores the hangup from before it is forked (so it cannot die of the leader's exit first)
+        // and ends only once the test writes `release`.
+        let release = root.join("release");
         crate::daemon::client()
             .unwrap()
             .create(
@@ -2137,7 +2140,10 @@ pub(super) mod tests {
                 vec![
                     "/bin/sh".into(),
                     "-c".into(),
-                    "(trap '' HUP; sleep 3) & exit 0".into(),
+                    format!(
+                        "trap '' HUP; (while [ ! -e '{}' ]; do sleep 0.05; done) & exit 0",
+                        release.display()
+                    ),
                 ],
                 None,
                 vec![],
@@ -2184,6 +2190,7 @@ pub(super) mod tests {
             "still its child"
         );
         // The helper ends: the children are freed (here, or by the core's own look at that exit).
+        std::fs::write(&release, "").unwrap();
         wait_for("the children are freed", &|| {
             let _ = promote_after_exit(&app, &key, exit.sequence);
             db.sub_session("child").unwrap().is_none()
