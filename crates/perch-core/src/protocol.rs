@@ -4004,6 +4004,13 @@ pub enum ServerMessage {
         active_project_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         active_workspace_id: Option<String>,
+        /// The answer to `project.create`: the project it made (or kept) and its default
+        /// workspace, so the request completes from this one reply, whatever order the row
+        /// broadcasts arrive in. Absent for any other snapshot and from older cores.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        created_project_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        created_workspace_id: Option<String>,
     },
 
     #[serde(rename = "workspace.updated", rename_all = "camelCase")]

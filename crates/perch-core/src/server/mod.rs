@@ -4204,6 +4204,7 @@ mod boot_smoke_tests {
             .unwrap();
         let mut workspace_id = None;
         let mut project_id = None;
+        let mut created = None;
         let mut answered = 0;
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             while let Some(Ok(message)) = socket.next().await {
@@ -4226,6 +4227,13 @@ mod boot_smoke_tests {
                         workspace_id = Some(id);
                         project_id = value["workspace"]["projectId"].as_str().map(str::to_string);
                     }
+                    // The add's own answer names what it created, whatever order the rows come in.
+                    Some("workspace.snapshot") if value["requestId"] == "add" => {
+                        created = Some((
+                            value["createdProjectId"].as_str().map(str::to_string),
+                            value["createdWorkspaceId"].as_str().map(str::to_string),
+                        ));
+                    }
                     _ if matches!(value["requestId"].as_str(), Some("status" | "diff")) => {
                         answered += 1;
                         if answered == 2 {
@@ -4239,6 +4247,11 @@ mod boot_smoke_tests {
         })
         .await
         .expect("the project is added and both Git views answer");
+        assert_eq!(
+            created,
+            Some((project_id.clone(), workspace_id.clone())),
+            "the add's snapshot names the project and workspace it created"
+        );
         // Its active files are served inert: sandboxed, never sniffed, never embeddable elsewhere.
         for name in ["evil.svg", "evil.html"] {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};

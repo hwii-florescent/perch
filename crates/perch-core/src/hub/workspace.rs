@@ -244,6 +244,8 @@ fn tag(reply: &mut Value, host: &str) {
     id_field(reply, "projectId", host);
     id_field(reply, "activeProjectId", host);
     id_field(reply, "activeWorkspaceId", host);
+    id_field(reply, "createdProjectId", host);
+    id_field(reply, "createdWorkspaceId", host);
     if reply.get("hostId").is_some() || reply["type"] == "review.batch.delivery" {
         reply["hostId"] = json!(host);
     }
@@ -787,6 +789,40 @@ mod tests {
             serde_json::from_str::<Value>(&rx.recv().await.unwrap().0).unwrap()["hostId"],
             "a"
         );
+    }
+
+    /// The remote sends `project.create`'s snapshot on the requester's own queue and its row
+    /// broadcasts through another task, so the snapshot may come first. It ends the request and
+    /// carries what was created, so the browser needs no row to finish; late rows are events.
+    #[tokio::test]
+    async fn project_create_completes_from_its_snapshot_when_the_rows_come_after() {
+        let (hub, mut remote) = connected();
+        let (tx, mut rx) = crate::ws_outbox::channel();
+        let mut events = hub.subscribe_events();
+        route(
+            &hub,
+            "one",
+            &tx,
+            json!({"type":"project.create", "requestId":"create", "hostId":"a", "path":"/remote"}),
+        );
+        let forwarded: Value = serde_json::from_str(&remote.recv().await.unwrap()).unwrap();
+        let request_id = forwarded["requestId"].as_str().unwrap();
+        let project = json!({"id":"p", "hostId":"local", "name":"test", "path":"/remote", "favorite":false,"createdAt":1,"updatedAt":1});
+        let workspace = json!({"id":"w", "projectId":"p", "hostId":"local", "path":"/remote", "name":"main", "dirty":false, "state":"active", "createdAt":1, "updatedAt":1, "pinned":false});
+        let snapshot: ServerMessage = serde_json::from_value(json!({"type":"workspace.snapshot", "requestId":request_id, "hostId":"local", "snapshotEpoch":"epoch", "snapshotRevision":1, "projects":[project], "workspaces":[workspace], "createdProjectId":"p", "createdWorkspaceId":"w"})).unwrap();
+        assert!(hub.relay_workspace_message("a", &snapshot));
+        let answer: Value = serde_json::from_str(&rx.recv().await.unwrap().0).unwrap();
+        assert_eq!(answer["requestId"], "create");
+        assert_eq!(answer["createdProjectId"], qualify("a", "p"));
+        assert_eq!(answer["createdWorkspaceId"], qualify("a", "w"));
+        assert_eq!(answer["workspaces"][0]["id"], answer["createdWorkspaceId"]);
+        assert!(hub.workspace_relay.pending.lock().unwrap().is_empty());
+        let row: ServerMessage = serde_json::from_value(json!({"type":"workspace.updated", "requestId":request_id, "snapshotEpoch":"epoch", "snapshotRevision":1, "workspace":workspace})).unwrap();
+        assert!(hub.relay_workspace_message("a", &row));
+        let event = serde_json::to_value(&*events.recv().await.unwrap()).unwrap();
+        assert!(event.get("requestId").is_none());
+        assert_eq!(event["workspace"]["id"], qualify("a", "w"));
+        assert!(rx.try_recv().is_err(), "nothing more for the request");
     }
 
     #[tokio::test]

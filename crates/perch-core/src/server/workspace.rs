@@ -198,6 +198,8 @@ fn workspace_snapshot_locked(
                 workspaces: workspaces.into_iter().map(workspace_to_wire).collect(),
                 active_project_id,
                 active_workspace_id,
+                created_project_id: None,
+                created_workspace_id: None,
             }
         }
         Err(err) => request_error(
@@ -1067,6 +1069,7 @@ pub(super) async fn handle_project_create(
             let revision = next_snapshot_revision_locked(&state.app);
             let project = project_to_wire(project);
             let workspace = workspace_to_wire(workspace);
+            let created = (project.id.clone(), workspace.id.clone());
             // Publish the row event while the mutation's revision is
             // still protected by foundation_lock. The initiating
             // connection also receives the complete correlated
@@ -1095,8 +1098,19 @@ pub(super) async fn handle_project_create(
             );
             // The default workspace is part of project creation. A
             // correlated snapshot gives the client its stable id and
-            // active selection in one coherent payload.
-            let snapshot = workspace_snapshot_locked(state, request_id.clone(), None);
+            // active selection in one coherent payload, and names what was
+            // created: the row broadcasts reach this connection through
+            // another task, so they may come after it.
+            let mut snapshot = workspace_snapshot_locked(state, request_id.clone(), None);
+            if let ServerMessage::WorkspaceSnapshot {
+                created_project_id,
+                created_workspace_id,
+                ..
+            } = &mut snapshot
+            {
+                *created_project_id = Some(created.0);
+                *created_workspace_id = Some(created.1);
+            }
             let _ = state.out_tx.send(snapshot);
         }
         Err(err) => {

@@ -3979,6 +3979,10 @@ export interface WorkspaceSnapshotResponseMessage {
   workspaces: WorkspaceSummary[];
   activeProjectId?: string;
   activeWorkspaceId?: string;
+  /** The answer to `project.create`: the project it made (or kept) and its default workspace, so the request completes
+   * from this one reply whatever order the row broadcasts arrive in. Absent otherwise and from older cores. */
+  createdProjectId?: string;
+  createdWorkspaceId?: string;
 }
 
 export interface WorkspaceUpdatedMessage {

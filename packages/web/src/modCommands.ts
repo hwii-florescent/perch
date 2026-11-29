@@ -205,8 +205,9 @@ export function logInHere(argv: string[]): void {
 }
 
 /** Add `folder` as a project on `hostId` and show it: the id of the workspace the core made (or kept) for that exact
- * folder, read from the core's own answer to this request (`project.updated`, then `workspace.updated`), never guessed
- * from what the store lists (another project added meanwhile, or a pinned worktree of it, is not it). */
+ * folder, read from the core's own answer to this request (its snapshot names what it created; an older core's
+ * `project.updated` and `workspace.updated` rows otherwise), never guessed from what the store lists (another project
+ * added meanwhile, or a pinned worktree of it, is not it). */
 function addProject(folder: string, name: string | undefined, hostId: string): Promise<string> {
   const requestId = usePerchStore.getState().createWorkspaceProject(folder, name, hostId);
   if (!requestId) return Promise.reject(new Error(`Cannot add ${folder} as a project.`));
@@ -219,7 +220,10 @@ function addProject(folder: string, name: string | undefined, hostId: string): P
     const off = socket.onMessage((message) => {
       if (!("requestId" in message) || message.requestId !== requestId) return;
       if (message.type === "error") return finish(new Error(`${message.message}: ${folder} was not added.`));
-      if (message.type === "project.updated") projectId = message.project.id;
+      if (message.type === "workspace.snapshot" && message.createdProjectId && message.createdWorkspaceId) {
+        projectId = message.createdProjectId;
+        workspaces.set(projectId, message.createdWorkspaceId);
+      } else if (message.type === "project.updated") projectId = message.project.id;
       else if (message.type === "workspace.updated") workspaces.set(message.workspace.projectId, message.workspace.id);
       workspaceId = projectId && workspaces.get(projectId);
       if (workspaceId) finish();

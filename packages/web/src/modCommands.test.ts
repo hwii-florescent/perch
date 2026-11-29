@@ -69,11 +69,25 @@ it("project.new asks about the folder before it adds anything, then runs in the 
     expect(of("workspace.run")[0]).toMatchObject({ requestId: question.requestId, workspaceId: "ws-new", argv: ["claude", "hi"] });
   }
 
+  // The core's snapshot names what it created: it alone completes the add, as a relayed snapshot may come before the
+  // rows (the hub ends the request on it and passes later rows on uncorrelated).
+  core.sent.length = 0;
+  run({ argv: ["claude"], task: "hi" });
+  const relayed = await waiting();
+  relayed.answer(true);
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+  core.deliver({ type: "workspace.snapshot", requestId: create.mock.results.at(-1)!.value, hostId: "local",
+    projects: [{ id: "p-new", hostId: "local", path: "/p" }], workspaces: [{ id: "ws-new", projectId: "p-new", hostId: "local", path: "/p", state: "active" }],
+    createdProjectId: "p-new", createdWorkspaceId: "ws-new" });
+  core.deliver({ type: "workspace.updated", workspace: { id: "ws-pinned", projectId: "p-new" } });
+  await vi.waitFor(() => expect(of("workspace.run")).toHaveLength(1));
+  expect(of("workspace.run")[0]).toMatchObject({ requestId: relayed.requestId, workspaceId: "ws-new" });
+
   // A failed add runs nothing and says so.
   core.sent.length = 0;
   run({ argv: ["claude"] });
   (await waiting()).answer(true);
-  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(4));
   core.deliver({ type: "error", requestId: create.mock.results.at(-1)!.value, message: "no such folder" });
   await vi.waitFor(() => expect(usePerchStore.getState().toasts.map((t) => t.title)).toEqual(["no such folder: /p was not added."]));
   expect(of("workspace.run")).toEqual([]);
