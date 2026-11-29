@@ -184,7 +184,10 @@ intent, local workspaces only).
   drops a leaving browser's), and a connection with 16 questions waiting is refused a new one rather than
   losing one a person may still answer. A question still on its way when its browser leaves, stops waiting
   (the web cancels a question unanswered after 20 seconds) or the hub's own timer expires is dropped at the
-  remote once it is asked, so it holds no approval nobody sees and takes no place waiting. A relayed
+  remote once it is asked, so it holds no approval nobody sees and takes no place waiting. The hub moves a
+  question between on its way, held and abandoned under one lock that its cancel, its timer and its browser
+  leaving take too, so whatever order they come in it is dropped there exactly once; a core asked directly
+  registers the question before it resolves it and shows or holds nothing a cancel dropped meanwhile. A relayed
   question's reply timer expires only that request, never the confirmation sent later under the same id. `project.new {argv}` finishes its add from the core's
   correlated snapshot (`createdProjectId`, `createdWorkspaceId`), so a remote snapshot that overtakes its
   row broadcasts no longer strands the approved Run. On native, a waiting question hides every live
@@ -196,7 +199,9 @@ intent, local workspaces only).
   (the real wrapper under `/bin/sh`, with a `printf` on `PATH` that must run instead of the builtin, and
   another device), `hub::runtime::tests` (`a_run_question_timer_never_expires_its_confirmation` on a paused
   clock, `a_cancelled_or_abandoned_remote_run_question_is_dropped_at_the_remote`,
-  `a_remote_run_question_asked_after_its_browser_left_or_gave_up_is_dropped`),
+  `a_remote_run_question_asked_after_its_browser_left_or_gave_up_is_dropped`,
+  `a_remote_run_question_is_dropped_once_whatever_order_its_ends_come_in`: all 24 orders of answer, cancel,
+  timer and leaving, then each departure racing the answer on threads), `server::terminal::tests::a_run_question_cancelled_in_any_order_holds_nothing_and_keeps_no_place`,
   `hub::workspace::tests::project_create_completes_from_its_snapshot_when_the_rows_come_after`, `runs.test.ts`,
   native `tests/navigator_run_window.rs` (a cancel sends `workspace.run.cancel`), `tests/workspace_keys_window.rs`,
   `tests/browser_tabs_window.rs` "a run question covers the page" (recording page views). Not proven: the
@@ -228,7 +233,9 @@ intent, local workspaces only).
   workspace root and a sibling folder, a `~/` link beside a literal `~` folder). On this computer in the desktop
   app every local link of a Markdown preview (the workspace root and folders beside it included) and a chat link
   that names no workspace file take a terminal's route (a workspace file in its tab, a folder or a file
-  elsewhere in Finder); a remote document's stay confined to its workspace and never reach local IPC, and the native terminal resolves a local `file:` URL with the core's resolver (a file
+  elsewhere in Finder), Enter or Space on a focused one does what its click does (each such link is a tab stop
+  with the link role), and a top-level document of a workspace at `/` resolves its links from `/`
+  (`WorkspaceViewers.test.tsx` "Enter or Space opens it", "at the filesystem root"); a remote document's stay confined to its workspace and never reach local IPC, and the native terminal resolves a local `file:` URL with the core's resolver (a file
   of a workspace in its tab, anything else `open -R`): `WorkspaceViewers.test.tsx` "desktop: a Markdown or
   chat link takes a terminal's route", native `terminal::links::tests`. A remote document's links open nothing
   here.
