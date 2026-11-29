@@ -933,6 +933,10 @@ pub(super) fn launch_permit(
 }
 
 fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
+    // Under the lock a lead's natural-exit promotion holds from its state check to its last detach
+    // (`sub_sessions::promote_after_exit`), as an agent terminal's open does: a worker for an earlier exit either
+    // finishes before this launch replaces the lead's record or finds it replaced, and never detaches its children.
+    let _operation = app.agent_operation_lock.lock().unwrap();
     match &launch.resume {
         Some(conversation) => resume_agent(
             app,
@@ -3482,6 +3486,38 @@ pub(crate) mod tests {
                 "the memory itself stays"
             );
         }
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A Start's launch waits for the lock a lead's natural-exit promotion holds, so that promotion never interleaves with
+    /// a new launch of the lead.
+    #[test]
+    fn a_bots_launch_waits_for_an_exits_promotion() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let core = runtime.block_on(core());
+        let app = super::super::booted_state(core.address);
+        let held = app.agent_operation_lock.lock().unwrap();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let launcher = app.clone();
+        let worker = std::thread::spawn(move || {
+            let launch = BotLaunch {
+                session_id: "gone",
+                agent: "claude",
+                model: None,
+                effort: None,
+                cwd: "/",
+                resume: None,
+                flags: Vec::new(),
+            };
+            let _ = done_tx.send(launch_for_real(&launcher, &launch).is_err());
+        });
+        assert!(
+            done.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the launch waits"
+        );
+        drop(held);
+        assert!(done.recv_timeout(Duration::from_secs(10)).unwrap());
+        worker.join().unwrap();
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
