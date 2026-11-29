@@ -136,8 +136,20 @@ const OPENABLE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 /// relative path needs the terminal's folder. A file of any kind may be named: the window opens it
 /// inside Perch or shows it in Finder, never with its default app (`Workspace::open_link_file`).
 /// `here`: the terminal runs on this computer. A path a remote host's program printed names a file
-/// on that host, so it never opens one here.
+/// on that host, so it never opens one here. A local `file:` URL names its file as the core's
+/// resolver decodes it (`perch_core::native_ui::file_links`), the one the web's click and Finder use.
 pub fn resolve(link: &str, cwd: Option<&Path>, here: bool) -> Option<Target> {
+    if link
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
+    {
+        let home = std::env::var("HOME").ok();
+        let base = cwd.and_then(Path::to_str).unwrap_or("/");
+        let path = perch_core::native_ui::file_links::resolve_link(link, base, home.as_deref())
+            .filter(|_| here)
+            .map(|resolved| PathBuf::from(resolved.path))?;
+        return path.exists().then_some(Target::File(path));
+    }
     // `code.rs:12` is a place in a file, not a scheme.
     let scheme = link.split_once(':').filter(|(s, rest)| {
         !rest.starts_with(|c: char| c.is_ascii_digit())
@@ -568,8 +580,37 @@ mod tests {
             None,
             "a relative path needs a folder"
         );
-        let url = format!("file://{}/code.rs", dir.display());
-        assert_eq!(resolve(&url, None, true), None, "a file: URL is not opened");
+        // A local `file:` URL names its file as the core decodes it, for the window to open inside
+        // Perch or show in Finder; an escaped colon is part of a name, a plain one a line.
+        std::fs::write(dir.join("code.rs:12"), "").unwrap();
+        let url = |tail: &str| format!("file://{}/{tail}", dir.display());
+        for (tail, file) in [
+            ("code.rs", "code.rs"),
+            ("code.rs:12", "code.rs"),
+            ("code.rs%3A12", "code.rs:12"),
+            ("code.rs#L4", "code.rs"),
+        ] {
+            assert_eq!(
+                resolve(&url(tail), None, true),
+                Some(Target::File(dir.join(file))),
+                "{tail}"
+            );
+        }
+        assert_eq!(
+            resolve(
+                &format!("file://localhost{}/code.rs", dir.display()),
+                None,
+                true
+            ),
+            Some(Target::File(dir.join("code.rs")))
+        );
+        for (link, here) in [
+            (url("code.rs"), false),
+            (url("missing.rs"), true),
+            (format!("file://elsewhere{}/code.rs", dir.display()), true),
+        ] {
+            assert_eq!(resolve(&link, None, here), None, "{link} {here}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             pwd_path("file://host.local/Users/a%20b"),
@@ -603,7 +644,11 @@ mod tests {
             "vscode://file/etc/passwd",
             "magnet:?xt=urn:btih:1",
         ] {
-            assert_eq!(resolve(bad, None, true), None, "{bad}");
+            // A local `file:` URL may name a file to show in Finder, never a URL to hand on.
+            assert!(
+                !matches!(resolve(bad, None, true), Some(Target::Url(_))),
+                "{bad}"
+            );
         }
     }
 

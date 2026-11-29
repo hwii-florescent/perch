@@ -161,6 +161,48 @@ it("links act only on click and never navigate the app: http(s) opens outside, a
   expect(openWindow).toHaveBeenCalledTimes(1);
 });
 
+it("desktop: a Markdown or chat link takes a terminal's route: a file of a workspace in its tab, a folder or a file elsewhere in Finder, a remote one nothing", async () => {
+  vi.resetModules();
+  // The desktop's `file_link_path` is the core's resolver; this one decodes a `file:` URL's path once, as it does.
+  const invoke = vi.fn(async (command: string, args?: { href?: string }) => (command === "file_link_path" ? (args!.href!.startsWith("file:///") ? decodeURIComponent(args!.href!.slice(7).split("#")[0]!) : null) : undefined));
+  const finder = () => invoke.mock.calls.filter(([command]) => command !== "file_link_path");
+  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+  // The core's `fs.links`: only a file inside the workspace resolves, a folder does not.
+  fileLinks.resolve.mockImplementation(async (_workspace, _host, hrefs) => hrefs.filter((href) => href === "file:///tmp/w/docs/a.md" || href === "docs/a.md").map((href) => ({ href, path: "docs/a.md" })));
+  const { WorkspaceMarkdownPreview } = await import("./WorkspaceMarkdownPreview");
+  const { ChatMarkdown } = await import("../views/nativeChat/ChatMarkdown");
+  const { useFileTabs: tabs } = await import("../fileTabs");
+  const { usePerchStore: store } = await import("../store");
+  store.setState({ workspaces: [{ ...base, id: "w", hostId: "local" }, { ...base, id: "r", hostId: "remote-1" }] });
+  tabs.setState({ tabs: [], active: null });
+  const settle = () => act(() => new Promise((done) => setTimeout(done, 10)));
+  const clickAll = async () => {
+    for (const anchor of Array.from(host.querySelectorAll("a"))) {
+      act(() => { anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+      await settle();
+    }
+  };
+  const links = "[rel](./a.md) [abs](/tmp/w/docs/a.md) [url](file:///tmp/w/docs/a.md#L3) [folder](./pics/) [out](/etc/hosts) [web](javascript:alert(1))";
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="w" path="docs/README.md" content={links} local />));
+  await clickAll();
+  expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "docs/a.md" }]);
+  expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/docs/pics" }], ["reveal_in_finder", { path: "/etc/hosts" }]]);
+  // A local session's chat: a link the core resolved opens in its tab; a folder or a file elsewhere is shown in Finder.
+  invoke.mockClear(); tabs.setState({ tabs: [], active: null });
+  await act(async () => root.render(<ChatMarkdown text="[f](docs/a.md) [d](docs/) [o](/etc/hosts)" fileLinks={{ workspaceId: "w", hostId: "local" }} />));
+  await settle();
+  await clickAll();
+  expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "docs/a.md" }]);
+  expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/docs/" }], ["reveal_in_finder", { path: "/etc/hosts" }]]);
+  // A remote document's links name files on that host: the core may open one there, nothing reaches Finder.
+  invoke.mockClear(); tabs.setState({ tabs: [], active: null });
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="r" path="docs/README.md" content={links} local={false} />));
+  await clickAll();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(fileLinks.resolve).toHaveBeenLastCalledWith("r", "remote-1", ["/etc/hosts"]);
+  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+});
+
 const renderAsset = (file: FileMetadata, workspaceId = "w") => act(() => root.render(<WorkspaceFileAsset workspaceId={workspaceId} metadata={file} />));
 const picture = metadata("pics/a.png", { mediaType: "image/png" });
 const loaded = (width: number, height: number) => {

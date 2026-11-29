@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
 import { splitMarkdown } from "../../markdown";
-import { openTerminalLink, webUrl } from "../../links";
+import { documentFileHref, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
+import { usePerchStore } from "../../store";
+import { workspaceRecord } from "../../terminalScope";
 import { cn } from "../../lib/cn";
 import "../../chatFont"; // applies the saved --chat-font-scale as soon as a chat can show
 import { CodeBlock } from "./CodeBlock";
@@ -19,8 +21,9 @@ const FILE_LINK = "cursor-pointer rounded-ui bg-surface-1 px-1 font-mono text-[0
  * is inserted (`SafeHtml`, nodes, never an HTML string); `perch-ui` blocks are parsed as plain data (`uiBlocks.ts`)
  * and drawn as text; code is highlighted by Perch's own grammar. A click on a link never navigates the app: a web
  * URL opens outside it, a link the core resolved to a file of the workspace (`fileLinks`) opens it as a tab
- * (Cmd/Ctrl: shown in Finder, local desktop only; never its default app), and anything else, a middle click and an
- * SVG link included, does nothing.
+ * (Cmd/Ctrl: shown in Finder, local desktop only; never its default app), any other local link of a local session takes
+ * a terminal's route in the desktop app (a folder or a file in no workspace is shown in Finder, `openLocalFileLink`),
+ * and anything else, a middle click and an SVG link included, does nothing.
  */
 export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }) {
   const segments = useMemo(() => splitMarkdown(text, streaming), [text, streaming]);
@@ -57,8 +60,11 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     if (webUrl(href)) { openTerminalLink(event.nativeEvent, href, hostId); return; }
     if (!workspaceId || !couldBeFile(href)) return;
     const link = files.get(href);
-    if (!link) return;
-    void openFileLink(event, workspaceId, hostId, link).then(setLinkError);
+    if (link) return void openFileLink(event, workspaceId, hostId, link).then(setLinkError);
+    // Not a file of the workspace (a folder, a file elsewhere): on this computer, the terminal's route.
+    const workspace = workspaceRecord(usePerchStore.getState(), workspaceId);
+    const local = tauriInvoke && hostId === "local" && workspace?.hostId === "local" ? documentFileHref(href, workspace.path) : null;
+    if (local) void openLocalFileLink(event, local);
   };
   // A middle click or other auxiliary press on a link opens nothing either.
   const aux = (event: MouseEvent<HTMLDivElement>) => { if ((event.target as Element).closest?.("a")) event.preventDefault(); };

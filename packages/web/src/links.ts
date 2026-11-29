@@ -78,7 +78,7 @@ export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">,
   // A path a remote host's program printed names a file on that host, never one on this computer: only a
   // link from a known local origin opens a local file, whatever workspace is focused.
   const local = tauriInvoke && hostId === "local" ? fileLinkHref(uri) : null;
-  if (local) return void openLocalFile(event, local);
+  if (local) return void openLocalFileLink(event, local);
   const url = webUrl(uri);
   if (!url) return;
   const workspace = effectiveWorkspace(usePerchStore.getState());
@@ -100,7 +100,22 @@ export function fileLinkHref(uri: string): string | null {
   return fileUrl(text) ? text : null;
 }
 
-async function openLocalFile(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, href: string): Promise<void> {
+/** A link a document or message wrote (a `file:` URL, an absolute path, or one relative to the folder `base`), as the one
+ * local `file:` URL the core resolves (`file_link_path`, `fs.links`), or null for a web link, another scheme or another
+ * computer's file. Unlike a terminal's bare path it is a URL reference, so its escapes are kept as written. */
+export function documentFileHref(href: string, base: string): string | null {
+  const text = href.trim();
+  if (/^file:/i.test(text)) return fileUrl(text) ? text : null;
+  // `README.md:5` is a file and its line, not a scheme.
+  const scheme = /^[a-z][a-z\d+.-]*:/i.test(text) && !/^[^\s:/\\?#]+\.[\p{L}\p{N}_+-]+:\d+(?::\d+)?$/u.test(text);
+  if (!text || text.startsWith("#") || text.startsWith("//") || scheme) return null;
+  if (text.startsWith("/")) return `file://${text}`;
+  return `file://${base.replace(/\/+$/, "").split("/").map(encodeURIComponent).join("/")}/${text}`;
+}
+
+/** Open a local file link (a `file:` URL) as a terminal's: a file of the local workspace holding it in that workspace's
+ * file tab; a folder, a file in no workspace, or Cmd/Ctrl+click in Finder, which launches nothing. Desktop app only. */
+export async function openLocalFileLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, href: string): Promise<void> {
   // The core's decoder names the file for the workspace choice and for Finder, as `fs.links` names it for the tab.
   const path = await tauriInvoke?.("file_link_path", { href }).catch(() => null);
   if (typeof path !== "string") return; // a malformed escape, or another computer's file, names no file here

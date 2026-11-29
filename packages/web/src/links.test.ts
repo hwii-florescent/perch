@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePerchStore } from "./store";
 import { useFileTabs } from "./fileTabs";
-import { BROWSER_SEARCH_ENGINES, browserAddress, openExternal, openTerminalLink, webUrl } from "./links";
+import { BROWSER_SEARCH_ENGINES, browserAddress, documentFileHref, openExternal, openTerminalLink, webUrl } from "./links";
 
 describe("browser addresses", () => {
   it.each([
@@ -146,6 +146,15 @@ describe("terminal links", () => {
     expect(finder()).toEqual([["open_external", { url: "https://example.com/" }]]);
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.doUnmock("./views/nativeChat/fileLinks");
+  });
+
+  it("a document's local link is the one file: URL the core resolves, its escapes kept", () => {
+    expect(documentFileHref("a%20b.md#L3", "/w/my docs")).toBe("file:///w/my%20docs/a%20b.md#L3");
+    expect(documentFileHref("README.md:5", "/w")).toBe("file:///w/README.md:5");
+    expect(documentFileHref("/etc/hosts", "/w")).toBe("file:///etc/hosts");
+    expect(documentFileHref("file:///tmp/x", "/w")).toBe("file:///tmp/x");
+    expect(documentFileHref("notes", "/w/a:b")).toBe("file:///w/a%3Ab/notes");
+    for (const href of ["https://x.test/", "javascript:alert(1)", "file://elsewhere/x", "//host/x", "#top", ""]) expect(documentFileHref(href, "/w")).toBeNull();
   });
 
   it("opens only http(s) in a new tab without the desktop app", () => {
