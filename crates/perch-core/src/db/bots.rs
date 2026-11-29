@@ -265,6 +265,21 @@ fn row_of(row: &rusqlite::Row) -> rusqlite::Result<BotRow> {
     })
 }
 
+/// An existing backup is taken as one only when it is a regular file of this account's own (not a link to
+/// somewhere else, nor another's file); one readable by others (kept by an older Perch) is made private first.
+fn private_backup(path: &Path, meta: &std::fs::Metadata) -> anyhow::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    anyhow::ensure!(
+        meta.file_type().is_file() && meta.uid() == unsafe { libc::geteuid() },
+        "{} is not a copy of the history this account made; move it aside and open Perch again",
+        path.display()
+    );
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 fn has_table(conn: &Connection, name: &str) -> anyhow::Result<bool> {
     Ok(conn
         .query_row(
@@ -549,8 +564,10 @@ impl HistoryDb {
         let mut n = 1;
         let backup = loop {
             let backup = named(n);
-            if !backup.exists() {
-                break backup;
+            match std::fs::symlink_metadata(&backup) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break backup,
+                Err(error) => return Err(error.into()),
+                Ok(meta) => private_backup(&backup, &meta)?,
             }
             let copy = whole(&backup).map_err(|_| {
                 anyhow::anyhow!(
@@ -568,25 +585,39 @@ impl HistoryDb {
             n += 1;
         };
         let usable = |copy: &Path| whole(copy).is_ok_and(|copy| holds(&copy));
-        let mut partial = backup.clone().into_os_string();
-        partial.push(".partial");
-        let partial = PathBuf::from(partial);
-        // A copy an earlier open left unfinished is never trusted.
-        let _ = std::fs::remove_file(&partial);
-        conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
-        // It holds the whole history: only its owner reads it, like the database.
+        // An unfinished copy an older Perch left beside the backup is never trusted, and goes.
+        let mut legacy = backup.clone().into_os_string();
+        legacy.push(".partial");
+        let _ = std::fs::remove_file(PathBuf::from(legacy));
+        // The copy is made in a folder of this open's own, readable by its owner only from the moment it exists
+        // (SQLite makes the file with the usual mode), so no one else reads the history through it, and no other
+        // core sharing the data folder can remove or replace it before it is checked and published.
+        // ponytail: a staging folder left by a killed open stays (private); sweep `.backup-*` folders if they pile up.
+        let staging = {
+            let mut name = backup.clone().into_os_string();
+            name.push(format!(".backup-{}", uuid::Uuid::new_v4()));
+            PathBuf::from(name)
+        };
         {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
+        }
+        let partial = staging.join("copy");
+        let made = (|| -> anyhow::Result<()> {
+            conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600))?;
-        }
-        if !usable(&partial) {
-            let _ = std::fs::remove_file(&partial);
-            anyhow::bail!("the copy of the history made before this change did not check out");
-        }
+            anyhow::ensure!(
+                usable(&partial),
+                "the copy of the history made before this change did not check out"
+            );
+            Ok(())
+        })();
         // Published under its name only if none is there yet: another core sharing the folder that published one
         // meanwhile keeps it, and that one is checked like any other.
-        let published = std::fs::hard_link(&partial, &backup);
-        let _ = std::fs::remove_file(&partial);
+        let published = made.map(|()| std::fs::hard_link(&partial, &backup));
+        let _ = std::fs::remove_dir_all(&staging);
+        let published = published?;
         match published {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -1783,6 +1814,63 @@ mod tests {
             )
             .unwrap();
         assert_eq!(bots, 0, "the history is left as it was");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The copy is made where no one else reads it and no other core sharing the folder can touch it (another's
+    /// copy in progress at the old shared name included), is published readable by its owner only, and leaves
+    /// nothing else behind; an existing backup is one only if it is this account's own regular file (a link is
+    /// refused), and one readable by others is made private.
+    #[test]
+    fn a_backup_is_private_and_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("perch-bots-private-{}", Uuid::new_v4()));
+        let path = dir.join("history.sqlite");
+        let older = || {
+            let db = HistoryDb::open(&path).unwrap();
+            db.create_session("old", "/tmp").unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "DROP TABLE bots; DROP TABLE bot_secrets; DROP TABLE bot_cursors;
+                     DROP TABLE bot_events; DROP TABLE bot_posts; DROP TABLE bot_jobs;",
+                )
+                .unwrap();
+        };
+        let backup = dir.join("history.sqlite.pre-bots.bak");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        older();
+        let _ = std::fs::remove_file(&backup);
+        // Another core's copy in progress under the old shared name.
+        let other = dir.join("history.sqlite.pre-bots.bak.partial");
+        std::fs::create_dir(&other).unwrap();
+        drop(HistoryDb::open(&path).unwrap());
+        assert_eq!(mode(&backup), 0o600);
+        assert!(other.is_dir(), "another core's copy is not touched");
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".backup-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+
+        // Kept readable by others by an older Perch: made private.
+        older();
+        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(HistoryDb::open(&path).unwrap());
+        assert_eq!(mode(&backup), 0o600);
+
+        // A link at the backup's name is no backup, wherever it points.
+        older();
+        let elsewhere = dir.join("elsewhere.bak");
+        std::fs::rename(&backup, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &backup).unwrap();
+        let refused = HistoryDb::open(&path).err().expect("refused");
+        assert!(
+            refused.to_string().contains("this account made"),
+            "{refused}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
