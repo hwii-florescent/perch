@@ -6,6 +6,7 @@ import { Navigator } from "./components/Navigator";
 import { ContextBridge } from "./components/ContextBridge";
 import { ModsHost } from "./components/ModsHost";
 import { CloseAgentGuard } from "./components/CloseAgentGuard";
+import { RunConfirm } from "./components/RunConfirm";
 import { NewSessionDialog } from "./components/NewSessionDialog";
 import { StockView } from "./components/mod-root";
 import { Onboarding } from "./components/Onboarding";
@@ -228,6 +229,7 @@ export default function App() {
       <NewSessionDialog />
       {keybindHelpOpen && <StockView name="keybind-help" props={{ open: true, onClose: () => setKeybindHelpOpen(false) }} />}
       <CloseAgentGuard />
+      <RunConfirm />
       <ContextBridge />
       <ModsHost />
       {isMobile && (

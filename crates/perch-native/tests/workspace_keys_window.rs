@@ -9,7 +9,8 @@
 //! - Add project (Cmd+O): the sidebar's form, with the folder browser listing through the core.
 //! - Closing an agent's session that has no tab here asks first, as its tab's × does.
 //! - Closing a session the sidebar does not show, as a hidden terminal, ends it through the core.
-//! - A new project with a program (`project.new` with `argv`): added, then the program run in
+//! - A new project with a program (`project.new` with `argv`): asked first (a cancel does
+//!   nothing), added once confirmed, then the program run in
 //!   the workspace of the folder asked for once the core lists it, never in another project
 //!   listed meanwhile, and its terminal shown once listed. A refused add runs nothing.
 //! - A field of an in-flow screen that holds the keyboard lets go of it when its screen is no
@@ -570,8 +571,24 @@ fn new_project_running(rig: &mut Rig) {
         .ws(|ws, window, cx| ws.run_command("project.new", Some(&bad), window, cx))
         .is_err());
 
-    let add = |rig: &mut Rig| {
+    // A mod's, a key's or `perch mod do`'s program runs only once the person confirms the host,
+    // folder and command; a cancel adds and runs nothing.
+    let confirm = |rig: &mut Rig, key: &str| {
         run(rig).unwrap();
+        assert_eq!(
+            rig.ws(|ws, _, _| ws.screens_open()),
+            ["confirm"],
+            "asked first"
+        );
+        assert!(rig.asked().is_empty(), "nothing before the answer");
+        assert!(rig.press(key));
+        rig.draw();
+        assert!(rig.ws(|ws, _, _| ws.screens_open()).is_empty());
+    };
+    confirm(rig, "escape");
+    assert!(rig.asked().is_empty(), "a cancel adds nothing");
+    let add = |rig: &mut Rig| {
+        confirm(rig, "enter");
         let added = rig.asked().into_iter().find_map(|c| match c {
             Command::AddProject { path, reply, .. } => Some((path, reply)),
             _ => None,

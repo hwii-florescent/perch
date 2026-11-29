@@ -3061,7 +3061,7 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
     ("project.rename", "Rename a project", "{id, name}"),
     (
         "project.new",
-        "Add a folder as a project; with `argv` (and `task`), run that program in it once added (this computer)",
+        "Add a folder as a project; with `argv` (and `task`), run that program in it once the person confirms it and it is added (this computer)",
         "{folder, name?, hostId?, argv?: string[], task?}",
     ),
     (

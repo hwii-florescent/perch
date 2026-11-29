@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 
-it("project.new checks argv before it adds the folder, and runs the program only once the project is added", async () => {
+it("project.new checks argv before it adds the folder, and runs the program only once the project is added and the person confirms", async () => {
   const started = vi.fn(() => Promise.resolve("run-1"));
-  vi.doMock("./runs", () => ({ runInWorkspace: started }));
+  vi.doMock("./runs", async (real) => ({ ...(await real<typeof import("./runs")>()), runInWorkspace: started }));
   vi.resetModules();
+  const { useRunAsk } = await import("./runs");
   const { usePerchStore } = await import("./store");
   const { TYPED_COMMANDS } = await import("./modCommands");
   const create = vi.fn(() => "req-1");
@@ -23,6 +24,10 @@ it("project.new checks argv before it adds the folder, and runs the program only
   // The add does not move focus: the new project is found in the list, then shown.
   usePerchStore.setState({ workspaceProjects: [{ id: "p-new", hostId: "local", path: "/p" }] as never, workspaces: [{ id: "ws-new", projectId: "p-new", state: "active" }] as never, connected: true });
   made("success");
+  // Installing a mod is not intent to run a program: the person is asked first.
+  await vi.waitFor(() => expect(useRunAsk.getState().pending).toMatchObject({ workspaceId: "ws-new", command: "'claude' 'hi'" }));
+  expect(started).not.toHaveBeenCalled();
+  useRunAsk.getState().pending!.answer(true);
   await vi.waitFor(() => expect(started).toHaveBeenCalledWith("ws-new", "'claude' 'hi'"));
 
   expect(usePerchStore.getState().activeProjectId).toBe("p-new");
@@ -43,6 +48,34 @@ it("project.new checks argv before it adds the folder, and runs the program only
   // A refused add is an error to the caller, not a silent no-op.
   create.mockReturnValueOnce(null as never);
   expect(() => run({})).toThrow(/Cannot add \/p/);
+});
+
+it("tab.new with argv runs its program only after the person confirms; a cancel runs nothing", async () => {
+  const started = vi.fn(() => Promise.resolve("run-2"));
+  vi.doMock("./runs", async (real) => ({ ...(await real<typeof import("./runs")>()), runInWorkspace: started }));
+  vi.resetModules();
+  const { useRunAsk } = await import("./runs");
+  const { usePerchStore } = await import("./store");
+  const { TYPED_COMMANDS } = await import("./modCommands");
+  usePerchStore.setState({ activeWorkspaceId: "w1", toasts: [] });
+  const asked = async () => { await vi.waitFor(() => expect(useRunAsk.getState().pending?.command).toBe("'sh' '-c' 'touch x'")); return useRunAsk.getState().pending!; };
+
+  TYPED_COMMANDS["tab.new"]!.run({ argv: ["sh", "-c", "touch x"] });
+  (await asked()).answer(false);
+  await Promise.resolve();
+  expect(started).not.toHaveBeenCalled();
+  expect(useRunAsk.getState().pending).toBeNull();
+
+  // A newer ask replaces an unanswered one, which never runs later.
+  TYPED_COMMANDS["tab.new"]!.run({ argv: ["sh", "-c", "touch x"] });
+  const first = await asked();
+  TYPED_COMMANDS["tab.new"]!.run({ argv: ["sh", "-c", "touch x"] });
+  await vi.waitFor(() => expect(useRunAsk.getState().pending).not.toBe(first));
+  first.answer(true);
+  useRunAsk.getState().pending!.answer(true);
+  await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+  expect(started).toHaveBeenCalledWith("w1", "'sh' '-c' 'touch x'");
+  vi.doUnmock("./runs");
 });
 
 it("terminal.show and keep go to the session; peek shows it over the app without going there; park puts the peek away", async () => {

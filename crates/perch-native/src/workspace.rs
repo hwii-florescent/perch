@@ -3408,7 +3408,7 @@ impl Workspace {
                     }),
                     Some(argv) => {
                         let command = program_in(argv, text("task"))?;
-                        self.new_project_running(host, folder, name, command, cx)?;
+                        self.confirm_project_run(host, folder, name, command, cx)?;
                     }
                 }
             }
@@ -4295,6 +4295,60 @@ impl Workspace {
         }
     }
 
+    /// `project.new` with `argv`, from a mod, a key or `perch mod do`: installing a mod is not a
+    /// person's intent to run a program (DECISIONS 2026-11-28, as Orca's plugins get no way to start
+    /// one), so the person confirms the host, folder and command first, as the Navigator's Run asks.
+    /// A cancel adds and runs nothing.
+    fn confirm_project_run(
+        &mut self,
+        host: String,
+        folder: String,
+        name: Option<String>,
+        command: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.run_refusal(&host, cx)?;
+        if !self.screens.has("confirm", cx) {
+            return Err(
+                "No mod draws the confirmation, so nothing was run. The stock one is \
+                        restored when the app starts."
+                    .into(),
+            );
+        }
+        let message =
+            format!("Run in a new terminal?\n\nHost: This computer\nFolder: {folder}\n\n{command}");
+        self.open_screen(
+            "confirm",
+            json!({ "message": message, "confirmLabel": "Run" }),
+            None,
+            Some(Box::new(move |this, result, _, cx| {
+                if result.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    return;
+                }
+                if let Err(error) = this.new_project_running(host, folder, name, command, cx) {
+                    this.notice = Some(error);
+                    cx.notify();
+                }
+            })),
+            cx,
+        );
+        Ok(())
+    }
+
+    /// Why a program cannot be run on `host` now, if it cannot.
+    fn run_refusal(&self, host: &str, cx: &App) -> Result<(), String> {
+        let model = self.sidebar.read(cx).model();
+        let can_run = model
+            .store
+            .local_capabilities
+            .iter()
+            .any(|c| c == "workspace.run.v1");
+        if host != LOCAL || !model.connected || !can_run {
+            return Err("Run needs a connected local workspace and an updated core.".into());
+        }
+        Ok(())
+    }
+
     /// A file a terminal's link names on this computer opens inside Perch, as Orca and VS Code open
     /// a terminal's file link: a file of a local workspace in its file tab, whose editor or preview
     /// shows any kind and runs nothing. A folder, or a file outside every workspace, is shown in
@@ -4337,15 +4391,9 @@ impl Workspace {
         command: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let model = self.sidebar.read(cx).model();
-        let store = &model.store;
-        let can_run = store
-            .local_capabilities
-            .iter()
-            .any(|c| c == "workspace.run.v1");
-        if host != LOCAL || !model.connected || !can_run {
-            return Err("Run needs a connected local workspace and an updated core.".into());
-        }
+        // The core may have gone, or changed, while the person was asked.
+        self.run_refusal(&host, cx)?;
+        let store = &self.sidebar.read(cx).model().store;
         let known: HashSet<String> = store.projects.iter().map(|p| p.id.clone()).collect();
         let (reply, answer) = futures::channel::oneshot::channel();
         self.sidebar.read(cx).send(Command::AddProject {

@@ -1,6 +1,7 @@
 /** Explicit Run uses a new owned process, never input to an existing terminal.
  * A lost acknowledgement has an UNKNOWN outcome. No retries or reconnect queue.
  */
+import { create } from "zustand";
 import { socket } from "./ws";
 import { newId } from "./ids";
 import { usePerchStore } from "./store";
@@ -24,6 +25,23 @@ export function saveProjectCommands(projectId: string, commands: string[]): Prom
       if (error) reject(error); else resolve();
     }
     socket.send({ type: "project.commands", requestId, projectId, commands });
+  });
+}
+
+/** A program a mod, a key or `perch mod do` asked to run (`tab.new`/`project.new` with `argv`), waiting on the
+ * person's answer in `RunConfirm`: installing a mod is not a person's intent to run a program (DECISIONS 2026-11-28). */
+export const useRunAsk = create<{ pending: { workspaceId: string; command: string; answer: (run: boolean) => void } | null }>(() => ({ pending: null }));
+
+/** True once the person confirms running `command` in workspace `workspaceId`; false on cancel, or when a newer ask
+ * replaces this one (one question at a time, and an unanswered one never runs later). */
+export function confirmRun(workspaceId: string, command: string): Promise<boolean> {
+  useRunAsk.getState().pending?.answer(false);
+  return new Promise((resolve) => {
+    const pending = { workspaceId, command, answer: (run: boolean) => {
+      if (useRunAsk.getState().pending === pending) useRunAsk.setState({ pending: null });
+      resolve(run);
+    } };
+    useRunAsk.setState({ pending });
   });
 }
 

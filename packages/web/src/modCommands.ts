@@ -13,7 +13,7 @@ import { tauriInvoke } from "./links";
 import { fileTabKey, useFileTabs } from "./fileTabs";
 import { PROJECT_HOME } from "./projectHome";
 import { isPinned, setPinned, setTerminalOrder } from "./pinnedTerminals";
-import { runInWorkspace } from "./runs";
+import { confirmRun, runInWorkspace } from "./runs";
 import { usePerchStore } from "./store";
 import { orderProjects, writeScope } from "./sidebarOrder";
 import { requestCloseSession } from "./closeGuard";
@@ -172,13 +172,16 @@ const showWhenListed = (id: string) => {
   const timer = setTimeout(stop, 10_000);
 };
 
-/** Validate `{argv, task?}` now; the returned start runs that program in a workspace and shows its terminal. */
+/** Validate `{argv, task?}` now; the returned start asks the person (installing a mod is not intent to run a program),
+ * then runs that program in a workspace and shows its terminal. A cancel runs nothing. */
 const programIn = (args: unknown) => {
   const argv = (args as { argv?: unknown } | null)?.argv;
   if (!Array.isArray(argv) || !argv.length || argv.some((part) => typeof part !== "string" || !part)) throw new Error("argv is a list of strings: [program, ...arguments].");
   const quote = (part: string) => `'${part.replace(/'/g, "'\\''")}'`;
   const command = [...argv as string[], ...(word(args, "task") ? [word(args, "task")!] : [])].map(quote).join(" ");
-  return async (workspaceId: string) => showWhenListed(await runInWorkspace(workspaceId, command));
+  return async (workspaceId: string) => {
+    if (await confirmRun(workspaceId, command)) showWhenListed(await runInWorkspace(workspaceId, command));
+  };
 };
 
 /** The projects of the computer on screen, in the order the sidebar shows them (Quickchat is none). */
@@ -214,7 +217,7 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
   "app.zoom_in": { description: "Zoom in", args: "{}", run: () => zoomIn() },
   "app.zoom_out": { description: "Zoom out", args: "{}", run: () => zoomOut() },
   "app.zoom_reset": { description: "Zoom back to 100%", args: "{}", run: () => zoomReset() },
-  "tab.new": { description: "A new tab; with `mod`, a tab that shows that mod (props reach it as props()); with `argv`, a terminal running that program (an agent from knownAgents().run) in the shown workspace, `task` as its last argument (most agents take it as the first message)", args: "{mod?, props?, argv?: string[], task?}", run: (args) => {
+  "tab.new": { description: "A new tab; with `mod`, a tab that shows that mod (props reach it as props()); with `argv`, a terminal running that program (an agent from knownAgents().run) in the shown workspace once the person confirms it, `task` as its last argument (most agents take it as the first message)", args: "{mod?, props?, argv?: string[], task?}", run: (args) => {
     const mod = word(args, "mod");
     if (mod) return openModOrThrow(mod, args);
     if ((args as { argv?: unknown } | null)?.argv === undefined) return void runCommand("tabs.new");
@@ -316,7 +319,7 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
     pasteIntoTerminal(terminalOnScreen(args), text);
   }) },
   "overlay.close": { description: "Close the top dialog or popup a mod opened (windows stay until their own close)", args: "{}", run: () => void closeTopOverlay() },
-  "project.new": { description: "Add a folder as a project and show it; with `argv` (and `task`), run that program in the new project once it is added", args: "{folder, name?, argv?: string[], task?}", run: (args) => {
+  "project.new": { description: "Add a folder as a project and show it; with `argv` (and `task`), run that program in the new project once it is added and the person confirms it", args: "{folder, name?, argv?: string[], task?}", run: (args) => {
     const folder = word(args, "folder");
     if (!folder) throw new Error('This command needs {folder: "/path"}.');
     const start = (args as { argv?: unknown }).argv === undefined ? undefined : programIn(args);
