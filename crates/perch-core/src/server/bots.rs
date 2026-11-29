@@ -1313,11 +1313,11 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
     } else {
         stop_agent(app, bot, lead).and_then(|()| group_gone(app, bot, lead))
     };
-    if stopped.is_ok() {
-        if let Err(error) = forget_launch_copies(app, lead) {
-            tracing::warn!(%error, "could not remove a stopped bot's launch text");
-        }
-    }
+    // A copy that stays is an error, so Delete keeps the bot through which a retry removes it.
+    let copies = stopped
+        .as_ref()
+        .ok()
+        .map(|()| forget_launch_copies(app, lead));
     let outcome = stopped.and_then(|()| {
         if !close_children {
             super::sub_sessions::promote_children_of(app, lead);
@@ -1332,7 +1332,10 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
     }
     notify_session_updated(app, lead);
     announce(app);
-    outcome
+    outcome.and(match copies {
+        Some(Err(why)) => Err(format!("The bot stopped, but {why}. Try again.")),
+        _ => Ok(()),
+    })
 }
 
 /// Once the lead's agent is confirmed gone, the copies of its launch text Perch made for it (its Instructions file,
@@ -1341,9 +1344,13 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
 /// What its provider kept is not Perch's to take back. `Err` names a copy that stays.
 fn forget_launch_copies(app: &AppState, lead: &str) -> Result<(), String> {
     for agent in super::sub_sessions::AGENTS {
-        // A session that is gone took its copies with it.
-        let Ok(key) = key_of(app, lead, agent) else {
-            return Ok(());
+        let key = match key_of(app, lead, agent) {
+            Ok(key) => key,
+            // A session that is gone took its copies with it.
+            Err((StatusCode::NOT_FOUND, _)) => return Ok(()),
+            Err((_, why)) => {
+                return Err(format!("Perch could not look up the bot's session to remove its earlier launch text: {why}"))
+            }
         };
         crate::native_ui::remove_instructions_file(&key, agent).map_err(|error| {
             format!("Perch could not remove the bot's earlier launch text: {error}")
@@ -3491,6 +3498,45 @@ pub(crate) mod tests {
                 "the memory itself stays"
             );
         }
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A launch copy Perch cannot remove fails Delete and keeps the bot, through which a retry removes the copy and
+    /// deletes it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_delete_that_cannot_remove_a_launch_copy_keeps_the_bot_for_a_retry() {
+        let mut core = core().await;
+        let id = core.save(json!({"name": "Stuck", "agent": "claude"})).await["saved"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let app = super::super::booted_state(core.address);
+        start_capturing(&app, &id);
+        let lead = app.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
+        let key = key_of(&app, &lead, "claude").unwrap();
+        let file = crate::native_ui::write_instructions_file(
+            &key,
+            "claude",
+            &crate::instructions::with_appended(None, "2026-11-29: SENTINEL line.".into()),
+        )
+        .unwrap();
+        // A copy that cannot be unlinked: a folder that is not empty stands where the file was.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(file.join("held")).unwrap();
+        let refused = delete(&app, &id, true, Some(0)).unwrap_err();
+        assert!(
+            refused.contains("launch text") && refused.contains("not deleted"),
+            "{refused}"
+        );
+        assert!(
+            app.db.bot(&id).unwrap().is_some(),
+            "the bot stays for a retry"
+        );
+        std::fs::remove_dir_all(&file).unwrap();
+        std::fs::write(&file, "copy").unwrap();
+        delete(&app, &id, true, Some(0)).unwrap();
+        assert!(app.db.bot(&id).unwrap().is_none());
+        assert!(!file.exists(), "the retry removed the copy");
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
