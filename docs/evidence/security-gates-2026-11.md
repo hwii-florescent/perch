@@ -173,19 +173,37 @@ intent, local workspaces only).
   its own code can still start a program without asking. The confirmation is Perch's own (`RunConfirm`,
   native `workspace/run_ask.rs`), not `stock:confirm`, so a mod's screen or slot cannot answer it; it
   answers once, only to a trusted fresh press, opens on Cancel, and a newer question waits behind it.
-  What it shows is what the core holds (`workspace.run.ask`: host, real folder with its inode, the
-  command or each `argv` argument, which runs as `"$@"`, never through a shell); `workspace.run` takes that
-  one approval once, for that request id and connection (the hub binds remote ones to the asking
-  browser), and the terminal's first process refuses to run anything unless its `pwd -P` and inode are
-  the approved folder's, so a moved, replaced or vanished folder (perchd's fallback to its own cwd
-  included) runs nothing. Tests (jsdom, the native test window and real processes, not the real
+  What it shows is what the core holds (`workspace.run.ask`: host, real folder with its device and inode,
+  the command or each `argv` argument; a typed `argv` names an executable found as `execvp` finds it,
+  through `env` or its own path, never a shell builtin, function or alias of that name, and gets exactly
+  its arguments); `workspace.run` takes that one approval once, for that request id and connection (the
+  hub binds remote ones to the asking browser), and the terminal's first process refuses to run anything
+  unless its `pwd -P`, device and inode are the approved folder's, so a moved, replaced, remounted or
+  vanished folder (perchd's fallback to its own cwd included) runs nothing. A cancel drops the core's
+  approval (`workspace.run.cancel`, capability `workspace.run.cancel.v1`, relayed by the hub, which also
+  drops a leaving browser's), and a connection with 16 questions waiting is refused a new one rather than
+  losing one a person may still answer. A relayed question's reply timer expires only that request, never
+  the confirmation sent later under the same id. `project.new {argv}` finishes its add from the core's
+  correlated snapshot (`createdProjectId`, `createdWorkspaceId`), so a remote snapshot that overtakes its
+  row broadcasts no longer strands the approved Run. On native, a waiting question hides every live
+  browser page and takes the keyboard back from it until answered. Tests (jsdom, the native test window and real processes, not the real
   webview): `RunConfirm.test.tsx`, `runs.confirm.test.ts`, `modCommands.test.ts`, `Navigator.test.tsx`,
   `server::terminal::tests::one_approval_runs_once_for_the_request_it_was_asked_as` and
   `run_refuses_anything_but_the_confirmed_program_workspace_and_folder` (real folders: moved and
   replaced, a symlink, gone), `agent_runtime::run_launch_tests::a_run_starts_only_in_the_very_folder_confirmed`
-  (the real wrapper under `/bin/sh`), `hub::runtime::tests`, native `tests/navigator_run_window.rs`,
-  `tests/workspace_keys_window.rs`. Not proven: the native per-question button id (a revert of it alone
-  fails no test; GPUI already drops a press across the redraw), and no real WKWebView or Finder run.
+  (the real wrapper under `/bin/sh`, with a `printf` on `PATH` that must run instead of the builtin, and
+  another device), `hub::runtime::tests` (`a_run_question_timer_never_expires_its_confirmation` on a paused
+  clock, `a_cancelled_or_abandoned_remote_run_question_is_dropped_at_the_remote`),
+  `hub::workspace::tests::project_create_completes_from_its_snapshot_when_the_rows_come_after`, `runs.test.ts`,
+  native `tests/navigator_run_window.rs` (a cancel sends `workspace.run.cancel`), `tests/workspace_keys_window.rs`,
+  `tests/browser_tabs_window.rs` "a run question covers the page" (recording page views). Not proven: the
+  native per-question button id (a revert of it alone fails no test; GPUI already drops a press across the
+  redraw). Not verified on the platforms, and so still open: that a focused Tauri webview or a native
+  WKWebView actually hands AppKit's first responder back (the web test checks the cover selector, the
+  native one that the window hides the page and asks it to release the keyboard, through a fake view);
+  that native GPUI draws a mixed right-to-left field in stored order (`visible()` writes out bidi controls,
+  but the question sets no explicit direction and no test looks at the rendered glyphs); how long fields
+  look; and any real webview navigation callback or Finder reveal (bundles, symlinks).
 - Changed: a page in the desktop's child browser may go itself (link, redirect, frame, popup kept in
   the tab) only to http(s) and `about:`, plus the one local file the UI asked that tab for, and the
   web UI now asks for none: a `file:` tab or page kept from before opens on an empty bar
@@ -197,8 +215,15 @@ intent, local workspaces only).
 - File links are decoded once, by the core (`native_ui::file_links`): the web sends a terminal's link
   as one `file:` URL and a Markdown link as written, and the desktop's `file_link_path` gives Finder
   and the workspace choice the same decode. Tests: `server::fs::link_tests::a_link_is_decoded_once_to_the_file_it_names`
-  (real files named with `%20`, `#`, `?`, spaces and `é`, `file://`, `#L`, `:line`, `~`), desktop
-  `tests::a_file_link_names_its_file_decoded_once`, `links.test.ts`, `WorkspaceViewers.test.tsx`.
+  (real files named with `%20`, `#`, `?`, spaces and `é`, `file://`, `#L`, `:line`, `~`, and the neighbours
+  `notes` and `notes:12`: a link's `:line` is read before decoding, so `notes%3A12` names `notes:12`), desktop
+  `tests::a_file_link_names_its_file_decoded_once`, `links.test.ts`, `WorkspaceViewers.test.tsx`. A Markdown
+  preview's absolute or `file:` link, a relative link to a folder, and a chat link that names no workspace file
+  take a terminal's route on this computer in the desktop app (a workspace file in its tab, a folder or a file
+  elsewhere in Finder), and the native terminal resolves a local `file:` URL with the core's resolver (a file
+  of a workspace in its tab, anything else `open -R`): `WorkspaceViewers.test.tsx` "desktop: a Markdown or
+  chat link takes a terminal's route", native `terminal::links::tests`. A remote document's links open nothing
+  here.
 - What the tests prove: the web cases run in jsdom with `tauri` IPC, the core's `fs.links` and the
   socket mocked; the desktop case tests the policy function, not WKWebView calling it. Not run in the
   real desktop or a real WKWebView here. Native terminal links activate on Cmd+click only (a plain
