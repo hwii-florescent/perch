@@ -577,6 +577,57 @@ enum NotCopied {
     Never(String),
 }
 
+/// The text of an old instructions file `file`, which the old form named relative to its Project's `folder`.
+/// While that folder is not there (a disk that is away) or cannot be looked at, the copy waits (`Later`): only a
+/// file missing under a folder that is there is gone. A path that leaves the folder (absolute, `..`, or through a
+/// link) is never followed: the person chose a file in their Project, not wherever it now points, so the copy
+/// waits for them to choose the soul with Import....
+/// ponytail: each step is looked at, then the leaf opened without following a link; a folder swapped for a link
+/// between the two is followed. Open each step relative to the last (`openat`) if a legacy record ever matters that much.
+fn legacy_soul(folder: &std::path::Path, file: &str) -> Result<String, NotCopied> {
+    use std::path::Component;
+    let shown = folder.join(file);
+    let shown = shown.display();
+    match std::fs::metadata(folder) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) | Err(_) => {
+            return Err(NotCopied::Later(format!(
+                "its Project's folder {} is not there now",
+                folder.display()
+            )))
+        }
+    }
+    let outside = || {
+        NotCopied::Later(format!(
+            "{shown} reaches outside its Project, so Perch does not follow it"
+        ))
+    };
+    let mut path = folder.to_path_buf();
+    for part in std::path::Path::new(file).components() {
+        match part {
+            Component::CurDir => continue,
+            Component::Normal(name) => path.push(name),
+            _ => return Err(outside()),
+        }
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(NotCopied::Never(format!("{shown} is gone")))
+            }
+            Err(error) => {
+                return Err(NotCopied::Later(format!(
+                    "Perch could not read {shown}: {error}"
+                )))
+            }
+            Ok(meta) if meta.file_type().is_symlink() => return Err(outside()),
+            Ok(_) => {}
+        }
+    }
+    if path == folder {
+        return Err(NotCopied::Never(format!("{shown} is not a file")));
+    }
+    soul_text(&path)
+}
+
 /// The text of an old instructions file to copy into a bot's `SOUL.md`: a regular file of UTF-8 text a memory
 /// file may hold (`memory::check_text`: not empty, no NUL, at most `instructions::MAX_CHARS` characters). A
 /// file Perch cannot look at now (a permission, a disk that is away) is `Later`, never taken for one gone.
@@ -589,12 +640,17 @@ fn soul_text(path: &std::path::Path) -> Result<String, NotCopied> {
     // Opened without blocking, then checked: a FIFO or a device put at the path opens at once and is refused.
     let file = match std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)
     {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(NotCopied::Never(format!("{shown} is gone")))
+        }
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(NotCopied::Later(format!(
+                "{shown} is a link, so Perch does not follow it"
+            )))
         }
         Err(error) => return Err(later(error)),
     };
@@ -732,9 +788,9 @@ pub(super) fn import_home(
 /// and the file is not read again. The soul as it is now decides first: one the person wrote (Import, Edit, or
 /// this copy on an earlier try) settles the old file, which is not read. Only a soul that is still Perch's own
 /// (its seed, or a note Perch wrote) is replaced, at exactly the revision read before the file was: one the
-/// person wrote meanwhile, even a moment before, stays. A file that is gone (or whose Project is), or that no try
-/// could copy, is forgotten, and why is written into a seed soul, where Settings > Bots shows it; one Perch
-/// cannot open now is tried again (at boot, and by Start, which waits for it: [`start_with`]). The bot's own
+/// person wrote meanwhile, even a moment before, stays. A file that is gone from a Project folder that is there (or
+/// whose Project is), or that no try could copy, is forgotten, and why is written into a seed soul, where Settings >
+/// Bots shows it; one Perch cannot open now (its folder away, a link, a path out of its Project) is tried again (at boot, and by Start, which waits for it: [`start_with`]). The bot's own
 /// tokens never go in ([`without_tokens`]). The caller holds the bot's lock. `Err` says why the copy waits.
 fn import_instructions_file(app: &AppState, bot: &BotRow) -> Result<(), String> {
     use crate::memory::{self, Author, Error};
@@ -771,7 +827,7 @@ fn import_instructions_file(app: &AppState, bot: &BotRow) -> Result<(), String> 
         None => Err(NotCopied::Never(format!(
             "{file} was in a Project that is gone"
         ))),
-        Some(folder) => soul_text(&std::path::Path::new(folder).join(&file)),
+        Some(folder) => legacy_soul(std::path::Path::new(folder), &file),
     };
     let (text, author) = match copied {
         Ok(text) => (without_tokens(app, bot, &text)?, Author::person()),
@@ -3243,6 +3299,83 @@ mod tests {
             "the launch's permit ends with it"
         );
         seen.into_inner().unwrap().expect("launched")
+    }
+
+    /// An old instructions file is copied only from its own Project folder, and only once that folder is there: one
+    /// whose folder is away (an unmounted disk) waits and is copied when it is back; one that reaches outside it (a
+    /// link, `..`, an absolute path) is never followed and waits for the person's Import. Neither touches the seed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_old_instructions_file_waits_for_its_folder_and_never_follows_a_way_out() {
+        let mut core = core().await;
+        let away = core.root.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        git_init(&away);
+        std::fs::write(away.join("BOT.md"), "Old instructions.").unwrap();
+        let (project, _) = core
+            .db
+            .create_project("local", &away.to_string_lossy(), Some("away"), None)
+            .unwrap();
+        let outside = core.root.join("secret.md");
+        std::fs::write(&outside, "SENTINEL outside the Project.").unwrap();
+        std::os::unix::fs::symlink(&outside, core.nest.join("LINKED.md")).unwrap();
+        let mut ids = Vec::new();
+        let own = core.project.clone();
+        let absolute = outside.to_string_lossy().into_owned();
+        for (name, project, file) in [
+            ("Away", &project.id, "BOT.md"),
+            ("Linked", &own, "LINKED.md"),
+            ("Climbs", &own, "../secret.md"),
+            ("Absolute", &own, absolute.as_str()),
+        ] {
+            let saved = core
+                .save(json!({"name": name, "projectId": project, "agent": "claude"}))
+                .await;
+            let id = saved["saved"].as_str().unwrap().to_string();
+            core.db.set_instructions_file(&id, file).unwrap();
+            ids.push(id);
+        }
+        let app = super::super::booted_state(core.address);
+        let soul = |slug: &str| read(&core.root.join("bots").join(slug).join("SOUL.md"));
+        let seeds: Vec<String> = ["away", "linked", "climbs", "absolute"].map(soul).to_vec();
+        // The Project's disk is away at boot.
+        let parked = core.root.join("parked");
+        std::fs::rename(&away, &parked).unwrap();
+        import_instructions_files(&app).unwrap();
+        let pending = core.db.bots_with_instructions_file().unwrap();
+        assert_eq!(pending.len(), 4, "every pointer is kept: {pending:?}");
+        for (slug, seed) in ["away", "linked", "climbs", "absolute"].iter().zip(&seeds) {
+            assert_eq!(&soul(slug), seed, "{slug}: the seed is not replaced");
+        }
+        let refused = start_with(&app, &ids[0], |_, _| Ok(())).unwrap_err();
+        assert!(refused.contains("is not there now"), "{refused}");
+        for id in &ids[1..] {
+            let refused = start_with(&app, id, |_, _| Ok(())).unwrap_err();
+            assert!(
+                refused.contains("outside its Project") || refused.contains("link"),
+                "{refused}"
+            );
+        }
+        // The disk is back: the file is copied before the agent starts.
+        std::fs::rename(&parked, &away).unwrap();
+        let (_, _, given) = start_capturing(&app, &ids[0]);
+        assert_eq!(soul("away"), "Old instructions.");
+        assert!(given.unwrap().contains("Old instructions."));
+        // The person chooses the soul with Import...: the pointer is settled, and the outside file never read.
+        import_home(&app, &ids[1], "soul", "Mine.").unwrap();
+        assert_eq!(soul("linked"), "Mine.");
+        let left: Vec<String> = core
+            .db
+            .bots_with_instructions_file()
+            .unwrap()
+            .into_iter()
+            .map(|(id, ..)| id)
+            .collect();
+        assert_eq!(left, vec![ids[2].clone(), ids[3].clone()]);
+        assert!(!["linked", "climbs", "absolute"]
+            .map(soul)
+            .iter()
+            .any(|s| s.contains("SENTINEL")));
+        let _ = std::fs::remove_dir_all(&core.root);
     }
 
     /// A job runs only in a Git Project, in a checkout of its own: a plain folder, or a folder inside someone's
