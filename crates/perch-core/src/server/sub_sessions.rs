@@ -551,9 +551,18 @@ fn promote_once_group_gone(app: &AppState, key: &AgentKey) -> AfterExit {
 /// oldest first, as clients show them. Every client hears each child's new summary. Returns the
 /// children promoted.
 pub(super) fn promote_children_of(app: &AppState, lead: &str) -> Vec<String> {
+    try_promote_children_of(app, lead).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not free a lead's sub-sessions");
+        Vec::new()
+    })
+}
+
+/// [`promote_children_of`] for a caller that must not go on while the children are still the lead's: a failed detach
+/// is its error. A person's Close all keeping them is not one.
+pub(super) fn try_promote_children_of(app: &AppState, lead: &str) -> anyhow::Result<Vec<String>> {
     // A person is stopping it with its children: they are stopped, not promoted, once it is.
     if app.leads_closing_children.lock().unwrap().contains(lead) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let workspace = app
         .db
@@ -561,15 +570,9 @@ pub(super) fn promote_children_of(app: &AppState, lead: &str) -> Vec<String> {
         .ok()
         .flatten()
         .and_then(|row| row.workspace_id);
-    let children = match app.db.detach_children(lead) {
-        Ok(children) => children,
-        Err(error) => {
-            tracing::warn!(%error, "could not free a lead's sub-sessions");
-            return Vec::new();
-        }
-    };
+    let children = app.db.detach_children(lead)?;
     if children.is_empty() {
-        return children;
+        return Ok(children);
     }
     let mut shown: Vec<String> = app
         .db
@@ -590,7 +593,7 @@ pub(super) fn promote_children_of(app: &AppState, lead: &str) -> Vec<String> {
     for child in &children {
         notify_session_updated(app, child);
     }
-    children
+    Ok(children)
 }
 
 /// `perch spawn --worktree`: make the child a checkout of the lead's repository, registered under

@@ -1117,12 +1117,15 @@ pub(super) fn start_with(
     // Under the lock a lead's natural-exit promotion holds (`sub_sessions::promote_after_exit`), its group confirmed gone,
     // the children of its run before become ordinary sessions now, whether or not that exit reached its lifecycle record
     // (a lead that quit while the core was closed comes back `Reconnecting`, with no exit to act on): the launch below
-    // never takes them. A person's Close all keeps them for its retry (`sub_sessions::promote_children_of`).
+    // never takes them, and is refused if they cannot be freed. A person's Close all keeps them for its retry
+    // (`sub_sessions::try_promote_children_of`).
     if let Some(lead) = &bot.lead_session_id {
         {
             let _operation = app.agent_operation_lock.lock().unwrap();
             group_gone(app, &bot, lead)?;
-            super::sub_sessions::promote_children_of(app, lead);
+            super::sub_sessions::try_promote_children_of(app, lead).map_err(|error| {
+                format!("Perch could not free the sub-sessions of the bot's earlier run: {error}. Start again.")
+            })?;
         }
         forget_launch_copies(app, lead).map_err(|why| format!("{why}. Start again."))?;
     }
@@ -2187,12 +2190,19 @@ pub(crate) mod tests {
         let mut core = core().await;
         let id = bot_with_child(&mut core, SubState::Running, "codex").await;
         let app = super::super::booted_state(core.address);
-        let key = key_of(&app, "lead", "claude").unwrap();
+        // The lead is in the bot's home, so Start resumes it; Pi's conversation is the one its record names.
+        let home = ensure_home(&app, &core.db.bot(&id).unwrap().unwrap()).unwrap();
+        core.db.execute_batch_for_test(&format!(
+            "UPDATE bots SET agent = 'pi'; UPDATE sessions SET cwd = '{}' WHERE id = 'lead';",
+            home.path
+        ));
+        core.db.set_cli_provider("lead", "pi").unwrap();
+        let key = key_of(&app, "lead", "pi").unwrap();
         let lifecycle = app.agent_runtime.lifecycle();
         lifecycle
             .register(AgentRegistration {
                 key: key.clone(),
-                provider_id: "claude".into(),
+                provider_id: "pi".into(),
                 provider_session_id: Some("first".into()),
                 resumable: false,
                 now_ms: 1,
@@ -2235,7 +2245,9 @@ pub(crate) mod tests {
                 && crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Alive
         });
         let launches = std::sync::atomic::AtomicUsize::new(0);
-        let launch = |app: &AppState, _: &BotLaunch| {
+        let launch = |app: &AppState, launch: &BotLaunch| {
+            assert_eq!(launch.session_id, "lead", "the same lead session");
+            assert_eq!(launch.resume.as_deref(), Some("first"));
             replacing_launch(app, || {
                 launches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 assert_eq!(
@@ -2259,6 +2271,37 @@ pub(crate) mod tests {
         assert_eq!(launches.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(core.db.sub_session("child").unwrap().is_none());
         crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A Start that cannot free the earlier run's children (a fault injected into the detach) launches nothing and
+    /// leaves them the lead's; the next Start frees them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_is_refused_while_the_earlier_runs_children_cannot_be_freed() {
+        use crate::sub_sessions::SubState;
+        let mut core = core().await;
+        let id = bot_with_child(&mut core, SubState::Running, "codex").await;
+        let app = super::super::booted_state(core.address);
+        let launches = std::sync::atomic::AtomicUsize::new(0);
+        let launch = |_: &AppState, _: &BotLaunch| {
+            launches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        };
+        core.db.execute_batch_for_test(
+            "CREATE TRIGGER fail_detach BEFORE DELETE ON sub_sessions BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        );
+        let refused = start_with(&app, &id, launch).unwrap_err();
+        assert!(
+            refused.contains("injected") && refused.contains("Start again"),
+            "{refused}"
+        );
+        assert_eq!(launches.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(core.db.parent_of("child").unwrap().as_deref(), Some("lead"));
+
+        core.db.execute_batch_for_test("DROP TRIGGER fail_detach;");
+        start_with(&app, &id, launch).unwrap();
+        assert_eq!(launches.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(core.db.parent_of("child").unwrap(), None);
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
