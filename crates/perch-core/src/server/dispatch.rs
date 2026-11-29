@@ -533,7 +533,10 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             request_id,
             workspace_id,
             command,
-        } => terminal::handle_workspace_run(state, request_id, workspace_id, command),
+            expected_path,
+        } => {
+            terminal::handle_workspace_run(state, request_id, workspace_id, command, expected_path)
+        }
         ClientMessage::AgentTerminalOpen {
             request_id,
             session_id,

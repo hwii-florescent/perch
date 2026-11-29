@@ -1884,6 +1884,10 @@ pub enum ClientMessage {
         request_id: String,
         workspace_id: String,
         command: String,
+        /// The folder the person confirmed; the core refuses the run when the workspace is not
+        /// there now. Absent from older clients, which are not checked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_path: Option<String>,
     },
 
     /// Observe the host-owned provider process. A view release never stops it.

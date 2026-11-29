@@ -1324,6 +1324,8 @@ export interface WorkspaceRunMessage {
   requestId: string;
   workspaceId: string;
   command: string;
+  /** The folder the person confirmed; the core refuses the run when the workspace is not there now. */
+  expectedPath?: string;
 }
 export interface WorkspaceRunStartedMessage {
   type: "workspace.run.started";

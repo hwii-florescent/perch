@@ -58,6 +58,7 @@ pub mod thread_pr;
 pub mod typed_lines;
 pub mod uploads;
 pub mod usage;
+pub mod visible_text;
 pub mod workspace_terminals;
 pub mod worktree;
 pub mod ws_outbox;

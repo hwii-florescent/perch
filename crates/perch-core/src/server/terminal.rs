@@ -706,14 +706,30 @@ pub(super) fn handle_terminal_close(
     });
 }
 
-/// What Run accepts, and a project may save: one line of 1–4096 bytes.
+/// What Run accepts, and a project may save: one line of 1–4096 bytes with nothing hidden in it
+/// (no control character, no bidi or zero-width formatting), so the confirmation shows it as it runs.
 pub(super) fn check_run_command(command: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         !command.trim().is_empty()
             && command.len() <= 4096
-            && !command.chars().any(char::is_control),
-        "Use a command of 1–4096 bytes without control characters"
+            && !command.chars().any(crate::visible_text::is_hidden),
+        "Use a command of 1–4096 bytes without control or invisible formatting characters"
     );
+    Ok(())
+}
+
+/// The folder the person confirmed is the one Run uses: a workspace whose path changed after the
+/// question (a linked worktree moved) is refused, never run somewhere else. `None`: an older
+/// client that names no folder.
+fn check_run_folder(path: &str, confirmed: Option<&str>) -> anyhow::Result<()> {
+    if let Some(confirmed) = confirmed {
+        anyhow::ensure!(
+            path == confirmed,
+            "The workspace is now at {} (you confirmed {}); nothing ran",
+            crate::visible_text::visible(path),
+            crate::visible_text::visible(confirmed)
+        );
+    }
     Ok(())
 }
 
@@ -725,6 +741,7 @@ pub(super) fn handle_workspace_run(
     request_id: String,
     workspace_id: String,
     command: String,
+    expected_path: Option<String>,
 ) {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
@@ -742,6 +759,7 @@ pub(super) fn handle_workspace_run(
                     workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
                     "Run in an owned terminal is not supported on remote hosts yet"
                 );
+                check_run_folder(&workspace.path, expected_path.as_deref())?;
                 anyhow::ensure!(
                     Path::new(&workspace.path).is_dir(),
                     "The workspace folder is unavailable"
@@ -1481,5 +1499,35 @@ pub(super) fn handle_terminal_kill(
         state.app.agent_terminals.kill(&session_id);
     } else {
         state.terminals.kill(&terminal_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_run_command, check_run_folder};
+
+    #[test]
+    fn run_refuses_a_command_that_hides_characters() {
+        assert!(check_run_command("ls -la").is_ok());
+        // A right-to-left override makes the confirmation read in another order than what runs.
+        for hidden in [
+            "ls \u{202E}fr- mr",
+            "echo a\u{2066}b",
+            "x\u{200B}y",
+            "\u{FEFF}ls",
+            "a\tb",
+        ] {
+            assert!(check_run_command(hidden).is_err(), "{hidden:?}");
+        }
+    }
+
+    #[test]
+    fn run_refuses_a_folder_other_than_the_confirmed_one() {
+        assert!(check_run_folder("/repo", Some("/repo")).is_ok());
+        assert!(check_run_folder("/repo", None).is_ok());
+        let moved = check_run_folder("/elsewhere", Some("/repo"))
+            .unwrap_err()
+            .to_string();
+        assert!(moved.contains("nothing ran"), "{moved}");
     }
 }
