@@ -67,12 +67,13 @@ test("a press and click through the builders open the session", NEEDS_REFERENCES
   }
 });
 
-test("named elements get their parity names as engine ids; hidden and hover-only ones none", NEEDS_REFERENCES, async () => {
+test("named elements get their parity names as engine ids; hidden and hover-only ones are not recorded as drawn", NEEDS_REFERENCES, async () => {
   const { handle, runtime } = await mountSidebar("by-project", "dark", { names: (await import("./support.mjs")).named.elements });
   try {
     const { kit } = recordingKit();
     const ids = [];
-    const walk = (el) => { if (typeof el === "string") return; const r = el.record; if (r.id) ids.push(r.id); r.children.forEach(walk); };
+    const unprobed = new Set();
+    const walk = (el) => { if (typeof el === "string") return; const r = el.record; if (r.id) ids.push(r.id); if (r.styles?.some(([name]) => name === "unprobed")) unprobed.add(r.id); r.children.forEach(walk); };
     const icons = [];
     const walkIcons = (el) => { if (typeof el === "string") return; if (el.record.markup) icons.push(el.record); el.record.children.forEach(walkIcons); };
     walk(runtime.describeToGpui(handle.description, kit, handle, files));
@@ -80,7 +81,9 @@ test("named elements get their parity names as engine ids; hidden and hover-only
     assert.equal(ids.filter((id) => id === "chats-label").length, 1);
     walkIcons(runtime.describeToGpui(handle.description, kit, handle, files));
     assert.ok(icons.length > 10 && icons.every((icon) => icon.markup.startsWith("<svg") && /^#[0-9a-f]{8}$/.test(icon.color)), "icons are drawn from markup in their text colour");
-    assert.ok(!ids.some((id) => id.startsWith("session-close-button:") || id.startsWith("project-menu-button:")), "hover-only buttons at rest are not shown elements");
+    const hoverOnly = ids.filter((id) => id.startsWith("session-close-button:") || id.startsWith("project-menu-button:"));
+    assert.ok(hoverOnly.length > 0 && hoverOnly.every((id) => unprobed.has(id)), "hover-only buttons at rest keep their id but are not shown elements");
+    assert.ok(!unprobed.has("session-button:s-perch-3"), "a shown element is recorded");
   } finally {
     handle.unmount();
   }

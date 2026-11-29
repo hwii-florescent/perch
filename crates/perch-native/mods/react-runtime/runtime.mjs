@@ -17712,7 +17712,7 @@ const s_ = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
 //! `data-testid` (`~n12:workspace-organize-status`);
 //! the rest get none. A node with a `title` (or an icon-only button with an `aria-label`) gets that text as its
 //! hover tooltip, so it also gets an id. Display-none nodes are left out; a named node that is invisible or fully transparent (a
-//! hover-only button at rest) keeps no name, as the page does not count it shown.
+//! hover-only button at rest) keeps its name as its id but is marked `unprobed`, as the page does not count it shown.
 //!
 //! Vertical lengths on device pixels: GPUI rounds every length to a device pixel, so fractional CSS lengths stacked in
 //! a column lose up to half a device pixel each and the error adds up (WebKit lays out fractionally and snaps only
