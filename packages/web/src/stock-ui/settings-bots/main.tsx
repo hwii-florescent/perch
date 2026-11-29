@@ -190,7 +190,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
           <button type="button" className={small()} data-testid="bot-soul-edit" onClick={() => setOpen(true)}>Edit</button>
           {actions.importFile && <PickText label="Import…" testId="bot-soul-import" disabled={!connected} onText={importText("soul")} onError={setHomeNote} />}
         </SettingRow>
-        <SettingRow testId="bot-memory" title="Memory" description="What it remembers: MEMORY.md, one dated line per fact, given to it as data at the start of each session. The bot keeps it; Browse… preloads it from a .md file.">
+        <SettingRow testId="bot-memory" title="Memory" description="What it remembers: MEMORY.md, one dated line per fact, given to it as data at the start of each session. The bot keeps it; Browse… preloads it from a .md file. What it holds goes to the agent's provider with each session: taking a line out later does not take back what was already sent.">
           {actions.importFile && <PickText label="Browse…" testId="bot-memory-browse" disabled={!connected} onText={importText("memory")} onError={setHomeNote} />}
         </SettingRow>
         {homeNote && <p className={cn(muted, "text-red")} role="alert" data-testid="bot-home-error">{homeNote}</p>}

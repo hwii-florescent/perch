@@ -183,6 +183,8 @@ it("the form offers the agent's models with free text, its efforts only when it 
   expect(importFile).toHaveBeenLastCalledWith("b1", "memory", "2026-11-26: a fact.");
   expect(t.q("bot-home-error")?.textContent).toContain("longer than");
   expect(t.q("bot-memory-open")).toBeNull();
+  // Beside Browse: what the memory holds reaches the provider, and taking it out later does not take that back.
+  expect(t.q("bot-memory")?.textContent).toContain("does not take back what was already sent");
   // A file the client cannot read says why beside the control, and nothing is sent.
   const sent = importFile.mock.calls.length;
   const unreadable = t.q("bot-soul-import-input") as HTMLInputElement;

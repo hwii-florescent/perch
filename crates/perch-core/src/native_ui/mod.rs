@@ -282,6 +282,18 @@ pub(crate) fn write_instructions_file(
     Ok(path)
 }
 
+/// Remove the Instructions file [`write_instructions_file`] wrote for `key`'s `provider`, once its agent is confirmed
+/// gone: the next launch writes it again from what is current.
+pub(crate) fn remove_instructions_file(key: &AgentKey, provider: &str) -> anyhow::Result<()> {
+    let path = paths(key)?
+        .extension
+        .with_extension(format!("instructions.{provider}.md"));
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 fn write_private(path: &std::path::Path, source: &str) -> anyhow::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;

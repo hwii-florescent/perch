@@ -341,7 +341,7 @@ function Editor({ draft, setDraft, saved, props, onDone }) {
                         }), _jsx(SettingRow, {
                             testId: "bot-memory",
                             title: "Memory",
-                            description: "What it remembers: MEMORY.md, one dated line per fact, given to it as data at the start of each session. The bot keeps it; Browse\u2026 preloads it from a .md file.",
+                            description: "What it remembers: MEMORY.md, one dated line per fact, given to it as data at the start of each session. The bot keeps it; Browse\u2026 preloads it from a .md file. What it holds goes to the agent's provider with each session: taking a line out later does not take back what was already sent.",
                             children: actions.importFile && _jsx(PickText, {
                                 label: "Browse\u2026",
                                 testId: "bot-memory-browse",

@@ -1529,6 +1529,9 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
     } else {
         stop_agent(app, bot, lead).and_then(|()| group_gone(app, bot, lead))
     };
+    if stopped.is_ok() {
+        forget_launch_copies(app, bot, lead);
+    }
     let outcome = stopped.and_then(|()| {
         if !close_children {
             super::sub_sessions::promote_children_of(app, lead);
@@ -1544,6 +1547,30 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
     notify_session_updated(app, lead);
     announce(app);
     outcome
+}
+
+/// Once the lead's agent is confirmed gone, the copies of its launch text Perch made for it (its Instructions file,
+/// Codex's `bots::CODEX_FILE`) go: a line taken out of `MEMORY.md`, or a deleted bot, leaves no copy of it here.
+/// The next Start writes them again from what is current. What its provider kept is not Perch's to take back.
+fn forget_launch_copies(app: &AppState, bot: &BotRow, lead: &str) {
+    let agent = app
+        .db
+        .get_session(lead)
+        .ok()
+        .flatten()
+        .map(|row| lead_agent(&row, bot))
+        .unwrap_or_else(|| bot.bot.agent.clone());
+    if let Ok(key) = key_of(app, lead, &agent) {
+        if let Err(error) = crate::native_ui::remove_instructions_file(&key, &agent) {
+            tracing::warn!(%error, "could not remove a stopped bot's launch text");
+        }
+    }
+    let key = crate::memory::bot_key(&bot.slug);
+    if let Err(error) =
+        crate::memory::write_generated(&app.memory_root, &key, crate::bots::CODEX_FILE, "")
+    {
+        tracing::warn!(%error, "could not empty a stopped bot's Codex launch text");
+    }
 }
 
 /// Whether every process of the lead's agent is confirmed gone (`daemon::group_state`), its leader and what
@@ -3780,6 +3807,65 @@ pub(crate) mod tests {
             assert_eq!(resumed.as_deref(), Some("thread-2"));
         }
         let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Once a bot is confirmed stopped, the private copies of its launch text (the Instructions file, Codex's home
+    /// file) go, so a line taken out of its memory, or the bot deleted, leaves no copy of it beside Perch.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stopped_bots_launch_copies_go() {
+        let mut core = core().await;
+        let app = super::super::booted_state(core.address);
+        for agent in ["claude", "codex"] {
+            let id = core
+                .save(json!({"name": format!("Copy {agent}"), "agent": agent}))
+                .await["saved"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            import_home(
+                &app,
+                &id,
+                "memory",
+                "# Memory\n2026-11-29: SENTINEL line.\n",
+            )
+            .unwrap();
+            start_capturing(&app, &id);
+            let bot = app.db.bot(&id).unwrap().unwrap();
+            let lead = bot.lead_session_id.clone().unwrap();
+            let key = key_of(&app, &lead, agent).unwrap();
+            // What the runtime writes for the launch (`agent_runtime::with_instructions`).
+            let file = crate::native_ui::write_instructions_file(
+                &key,
+                agent,
+                &crate::instructions::Pinned {
+                    text: "2026-11-29: SENTINEL line.".into(),
+                    folders: Vec::new(),
+                    sources: Vec::new(),
+                    hash: String::new(),
+                },
+            )
+            .unwrap();
+            let home = core.root.join("bots").join(&bot.slug);
+            let codex = home.join(crate::bots::CODEX_FILE);
+            assert_eq!(
+                std::fs::read_to_string(&codex)
+                    .unwrap_or_default()
+                    .contains("SENTINEL"),
+                agent == "codex"
+            );
+            stop(&app, &bot, false).unwrap();
+            assert!(!file.exists(), "{agent}: the Instructions file goes");
+            assert!(
+                !std::fs::read_to_string(&codex)
+                    .unwrap_or_default()
+                    .contains("SENTINEL"),
+                "{agent}: the Codex file holds nothing"
+            );
+            assert!(
+                read(&home.join("MEMORY.md")).contains("SENTINEL"),
+                "the memory itself stays"
+            );
+        }
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
