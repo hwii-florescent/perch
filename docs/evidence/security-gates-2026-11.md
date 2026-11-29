@@ -180,7 +180,7 @@ intent, local workspaces only).
   hub binds remote ones to the asking browser), and the terminal's first process refuses to run anything
   unless its `pwd -P`, device and inode are the approved folder's, so a moved, replaced, remounted or
   vanished folder (perchd's fallback to its own cwd included) runs nothing. A cancel drops the core's
-  approval (`workspace.run.cancel`, capability `workspace.run.cancel.v1`, relayed by the hub, which also
+  approval (`workspace.run.cancel`, capability `workspace.run.cancel.v2`, relayed by the hub, which also
   drops a leaving browser's), and a connection with 16 questions waiting is refused a new one rather than
   losing one a person may still answer. A question still on its way when its browser leaves, stops waiting
   (the web cancels a question unanswered after 20 seconds) or the hub's own timer expires is dropped at the

@@ -1350,7 +1350,7 @@ export interface WorkspaceRunMessage {
   command?: string;
   argv?: string[];
 }
-/** The person cancelled the Run asked as `requestId` (`workspace.run.cancel.v1`): the core drops what it held for it. No
+/** The person cancelled the Run asked as `requestId` (`workspace.run.cancel.v2`): the core drops what it held for it. No
  * reply. */
 export interface WorkspaceRunCancelMessage {
   type: "workspace.run.cancel";

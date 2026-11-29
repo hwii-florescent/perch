@@ -50,7 +50,7 @@ fn state_saving(saved: &[&str]) -> State {
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
         "capabilities": ["workspace.snapshot", "inbound.v1", "fs.search", "fs.search.recent.v1",
-            "workspace.run.v2", "workspace.run.cancel.v1", "project.commands.v1"]})));
+            "workspace.run.v2", "workspace.run.cancel.v2", "project.commands.v1"]})));
     state.apply(&message(json!({
         "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": [project]})));

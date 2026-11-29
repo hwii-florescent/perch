@@ -59,7 +59,7 @@ export function askRun(where: Readonly<{ workspaceId: string } | { hostId: strin
   const requestId = newId();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      if (socket.connected && hostCapable(hostId, "workspace.run.cancel.v1")) socket.send({ type: "workspace.run.cancel", requestId });
+      if (socket.connected && hostCapable(hostId, "workspace.run.cancel.v2")) socket.send({ type: "workspace.run.cancel", requestId });
       finish(new Error("The core did not answer; nothing was asked or run."));
     }, 20_000);
     const off = socket.onMessage((reply) => {
@@ -88,7 +88,7 @@ export function confirmRun(question: RunQuestion): Promise<boolean> {
       if (answered) return;
       answered = true;
       useRunAsk.setState((state) => ({ queue: state.queue.filter((q) => q !== pending) }));
-      if (!run && socket.connected && hostCapable(question.hostId, "workspace.run.cancel.v1")) socket.send({ type: "workspace.run.cancel", requestId: question.requestId });
+      if (!run && socket.connected && hostCapable(question.hostId, "workspace.run.cancel.v2")) socket.send({ type: "workspace.run.cancel", requestId: question.requestId });
       resolve(run);
     } };
     useRunAsk.setState((state) => ({ queue: [...state.queue, pending] }));

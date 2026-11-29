@@ -2851,7 +2851,7 @@ fn foundation_capabilities() -> Vec<String> {
         // (`workspace.run.ask`); `.v1` cores ran any `workspace.run` they were sent.
         "workspace.run.v2",
         // A cancelled Run question is dropped (`workspace.run.cancel`).
-        "workspace.run.cancel.v1",
+        "workspace.run.cancel.v2",
         "project.commands.v1",
         "terminal.sharedInput",
         "upload.scp.v1",

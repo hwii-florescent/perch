@@ -13,7 +13,7 @@ const fake = {
 vi.mock("./ws", () => ({ socket: fake }));
 vi.mock("./store", () => ({ usePerchStore: { getState: () => ({
   workspaces: [{ id: "w", hostId: "local" }, { id: "remote", hostId: "other" }, { id: "far", hostId: "box" }],
-  serverInfo: { capabilities: ["workspace.run.v2", "workspace.run.cancel.v1"] }, workspaceCapabilitiesByHost: { box: ["workspace.run.v2"], other: ["workspace.run.v1"] },
+  serverInfo: { capabilities: ["workspace.run.v2", "workspace.run.cancel.v2"] }, workspaceCapabilitiesByHost: { box: ["workspace.run.v2"], other: ["workspace.run.v1"] },
   hosts: [{ id: "box", name: "devbox" }],
 }) } }));
 const { runConfirmed, askRun, confirmRun, useRunAsk } = await import("./runs");

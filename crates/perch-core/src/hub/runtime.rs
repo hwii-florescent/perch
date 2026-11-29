@@ -37,7 +37,7 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// one dropped that a person may still answer.
 const RUN_MAX_WAITING: usize = 16;
 /// What lets a remote drop a Run question a person cancelled (`workspace.run.cancel`).
-const RUN_CANCEL: &str = "workspace.run.cancel.v1";
+const RUN_CANCEL: &str = "workspace.run.cancel.v2";
 /// How long an abandoned request waits for a late reply to release.
 const ABANDONED_FOR: Duration = Duration::from_secs(300);
 
@@ -573,13 +573,14 @@ impl HubManager {
             true
         };
         // A `.v1` remote runs any `workspace.run` it is sent: Run goes only to one that holds
-        // what its question showed (`workspace.run.v2`).
-        let capability = if matches!(kind, Kind::Run | Kind::RunAsk) {
-            "workspace.run.v2"
+        // what its question showed (`workspace.run.v2`) and takes a question's place before
+        // resolving it, so a cancel sent at any time drops it (`RUN_CANCEL`).
+        let relays = if matches!(kind, Kind::Run | Kind::RunAsk) {
+            self.host_relays(&host, "workspace.run.v2") && self.host_relays(&host, RUN_CANCEL)
         } else {
-            "runtime.relay.v1"
+            self.host_relays(&host, "runtime.relay.v1")
         };
-        if !self.host_relays(&host, capability) {
+        if !relays {
             return refuse(
                 "remote_unavailable",
                 "The host is disconnected or cannot own this terminal remotely. Nothing was run here.",
@@ -1306,7 +1307,7 @@ mod tests {
     }
 
     fn relayed() -> Remote {
-        connected(&["runtime.relay.v1", "workspace.run.v2"])
+        connected(&["runtime.relay.v1", "workspace.run.v2", RUN_CANCEL])
     }
 
     fn route(hub: &Arc<HubManager>, conn: &str, tx: &Outbox, request: Value) -> bool {
@@ -1502,9 +1503,16 @@ mod tests {
         // A Run for a host that relays terminals but does not hold Run's question (an older
         // `workspace.run.v1` core, which runs any `workspace.run`) is refused here, never forwarded
         // and never run on this computer.
+        // So is one that holds the question but reserves it only after resolving its folder (an
+        // unreleased `workspace.run.cancel.v1` build): a cancel sent early would be lost there.
         for capabilities in [
             &["runtime.relay.v1"][..],
             &["runtime.relay.v1", "workspace.run.v1"],
+            &[
+                "runtime.relay.v1",
+                "workspace.run.v2",
+                "workspace.run.cancel.v1",
+            ],
         ] {
             let Remote { hub, mut ws, .. } = connected(capabilities);
             assert!(route(

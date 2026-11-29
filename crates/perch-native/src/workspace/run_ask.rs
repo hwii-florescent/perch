@@ -131,7 +131,7 @@ impl Workspace {
             .store
             .local_capabilities
             .iter()
-            .any(|c| c == "workspace.run.cancel.v1")
+            .any(|c| c == "workspace.run.cancel.v2")
         {
             // The core drops what it held, so it can never run and no longer waits.
             self.send_to_core(

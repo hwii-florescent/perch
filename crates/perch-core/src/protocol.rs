@@ -1914,7 +1914,7 @@ pub enum ClientMessage {
         argv: Option<Vec<String>>,
     },
 
-    /// The person cancelled the Run asked as `request_id` (`workspace.run.cancel.v1`): the core drops
+    /// The person cancelled the Run asked as `request_id` (`workspace.run.cancel.v2`): the core drops
     /// what it held for it, so nothing can run it. No reply.
     #[serde(rename = "workspace.run.cancel", rename_all = "camelCase")]
     WorkspaceRunCancel { request_id: String },
