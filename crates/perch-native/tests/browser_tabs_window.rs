@@ -23,7 +23,7 @@ fn model() -> perch_native::sidebar::Model {
     state.connect();
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
-        "capabilities": ["workspace.snapshot"]})));
+        "capabilities": ["workspace.snapshot", "workspace.run.v2"]})));
     let project = json!({"id": "p", "hostId": "local", "name": "Work", "path": "/work",
         "favorite": false, "createdAt": 0, "updatedAt": 0});
     let checkout = json!({"id": "w1", "projectId": "p", "hostId": "local", "path": "/work",
@@ -201,6 +201,73 @@ fn another_tab_hides_the_page_and_closing_ends_it() {
     rig.run("tabs.close", json!({"id": PAGE})).unwrap();
     assert_eq!(rig.take(), [format!("{PAGE} close")]);
     assert!(rig.shown().iter().all(|id| id != PAGE));
+}
+
+/// A Run question is drawn by the window over everything, but a live page is a native view above GPUI that keeps
+/// AppKit's keyboard: while one is asked the page is hidden (a still picture in its place) and gives the keyboard
+/// back to the window, so the question is seen whole and its Cancel gets the keys; answered, the page returns and
+/// takes the keyboard again.
+fn a_run_question_covers_the_page_and_takes_its_keys() {
+    let mut rig = Rig::new();
+    rig.run(
+        "browser.open",
+        json!({"url": "example.com", "workspaceId": "w1"}),
+    )
+    .unwrap();
+    rig.take();
+    assert!(
+        rig.calls.borrow().focused.as_deref() == Some(PAGE),
+        "the page has the keyboard"
+    );
+    rig.sent();
+    rig.run(
+        "project.new",
+        json!({"folder": "/new", "argv": ["printf", "x"]}),
+    )
+    .unwrap();
+    let mut asked: Vec<_> = std::iter::from_fn(|| rig.commands.try_recv().ok())
+        .filter_map(|c| match c {
+            Command::Ask { frame, reply } if frame["type"] == "workspace.run.ask" => {
+                Some((frame, reply))
+            }
+            _ => None,
+        })
+        .collect();
+    let (mut frame, reply) = asked.pop().expect("the window asks the core first");
+    frame["hostId"] = json!("local");
+    reply.send(Ok(frame)).unwrap();
+    rig.cx.run_until_parked();
+    rig.draw();
+    assert!(rig
+        .window
+        .read_with(&rig.cx, |ws, _| ws.run_question().is_some())
+        .unwrap());
+    let log = rig.take();
+    assert!(
+        log.contains(&format!("{PAGE} hide")),
+        "the question covers the page: {log:?}"
+    );
+    assert_eq!(
+        rig.calls.borrow().focused,
+        None,
+        "the page gave the keyboard back"
+    );
+    // Cancel owns the keys: Escape answers the question, not the page.
+    rig.cx
+        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx)
+        })
+        .unwrap();
+    rig.draw();
+    assert!(rig
+        .window
+        .read_with(&rig.cx, |ws, _| ws.run_question().is_none())
+        .unwrap());
+    let log = rig.take();
+    assert!(
+        log.contains(&format!("{PAGE} show")) && log.contains(&format!("{PAGE} focus")),
+        "the page returns with the keyboard: {log:?}"
+    );
 }
 
 fn the_address_goes_into_the_history_once_per_change() {
@@ -389,6 +456,7 @@ fn main() {
     a_tab_opens_its_page_where_its_pane_is_drawn();
     a_perch_link_opens_a_blank_browser_tab();
     another_tab_hides_the_page_and_closing_ends_it();
+    a_run_question_covers_the_page_and_takes_its_keys();
     the_address_goes_into_the_history_once_per_change();
     println!("browser_tabs_window: ok");
 }

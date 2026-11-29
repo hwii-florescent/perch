@@ -243,9 +243,12 @@ impl Workspace {
     }
 
     /// Whether anything floats over the pages: then each shows its still picture instead (a native view would draw
-    /// over any GPUI menu).
+    /// over any GPUI menu) and gives the window back the keyboard it had (`Page::hide`), until uncovered. A Run
+    /// question counts: it must be seen whole, and its Cancel must get the keys.
     fn page_cover(&self) -> bool {
-        self.peek.is_some() || self.screens.floating.iter().any(|open| open.id != "toast")
+        self.peek.is_some()
+            || !self.run_asks.is_empty()
+            || self.screens.floating.iter().any(|open| open.id != "toast")
     }
 
     /// Painted after everything: the views follow what was drawn.
