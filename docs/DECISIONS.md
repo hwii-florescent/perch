@@ -72,13 +72,16 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
     Project (`src/main/runtime/rpc/methods/orchestration/worker/start/placement/folder-worktree-placement.ts`; repos
     are `git | folder`, `src/shared/repository/repo-types.ts`). `perch projects`, a job, a card, Save's default
     Project and the form's list share that one rule (`bots.state` `jobProjects`).
-  - **Claude's folder-trust question is answered only for folders Perch made**: a Claude bot's home, and a checkout
-    Perch makes for a Claude sub-session or job. Orca pre-trusts the folder of each launch by default
-    (`src/main/agent-launch/trust/agent-workspace-trust.ts`, `agentWorkspaceTrustEnabled: true` in
-    `src/shared/settings/default-global-settings.ts`), writing `projects[<folder>].hasTrustDialogAccepted` for the path
-    and its real path under Claude's own lock, best effort (`src/main/claude/configuration/claude-folder-trust-file.ts`,
-    `claude-global-config-lock.ts`); Perch does the same, but never for a folder the person chose. OpenMausBot runs
-    Claude headless (`-p`), where no such question is asked.
+  - **Claude's folder-trust question is left to the person** (amended 2026-11-29: losing or corrupting the person's
+    `~/.claude.json` is unacceptable; round-4 review: [report](../plans/reports/adversarial-review-261129-bots-home-round-4.md)).
+    Orca pre-trusts each launch folder by rewriting Claude's config under Claude's own lock
+    (`src/main/claude/configuration/claude-folder-trust-file.ts`), but Claude Code (seen in 2.1.332) writes that file
+    without the lock when it cannot take it (`saveGlobalConfig` goes on unlocked after "Failed to save config with
+    lock"), and editors or settings sync take no lock at all, so any whole-file rewrite by Perch can replace a newer
+    write. Claude offers no other way to trust a folder for an interactive session (only `-p` or a stdout that is not
+    a terminal skip the question; OpenMausBot runs Claude with `-p`). Perch therefore never writes Claude's config:
+    Claude asks in the bot's terminal at its first Start in a new home, and in each checkout made for a Claude job,
+    and the person answers. The launch text is in the launch, so nothing waits on the answer but the agent itself.
   - **An old instructions file is never given up while its Project folder is away**, and a legacy path that leaves its
     Project (absolute, `..`, a link) is not followed: both keep the pointer until the folder is back or the person
     imports a soul (AGENTS.md: unknown state is not exit). The backup kept first must name each such file in the same

@@ -604,14 +604,6 @@ async fn place_in_worktree(
 ) -> Result<String, Failure> {
     match make_worktree(app, lead_workspace, name, path).await {
         Ok((checkout, created)) => {
-            // Perch made this checkout: Claude's folder-trust question is answered for it, as for a bot's home.
-            if row.provider_id == "claude" {
-                let folder = std::path::PathBuf::from(&created);
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::claude_trust::grant_made_folder(&folder)
-                })
-                .await;
-            }
             if let Err(error) =
                 app.db
                     .run_child_in_checkout(&row.child_session_id, &checkout, &created)

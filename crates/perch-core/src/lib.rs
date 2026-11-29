@@ -8,7 +8,6 @@ pub mod agent_title;
 pub mod boot;
 pub mod bots;
 pub mod child_read;
-pub mod claude_trust;
 pub mod cli_title;
 pub mod clipboard_image;
 pub mod commands;
