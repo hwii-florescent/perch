@@ -99,6 +99,18 @@ it("asks the core and shows what it answered; a core that cannot hold the questi
   expect(handlers.size + connections.size).toBe(0);
 });
 
+it("cancels a question the core has not answered in time, so a late one holds nothing, and only where the core can", async () => {
+  const local = askRun({ workspaceId: "w" }, { command: "make" });
+  const older = askRun({ workspaceId: "far" }, { command: "make" });
+  const [ask, olderAsk] = [...sent];
+  const settled = Promise.allSettled([local, older]);
+  vi.advanceTimersByTime(20_000);
+  expect((await settled).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect(sent.slice(2)).toEqual([{ type: "workspace.run.cancel", requestId: ask.requestId }]);
+  expect(olderAsk).toMatchObject({ type: "workspace.run.ask", workspaceId: "far" });
+  expect(handlers.size + connections.size).toBe(0);
+});
+
 it("drops the core's approval when the person cancels, and only where the core can", async () => {
   const answer = (run: boolean) => useRunAsk.getState().queue[0].answer(run);
   const local = asked("local");

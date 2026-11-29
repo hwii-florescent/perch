@@ -50,14 +50,18 @@ const runCapable = (hostId: string) => hostCapable(hostId, "workspace.run.v2");
 
 /** Ask the core to hold a Run of `program` in a workspace, or (`project.new`, before its project is added) at `folder`
  * on `hostId`. Resolves what the core will run, for the person to confirm; rejects, asking nothing, when the core
- * refuses (a hidden character, a folder gone, a host whose core cannot hold the question). */
+ * refuses (a hidden character, a folder gone, a host whose core cannot hold the question). Given up unanswered, the
+ * question is cancelled too, so one the core holds later is no approval nobody sees and keeps no place waiting. */
 export function askRun(where: Readonly<{ workspaceId: string } | { hostId: string; folder: string }>, program: RunProgram): Promise<RunQuestion> {
   const state = usePerchStore.getState();
   const hostId = "workspaceId" in where ? state.workspaces.find((w) => w.id === where.workspaceId)?.hostId : where.hostId;
   if (!socket.connected || !hostId || !runCapable(hostId)) return Promise.reject(new Error("Run needs a connected workspace whose core supports it; nothing was asked or run."));
   const requestId = newId();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => finish(new Error("The core did not answer; nothing was asked or run.")), 20_000);
+    const timer = setTimeout(() => {
+      if (socket.connected && hostCapable(hostId, "workspace.run.cancel.v1")) socket.send({ type: "workspace.run.cancel", requestId });
+      finish(new Error("The core did not answer; nothing was asked or run."));
+    }, 20_000);
     const off = socket.onMessage((reply) => {
       if (!("requestId" in reply) || reply.requestId !== requestId) return;
       if (reply.type === "workspace.run.asked") {
