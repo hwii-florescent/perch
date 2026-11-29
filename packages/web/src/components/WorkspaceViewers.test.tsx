@@ -204,7 +204,7 @@ async function desktopViews() {
   };
   const clickAll = async () => { for (const anchor of Array.from(host.querySelectorAll("a"))) await press(anchor); };
   const reset = () => { invoke.mockClear(); fileLinks.resolve.mockClear(); tabs.setState({ tabs: [], active: null }); };
-  return { WorkspaceMarkdownPreview, ChatMarkdown, tabs, invoke, finder, settle, press, clickAll, reset };
+  return { WorkspaceMarkdownPreview, ChatMarkdown, tabs, store, invoke, finder, settle, press, clickAll, reset };
 }
 afterEach(() => { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
@@ -321,6 +321,15 @@ it("desktop: a local link a viewer opens takes focus, and Enter or Space opens i
   await act(async () => root.render(<ChatMarkdown text="[file](docs/a.md) [folder](docs/pics/) [web](https://example.com/) [js](javascript:alert(1))" fileLinks={{ workspaceId: "w", hostId: "local" }} />));
   await settle();
   await check();
+});
+
+it("desktop: a top-level document of a workspace at the filesystem root resolves its relative links from `/`", async () => {
+  const { WorkspaceMarkdownPreview, store, invoke, finder, clickAll } = await desktopViews();
+  store.setState({ workspaces: [{ ...base, id: "root", path: "/", hostId: "local" }] });
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="root" path="README.md" content="[configuration](etc/hosts)" local />));
+  await clickAll();
+  expect(invoke).toHaveBeenCalledWith("file_link_path", { href: "etc/hosts", base: "/" });
+  expect(finder()).toEqual([["reveal_in_finder", { path: "/etc/hosts" }]]);
 });
 
 const renderAsset = (file: FileMetadata, workspaceId = "w") => act(() => root.render(<WorkspaceFileAsset workspaceId={workspaceId} metadata={file} />));

@@ -90,7 +90,7 @@ export function WorkspaceMarkdownPreview({ workspaceId, path, content, local }: 
     if (!target || !hostId) return;
     const modifiers = { metaKey: event.metaKey, ctrlKey: event.ctrlKey };
     if (desktop) {
-      if (hostId === "local") void openLocalFileLink(modifiers, target, [workspace.path.replace(/\/+$/, ""), ...path.split("/").slice(0, -1)].join("/"));
+      if (hostId === "local") void openLocalFileLink(modifiers, target, [workspace.path.replace(/\/+$/, ""), ...path.split("/").slice(0, -1)].join("/") || "/");
       return;
     }
     void requestFileLinks(workspaceId, hostId, [target]).then(([found]) => (found ? openFileLink(modifiers, workspaceId, hostId, found) : null), () => null).then(setLinkError);
