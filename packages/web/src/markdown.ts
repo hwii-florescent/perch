@@ -27,6 +27,22 @@ export function renderMarkdown(text: string, streaming: boolean): string {
   return DOMPurify.sanitize(html, CHAT_SANITIZE);
 }
 
+/** A chat link that is not on the web keeps what it names as `data-href`, inert data the sanitizer leaves as written,
+ * never a navigable `href`: DOMPurify would drop a `file:` URL or a `notes:12` there. ChatMarkdown's click decides how it
+ * opens (`anchorTarget`). A `data-href` the message wrote itself is dropped. */
+function inertLocalLinks(html: string): string {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const element of Array.from(doc.body.querySelectorAll("[data-href]"))) element.removeAttribute("data-href");
+  for (const link of Array.from(doc.body.querySelectorAll("a[href]"))) {
+    // An SVG link's `xlink:href` matches `a[href]` but is no `href`.
+    const href = link.getAttribute("href");
+    if (href === null || /^https?:/i.test(href.trim())) continue;
+    link.setAttribute("data-href", href);
+    link.removeAttribute("href");
+  }
+  return doc.body.innerHTML;
+}
+
 export type Segment = { kind: "html"; html: string } | { kind: "code"; lang: string; text: string };
 
 /** A chat message as html runs with its fenced code blocks lifted out, so React can draw them
@@ -38,7 +54,7 @@ export function splitMarkdown(text: string, streaming: boolean): Segment[] {
   const fresh = (): typeof tokens => Object.assign([], { links: tokens.links });
   let run = fresh();
   const flush = () => {
-    if (run.length) out.push({ kind: "html", html: DOMPurify.sanitize(marked.parser(run), CHAT_SANITIZE) });
+    if (run.length) out.push({ kind: "html", html: DOMPurify.sanitize(inertLocalLinks(marked.parser(run)), CHAT_SANITIZE) });
     run = fresh();
   };
   for (const token of tokens) {
@@ -81,7 +97,8 @@ function placeholder(doc: Document, element: Element, url: string): HTMLElement 
  * `src` to a confined same-origin URL, or it is an inline raster `data:` image.
  * Scripts, handlers, styles, SVG, srcset and unsafe URLs are dropped by the allowlist.
  * A link that is not http(s) loses its `href`; when `resolveLink` maps it to a confined workspace path, that path is
- * kept as `data-file-path` for the viewer's click to open (only ours: one the document wrote itself is dropped).
+ * kept as `data-file-path` for the viewer's click to open (only ours: one the document wrote itself is dropped). It is inert
+ * data, kept as written: DOMPurify's URL check, which would drop a `file:` URL or a `notes:12`, does not apply to it.
  */
 export function renderFilePreview(text: string, resolveImage: (src: string) => string | null = () => null, resolveLink: (href: string) => string | null = () => null): { html: string; truncated: boolean } {
   if (typeof window === "undefined") return { html: "", truncated: false };
@@ -128,6 +145,6 @@ export function renderFilePreview(text: string, resolveImage: (src: string) => s
     }
   }
   filePurify ??= DOMPurify(window);
-  const html = filePurify.sanitize(doc.body.innerHTML, { ALLOWED_TAGS: FILE_PREVIEW_TAGS, ALLOWED_ATTR: FILE_PREVIEW_ATTRS, ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false });
+  const html = filePurify.sanitize(doc.body.innerHTML, { ALLOWED_TAGS: FILE_PREVIEW_TAGS, ALLOWED_ATTR: FILE_PREVIEW_ATTRS, ADD_URI_SAFE_ATTR: ["data-file-path"], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false });
   return { html, truncated };
 }

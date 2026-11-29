@@ -116,13 +116,16 @@ async fn open_in_default_app(path: String) -> Result<(), String> {
     }
 }
 
-/// The file a local file link names (a terminal's `file:` URL), as the core's resolver decodes it
-/// for `fs.links`: the web picks the workspace and Finder's file by this, so a click and a reveal
-/// name the same file. `None` for a link that names no file of this computer.
+/// The file a local file link names, as the core's resolver decodes it for `fs.links`: a
+/// terminal's `file:` URL or absolute path, or a document's or chat's link as written, relative to
+/// `base` (the document's folder, the chat's workspace) and `~/` to the home folder. The web picks
+/// the workspace, the tab's file and Finder's by this, so a click and a reveal name the same file.
+/// `None` for a link that names no file of this computer.
 #[tauri::command]
-fn file_link_path(href: String) -> Option<String> {
+fn file_link_path(href: String, base: Option<String>) -> Option<String> {
     let home = std::env::var("HOME").ok();
-    perch_core::native_ui::file_links::resolve_link(&href, "/", home.as_deref()).map(|r| r.path)
+    let base = base.unwrap_or_else(|| "/".into());
+    perch_core::native_ui::file_links::resolve_link(&href, &base, home.as_deref()).map(|r| r.path)
 }
 
 /// Shows a file in Finder (macOS) or its folder in the file manager. The UI sends the
@@ -391,9 +394,43 @@ mod tests {
             ("file:///p/bad%zz", None),
         ] {
             assert_eq!(
-                super::file_link_path(href.into()).as_deref(),
+                super::file_link_path(href.into(), None).as_deref(),
                 path,
                 "{href}"
+            );
+        }
+    }
+
+    /// A document's or chat's link is resolved as written against its folder: the workspace root
+    /// and a folder beside it too, `~/` against the home folder and never a folder named `~`.
+    #[test]
+    fn a_relative_link_resolves_against_its_folder_and_home() {
+        let home = std::env::var("HOME").unwrap();
+        let home = home.trim_end_matches('/');
+        for (href, base, path) in [
+            ("../", "/tmp/sample/docs", "/tmp/sample".to_string()),
+            (
+                "../../handbook/",
+                "/tmp/sample/docs",
+                "/tmp/handbook".into(),
+            ),
+            ("a%20b.md#L3", "/tmp/my docs", "/tmp/my docs/a b.md".into()),
+            ("notes%3A12", "/tmp/sample", "/tmp/sample/notes:12".into()),
+            (
+                "~/Documents/notes.md",
+                "/tmp/sample",
+                format!("{home}/Documents/notes.md"),
+            ),
+            (
+                "./~/Documents/notes.md",
+                "/tmp/sample",
+                "/tmp/sample/~/Documents/notes.md".into(),
+            ),
+        ] {
+            assert_eq!(
+                super::file_link_path(href.into(), Some(base.into())).as_deref(),
+                Some(path.as_str()),
+                "{href} in {base}"
             );
         }
     }

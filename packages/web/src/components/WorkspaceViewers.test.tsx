@@ -161,14 +161,36 @@ it("links act only on click and never navigate the app: http(s) opens outside, a
   expect(openWindow).toHaveBeenCalledTimes(1);
 });
 
-it("desktop: a Markdown or chat link takes a terminal's route: a file of a workspace in its tab, a folder or a file elsewhere in Finder, a remote one nothing", async () => {
+const HOME = "/Users/me";
+/** The desktop's `file_link_path`, the core's resolver (its own tests are in perch-desktop): a `file:` URL's path, or a link
+ * as written against `base`, its `:line` and `#L` read off before one decode, `~/` the home folder. */
+function coreFileLinkPath(href: string, base = "/"): string | null {
+  let text = href.trim();
+  if (/^file:/i.test(text)) {
+    if (!text.startsWith("file:///")) return null;
+    text = text.slice(7);
+  }
+  const path = decodeURIComponent(text.split(/[?#]/)[0]!.replace(/(?::\d+){1,2}$/, ""));
+  const full = path.startsWith("~/") ? `${HOME}/${path.slice(2)}` : path.startsWith("/") ? path : `${base}/${path}`;
+  const parts: string[] = [];
+  for (const part of full.split("/")) if (part === "..") parts.pop(); else if (part && part !== ".") parts.push(part);
+  return `/${parts.join("/")}`;
+}
+/** Files of workspace "w" at /tmp/w: `notes` beside `notes:12`, and a folder literally named `~`. */
+const WORKSPACE_FILES = new Set(["docs/a.md", "notes", "notes:12", "~/Documents/notes.md"]);
+
+/** The desktop app's views with its IPC: `invoke` records every call, `finder()` the ones that are not `file_link_path`. */
+async function desktopViews() {
   vi.resetModules();
-  // The desktop's `file_link_path` is the core's resolver; this one decodes a `file:` URL's path once, as it does.
-  const invoke = vi.fn(async (command: string, args?: { href?: string }) => (command === "file_link_path" ? (args!.href!.startsWith("file:///") ? decodeURIComponent(args!.href!.slice(7).split("#")[0]!) : null) : undefined));
+  const invoke = vi.fn(async (command: string, args?: { href?: string; base?: string }) => (command === "file_link_path" ? coreFileLinkPath(args!.href!, args!.base) : undefined));
   const finder = () => invoke.mock.calls.filter(([command]) => command !== "file_link_path");
   (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
-  // The core's `fs.links`: only a file inside the workspace resolves, a folder does not.
-  fileLinks.resolve.mockImplementation(async (_workspace, _host, hrefs) => hrefs.filter((href) => href === "file:///tmp/w/docs/a.md" || href === "docs/a.md").map((href) => ({ href, path: "docs/a.md" })));
+  // The core's `fs.links`: a link resolved against the workspace names an existing file inside it; a folder does not.
+  fileLinks.resolve.mockImplementation(async (_workspace, _host, hrefs) => hrefs.flatMap((href) => {
+    const path = coreFileLinkPath(href, "/tmp/w");
+    const relative = path?.startsWith("/tmp/w/") ? path.slice("/tmp/w/".length) : null;
+    return relative && WORKSPACE_FILES.has(relative) ? [{ href, path: relative }] : [];
+  }));
   const { WorkspaceMarkdownPreview } = await import("./WorkspaceMarkdownPreview");
   const { ChatMarkdown } = await import("../views/nativeChat/ChatMarkdown");
   const { useFileTabs: tabs } = await import("../fileTabs");
@@ -176,31 +198,94 @@ it("desktop: a Markdown or chat link takes a terminal's route: a file of a works
   store.setState({ workspaces: [{ ...base, id: "w", hostId: "local" }, { ...base, id: "r", hostId: "remote-1" }] });
   tabs.setState({ tabs: [], active: null });
   const settle = () => act(() => new Promise((done) => setTimeout(done, 10)));
-  const clickAll = async () => {
-    for (const anchor of Array.from(host.querySelectorAll("a"))) {
-      act(() => { anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
-      await settle();
-    }
+  const press = async (anchor: Element, init: MouseEventInit = {}) => {
+    act(() => { anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init })); });
+    await settle();
   };
+  const clickAll = async () => { for (const anchor of Array.from(host.querySelectorAll("a"))) await press(anchor); };
+  const reset = () => { invoke.mockClear(); fileLinks.resolve.mockClear(); tabs.setState({ tabs: [], active: null }); };
+  return { WorkspaceMarkdownPreview, ChatMarkdown, tabs, invoke, finder, settle, press, clickAll, reset };
+}
+afterEach(() => { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
+
+it("desktop: a Markdown or chat link takes a terminal's route: a file of a workspace in its tab, a folder or a file elsewhere in Finder, a remote one nothing", async () => {
+  const { WorkspaceMarkdownPreview, ChatMarkdown, tabs, invoke, finder, settle, clickAll, reset } = await desktopViews();
   const links = "[rel](./a.md) [abs](/tmp/w/docs/a.md) [url](file:///tmp/w/docs/a.md#L3) [folder](./pics/) [out](/etc/hosts) [web](javascript:alert(1))";
   await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="w" path="docs/README.md" content={links} local />));
   await clickAll();
   expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "docs/a.md" }]);
   expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/docs/pics" }], ["reveal_in_finder", { path: "/etc/hosts" }]]);
   // A local session's chat: a link the core resolved opens in its tab; a folder or a file elsewhere is shown in Finder.
-  invoke.mockClear(); tabs.setState({ tabs: [], active: null });
+  reset();
   await act(async () => root.render(<ChatMarkdown text="[f](docs/a.md) [d](docs/) [o](/etc/hosts)" fileLinks={{ workspaceId: "w", hostId: "local" }} />));
   await settle();
   await clickAll();
   expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "docs/a.md" }]);
-  expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/docs/" }], ["reveal_in_finder", { path: "/etc/hosts" }]]);
+  expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/docs" }], ["reveal_in_finder", { path: "/etc/hosts" }]]);
   // A remote document's links name files on that host: the core may open one there, nothing reaches Finder.
-  invoke.mockClear(); tabs.setState({ tabs: [], active: null });
+  reset();
   await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="r" path="docs/README.md" content={links} local={false} />));
   await clickAll();
   expect(invoke).not.toHaveBeenCalled();
   expect(fileLinks.resolve).toHaveBeenLastCalledWith("r", "remote-1", ["/etc/hosts"]);
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+});
+
+it("desktop: a file: link survives each viewer's sanitizer and opens the very file it names, `notes%3A12` beside `notes`", async () => {
+  const { WorkspaceMarkdownPreview, ChatMarkdown, tabs, finder, settle, press, reset } = await desktopViews();
+  const text = "[colon](file:///tmp/w/notes%3A12) [line](file:///tmp/w/notes:12)";
+  const check = async () => {
+    const [colon, line] = Array.from(host.querySelectorAll("a"));
+    // What the link names is kept as inert data, never as an `href` the app could follow.
+    for (const anchor of [colon!, line!]) expect(anchor.hasAttribute("href")).toBe(false);
+    await press(colon!);
+    expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "notes:12" }]);
+    reset();
+    await press(line!);
+    expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "notes" }]);
+    reset();
+    await press(colon!, { metaKey: true });
+    expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/notes:12" }]]);
+    expect(tabs.getState().tabs).toEqual([]);
+    reset();
+  };
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="w" path="docs/README.md" content={text} local />));
+  await check();
+  await act(async () => root.render(<ChatMarkdown text={text} fileLinks={{ workspaceId: "w", hostId: "local" }} />));
+  await settle();
+  await check();
+});
+
+it("desktop: a document's link to the workspace root or a folder beside it reaches the core with the document's folder; a remote one never reaches this computer", async () => {
+  const { WorkspaceMarkdownPreview, tabs, invoke, finder, clickAll, reset } = await desktopViews();
+  const links = "[root](../) [handbook](../../handbook/)";
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="w" path="docs/guide.md" content={links} local />));
+  await clickAll();
+  expect(invoke.mock.calls.filter(([command]) => command === "file_link_path")).toEqual([
+    ["file_link_path", { href: "../", base: "/tmp/w/docs" }],
+    ["file_link_path", { href: "../../handbook/", base: "/tmp/w/docs" }],
+  ]);
+  expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w" }], ["reveal_in_finder", { path: "/tmp/handbook" }]]);
+  expect(tabs.getState().tabs).toEqual([]);
+  reset();
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="r" path="docs/guide.md" content={links} local={false} />));
+  for (const anchor of Array.from(host.querySelectorAll("a"))) expect(anchor.getAttribute("data-file-path")).toBeNull();
+  await clickAll();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(fileLinks.resolve).not.toHaveBeenCalled();
+});
+
+it("desktop: a chat's `~/` link names the home folder's file for the tab and Finder alike, never a folder named `~` in the workspace", async () => {
+  const { ChatMarkdown, tabs, invoke, finder, settle, press } = await desktopViews();
+  await act(async () => root.render(<ChatMarkdown text="[home](~/Documents/notes.md) [literal](./~/Documents/notes.md)" fileLinks={{ workspaceId: "w", hostId: "local" }} />));
+  await settle();
+  const [home, literal] = Array.from(host.querySelectorAll("a"));
+  await press(home!);
+  expect(invoke).toHaveBeenCalledWith("file_link_path", { href: "~/Documents/notes.md", base: "/tmp/w" });
+  expect(finder()).toEqual([["reveal_in_finder", { path: `${HOME}/Documents/notes.md` }]]);
+  expect(tabs.getState().tabs).toEqual([]);
+  await press(literal!);
+  expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "~/Documents/notes.md" }]);
+  expect(finder()).toHaveLength(1);
 });
 
 const renderAsset = (file: FileMetadata, workspaceId = "w") => act(() => root.render(<WorkspaceFileAsset workspaceId={workspaceId} metadata={file} />));

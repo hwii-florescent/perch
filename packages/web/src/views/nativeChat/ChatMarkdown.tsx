@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
 import { splitMarkdown } from "../../markdown";
-import { documentFileHref, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
+import { localDocumentLink, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
 import { usePerchStore } from "../../store";
 import { workspaceRecord } from "../../terminalScope";
 import { cn } from "../../lib/cn";
@@ -10,7 +10,7 @@ import { CodeBlock } from "./CodeBlock";
 import { SafeHtml } from "./SafeHtml";
 import { PerchUi } from "./UiBlocksView";
 import { parseUi } from "./uiBlocks";
-import { couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
+import { anchorTarget, couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
 import { openFileLink } from "./openFileLink";
 
 const FILE_LINK = "cursor-pointer rounded-ui bg-surface-1 px-1 font-mono text-[0.9em] text-fg no-underline hover:text-accent";
@@ -22,7 +22,8 @@ const FILE_LINK = "cursor-pointer rounded-ui bg-surface-1 px-1 font-mono text-[0
  * and drawn as text; code is highlighted by Perch's own grammar. A click on a link never navigates the app: a web
  * URL opens outside it, a link the core resolved to a file of the workspace (`fileLinks`) opens it as a tab
  * (Cmd/Ctrl: shown in Finder, local desktop only; never its default app), any other local link of a local session takes
- * a terminal's route in the desktop app (a folder or a file in no workspace is shown in Finder, `openLocalFileLink`),
+ * a terminal's route in the desktop app: the core resolves it as written against the workspace (`~/` is the home folder)
+ * and names the one file for the tab and for Finder (a folder or a file in no workspace is shown there, `openLocalFileLink`),
  * and anything else, a middle click and an SVG link included, does nothing.
  */
 export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }) {
@@ -42,8 +43,8 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     return () => { current = false; };
   }, [html, workspaceId, hostId, streaming]);
   useEffect(() => {
-    for (const anchor of Array.from(body.current?.querySelectorAll("a[href]") ?? [])) {
-      const link = files.get(anchor.getAttribute("href")?.trim() ?? "");
+    for (const anchor of Array.from(body.current?.querySelectorAll("a[href], a[data-href]") ?? [])) {
+      const link = files.get(anchorTarget(anchor));
       if (!link) continue;
       anchor.classList.add(...FILE_LINK.split(" "));
       anchor.setAttribute("data-file-path", link.path);
@@ -56,15 +57,14 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     if (!anchor) return;
     event.preventDefault();
     setLinkError(null);
-    const href = anchor.getAttribute("href")?.trim() ?? "";
+    const href = anchorTarget(anchor);
     if (webUrl(href)) { openTerminalLink(event.nativeEvent, href, hostId); return; }
     if (!workspaceId || !couldBeFile(href)) return;
     const link = files.get(href);
     if (link) return void openFileLink(event, workspaceId, hostId, link).then(setLinkError);
     // Not a file of the workspace (a folder, a file elsewhere): on this computer, the terminal's route.
     const workspace = workspaceRecord(usePerchStore.getState(), workspaceId);
-    const local = tauriInvoke && hostId === "local" && workspace?.hostId === "local" ? documentFileHref(href, workspace.path) : null;
-    if (local) void openLocalFileLink(event, local);
+    if (tauriInvoke && hostId === "local" && workspace?.hostId === "local" && localDocumentLink(href)) void openLocalFileLink(event, href, workspace.path);
   };
   // A middle click or other auxiliary press on a link opens nothing either.
   const aux = (event: MouseEvent<HTMLDivElement>) => { if ((event.target as Element).closest?.("a")) event.preventDefault(); };

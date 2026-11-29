@@ -1,6 +1,6 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { getWorkspaceFileUrl } from "../base";
-import { documentFileHref, openLocalFileLink, openTerminalLink, tauriInvoke } from "../links";
+import { localDocumentLink, openLocalFileLink, openTerminalLink, tauriInvoke } from "../links";
 import { isRelayMode } from "../relay/transport";
 import { FILE_PREVIEW_MAX_CHARS, renderFilePreview } from "../markdown";
 import { usePerchStore } from "../store";
@@ -59,16 +59,19 @@ const documentLink = (markdownPath: string, href: string) => localLinkHref(markd
 
 /** Rendered view of the live draft (`content`), not the saved file. Relative images load through the
  * confined local file route; remote hosts, which have no such route, and everything else show placeholders. A local
- * link (relative beside the document, an absolute path or a `file:` URL) takes a terminal's route on this computer in
- * the desktop app (`openLocalFileLink`): a file of a workspace opens in its file tab, a folder or a file in no workspace
- * is shown in Finder, as is any one on Cmd/Ctrl+click. Elsewhere the core finds the file in the document's workspace
- * (`fs.links`) and it opens in its tab; anything else opens nothing. Never a default app. */
+ * link of a document on this computer in the desktop app (relative beside it, the workspace root or a folder beside it
+ * included, an absolute or `~/` path, a `file:` URL) takes a terminal's route (`openLocalFileLink`): the core resolves
+ * it as written against the document's folder, and a file of a workspace opens in its file tab, a folder or a file in
+ * no workspace is shown in Finder, as is any one on Cmd/Ctrl+click. Elsewhere the core finds the file in the document's
+ * workspace (`fs.links`, confined: `documentLink`) and it opens in its tab; anything else opens nothing. Never a default
+ * app, and a remote document's link never reaches this computer. */
 export function WorkspaceMarkdownPreview({ workspaceId, path, content, local }: { workspaceId: string; path: string; content: string; local: boolean }) {
+  const desktop = local && Boolean(tauriInvoke);
   const { html, truncated } = useMemo(() => renderFilePreview(content, (src) => {
     // A relay page's <img> fetches cannot go through the tunnel, so relative images stay placeholders there.
     const image = local && !isRelayMode() ? localImagePath(path, src) : null;
     return image ? getWorkspaceFileUrl(workspaceId, image) : null;
-  }, (href) => documentLink(path, href)), [content, local, path, workspaceId]);
+  }, (href) => (desktop ? localDocumentLink(href) : documentLink(path, href))), [content, local, desktop, path, workspaceId]);
   const [linkError, setLinkError] = useState<string | null>(null);
   // Links act only on an explicit click and never navigate the app itself.
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -83,8 +86,10 @@ export function WorkspaceMarkdownPreview({ workspaceId, path, content, local }: 
     const hostId = workspace?.hostId;
     if (!target || !hostId) return;
     const modifiers = { metaKey: event.metaKey, ctrlKey: event.ctrlKey };
-    const onThisComputer = hostId === "local" && tauriInvoke ? documentFileHref(target, workspace.path) : null;
-    if (onThisComputer) return void openLocalFileLink(modifiers, onThisComputer);
+    if (desktop) {
+      if (hostId === "local") void openLocalFileLink(modifiers, target, [workspace.path.replace(/\/+$/, ""), ...path.split("/").slice(0, -1)].join("/"));
+      return;
+    }
     void requestFileLinks(workspaceId, hostId, [target]).then(([found]) => (found ? openFileLink(modifiers, workspaceId, hostId, found) : null), () => null).then(setLinkError);
   };
   const onAuxClick = (event: MouseEvent<HTMLDivElement>) => { if ((event.target as Element).closest("a")) event.preventDefault(); };

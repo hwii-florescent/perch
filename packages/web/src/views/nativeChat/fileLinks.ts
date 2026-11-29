@@ -11,14 +11,17 @@ const WEB_OR_ANCHOR = /^(?:https?:|mailto:|#)/i;
  * decides which of them do (`native_ui/file_links.rs`). */
 export const couldBeFile = (href: string) => href !== "" && !WEB_OR_ANCHOR.test(href);
 
+/** What a rendered chat link names, as written: its web `href`, or the inert `data-href` a local one keeps (`markdown.ts`). */
+export const anchorTarget = (anchor: Element) => (anchor.getAttribute("href") ?? anchor.getAttribute("data-href") ?? "").trim();
+
 /** The link targets of rendered message HTML that could name a file, as written. */
 export function linkTargets(html: string): string[] {
   if (!html.includes("href")) return [];
   const doc = new DOMParser().parseFromString(html, "text/html");
   const targets = new Set<string>();
-  for (const anchor of Array.from(doc.querySelectorAll("a[href]"))) {
+  for (const anchor of Array.from(doc.querySelectorAll("a[href], a[data-href]"))) {
     // An SVG link's `xlink:href` matches `a[href]` but is no `href`.
-    const href = anchor.getAttribute("href")?.trim() ?? "";
+    const href = anchorTarget(anchor);
     if (couldBeFile(href)) targets.add(href);
   }
   return [...targets];
