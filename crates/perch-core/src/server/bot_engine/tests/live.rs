@@ -167,6 +167,13 @@ async fn core() -> Core {
     let root = std::env::temp_dir().join(format!("perch-bot-live-{}", Uuid::new_v4()));
     let nest = root.join("nest");
     std::fs::create_dir_all(&nest).unwrap();
+    // A bot's default Project is a Git repository, where its jobs run.
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&nest)
+        .status()
+        .unwrap()
+        .success());
     let local_ui = crate::local_ui::LocalUi::in_process();
     let (address, db) = crate::server::sub_sessions::tests::boot_with(&root, local_ui).await;
     let (project, workspace) = db
