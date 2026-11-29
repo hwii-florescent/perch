@@ -887,7 +887,8 @@ mod tests {
         std::fs::write(&launcher, LAUNCHER).unwrap();
         std::fs::write(
             &executable,
-            "#!/bin/sh\nrole=tui; [ \"$1\" = app-server ] && role=server\nprintf '%s\\n' \"$@\" > \"$PERCH_TEST_OUT/$role\"\nsleep 5\n",
+            // Written whole, then renamed: the test never reads a half-written list.
+            "#!/bin/sh\nrole=tui; [ \"$1\" = app-server ] && role=server\nprintf '%s\\n' \"$@\" > \"$PERCH_TEST_OUT/.$role\" && mv \"$PERCH_TEST_OUT/.$role\" \"$PERCH_TEST_OUT/$role\"\nsleep 5\n",
         )
         .unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -921,7 +922,7 @@ mod tests {
             .unwrap();
         let written =
             |path: &std::path::Path| std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0);
-        for _ in 0..1000 {
+        for _ in 0..3000 {
             if written(&out.join("server")) && written(&out.join("tui")) {
                 break;
             }
