@@ -1177,6 +1177,37 @@ fn rereads_on_resume(agent: &str) -> bool {
 /// The first Claude Code with `--system-prompt-snapshot` (OpenMausBot `server/drivers/claude-cli-version.ts`).
 const CLAUDE_FRESH_PROMPT: &str = "2.1.267";
 
+/// The launch text a bot's lead was last started with (its digest), and which conversation holds it: the one that
+/// launch resumed, or, for a fresh launch, whichever conversation the session has next other than `replaced` (the
+/// one it had before). Kept as JSON in `bots.launched`; anything else there (an older plain digest) holds nothing.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Launched {
+    digest: String,
+    conversation: Option<String>,
+    replaced: Option<String>,
+}
+
+impl Launched {
+    fn read(app: &AppState, bot_id: &str) -> Launched {
+        app.db
+            .bot_launched(bot_id)
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Whether `conversation` began with (or was last resumed on) the launch text whose digest is `digest`.
+    fn holds(&self, conversation: &str, digest: &str) -> bool {
+        !self.digest.is_empty()
+            && self.digest == digest
+            && match &self.conversation {
+                Some(held) => held == conversation,
+                None => self.replaced.as_deref() != Some(conversation),
+            }
+    }
+}
+
 /// A digest of a launch text, kept to tell whether a conversation already holds it.
 fn digest(text: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -1305,10 +1336,25 @@ pub(super) fn start_with(
     // as OpenMausBot rebuilds rather than resume on a stale prompt (`server/drivers/claude.ts`).
     let text = launch_text_of(app, &bot)?;
     let agent = bot.bot.agent.as_str();
-    let resume = resume.filter(|_| {
-        rereads_on_resume(agent)
-            || app.db.bot_launched(bot_id).ok().flatten().as_deref() == Some(&digest(&text))
+    let launched = Launched::read(app, bot_id);
+    let before = resume.clone();
+    let resume = resume.filter(|conversation| {
+        rereads_on_resume(agent) || launched.holds(conversation, &digest(&text))
     });
+    // What this launch gives which conversation: the one it resumes, or (a fresh one) any conversation but the one
+    // the session had before, so a replacement that fails or ends before it makes one never vouches for the old.
+    let launched = match &resume {
+        Some(conversation) => Launched {
+            digest: digest(&text),
+            conversation: Some(conversation.clone()),
+            replaced: None,
+        },
+        None => Launched {
+            digest: digest(&text),
+            conversation: None,
+            replaced: before,
+        },
+    };
     let home = std::path::Path::new(&workspace.path);
     let codex_file = if agent == "codex" { text.as_str() } else { "" };
     crate::memory::write_generated(
@@ -1324,7 +1370,10 @@ pub(super) fn start_with(
         )
     })?;
     app.db
-        .set_bot_launched(bot_id, &digest(&text))
+        .set_bot_launched(
+            bot_id,
+            &serde_json::to_string(&launched).unwrap_or_default(),
+        )
         .map_err(|error| error.to_string())?;
     let flags = match agent {
         "claude" if rereads_on_resume(agent) => {
@@ -3588,6 +3637,28 @@ mod tests {
         let (resumed, _, _) = start_capturing(&app, &codex);
         assert!(resumed.is_none(), "a stale conversation is not resumed");
         assert!(read(&home.join(crate::bots::CODEX_FILE)).contains("2026-11-28: two."));
+        // That replacement made no thread (it failed, or exited first): the old thread still holds the old text, so
+        // it is not resumed now that the new text is recorded, nor after a launch that fails outright.
+        let failed = start_with(&app, &codex, |_, launch| {
+            assert!(launch.resume.is_none(), "the old thread is not resumed");
+            Err(LaunchFailure {
+                message: "no such executable".into(),
+                confirmed_absent: true,
+            })
+        });
+        assert!(failed.is_err());
+        let (resumed, _, _) = start_capturing(&app, &codex);
+        assert!(
+            resumed.is_none(),
+            "the old thread never vouches for the new text"
+        );
+        // The replacement made its own thread: that one holds the new text and is resumed, again and again.
+        app.db.set_codex_thread_id(&lead, "thread-2").unwrap();
+        for _ in 0..2 {
+            let (resumed, _, _) = start_capturing(&app, &codex);
+            assert_eq!(resumed.as_deref(), Some("thread-2"));
+        }
+        let _ = std::fs::remove_dir_all(&core.root);
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
