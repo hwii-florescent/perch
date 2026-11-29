@@ -616,12 +616,17 @@ pub(super) fn job_workspace(
         .db
         .list_workspaces("local", Some(&project.id))
         .map_err(|error| error.to_string())?;
+    // The Project's main checkout, never another of its rows: the job's checkout is made from, and registered
+    // under, it (`sub_sessions::make_worktree`).
     workspaces
-        .iter()
+        .into_iter()
         .find(|workspace| workspace.path == project.path)
-        .or(workspaces.first())
-        .cloned()
-        .ok_or_else(|| format!("The Project {} has no Workspace.", project.name))
+        .ok_or_else(|| {
+            format!(
+                "The Project {} has no Workspace for its main checkout.",
+                project.name
+            )
+        })
 }
 
 pub(super) fn handle_home_import(
