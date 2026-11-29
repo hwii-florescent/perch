@@ -532,6 +532,25 @@ pub(super) fn job_workspace(
         .map_err(|error| error.to_string())?
         .ok_or("Perch cannot tell which bot this session leads, so it starts no job.")?;
     let projects = job_projects(app)?;
+    // A Project that is here but takes no job is named as such, not as one that does not exist.
+    let takes = |p: &crate::db::ProjectRow, name: &str| {
+        p.id == name || (!by_id_only && p.name.eq_ignore_ascii_case(name))
+    };
+    if let Some(name) = named.filter(|name| !projects.iter().any(|p| takes(p, name))) {
+        let local = app
+            .db
+            .list_projects("local", false)
+            .map_err(|error| error.to_string())?;
+        if let Some(project) = local.iter().find(|p| {
+            !is_bots_project(app, p)
+                && (p.id == name || (!by_id_only && p.name.eq_ignore_ascii_case(name)))
+        }) {
+            return Err(format!(
+                "{} is not a Git repository: a bot's job runs in a checkout of a Git Project; {LIST}.",
+                project.name
+            ));
+        }
+    }
     let project = match named {
         Some(name) => match projects.iter().find(|project| project.id == name) {
             Some(project) => project,
@@ -3479,8 +3498,14 @@ mod tests {
         core.db.set_bot_lead(&id, Some("lead")).unwrap();
         for project in [&plain.id, &inside.id] {
             assert!(job_workspace(&app, "lead", Some(project), true).is_err());
-            assert!(job_workspace(&app, "lead", Some(project), false).is_err());
+            let refused = job_workspace(&app, "lead", Some(project), false).unwrap_err();
+            assert!(refused.contains("not a Git repository"), "{refused}");
         }
+        let refused = job_workspace(&app, "lead", Some("plain"), false).unwrap_err();
+        assert!(
+            refused.starts_with("Plain is not a Git repository"),
+            "{refused}"
+        );
         assert_eq!(
             job_workspace(&app, "lead", None, false).unwrap().project_id,
             core.project
