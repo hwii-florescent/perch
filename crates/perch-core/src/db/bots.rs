@@ -1448,10 +1448,32 @@ mod tests {
     #[test]
     fn a_kept_backup_is_private_whatever_the_umask() {
         use std::os::unix::fs::PermissionsExt;
+        // The umask is the whole process's: it is set in a process running this test alone, never beside the tests
+        // that run in parallel here.
+        const CHILD: &str = "PERCH_TEST_BACKUP_UMASK";
+        if std::env::var_os(CHILD).is_none() {
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    &format!("{module}::a_kept_backup_is_private_whatever_the_umask"),
+                    "--exact",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("perch-backup-mode-{}", Uuid::new_v4()));
         let path = dir.join("history.sqlite");
         // SAFETY: umask only changes the mode new files get; 022 is the usual default.
-        let before = unsafe { libc::umask(0o022) };
+        unsafe { libc::umask(0o022) };
         {
             let db = HistoryDb::open(&path).unwrap();
             db.create_session("old", "/tmp").unwrap();
@@ -1467,7 +1489,6 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let db = HistoryDb::open(&path).unwrap();
         db.back_up_once(".pre-quickchat.bak").unwrap();
-        unsafe { libc::umask(before) };
         for name in [
             "history.sqlite.pre-bots.bak",
             "history.sqlite.pre-quickchat.bak",
