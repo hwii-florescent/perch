@@ -926,19 +926,24 @@ impl AgentRuntimeAdapter {
             }
         }
         if provider_id == crate::agent_fleet::TERMINAL_PROVIDER && !extra_args.is_empty() {
-            if extra_args.len() != 1 {
+            // A confirmed Run (`run_launch`): never interpolated into the wrapper, never
+            // typed/pasted into an agent or an already-running shell.
+            if extra_args.len() < 4
+                || !matches!(extra_args[2].as_str(), "sh" | "argv")
+                || (extra_args[2] == "sh" && extra_args.len() != 4)
+            {
                 return Err(RuntimeAdapterError::Launch(LaunchError::InvalidInput(
-                    "Run needs exactly one command".into(),
+                    "Run needs its folder and one program".into(),
                 )));
             }
-            // A confirmed command is shell SOURCE by design, passed as one
-            // positional argument, never interpolated into this wrapper and
-            // never typed/pasted into an agent or an already-running shell.
-            return Ok(vec![
-                "/bin/sh".into(), "-c".into(),
-                "trap : INT; printf '\\033]133;C\\007'; \"${PERCH_SHELL:-${SHELL:-/bin/sh}}\" -c \"$1\"; s=$?; printf '\\033]133;D;%s\\007\\n[exit %s]\\n' \"$s\" \"$s\"; exec \"${PERCH_SHELL:-${SHELL:-/bin/sh}}\" -l".into(),
-                "perch-run".into(), extra_args[0].clone(),
-            ]);
+            let mut argv: Vec<String> = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                RUN_WRAPPER.into(),
+                "perch-run".into(),
+            ];
+            argv.extend(extra_args.iter().cloned());
+            return Ok(argv);
         }
         command.extend(extra_args.iter().cloned());
         Ok(command)
@@ -2401,6 +2406,126 @@ fn foreground_provider(
         (root, crate::agent_fleet::TERMINAL_PROVIDER.to_string()),
         |(_, pid, provider)| (pid, provider.clone()),
     ))
+}
+
+/// What a confirmed Run starts: one line of shell source for the person's shell, or a program and
+/// its arguments, run as they are with no shell between (a mod's typed `argv`), so no shell's
+/// quoting can make it run something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunProgram {
+    Shell(String),
+    Argv(Vec<String>),
+}
+
+/// The first process of a Run's terminal, checking where it was started before it runs anything:
+/// its own working directory (`pwd -P`, the directory it is in, links resolved) must be the folder
+/// the person confirmed, and the same directory (its inode). So a folder moved and replaced, a link
+/// put in its place, or a folder gone (the daemon then starts the process elsewhere) between the
+/// question and the start runs nothing, whatever checked it before. Then the program, then the
+/// person's login shell in that folder.
+// ponytail: the inode alone names the directory (not its device): a different file system mounted
+// at the same real path with a directory of the same inode passes. Add the device if it matters.
+const RUN_WRAPPER: &str = r#"trap : INT; d=$1; n=$2; m=$3; shift 3; i=$(ls -di . 2>/dev/null); i=${i#"${i%%[! ]*}"}; i=${i%% *}; if [ "$(pwd -P 2>/dev/null)" != "$d" ] || [ "$i" != "$n" ]; then printf 'perch: this terminal did not start in the folder you confirmed (%s); nothing ran.\n' "$d"; exit 126; fi; printf '\033]133;C\007'; if [ "$m" = argv ]; then "$@"; else "${PERCH_SHELL:-${SHELL:-/bin/sh}}" -c "$1"; fi; s=$?; printf '\033]133;D;%s\007\n[exit %s]\n' "$s" "$s"; exec "${PERCH_SHELL:-${SHELL:-/bin/sh}}" -l"#;
+
+/// The launch arguments of a confirmed Run of `program` in `folder` (its real path and inode), for
+/// the terminal provider's wrapper (`RUN_WRAPPER`).
+pub fn run_launch(folder: &str, ino: u64, program: &RunProgram) -> Vec<String> {
+    let mut launch = vec![folder.to_owned(), ino.to_string()];
+    match program {
+        RunProgram::Shell(command) => launch.extend(["sh".into(), command.clone()]),
+        RunProgram::Argv(argv) => {
+            launch.push("argv".into());
+            launch.extend(argv.iter().cloned());
+        }
+    }
+    launch
+}
+
+/// A request id for a Run: its question and its confirmation share it, and the core admits it once
+/// (`workspace.run.ask`, `workspace.run`).
+pub fn new_run_request_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// The program a Run's launch arguments start (its command, or its argv).
+pub fn run_launch_program(launch: &[String]) -> &[String] {
+    launch.get(3..).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod run_launch_tests {
+    use super::{run_launch, RunProgram, RUN_WRAPPER};
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    /// Start a Run's first process as the daemon does, in `cwd`, for `folder` as confirmed.
+    fn start(cwd: &Path, folder: &str, ino: u64, program: &RunProgram) -> (Option<i32>, String) {
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(RUN_WRAPPER)
+            .arg("perch-run")
+            .args(run_launch(folder, ino, program))
+            .current_dir(cwd)
+            .env("PERCH_SHELL", "/bin/sh")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    }
+
+    #[test]
+    fn a_run_starts_only_in_the_very_folder_confirmed() {
+        let root = std::env::temp_dir().join(format!("perch-run-launch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("my repo")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let repo = root.join("my repo");
+        let folder = repo.to_str().unwrap().to_owned();
+        let ino = std::fs::metadata(&repo).unwrap().ino();
+        let argv = RunProgram::Argv(vec![
+            "printf".into(),
+            "%s|".into(),
+            "it's".into(),
+            "a b".into(),
+        ]);
+        let (code, out) = start(&repo, &folder, ino, &argv);
+        assert!(
+            out.contains("it's|a b|"),
+            "argv is passed as it is, by no shell: {out}"
+        );
+        assert_eq!(code, Some(0));
+        let (_, out) = start(
+            &repo,
+            &folder,
+            ino,
+            &RunProgram::Shell("echo ran-$((1+1))".into()),
+        );
+        assert!(out.contains("ran-2"), "{out}");
+
+        let refused = |cwd: &Path| {
+            let (code, out) = start(cwd, &folder, ino, &RunProgram::Shell("echo ran".into()));
+            assert_eq!(code, Some(126), "{out}");
+            assert!(
+                out.contains("nothing ran") && !out.contains("\nran"),
+                "{out}"
+            );
+        };
+        // The daemon starts a process whose folder is gone in its own folder.
+        refused(&root.join("other"));
+        // Moved away, and another folder made at its path.
+        std::fs::rename(&repo, root.join("moved")).unwrap();
+        std::fs::create_dir(&repo).unwrap();
+        refused(&repo);
+        // A link put in its place.
+        std::fs::remove_dir(&repo).unwrap();
+        std::os::unix::fs::symlink(root.join("moved"), &repo).unwrap();
+        refused(&repo);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]

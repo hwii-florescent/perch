@@ -1,8 +1,9 @@
 //! The native Navigator's file search, recent files, Run and saved commands, through the stock
 //! screen in a real (offscreen) window: the screen reads what the workspace's core advertises, lists
 //! Run terminals with their confirmed state (Running, Exited, Unknown), and a `>` command goes to the
-//! window's own Run question (host, folder, command): `workspace.run` is sent for the workspace it
-//! opened on, with the folder confirmed, only on a fresh Enter, once.
+//! window's own Run question, about what the core holds to run (host, real folder, command):
+//! `workspace.run` is sent under the question's request id for the workspace it opened on, only on a
+//! fresh Enter on Run, once.
 //!
 //! Offscreen, as the other render tests: no window is shown or focused, no core runs, and every
 //! event goes through the window's own dispatch.
@@ -16,7 +17,7 @@ use gpui::{
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
 use perch_native::browser::fake::{browsers, Calls};
-use perch_native::client::{Command, Update};
+use perch_native::client::Command;
 use perch_native::mods::{self, POLL};
 use perch_native::sidebar::State;
 use perch_native::ui::{OpenSession, Workspace};
@@ -49,7 +50,7 @@ fn state_saving(saved: &[&str]) -> State {
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
         "capabilities": ["workspace.snapshot", "inbound.v1", "fs.search", "fs.search.recent.v1",
-            "workspace.run.v1", "project.commands.v1"]})));
+            "workspace.run.v2", "project.commands.v1"]})));
     state.apply(&message(json!({
         "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": [project]})));
@@ -356,20 +357,39 @@ fn props(rig: &mut Rig, toggle: &str) {
 }
 
 /// `>` lists the saved command and the typed one; Run goes to the window's own question, which shows
-/// the host, folder and command; only a fresh Enter there sends `workspace.run`, once, for the
-/// workspace the Navigator opened on and the folder confirmed.
+/// what the core holds to run (host, its real folder, command); a fresh Enter on Run there sends
+/// `workspace.run` under the question's own request id, once. Each question opens on Cancel, and a
+/// newer one waits behind the one shown.
 fn run_confirmation(rig: &mut Rig, toggle: &str) {
-    let ran = |rig: &mut Rig| -> Vec<Value> {
+    type Asked = (Value, perch_native::client::Answer);
+    let asks = |rig: &mut Rig| -> Vec<Asked> {
         rig.asked()
             .into_iter()
             .filter_map(|c| match c {
-                Command::Ask { frame, .. } if frame["type"] == "workspace.run" => Some(frame),
+                Command::Ask { frame, reply }
+                    if frame["type"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with("workspace.run")) =>
+                {
+                    Some((frame, reply))
+                }
                 _ => None,
             })
             .collect()
     };
     let question = |rig: &mut Rig| rig.ws(|ws, _, _| ws.run_question());
-    let choose = |rig: &mut Rig| {
+    // The core answers the question with what it will run: its real path for the folder.
+    let held = |rig: &mut Rig, (frame, reply): Asked, folder: &str| -> String {
+        assert_eq!(frame["type"], "workspace.run.ask", "{frame}");
+        let mut answer = frame.clone();
+        answer["hostId"] = json!("local");
+        answer["folder"] = json!(folder);
+        reply.send(Ok(answer)).unwrap();
+        rig.cx.run_until_parked();
+        rig.draw();
+        frame["requestId"].as_str().unwrap().to_string()
+    };
+    let choose = |rig: &mut Rig| -> String {
         rig.press(toggle);
         rig.type_text("> make");
         let commands = rig.keys("navigator-command");
@@ -378,24 +398,43 @@ fn run_confirmation(rig: &mut Rig, toggle: &str) {
             "the typed command is offered: {commands:?}"
         );
         rig.press("enter");
+        let mut asked = asks(rig);
+        assert_eq!(asked.len(), 1, "one question for the core");
+        let (frame, reply) = asked.pop().unwrap();
+        assert_eq!(
+            (&frame["workspaceId"], &frame["command"]),
+            (&json!("w"), &json!("make"))
+        );
+        held(rig, (frame, reply), "/real/work")
+    };
+    let ran =
+        |rig: &mut Rig| -> Vec<Value> { asks(rig).into_iter().map(|(frame, _)| frame).collect() };
+    let shown = |host: &str, folder: &str, rest: &[&str]| {
+        let mut shown = vec![host.to_string(), folder.to_string()];
+        shown.extend(rest.iter().map(|s| s.to_string()));
+        Some(shown)
     };
     choose(rig);
     assert_eq!(
         question(rig),
-        Some([
-            "This computer".to_string(),
-            "/work".to_string(),
-            "make".to_string()
-        ]),
-        "the window asks, about what will run"
+        shown("This computer", "/real/work", &["make"]),
+        "the window asks about what the core will run"
     );
     assert!(ran(rig).is_empty(), "nothing ran before the answer");
-    // Escape cancels: nothing runs.
-    rig.press("escape");
+    // It opens on Cancel: an Enter meant for something else runs nothing.
+    assert_eq!(rig.ws(|ws, _, _| ws.run_chosen()), Some(false));
+    rig.press("enter");
     assert_eq!(question(rig), None);
     assert!(ran(rig).is_empty(), "a cancel runs nothing");
-
+    // Escape cancels too.
     choose(rig);
+    rig.press("escape");
+    assert_eq!(question(rig), None);
+    assert!(ran(rig).is_empty());
+
+    let asked = choose(rig);
+    rig.press("tab");
+    assert_eq!(rig.ws(|ws, _, _| ws.run_chosen()), Some(true));
     // An Enter held over from before is no press of Run.
     rig.held("enter");
     assert!(question(rig).is_some(), "a held Enter answers nothing");
@@ -403,38 +442,88 @@ fn run_confirmation(rig: &mut Rig, toggle: &str) {
     rig.press("enter");
     let frames = ran(rig);
     assert_eq!(frames.len(), 1, "one confirmation, one run: {frames:?}");
+    assert_eq!(frames[0]["type"], "workspace.run");
+    assert_eq!(
+        frames[0]["requestId"],
+        asked.as_str(),
+        "the question's own request"
+    );
     assert_eq!(frames[0]["workspaceId"], "w");
     assert_eq!(frames[0]["command"], "make");
-    assert_eq!(frames[0]["expectedPath"], "/work", "the folder confirmed");
     assert_eq!(question(rig), None);
     rig.press("enter");
     assert!(ran(rig).is_empty(), "the next Enter runs nothing more");
     assert!(rig.open_screens().is_empty(), "the Navigator closed");
 
-    // The workspace moves while the question is up (a linked worktree's folder can change under
-    // the same id): the confirmed folder is not where it now leads, so nothing runs anywhere.
-    choose(rig);
-    let mut moved = state();
-    moved.apply(&message(json!({
-        "type": "workspace.snapshot", "requestId": "r2", "hostId": "local", "snapshotEpoch": "e",
-        "snapshotRevision": 2, "projects": [{"id": "p", "hostId": "local", "name": "Work",
-        "path": "/work", "favorite": false, "createdAt": 0, "updatedAt": 0}],
-        "workspaces": [{"id": "w", "projectId": "p", "hostId": "local", "path": "/moved",
-        "name": "main", "dirty": false, "state": "active", "createdAt": 0, "updatedAt": 0,
-        "pinned": false}]})));
-    let model = moved.model();
-    rig.ws(|ws, _, cx| {
-        ws.sidebar()
-            .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
-    });
+    // A request that arrives while one is up (a mod's project.new) waits: it never takes over the
+    // shown one, and opens on Cancel once it is shown.
+    let first = choose(rig);
+    rig.press("tab");
+    let args = json!({"folder": "/new", "argv": ["sh", "-c", "touch x"]});
+    rig.ws(|ws, window, cx| ws.run_command("project.new", Some(&args), window, cx))
+        .unwrap();
+    rig.draw();
+    let mut asked = asks(rig);
+    assert_eq!(asked.len(), 1);
+    let second = held(rig, asked.pop().unwrap(), "/new");
+    assert_eq!(
+        question(rig),
+        shown("This computer", "/real/work", &["make"]),
+        "the first stays"
+    );
     rig.press("enter");
-    assert!(ran(rig).is_empty(), "a moved workspace runs nothing");
+    let frames = ran(rig);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0]["requestId"],
+        first.as_str(),
+        "only the shown one ran"
+    );
+    assert_eq!(
+        question(rig),
+        shown("This computer", "/new", &["sh", "-c", "touch x"]),
+        "then the next is shown, each argument on its own"
+    );
+    assert_eq!(rig.ws(|ws, _, _| ws.run_chosen()), Some(false), "on Cancel");
+    // A press on its Run that the next question's release ends is no click of either: the release
+    // lands on the next question's own Run.
+    let third = json!({"folder": "/third", "argv": ["printf", "three"]});
+    rig.ws(|ws, window, cx| ws.run_command("project.new", Some(&third), window, cx))
+        .unwrap();
+    rig.draw();
+    let mut asked = asks(rig);
+    let third_id = held(rig, asked.pop().unwrap(), "/third");
+    let at = rig.center("run-ask-run");
+    rig.down(at);
+    rig.press("escape");
+    assert_eq!(
+        question(rig),
+        shown("This computer", "/third", &["printf", "three"])
+    );
+    rig.up(at);
+    assert_eq!(
+        question(rig),
+        shown("This computer", "/third", &["printf", "three"]),
+        "a press begun on an earlier question answers nothing"
+    );
+    let after: Vec<Command> = rig.asked();
+    assert!(
+        !after.iter().any(|c| matches!(c, Command::AddProject { .. })
+            || matches!(c, Command::Ask { frame, .. } if frame["requestId"] == second.as_str())),
+        "the second was cancelled: nothing added or run"
+    );
+    // A whole click on Run answers the question it was drawn for.
+    rig.click("run-ask-run");
     assert_eq!(question(rig), None);
-    rig.ws(|ws, _, cx| {
-        let model = state().model();
-        ws.sidebar()
-            .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
+    let added = rig.asked().into_iter().find_map(|c| match c {
+        Command::AddProject { path, .. } => Some(path),
+        _ => None,
     });
+    assert_eq!(
+        added.as_deref(),
+        Some("/third"),
+        "{third_id} confirmed by its click"
+    );
 
     // The project's saved command is listed under `>` and runs through the same confirmation.
     rig.press(toggle);

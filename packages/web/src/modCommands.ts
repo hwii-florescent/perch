@@ -13,8 +13,9 @@ import { tauriInvoke } from "./links";
 import { fileTabKey, useFileTabs } from "./fileTabs";
 import { PROJECT_HOME } from "./projectHome";
 import { isPinned, setPinned, setTerminalOrder } from "./pinnedTerminals";
-import { confirmRun, runTarget } from "./runs";
+import { askAndRun, askRun, confirmRun, runConfirmed, type RunProgram } from "./runs";
 import { usePerchStore } from "./store";
+import { socket } from "./ws";
 import { orderProjects, writeScope } from "./sidebarOrder";
 import { requestCloseSession } from "./closeGuard";
 import { moveBeside } from "./tabOrder";
@@ -172,16 +173,21 @@ const showWhenListed = (id: string) => {
   const timer = setTimeout(stop, 10_000);
 };
 
+/** `{argv, task?}`, checked now, as the program Run starts: the arguments as they are, `task` the last (most agents
+ * take it as the first message). No shell reads them. */
+const programOf = (args: unknown): RunProgram => {
+  const argv = (args as { argv?: unknown } | null)?.argv;
+  if (!Array.isArray(argv) || !argv.length || argv.some((part) => typeof part !== "string" || !part)) throw new Error("argv is a list of strings: [program, ...arguments].");
+  return { argv: [...argv as string[], ...(word(args, "task") ? [word(args, "task")!] : [])] };
+};
+
 /** Validate `{argv, task?}` now; the returned start asks the person (installing a mod is not intent to run a program),
  * then runs that program in a workspace and shows its terminal. A cancel runs nothing. */
 const programIn = (args: unknown) => {
-  const argv = (args as { argv?: unknown } | null)?.argv;
-  if (!Array.isArray(argv) || !argv.length || argv.some((part) => typeof part !== "string" || !part)) throw new Error("argv is a list of strings: [program, ...arguments].");
-  const quote = (part: string) => `'${part.replace(/'/g, "'\\''")}'`;
-  const command = [...argv as string[], ...(word(args, "task") ? [word(args, "task")!] : [])].map(quote).join(" ");
+  const program = programOf(args);
   return async (workspaceId: string) => {
-    const approved = await confirmRun(workspaceId, command);
-    if (approved) showWhenListed(await runTarget(approved));
+    const id = await askAndRun(workspaceId, program);
+    if (id) showWhenListed(id);
   };
 };
 
@@ -196,6 +202,40 @@ export function logInHere(argv: string[]): void {
     if (!workspace) throw new Error("Log in runs ssh in a terminal on this computer: add a project on this computer first.");
     await start(workspace.id);
   })(undefined);
+}
+
+/** Add `folder` as a project on `hostId` and show it: the id of the workspace the core made (or kept) for that exact
+ * folder, read from the core's own answer to this request (`project.updated`, then `workspace.updated`), never guessed
+ * from what the store lists (another project added meanwhile, or a pinned worktree of it, is not it). */
+function addProject(folder: string, name: string | undefined, hostId: string): Promise<string> {
+  const requestId = usePerchStore.getState().createWorkspaceProject(folder, name, hostId);
+  if (!requestId) return Promise.reject(new Error(`Cannot add ${folder} as a project.`));
+  return new Promise((resolve, reject) => {
+    let projectId: string | undefined;
+    let workspaceId: string | undefined;
+    // In either order: the project's row, and the workspace the core made or kept for it.
+    const workspaces = new Map<string, string>();
+    const timer = setTimeout(() => finish(new Error(`The project was not added in time: ${folder} was not shown.`)), 30_000);
+    const off = socket.onMessage((message) => {
+      if (!("requestId" in message) || message.requestId !== requestId) return;
+      if (message.type === "error") return finish(new Error(`${message.message}: ${folder} was not added.`));
+      if (message.type === "project.updated") projectId = message.project.id;
+      else if (message.type === "workspace.updated") workspaces.set(message.workspace.projectId, message.workspace.id);
+      workspaceId = projectId && workspaces.get(projectId);
+      if (workspaceId) finish();
+    });
+    // The store reads the same frames; focus once it lists the project.
+    function finish(error?: Error) {
+      clearTimeout(timer); off();
+      if (error) return reject(error);
+      later(async () => {
+        const listed = () => usePerchStore.getState().workspaceProjects.some((project) => project.id === projectId);
+        for (let i = 0; i < 50 && !listed(); i++) await new Promise((wait) => setTimeout(wait, 20));
+        usePerchStore.getState().focusWorkspaceProject(projectId!);
+      })(undefined);
+      resolve(workspaceId!);
+    }
+  });
 }
 
 /** The projects of the computer on screen, in the order the sidebar shows them (Quickchat is none). */
@@ -333,31 +373,19 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
     pasteIntoTerminal(terminalOnScreen(args), text);
   }) },
   "overlay.close": { description: "Close the top dialog or popup a mod opened (windows stay until their own close)", args: "{}", run: () => void closeTopOverlay() },
-  "project.new": { description: "Add a folder as a project and show it; with `argv` (and `task`), run that program in the new project once it is added and the person confirms it", args: "{folder, name?, argv?: string[], task?}", run: (args) => {
+  "project.new": { description: "Add a folder as a project and show it; with `argv` (and `task`), ask the person first, then add it and run that program in it", args: "{folder, name?, argv?: string[], task?}", run: (args) => {
     const folder = word(args, "folder");
     if (!folder) throw new Error('This command needs {folder: "/path"}.');
-    const start = (args as { argv?: unknown }).argv === undefined ? undefined : programIn(args);
-    const known = new Set(usePerchStore.getState().workspaceProjects.map((project) => project.id));
-    const requestId = usePerchStore.getState().createWorkspaceProject(folder, word(args, "name"));
-    if (!requestId) throw new Error(`Cannot add ${folder} as a project.`);
-    const fail = (why: string) => later(async () => { throw new Error(`${why}: ${folder} was not ${start ? "started" : "shown"}.`); })(undefined);
-    const stop = usePerchStore.subscribe((state) => {
-      const made = state.workspaceProjectCreate;
-      if (made?.requestId !== requestId || made.status === "pending") return;
-      stop();
-      clearTimeout(timer);
-      // A successful add does not move focus; the new project is the one that was not listed before (or has the path), as the folder picker finds it.
-      const created = state.workspaceProjects.find((project) => project.hostId === made.hostId && !known.has(project.id))
-        ?? state.workspaceProjects.find((project) => project.hostId === made.hostId && project.path === made.path);
-      if (made.status !== "success" || !created) return fail(made.error ?? "The project could not be added");
-      state.focusWorkspaceProject(created.id);
-      if (!start) return;
-      // The project's own folder, never the workspace focus lands on (a pinned worktree of it sorts first).
-      const workspace = usePerchStore.getState().workspaces.find((w) => w.projectId === created.id && w.hostId === created.hostId && w.path === created.path);
-      if (workspace) later(() => start(workspace.id))(undefined);
-      else fail(`The new project has no workspace at ${created.path}`);
-    });
-    const timer = setTimeout(() => { stop(); fail("The project was not added in time"); }, 30_000);
+    const hostId = usePerchStore.getState().activeHostId;
+    if ((args as { argv?: unknown }).argv === undefined) return void later(() => addProject(folder, word(args, "name"), hostId))(undefined);
+    // Asked about the folder as the core resolves it, before anything is added: a cancel adds and runs nothing.
+    const program = programOf(args);
+    later(async () => {
+      const question = await askRun({ hostId, folder }, program);
+      if (!(await confirmRun(question))) return;
+      const workspace = await addProject(folder, word(args, "name"), hostId);
+      showWhenListed(await runConfirmed(question, workspace));
+    })(undefined);
   } },
   "project.select": { description: "Show a project by position (1 = first, as the sidebar orders them) or id", args: "{index | id}", run: (args) => {
     const index = numberArg(args, "index");

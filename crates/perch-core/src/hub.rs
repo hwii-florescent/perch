@@ -121,7 +121,7 @@ const RUNTIME_CAPABILITIES: &[&str] = &[
     "agent.lifecycle.get",
     "agent.control.acquire",
     "agent.control.release",
-    "workspace.run.v1",
+    "workspace.run.v2",
 ];
 
 fn relayed_capabilities(capabilities: &[String]) -> Vec<String> {
@@ -1622,6 +1622,7 @@ impl HubManager {
             // what reaches here is late or unowned.
             ServerMessage::ContextPreviewResult { .. }
             | ServerMessage::WorkspaceRunStarted { .. }
+            | ServerMessage::WorkspaceRunAsked { .. }
             | ServerMessage::WorktreeJobStarted { .. }
             | ServerMessage::WorktreeJobs { .. }
             | ServerMessage::DevicePairCode { .. }

@@ -48,6 +48,7 @@ enum Kind {
     AgentOpen,
     Control,
     Run,
+    RunAsk,
 }
 
 struct Pending {
@@ -95,6 +96,10 @@ pub(super) struct RuntimeRelay {
     /// ponytail: pruned by age on insert, so a remote that never answers keeps
     /// at most what MAX_PENDING admits in ABANDONED_FOR.
     abandoned: Mutex<HashMap<String, (Instant, Pending)>>,
+    /// (host, Run request id) → the browser connection whose question the remote holds it for:
+    /// the remote sees one client, so only this hub can keep another browser from confirming it.
+    /// ponytail: the oldest of MAX_PENDING is dropped, and runs nothing then.
+    run_asks: Mutex<std::collections::VecDeque<((String, String), String)>>,
 }
 
 fn error(request_id: Option<String>, code: &str, message: impl Into<String>) -> ServerMessage {
@@ -349,12 +354,49 @@ impl HubManager {
                 }
                 self.send_request(conn, tx, raw, host, Kind::Control, request_id, None)
             }
+            C::WorkspaceRunAsk {
+                request_id,
+                workspace_id,
+                host_id,
+                ..
+            } => {
+                let host = match workspace_id.as_deref().map(split) {
+                    Some(Ok(Some((host, _)))) => host,
+                    Some(Err(message)) => {
+                        return refuse(Some(request_id), "invalid_remote_identity", message)
+                    }
+                    _ => match host_id
+                        .as_deref()
+                        .filter(|h| !h.is_empty() && *h != "local")
+                    {
+                        Some(host) => host.to_string(),
+                        None => return false,
+                    },
+                };
+                self.send_request(conn, tx, raw, host, Kind::RunAsk, request_id, None)
+            }
             C::WorkspaceRun {
                 request_id,
                 workspace_id,
                 ..
             } => match split(workspace_id) {
                 Ok(Some((host, _))) => {
+                    let asks = &mut self.runtime_relay.run_asks.lock().unwrap();
+                    let key = (host.clone(), request_id.clone());
+                    // Another browser's attempt leaves the question to the one that asked it.
+                    let asked = asks
+                        .iter()
+                        .position(|(k, asker)| *k == key && asker == conn);
+                    match asked.and_then(|at| asks.remove(at)) {
+                        Some(_) => {}
+                        None => {
+                            return refuse(
+                                Some(request_id),
+                                "workspace_run_failed",
+                                "This Run was not asked through Perch's question here, or was answered already; nothing ran",
+                            )
+                        }
+                    }
                     self.send_request(conn, tx, raw, host, Kind::Run, request_id, None)
                 }
                 Ok(None) => false,
@@ -473,8 +515,10 @@ impl HubManager {
             let _ = tx.send(error(Some(request_id.to_string()), code, message));
             true
         };
-        let capability = if kind == Kind::Run {
-            "workspace.run.v1"
+        // A `.v1` remote runs any `workspace.run` it is sent: Run goes only to one that holds
+        // what its question showed (`workspace.run.v2`).
+        let capability = if matches!(kind, Kind::Run | Kind::RunAsk) {
+            "workspace.run.v2"
         } else {
             "runtime.relay.v1"
         };
@@ -508,7 +552,7 @@ impl HubManager {
         // Run's UUID is the remote's one-shot key and goes unchanged.
         let id = match kind {
             Kind::AgentOpen => remote_view.clone().expect("agent opens name a view"),
-            Kind::Run => request_id.to_string(),
+            Kind::Run | Kind::RunAsk => request_id.to_string(),
             _ => uuid::Uuid::new_v4().to_string(),
         };
         object.insert("requestId".into(), json!(id));
@@ -732,6 +776,7 @@ impl HubManager {
             | ServerMessage::AgentControl { request_id, .. }
             | ServerMessage::TerminalKillResult { request_id, .. }
             | ServerMessage::WorkspaceRunStarted { request_id, .. }
+            | ServerMessage::WorkspaceRunAsked { request_id, .. }
             | ServerMessage::Error {
                 request_id: Some(request_id),
                 ..
@@ -863,6 +908,24 @@ impl HubManager {
                         leases.remove(&key);
                     }
                 }
+            }
+            ServerMessage::WorkspaceRunAsked {
+                request_id,
+                host_id,
+                workspace_id,
+                ..
+            } => {
+                *host_id = host.to_string();
+                if let Some(workspace_id) = workspace_id {
+                    *workspace_id = qualify(host, workspace_id);
+                }
+                let mut asks = self.runtime_relay.run_asks.lock().unwrap();
+                let key = (host.to_string(), request_id.clone());
+                asks.retain(|(k, _)| *k != key);
+                if asks.len() >= MAX_PENDING {
+                    asks.pop_front();
+                }
+                asks.push_back((key, pending.conn.clone()));
             }
             ServerMessage::WorkspaceRunStarted { session_id, .. } => {
                 // Deterministic `run-<requestId>`: route it to the host that ran it.
@@ -1081,7 +1144,8 @@ fn set_request_id(message: &mut ServerMessage, id: String) {
         | ServerMessage::AgentTerminalOpened { request_id, .. }
         | ServerMessage::AgentControl { request_id, .. }
         | ServerMessage::TerminalKillResult { request_id, .. }
-        | ServerMessage::WorkspaceRunStarted { request_id, .. } => *request_id = id,
+        | ServerMessage::WorkspaceRunStarted { request_id, .. }
+        | ServerMessage::WorkspaceRunAsked { request_id, .. } => *request_id = id,
         ServerMessage::Error { request_id, .. } => *request_id = Some(id),
         _ => {}
     }
@@ -1126,7 +1190,7 @@ mod tests {
     }
 
     fn relayed() -> Remote {
-        connected(&["runtime.relay.v1", "workspace.run.v1"])
+        connected(&["runtime.relay.v1", "workspace.run.v2"])
     }
 
     fn route(hub: &Arc<HubManager>, conn: &str, tx: &Outbox, request: Value) -> bool {
@@ -1278,8 +1342,13 @@ mod tests {
                 "invalid_request",
             ),
             (
-                json!({"type": "workspace.run", "requestId": "r", "workspaceId": qualify("absent", "w"),
+                json!({"type": "workspace.run.ask", "requestId": "r", "workspaceId": qualify("absent", "w"),
                     "command": "make"}),
+                "remote_unavailable",
+            ),
+            (
+                json!({"type": "workspace.run.ask", "requestId": "r", "hostId": "absent",
+                    "folder": "/repo", "command": "make"}),
                 "remote_unavailable",
             ),
         ];
@@ -1314,18 +1383,24 @@ mod tests {
         ));
         assert_eq!(next(&mut rx)["code"], "remote_unavailable");
         assert!(ws.try_recv().is_err());
-        // A Run for a host that relays terminals but does not own Run is refused here, never
-        // forwarded and never run on this computer.
-        let Remote { hub, mut ws, .. } = connected(&["runtime.relay.v1"]);
-        assert!(route(
-            &hub,
-            "one",
-            &tx,
-            json!({"type": "workspace.run", "requestId": "0b7c1c5e-8f43-4c5e-9a43-0c0a5f8b1d2e",
-            "workspaceId": qualify("a", "w"), "command": "make"})
-        ));
-        assert_eq!(next(&mut rx)["code"], "remote_unavailable");
-        assert!(ws.try_recv().is_err());
+        // A Run for a host that relays terminals but does not hold Run's question (an older
+        // `workspace.run.v1` core, which runs any `workspace.run`) is refused here, never forwarded
+        // and never run on this computer.
+        for capabilities in [
+            &["runtime.relay.v1"][..],
+            &["runtime.relay.v1", "workspace.run.v1"],
+        ] {
+            let Remote { hub, mut ws, .. } = connected(capabilities);
+            assert!(route(
+                &hub,
+                "one",
+                &tx,
+                json!({"type": "workspace.run.ask", "requestId": "0b7c1c5e-8f43-4c5e-9a43-0c0a5f8b1d2e",
+                "workspaceId": qualify("a", "w"), "command": "make"})
+            ));
+            assert_eq!(next(&mut rx)["code"], "remote_unavailable");
+            assert!(ws.try_recv().is_err());
+        }
         assert!(relayed_capabilities(&["terminal.open".into()]).is_empty());
         assert_eq!(
             relayed_capabilities(&["runtime.relay.v1".into(), "terminal.open".into()]).len(),
@@ -1547,16 +1622,47 @@ mod tests {
         let Remote { hub, mut ws, .. } = relayed();
         let (tx, mut rx) = crate::ws_outbox::channel();
         let id = "0b7c1c5e-8f43-4c5e-9a43-0c0a5f8b1d2e";
+        let run = json!({"type": "workspace.run", "requestId": id,
+            "workspaceId": qualify("a", "w"), "command": "make"});
+        // Not asked through the remote's question: refused here, never sent.
+        assert!(route(&hub, "one", &tx, run.clone()));
+        assert_eq!(next(&mut rx)["code"], "workspace_run_failed");
+        assert!(ws.try_recv().is_err());
         assert!(route(
             &hub,
             "one",
             &tx,
-            json!({"type": "workspace.run", "requestId": id,
+            json!({"type": "workspace.run.ask", "requestId": id,
             "workspaceId": qualify("a", "w"), "command": "make"})
         ));
-        let run = sent(&mut ws);
+        let ask = sent(&mut ws);
         assert_eq!(
-            (run["requestId"].as_str(), run["workspaceId"].as_str()),
+            (ask["requestId"].as_str(), ask["workspaceId"].as_str()),
+            (Some(id), Some("w"))
+        );
+        assert!(reply(
+            &hub,
+            "a",
+            json!({"type": "workspace.run.asked", "requestId": id, "hostId": "local",
+            "workspaceId": "w", "folder": "/srv/repo", "command": "make"})
+        ));
+        let asked = next(&mut rx);
+        assert_eq!(
+            (asked["hostId"].as_str(), asked["workspaceId"].as_str()),
+            (Some("a"), Some(qualify("a", "w").as_str()))
+        );
+        // Another browser behind this hub cannot confirm the question it did not ask.
+        let (other, mut other_rx) = crate::ws_outbox::channel();
+        assert!(route(&hub, "two", &other, run.clone()));
+        assert_eq!(next(&mut other_rx)["code"], "workspace_run_failed");
+        assert!(ws.try_recv().is_err());
+        assert!(route(&hub, "one", &tx, run.clone()));
+        let forwarded = sent(&mut ws);
+        assert_eq!(
+            (
+                forwarded["requestId"].as_str(),
+                forwarded["workspaceId"].as_str()
+            ),
             (Some(id), Some("w"))
         );
         // The remote's own creation view answers under the Run's id first; it
@@ -1568,15 +1674,9 @@ mod tests {
             "replay": "", "status": status()})
         ));
         assert!(rx.try_recv().is_err());
-        // The same UUID again while in flight is not sent twice.
-        assert!(route(
-            &hub,
-            "two",
-            &tx,
-            json!({"type": "workspace.run", "requestId": id,
-            "workspaceId": qualify("a", "w"), "command": "make"})
-        ));
-        assert_eq!(next(&mut rx)["code"], "remote_busy");
+        // The same UUID again is not sent twice: its question was answered.
+        assert!(route(&hub, "one", &tx, run));
+        assert_eq!(next(&mut rx)["code"], "workspace_run_failed");
         assert!(ws.try_recv().is_err());
 
         let session = format!("run-{id}");

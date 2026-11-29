@@ -1448,6 +1448,15 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
             request_id,
             session_id,
         } => Some((request_id, Ok(json!({ "sessionId": session_id })))),
+        // What the core holds for the Run question to show.
+        ServerMessage::WorkspaceRunAsked { request_id, .. } => {
+            let mut answer = serde_json::to_value(message).unwrap_or(Value::Null);
+            if let Some(answer) = answer.as_object_mut() {
+                answer.remove("requestId");
+                answer.remove("type");
+            }
+            Some((request_id, Ok(answer)))
+        }
         // A project change a screen asked for (the saved Run commands): the project is in the
         // broadcast the sidebar follows; the answer only says it was taken (not null, which a
         // screen reads as no answer).
@@ -1872,7 +1881,12 @@ async fn live(
                     connection.send(frame).await?;
                 }
                 Some(Command::Ask { mut frame, reply }) => {
-                    let id = connection.request_id();
+                    // A Run names its own id: its question and its confirmation share it, as
+                    // the core holds the Run under it (`workspace.run.ask`).
+                    let id = match frame["requestId"].as_str() {
+                        Some(id) => id.to_owned(),
+                        None => connection.request_id(),
+                    };
                     frame["requestId"] = json!(id);
                     connection.send(frame).await?;
                     pending.insert(id, reply);
@@ -2208,6 +2222,14 @@ mod tests {
             )
             .is_err(),
             "a screen never runs a program"
+        );
+        assert!(
+            ask_frame(
+                "workspace.run.ask",
+                &json!({"workspaceId": "w", "command": "sh"})
+            )
+            .is_err(),
+            "nor asks the core to hold one"
         );
         assert!(ask_frame("instructions.get", &json!({"scope": "host", "id": "p"})).is_err());
         assert!(ask_frame("memory.enable", &json!({"projectId": "p", "enabled": "no"})).is_err());

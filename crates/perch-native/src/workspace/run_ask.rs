@@ -1,92 +1,170 @@
 //! The Run question, asked before the window starts a program a person did not type into a
 //! terminal: the Navigator's Run and `project.new` with `argv` (a mod, a key, `perch mod do`).
 //! The window draws it itself, never a mod's screen: installing a mod is not a person's intent to
-//! run a program (DECISIONS 2026-11-28), so no mod draws the question or hands back its answer. It
-//! shows the host, folder and command line as they will be used, any hidden character written out
-//! (`perch_core::visible_text`), and runs only on the person's own press while it is up: Run
-//! clicked, or a fresh Enter (one held over from before is not a press). While it is up the window
-//! keeps every key for it, so one Enter answers one question; Escape, Cancel or a press outside
-//! runs nothing. A newer question replaces an unanswered one, which never runs later.
+//! run a program (DECISIONS 2026-11-28), so no mod draws the question or hands back its answer.
+//!
+//! The core holds what runs (`workspace.run.ask`): it answers with the host, the real folder and
+//! the program, the question shows exactly that (each argument on its own, any hidden character
+//! written out, `perch_core::visible_text`, a long value scrolled), and the person's yes sends
+//! `workspace.run` under the same request id, which the core runs once, only in that very folder.
+//!
+//! One question at a time, oldest first: a newer one waits and never takes over the one shown.
+//! Each opens with Cancel chosen, so an Enter meant for something else runs nothing; Tab moves
+//! between Cancel and Run, a fresh Enter answers the one chosen (one held over from before is not
+//! a press), Escape or a press outside cancels. A click answers only the question its button was
+//! drawn for. While a question is up the window keeps every key for it.
 
 use super::*;
-use perch_core::visible_text::{is_hidden, visible};
+use perch_core::visible_text::visible;
+use std::collections::VecDeque;
 
-type Then = Box<dyn FnOnce(&mut Workspace, &mut Context<Workspace>)>;
+/// What the person's yes does, given the request id the core holds the Run under and the folder it
+/// answered with (its real path).
+type Then = Box<dyn FnOnce(&mut Workspace, String, String, &mut Context<Workspace>)>;
 
 pub(super) struct RunAsk {
+    request_id: String,
     host: String,
     folder: String,
-    command: String,
+    /// What the core will run.
+    program: Program,
+    /// Run is chosen (Tab), not Cancel.
+    run_chosen: bool,
     then: Then,
 }
 
+/// The shell command, or the program and its arguments.
+enum Program {
+    Command(String),
+    Argv(Vec<String>),
+}
+
+/// The window's waiting Run questions, the one shown first.
+pub(super) type RunAsks = VecDeque<RunAsk>;
+
 impl Workspace {
-    /// Ask the person to run `command` on `host` in `folder`; `then` runs once if they accept.
-    /// A command holding a character the question could not show as it runs is refused unasked.
+    /// Ask the core to hold a Run (`ask`: `workspaceId` or `folder`, and `command` or `argv`), then
+    /// ask the person about what it answered; `then` runs once if they accept, with the request id
+    /// to confirm and the folder shown. A refusal is said as the window's notice, and nothing is asked or run.
     pub(super) fn ask_run(
         &mut self,
-        host: &str,
-        folder: String,
-        command: String,
-        then: impl FnOnce(&mut Workspace, &mut Context<Workspace>) + 'static,
+        mut ask: Value,
+        then: impl FnOnce(&mut Workspace, String, String, &mut Context<Workspace>) + 'static,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        if command.trim().is_empty() || command.chars().any(is_hidden) {
-            return Err(
-                "Run takes one line without control or invisible formatting \
-                        characters; nothing was asked or run."
-                    .into(),
-            );
+    ) {
+        let request_id = perch_core::agent_runtime::new_run_request_id();
+        ask["type"] = json!("workspace.run.ask");
+        ask["requestId"] = json!(request_id);
+        let answer = self.ask(ask, cx);
+        cx.spawn(async move |this, cx| {
+            let asked = match answer.await {
+                Ok(Ok(asked)) => Ok(asked),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err("The core did not answer; nothing was asked or run.".to_string()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                match asked {
+                    Ok(asked) => {
+                        let text = |key: &str| asked[key].as_str().map(str::to_string);
+                        let host = match text("hostId").as_deref() {
+                            Some("local") | None => "This computer".to_string(),
+                            Some(other) => other.to_string(),
+                        };
+                        let argv = asked["argv"].as_array().map(|argv| {
+                            argv.iter()
+                                .filter_map(|a| a.as_str().map(str::to_string))
+                                .collect::<Vec<_>>()
+                        });
+                        this.run_asks.push_back(RunAsk {
+                            request_id,
+                            host,
+                            folder: text("folder").unwrap_or_default(),
+                            program: match argv {
+                                Some(argv) => Program::Argv(argv),
+                                None => Program::Command(text("command").unwrap_or_default()),
+                            },
+                            run_chosen: false,
+                            then: Box::new(then),
+                        });
+                    }
+                    Err(error) => this.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The Run question on screen, as shown: its host, folder, then its command, or its program and
+    /// each argument.
+    pub fn run_question(&self) -> Option<Vec<String>> {
+        let ask = self.run_asks.front()?;
+        let mut shown = vec![visible(&ask.host), visible(&ask.folder)];
+        match &ask.program {
+            Program::Command(command) => shown.push(visible(command)),
+            Program::Argv(argv) => shown.extend(argv.iter().map(|a| visible(a))),
         }
-        self.run_ask = Some(RunAsk {
-            host: host.to_string(),
-            folder,
-            command,
-            then: Box::new(then),
-        });
+        Some(shown)
+    }
+
+    /// Whether Run, not Cancel, is chosen in the question on screen.
+    pub fn run_chosen(&self) -> Option<bool> {
+        self.run_asks.front().map(|ask| ask.run_chosen)
+    }
+
+    /// The answer to question `request_id`, if it is the one on screen; any other answers nothing.
+    fn answer_run(&mut self, request_id: &str, run: bool, cx: &mut Context<Self>) {
+        if self
+            .run_asks
+            .front()
+            .is_none_or(|ask| ask.request_id != request_id)
+        {
+            return;
+        }
+        let ask = self.run_asks.pop_front().expect("the question on screen");
+        if run {
+            (ask.then)(self, ask.request_id, ask.folder, cx);
+        }
         cx.notify();
-        Ok(())
     }
 
-    /// The Run question on screen: its host, folder and command as shown.
-    pub fn run_question(&self) -> Option<[String; 3]> {
-        self.run_ask
-            .as_ref()
-            .map(|ask| [&ask.host, &ask.folder, &ask.command].map(|text| visible(text)))
-    }
-
-    fn answer_run(&mut self, run: bool, cx: &mut Context<Self>) {
-        if let Some(ask) = self.run_ask.take() {
-            if run {
-                (ask.then)(self, cx);
-            }
-            cx.notify();
-        }
-    }
-
-    /// A key while the Run question is up, which keeps every key: true when it is up.
+    /// A key while a Run question is up, which keeps every key: true when one is up.
     pub(super) fn run_ask_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if self.run_ask.is_none() {
+        let Some(ask) = self.run_asks.front_mut() else {
             return false;
-        }
+        };
         let key = &event.keystroke;
-        if !event.is_held && !key.modifiers.modified() {
-            match key.key.as_str() {
-                "enter" => self.answer_run(true, cx),
-                "escape" => self.answer_run(false, cx),
-                _ => {}
+        let shift_only = key.modifiers.shift
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && !key.modifiers.platform;
+        if event.is_held || (key.modifiers.modified() && !(key.key == "tab" && shift_only)) {
+            return true;
+        }
+        let id = ask.request_id.clone();
+        match key.key.as_str() {
+            "tab" => {
+                ask.run_chosen = !ask.run_chosen;
+                cx.notify();
             }
+            "enter" => {
+                let run = ask.run_chosen;
+                self.answer_run(&id, run, cx)
+            }
+            "escape" => self.answer_run(&id, false, cx),
+            _ => {}
         }
         true
     }
 
-    /// The question over the whole window, above every screen, while it is up.
+    /// The question over the whole window, above every screen, while one is up.
     pub(super) fn run_ask_view(
         &self,
         tokens: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let ask = self.run_ask.as_ref()?;
+        let ask = self.run_asks.front()?;
+        let id = ask.request_id.clone();
         let field = |label: &'static str, value: &str| {
             div()
                 .flex()
@@ -94,7 +172,7 @@ impl Workspace {
                 .items_baseline()
                 .child(
                     div()
-                        .w(px(64.))
+                        .w(px(72.))
                         .flex_none()
                         .text_xs()
                         .text_color(tokens.subtext)
@@ -113,20 +191,43 @@ impl Workspace {
                         .child(visible(value)),
                 )
         };
-        let button = |id: &'static str, label: &'static str, primary: bool| {
+        let mut fields: Vec<AnyElement> = vec![
+            field("Host", &ask.host).into_any_element(),
+            field("Folder", &ask.folder).into_any_element(),
+        ];
+        match &ask.program {
+            Program::Command(command) => fields.push(field("Command", command).into_any_element()),
+            Program::Argv(argv) => {
+                for (n, arg) in argv.iter().enumerate() {
+                    let label = if n == 0 {
+                        "Program"
+                    } else if n == 1 {
+                        "Arguments"
+                    } else {
+                        ""
+                    };
+                    fields.push(field(label, arg).into_any_element());
+                }
+            }
+        }
+        let button = |name: &'static str, label: &'static str, primary: bool, chosen: bool| {
             div()
-                .id(id)
+                // Its own question's button: a press on an earlier one never answers this one.
+                .id(gpui::ElementId::Name(format!("{name}-{id}").into()))
                 .px_3()
                 .py_1()
                 .rounded(px(4.))
                 .text_xs()
                 .cursor_pointer()
+                .border_1()
+                .border_color(if chosen { tokens.text } else { tokens.panel })
                 .when(primary, |b| b.bg(tokens.accent).text_color(tokens.panel))
                 .when(!primary, |b| {
                     b.text_color(tokens.text).hover(|b| b.bg(tokens.surface_1))
                 })
                 .child(label)
         };
+        let (cancel_id, run_id, backdrop_id) = (id.clone(), id.clone(), id.clone());
         Some(
             div()
                 .id("run-ask")
@@ -141,7 +242,9 @@ impl Workspace {
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, _, cx| this.answer_run(false, cx)),
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        this.answer_run(&backdrop_id, false, cx)
+                    }),
                 )
                 .child(
                     div()
@@ -160,19 +263,39 @@ impl Workspace {
                                 .text_color(tokens.text)
                                 .child("Run in a new terminal?"),
                         )
-                        .child(field("Host", &ask.host))
-                        .child(field("Folder", &ask.folder))
-                        .child(field("Command", &ask.command))
+                        .child(
+                            // A long folder or command scrolls here; nothing is cut.
+                            div()
+                                .id("run-ask-fields")
+                                .max_h(px(320.))
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(fields),
+                        )
                         .child(
                             div()
                                 .flex()
                                 .justify_end()
                                 .gap_2()
-                                .child(button("run-ask-cancel", "Cancel", false).on_click(
-                                    cx.listener(|this, _, _, cx| this.answer_run(false, cx)),
+                                .child(gpui_shell::probe_wrap(
+                                    "run-ask-cancel".into(),
+                                    Default::default(),
+                                    button("run-ask-cancel", "Cancel", false, !ask.run_chosen)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.answer_run(&cancel_id, false, cx)
+                                        }))
+                                        .into_any_element(),
                                 ))
-                                .child(button("run-ask-run", "Run", true).on_click(
-                                    cx.listener(|this, _, _, cx| this.answer_run(true, cx)),
+                                .child(gpui_shell::probe_wrap(
+                                    "run-ask-run".into(),
+                                    Default::default(),
+                                    button("run-ask-run", "Run", true, ask.run_chosen)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.answer_run(&run_id, true, cx)
+                                        }))
+                                        .into_any_element(),
                                 )),
                         ),
                 )

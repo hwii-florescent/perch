@@ -264,8 +264,8 @@ pub struct Workspace {
     /// The tab whose close the close guard confirmed: the next close of it ends it, stopping its
     /// sub-sessions too if the guard said so.
     armed_close: Option<(String, bool)>,
-    /// The Run question, while it waits for the person (`run_ask`).
-    run_ask: Option<run_ask::RunAsk>,
+    /// The Run questions waiting for the person, the one shown first (`run_ask`).
+    run_asks: run_ask::RunAsks,
     /// The room a lone pane has in the main area, as of the last draw: what a hidden pane is
     /// sized for.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -444,7 +444,7 @@ impl Workspace {
             history: History::default(),
             notice: None,
             armed_close: None,
-            run_ask: None,
+            run_asks: Default::default(),
             room: Rc::new(Cell::new(None)),
             clipboard: Rc::new(SystemClipboard),
             opener: Rc::new(open_in_system),
@@ -1503,7 +1503,7 @@ impl Workspace {
             "workspace": workspace,
             "supportsSearch": capable("fs.search"),
             "supportsRecent": capable("fs.search.recent.v1"),
-            "supportsRun": local && capable("workspace.run.v1"),
+            "supportsRun": local && capable("workspace.run.v2"),
             "supportsSavedCommands": local && capable("project.commands.v1"),
             "savedCommands": saved,
             "agents": agents,
@@ -1574,28 +1574,26 @@ impl Workspace {
                     return Err("Run is for the workspace the Navigator opened on.".into());
                 }
                 self.run_refusal(LOCAL, cx)?;
-                let folder = self
+                if !self
                     .sidebar
                     .read(cx)
                     .model()
                     .store
                     .workspaces
                     .iter()
-                    .find(|w| w.id == target && w.host_id == LOCAL)
-                    .map(|w| w.path.clone())
-                    .ok_or("Run needs a connected local workspace and an updated core.")?;
+                    .any(|w| w.id == target && w.host_id == LOCAL)
+                {
+                    return Err("Run needs a connected local workspace and an updated core.".into());
+                }
+                let program = json!({ "command": command });
                 self.ask_run(
-                    "This computer",
-                    folder.clone(),
-                    command.clone(),
-                    move |this, cx| {
-                        if let Err(error) = this.run_confirmed(target, command, folder, cx) {
-                            this.notice = Some(error);
-                            cx.notify();
-                        }
+                    json!({ "workspaceId": target, "command": command }),
+                    move |this, request_id, _, cx| {
+                        this.run_confirmed(request_id, target, program, cx)
                     },
                     cx,
-                )
+                );
+                Ok(())
             }
             Some(other) => Err(format!("The native window cannot {other} yet.")),
         }
@@ -3457,8 +3455,8 @@ impl Workspace {
                         name,
                     }),
                     Some(argv) => {
-                        let command = program_in(argv, text("task"))?;
-                        self.confirm_project_run(host, folder, name, command, cx)?;
+                        let argv = program_in(argv, text("task"))?;
+                        self.confirm_project_run(host, folder, name, argv, cx)?;
                     }
                 }
             }
@@ -4348,30 +4346,32 @@ impl Workspace {
     /// `project.new` with `argv`, from a mod, a key or `perch mod do`: installing a mod is not a
     /// person's intent to run a program (DECISIONS 2026-11-28, as Orca's plugins get no way to start
     /// one), so the window's own Run question (`run_ask`) asks the person first, about the folder as
-    /// the core will list it (`~` expanded, links resolved): the one then added and run in. A cancel
+    /// the core resolves it (`~` expanded, links resolved): the one then added and run in. A cancel
     /// adds and runs nothing.
     fn confirm_project_run(
         &mut self,
         host: String,
         folder: String,
         name: Option<String>,
-        command: String,
+        argv: Vec<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.run_refusal(&host, cx)?;
-        let folder = perch_core::db::canonical_path_for_host(&host, &folder);
+        let program = json!({ "argv": argv });
         self.ask_run(
-            "This computer",
-            folder.clone(),
-            command.clone(),
-            move |this, cx| {
-                if let Err(error) = this.new_project_running(host, folder, name, command, cx) {
+            json!({ "folder": folder, "argv": argv }),
+            // The core's real path, as it answered: the folder added, and the one run in.
+            move |this, request_id, folder, cx| {
+                if let Err(error) =
+                    this.new_project_running(request_id, host, folder, name, program, cx)
+                {
                     this.notice = Some(error);
                     cx.notify();
                 }
             },
             cx,
-        )
+        );
+        Ok(())
     }
 
     /// Why a program cannot be run on `host` now, if it cannot.
@@ -4381,7 +4381,7 @@ impl Workspace {
             .store
             .local_capabilities
             .iter()
-            .any(|c| c == "workspace.run.v1");
+            .any(|c| c == "workspace.run.v2");
         if host != LOCAL || !model.connected || !can_run {
             return Err("Run needs a connected local workspace and an updated core.".into());
         }
@@ -4419,29 +4419,22 @@ impl Workspace {
     }
 
     /// The web's `project.new` with `argv`, once the person confirmed it: add `folder` (the real
-    /// path they were shown) as a project on this computer, show it, then run `command` in a new
-    /// terminal of the project's workspace at that folder (`workspace.run`, which the core refuses
-    /// if the workspace is elsewhere by then) and show that once the core lists it. Each step waits
-    /// for the core's answer; a refusal, or no answer, stops there and says so. Nothing is retried.
+    /// path they were shown) as a project on this computer, show it, then confirm the Run the core
+    /// holds as `request_id` in the project's workspace at that folder (`workspace.run`, which the
+    /// core refuses unless that workspace is the very folder asked about) and show it once the core
+    /// lists it. Each step waits for the core's answer; a refusal, or no answer, stops there and says
+    /// so. Nothing is retried.
     fn new_project_running(
         &mut self,
+        request_id: String,
         host: String,
         folder: String,
         name: Option<String>,
-        command: String,
+        program: Value,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        // The core may have gone, or changed, while the person was asked; so may a link in the path.
+        // The core may have gone, or changed, while the person was asked.
         self.run_refusal(&host, cx)?;
-        let now = perch_core::db::canonical_path_for_host(&host, &folder);
-        if now != folder {
-            return Err(format!(
-                "{} now leads to {} (you confirmed {}): nothing was added or run.",
-                perch_core::visible_text::visible(&folder),
-                perch_core::visible_text::visible(&now),
-                perch_core::visible_text::visible(&folder)
-            ));
-        }
         let store = &self.sidebar.read(cx).model().store;
         let known: HashSet<String> = store.projects.iter().map(|p| p.id.clone()).collect();
         let (reply, answer) = futures::channel::oneshot::channel();
@@ -4506,8 +4499,10 @@ impl Workspace {
             }
             let started = match workspace {
                 Ok(workspace) => {
-                    let frame = json!({ "type": "workspace.run", "workspaceId": workspace,
-                        "command": command, "expectedPath": listed_at });
+                    let mut frame = program;
+                    frame["type"] = json!("workspace.run");
+                    frame["requestId"] = json!(request_id);
+                    frame["workspaceId"] = json!(workspace);
                     let asked = this.update(cx, |this, cx| this.ask(frame, cx));
                     match asked {
                         Ok(answer) => match answer.await {
@@ -4572,45 +4567,26 @@ impl Workspace {
         }
     }
 
-    /// Runs `command` in a NEW terminal of workspace `workspace` (`workspace.run`) and shows it
-    /// once the core lists it. The person was asked first, about `folder`: a workspace that is
-    /// elsewhere by now runs nothing, here and in the core. The core checks the workspace and the
-    /// command, and the request id makes it one run: a refusal, or no answer, is said and nothing is
-    /// retried.
+    /// Confirms the Run the core holds as `request_id` (`program`: its `command` or `argv`, as asked)
+    /// in workspace `workspace` (`workspace.run`) and shows its terminal once the core lists it. The
+    /// core runs only what it showed, once, and only while the workspace is at the folder it showed:
+    /// a refusal, or no answer, is said and nothing is retried.
     fn run_confirmed(
         &mut self,
+        request_id: String,
         workspace: String,
-        command: String,
-        folder: String,
+        mut program: Value,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let model = self.sidebar.read(cx).model();
-        let found = model
-            .store
-            .workspaces
-            .iter()
-            .find(|w| w.id == workspace && w.host_id == LOCAL);
-        if let Some(moved) = found.filter(|w| w.path != folder) {
-            return Err(format!(
-                "The workspace is now at {} (you confirmed {}); nothing ran.",
-                perch_core::visible_text::visible(&moved.path),
-                perch_core::visible_text::visible(&folder)
-            ));
+    ) {
+        if let Err(error) = self.run_refusal(LOCAL, cx) {
+            self.notice = Some(error);
+            cx.notify();
+            return;
         }
-        let local = found.is_some();
-        let can_run = model
-            .store
-            .local_capabilities
-            .iter()
-            .any(|c| c == "workspace.run.v1");
-        if !local || !model.connected || !can_run {
-            return Err("Run needs a connected local workspace and an updated core.".into());
-        }
-        let answer = self.ask(
-            json!({ "type": "workspace.run", "workspaceId": workspace, "command": command,
-                "expectedPath": folder }),
-            cx,
-        );
+        program["type"] = json!("workspace.run");
+        program["requestId"] = json!(request_id);
+        program["workspaceId"] = json!(workspace);
+        let answer = self.ask(program, cx);
         cx.spawn(async move |this, cx| {
             let started = match answer.await {
                 Ok(Ok(started)) => started["sessionId"]
@@ -4631,7 +4607,6 @@ impl Workspace {
             }
         })
         .detach();
-        Ok(())
     }
 
     /// End session `id`, which has no tab here, as the web's `requestCloseSession`: an agent asks
@@ -5394,8 +5369,8 @@ fn action_of(result: &Value) -> (Option<String>, Vec<Value>) {
 }
 
 /// Argument `at` of an action, as text.
-/// The web's `programIn`: `argv` and `task` as one shell command, each part single-quoted.
-fn program_in(argv: &Value, task: Option<&str>) -> Result<String, String> {
+/// The web's `programOf`: `argv`, then `task`, as the arguments Run passes as they are, by no shell.
+fn program_in(argv: &Value, task: Option<&str>) -> Result<Vec<String>, String> {
     let parts = argv
         .as_array()
         .filter(|parts| !parts.is_empty())
@@ -5406,13 +5381,11 @@ fn program_in(argv: &Value, task: Option<&str>) -> Result<String, String> {
                 .collect::<Option<Vec<_>>>()
         })
         .ok_or("argv is a list of strings: [program, ...arguments].")?;
-    let quote = |part: &str| format!("'{}'", part.replace('\'', "'\\''"));
     Ok(parts
         .into_iter()
         .chain(task.filter(|t| !t.is_empty()))
-        .map(quote)
-        .collect::<Vec<_>>()
-        .join(" "))
+        .map(str::to_string)
+        .collect())
 }
 
 /// A file tab's workspace and path: its id is the web's `fileTabKey`, `<workspace id>\n<path>`
@@ -6229,12 +6202,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_program_is_quoted_as_the_web_quotes_it() {
+    fn a_program_is_its_arguments_as_they_are() {
         assert_eq!(
             program_in(&json!(["claude", "--model", "x"]), Some("fix it's bug")),
-            Ok("'claude' '--model' 'x' 'fix it'\\''s bug'".to_string())
+            Ok(vec![
+                "claude".into(),
+                "--model".into(),
+                "x".into(),
+                "fix it's bug".into()
+            ])
         );
-        assert_eq!(program_in(&json!(["sh"]), Some("")), Ok("'sh'".to_string()));
+        assert_eq!(
+            program_in(&json!(["sh"]), Some("")),
+            Ok(vec!["sh".to_string()])
+        );
         for bad in [
             json!([]),
             json!("claude"),

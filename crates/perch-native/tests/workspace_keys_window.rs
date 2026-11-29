@@ -540,7 +540,7 @@ fn running(more: &[Value]) -> perch_native::sidebar::Model {
     let mut state = state();
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
-        "capabilities": ["workspace.snapshot", "workspace.run.v1"]})));
+        "capabilities": ["workspace.snapshot", "workspace.run.v2"]})));
     for m in more {
         state.apply(&message(m.clone()));
     }
@@ -572,33 +572,58 @@ fn new_project_running(rig: &mut Rig) {
         .ws(|ws, window, cx| ws.run_command("project.new", Some(&bad), window, cx))
         .is_err());
 
-    // A mod's, a key's or `perch mod do`'s program runs only once the person confirms the host,
-    // the folder's real path and the command in the window's own question, never a mod's screen;
-    // a cancel adds and runs nothing.
-    let confirm = |rig: &mut Rig, key: &str| {
+    // A mod's, a key's or `perch mod do`'s program runs only once the person confirms what the
+    // core holds to run (the host, the folder's real path, each argument) in the window's own
+    // question, never a mod's screen; a cancel adds and runs nothing.
+    let asked_id = std::cell::RefCell::new(String::new());
+    let confirm = |rig: &mut Rig, keys: &[&str]| {
         run(rig).unwrap();
+        let held = rig.asked().into_iter().find_map(|c| match c {
+            Command::Ask { frame, reply } if frame["type"] == "workspace.run.ask" => {
+                Some((frame, reply))
+            }
+            _ => None,
+        });
+        let (frame, reply) = held.expect("the core is asked to hold the Run first");
+        assert_eq!(frame["folder"], "/new/");
+        assert_eq!(
+            frame["argv"],
+            json!(["claude", "--model", "x", "go"]),
+            "as data, by no shell"
+        );
+        *asked_id.borrow_mut() = frame["requestId"].as_str().unwrap().to_string();
+        let mut answer = frame.clone();
+        answer["hostId"] = json!("local");
+        answer["folder"] = json!("/new");
+        reply.send(Ok(answer)).unwrap();
+        rig.cx.run_until_parked();
+        rig.draw();
         assert_eq!(
             rig.ws(|ws, _, _| ws.run_question()),
-            Some([
-                "This computer".to_string(),
-                "/new".to_string(),
-                "'claude' '--model' 'x' 'go'".to_string()
-            ]),
-            "asked first"
+            Some(
+                ["This computer", "/new", "claude", "--model", "x", "go"]
+                    .map(String::from)
+                    .to_vec()
+            ),
+            "asked first, about the core's real path"
         );
         assert!(
             rig.ws(|ws, _, _| ws.screens_open()).is_empty(),
             "no mod screen asks"
         );
         assert!(rig.asked().is_empty(), "nothing before the answer");
-        assert!(rig.press(key));
+        for key in keys {
+            assert!(rig.press(key));
+        }
         rig.draw();
         assert_eq!(rig.ws(|ws, _, _| ws.run_question()), None);
     };
-    confirm(rig, "escape");
+    confirm(rig, &["escape"]);
     assert!(rig.asked().is_empty(), "a cancel adds nothing");
+    confirm(rig, &["enter"]);
+    assert!(rig.asked().is_empty(), "Enter on a new question is Cancel");
     let add = |rig: &mut Rig| {
-        confirm(rig, "enter");
+        confirm(rig, &["tab", "enter"]);
         let added = rig.asked().into_iter().find_map(|c| match c {
             Command::AddProject { path, reply, .. } => Some((path, reply)),
             _ => None,
@@ -655,8 +680,12 @@ fn new_project_running(rig: &mut Rig) {
         frame["workspaceId"], "w2",
         "the folder's, not the other device's nor a worktree listed first"
     );
-    assert_eq!(frame["expectedPath"], "/new", "the folder confirmed");
-    assert_eq!(frame["command"], "'claude' '--model' 'x' 'go'");
+    assert_eq!(
+        frame["requestId"],
+        asked_id.borrow().as_str(),
+        "the question's own request"
+    );
+    assert_eq!(frame["argv"], json!(["claude", "--model", "x", "go"]));
     reply.send(Ok(json!({"sessionId": "run1"}))).unwrap();
     rig.draw();
     assert_ne!(

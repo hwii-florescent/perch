@@ -26,12 +26,12 @@ fn open_agent_terminal(
     view_id: &str,
     cols: u16,
     rows: u16,
-    run_command: Option<&str>,
+    run_launch: Option<&[String]>,
     expected_incarnation: Option<&str>,
 ) -> anyhow::Result<()> {
     let _operation = state.app.agent_operation_lock.lock().unwrap();
     anyhow::ensure!(
-        run_command.is_none() || expected_incarnation.is_none(),
+        run_launch.is_none() || expected_incarnation.is_none(),
         "Run requires a new terminal"
     );
     anyhow::ensure!(
@@ -114,12 +114,12 @@ fn open_agent_terminal(
             );
         }
         let mut extra = Vec::new();
-        if let Some(command) = run_command {
+        if let Some(launch) = run_launch {
             anyhow::ensure!(
                 provider_id == crate::agent_fleet::TERMINAL_PROVIDER && live.is_none(),
                 "Run requires a new terminal"
             );
-            extra.push(command.to_owned());
+            extra.extend_from_slice(launch);
         }
         let mut resume = true;
         let mut provider_session_id = live
@@ -202,10 +202,12 @@ fn open_agent_terminal(
         state.app.db.set_cli_provider(session_id, provider_id)?;
         // A terminal tab is named "Terminal", not after its first command.
         if provider_id == crate::agent_fleet::TERMINAL_PROVIDER
-            && (run_command.is_some() || row.cli_provider_id.as_deref() != Some(provider_id))
+            && (run_launch.is_some() || row.cli_provider_id.as_deref() != Some(provider_id))
         {
-            let title = run_command
-                .map(|command| format!("Run: {}", command.chars().take(60).collect::<String>()));
+            let title = run_launch.map(|launch| {
+                let program = crate::agent_runtime::run_launch_program(launch).join(" ");
+                format!("Run: {}", program.chars().take(60).collect::<String>())
+            });
             state
                 .app
                 .db
@@ -718,30 +720,230 @@ pub(super) fn check_run_command(command: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The folder the person confirmed is the one Run uses: a workspace whose path changed after the
-/// question (a linked worktree moved) is refused, never run somewhere else. `None`: an older
-/// client that names no folder.
-fn check_run_folder(path: &str, confirmed: Option<&str>) -> anyhow::Result<()> {
-    if let Some(confirmed) = confirmed {
-        anyhow::ensure!(
-            path == confirmed,
-            "The workspace is now at {} (you confirmed {}); nothing ran",
-            crate::visible_text::visible(path),
-            crate::visible_text::visible(confirmed)
-        );
+use crate::agent_runtime::RunProgram;
+
+/// A Run's program as the wire names it.
+trait RunWire: Sized {
+    fn from_wire(command: Option<String>, argv: Option<Vec<String>>) -> anyhow::Result<Self>;
+    fn wire(&self) -> (Option<String>, Option<Vec<String>>);
+}
+
+impl RunWire for RunProgram {
+    /// Exactly one of `command` and `argv`, checked: nothing hidden (`check_run_command` for
+    /// each line or argument), at most what the launch passes on.
+    fn from_wire(command: Option<String>, argv: Option<Vec<String>>) -> anyhow::Result<Self> {
+        match (command.filter(|c| !c.is_empty()), argv) {
+            (Some(command), None) => {
+                check_run_command(&command)?;
+                Ok(Self::Shell(command))
+            }
+            (None, Some(argv)) => {
+                anyhow::ensure!(
+                    !argv.is_empty()
+                        && argv.len() <= RUN_MAX_ARGUMENTS
+                        && argv.iter().all(|arg| {
+                            !arg.is_empty()
+                                && arg.len() <= 4096
+                                && !arg.chars().any(crate::visible_text::is_hidden)
+                        }),
+                    "Use a program and at most {RUN_MAX_ARGUMENTS} arguments, each of 1–4096 bytes \
+                     without control or invisible formatting characters"
+                );
+                Ok(Self::Argv(argv))
+            }
+            _ => anyhow::bail!("Run takes a command or an argv, not both or neither"),
+        }
     }
+
+    fn wire(&self) -> (Option<String>, Option<Vec<String>>) {
+        match self {
+            Self::Shell(command) => (Some(command.clone()), None),
+            Self::Argv(argv) => (None, Some(argv.clone())),
+        }
+    }
+}
+
+/// Arguments a typed Run may pass: the launch adds its own three (`agent_runtime::run_launch`).
+const RUN_MAX_ARGUMENTS: usize = crate::agent_fleet::MAX_FIXED_ARGUMENTS - 3;
+/// Questions one connection may have waiting; asking another drops the oldest, which then runs
+/// nothing.
+const RUN_MAX_WAITING: usize = 16;
+
+/// A folder as Run checks it: its real path (links resolved) and which directory it is. A folder
+/// moved away and another made at the same path, or a link put in its place, is not the same one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunFolder {
+    pub path: String,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+impl RunFolder {
+    pub(crate) fn of(path: &str) -> anyhow::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let real = std::fs::canonicalize(path)
+            .map_err(|_| anyhow::anyhow!("The workspace folder is unavailable"))?;
+        let meta = std::fs::metadata(&real)?;
+        anyhow::ensure!(meta.is_dir(), "The workspace folder is unavailable");
+        Ok(Self {
+            path: real
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("The workspace folder's name is not text"))?
+                .to_owned(),
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
+    }
+}
+
+/// One Run the core holds for the person to confirm: what the question showed, for one request id
+/// of one connection. Confirming takes it, so it runs at most once; a request id it was not asked
+/// for never inherits it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunApproval {
+    /// The workspace asked about; none when asked before its project was added (`project.new`),
+    /// when any workspace of this host at `folder` may run it.
+    pub workspace_id: Option<String>,
+    pub folder: RunFolder,
+    pub program: RunProgram,
+}
+
+/// A connection's waiting Run questions, oldest first.
+#[derive(Default)]
+pub(super) struct RunAsks(std::collections::VecDeque<(String, RunApproval)>);
+
+impl RunAsks {
+    fn hold(&mut self, request_id: String, approval: RunApproval) {
+        self.0.retain(|(id, _)| *id != request_id);
+        if self.0.len() >= RUN_MAX_WAITING {
+            self.0.pop_front();
+        }
+        self.0.push_back((request_id, approval));
+    }
+
+    fn take(&mut self, request_id: &str) -> Option<RunApproval> {
+        let at = self.0.iter().position(|(id, _)| id == request_id)?;
+        self.0.remove(at).map(|(_, approval)| approval)
+    }
+}
+
+/// Whether `approval` may run `program` in workspace `workspace_id`, whose folder is `now`: the
+/// same program, the workspace asked about (or, asked by folder, one at it), and the very folder
+/// confirmed. Anything else runs nothing.
+fn check_run_approval(
+    approval: &RunApproval,
+    workspace_id: &str,
+    program: &RunProgram,
+    now: &RunFolder,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        approval.program == *program,
+        "This is not the command you confirmed; nothing ran"
+    );
+    anyhow::ensure!(
+        approval
+            .workspace_id
+            .as_deref()
+            .is_none_or(|asked| asked == workspace_id),
+        "This is not the workspace you confirmed; nothing ran"
+    );
+    anyhow::ensure!(
+        *now == approval.folder,
+        "The workspace folder is not the one you confirmed ({}); nothing ran",
+        crate::visible_text::visible(&approval.folder.path)
+    );
     Ok(())
 }
 
+/// `workspace.run.ask`: resolve what would run (a local workspace's real folder, or the folder a
+/// project is about to be added at), hold it for this connection under `request_id` and answer with
+/// exactly that, for the question to show. Nothing runs here.
 #[allow(clippy::too_many_arguments)]
-/// Confirmed Run has its own correlated, durably one-shot admission. It does
-/// not use the uncorrelated session.create UI path or write to an existing PTY.
+pub(super) fn handle_workspace_run_ask(
+    state: &Arc<ConnState>,
+    request_id: String,
+    workspace_id: Option<String>,
+    folder: Option<String>,
+    host_id: Option<String>,
+    command: Option<String>,
+    argv: Option<Vec<String>>,
+) {
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let result = (|| -> anyhow::Result<ServerMessage> {
+            anyhow::ensure!(
+                Uuid::parse_str(&request_id).is_ok(),
+                "Run requires a UUID request id"
+            );
+            let program = RunProgram::from_wire(command, argv)?;
+            anyhow::ensure!(
+                host_id
+                    .as_deref()
+                    .is_none_or(|host| host.is_empty() || host == "local"),
+                "Run in an owned terminal is not supported on remote hosts yet"
+            );
+            let folder = match (&workspace_id, folder) {
+                (Some(workspace_id), None) => {
+                    let workspace = {
+                        let _foundation = state.app.foundation_lock.lock().unwrap();
+                        state.app.db.resolve_workspace(workspace_id)?
+                    };
+                    anyhow::ensure!(
+                        workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
+                        "Run in an owned terminal is not supported on remote hosts yet"
+                    );
+                    RunFolder::of(&workspace.path)?
+                }
+                (None, Some(folder)) => {
+                    RunFolder::of(&crate::db::canonical_path_for_host("local", &folder))?
+                }
+                _ => anyhow::bail!("Run asks about a workspace or a folder, not both or neither"),
+            };
+            let (command, argv) = program.wire();
+            let asked = ServerMessage::WorkspaceRunAsked {
+                request_id: request_id.clone(),
+                host_id: "local".into(),
+                workspace_id: workspace_id.clone(),
+                folder: folder.path.clone(),
+                command,
+                argv,
+            };
+            state.run_asks.lock().unwrap().hold(
+                request_id.clone(),
+                RunApproval {
+                    workspace_id,
+                    folder,
+                    program,
+                },
+            );
+            Ok(asked)
+        })();
+        match result {
+            Ok(asked) => {
+                let _ = state.out_tx.send(asked);
+            }
+            Err(error) => fail(
+                &state.out_tx,
+                request_id,
+                "workspace_run_failed",
+                format!("{error}. Nothing was asked or run."),
+                false,
+            ),
+        }
+    });
+}
+
+/// `workspace.run`: the person confirmed the Run this connection asked as `request_id`. It runs
+/// that approval once (taken first, so a refusal below still uses it up), only with the program
+/// asked and in the very folder confirmed; the launch checks the folder again where the program
+/// starts (`agent_runtime::run_launch`). Confirmed Run has its own correlated, durably one-shot
+/// admission. It does not use the uncorrelated session.create UI path or write to an existing PTY.
 pub(super) fn handle_workspace_run(
     state: &Arc<ConnState>,
     request_id: String,
     workspace_id: String,
     command: String,
-    expected_path: Option<String>,
+    argv: Option<Vec<String>>,
 ) {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
@@ -750,7 +952,12 @@ pub(super) fn handle_workspace_run(
                 Uuid::parse_str(&request_id).is_ok(),
                 "Run requires a UUID request id"
             );
-            check_run_command(&command)?;
+            let approval = state.run_asks.lock().unwrap().take(&request_id).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "This Run was not asked through Perch's question, or was answered already; nothing ran"
+                )
+            })?;
+            let program = RunProgram::from_wire(Some(command), argv)?;
             let session_id = format!("{}{request_id}", super::session::RUN_SESSION_PREFIX);
             let cwd = {
                 let _foundation = state.app.foundation_lock.lock().unwrap();
@@ -759,13 +966,19 @@ pub(super) fn handle_workspace_run(
                     workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
                     "Run in an owned terminal is not supported on remote hosts yet"
                 );
-                check_run_folder(&workspace.path, expected_path.as_deref())?;
-                anyhow::ensure!(
-                    Path::new(&workspace.path).is_dir(),
-                    "The workspace folder is unavailable"
-                );
+                check_run_approval(
+                    &approval,
+                    &workspace_id,
+                    &program,
+                    &RunFolder::of(&workspace.path)?,
+                )?;
                 anyhow::ensure!(state.app.db.claim_workspace_run(&request_id)?, "This Run request was already admitted. Check its terminal; it will not be run again.");
-                session::create_workspace_session(&state.app.db, &session_id, &workspace)?
+                let cwd = approval.folder.path.clone();
+                state
+                    .app
+                    .db
+                    .create_session_in_workspace(&session_id, &workspace, &cwd)?;
+                cwd
             };
             // Even if opening fails, keep the session discoverable; never delete
             // bookkeeping or silently retry after an uncertain start.
@@ -776,6 +989,11 @@ pub(super) fn handle_workspace_run(
             state.app.db.mark_cli_activity(&session_id)?;
             session::insert_runtime(&state, &session_id, &cwd);
             notify_session_updated(&state.app, &session_id);
+            let launch = crate::agent_runtime::run_launch(
+                &approval.folder.path,
+                approval.folder.ino,
+                &approval.program,
+            );
             let opened = open_agent_terminal(
                 &state,
                 &request_id,
@@ -784,7 +1002,7 @@ pub(super) fn handle_workspace_run(
                 &request_id,
                 80,
                 24,
-                Some(&command),
+                Some(&launch),
                 None,
             );
             // Creation is not a permanent viewer. The new tab attaches through
@@ -1504,7 +1722,9 @@ pub(super) fn handle_terminal_kill(
 
 #[cfg(test)]
 mod tests {
-    use super::{check_run_command, check_run_folder};
+    use super::{
+        check_run_approval, check_run_command, RunApproval, RunAsks, RunFolder, RunProgram, RunWire,
+    };
 
     #[test]
     fn run_refuses_a_command_that_hides_characters() {
@@ -1519,15 +1739,80 @@ mod tests {
         ] {
             assert!(check_run_command(hidden).is_err(), "{hidden:?}");
         }
+        let argv = |parts: &[&str]| {
+            RunProgram::from_wire(None, Some(parts.iter().map(|p| p.to_string()).collect()))
+        };
+        assert!(argv(&["claude", "fix it's bug"]).is_ok());
+        assert!(
+            argv(&["sh", "-c", "a\u{202E}b"]).is_err(),
+            "hidden in an argument"
+        );
+        assert!(argv(&[]).is_err() && argv(&["sh", ""]).is_err());
+        assert!(RunProgram::from_wire(Some("ls".into()), Some(vec!["ls".into()])).is_err());
+        assert!(RunProgram::from_wire(None, None).is_err());
+    }
+
+    fn approval(workspace: Option<&str>, folder: &RunFolder) -> RunApproval {
+        RunApproval {
+            workspace_id: workspace.map(str::to_owned),
+            folder: folder.clone(),
+            program: RunProgram::Shell("make".into()),
+        }
     }
 
     #[test]
-    fn run_refuses_a_folder_other_than_the_confirmed_one() {
-        assert!(check_run_folder("/repo", Some("/repo")).is_ok());
-        assert!(check_run_folder("/repo", None).is_ok());
-        let moved = check_run_folder("/elsewhere", Some("/repo"))
+    fn one_approval_runs_once_for_the_request_it_was_asked_as() {
+        let folder = RunFolder::of(&std::env::temp_dir().to_string_lossy()).unwrap();
+        let mut asks = RunAsks::default();
+        asks.hold("a".into(), approval(Some("w"), &folder));
+        // A replacement question has its own id: it never inherits another's approval.
+        assert!(asks.take("b").is_none());
+        assert!(asks.take("a").is_some());
+        assert!(
+            asks.take("a").is_none(),
+            "an answered question runs nothing again"
+        );
+        for n in 0..20 {
+            asks.hold(format!("q{n}"), approval(Some("w"), &folder));
+        }
+        assert!(
+            asks.take("q0").is_none(),
+            "the oldest of too many waiting is dropped"
+        );
+        assert!(asks.take("q19").is_some());
+    }
+
+    #[test]
+    fn run_refuses_anything_but_the_confirmed_program_workspace_and_folder() {
+        let root = std::env::temp_dir().join(format!("perch-run-approval-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("repo")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        let repo = root.join("repo").to_string_lossy().into_owned();
+        let asked = RunFolder::of(&repo).unwrap();
+        let make = RunProgram::Shell("make".into());
+        assert!(check_run_approval(&approval(Some("w"), &asked), "w", &make, &asked).is_ok());
+        // Asked by folder (project.new): any workspace at it may run it.
+        assert!(check_run_approval(&approval(None, &asked), "new", &make, &asked).is_ok());
+        let other = RunProgram::Shell("make install".into());
+        assert!(check_run_approval(&approval(Some("w"), &asked), "w", &other, &asked).is_err());
+        assert!(check_run_approval(&approval(Some("w"), &asked), "v", &make, &asked).is_err());
+        // The checkout moved away and another folder took its path: same string, other folder.
+        std::fs::rename(root.join("repo"), root.join("moved")).unwrap();
+        std::fs::create_dir(root.join("repo")).unwrap();
+        let replaced = RunFolder::of(&repo).unwrap();
+        assert_eq!(replaced.path, asked.path);
+        let error = check_run_approval(&approval(Some("w"), &asked), "w", &make, &replaced)
             .unwrap_err()
             .to_string();
-        assert!(moved.contains("nothing ran"), "{moved}");
+        assert!(error.contains("nothing ran"), "{error}");
+        // A link in its place leads elsewhere.
+        std::fs::remove_dir(root.join("repo")).unwrap();
+        std::os::unix::fs::symlink(root.join("other"), root.join("repo")).unwrap();
+        let linked = RunFolder::of(&repo).unwrap();
+        assert!(check_run_approval(&approval(Some("w"), &asked), "w", &make, &linked).is_err());
+        std::fs::remove_file(root.join("repo")).unwrap();
+        assert!(RunFolder::of(&repo).is_err(), "a folder that is gone");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

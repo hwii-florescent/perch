@@ -529,14 +529,28 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             files,
             session_order,
         ),
+        ClientMessage::WorkspaceRunAsk {
+            request_id,
+            workspace_id,
+            folder,
+            host_id,
+            command,
+            argv,
+        } => terminal::handle_workspace_run_ask(
+            state,
+            request_id,
+            workspace_id,
+            folder,
+            host_id,
+            command,
+            argv,
+        ),
         ClientMessage::WorkspaceRun {
             request_id,
             workspace_id,
             command,
-            expected_path,
-        } => {
-            terminal::handle_workspace_run(state, request_id, workspace_id, command, expected_path)
-        }
+            argv,
+        } => terminal::handle_workspace_run(state, request_id, workspace_id, command, argv),
         ClientMessage::AgentTerminalOpen {
             request_id,
             session_id,

@@ -804,7 +804,7 @@ export interface SessionSummary {
   projectId?: string;
   /** Stable durable workspace association, absent for old remote peers. */
   workspaceId?: string;
-  /** A Run terminal's process (`workspace.run.v1`): `running` only while the lifecycle confirms it, `exited` only on a
+  /** A Run terminal's process (`workspace.run.v2`): `running` only while the lifecycle confirms it, `exited` only on a
    * confirmed exit, `unknown` otherwise. Absent for other sessions and older cores. */
   runState?: "running" | "exited" | "unknown";
 }
@@ -1317,15 +1317,38 @@ export interface ViewerPresentationMessage {
   presentation: ViewerPresentation;
 }
 
-/** Explicit confirmed launch, never PTY input. Local-only; `workspace.run.v1`. */
+/** Ask the core to hold one Run for the person to confirm (`workspace.run.v2`); it answers `workspace.run.asked` with
+ * exactly what it will run. `workspaceId`, or before a project is added `folder` on `hostId`. Exactly one of
+ * `command` (one line of shell source) and `argv` (a program and its arguments, run by no shell). */
+export interface WorkspaceRunAskMessage {
+  type: "workspace.run.ask";
+  /** UUID; the same id confirms it (`workspace.run`). */
+  requestId: string;
+  workspaceId?: string;
+  folder?: string;
+  hostId?: string;
+  command?: string;
+  argv?: string[];
+}
+/** What a `workspace.run.ask` will run once confirmed: the host, the real folder, the command or argv. */
+export interface WorkspaceRunAskedMessage {
+  type: "workspace.run.asked";
+  requestId: string;
+  hostId: string;
+  workspaceId?: string;
+  folder: string;
+  command?: string;
+  argv?: string[];
+}
+/** The person confirmed the Run asked as `requestId` (`workspace.run.v2`): the core runs that approval once, in a new
+ * owned terminal, only while the workspace is at the confirmed folder. Never PTY input. */
 export interface WorkspaceRunMessage {
   type: "workspace.run";
   /** UUID; the core durably refuses to execute the same request twice. */
   requestId: string;
   workspaceId: string;
-  command: string;
-  /** The folder the person confirmed; the core refuses the run when the workspace is not there now. */
-  expectedPath?: string;
+  command?: string;
+  argv?: string[];
 }
 export interface WorkspaceRunStartedMessage {
   type: "workspace.run.started";
@@ -2920,6 +2943,7 @@ export type ClientMessage =
   | UsageGetMessage
   | UsageRedeemResetMessage
   | FsTreeMessage
+  | WorkspaceRunAskMessage
   | WorkspaceRunMessage
   | FsSearchMessage
   | FsExtractMessage
@@ -3970,6 +3994,7 @@ export interface WorkspaceFocusResponseMessage {
 
 export type ServerMessage =
   | ContextPreviewResultMessage
+  | WorkspaceRunAskedMessage
   | WorkspaceRunStartedMessage
   | SessionCreatedMessage
   | SessionListResponseMessage

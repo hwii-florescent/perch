@@ -13,14 +13,19 @@ const fake = {
 vi.mock("./ws", () => ({ socket: fake }));
 vi.mock("./store", () => ({ usePerchStore: { getState: () => ({
   workspaces: [{ id: "w", hostId: "local" }, { id: "remote", hostId: "other" }, { id: "far", hostId: "box" }],
-  serverInfo: { capabilities: ["workspace.run.v1"] }, workspaceCapabilitiesByHost: { box: ["workspace.run.v1"] },
+  serverInfo: { capabilities: ["workspace.run.v2"] }, workspaceCapabilitiesByHost: { box: ["workspace.run.v2"], other: ["workspace.run.v1"] },
+  hosts: [{ id: "box", name: "devbox" }],
 }) } }));
-const { runInWorkspace } = await import("./runs");
+const { runConfirmed, askRun } = await import("./runs");
+/** A question the core answered for `hostId`; the confirmation reuses its request id. */
+let n = 0;
+const asked = (hostId: string) => ({ requestId: `q${++n}`, hostId, host: hostId, folder: "/repo", command: "printf hello" });
+const runInWorkspace = (workspaceId: string, command: string) => runConfirmed({ ...asked(workspaceId === "far" ? "box" : workspaceId === "remote" ? "other" : "local"), command }, workspaceId);
 beforeEach(() => { vi.useFakeTimers(); sent.length = 0; handlers.clear(); connections.clear(); fake.connected = true; });
 afterEach(() => vi.useRealTimers());
 it("correlates its response and removes listeners", async () => {
   const result = runInWorkspace("w", "printf hello");
-  expect(sent[0]).toMatchObject({ type: "workspace.run", workspaceId: "w", command: "printf hello" });
+  expect(sent[0]).toMatchObject({ type: "workspace.run", requestId: expect.stringMatching(/^q/), workspaceId: "w", command: "printf hello" });
   for (const fn of handlers) fn({ type: "workspace.run.started", requestId: sent[0].requestId, sessionId: "s" } as ServerMessage);
   expect(await result).toBe("s"); expect(handlers.size + connections.size).toBe(0);
 });
@@ -74,4 +79,22 @@ it("never queues or retries on a drop, timeout or unsupported remote", async () 
   fake.connected = false;
   await expect(runInWorkspace("w", "echo nope")).rejects.toThrow("connected");
   expect(sent).toHaveLength(2);
+});
+
+it("asks the core and shows what it answered; a core that cannot hold the question is never asked", async () => {
+  const deliver = (message: Record<string, unknown>) => { for (const fn of [...handlers]) fn(message as unknown as ServerMessage); };
+  const question = askRun({ workspaceId: "far" }, { argv: ["claude", "hi"] });
+  expect(sent[0]).toMatchObject({ type: "workspace.run.ask", workspaceId: "far", argv: ["claude", "hi"] });
+  deliver({ type: "workspace.run.asked", requestId: "other", hostId: "box", folder: "/x", command: "rm -rf ~" });
+  deliver({ type: "workspace.run.asked", requestId: sent[0].requestId, hostId: "box", workspaceId: "far", folder: "/srv/repo", argv: ["claude", "hi"] });
+  await expect(question).resolves.toMatchObject({ requestId: sent[0].requestId, hostId: "box", host: "devbox", folder: "/srv/repo", argv: ["claude", "hi"] });
+  const folder = askRun({ hostId: "local", folder: "~/p" }, { command: "make" });
+  expect(sent[1]).toMatchObject({ type: "workspace.run.ask", folder: "~/p", command: "make" });
+  expect(sent[1]).not.toHaveProperty("hostId");
+  deliver({ type: "error", requestId: sent[1].requestId, message: "The workspace folder is unavailable. Nothing was asked or run." });
+  await expect(folder).rejects.toThrow("Nothing was asked");
+  // "other" advertises no workspace.run.v2: a .v1 core runs any workspace.run, so it is not asked at all.
+  await expect(askRun({ workspaceId: "remote" }, { command: "make" })).rejects.toThrow("nothing was asked");
+  expect(sent).toHaveLength(2);
+  expect(handlers.size + connections.size).toBe(0);
 });

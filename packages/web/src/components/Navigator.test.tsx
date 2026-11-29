@@ -8,7 +8,28 @@ import { useWorkspaceFilesStore } from "../filesystemStore";
 import { useFileTabs } from "../fileTabs";
 const run = vi.hoisted(() => vi.fn());
 const save = vi.hoisted(() => vi.fn());
-vi.mock("../runs", async (real) => ({ ...(await real<typeof import("../runs")>()), runTarget: (target: { workspaceId: string; command: string }) => run(target.workspaceId, target.command), saveProjectCommands: save }));
+/** The core: it answers a Run question with the workspace's folder (as it would resolve it), and a confirmation with
+ * what `run` (the test's) resolves or rejects. */
+const core = vi.hoisted(() => {
+  const handlers = new Set<(m: unknown) => void>();
+  const deliver = (message: Record<string, unknown>) => { for (const fn of [...handlers]) fn(message); };
+  return { handlers, deliver, socket: {
+    connected: true,
+    send: (frame: Record<string, unknown>) => {
+      const { type, requestId, workspaceId, command } = frame as Record<string, string>;
+      void Promise.resolve().then(async () => {
+        const { usePerchStore } = await import("../store");
+        const workspace = usePerchStore.getState().workspaces.find((w) => w.id === workspaceId);
+        if (type === "workspace.run.ask") deliver({ type: "workspace.run.asked", requestId, hostId: workspace?.hostId, workspaceId, folder: workspace?.path, command });
+        if (type === "workspace.run") Promise.resolve(run(workspaceId, command)).then((sessionId) => deliver({ type: "workspace.run.started", requestId, sessionId: sessionId ?? "run-x" }), (error: Error) => deliver({ type: "error", requestId, message: error.message }));
+      });
+    },
+    onMessage: (fn: (m: unknown) => void) => { handlers.add(fn); return () => handlers.delete(fn); },
+    onConnectionChange: () => () => {},
+  } };
+});
+vi.mock("../ws", () => ({ socket: new Proxy(core.socket as Record<string | symbol, unknown>, { get: (socket, key) => (key in socket ? socket[key] : () => () => {}) }) }));
+vi.mock("../runs", async (real) => ({ ...(await real<typeof import("../runs")>()), saveProjectCommands: save }));
 import { RunConfirm, personal } from "./RunConfirm";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,10 +71,10 @@ it("debounces within the selected workspace, ignores stale results and opens a f
   expect(close).toHaveBeenCalledOnce();
 });
 it("asks Perch's Run question about the frozen target; cancelling creates nothing and keeps the Navigator", async () => {
-  await act(async () => usePerchStore.setState({ serverInfo: { capabilities: ["fs.search", "workspace.run.v1"] } as never }));
+  await act(async () => usePerchStore.setState({ serverInfo: { capabilities: ["fs.search", "workspace.run.v2"] } as never }));
   type("> printf hello");
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  await act(async () => {});
+  await settle();
   expect(text("run-confirm-host")).toBe("This computer");
   expect(text("run-confirm-folder")).toBe("/project");
   expect(text("run-confirm-command")).toBe("printf hello");
@@ -63,14 +84,16 @@ it("asks Perch's Run question about the frozen target; cancelling creates nothin
   expect(close).not.toHaveBeenCalled();
   expect(document.querySelector('[data-testid="navigator"]')).not.toBeNull();
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  await act(async () => {});
+  await settle();
   await act(async () => usePerchStore.setState({ activeWorkspaceId: "other", workspaces: [{ id: "w", hostId: "local", path: "/project" }, { id: "other", hostId: "local", path: "/other" }] as never }));
   let fail!: (error: Error) => void;
   run.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
-  // One Enter answers the question; the Navigator beneath does not hear it, so nothing is asked again.
+  // The question opens on Cancel; Tab to Run, then one Enter answers it and the Navigator beneath does not hear it,
+  // so nothing is asked again.
+  act(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
   act(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  await act(async () => {});
+  await settle();
   expect(run).toHaveBeenCalledExactlyOnceWith("w", "printf hello");
   await act(async () => fail(new Error("unknown outcome")));
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("unknown outcome");
@@ -78,13 +101,13 @@ it("asks Perch's Run question about the frozen target; cancelling creates nothin
 it("names a remote workspace's host in the Run confirmation and runs there only once accepted", async () => {
   await act(async () => usePerchStore.setState({
     activeHostId: "box", activeWorkspaceId: "r", workspaces: [{ id: "r", hostId: "box", path: "/srv/app" }] as never,
-    hosts: [{ id: "box", name: "devbox" }] as never, workspaceCapabilitiesByHost: { box: ["workspace.run.v1"] },
+    hosts: [{ id: "box", name: "devbox" }] as never, workspaceCapabilitiesByHost: { box: ["workspace.run.v2"] },
   }));
   await act(async () => root.render(<><Navigator open={false} onClose={close} /><RunConfirm /></>));
   await act(async () => root.render(<><Navigator open onClose={close} /><RunConfirm /></>));
   type("> make");
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  await act(async () => {});
+  await settle();
   expect(text("run-confirm-host")).toBe("devbox");
   expect(text("run-confirm-folder")).toBe("/srv/app");
   expect(text("run-confirm-command")).toBe("make");
@@ -103,6 +126,7 @@ it("cancels pending debounce on close and never searches an older peer", async (
   await act(async () => { vi.advanceTimersByTime(500); });
   expect(search).not.toHaveBeenCalled();
 });
+const settle = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
 const reopen = async () => { await act(async () => root.render(<><Navigator open={false} onClose={close} /><RunConfirm /></>)); await act(async () => root.render(<><Navigator open onClose={close} /><RunConfirm /></>)); };
 const enter = () => act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
 const text = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent;
@@ -133,7 +157,7 @@ it("keeps the target it opened with when the focused workspace changes", async (
 
 it("offers the project's saved commands after >, confirms before running one, and saves or forgets the typed one", async () => {
   await act(async () => usePerchStore.setState({
-    serverInfo: { capabilities: ["fs.search", "workspace.run.v1", "project.commands.v1"] } as never,
+    serverInfo: { capabilities: ["fs.search", "workspace.run.v2", "project.commands.v1"] } as never,
     workspaces: [{ id: "w", projectId: "p", hostId: "local", path: "/project" }] as never,
     workspaceProjects: [{ id: "p", settings: { commands: ["npm test", "cargo build"] } }] as never,
   }));
@@ -143,7 +167,7 @@ it("offers the project's saved commands after >, confirms before running one, an
   expect(text("navigator-command-saved:npm test")).toContain("Run npm test");
   expect(text("navigator-command-saved:cargo build")).toContain("Run cargo build");
   enter();
-  await act(async () => {});
+  await settle();
   expect(text("run-confirm-command")).toBe("npm test");
   expect(run).not.toHaveBeenCalled();
   await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="run-confirm-cancel"]')!.click());
@@ -164,7 +188,7 @@ it("offers the project's saved commands after >, confirms before running one, an
 
 it("shows each Run terminal as running, exited or unknown only as the core confirms", async () => {
   await act(async () => usePerchStore.setState({
-    serverInfo: { capabilities: ["fs.search", "workspace.run.v1"] } as never,
+    serverInfo: { capabilities: ["fs.search", "workspace.run.v2"] } as never,
     sessions: [session("run-live", { runState: "running" }), session("run-done", { runState: "exited" }), session("run-lost", { runState: "unknown" }), session("shell")] as never,
   }));
   expect(document.querySelector('[data-testid="navigator-run-state-shell"]')).toBeNull();

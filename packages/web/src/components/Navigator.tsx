@@ -38,7 +38,7 @@ export function Navigator({ open, onClose }: NavigatorProps) {
   const supportsSearch = usePerchStore((s) => (workspace?.hostId === "local" ? s.serverInfo?.capabilities : s.workspaceCapabilitiesByHost[workspace?.hostId ?? ""])?.includes("fs.search") === true);
   const search = useWorkspaceFilesStore((s) => workspace ? s.searches[workspace.id] : undefined);
   // Run goes to the workspace's own host, when that host owns runs (a remote one relays them through `runtime.relay.v1`).
-  const supportsRun = usePerchStore((s) => (workspace?.hostId === "local" ? s.serverInfo?.capabilities : s.workspaceCapabilitiesByHost[workspace?.hostId ?? ""])?.includes("workspace.run.v1") === true);
+  const supportsRun = usePerchStore((s) => (workspace?.hostId === "local" ? s.serverInfo?.capabilities : s.workspaceCapabilitiesByHost[workspace?.hostId ?? ""])?.includes("workspace.run.v2") === true);
   const hostName = usePerchStore((s) => (!workspace || workspace.hostId === "local" ? undefined : s.hosts.find((host) => host.id === workspace.hostId)?.name ?? workspace.hostId));
   const supportsRecent = usePerchStore((s) => (workspace?.hostId === "local" ? s.serverInfo?.capabilities : s.workspaceCapabilitiesByHost[workspace?.hostId ?? ""])?.includes("fs.search.recent.v1") === true);
   const supportsSavedCommands = usePerchStore((s) => workspace?.hostId === "local" && s.serverInfo?.capabilities?.includes("project.commands.v1") === true);

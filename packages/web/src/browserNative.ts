@@ -43,7 +43,7 @@ export const browserAddressDrafts = new Map<string, {
   value: string; start: number | null; end: number | null; direction: "forward" | "backward" | "none" | null;
 }>();
 
-export const BROWSER_COVERS = '[role="dialog"], [role="menu"], [role="listbox"], .pane-context-menu__item, [data-testid="settings-modal"]';
+export const BROWSER_COVERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .pane-context-menu__item, [data-testid="settings-modal"]';
 
 // Main-document inputs (including dialogs/address bars) must own the native responder too.
 // Keep the page's return target while a temporary cover owns input. Explicit activation

@@ -2322,6 +2322,9 @@ struct ConnState {
     /// Mod formats this page said it loads in its last `mods.list` (`accepts`); empty for an older
     /// page, which is then never shown a package (`mods::state_message`).
     mod_formats: Mutex<Vec<String>>,
+    /// The Run questions this connection asked and the person has not answered
+    /// (`workspace.run.ask`); confirming one takes it.
+    run_asks: Mutex<terminal::RunAsks>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2501,6 +2504,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         released_agent_views: Mutex::new(std::collections::VecDeque::new()),
         agent_input_leases: Mutex::new(HashMap::new()),
         mod_formats: Mutex::new(Vec::new()),
+        run_asks: Mutex::new(Default::default()),
     });
 
     // Subscribed before the snapshots below are read: a change made between the
@@ -2843,7 +2847,9 @@ fn foundation_capabilities() -> Vec<String> {
         // only attach, stops are correlated and checked; see the remote-runtime design.
         "runtime.relay.v1",
         "fs.content.v1",
-        "workspace.run.v1",
+        // Run asks the core first and runs only what it held for that request
+        // (`workspace.run.ask`); `.v1` cores ran any `workspace.run` they were sent.
+        "workspace.run.v2",
         "project.commands.v1",
         "terminal.sharedInput",
         "upload.scp.v1",

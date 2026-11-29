@@ -301,12 +301,13 @@ test.describe("Remote-owned runtimes", () => {
     await page.keyboard.press(process.platform === "darwin" ? "Meta+p" : "Control+Shift+p");
     await page.getByTestId("navigator-input").fill("> echo run-ok");
     await page.getByTestId("navigator-input").press("Enter");
-    const dialog = page.getByRole("dialog").filter({ hasText: "Run in a new terminal?" });
-    await expect(dialog).toContainText(`Host: ${HOST}`);
+    const dialog = page.getByRole("alertdialog").filter({ hasText: "Run in a new terminal?" });
+    await expect(dialog).toContainText(HOST);
     await dialog.getByRole("button", { name: "Run", exact: true }).click();
     await expect.poll(() => sent.some((message) => message.type === "workspace.run"), { timeout: 15000 }).toBe(true);
     const request = sent.find((message) => message.type === "workspace.run")!;
     expect(request).toMatchObject({ workspaceId, command: "echo run-ok" });
+    expect(sent.find((message) => message.type === "workspace.run.ask")).toMatchObject({ requestId: request.requestId, workspaceId, command: "echo run-ok" });
     const runSession = `run-${request.requestId}`;
     await expect.poll(() => page.evaluate(() => (window as unknown as { usePerchStore: { getState(): { sessionId: string | null } } }).usePerchStore.getState().sessionId), { timeout: 15000 }).toBe(runSession);
     await expect(view().locator(".xterm-rows")).toContainText("run-ok", { timeout: 30000 });
@@ -315,7 +316,8 @@ test.describe("Remote-owned runtimes", () => {
     try {
       const resent = await peer.ask("workspace.run", { requestId: request.requestId, workspaceId, command: "echo run-ok" });
       expect(resent.type).toBe("error");
-      expect(resent.message).toContain("already admitted");
+      // Only the browser that asked can answer its question, and only once.
+      expect(resent.message).toContain("nothing ran");
       // Resuming a session its host owns (a tab switch, a reload) views it there; the hub never mints one in its place.
       peer.send({ type: "session.resume", sessionId: runSession });
       expect((await peer.wait((reply) => reply.type === "session.created")).sessionId).toBe(runSession);

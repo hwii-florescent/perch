@@ -39,6 +39,11 @@ try {
   assert(workspace);
   const requestId = randomUUID();
   const command = "printf '%s' 'quoted $HOME ; spaces' >> run-count; exit 7";
+  // The core holds what it will run for the question (host, real folder, command); only that request runs it.
+  send({ type: "workspace.run.ask", requestId, workspaceId: workspace.id, command });
+  await until(() => messages.some((m) => m.requestId === requestId && m.type === "workspace.run.asked"));
+  const asked = messages.find((m) => m.requestId === requestId && m.type === "workspace.run.asked");
+  assert.deepEqual([asked.hostId, asked.folder, asked.command], ["local", fs.realpathSync(project), command]);
   const run = { type: "workspace.run", requestId, workspaceId: workspace.id, command };
   send(run);
   await until(() => messages.some((m) => m.requestId === requestId && m.type === "workspace.run.started"));
@@ -47,7 +52,7 @@ try {
   assert.equal(fs.readFileSync(path.join(project, "run-count"), "utf8"), "quoted $HOME ; spaces");
   send(run); // lost acknowledgement / duplicate command: must not execute again
   await until(() => messages.some((m) => m.requestId === requestId && m.type === "error"));
-  assert.match(messages.find((m) => m.requestId === requestId && m.type === "error").message, /already admitted/);
+  assert.match(messages.find((m) => m.requestId === requestId && m.type === "error").message, /nothing ran/);
   const viewId = randomUUID();
   send({ type: "agent.terminal.open", requestId: viewId, viewId, sessionId, providerId: "terminal", cols: 80, rows: 24 });
   await until(() => messages.some((m) => m.requestId === viewId && m.type === "agent.terminal.opened"));

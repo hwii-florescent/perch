@@ -470,7 +470,7 @@ pub struct SessionSummary {
     /// deliver or discard) or `refuse`. Absent means it accepts them. Older peers omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbound_mode: Option<String>,
-    /// What is confirmed of a Run terminal's process (`workspace.run.v1`); absent for any other session
+    /// What is confirmed of a Run terminal's process (`workspace.run.v2`); absent for any other session
     /// and from older peers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_state: Option<RunState>,
@@ -1877,17 +1877,41 @@ pub enum ClientMessage {
         session_order: Vec<String>,
     },
 
-    /// Explicit confirmed command in a NEW local owned terminal (`workspace.run.v1`).
-    /// A UUID request id is a durable one-shot launch admission, never a retry.
+    /// Ask the core to hold one Run for the person to confirm (`workspace.run.v2`): the core
+    /// resolves the host, the real folder and the program, keeps them as this connection's approval
+    /// for `request_id` and answers `workspace.run.asked` with exactly what it will run, for the
+    /// question to show. Nothing runs until `workspace.run` confirms that request id.
+    /// `workspace_id`: the workspace to run in; or, before a project is added (`project.new`),
+    /// `folder` on `host_id`. Exactly one of `command` (one line of shell source) and `argv`
+    /// (a program and its arguments, run as they are by no shell).
+    #[serde(rename = "workspace.run.ask", rename_all = "camelCase")]
+    WorkspaceRunAsk {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        argv: Option<Vec<String>>,
+    },
+
+    /// The person confirmed the Run asked as `request_id` (`workspace.run.v2`): the core runs that
+    /// approval once, in a NEW local owned terminal, and only when the workspace is still at the
+    /// confirmed folder and `command`/`argv` are the ones asked. A request id never asked, or
+    /// already answered, runs nothing. A UUID request id is a durable one-shot launch admission,
+    /// never a retry.
     #[serde(rename = "workspace.run", rename_all = "camelCase")]
     WorkspaceRun {
         request_id: String,
         workspace_id: String,
+        #[serde(default)]
         command: String,
-        /// The folder the person confirmed; the core refuses the run when the workspace is not
-        /// there now. Absent from older clients, which are not checked.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_path: Option<String>,
+        argv: Option<Vec<String>>,
     },
 
     /// Observe the host-owned provider process. A view release never stops it.
@@ -3447,6 +3471,21 @@ pub enum ServerMessage {
         request_id: String,
         code: String,
         expires_in_ms: i64,
+    },
+
+    /// What a `workspace.run.ask` will run once confirmed, as the core resolved it: the host, the
+    /// real folder (links resolved) and the command or argv. The question shows exactly this.
+    #[serde(rename = "workspace.run.asked", rename_all = "camelCase")]
+    WorkspaceRunAsked {
+        request_id: String,
+        host_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace_id: Option<String>,
+        folder: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        argv: Option<Vec<String>>,
     },
 
     #[serde(rename = "workspace.run.started", rename_all = "camelCase")]
