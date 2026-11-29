@@ -288,6 +288,41 @@ it("desktop: a chat's `~/` link names the home folder's file for the tab and Fin
   expect(finder()).toHaveLength(1);
 });
 
+it("desktop: a local link a viewer opens takes focus, and Enter or Space opens it as its click does, Cmd included", async () => {
+  const { WorkspaceMarkdownPreview, ChatMarkdown, tabs, finder, settle, reset } = await desktopViews();
+  const key = async (anchor: Element, key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    act(() => { anchor.dispatchEvent(event); });
+    await settle();
+    expect(event.defaultPrevented).toBe(true);
+  };
+  const check = async () => {
+    const [file, folder, web, inert] = Array.from(host.querySelectorAll("a"));
+    for (const anchor of [file!, folder!]) {
+      expect(anchor.hasAttribute("href")).toBe(false);
+      expect([anchor.getAttribute("tabindex"), anchor.getAttribute("role")]).toEqual(["0", "link"]);
+    }
+    // A web link keeps its native `href` and Enter; a link that opens nothing takes no tab stop.
+    expect(web!.getAttribute("href")).toBe("https://example.com/");
+    expect(inert!.hasAttribute("tabindex")).toBe(false);
+    await key(file!, "Enter");
+    expect(tabs.getState().tabs).toEqual([{ workspaceId: "w", path: "docs/a.md" }]);
+    reset();
+    await key(file!, " ", { metaKey: true });
+    expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/docs/a.md" }]]);
+    expect(tabs.getState().tabs).toEqual([]);
+    reset();
+    await key(folder!, " ");
+    expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/w/docs/pics" }]]);
+    reset();
+  };
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="w" path="docs/README.md" content="[file](./a.md) [folder](./pics/) [web](https://example.com/) [js](javascript:alert(1))" local />));
+  await check();
+  await act(async () => root.render(<ChatMarkdown text="[file](docs/a.md) [folder](docs/pics/) [web](https://example.com/) [js](javascript:alert(1))" fileLinks={{ workspaceId: "w", hostId: "local" }} />));
+  await settle();
+  await check();
+});
+
 const renderAsset = (file: FileMetadata, workspaceId = "w") => act(() => root.render(<WorkspaceFileAsset workspaceId={workspaceId} metadata={file} />));
 const picture = metadata("pics/a.png", { mediaType: "image/png" });
 const loaded = (width: number, height: number) => {

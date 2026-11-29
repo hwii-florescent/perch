@@ -115,6 +115,23 @@ export function localDocumentLink(href: string): string | null {
  * folder, a file in no workspace, or Cmd/Ctrl+click in Finder, which launches nothing. Desktop app only. `href` is a
  * terminal's `file:` URL, or a document's or chat's link as written (`localDocumentLink`) with `base`, the absolute
  * folder it is relative to. */
+/** A local link a viewer opens on click is an anchor without `href` (its target is inert data), so it would take no focus
+ * and no key: it gets a tab stop and the link role, and `clickLinkOnKey` gives Enter and Space its click. */
+export function focusableLink(anchor: Element): void {
+  anchor.setAttribute("tabindex", "0");
+  anchor.setAttribute("role", "link");
+}
+
+/** Enter or Space on a focused local link (`focusableLink`) does what its click does, Cmd/Ctrl included. A web link
+ * keeps its native Enter. */
+export function clickLinkOnKey(event: Pick<KeyboardEvent, "key" | "target" | "metaKey" | "ctrlKey" | "preventDefault">): void {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const anchor = event.target as Element;
+  if (!anchor.matches?.("a:not([href])")) return;
+  event.preventDefault();
+  anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: event.metaKey, ctrlKey: event.ctrlKey }));
+}
+
 export async function openLocalFileLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, href: string, base?: string): Promise<void> {
   // The core names the one file, decoded once, for the workspace choice, Finder and the tab alike.
   const path = await tauriInvoke?.("file_link_path", { href, base }).catch(() => null);

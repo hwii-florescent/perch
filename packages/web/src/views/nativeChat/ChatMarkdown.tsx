@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
 import { splitMarkdown } from "../../markdown";
-import { localDocumentLink, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
+import { clickLinkOnKey, focusableLink, localDocumentLink, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
 import { usePerchStore } from "../../store";
 import { workspaceRecord } from "../../terminalScope";
 import { cn } from "../../lib/cn";
@@ -42,9 +42,18 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     requestFileLinks(workspaceId, hostId, targets).then((links) => { if (current) setFiles(new Map(links.map((link) => [link.href, link]))); }, () => {});
     return () => { current = false; };
   }, [html, workspaceId, hostId, streaming]);
+  /** The workspace folder a local link that is no file of it is resolved against on this computer (the desktop app's
+   * terminal route), or null where it opens nothing. */
+  const localBase = (href: string) => {
+    const workspace = workspaceId ? workspaceRecord(usePerchStore.getState(), workspaceId) : undefined;
+    return tauriInvoke && hostId === "local" && workspace?.hostId === "local" && couldBeFile(href) && localDocumentLink(href) ? workspace.path : null;
+  };
   useEffect(() => {
     for (const anchor of Array.from(body.current?.querySelectorAll("a[href], a[data-href]") ?? [])) {
-      const link = files.get(anchorTarget(anchor));
+      const href = anchorTarget(anchor);
+      const link = files.get(href);
+      // Every local link a click opens takes focus and keys too.
+      if (!anchor.hasAttribute("href") && (link || localBase(href) !== null)) focusableLink(anchor);
       if (!link) continue;
       anchor.classList.add(...FILE_LINK.split(" "));
       anchor.setAttribute("data-file-path", link.path);
@@ -63,13 +72,13 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     const link = files.get(href);
     if (link) return void openFileLink(event, workspaceId, hostId, link).then(setLinkError);
     // Not a file of the workspace (a folder, a file elsewhere): on this computer, the terminal's route.
-    const workspace = workspaceRecord(usePerchStore.getState(), workspaceId);
-    if (tauriInvoke && hostId === "local" && workspace?.hostId === "local" && localDocumentLink(href)) void openLocalFileLink(event, href, workspace.path);
+    const base = localBase(href);
+    if (base !== null) void openLocalFileLink(event, href, base);
   };
   // A middle click or other auxiliary press on a link opens nothing either.
   const aux = (event: MouseEvent<HTMLDivElement>) => { if ((event.target as Element).closest?.("a")) event.preventDefault(); };
   return <>
-    <div ref={body} onClick={open} onAuxClick={aux} className="message__markdown whitespace-normal" data-testid="chat-markdown">
+    <div ref={body} onClick={open} onAuxClick={aux} onKeyDown={clickLinkOnKey} className="message__markdown whitespace-normal" data-testid="chat-markdown">
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
         const ui = segment.lang === "perch-ui" ? parseUi(segment.text) : null;
