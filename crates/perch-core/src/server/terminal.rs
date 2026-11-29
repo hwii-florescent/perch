@@ -1240,6 +1240,23 @@ pub(super) fn handle_terminal_resize(
     }
 }
 
+/// Kill on an agent's terminal, by the viewer holding its input lease (`stop`). A bot's lead stops as its bot's
+/// Stop does (`bots::stop_from_terminal`: its lock, its whole process group confirmed gone, its children kept on
+/// a stop that is not); any other lead through `sub_sessions::stop_lead`. Blocking.
+pub(super) fn kill_agent<E: std::fmt::Debug>(
+    app: &AppState,
+    key: &AgentKey,
+    stop_sub_sessions: bool,
+    stop: impl FnOnce() -> Result<(), E>,
+) -> Result<(), String> {
+    if let Some(outcome) = super::bots::stop_from_terminal(app, &key.session_id, stop_sub_sessions)
+    {
+        return outcome;
+    }
+    super::sub_sessions::stop_lead(app, key, stop_sub_sessions, stop);
+    Ok(())
+}
+
 pub(super) fn handle_terminal_kill(
     state: &Arc<ConnState>,
     raw_text: &str,
@@ -1261,9 +1278,11 @@ pub(super) fn handle_terminal_kill(
         if let Some(lease) = lease {
             let app = state.app.clone();
             tokio::task::spawn_blocking(move || {
-                super::sub_sessions::stop_lead(&app, &key, stop_sub_sessions, || {
+                if let Err(error) = kill_agent(&app, &key, stop_sub_sessions, || {
                     app.agent_runtime.stop(&key, &lease, now_millis())
-                });
+                }) {
+                    tracing::warn!(%error, "a Kill was not confirmed");
+                }
             });
         }
         return;

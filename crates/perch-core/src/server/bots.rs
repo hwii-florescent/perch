@@ -1357,6 +1357,30 @@ pub(super) fn handle_stop(
     });
 }
 
+/// Kill on the terminal of a bot's lead (the person holding its input lease: `terminal::kill_agent`): the bot's own
+/// Stop, under its lock, so a helper its agent left running keeps the lead and its children as Settings > Bots'
+/// Stop does. `None` when the session leads no bot; a lookup that fails is an error, never the generic stop.
+pub(super) fn stop_from_terminal(
+    app: &AppState,
+    session_id: &str,
+    close_children: bool,
+) -> Option<Result<(), String>> {
+    let id = match app.db.bot_for_lead(session_id) {
+        Ok(found) => found?.id,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    let lock = bot_lock(app, &id);
+    let _held = lock.lock().unwrap();
+    // Read again under the lock: a Start or Delete may have changed the bot meanwhile.
+    match app.db.bot(&id) {
+        Ok(Some(bot)) if bot.lead_session_id.as_deref() == Some(session_id) => {
+            Some(stop(app, &bot, close_children))
+        }
+        Ok(_) => None,
+        Err(error) => Some(Err(error.to_string())),
+    }
+}
+
 /// Stop the bot's lead, confirmed; the caller holds the bot's lock. This is the close guard of a
 /// lead (`session::delete_session`): with `close_children` its live sub-sessions are stopped too,
 /// even when the lead had already stopped, and `Ok` means every stop was confirmed. One that is not
@@ -3953,6 +3977,47 @@ mod tests {
         });
         super::super::session::delete_session(&app, &lead, false).unwrap();
         assert!(core.db.get_session(&lead).unwrap().is_none());
+        crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Kill on a bot lead's terminal asks for the proof Settings' Stop does: while a process its agent started still
+    /// runs, the Kill is not confirmed and the lead stays the bot's; once that ends, it goes ahead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_kill_on_a_bots_terminal_waits_for_its_whole_group() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Killed", "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let terminal = std::sync::Mutex::new(String::new());
+        let lead = start_with(&app, &id, |app, launch| {
+            *terminal.lock().unwrap() = leave_a_helper(app, launch, 3);
+            Ok(())
+        })
+        .unwrap();
+        let terminal = terminal.lock().unwrap().clone();
+        let bot = core.db.bot(&id).unwrap().unwrap();
+        wait_until("the leader exits", || state_of(&app, &bot) == "stopped");
+        let key = key_of(&app, &lead, "claude").unwrap();
+        // The viewer's own stop would confirm at once: the leader is gone.
+        let refused =
+            super::super::terminal::kill_agent(&app, &key, false, || Ok::<(), ()>(())).unwrap_err();
+        assert!(refused.contains("still running"), "{refused}");
+        assert_eq!(
+            core.db
+                .bot(&id)
+                .unwrap()
+                .unwrap()
+                .lead_session_id
+                .as_deref(),
+            Some(lead.as_str())
+        );
+        wait_until("the helper ends", || {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
+        });
+        super::super::terminal::kill_agent(&app, &key, false, || Ok::<(), ()>(())).unwrap();
         crate::daemon::terminate(&terminal);
         let _ = std::fs::remove_dir_all(&core.root);
     }
