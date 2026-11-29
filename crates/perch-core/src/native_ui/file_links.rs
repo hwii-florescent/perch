@@ -24,12 +24,15 @@ pub struct Location {
 }
 
 /// A link target once routed: the chat opens files itself and leaves web links to the browser.
+/// A file's `path_text` is decoded and literal: its `:line:column` suffix was read off before
+/// decoding, so an escaped colon (`notes%3A12`) stays part of the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Web(String),
     File {
         path_text: String,
         line: Option<u32>,
+        column: Option<u32>,
     },
     None,
 }
@@ -102,7 +105,11 @@ fn can_keep_trailing_separator(path_text: &str) -> bool {
 
 /// Orca `parseExplicitFileLinkTarget`, for an agent-authored href.
 pub fn parse_explicit_target(value: &str, allow_relative_directory: bool) -> Option<Location> {
-    let parsed = parse_location(value)?;
+    explicit_target(parse_location(value)?, allow_relative_directory)
+}
+
+/// [`parse_explicit_target`] of a location already read: a path that may name a file or folder.
+fn explicit_target(parsed: Location, allow_relative_directory: bool) -> Option<Location> {
     let has_location = parsed.line.is_some() || parsed.column.is_some();
     let text = parsed.path_text.as_str();
     if text
@@ -239,7 +246,8 @@ fn strip_query_and_hash(value: &str) -> (&str, Option<u32>) {
     (path_text, parse_line_fragment(hash))
 }
 
-/// A `file:` URL's path on this machine and its `#L12` fragment (Orca `fileUriToFilesystemPath`).
+/// A `file:` URL's path on this machine, still percent-encoded, and its `#L12` fragment (Orca
+/// `fileUriToFilesystemPath`).
 fn file_uri(text: &str) -> Option<(String, Option<u32>)> {
     let rest = text.get(5..)?;
     let (rest, fragment) = rest.split_once('#').unwrap_or((rest, ""));
@@ -255,7 +263,23 @@ fn file_uri(text: &str) -> Option<(String, Option<u32>)> {
     if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
         return None;
     }
-    Some((percent_decode(&path)?, parse_line_fragment(fragment)))
+    Some((path, parse_line_fragment(fragment)))
+}
+
+/// The file `raw` (a link's path, still percent-encoded) names: its `:line:column` read off first,
+/// then the path decoded, so an escaped `:` is a character of the name, never a location.
+fn file_route(raw: &str, fragment_line: Option<u32>) -> Route {
+    let Some(location) = parse_location(raw) else {
+        return Route::None;
+    };
+    match percent_decode(&location.path_text) {
+        Some(path_text) if !path_text.is_empty() => Route::File {
+            path_text,
+            line: location.line.or(fragment_line),
+            column: location.column,
+        },
+        _ => Route::None,
+    }
 }
 
 /// Orca `routeNativeChatHref`.
@@ -274,8 +298,8 @@ pub fn route_href(href: &str) -> Route {
     }
     if pattern(&FILE_URI, r"(?i)^file:").is_match(trimmed) {
         return match file_uri(trimmed) {
-            Some((path_text, line)) if !path_text.is_empty() => Route::File { path_text, line },
-            _ => Route::None,
+            Some((path, line)) => file_route(&path, line),
+            None => Route::None,
         };
     }
     if !pattern(
@@ -288,27 +312,40 @@ pub fn route_href(href: &str) -> Route {
         return Route::None;
     }
     let (path_text, line) = strip_query_and_hash(trimmed);
-    let decoded = percent_decode(path_text).unwrap_or_else(|| path_text.to_string());
-    if decoded.is_empty() {
-        Route::None
-    } else {
-        Route::File {
-            path_text: decoded,
-            line,
-        }
+    // A bare path with a stray `%` is still that path: only a well-formed escape is decoded.
+    match file_route(path_text, line) {
+        Route::None if percent_decode(path_text).is_none() => match parse_location(path_text) {
+            Some(location) => Route::File {
+                path_text: location.path_text,
+                line: location.line.or(line),
+                column: location.column,
+            },
+            None => Route::None,
+        },
+        route => route,
     }
 }
 
 /// The file a link names, as an absolute path: Orca `resolveNativeChatFileLink`. `cwd` is the
 /// workspace root and `home` the user's home directory, for `~/` links.
 pub fn resolve_link(href: &str, cwd: &str, home: Option<&str>) -> Option<Resolved> {
-    let Route::File { path_text, line } = route_href(href) else {
+    let Route::File {
+        path_text,
+        line,
+        column,
+    } = route_href(href)
+    else {
         return None;
     };
-    let target = parse_explicit_target(&path_text, true)?;
-    let mut resolved = resolve_target(&target, cwd, home)?;
-    resolved.line = resolved.line.or(line);
-    Some(resolved)
+    let target = explicit_target(
+        Location {
+            path_text,
+            line,
+            column,
+        },
+        true,
+    )?;
+    resolve_target(&target, cwd, home)
 }
 
 #[cfg(test)]
@@ -316,9 +353,14 @@ mod tests {
     use super::*;
 
     fn file(path_text: &str, line: Option<u32>) -> Route {
+        located(path_text, line, None)
+    }
+
+    fn located(path_text: &str, line: Option<u32>, column: Option<u32>) -> Route {
         Route::File {
             path_text: path_text.to_string(),
             line,
+            column,
         }
     }
 
@@ -415,8 +457,11 @@ mod tests {
 
     #[test]
     fn a_bare_file_name_with_a_line_is_a_file_not_a_scheme() {
-        assert_eq!(route_href("README.md:5"), file("README.md:5", None));
-        assert_eq!(route_href("App.tsx:12:3"), file("App.tsx:12:3", None));
+        assert_eq!(route_href("README.md:5"), file("README.md", Some(5)));
+        assert_eq!(
+            route_href("App.tsx:12:3"),
+            located("App.tsx", Some(12), Some(3))
+        );
         assert_eq!(route_href("localhost:3000"), Route::None);
     }
 
@@ -472,6 +517,21 @@ mod tests {
             at("/work/repo/a b.md", None, None)
         );
         assert_eq!(resolve("~/notes.md"), at("/home/me/notes.md", None, None));
+        // An escaped colon is part of the name; a plain one is a location.
+        assert_eq!(
+            resolve("file:///work/repo/notes%3A12"),
+            at("/work/repo/notes:12", None, None)
+        );
+        assert_eq!(
+            resolve("file:///work/repo/notes%3A12:3"),
+            at("/work/repo/notes:12", Some(3), None)
+        );
+        assert_eq!(
+            resolve("file:///work/repo/notes:12"),
+            at("/work/repo/notes", Some(12), None)
+        );
+        assert_eq!(resolve("notes%3A12"), at("/work/repo/notes:12", None, None));
+        assert_eq!(resolve("100%.md"), at("/work/repo/100%.md", None, None));
         assert_eq!(resolve("https://example.com"), None);
         assert_eq!(resolve("#top"), None);
     }

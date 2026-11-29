@@ -1738,6 +1738,8 @@ mod link_tests {
             "a",
             "q?.md",
             "café.md",
+            "notes",
+            "notes:12",
         ] {
             std::fs::write(docs.join(name), name).unwrap();
         }
@@ -1771,6 +1773,18 @@ mod link_tests {
                 "my docs/a#b.md",
                 Some(7),
             ),
+            // Two neighbours: an escaped colon names `notes:12`; a plain one is line 12 of `notes`.
+            (
+                format!("file://{real}/my%20docs/notes%3A12"),
+                "my docs/notes:12",
+                None,
+            ),
+            (
+                format!("file://{real}/my%20docs/notes:12"),
+                "my docs/notes",
+                Some(12),
+            ),
+            ("my%20docs/notes%3A12:4".into(), "my docs/notes:12", Some(4)),
             (
                 format!("file://localhost{real}/my%20docs/caf%C3%A9.md"),
                 "my docs/café.md",
