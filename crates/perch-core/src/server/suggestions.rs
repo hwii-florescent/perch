@@ -1586,6 +1586,7 @@ mod tests {
                 posting: None,
                 allowlist: Vec::new(),
                 sources: Vec::new(),
+                instructions_file: None,
             })
             .unwrap()
         };
@@ -1664,6 +1665,7 @@ mod tests {
             posting: None,
             allowlist: Vec::new(),
             sources: Vec::new(),
+            instructions_file: None,
         })
         .unwrap();
         let id = run.db.save_bot(&bot).unwrap();
@@ -1733,6 +1735,7 @@ mod tests {
             posting: None,
             allowlist: Vec::new(),
             sources: Vec::new(),
+            instructions_file: None,
         })
         .unwrap();
         let id = run.db.save_bot(&bot).unwrap();
@@ -1839,6 +1842,7 @@ mod tests {
             posting: None,
             allowlist: Vec::new(),
             sources: Vec::new(),
+            instructions_file: None,
         })
         .unwrap();
         let id = run.db.save_bot(&bot).unwrap();

@@ -256,6 +256,7 @@ fn row_of(row: &rusqlite::Row) -> rusqlite::Result<BotRow> {
             posting: Some(row.get(8)?),
             allowlist: serde_json::from_str::<Vec<BotAllowEntry>>(&allowlist).unwrap_or_default(),
             sources: serde_json::from_str::<Vec<BotSource>>(&sources).unwrap_or_default(),
+            instructions_file: None,
         },
         id,
         slug: row.get(6)?,
@@ -1491,6 +1492,7 @@ mod tests {
             effort: None,
             approval: Some("start".into()),
             posting: None,
+            instructions_file: None,
             allowlist: vec![BotAllowEntry {
                 source: "telegram".into(),
                 user_id: "42".into(),

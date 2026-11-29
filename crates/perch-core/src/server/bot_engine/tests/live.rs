@@ -195,6 +195,7 @@ fn draft_of(project: &str, id: Option<&str>, kinds: &[&str]) -> BotDraft {
         effort: None,
         approval: None,
         posting: None,
+        instructions_file: None,
         allowlist: kinds
             .iter()
             .map(|kind| BotAllowEntry {

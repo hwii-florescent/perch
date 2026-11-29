@@ -692,6 +692,7 @@ fn a_bot_takes_only_the_github_settings_it_knows_and_never_repeats_a_value() {
             kind: KIND.into(),
             config: Some(config),
         }],
+        instructions_file: None,
     };
     let kept = crate::bots::validate(bot(json!({
         "repositories": ["octo/app", "octo/site.github.io"],
@@ -819,6 +820,7 @@ fn a_sender_is_their_account_id_so_a_renamed_login_keeps_its_place_and_a_reused_
             kind: KIND.into(),
             config: None,
         }],
+        instructions_file: None,
     };
     let at = "2026-11-22T10:00:00Z";
     let renamed = comment(40, at, "@perch-bot hi", &person("alice-new", 11));

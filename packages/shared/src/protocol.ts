@@ -1722,6 +1722,8 @@ export interface BotDraft {
   posting?: string;
   allowlist?: BotAllowEntry[];
   sources?: BotSource[];
+  /** An older client's Instructions file, which a core with bot homes no longer reads: a draft with one is refused. Never sent by this client. */
+  instructionsFile?: string;
 }
 
 /** Whether one secret of a bot's source is kept. The value never leaves the core. */

@@ -137,6 +137,7 @@ fn draft(project: &str, posting: &str) -> BotDraft {
         effort: None,
         approval: None,
         posting: Some(posting.into()),
+        instructions_file: None,
         allowlist: vec![BotAllowEntry {
             source: "fake".into(),
             user_id: "42".into(),

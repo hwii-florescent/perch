@@ -91,7 +91,17 @@ fn has_control(text: &str) -> bool {
 }
 
 /// The draft as it may be kept: trimmed, defaults filled, or why not.
+/// Why a draft naming an Instructions file (an older client's form) is refused.
+pub const LEGACY_INSTRUCTIONS: &str = "This Perch no longer reads a bot's instructions file, so that change was not saved. Update Perch on this device, then choose the bot's soul with Import... in Settings > Bots.";
+
 pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
+    if draft
+        .instructions_file
+        .as_deref()
+        .is_some_and(|file| !file.trim().is_empty())
+    {
+        return Err(LEGACY_INSTRUCTIONS.into());
+    }
     let name = draft.name.trim().to_string();
     if name.is_empty() {
         return Err("A bot needs a name.".into());
@@ -214,6 +224,7 @@ pub fn validate(draft: BotDraft) -> Result<BotDraft, String> {
         posting: Some(posting),
         allowlist,
         sources,
+        instructions_file: None,
     })
 }
 
@@ -405,6 +416,7 @@ mod tests {
             effort: None,
             approval: None,
             posting: None,
+            instructions_file: None,
             allowlist: vec![
                 BotAllowEntry {
                     source: "telegram".into(),

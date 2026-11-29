@@ -382,6 +382,7 @@ mod tests {
                 posting: None,
                 allowlist: Vec::new(),
                 sources: Vec::new(),
+                instructions_file: None,
             })
             .unwrap();
         let key = memory::bot_key(&db.bot(&id).unwrap().unwrap().slug);

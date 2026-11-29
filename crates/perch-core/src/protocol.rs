@@ -557,6 +557,10 @@ pub struct BotDraft {
     pub allowlist: Vec<BotAllowEntry>,
     #[serde(default)]
     pub sources: Vec<BotSource>,
+    /// An older client's Instructions file, which this core no longer reads: a draft with one is refused, so the
+    /// edit is not dropped unseen (a bot's soul is chosen with Import... instead). Never sent.
+    #[serde(default, skip_serializing)]
+    pub instructions_file: Option<String>,
 }
 
 /// Whether one secret of a bot's source is kept. The value itself never leaves the core.

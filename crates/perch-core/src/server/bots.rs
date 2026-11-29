@@ -2306,6 +2306,7 @@ mod tests {
             posting: None,
             allowlist: Vec::new(),
             sources: Vec::new(),
+            instructions_file: None,
         })
         .unwrap();
         let id = core.db.save_bot(&kept).unwrap();
@@ -3399,6 +3400,38 @@ mod tests {
             .map(soul)
             .iter()
             .any(|s| s.contains("SENTINEL")));
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// An older client's form still has an Instructions file field, which this core no longer reads: a Save that
+    /// sets one is refused and changes nothing, so the edit is never dropped unseen; its other Saves go ahead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_older_clients_instructions_file_edit_is_refused_not_dropped() {
+        let mut core = core().await;
+        let refused = core
+            .save(json!({"name": "Old", "agent": "claude", "instructionsFile": "BOT.md"}))
+            .await;
+        assert_eq!(
+            refused["error"],
+            crate::bots::LEGACY_INSTRUCTIONS,
+            "{refused}"
+        );
+        assert_eq!(refused["saved"], Value::Null);
+        assert!(core.db.bots().unwrap().is_empty(), "nothing saved");
+        let saved = core
+            .save(json!({"name": "Old", "agent": "claude", "instructionsFile": ""}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let refused = core
+            .save(json!({"id": id, "name": "Renamed", "agent": "claude", "instructionsFile": "BOT.md"}))
+            .await;
+        assert_eq!(
+            refused["error"],
+            crate::bots::LEGACY_INSTRUCTIONS,
+            "{refused}"
+        );
+        assert_eq!(core.db.bot(&id).unwrap().unwrap().bot.name, "Old");
+        assert!(core.db.bots_with_instructions_file().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
