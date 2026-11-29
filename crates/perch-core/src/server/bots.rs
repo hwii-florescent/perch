@@ -3485,6 +3485,43 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
+    /// A bot's home is no Workspace a client focuses or Runs a command in, though its chat still attaches to its lead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_home_is_neither_focused_nor_run_in() {
+        let mut core = core().await;
+        let id = core
+            .save(json!({"name": "Homebody", "agent": "claude"}))
+            .await["saved"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let app = super::super::booted_state(core.address);
+        let home = ensure_home(&app, &app.db.bot(&id).unwrap().unwrap()).unwrap();
+        let refused = core
+            .ask(
+                json!({"type": "workspace.focus", "requestId": "focus", "workspaceId": home.id}),
+                "error",
+            )
+            .await;
+        assert_eq!(refused["code"], "workspace_not_found", "{refused}");
+        let run = Uuid::new_v4().to_string();
+        let refused = core
+            .ask(
+                json!({"type": "workspace.run", "requestId": run, "workspaceId": home.id, "command": "true"}),
+                "error",
+            )
+            .await;
+        assert_eq!(refused["code"], "workspace_run_failed", "{refused}");
+        assert!(
+            core.db
+                .get_session(&format!("run-{run}"))
+                .unwrap()
+                .is_none(),
+            "no session was made in the home"
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
     /// A lead whose agent exited on its own, replaced by a Start after its bot changed agent, leaves no copy of its launch
     /// text behind.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

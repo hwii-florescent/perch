@@ -643,6 +643,10 @@ pub(super) fn handle_workspace_run(
                     "Run in an owned terminal is not supported on remote hosts yet"
                 );
                 anyhow::ensure!(
+                    super::workspace::in_listed_project(&state.app, &workspace),
+                    "That folder is a bot's home, not a Project"
+                );
+                anyhow::ensure!(
                     Path::new(&workspace.path).is_dir(),
                     "The workspace folder is unavailable"
                 );

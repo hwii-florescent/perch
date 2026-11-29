@@ -78,6 +78,16 @@ pub(super) fn listed(app: &AppState, project: &crate::db::ProjectRow) -> bool {
     !super::bots::is_bots_project(app, project)
 }
 
+/// Whether `workspace` is in a Project a client lists ([`listed`]). A bot's home is not: no ordinary focus, Run or
+/// session goes there (DECISIONS 2026-11-26); its chat attaches to its lead by session, not by Workspace.
+pub(super) fn in_listed_project(app: &AppState, workspace: &crate::db::WorkspaceRow) -> bool {
+    app.db
+        .get_project(&workspace.project_id)
+        .ok()
+        .flatten()
+        .is_some_and(|project| listed(app, &project))
+}
+
 pub(super) fn project_to_wire(row: crate::db::ProjectRow) -> ProjectSummary {
     ProjectSummary {
         quickchat: super::session::is_quickchat_project(&row),
@@ -1317,7 +1327,9 @@ pub(super) fn handle_workspace_focus(
     workspace_id: String,
 ) {
     let _foundation_guard = state.app.foundation_lock.lock().unwrap();
-    let Some(workspace) = local_workspace(&state.app, &workspace_id) else {
+    let Some(workspace) = local_workspace(&state.app, &workspace_id)
+        .filter(|workspace| in_listed_project(&state.app, workspace))
+    else {
         fail(
             &state.out_tx,
             request_id,

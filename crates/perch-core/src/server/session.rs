@@ -634,15 +634,7 @@ pub(super) fn handle_session_create(
             .db
             .listed_workspace_at("local", &cwd)
             .map(|found| {
-                found.filter(|workspace| {
-                    state
-                        .app
-                        .db
-                        .get_project(&workspace.project_id)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|project| super::workspace::listed(&state.app, &project))
-                })
+                found.filter(|workspace| super::workspace::in_listed_project(&state.app, workspace))
             });
         if !matches!(listed, Ok(Some(_))) || !std::path::Path::new(&cwd).is_dir() {
             let _ = state.out_tx.send(ServerMessage::Error {
