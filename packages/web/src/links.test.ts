@@ -87,10 +87,12 @@ describe("terminal links", () => {
 
   it("desktop: a local file link opens in its workspace's file tab; a folder, a file in no workspace or Cmd+click in Finder; never its default app or a browser tab", async () => {
     vi.resetModules();
-    const invoke = vi.fn().mockResolvedValue(undefined);
+    // The desktop's `file_link_path` is the core's resolver; this one decodes a `file:` URL's path once, as it does.
+    const invoke = vi.fn(async (command: string, args?: { href?: string }) => (command === "file_link_path" ? (args!.href!.startsWith("file:///") ? decodeURIComponent(args!.href!.slice(7).split("#")[0]!) : null) : undefined));
+    const finder = () => invoke.mock.calls.filter(([command]) => command !== "file_link_path");
     (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
     // The core's resolver (`fs.links`): only a file inside the workspace resolves; a folder does not.
-    const resolve = vi.fn(async (_workspace: string, _host: string, [path]: string[]) => (path === "/p/src/index.html" ? [{ href: path, path: "src/index.html" }] : []));
+    const resolve = vi.fn(async (_workspace: string, _host: string, [href]: string[]) => (href === "file:///p/src/index.html" ? [{ href, path: "src/index.html" }] : []));
     vi.doMock("./views/nativeChat/fileLinks", async (real) => ({ ...(await real<typeof import("./views/nativeChat/fileLinks")>()), requestFileLinks: resolve }));
     const links = await import("./links");
     const { useFileTabs: tabs } = await import("./fileTabs");
@@ -103,22 +105,29 @@ describe("terminal links", () => {
     // An HTML page in a workspace opens in its file tab, whatever workspace is focused: shown, never run.
     links.openTerminalLink(plain, "file:///p/src/index.html", "local");
     await settle();
-    expect(resolve).toHaveBeenCalledExactlyOnceWith("w1", "local", ["/p/src/index.html"]);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("w1", "local", ["file:///p/src/index.html"]);
     expect(tabs.getState().tabs).toEqual([{ workspaceId: "w1", path: "src/index.html" }]);
-    expect(invoke).not.toHaveBeenCalled();
+    expect(finder()).toEqual([]);
     // The innermost workspace is asked; what does not resolve to a file there (a folder) is shown in Finder.
     links.openTerminalLink(plain, "/p/wt/docs", "local");
     await settle();
-    expect(resolve).toHaveBeenLastCalledWith("w2", "local", ["/p/wt/docs"]);
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("reveal_in_finder", { path: "/p/wt/docs" });
+    expect(resolve).toHaveBeenLastCalledWith("w2", "local", ["file:///p/wt/docs"]);
+    expect(finder()).toEqual([["reveal_in_finder", { path: "/p/wt/docs" }]]);
     // A file in no workspace, and Cmd/Ctrl+click, go to Finder without asking.
     resolve.mockClear(); invoke.mockClear();
     links.openTerminalLink(plain, "/tmp/perch-separator-study/tray.png", "local");
     links.openTerminalLink(cmd, "file:///p/src/a%20b.png", "local");
     await settle();
     expect(resolve).not.toHaveBeenCalled();
-    expect(invoke.mock.calls).toEqual([["reveal_in_finder", { path: "/tmp/perch-separator-study/tray.png" }], ["reveal_in_finder", { path: "/p/src/a b.png" }]]);
+    expect(finder()).toEqual([["reveal_in_finder", { path: "/tmp/perch-separator-study/tray.png" }], ["reveal_in_finder", { path: "/p/src/a b.png" }]]);
     expect(tabs.getState().tabs).toHaveLength(1);
+    // A bare path names its file literally: `%`, `#` and spaces are its name. The core decodes the one href once, and
+    // the click and Finder name the same file.
+    resolve.mockClear(); invoke.mockClear();
+    links.openTerminalLink(plain, "/p/notes%20v2 #1.md", "local");
+    await settle();
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("w1", "local", ["file:///p/notes%2520v2%20%231.md"]);
+    expect(finder()).toEqual([["reveal_in_finder", { path: "/p/notes%20v2 #1.md" }]]);
     // Another computer's link names no file here; a protocol-relative or foreign-host one is no local file.
     invoke.mockClear();
     for (const origin of ["box", undefined]) {
@@ -128,13 +137,13 @@ describe("terminal links", () => {
     links.openTerminalLink(plain, "//evil.example/x", "local");
     links.openTerminalLink(plain, "file://evil.example/x", "local");
     await settle();
-    expect(invoke).not.toHaveBeenCalled();
+    expect(finder()).toEqual([]);
     expect(tabs.getState().tabs).toHaveLength(1);
     // The OS browser gets only http(s), whoever asks.
     for (const url of ["javascript:alert(1)", "file:///tmp/a.png", "vscode://x", "x-apple.systempreferences:"]) links.openExternal(url);
-    expect(invoke).not.toHaveBeenCalled();
+    expect(finder()).toEqual([]);
     links.openExternal("https://example.com/");
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("open_external", { url: "https://example.com/" });
+    expect(finder()).toEqual([["open_external", { url: "https://example.com/" }]]);
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.doUnmock("./views/nativeChat/fileLinks");
   });

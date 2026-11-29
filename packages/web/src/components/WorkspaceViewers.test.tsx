@@ -122,6 +122,18 @@ it("relay pages cannot tunnel <img> fetches, so relative Markdown images stay pl
   expect(preview.querySelector(".md-placeholder")?.textContent).toBe("[image: x] pics/a.png");
 });
 
+it("a relative link reaches the core as written, encoded once, so its file's name is decoded once", async () => {
+  fileLinks.resolve.mockClear();
+  fileLinks.resolve.mockImplementation(async () => []);
+  await openMarkdown("w", "my docs/README.md", "[a](notes%20v2.md) [b](<notes v2.md>) [c](notes%2520v2.md) [d](a%23b.md#L5) [e](café.md) [f](q%3F.md) [g](../top.md#L12)");
+  click(button("Preview"));
+  const anchors = Array.from(get("workspace-markdown-preview")!.querySelectorAll("a"));
+  const sent = ["my%20docs/notes%20v2.md", "my%20docs/notes%20v2.md", "my%20docs/notes%2520v2.md", "my%20docs/a%23b.md#L5", "my%20docs/caf%C3%A9.md", "my%20docs/q%3F.md", "top.md#L12"];
+  expect(anchors.map((anchor) => anchor.getAttribute("data-file-path"))).toEqual(sent);
+  for (const anchor of anchors) await act(async () => { anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+  expect(fileLinks.resolve.mock.calls.map(([, , [href]]) => href)).toEqual(sent);
+});
+
 it("links act only on click and never navigate the app: http(s) opens outside, a relative file link in Perch's file tab once the core finds it", async () => {
   fileLinks.resolve.mockImplementation(async (_workspace, _host, [path]) => (path === "docs/a.md" ? [{ href: path, path }] : []));
   useFileTabs.setState({ tabs: [], active: null });

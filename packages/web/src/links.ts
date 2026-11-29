@@ -77,7 +77,7 @@ export function openExternal(raw: string): void {
 export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, uri: string, hostId: string | undefined): void {
   // A path a remote host's program printed names a file on that host, never one on this computer: only a
   // link from a known local origin opens a local file, whatever workspace is focused.
-  const local = tauriInvoke && hostId === "local" ? fileUrl(uri) : null;
+  const local = tauriInvoke && hostId === "local" ? fileLinkHref(uri) : null;
   if (local) return void openLocalFile(event, local);
   const url = webUrl(uri);
   if (!url) return;
@@ -91,13 +91,23 @@ const holdingWorkspace = (path: string) => usePerchStore.getState().workspaces
   .filter((w) => w.hostId === "local" && (path === w.path || path.startsWith(`${w.path.replace(/\/+$/, "")}/`)))
   .sort((a, b) => b.path.length - a.path.length)[0];
 
-async function openLocalFile(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, url: string): Promise<void> {
-  let path: string;
-  try { path = decodeURIComponent(new URL(url).pathname); } catch { return; /* a malformed escape names no file */ }
+/** A terminal's local file link as the one `file:` URL the core decodes, once (`native_ui/file_links.rs`): a `file:` URL as
+ * printed, or a bare absolute path, which names its file literally (`%`, `#` and `?` are part of the name), encoded
+ * segment by segment; a `:line` suffix stays readable. */
+export function fileLinkHref(uri: string): string | null {
+  const text = uri.trim();
+  if (/^\/(?!\/)/.test(text)) return `file://${text.split("/").map((part) => encodeURIComponent(part).replace(/%3A/gi, ":")).join("/")}`;
+  return fileUrl(text) ? text : null;
+}
+
+async function openLocalFile(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, href: string): Promise<void> {
+  // The core's decoder names the file for the workspace choice and for Finder, as `fs.links` names it for the tab.
+  const path = await tauriInvoke?.("file_link_path", { href }).catch(() => null);
+  if (typeof path !== "string") return; // a malformed escape, or another computer's file, names no file here
   const reveal = () => tauriInvoke?.("reveal_in_finder", { path }).catch(() => {});
   const workspace = event.metaKey || event.ctrlKey ? undefined : holdingWorkspace(path);
   if (!workspace) return void reveal();
-  const [link] = await requestFileLinks(workspace.id, "local", [path]).catch(() => []);
+  const [link] = await requestFileLinks(workspace.id, "local", [href]).catch(() => []);
   if (link) openFileAction({ workspaceId: workspace.id, path: link.path });
   else void reveal();
 }

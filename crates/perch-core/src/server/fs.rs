@@ -1721,6 +1721,78 @@ mod link_tests {
         );
         let _ = std::fs::remove_dir_all(base);
     }
+
+    /// What the web sends (a Markdown link as written after its encoded folder, a terminal's
+    /// `file:` URL, a bare path encoded once) is decoded once, here: a name holding `%`, `#`, `?`,
+    /// a space or a non-ASCII letter names that very file, never a neighbour.
+    #[test]
+    fn a_link_is_decoded_once_to_the_file_it_names() {
+        let base = std::env::temp_dir().join(format!("perch-links-{}", uuid::Uuid::new_v4()));
+        let root = base.join("repo");
+        let docs = root.join("my docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        for name in [
+            "notes v2.md",
+            "notes%20v2.md",
+            "a#b.md",
+            "a",
+            "q?.md",
+            "café.md",
+        ] {
+            std::fs::write(docs.join(name), name).unwrap();
+        }
+        let service = FileService::new(&root).unwrap();
+        let real = service.root().to_string_lossy().into_owned();
+        let cases: Vec<(String, &str, Option<u32>)> = vec![
+            (
+                "my%20docs/notes%20v2.md".into(),
+                "my docs/notes v2.md",
+                None,
+            ),
+            (
+                "my%20docs/notes%2520v2.md".into(),
+                "my docs/notes%20v2.md",
+                None,
+            ),
+            ("my%20docs/a%23b.md#L5".into(), "my docs/a#b.md", Some(5)),
+            ("my%20docs/q%3F.md".into(), "my docs/q?.md", None),
+            (
+                "my%20docs/caf%C3%A9.md:12".into(),
+                "my docs/café.md",
+                Some(12),
+            ),
+            (
+                format!("file://{real}/my%20docs/notes%2520v2.md"),
+                "my docs/notes%20v2.md",
+                None,
+            ),
+            (
+                format!("file://{real}/my%20docs/a%23b.md#L7"),
+                "my docs/a#b.md",
+                Some(7),
+            ),
+            (
+                format!("file://localhost{real}/my%20docs/caf%C3%A9.md"),
+                "my docs/café.md",
+                None,
+            ),
+        ];
+        let hrefs: Vec<String> = cases.iter().map(|(href, ..)| href.clone()).collect();
+        let found: Vec<_> = existing_links(&service, &hrefs)
+            .into_iter()
+            .map(|link| (link.href, link.path, link.line))
+            .collect();
+        let expected: Vec<_> = cases
+            .into_iter()
+            .map(|(href, path, line)| (href, path.to_string(), line))
+            .collect();
+        assert_eq!(found, expected);
+        // `~/` is the home folder, given explicitly here (the service reads `HOME`).
+        let home =
+            crate::native_ui::file_links::resolve_link("~/my%20docs/a%23b.md", "/", Some(&real));
+        assert_eq!(home.map(|r| r.path), Some(format!("{real}/my docs/a#b.md")));
+        let _ = std::fs::remove_dir_all(base);
+    }
 }
 
 #[cfg(test)]

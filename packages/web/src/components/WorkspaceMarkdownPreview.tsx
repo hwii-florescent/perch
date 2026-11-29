@@ -31,6 +31,22 @@ export function localFilePath(markdownPath: string, src: string): string | null 
   return parts.length ? parts.join("/") : null;
 }
 
+/** A relative Markdown link as the href the core resolves against the workspace (`fs.links`), decoded there once
+ * (`native_ui/file_links.rs`): the link as written, still encoded, after the document's folder with each name
+ * encoded, and its `#L12` kept. Null for anything `localFilePath` refuses. */
+export function localLinkHref(markdownPath: string, href: string): string | null {
+  if (localFilePath(markdownPath, href) === null) return null;
+  const at = href.search(/[?#]/);
+  const [relative, suffix] = at < 0 ? [href, ""] : [href.slice(0, at), href.slice(at)];
+  const parts = markdownPath.split("/").slice(0, -1).map(encodeURIComponent);
+  for (const part of relative.split("/")) {
+    if (part === "..") {
+      if (parts.pop() === undefined) return null;
+    } else if (part && part !== ".") parts.push(part);
+  }
+  return parts.length ? parts.join("/") + suffix : null;
+}
+
 /** `localFilePath` for an image. */
 export function localImagePath(markdownPath: string, src: string): string | null {
   const path = localFilePath(markdownPath, src);
@@ -46,7 +62,7 @@ export function WorkspaceMarkdownPreview({ workspaceId, path, content, local }: 
     // A relay page's <img> fetches cannot go through the tunnel, so relative images stay placeholders there.
     const image = local && !isRelayMode() ? localImagePath(path, src) : null;
     return image ? getWorkspaceFileUrl(workspaceId, image) : null;
-  }, (href) => localFilePath(path, href)), [content, local, path, workspaceId]);
+  }, (href) => localLinkHref(path, href)), [content, local, path, workspaceId]);
   const [linkError, setLinkError] = useState<string | null>(null);
   // Links act only on an explicit click and never navigate the app itself.
   const onClick = (event: MouseEvent<HTMLDivElement>) => {

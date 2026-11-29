@@ -10,6 +10,7 @@ fn main() {
             "capture_window",
             "open_in_default_app",
             "reveal_in_finder",
+            "file_link_path",
             "notify_session",
             "notification_status",
             "notification_request_permission",

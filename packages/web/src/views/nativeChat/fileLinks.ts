@@ -39,4 +39,3 @@ export function requestFileLinks(workspaceId: string, hostId: string, hrefs: str
     socket.send(withHost({ type: "fs.links", requestId, workspaceId, hrefs }, hostId));
   });
 }
-

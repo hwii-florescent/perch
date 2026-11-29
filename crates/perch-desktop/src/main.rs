@@ -116,6 +116,15 @@ async fn open_in_default_app(path: String) -> Result<(), String> {
     }
 }
 
+/// The file a local file link names (a terminal's `file:` URL), as the core's resolver decodes it
+/// for `fs.links`: the web picks the workspace and Finder's file by this, so a click and a reveal
+/// name the same file. `None` for a link that names no file of this computer.
+#[tauri::command]
+fn file_link_path(href: String) -> Option<String> {
+    let home = std::env::var("HOME").ok();
+    perch_core::native_ui::file_links::resolve_link(&href, "/", home.as_deref()).map(|r| r.path)
+}
+
 /// Shows a file in Finder (macOS) or its folder in the file manager. The UI sends the
 /// absolute path of an explorer entry; anything else is refused (and `open` never sees a
 /// leading `-`).
@@ -278,6 +287,7 @@ fn main() {
             capture_window,
             open_in_default_app,
             reveal_in_finder,
+            file_link_path,
             notify::notify_session,
             notify::notification_status,
             notify::notification_request_permission,
@@ -368,6 +378,26 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// The workspace choice and Finder get the file the core's `fs.links` names: one decode.
+    #[test]
+    fn a_file_link_names_its_file_decoded_once() {
+        for (href, path) in [
+            ("file:///p/notes%2520v2.md", Some("/p/notes%20v2.md")),
+            ("file:///p/a%23b.md#L5", Some("/p/a#b.md")),
+            ("file:///p/caf%C3%A9.md", Some("/p/café.md")),
+            ("file:///p/x.md:12", Some("/p/x.md")),
+            ("file://localhost/p/a%20b", Some("/p/a b")),
+            ("file://evil.example/x", None),
+            ("file:///p/bad%zz", None),
+        ] {
+            assert_eq!(
+                super::file_link_path(href.into()).as_deref(),
+                path,
+                "{href}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn default_app_refuses_relative_paths_urls_and_missing_files_without_launching() {
         for path in [
