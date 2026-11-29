@@ -335,6 +335,9 @@ Instructions file, Codex from the home's `AGENTS.override.md`. Claude 2.1.267 an
 (`--system-prompt-snapshot off`) and Pi rebuilds its prompt at each start; an agent that keeps the text its
 conversation began with (Codex, OMP, an older Claude) is resumed only while the text's digest (`bots.launched`)
 is unchanged, else its conversation starts again in the same session. The memory is data by framing only.
+A bot's job runs only in a Git Project, in a checkout Perch makes (`server/bots.rs` `takes_jobs`, one rule for
+`perch projects`, jobs, cards, Save and `bots.state` `jobProjects`). For a Claude agent, a folder Perch made (a bot's
+home, such a checkout) is trusted in Claude's config before it starts there (`claude_trust.rs`); no other folder is.
 Perch takes out the bot's own Source tokens it knows of (soul, memory and imported files); any other secret in them
 is not detected. Closing a lead stops its bot, and a lead whose helper is alive is neither closed nor started
 again.

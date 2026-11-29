@@ -43,6 +43,55 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
 - **Form:** Model is a list of the agent's models (as Settings > Notifications has it) that takes any other name;
   Effort is one of the agent's levels and is absent for an agent without any; short Approval and Posting labels with
   the explanation in the description; Switches, wide fields and `buttonClass` buttons throughout.
+- **Amended 2026-11-28, decided from the references** (owner, 2026-11-28: "make decision yourself based on orca and
+  mausbot as source of truth"; round-3 review: [report](../plans/reports/adversarial-review-261126-bots-home-round-3.md)).
+  Orca is read at `stablyai/orca` 12bfa4eb, OpenMausBot at [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot) c92fe04.
+  - **The memory reaches the agent in its launch, not in a first message.** This replaces "Perch puts it in the
+    session's first message" and "Every agent but Claude is also told to read `AGENTS.md` first" above. Start builds the
+    launch text on every launch and resume: the rules, the soul, then `MEMORY.md` fenced and labelled as notes, not
+    instructions. It is the session's Instructions file for Claude (`--append-system-prompt-file`), Pi and OMP, and the
+    home's `AGENTS.override.md` for Codex, which reads it in place of `AGENTS.md` (probed, Codex 0.166.0). This is
+    Orca's order and label (`src/main/bots/bot-preamble.ts` `buildBotPreamble`, read "when a conversation's agent starts",
+    given through `bot-session-instructions.ts`) and OpenMausBot's delivery (`server/drivers/claude.ts`, a 0600
+    `--append-system-prompt-file`). `AGENTS.md` is Orca's short pointer to `SOUL.md` and `MEMORY.md`
+    (`src/main/bots/bot-home.ts` `generatedBotHomeFiles`), and `CLAUDE.md` stays `@AGENTS.md`. No message can overtake
+    it, so the first-message bootstrap, its mail gate and the row's startup note are gone.
+  - **A resume never runs on a stale memory.** Claude 2.1.267 and later is resumed with `--system-prompt-snapshot off`,
+    so it reads the new text (OpenMausBot `server/drivers/claude-cli-version.ts`; probed, Claude 2.1.332); Pi rebuilds
+    its prompt at each start (Orca `src/main/pi/rpc-agent-definition.ts` `instructionsEachStart: true`; probed, Pi
+    1.5.0). An agent that keeps the text its conversation began with (Codex, probed; OMP, not probed so treated alike;
+    an older Claude) is resumed only while the text is unchanged, else its conversation starts again in the same
+    session, as OpenMausBot rebuilds "in a fresh session instead of resuming stale" (`server/drivers/claude.ts`). Orca
+    resumes those on the recorded prompt (`bot-session-instructions.ts`); Perch follows OpenMausBot here because a
+    bot's memory is what changes between its runs.
+  - **Only Start starts a bot's agent**, so no agent of its lead runs without the launch text: the runtime starts a bot
+    lead's agent only while that Start's launch holds its permit, and a terminal open or a wake only joins one already
+    running.
+  - **A job runs only in a Git Project, in a checkout of its own** (2026-11-22: "in its own worktree"). A plain folder
+    Project, or a folder inside someone's repository, takes no job, as Orca refuses a worker worktree in a folder
+    Project (`src/main/runtime/rpc/methods/orchestration/worker/start/placement/folder-worktree-placement.ts`; repos
+    are `git | folder`, `src/shared/repository/repo-types.ts`). `perch projects`, a job, a card, Save's default
+    Project and the form's list share that one rule (`bots.state` `jobProjects`).
+  - **Claude's folder-trust question is answered only for folders Perch made**: a Claude bot's home, and a checkout
+    Perch makes for a Claude sub-session or job. Orca pre-trusts the folder of each launch by default
+    (`src/main/agent-launch/trust/agent-workspace-trust.ts`, `agentWorkspaceTrustEnabled: true` in
+    `src/shared/settings/default-global-settings.ts`), writing `projects[<folder>].hasTrustDialogAccepted` for the path
+    and its real path under Claude's own lock, best effort (`src/main/claude/configuration/claude-folder-trust-file.ts`,
+    `claude-global-config-lock.ts`); Perch does the same, but never for a folder the person chose. OpenMausBot runs
+    Claude headless (`-p`), where no such question is asked.
+  - **An old instructions file is never given up while its Project folder is away**, and a legacy path that leaves its
+    Project (absolute, `..`, a link) is not followed: both keep the pointer until the folder is back or the person
+    imports a soul (AGENTS.md: unknown state is not exit). The backup kept first must name each such file in the same
+    Project folder, is readable by its owner only, and never replaces another core's copy.
+  - **Kill on a bot lead's terminal is the bot's Stop**, its whole process group confirmed gone. **An older client's
+    Instructions file edit is refused**, not saved without it.
+  - **Not changed, by the references:** a bot's home is pinned per operation and launched by its path, not by a held
+    folder. Orca writes and checks a bot's home by path (`src/main/bots/bot-home.ts` `writeBotHome`,
+    `assertBotOwnsHome`), and OpenMausBot checks a bot's folder by path (`server/bot-cwd.ts` `validateBotCwd`): both
+    treat the person's own account as trusted, as 2026-11-22's known limit does.
+  - **Deferred:** a saved bot without a lead keeps no row in the Bots group. Orca lists every bot there
+    (`src/renderer/src/components/bots/SidebarBotsSection.tsx` `useBots()`), but the approved row is "its lead, which
+    opens its chat"; what a lead-less row opens is the owner's choice.
 
 ## 2026-11-22 — Perch bots: an always-running agent you message, whose jobs are sub-sessions (owner)
 
