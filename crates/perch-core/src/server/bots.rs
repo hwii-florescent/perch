@@ -192,12 +192,16 @@ fn answer_with(
                 })
             })
             .collect();
+        let job_projects = job_projects(app)
+            .ok()
+            .map(|projects| projects.into_iter().map(|project| project.id).collect());
         let _ = state.out_tx.send(ServerMessage::BotsState {
             request_id,
             bots,
             efforts,
             saved,
             error,
+            job_projects,
         });
     });
 }
@@ -303,15 +307,19 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, Unsaved> {
     let mut bot = crate::bots::validate(draft)?;
     check_agent(app, &bot.agent, bot.model.as_deref())?;
     // The default Project is optional: a bot works in every Project, and a job names its own.
-    let local = bot.project_id.is_empty()
-        || app
-            .db
-            .get_project(&bot.project_id)
-            .ok()
-            .flatten()
-            .is_some_and(|project| project.host_id == "local" && !is_bots_project(app, &project));
-    if !local {
-        return Err(String::from("That Project is not on this computer.").into());
+    let project = (!bot.project_id.is_empty())
+        .then(|| app.db.get_project(&bot.project_id).ok().flatten())
+        .map(|project| project.filter(|project| project.host_id == "local"));
+    match project {
+        None => {}
+        Some(None) => return Err(String::from("That Project is not on this computer.").into()),
+        Some(Some(project)) if !takes_jobs(app, &project) => {
+            return Err(String::from(
+                "A bot's jobs run in a checkout of a Git Project; that Project is not a Git repository.",
+            )
+            .into())
+        }
+        Some(Some(_)) => {}
     }
     let lock = bot.id.as_deref().map(|id| bot_lock(app, id));
     let _held = lock.as_ref().map(|lock| lock.lock().unwrap());
@@ -492,10 +500,20 @@ pub(super) fn job_projects(app: &AppState) -> Result<Vec<crate::db::ProjectRow>,
         .list_projects("local", false)
         .map_err(|error| error.to_string())?
         .into_iter()
-        .filter(|project| {
-            !is_bots_project(app, project) && !super::session::is_quickchat_project(project)
-        })
+        .filter(|project| takes_jobs(app, project))
         .collect())
+}
+
+/// Whether a bot's job may run in `project`: a Git repository on this computer (its folder holds `.git`; a
+/// folder inside someone's repository is not one), so the job gets a checkout of its own and never works in
+/// the person's own files (DECISIONS 2026-11-22), as Orca refuses a worker worktree in a folder Project
+/// (`folder-worktree-placement.ts`). Never the Bots Project or Quick chat. One rule for `perch projects`, a
+/// job, a card, Save and the form's list (`bots.state` `jobProjects`).
+fn takes_jobs(app: &AppState, project: &crate::db::ProjectRow) -> bool {
+    project.host_id == "local"
+        && !is_bots_project(app, project)
+        && !super::session::is_quickchat_project(project)
+        && std::fs::symlink_metadata(std::path::Path::new(&project.path).join(".git")).is_ok()
 }
 
 /// The Workspace a job of the bot led by `lead` runs in (a checkout of it is made for the job): the
@@ -1443,10 +1461,21 @@ mod tests {
         seen: Vec<String>,
     }
 
+    /// A Git repository at `dir`, which a bot's job can run in.
+    fn git_init(dir: &std::path::Path) {
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
     async fn core() -> Core {
         let root = std::env::temp_dir().join(format!("perch-bots-ws-{}", Uuid::new_v4()));
         let nest = root.join("nest");
         std::fs::create_dir_all(&nest).unwrap();
+        git_init(&nest);
         let local_ui = crate::local_ui::LocalUi::in_process();
         let token = local_ui.token().to_string();
         let (address, db) = super::super::sub_sessions::tests::boot_with(&root, local_ui).await;
@@ -1990,6 +2019,7 @@ mod tests {
     ) -> String {
         let nest = core.root.join("crew");
         std::fs::create_dir_all(&nest).unwrap();
+        git_init(&nest);
         let (workspace, _) = super::super::sub_sessions::tests::lead_with_child_of(
             &core.db,
             &nest,
@@ -3018,6 +3048,7 @@ mod tests {
         let gone = Uuid::new_v4().to_string();
         let namesake = core.root.join("namesake");
         std::fs::create_dir_all(&namesake).unwrap();
+        git_init(&namesake);
         let (called, _) = core
             .db
             .create_project("local", &namesake.to_string_lossy(), Some(&gone), None)
@@ -3214,6 +3245,59 @@ mod tests {
         seen.into_inner().unwrap().expect("launched")
     }
 
+    /// A job runs only in a Git Project, in a checkout of its own: a plain folder, or a folder inside someone's
+    /// repository, is not listed, not taken by a job, not saved as a default, and not offered by the form.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_job_runs_only_in_a_git_project_and_every_list_agrees() {
+        let mut core = core().await;
+        let plain = core.root.join("plain");
+        let inside = core.nest.join("sub");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::create_dir_all(&inside).unwrap();
+        let (plain, _) = core
+            .db
+            .create_project("local", &plain.to_string_lossy(), Some("Plain"), None)
+            .unwrap();
+        let (inside, _) = core
+            .db
+            .create_project("local", &inside.to_string_lossy(), Some("Inside"), None)
+            .unwrap();
+        let app = super::super::booted_state(core.address);
+        let listed: Vec<String> = job_projects(&app)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(listed, vec![core.project.clone()]);
+        for project in [&plain.id, &inside.id] {
+            let refused = core
+                .save(json!({"name": "Jobs", "projectId": project, "agent": "claude"}))
+                .await;
+            assert!(
+                refused["error"].as_str().unwrap().contains("Git"),
+                "{refused}"
+            );
+            assert_eq!(refused["jobProjects"], json!([core.project]), "{refused}");
+        }
+        let saved = core
+            .save(json!({"name": "Jobs", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        core.db
+            .create_session_in_workspace("lead", &core.workspace, &core.nest.to_string_lossy())
+            .unwrap();
+        core.db.set_bot_lead(&id, Some("lead")).unwrap();
+        for project in [&plain.id, &inside.id] {
+            assert!(job_workspace(&app, "lead", Some(project), true).is_err());
+            assert!(job_workspace(&app, "lead", Some(project), false).is_err());
+        }
+        assert_eq!(
+            job_workspace(&app, "lead", None, false).unwrap().project_id,
+            core.project
+        );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
     /// A Claude bot's home, which Perch made, is trusted in the Claude config before its agent starts there.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_claude_bots_home_is_trusted_before_its_agent_starts() {
@@ -3384,6 +3468,7 @@ mod tests {
         let mut core = core().await;
         let other = core.root.join("other");
         std::fs::create_dir_all(&other).unwrap();
+        git_init(&other);
         std::fs::write(other.join("BOT.md"), "Unrelated instructions.").unwrap();
         let (b, _) = core
             .db

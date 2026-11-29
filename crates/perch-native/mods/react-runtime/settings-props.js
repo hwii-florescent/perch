@@ -333,12 +333,13 @@ function botsLifecycleKey(bots, sessions) {
     .join("|");
 }
 
-/** The Projects a bot's job can run in (`settingsRoutes.tsx` `botProjects`): this computer's, without the one that
- * holds the bots' homes. */
-function botProjects(projects, bots) {
+/** The Projects a bot's job can run in (`settingsRoutes.tsx` `botProjects`): the ones the core names (`jobProjects`, its
+ * Git repositories on this computer); from an older core, this computer's, without the one that holds the bots' homes. */
+export function botProjects(projects, bots, jobProjects) {
   const homes = new Set((bots ?? []).flatMap((bot) => (bot.home ? [bot.home.replace(/\/[^/]+$/, "")] : [])));
+  const takes = jobProjects ? new Set(jobProjects) : null;
   return projects
-    .filter((project) => (project.hostId ?? "local") === "local" && !homes.has(project.path))
+    .filter((project) => takes ? takes.has(project.id) : (project.hostId ?? "local") === "local" && !homes.has(project.path))
     .map((project) => ({ id: project.id, name: project.name || project.path }));
 }
 
@@ -353,13 +354,14 @@ export function useBotsProps() {
   const [models] = useAsked("agent.models.list");
   const [bots, setBots] = useState(null);
   const [efforts, setEfforts] = useState({});
+  const [jobProjects, setJobProjects] = useState(null);
   const [error, setError] = useState(null);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   // An answer is `bots.state` without its kind and id: the list, and why a change was refused.
   const settle = useCallback((got) => {
     if (!mounted.current) return got;
-    if (got && Array.isArray(got.bots)) { setBots(got.bots); setEfforts(got.efforts ?? {}); setError(got.error ?? null); }
+    if (got && Array.isArray(got.bots)) { setBots(got.bots); setEfforts(got.efforts ?? {}); setJobProjects(got.jobProjects ?? null); setError(got.error ?? null); }
     else setError(got?.error ?? "Perch did not answer. Look at the list before trying again.");
     return got;
   }, []);
@@ -388,7 +390,7 @@ export function useBotsProps() {
   return {
     // A core with bots but not their homes keeps the older form's fields, which this one no longer sends.
     connected, available: available && homes, bots, error, efforts,
-    projects: botProjects(projects ?? [], bots),
+    projects: botProjects(projects ?? [], bots, jobProjects),
     agents: choices.map((choice) => ({ id: choice.id, label: choice.label })),
     models: Object.fromEntries((models?.harnesses ?? []).map((harness) => [harness.id, harness.models])),
     actions: {

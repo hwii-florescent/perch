@@ -274,12 +274,14 @@ export function botsLifecycleKey(
     .join("|");
 }
 
-/** The Projects a bot's job can run in: this computer's, without the one that holds the bots' homes (each home is a
- * folder of it). */
-export function botProjects(projects: { id: string; name?: string; path: string; hostId?: string | null }[], bots: SettingsBot[] | null) {
+/** The Projects a bot's job can run in: the ones the core names (`jobProjects`: its Git repositories on this computer),
+ * so the form offers what a job and Save accept; from an older core that names none, this computer's, without the one
+ * that holds the bots' homes (each home is a folder of it). */
+export function botProjects(projects: { id: string; name?: string; path: string; hostId?: string | null }[], bots: SettingsBot[] | null, jobProjects?: string[] | null) {
   const homes = new Set((bots ?? []).flatMap((bot) => (bot.home ? [bot.home.replace(/\/[^/]+$/, "")] : [])));
+  const takes = jobProjects ? new Set(jobProjects) : null;
   return projects
-    .filter((project) => (project.hostId ?? "local") === "local" && !homes.has(project.path))
+    .filter((project) => takes ? takes.has(project.id) : (project.hostId ?? "local") === "local" && !homes.has(project.path))
     .map((project) => ({ id: project.id, name: project.name || project.path }));
 }
 
@@ -298,6 +300,7 @@ export function BotsSettings() {
   const isMobile = useIsMobileWidth();
   const [bots, setBots] = useState<SettingsBot[] | null>(null);
   const [efforts, setEfforts] = useState<Record<string, string[]>>({});
+  const [jobProjects, setJobProjects] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const waiting = useRef(new Map<string, (message: ServerMessage) => void>());
   const send = useCallback((message: Record<string, unknown>): Promise<ServerMessage | null> => {
@@ -312,6 +315,7 @@ export function BotsSettings() {
     if (answer?.type !== "bots.state") { if (!answer) setError("Perch did not answer. Look at the list before trying again."); return answer; }
     setBots(answer.bots as SettingsBot[]);
     setEfforts(answer.efforts ?? {});
+    setJobProjects(answer.jobProjects ?? null);
     setError(answer.error ?? null);
     return answer;
   }, []);
@@ -335,7 +339,7 @@ export function BotsSettings() {
   const props: BotsSettingsProps = {
     // A core with bots but not their homes keeps the older form's fields, which this one no longer sends.
     connected, available: available && homes, bots, error, efforts,
-    projects: botProjects(projects, bots),
+    projects: botProjects(projects, bots, jobProjects),
     agents: choices.map((choice) => ({ id: choice.id, label: choice.label })),
     models: Object.fromEntries((harnessModels ?? []).map((harness) => [harness.id, harness.models])),
     actions: {

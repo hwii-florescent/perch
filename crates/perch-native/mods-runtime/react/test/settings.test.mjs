@@ -43,7 +43,8 @@ test("Settings > Bots asks for the list again when the core says a bot changed, 
   let broadcasts = { seq: 0, messages: [] };
   const asked = [];
   let seen = null;
-  const status = { connected: true }, navigation = { projects: [], sessions: [] }, choices = { choices: [], loading: false };
+  const status = { connected: true }, choices = { choices: [], loading: false };
+  const navigation = { projects: [{ id: "repo", name: "Repo", path: "/code/repo" }, { id: "plain", name: "Plain", path: "/code/plain" }], sessions: [] };
   const perch = {
     isMac: true, render() {}, error: (e) => { throw e; },
     subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); },
@@ -53,7 +54,7 @@ test("Settings > Bots asks for the list again when the core says a bot changed, 
     hosts: () => [],
     agentChoices: () => choices,
     // The page also asks for the agents' models once; only its `bots.*` asks are counted.
-    ask: async (kind) => { if (kind.startsWith("bots.")) asked.push(kind); return { bots: [{ id: "b1", sourceProblems: asked.length > 1 ? {} : { telegram: "refused" } }] }; },
+    ask: async (kind) => { if (kind.startsWith("bots.")) asked.push(kind); return { bots: [{ id: "b1", sourceProblems: asked.length > 1 ? {} : { telegram: "refused" } }], jobProjects: ["repo"] }; },
     chatBroadcasts: () => broadcasts,
   };
   const tell = (message) => {
@@ -72,6 +73,7 @@ test("Settings > Bots asks for the list again when the core says a bot changed, 
     await settle();
     assert.deepEqual(asked, ["bots.list"]);
     assert.deepEqual(seen.bots[0].sourceProblems, { telegram: "refused" });
+    assert.deepEqual(seen.projects, [{ id: "repo", name: "Repo" }], "only the Projects the core says a job can run in");
     tell({ type: "inbound.changed", sessionId: "s1" });
     await settle();
     assert.deepEqual(asked, ["bots.list"], "another broadcast asks nothing");

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-import { botsLifecycleKey } from "./settingsRoutes";
+import { botProjects, botsLifecycleKey } from "./settingsRoutes";
 
 const lead = { id: "lead", status: "idle", chatProviderId: "claude" };
 
@@ -17,4 +17,14 @@ it("Settings > Bots asks again when a sub-session appears under a bot's lead, or
   expect(botsLifecycleKey(bots, [lead, { id: "c1", status: "running" }])).not.toBe(child);
   // The lead's agent quits.
   expect(botsLifecycleKey(bots, [{ id: "lead", status: "idle" }])).not.toBe(open);
+});
+
+it("Settings > Bots offers only the Projects the core says a job can run in, and the older rule from a core that says none", () => {
+  const projects = [
+    { id: "repo", name: "Repo", path: "/code/repo" },
+    { id: "plain", name: "Plain", path: "/code/plain" },
+    { id: "far", name: "Far", path: "/srv/far", hostId: "remote-1" },
+  ];
+  expect(botProjects(projects, [], ["repo"])).toEqual([{ id: "repo", name: "Repo" }]);
+  expect(botProjects(projects, [], null).map((project) => project.id)).toEqual(["repo", "plain"]);
 });

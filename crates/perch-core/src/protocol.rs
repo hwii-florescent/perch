@@ -3210,6 +3210,10 @@ pub enum ServerMessage {
         saved: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// The Projects a bot's job can run in (each a Git repository on this computer), by id; the form lists
+        /// only these. Absent from an older core.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job_projects: Option<Vec<String>>,
     },
 
     /// Reply to `bots.secret.set`: whether the slot now holds a secret, never the secret.

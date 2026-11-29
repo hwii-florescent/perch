@@ -1830,6 +1830,8 @@ export interface BotsStateMessage {
   efforts?: Record<string, string[]>;
   saved?: string;
   error?: string;
+  /** The Projects a bot's job can run in (each a Git repository on this computer), by id; the form lists only these. Absent from an older core. */
+  jobProjects?: string[];
 }
 
 /** Reply to `bots.secret.set`: whether the slot now holds a secret, never the secret. */

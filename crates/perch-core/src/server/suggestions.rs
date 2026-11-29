@@ -914,6 +914,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-suggest-http-{}", Uuid::new_v4()));
         let nest = root.join("nest");
         std::fs::create_dir_all(&nest).unwrap();
+        // A bot's job runs only in a Git Project.
+        assert!(std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&nest)
+            .status()
+            .unwrap()
+            .success());
         let (address, db) = boot(&root).await;
         let (workspace, _) = super::super::sub_sessions::tests::lead_with_child(
             &db,
