@@ -1094,8 +1094,11 @@ pub(super) fn start_with(
     }
     // A leader that exited is not enough: a process it started may still run in its group, beside which a
     // new launch would run (the same proof Stop, Delete and Close ask for: [`group_gone`]).
+    // Its earlier lead's launch copies go now, whatever ended it (Stop, or its agent exiting on its own), before this
+    // Start may replace it.
     if let Some(lead) = &bot.lead_session_id {
         group_gone(app, &bot, lead)?;
+        forget_launch_copies(app, lead).map_err(|why| format!("{why}. Start again."))?;
     }
     // Checked again before any session is made or reused: a bot kept before a rule, or an agent
     // this core no longer has.
@@ -1302,7 +1305,9 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
         stop_agent(app, bot, lead).and_then(|()| group_gone(app, bot, lead))
     };
     if stopped.is_ok() {
-        forget_launch_copies(app, bot, lead);
+        if let Err(error) = forget_launch_copies(app, lead) {
+            tracing::warn!(%error, "could not remove a stopped bot's launch text");
+        }
     }
     let outcome = stopped.and_then(|()| {
         if !close_children {
@@ -1321,22 +1326,21 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
     outcome
 }
 
-/// Once the lead's agent is confirmed gone, the copy of its launch text Perch made for it (its Instructions file)
-/// goes: a line taken out of `MEMORY.md`, or a deleted bot, leaves no copy of it here. The next Start writes it
-/// again from what is current. What its provider kept is not Perch's to take back.
-fn forget_launch_copies(app: &AppState, bot: &BotRow, lead: &str) {
-    let agent = app
-        .db
-        .get_session(lead)
-        .ok()
-        .flatten()
-        .map(|row| lead_agent(&row, bot))
-        .unwrap_or_else(|| bot.bot.agent.clone());
-    if let Ok(key) = key_of(app, lead, &agent) {
-        if let Err(error) = crate::native_ui::remove_instructions_file(&key, &agent) {
-            tracing::warn!(%error, "could not remove a stopped bot's launch text");
-        }
+/// Once the lead's agent is confirmed gone, the copies of its launch text Perch made for it (its Instructions file,
+/// for whichever agent it ran, so a lead replaced after its bot changed agent leaves none) go: a line taken out of
+/// `MEMORY.md`, or a deleted bot, leaves no copy of it here. The next Start writes it again from what is current.
+/// What its provider kept is not Perch's to take back. `Err` names a copy that stays.
+fn forget_launch_copies(app: &AppState, lead: &str) -> Result<(), String> {
+    for agent in super::sub_sessions::AGENTS {
+        // A session that is gone took its copies with it.
+        let Ok(key) = key_of(app, lead, agent) else {
+            return Ok(());
+        };
+        crate::native_ui::remove_instructions_file(&key, agent).map_err(|error| {
+            format!("Perch could not remove the bot's earlier launch text: {error}")
+        })?;
     }
+    Ok(())
 }
 
 /// Whether every process of the lead's agent is confirmed gone (`daemon::group_state`), its leader and what
@@ -3478,6 +3482,39 @@ pub(crate) mod tests {
                 "the memory itself stays"
             );
         }
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A lead whose agent exited on its own, replaced by a Start after its bot changed agent, leaves no copy of its launch
+    /// text behind.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lead_replaced_after_an_agent_change_leaves_no_launch_copy() {
+        let mut core = core().await;
+        let id = core.save(json!({"name": "Swap", "agent": "claude"})).await["saved"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let app = super::super::booted_state(core.address);
+        // Launches nothing: the agent is gone at once, as one that exited on its own.
+        start_capturing(&app, &id);
+        let old = app.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
+        // What a real launch records: the agent the lead runs.
+        app.db.set_cli_provider(&old, "claude").unwrap();
+        let key = key_of(&app, &old, "claude").unwrap();
+        let file = crate::native_ui::write_instructions_file(
+            &key,
+            "claude",
+            &crate::instructions::with_appended(None, "2026-11-29: SENTINEL line.".into()),
+        )
+        .unwrap();
+        let saved = core
+            .save(json!({"id": id, "name": "Swap", "agent": "codex"}))
+            .await;
+        assert_eq!(saved["error"], Value::Null, "{saved}");
+        start_capturing(&app, &id);
+        let new = app.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
+        assert_ne!(new, old, "a new lead runs the new agent");
+        assert!(!file.exists(), "the old lead's launch copy is gone");
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
