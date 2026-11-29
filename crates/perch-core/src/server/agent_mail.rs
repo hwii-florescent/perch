@@ -321,23 +321,6 @@ pub(super) trait World {
         start_only: bool,
         claim: &dyn Fn() -> bool,
     ) -> Delivery;
-    /// Where the receiver, when it is a bot's lead, is with its launch's first message, which nothing goes
-    /// ahead of ([`first_message_pass`]).
-    fn bootstrap(&self, _session: &str) -> Bootstrap {
-        Bootstrap::Open
-    }
-}
-
-/// A bot lead's first message of its launch (`server/bots.rs`: its memory as it is now), as delivery sees it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Bootstrap {
-    /// Not a bot's lead, or the agent running now took its first message: mail goes as usual.
-    Open,
-    /// Its first message is to be written now, as `text`, to the agent `incarnation`; nothing goes first.
-    Due { incarnation: String, text: String },
-    /// Nothing reaches it, for this reason: its first message is not written yet, or not confirmed, or the
-    /// agent running now was not started with one.
-    Shut(String),
 }
 
 pub(super) enum Pass {
@@ -347,11 +330,6 @@ pub(super) enum Pass {
     Waiting(String),
     Sent {
         ids: Vec<String>,
-        reply: oneshot::Receiver<Result<bool, String>>,
-    },
-    /// A bot lead's first message went to the agent `incarnation`: this answers whether it took it.
-    FirstMessage {
-        incarnation: String,
         reply: oneshot::Receiver<Result<bool, String>>,
     },
 }
@@ -394,16 +372,6 @@ pub(super) fn pass(db: &HistoryDb, world: &dyn World, target: &str, now_ms: i64)
     let Some(first) = owed.first() else {
         return Pass::Idle;
     };
-    // A bot's lead takes its launch's first message, its memory, before anything else.
-    let shut = match world.bootstrap(target) {
-        Bootstrap::Open => None,
-        Bootstrap::Due { .. } => Some("the bot has not been given its memory yet".to_string()),
-        Bootstrap::Shut(reason) => Some(reason),
-    };
-    if let Some(reason) = shut {
-        let _ = db.set_mail_wait(&all_ids, &reason);
-        return Pass::Waiting(reason);
-    }
     // One message per delivery; every waiting note of a lead goes in one roster.
     let batch: Vec<&MailRow> = match first.kind {
         MailKind::Message | MailKind::Steer | MailKind::External => vec![first],
@@ -603,10 +571,6 @@ fn mail_client() -> Result<ClientIdentity, String> {
 }
 
 impl World for AppWorld<'_> {
-    fn bootstrap(&self, session: &str) -> Bootstrap {
-        super::bots::bootstrap_of(self.0, session)
-    }
-
     fn live(&self, session: &str) -> Live {
         match self.0.db.live_incarnation(session) {
             Ok(incarnation) => Live::Known(incarnation),
@@ -712,65 +676,6 @@ impl World for AppWorld<'_> {
             claim,
             &recheck,
         )
-    }
-}
-
-/// Write a bot lead's first message (`server/bots.rs`), when it is [`Bootstrap::Due`]: the same verified hand-over
-/// an idle receiver's message gets ([`deliver_native`]), claimed (`pending` to `delivering`) just before its first
-/// byte, so it is written at most once. Until its agent is ready it stays `pending`, with what it waits on (a
-/// folder-trust question, the agent not reported yet), and a later pass tries again however long that takes;
-/// one certainly not written goes back to `pending`, one that can never be written is `refused`, and one that
-/// failed part way is `unconfirmed` and never written again. `Pass::FirstMessage` is settled by [`settle_first_message`].
-pub(super) fn first_message_pass(db: &HistoryDb, world: &dyn World, target: &str) -> Pass {
-    let Bootstrap::Due { incarnation, text } = world.bootstrap(target) else {
-        return Pass::Idle;
-    };
-    let moved = |from: &[&str], to: &str, reason: &str| {
-        db.move_bot_bootstrap(target, &incarnation, from, to, reason)
-            .unwrap_or(false)
-    };
-    if let Err(error) = crate::native_ui::claude::check_prompt(&text) {
-        moved(&["pending"], "refused", &error.to_string());
-        return Pass::Idle;
-    }
-    let id = format!("first-message-{incarnation}");
-    let claim = || moved(&["pending"], "delivering", "");
-    match world.deliver(target, &id, &text, true, &claim) {
-        Delivery::Held(wait) => {
-            let reason = wait.reason();
-            moved(&["pending"], "pending", &reason);
-            Pass::Waiting(reason)
-        }
-        Delivery::NotSent(reason) => {
-            let reason = format!("it was not written: {reason}; Perch tries again");
-            moved(&["delivering"], "pending", &reason);
-            Pass::Waiting(reason)
-        }
-        Delivery::Failed(reason) => {
-            moved(&["delivering"], "unconfirmed", &reason);
-            Pass::Idle
-        }
-        Delivery::Sent(reply, _) => Pass::FirstMessage { incarnation, reply },
-    }
-}
-
-/// Settle a bot lead's first message from its agent's answer: only its confirmation makes it delivered.
-pub(super) async fn settle_first_message(
-    db: &HistoryDb,
-    target: &str,
-    incarnation: &str,
-    reply: oneshot::Receiver<Result<bool, String>>,
-) {
-    let (state, reason) = match tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
-        Ok(Ok(Ok(true))) => ("delivered", String::new()),
-        Ok(Ok(Ok(false))) => ("unconfirmed", "the agent did not take it".into()),
-        Ok(Ok(Err(error))) => ("unconfirmed", error),
-        Ok(Err(_)) => ("unconfirmed", "the agent's bridge went away".into()),
-        Err(_) => ("unconfirmed", "the agent did not confirm it in time".into()),
-    };
-    if let Err(error) = db.move_bot_bootstrap(target, incarnation, &["delivering"], state, &reason)
-    {
-        tracing::error!(%error, "could not record what became of a bot's first message");
     }
 }
 
@@ -898,24 +803,6 @@ pub(super) async fn run_deliveries(app: AppState) {
         tokio::select! {
             _ = app.mail_notify.notified() => {}
             _ = tokio::time::sleep(PASS_INTERVAL) => {}
-        }
-        // A bot lead's first message goes before its mail (`first_message_pass`).
-        for target in app.db.pending_bootstrap_targets().unwrap_or_default() {
-            let worker = app.clone();
-            let named = target.clone();
-            let before = app.db.bot_bootstrap(&target).ok().flatten();
-            let outcome = tokio::task::spawn_blocking(move || {
-                first_message_pass(&worker.db, &AppWorld(&worker), &target)
-            })
-            .await;
-            if let Ok(Pass::FirstMessage { incarnation, reply }) = outcome {
-                settle_first_message(&app.db, &named, &incarnation, reply).await;
-                app.mail_notify.notify_one();
-            }
-            // Settings > Bots shows where it is.
-            if app.db.bot_bootstrap(&named).ok().flatten() != before {
-                super::bots::announce(&app);
-            }
         }
         let Ok(targets) = app.db.queued_mail_targets() else {
             continue;
@@ -1545,54 +1432,6 @@ mod tests {
         };
         settle(&run.db, &ids, reply).await;
         assert_eq!(state_of(&run.db, &note.id).0, MailState::Delivered);
-    }
-
-    /// A receiver being given its first message, as a bot's lead is at Start, gets nothing before it: the
-    /// mail waits, untouched, and goes once the first message is given.
-    #[test]
-    fn nothing_goes_ahead_of_a_first_message() {
-        struct Pending<'a>(&'a Fake, bool);
-        impl World for Pending<'_> {
-            fn live(&self, session: &str) -> Live {
-                self.0.live(session)
-            }
-            fn facts(&self, session: &str) -> TargetFacts {
-                self.0.facts(session)
-            }
-            fn notes_file(&self, run: &str, name: &str, text: &str) -> anyhow::Result<String> {
-                self.0.notes_file(run, name, text)
-            }
-            fn deliver(
-                &self,
-                session: &str,
-                id: &str,
-                prompt: &str,
-                start_only: bool,
-                claim: &dyn Fn() -> bool,
-            ) -> Delivery {
-                self.0.deliver(session, id, prompt, start_only, claim)
-            }
-            fn bootstrap(&self, _: &str) -> Bootstrap {
-                if self.1 {
-                    Bootstrap::Shut("the bot has not been given its memory yet".into())
-                } else {
-                    Bootstrap::Open
-                }
-            }
-        }
-        let run = run();
-        let row = send(&run.db, "lead", "child", "hello", "k");
-        let fake = Fake::idle(Live::Known(Some(run.child_incarnation.clone())), false);
-        let Pass::Waiting(reason) = pass(&run.db, &Pending(&fake, true), "child", 0) else {
-            panic!("it waits")
-        };
-        assert!(reason.contains("memory"), "{reason}");
-        assert!(fake.written.borrow().is_empty());
-        assert_eq!(state_of(&run.db, &row.id).0, MailState::Queued);
-        assert!(matches!(
-            pass(&run.db, &Pending(&fake, false), "child", 0),
-            Pass::Sent { .. }
-        ));
     }
 
     #[test]

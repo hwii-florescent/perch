@@ -577,7 +577,6 @@ async fn a_job_asked_for_in_a_long_turn_gets_its_link_and_its_message() {
     db.issue_in_current_run(&key).unwrap();
     let id = core.save(None, &["fake"]).await;
     db.set_bot_lead(&id, Some(&lead)).unwrap();
-    db.bootstrap_delivered_for_tests(&lead);
     let bot = db.bot(&id).unwrap().unwrap();
     let link = "https://linear.app/acme/issue/ENG-7/fix-the-build";
     let source = FakeSource::new();
@@ -731,7 +730,6 @@ async fn a_card_asked_for_across_a_reset_is_not_kept_in_the_next_run() {
         .unwrap();
     let id = core.save(None, &["fake"]).await;
     db.set_bot_lead(&id, Some(&lead)).unwrap();
-    db.bootstrap_delivered_for_tests(&lead);
     let bot = db.bot(&id).unwrap().unwrap();
     let source = FakeSource::new();
     source.push(super::event("e1", "i-7", "42", "fix the build"));

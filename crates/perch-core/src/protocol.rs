@@ -606,10 +606,6 @@ pub struct BotInfo {
     /// When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub schedule_runs: std::collections::BTreeMap<String, i64>,
-    /// While a running bot has not taken its launch's first message (its memory): what that waits on and what
-    /// the person can do. Absent once it has, and for a bot not running.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub startup: Option<String>,
 }
 
 /// The tasks one `perch suggest` put in front of the person.

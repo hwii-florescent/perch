@@ -69,8 +69,10 @@ fn in_shell(argv: Vec<String>, marker: &Path, cores: &Path) -> Vec<String> {
 
 /// Whether a launch of `key` runs its agent bare, without [`in_shell`]'s fallback shell: then the
 /// PTY ends when the agent does, and perchd's word on the PTY is the word on the agent. A bot's lead
-/// is launched so (`server/bots.rs`); every other agent keeps the shell.
-pub type BareResolver = Arc<dyn Fn(&AgentKey) -> bool + Send + Sync>;
+/// is launched so (`server/bots.rs`); every other agent keeps the shell. `Some(may_start)` for a bare
+/// one: only when `may_start` (its bot's Start is launching it) may an attach start its process; any
+/// other attach only joins a process already running, whatever its record says. `None` for the rest.
+pub type BareResolver = Arc<dyn Fn(&AgentKey) -> Option<bool> + Send + Sync>;
 
 pub type TurnBoundaryListener = Arc<dyn Fn(&AgentKey, bool) -> anyhow::Result<()> + Send + Sync>;
 pub type PersonTurnListener = Arc<dyn Fn(&AgentKey) + Send + Sync>;
@@ -1131,8 +1133,10 @@ impl AgentRuntimeAdapter {
             }
         };
 
+        let owned = self.bare.get().and_then(|bare| bare(&key));
         let existing_only = snapshot.state == AgentState::Exited
-            || (snapshot.state == AgentState::Reconnecting && snapshot.reason != "wake requested");
+            || (snapshot.state == AgentState::Reconnecting && snapshot.reason != "wake requested")
+            || owned == Some(false);
         let prepared = match (|| {
             // The pin is read here, once per launch, and covers wake and resume: it is
             // the session's snapshot, never the current Instructions. A failure refuses
@@ -1169,7 +1173,7 @@ impl AgentRuntimeAdapter {
                 }
                 _ => command,
             };
-            let bare = self.bare.get().is_some_and(|bare| bare(&key));
+            let bare = owned.is_some();
             let command = if provider_id == crate::agent_fleet::TERMINAL_PROVIDER || bare {
                 command
             } else {
@@ -2798,7 +2802,9 @@ mod tests {
         };
         let bare_session = bare.session_id.clone();
         adapter
-            .set_bare_resolver(Arc::new(move |key| key.session_id == bare_session))
+            .set_bare_resolver(Arc::new(move |key| {
+                (key.session_id == bare_session).then_some(true)
+            }))
             .unwrap();
         for key in [&bare, &wrapped] {
             adapter
@@ -2836,6 +2842,40 @@ mod tests {
             crate::daemon::RuntimeState::Alive,
             "the wrapped agent quit too, but its shell keeps the PTY"
         );
+    }
+
+    /// A bot's lead that its Start is not launching (a viewer opening its terminal just as its agent exited, its
+    /// record still saying it runs) is never started by the attach: it only joins a process already running.
+    #[test]
+    fn a_bare_agent_its_owner_is_not_starting_is_never_started_by_an_attach() {
+        let adapter = adapter();
+        let key = key();
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![key.clone()],
+        };
+        adapter
+            .set_bare_resolver(Arc::new(|_| Some(false)))
+            .unwrap();
+        let attached = adapter.attach_cli(
+            AgentRegistration {
+                key: key.clone(),
+                provider_id: "fixture".into(),
+                provider_session_id: None,
+                resumable: true,
+                now_ms: now_millis(),
+            },
+            "/tmp",
+            client("desktop"),
+            80,
+            24,
+            Arc::new(|_, _| {}),
+            Arc::new(|_, _| {}),
+        );
+        assert!(attached.is_err(), "an attach-only join found no process");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!crate::daemon::session_alive(&terminal_key(&key)));
+        assert!(!adapter.runtime_alive(&key));
     }
 
     /// An agent whose process ended (a bot's Stop, or its quit) is woken in its own conversation:

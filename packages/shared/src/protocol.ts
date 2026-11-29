@@ -1757,8 +1757,6 @@ export interface BotInfo {
   sourceProblems?: Record<string, string>;
   /** When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered. */
   scheduleRuns?: Record<string, number>;
-  /** While a running bot has not taken its launch's first message (its memory): what that waits on and what the person can do. Absent once it has, and for a bot not running. */
-  startup?: string;
 }
 
 /** This core's bots. Answered with `bots.state`. */

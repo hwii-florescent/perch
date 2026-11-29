@@ -27,9 +27,9 @@ pub const MAX_FILES: usize = 64;
 const MAX_NAME_BYTES: usize = 64;
 /// More than any text of [`MAX_CHARS`] characters needs; a longer file was put there outside Perch.
 const MAX_BYTES: u64 = MAX_CHARS as u64 * 4;
-/// The largest file Perch writes itself ([`write_generated`]): a bot's rules, which carry its whole soul
-/// (at most [`MAX_BYTES`]) beside a page of Perch's own text.
-pub const GENERATED_MAX_BYTES: usize = MAX_BYTES as usize + 16 * 1024;
+/// The largest file Perch writes itself ([`write_generated`]): a Codex bot's launch text, which carries its whole
+/// soul and its whole memory (each at most [`MAX_BYTES`]) beside a page of Perch's own text.
+pub const GENERATED_MAX_BYTES: usize = 2 * MAX_BYTES as usize + 16 * 1024;
 const PROVENANCE: &str = ".provenance.json";
 /// Present in a Project's folder when its agents are not to use memory. A file, not a column: the
 /// folder is the whole of a Project's memory, so the switch travels and is removed with it. Its
@@ -489,7 +489,9 @@ fn load(dir: &Dir, name: &str) -> std::io::Result<Option<Loaded>> {
         return Ok(None);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    // Enough to tell a memory file too long, and to read back the largest file Perch writes itself.
+    file.take(GENERATED_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
     Ok(Some(Loaded {
         bytes,
         size: metadata.len(),
@@ -711,7 +713,7 @@ pub fn write(
     })
 }
 
-/// A bot's `AGENTS.md` and `CLAUDE.md` are Perch's (`bots::GENERATED`): only [`write_generated`] writes them.
+/// The files Perch writes in a bot's home are Perch's (`bots::GENERATED`): only [`write_generated`] writes them.
 fn not_generated(project_id: &str, name: &str) -> Result<(), Error> {
     if project_id.starts_with(BOT_PREFIX) && crate::bots::GENERATED.contains(&name) {
         return Err(Error::Invalid(format!(
@@ -893,8 +895,9 @@ mod tests {
 
     #[test]
     fn every_kept_or_found_memory_goes_into_a_prompt() {
-        use crate::bots::first_message;
         use crate::native_ui::claude::check_prompt;
+        let first_message =
+            |_: &str, _: &str, memory: &str, _: bool| crate::bots::launch_text("Bot", "", memory);
         let kept = check_text("# Memory\r2026-11-26: an old Mac line\r\nnext").unwrap();
         assert_eq!(kept, "# Memory\n2026-11-26: an old Mac line\nnext");
         check_prompt(&first_message("Bot", "claude", &kept, false)).unwrap();
@@ -1197,7 +1200,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bots_generated_files_are_written_only_by_perch_and_hold_the_largest_soul() {
+    fn a_bots_generated_files_are_written_only_by_perch_and_hold_the_largest_soul_and_memory() {
         let root = Root::new();
         let key = bot_key("b1");
         for name in crate::bots::GENERATED {
@@ -1206,8 +1209,10 @@ mod tests {
                 Err(Error::Invalid(_))
             ));
         }
-        let soul = "é".repeat(MAX_CHARS);
-        let rules = crate::bots::agents_md(&"n".repeat(crate::bots::MAX_NAME_CHARS), &soul);
+        // A Codex bot's launch text is the largest: its whole soul and its whole memory.
+        let most = "é".repeat(MAX_CHARS);
+        let rules =
+            crate::bots::launch_text(&"n".repeat(crate::bots::MAX_NAME_CHARS), &most, &most);
         assert!(write_generated(&root.0, &key, "AGENTS.md", &rules).unwrap());
         assert!(
             !write_generated(&root.0, &key, "AGENTS.md", &rules).unwrap(),

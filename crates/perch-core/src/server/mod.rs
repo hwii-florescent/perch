@@ -415,6 +415,10 @@ struct AppState {
     /// One lock per bot, held across each change to its lifecycle, sources or tokens
     /// (`server/bots.rs` `bot_lock`).
     bot_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// The bot leads a Start is launching now, each with the launch text its agent is given in its
+    /// Instructions file (none for Codex, which reads it from its home: `bots::CODEX_FILE`). Only a lead here
+    /// may have its agent started; any other attach to a bot's lead only joins an agent already running.
+    bot_launches: Arc<Mutex<HashMap<String, Option<String>>>>,
     /// Background worktree creates — see `worktree_jobs.rs`.
     worktree_jobs: worktree_jobs::JobTable,
     /// One retained-descriptor service per durable workspace. The service
@@ -676,6 +680,7 @@ pub async fn run(
         foundation_lock: Arc::new(Mutex::new(())),
         leads_closing_children: Arc::new(Mutex::new(HashSet::new())),
         bot_locks: Arc::new(Mutex::new(HashMap::new())),
+        bot_launches: Arc::new(Mutex::new(HashMap::new())),
         worktree_jobs: Arc::new(Mutex::new(HashMap::new())),
         filesystem_services: Arc::new(Mutex::new(HashMap::new())),
         filesystem_operation_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -710,26 +715,53 @@ pub async fn run(
     state.agent_runtime.set_identity_store(state.db.clone())?;
 
     // Every launch reads its session's Instructions pin through the database; a session the
-    // database does not know has nothing to inject.
+    // database does not know has nothing to inject. A bot's lead that a Start launches gets its launch
+    // text after it (`bots::launch_text`: its rules, soul and memory), read when the Start began.
     let instructions_db = state.db.clone();
+    let launching = state.bot_launches.clone();
     state
         .agent_runtime
         .set_instructions_resolver(Arc::new(move |key| {
             if instructions_db.get_session(&key.session_id)?.is_none() {
                 return Ok(None);
             }
-            instructions_db.pin_session_instructions(&key.session_id)
+            let pinned = instructions_db.pin_session_instructions(&key.session_id)?;
+            let launch = launching
+                .lock()
+                .unwrap()
+                .get(&key.session_id)
+                .cloned()
+                .flatten();
+            Ok(match launch {
+                None => pinned,
+                Some(text) => Some(match pinned {
+                    Some(pin) if !pin.text.is_empty() => crate::instructions::Pinned {
+                        text: format!("{}\n\n{text}", pin.text),
+                        ..pin
+                    },
+                    Some(pin) => crate::instructions::Pinned { text, ..pin },
+                    None => crate::instructions::Pinned {
+                        text,
+                        folders: Vec::new(),
+                        sources: Vec::new(),
+                        hash: String::new(),
+                    },
+                }),
+            })
         }))?;
 
     // A bot's lead runs its agent bare: its state is its agent's, so an agent that quits ends its
-    // PTY and the bot is listed stopped, not running a shell (`server/bots.rs`).
+    // PTY and the bot is listed stopped, not running a shell (`server/bots.rs`). Its agent is started
+    // only by its bot's Start, with its launch text; every other attach only joins one already running.
     let bots_db = state.db.clone();
+    let launching = state.bot_launches.clone();
     state.agent_runtime.set_bare_resolver(Arc::new(move |key| {
-        bots_db
+        let lead = bots_db
             .bot_for_lead(&key.session_id)
             .ok()
             .flatten()
-            .is_some()
+            .is_some();
+        lead.then(|| launching.lock().unwrap().contains_key(&key.session_id))
     }))?;
 
     // Mark every previously launched local runtime attach-only BEFORE accepting
@@ -804,11 +836,6 @@ pub async fn run(
     // Mail claimed when the last core stopped may have reached its receiver: never sent again.
     if let Err(error) = state.db.mark_delivering_mail_unconfirmed() {
         tracing::warn!("could not recover mail delivery states: {error}");
-    }
-    // So is a bot lead's first message (`agent_mail::first_message_pass`); one not written yet is written
-    // once its agent is ready, whichever core it is.
-    if let Err(error) = state.db.mark_delivering_bootstraps_unconfirmed() {
-        tracing::warn!("could not recover bots' first messages: {error}");
     }
     // A confirmed exit withdraws the mail still waiting for the process that ended.
     {

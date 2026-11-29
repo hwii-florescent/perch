@@ -638,24 +638,24 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
         &row.provider_id,
         row.model.as_deref(),
         effort.as_deref(),
-        Some(sub_sessions::first_message(
+        vec![sub_sessions::first_message(
             &row.parent_session_id,
             &row.task,
-        )),
+        )],
         cwd,
     )
 }
 
-/// Start `provider` in `session_id` with nobody viewing it, `first_message` (when there is one) as its
-/// first message, on its command line: a sub-session's launch, and a bot's lead (`server/bots.rs`), which
-/// gets its first message as a prompt instead. Blocking: it talks to perchd.
+/// Start `provider` in `session_id` with nobody viewing it, `tail` last on its command line: a sub-session's
+/// launch (its first message), and a bot's lead (`server/bots.rs`: no message, only flags; its rules, soul and
+/// memory reach it in its Instructions file). Blocking: it talks to perchd.
 pub(super) fn launch_agent(
     app: &AppState,
     session_id: &str,
     provider: &str,
     model: Option<&str>,
     effort: Option<&str>,
-    first_message: Option<String>,
+    tail: Vec<String>,
     cwd: &str,
 ) -> Result<(), LaunchFailure> {
     let key = key_of(app, session_id, provider).map_err(|(_, message)| LaunchFailure {
@@ -687,8 +687,8 @@ pub(super) fn launch_agent(
         None
     };
     extra.extend(bridge_args(&key, provider, true).map_err(|error| failure(error.to_string()))?);
-    // The task is the last argument: the agent reads it as its first message.
-    extra.extend(first_message);
+    // A task is the last argument: the agent reads it as its first message.
+    extra.extend(tail);
 
     let registration = AgentRegistration {
         key: key.clone(),
@@ -739,6 +739,7 @@ pub(super) fn launch_agent(
 /// Wake `provider`'s agent of `session_id` again in its own conversation, `provider_session_id`,
 /// with nobody viewing it: a bot's Start of the lead it already has (`server/bots.rs`). Through the
 /// runtime's resume path (`resume_cli`, a wake), never a fresh conversation. Blocking.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resume_agent(
     app: &AppState,
     session_id: &str,
@@ -747,6 +748,7 @@ pub(super) fn resume_agent(
     effort: Option<&str>,
     cwd: &str,
     provider_session_id: &str,
+    tail: Vec<String>,
 ) -> Result<(), LaunchFailure> {
     let key = key_of(app, session_id, provider).map_err(|(_, message)| LaunchFailure {
         message,
@@ -766,6 +768,7 @@ pub(super) fn resume_agent(
         .ok_or_else(|| failure(format!("unknown agent {provider}")))?;
     let mut extra = model_args(provider, model, effort);
     extra.extend(bridge_args(&key, provider, false).map_err(|error| failure(error.to_string()))?);
+    extra.extend(tail);
     {
         let _guard = app.foundation_lock.lock().unwrap();
         let lifecycle = app.agent_runtime.lifecycle();

@@ -78,17 +78,6 @@ pub struct NewBotPost<'a> {
     pub reason: &'a str,
 }
 
-/// The first message of a bot lead's latest launch (`bot_bootstraps`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BotBootstrap {
-    /// The launch's agent, once it has one.
-    pub incarnation: Option<String>,
-    pub resumed: bool,
-    pub state: String,
-    pub reason: String,
-    pub created_at: i64,
-}
-
 /// A message handed to a bot's lead whose turn is not settled (`HistoryDb::open_bot_events`).
 #[derive(Debug, Clone)]
 pub struct OpenBotEvent {
@@ -141,20 +130,6 @@ fn external_mail_allowed(conn: &Connection, mail_id: &str) -> anyhow::Result<boo
             && bot.bot.sources.iter().any(|kind| kind.kind == source)
             && crate::bots::allowed(&bot.bot, &source, &sender)
     }))
-}
-
-/// Whether the agent running now in the lead `session` took its launch's first message (`bot_bootstraps`).
-fn first_message_taken(conn: &Connection, session: &str) -> anyhow::Result<bool> {
-    let live = super::agent_mail::live_incarnation_of(conn, session)?;
-    Ok(conn
-        .query_row(
-            "SELECT 1 FROM bot_bootstraps WHERE session_id = ?1 AND incarnation = ?2
-               AND state = 'delivered'",
-            params![session, live],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
 }
 
 /// Withdraw a bot's message that may no longer go: undelivered with the reason, its event `revoked`.
@@ -440,21 +415,6 @@ impl HistoryDb {
                 event_row TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 lead_session_id TEXT NOT NULL DEFAULT ''
-             );
-             -- The first message of a bot lead's latest launch (`server/bots.rs`), one per lead session: the
-             -- incarnation it is for (NULL until that launch's agent has one), whether the launch resumed a
-             -- conversation, and `state`: `pending` (not written yet; `reason` says what it waits on),
-             -- `delivering` (written, its confirmation awaited), `delivered` (the agent took it),
-             -- `unconfirmed` (written, or maybe written, and not confirmed: never written again) or `refused`
-             -- (certainly not written, and it never could be). Nothing else reaches the lead before `delivered`.
-             CREATE TABLE IF NOT EXISTS bot_bootstraps (
-                session_id TEXT PRIMARY KEY,
-                incarnation TEXT,
-                resumed INTEGER NOT NULL,
-                state TEXT NOT NULL,
-                reason TEXT NOT NULL DEFAULT '',
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
              );",
         )?;
         if !Self::has_column(conn, "bot_jobs", "lead_session_id")? {
@@ -462,6 +422,10 @@ impl HistoryDb {
                 "ALTER TABLE bot_jobs ADD COLUMN lead_session_id TEXT NOT NULL DEFAULT ''",
                 [],
             )?;
+        }
+        // What the lead's conversation was last given at launch (`server::bots::start_with`), as a digest.
+        if !Self::has_column(conn, "bots", "launched")? {
+            conn.execute("ALTER TABLE bots ADD COLUMN launched TEXT", [])?;
         }
         // An event's link came after the first bots tables.
         if !Self::has_column(conn, "bot_events", "link")? {
@@ -765,10 +729,6 @@ impl HistoryDb {
                 params![id],
             )?;
         }
-        tx.execute(
-            "DELETE FROM bot_bootstraps WHERE session_id = (SELECT lead_session_id FROM bots WHERE id = ?1)",
-            params![id],
-        )?;
         tx.execute("DELETE FROM bots WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(())
@@ -846,133 +806,28 @@ impl HistoryDb {
             .find(|row| row.lead_session_id.as_deref() == Some(session_id)))
     }
 
-    /// Begin the first message of a new launch of the lead `session_id`, replacing the last launch's: `pending`,
-    /// for the incarnation its agent gets next ([`bind_bot_bootstrap`](Self::bind_bot_bootstrap)). Called before
-    /// the launch, so nothing reaches the new agent before its first message.
-    pub fn begin_bot_bootstrap(&self, session_id: &str, resumed: bool) -> anyhow::Result<()> {
-        let now = now_millis();
-        self.conn.lock().unwrap().execute(
-            "INSERT INTO bot_bootstraps (session_id, incarnation, resumed, state, reason, created_at, updated_at)
-             VALUES (?1, NULL, ?2, 'pending', '', ?3, ?3)
-             ON CONFLICT(session_id) DO UPDATE SET incarnation = NULL, resumed = excluded.resumed,
-                state = 'pending', reason = '', created_at = excluded.created_at,
-                updated_at = excluded.updated_at",
-            params![session_id, resumed, now],
-        )?;
-        Ok(())
-    }
-
-    /// The first message of the lead's latest launch, if Perch began one.
-    pub fn bot_bootstrap(&self, session_id: &str) -> anyhow::Result<Option<BotBootstrap>> {
+    /// The digest of the launch text the bot's lead was last started with (`server::bots::start_with`).
+    pub fn bot_launched(&self, bot_id: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .conn
             .lock()
             .unwrap()
             .query_row(
-                "SELECT incarnation, resumed, state, reason, created_at FROM bot_bootstraps
-                 WHERE session_id = ?1",
-                params![session_id],
-                |row| {
-                    Ok(BotBootstrap {
-                        incarnation: row.get(0)?,
-                        resumed: row.get(1)?,
-                        state: row.get(2)?,
-                        reason: row.get(3)?,
-                        created_at: row.get(4)?,
-                    })
-                },
-            )
-            .optional()?)
-    }
-
-    /// Tie a launch's first message to `incarnation`, the lead's live one, when it was issued after the launch
-    /// began (an earlier one is the agent before it). True when it is tied to it now.
-    pub fn bind_bot_bootstrap(&self, session_id: &str, incarnation: &str) -> anyhow::Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "UPDATE bot_bootstraps SET incarnation = ?2, updated_at = ?3
-             WHERE session_id = ?1 AND incarnation IS NULL
-               AND EXISTS (SELECT 1 FROM agent_identities i WHERE i.incarnation = ?2
-                           AND i.session_id = ?1 AND i.created_at >= bot_bootstraps.created_at)",
-            params![session_id, incarnation, now_millis()],
-        )?;
-        Ok(conn
-            .query_row(
-                "SELECT 1 FROM bot_bootstraps WHERE session_id = ?1 AND incarnation = ?2",
-                params![session_id, incarnation],
-                |_| Ok(()),
+                "SELECT launched FROM bots WHERE id = ?1",
+                params![bot_id],
+                |row| row.get(0),
             )
             .optional()?
-            .is_some())
+            .flatten())
     }
 
-    /// Move the first message for `incarnation` from one of `from` to `to` with `reason`. True when it moved
-    /// or its reason changed.
-    pub fn move_bot_bootstrap(
-        &self,
-        session_id: &str,
-        incarnation: &str,
-        from: &[&str],
-        to: &str,
-        reason: &str,
-    ) -> anyhow::Result<bool> {
-        Ok(self.conn.lock().unwrap().execute(
-            "UPDATE bot_bootstraps SET state = ?4, reason = ?5, updated_at = ?6
-             WHERE session_id = ?1 AND incarnation = ?2 AND state IN (SELECT value FROM json_each(?3))
-               AND (state <> ?4 OR reason <> ?5)",
-            params![
-                session_id,
-                incarnation,
-                serde_json::to_string(from)?,
-                to,
-                reason,
-                now_millis()
-            ],
-        )? == 1)
-    }
-
-    /// The leads whose first message is still to be written.
-    pub fn pending_bootstrap_targets(&self) -> anyhow::Result<Vec<String>> {
-        let conn = self.conn.lock().unwrap();
-        let mut statement =
-            conn.prepare("SELECT session_id FROM bot_bootstraps WHERE state = 'pending'")?;
-        let rows = statement
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        Ok(rows)
-    }
-
-    /// At boot: a first message a previous core wrote and did not hear confirmed may have arrived. It is never
-    /// written again.
-    pub fn mark_delivering_bootstraps_unconfirmed(&self) -> anyhow::Result<usize> {
-        Ok(self.conn.lock().unwrap().execute(
-            "UPDATE bot_bootstraps SET state = 'unconfirmed',
-                reason = 'Perch restarted before the agent confirmed it', updated_at = ?1
-             WHERE state = 'delivering'",
-            params![now_millis()],
-        )?)
-    }
-
-    /// Whether a message from outside could be claimed for the lead now, as far as its first message goes.
-    #[cfg(test)]
-    pub fn bootstrap_allows_outside_mail_for_tests(&self, session_id: &str) -> bool {
-        first_message_taken(&self.conn.lock().unwrap(), session_id).unwrap()
-    }
-
-    /// A lead whose first message is delivered, for tests of what comes after it.
-    #[cfg(test)]
-    pub fn bootstrap_delivered_for_tests(&self, session_id: &str) {
-        let conn = self.conn.lock().unwrap();
-        let incarnation = super::agent_mail::live_incarnation_of(&conn, session_id)
-            .unwrap()
-            .expect("the lead has an incarnation");
-        conn.execute(
-            "INSERT OR REPLACE INTO bot_bootstraps
-                (session_id, incarnation, resumed, state, reason, created_at, updated_at)
-             VALUES (?1, ?2, 0, 'delivered', '', 0, 0)",
-            params![session_id, incarnation],
-        )
-        .unwrap();
+    /// Keep the digest of the launch text the bot's lead is started with now.
+    pub fn set_bot_launched(&self, bot_id: &str, digest: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE bots SET launched = ?2 WHERE id = ?1",
+            params![bot_id, digest],
+        )?;
+        Ok(())
     }
 
     /// Where `source` of `bot_id` was last read up to.
@@ -1181,17 +1036,6 @@ impl HistoryDb {
     pub fn claim_external_mail(&self, mail_id: &str) -> anyhow::Result<bool> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        // Nothing from outside reaches a lead before the first message of the agent running now: it waits.
-        let target: Option<String> = tx
-            .query_row(
-                "SELECT target_session_id FROM agent_mail WHERE id = ?1",
-                params![mail_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if !target.is_some_and(|target| first_message_taken(&tx, &target).unwrap_or(false)) {
-            return Ok(false);
-        }
         let allowed = external_mail_allowed(&tx, mail_id)?;
         let moved = if allowed {
             tx.execute(

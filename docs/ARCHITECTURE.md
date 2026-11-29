@@ -326,11 +326,15 @@ cannot start with a dot) makes every `/agent/memory/*` call answer 403 and `perc
 while a person still lists and edits the files; `memory.state` carries `off` and an older core's absence means on.
 
 A bot's home (`server/bots.rs`, `db/bots.rs`; [DECISIONS](DECISIONS.md) 2026-11-26) is the exception: its
-`MEMORY.md` goes into each of its sessions as fenced data. Only Start in Settings > Bots starts a bot's agent (a
-terminal open or a wake refuses), and its first message, the rules and current memory (on resume too), is a
-durable bootstrap (`bot_bootstraps`): no mail reaches the lead before that message is confirmed delivered to the
-agent the launch made, an unconfirmed one is shown on the bot's row, and Stop and Start again is the retry. The
-memory is data by framing only: once delivered it is part of the provider's conversation history like any message.
+`MEMORY.md` goes into each of its sessions as fenced data. Only Start in Settings > Bots starts a bot's agent: the
+runtime starts a bot lead's agent only while that Start's launch holds its permit (`AppState::bot_launches`), and
+any other attach (a terminal open, a wake) only joins one already running. Start builds the launch text
+(`bots::launch_text`: rules, soul, then the memory fenced as data) on every launch and resume and gives it in the
+launch itself, so no message reaches the agent before it: Claude, Pi and OMP read it from the session's
+Instructions file, Codex from the home's `AGENTS.override.md`. Claude 2.1.267 and later rereads it on resume
+(`--system-prompt-snapshot off`) and Pi rebuilds its prompt at each start; an agent that keeps the text its
+conversation began with (Codex, OMP, an older Claude) is resumed only while the text's digest (`bots.launched`)
+is unchanged, else its conversation starts again in the same session. The memory is data by framing only.
 Perch takes out the bot's own Source tokens it knows of (soul, memory and imported files); any other secret in them
 is not detected. Closing a lead stops its bot, and a lead whose helper is alive is neither closed nor started
 again.

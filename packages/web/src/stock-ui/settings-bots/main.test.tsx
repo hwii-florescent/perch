@@ -55,10 +55,6 @@ it("a bot is listed with its state; a stopped one offers Start, an unknown one s
   expect(t.actions.start).not.toHaveBeenCalled();
   act(() => t.q("bot-start-b1")!.click());
   expect(t.actions.start).toHaveBeenCalledWith("b1");
-  // What the core says of a running bot's first message shows beside it; nothing when there is nothing to say.
-  expect(t.q("bot-startup-b3")).toBeNull();
-  t.render({ bots: [bot({ id: "b3", state: "running", startup: "Its first message was not confirmed." })] });
-  expect(t.q("bot-startup-b3")?.textContent).toBe("Its first message was not confirmed.");
   t.done();
 });
 

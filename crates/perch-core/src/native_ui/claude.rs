@@ -73,7 +73,7 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(result)
 }
 
-fn reaches(version: Option<&str>, floor: &str) -> bool {
+pub(crate) fn reaches(version: Option<&str>, floor: &str) -> bool {
     let have = version
         .and_then(numbers)
         .or_else(|| numbers(UNRESOLVED_VERSION));
@@ -91,7 +91,7 @@ fn events_for(version: Option<&str>) -> Vec<&'static str> {
 
 /// The installed Claude's version, probed with a bounded `--version` and cached for
 /// five minutes. `None` when it cannot be read (Orca then keeps the old-CLI floor).
-pub(super) fn cli_version() -> Option<String> {
+pub(crate) fn cli_version() -> Option<String> {
     use std::sync::{Mutex, OnceLock};
     use std::time::Instant;
     type Probed = Option<(Instant, Option<String>)>;
