@@ -401,7 +401,7 @@ impl HubManager {
                 // Under `pending`'s lock, which every move of a Run question takes: the remote's
                 // answer, the hub's timer and the browser leaving find it on its way or held, never
                 // between, so it is dropped exactly once whatever comes first.
-                let held = {
+                let host = {
                     let mut requests = self.runtime_relay.pending.lock().unwrap();
                     let held = {
                         let mut asks = self.runtime_relay.run_asks.lock().unwrap();
@@ -410,25 +410,25 @@ impl HubManager {
                             .position(|((_, id), asker)| id == request_id && asker == conn);
                         at.and_then(|at| asks.remove(at))
                     };
-                    // A question still on its way from the remote (the browser gave up waiting): its
-                    // late answer is dropped there (`release_late`), so it holds no approval nobody sees.
+                    // Or one still on its way from the remote (the browser gave up waiting).
                     let asked = held.is_none()
                         && requests.get(request_id).is_some_and(|pending| {
                             pending.kind == Kind::RunAsk && pending.conn == conn
                         });
-                    if let Some(pending) = asked.then(|| requests.remove(request_id)).flatten() {
-                        self.abandon(request_id.clone(), pending);
-                        return true;
+                    match held {
+                        Some(((host, _), _)) => Some(host),
+                        None => asked
+                            .then(|| requests.remove(request_id))
+                            .flatten()
+                            .and_then(|pending| self.abandon(request_id.clone(), pending))
+                            .map(|(host, _)| host),
                     }
-                    held
                 };
                 // Not a question this browser has at a remote: this core's own, if any.
-                let Some(((host, _), _)) = held else {
+                let Some(host) = host else {
                     return false;
                 };
-                if self.host_relays(&host, RUN_CANCEL) {
-                    let _ = self.forward(&host, raw);
-                }
+                self.cancel_run(&host, request_id);
                 true
             }
             C::WorkspaceRun {
@@ -665,7 +665,21 @@ impl HubManager {
         if requests.get(&id).is_some_and(|pending| pending.seq == seq) {
             let pending = requests.remove(&id).expect("just found");
             self.outcome_unknown(&pending, "The host did not answer in time");
-            self.abandon(id, pending);
+            let asked = self.abandon(id, pending);
+            drop(requests);
+            if let Some((host, id)) = asked {
+                self.cancel_run(&host, &id);
+            }
+        }
+    }
+
+    /// Drop a Run question at the remote, if it can. Never under `pending`'s lock: forwarding takes
+    /// the connections', which is taken before it.
+    fn cancel_run(&self, host: &str, request_id: &str) {
+        if self.host_relays(host, RUN_CANCEL) {
+            let cancel = json!({"type": "workspace.run.cancel", "requestId": request_id});
+            // A disconnected host dropped the question with its socket.
+            let _ = self.forward(host, &cancel.to_string());
         }
     }
 
@@ -677,23 +691,27 @@ impl HubManager {
         ));
     }
 
-    /// Nobody waits for this request any more. What its late reply opens, grants
-    /// or holds is released at the remote (`release_late`); nothing else needs it.
-    fn abandon(&self, id: String, pending: Pending) {
+    /// Nobody waits for this request any more. What its late reply opens or grants is released at
+    /// the remote (`release_late`). A Run question is returned (host, id) for the caller to
+    /// `cancel_run` at once: the remote takes the question's place before resolving it, so no late
+    /// reply is waited for; one is only kept from the browsers.
+    #[must_use]
+    fn abandon(&self, id: String, pending: Pending) -> Option<(String, String)> {
         if !matches!(
             pending.kind,
             Kind::Open | Kind::AgentOpen | Kind::Control | Kind::RunAsk
         ) {
-            return;
+            return None;
         }
+        let asked = (pending.kind == Kind::RunAsk).then(|| (pending.host.clone(), id.clone()));
         let mut abandoned = self.runtime_relay.abandoned.lock().unwrap();
         abandoned.retain(|_, (since, _)| since.elapsed() < ABANDONED_FOR);
         abandoned.insert(id, (Instant::now(), pending));
+        asked
     }
 
     /// A late reply to an abandoned request: release the view or lease it
-    /// grants, or the Run question it holds, so the remote does not keep a
-    /// viewer, a lease or an approval nobody holds.
+    /// grants, so the remote does not keep a viewer or a lease nobody holds.
     fn release_late(&self, host: &str, pending: &Pending, message: &ServerMessage) {
         let view = pending
             .view
@@ -725,11 +743,6 @@ impl HubManager {
                 Some(json!({"type": "agent.control.release",
                     "requestId": uuid::Uuid::new_v4().to_string(), "sessionId": session_id,
                     "agentId": agent_id, "channel": channel_name(channel), "generation": lease.generation}))
-            }
-            ServerMessage::WorkspaceRunAsked { request_id, .. }
-                if self.host_relays(host, RUN_CANCEL) =>
-            {
-                Some(json!({"type": "workspace.run.cancel", "requestId": request_id}))
             }
             _ => None,
         };
@@ -1158,12 +1171,12 @@ impl HubManager {
                 .filter(|(_, pending)| pending.conn == conn)
                 .map(|(id, _)| id.clone())
                 .collect();
+            let mut asked = Vec::new();
             for id in ids {
                 if let Some(pending) = requests.remove(&id) {
-                    self.abandon(id, pending);
+                    asked.extend(self.abandon(id, pending));
                 }
             }
-            let mut asked = Vec::new();
             self.runtime_relay
                 .run_asks
                 .lock()
@@ -1213,14 +1226,9 @@ impl HubManager {
                 false
             },
         );
-        // Its Run questions: nobody can answer them any more.
+        // Its Run questions, held or on their way: nobody can answer them any more.
         for (host, request_id) in asked {
-            if self.host_relays(&host, RUN_CANCEL) {
-                releases.push((
-                    host,
-                    json!({"type": "workspace.run.cancel", "requestId": request_id}),
-                ));
-            }
+            self.cancel_run(&host, &request_id);
         }
         for (host, message) in releases {
             // A disconnected host dropped these views and leases itself.
@@ -1940,8 +1948,8 @@ mod tests {
     }
 
     /// A question still on its way when its browser leaves, gives up waiting or the hub's own timer
-    /// expires is dropped at the remote once it is asked, so it holds no approval nobody sees and
-    /// takes no browser's place: a fresh question goes through.
+    /// expires is dropped at the remote at once, not when it answers (which may be after the hub
+    /// forgot it), so it holds no approval nobody sees and takes no browser's place.
     #[tokio::test(start_paused = true)]
     async fn a_remote_run_question_asked_after_its_browser_left_or_gave_up_is_dropped() {
         let Remote { hub, mut ws, .. } =
@@ -1977,8 +1985,8 @@ mod tests {
         // The browser leaves before the remote asks.
         let left = ask(&hub, &mut ws, "gone", 1);
         hub.unregister_runtime_connection("gone");
-        asked(&hub, &left);
         dropped(&mut ws, &left);
+        asked(&hub, &left);
         // The browser stops waiting and cancels; the remote asks afterwards.
         let given_up = ask(&hub, &mut ws, "one", 2);
         assert!(route(
@@ -1987,9 +1995,16 @@ mod tests {
             &tx,
             json!({"type": "workspace.run.cancel", "requestId": given_up})
         ));
-        assert!(ws.try_recv().is_err(), "nothing was held there yet");
-        asked(&hub, &given_up);
         dropped(&mut ws, &given_up);
+        // The remote answers only after the hub forgot the request: nothing is left to cancel.
+        hub.runtime_relay.abandoned.lock().unwrap().clear();
+        let _ = hub.relay_runtime_message(
+            "a",
+            &serde_json::from_value(json!({"type": "workspace.run.asked", "requestId": given_up,
+                "hostId": "local", "workspaceId": "w", "folder": "/srv/repo", "command": "make"}))
+            .unwrap(),
+        );
+        assert!(ws.try_recv().is_err(), "it was cancelled once, at once");
         // The hub's own timer expires first.
         let late = ask(&hub, &mut ws, "one", 3);
         tokio::task::yield_now().await;
@@ -1998,8 +2013,9 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(next(&mut rx)["code"], "remote_outcome_unknown");
-        asked(&hub, &late);
         dropped(&mut ws, &late);
+        asked(&hub, &late);
+        assert!(ws.try_recv().is_err());
         assert!(
             rx.try_recv().is_err(),
             "no browser was shown a late question"

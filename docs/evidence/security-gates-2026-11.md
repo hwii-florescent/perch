@@ -184,8 +184,9 @@ intent, local workspaces only).
   drops a leaving browser's), and a connection with 16 questions waiting is refused a new one rather than
   losing one a person may still answer. A question still on its way when its browser leaves, stops waiting
   (the web cancels a question unanswered after 20 seconds) or the hub's own timer expires is dropped at the
-  remote once it is asked, so it holds no approval nobody sees and takes no place waiting. The hub moves a
-  question between on its way, held and abandoned under one lock that its cancel, its timer and its browser
+  remote at once, without waiting for its answer (a remote takes the question's place before it resolves it, so
+  however late it answers it holds nothing), so it holds no approval nobody sees and takes no place waiting. The hub
+  moves a question between on its way, held and abandoned under one lock that its cancel, its timer and its browser
   leaving take too, so whatever order they come in it is dropped there exactly once; a core asked directly
   registers the question before it resolves it and shows or holds nothing a cancel dropped meanwhile. A relayed
   question's reply timer expires only that request, never the confirmation sent later under the same id. `project.new {argv}` finishes its add from the core's
