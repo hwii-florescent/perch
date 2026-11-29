@@ -580,8 +580,8 @@ pub struct BotSecretSlot {
 pub struct BotInfo {
     pub id: String,
     pub name: String,
-    /// The default Project of a job that names none; empty: none.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// The default Project of a job that names none; empty: none. Always sent: a `bots.v1` client requires it.
+    #[serde(default)]
     pub project_id: String,
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

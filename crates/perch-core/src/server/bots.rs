@@ -2349,8 +2349,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
-    /// A client without `bots.v1` sees no new field on an ordinary session, and a session summary
-    /// from an older peer, without `botName`, still reads.
+    /// A client without `bots.v1` sees no new field on an ordinary session, a session summary from an older peer,
+    /// without `botName`, still reads, and a `bots.v1` client reads every bot this core lists.
     #[test]
     fn older_peers_see_nothing_new() {
         let summary: crate::protocol::SessionSummary = serde_json::from_value(json!({
@@ -2363,6 +2363,31 @@ pub(crate) mod tests {
             .get("botName")
             .is_none());
         assert!(super::super::foundation_capabilities().contains(&"bots.v1".to_string()));
+
+        // A bot with no default Project still reads as a `bots.v1` client's `BotInfo` (`projectId` required).
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        #[allow(dead_code)]
+        struct BotsV1 {
+            id: String,
+            name: String,
+            project_id: String,
+            agent: String,
+            approval: String,
+            posting: String,
+            allowlist: Vec<Value>,
+            sources: Vec<Value>,
+            state: String,
+            secrets: Vec<Value>,
+        }
+        let bot: crate::protocol::BotInfo = serde_json::from_value(json!({
+            "id": "b", "name": "N", "agent": "claude", "approval": "ask", "posting": "final",
+            "allowlist": [], "sources": [], "state": "stopped", "secrets": []
+        }))
+        .unwrap();
+        assert_eq!(bot.project_id, "");
+        let old: BotsV1 = serde_json::from_value(serde_json::to_value(&bot).unwrap()).unwrap();
+        assert_eq!(old.project_id, "");
     }
 
     /// A connector a test plants where the core keeps a bot's, which says whether it was closed.

@@ -1738,8 +1738,8 @@ export interface BotSecretSlot {
 export interface BotInfo {
   id: string;
   name: string;
-  /** The default Project of a job that names none; absent: none. */
-  projectId?: string;
+  /** The default Project of a job that names none; empty: none. */
+  projectId: string;
   agent: string;
   model?: string;
   effort?: string;
