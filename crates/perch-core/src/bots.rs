@@ -314,14 +314,9 @@ pub fn soul_seed(name: &str) -> String {
 
 pub const MEMORY_SEED: &str = "# Memory\n\nOne dated line per lasting fact (2026-11-26: ...). Details go in memory/<topic>.md.\n";
 
-/// The files of a bot's home that Perch writes ([`agents_md`], and for Codex [`CODEX_FILE`]): not the person's to
-/// edit, so the memory dialog does not list them.
-pub const GENERATED: [&str; 3] = [AGENTS_FILE, CLAUDE_FILE, CODEX_FILE];
-
-/// Codex reads this file of its working folder in place of `AGENTS.md` when it begins a conversation (seen with
-/// codex-cli 0.166.0): a Codex lead gets its launch text ([`launch_text`]) here, as Claude, Pi and OMP get theirs
-/// in their private appended system prompt, so it never crosses a command line.
-pub const CODEX_FILE: &str = "AGENTS.override.md";
+/// The files of a bot's home that Perch writes ([`agents_md`]): not the person's to edit, so the memory dialog does
+/// not list them.
+pub const GENERATED: [&str; 2] = [AGENTS_FILE, CLAUDE_FILE];
 
 /// The home's `AGENTS.md` (and `CLAUDE.md` imports it): who the bot is and where its soul and memory are, as
 /// Orca's generated `AGENTS.md` says (`src/main/bots/bot-home.ts`, `generatedBotHomeFiles`). Its rules, soul and
@@ -343,8 +338,9 @@ pub fn agents_md(name: &str) -> String {
 /// bot preamble, `src/main/bots/bot-preamble.ts` `buildBotPreamble`: its rules, `SOUL.md`, then `MEMORY.md` quoted
 /// as notes, not instructions): its rules, `soul` (its `SOUL.md`) as its instructions, and `memory` (its
 /// `MEMORY.md` as it is now) as data, in a fenced block no line of it can close, labelled as what the bot saved.
-/// It goes in the agent's appended system prompt (Claude, Pi, OMP) or [`CODEX_FILE`] (Codex), never on a command
-/// line or in a chat message.
+/// It goes with the session's Instructions: the agent's private appended system prompt (Claude, Pi, OMP) or the
+/// developer instructions on Codex's app-server command line, as Orca and OpenMausBot give Codex a bot's rules; never
+/// in a chat message.
 pub fn launch_text(name: &str, soul: &str, memory: &str) -> String {
     let name = code_span(name);
     let fence = "`".repeat(longest_backtick_run(memory).max(2) + 1);

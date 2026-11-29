@@ -79,10 +79,8 @@ pub fn launch(
     ))
 }
 
-/// The launcher's argv: `server_args`, then every config override the TUI is given (`-c key=value`), go to the
-/// app-server too. The app-server loads each thread's config, so an override only the TUI saw (it forwards a few
-/// keys of its own, not `project_doc_max_bytes`: Codex 0.166 `tui/src/app_server_session.rs`) never reaches the
-/// thread. The TUI keeps its own copy.
+/// The launcher's argv: `server_args` go to the app-server, and only they; `command` (the TUI and its arguments, a
+/// task among them) goes to the TUI as it is.
 fn wrap(
     command: Vec<String>,
     server_args: &[String],
@@ -90,30 +88,15 @@ fn wrap(
     endpoint: &str,
     pid_file: &std::path::Path,
 ) -> Vec<String> {
-    let mut server: Vec<String> = server_args.to_vec();
-    let mut args = command[1..].iter();
-    while let Some(arg) = args.next() {
-        let value = match arg.as_str() {
-            "--" => break,
-            "-c" | "--config" => args.next().cloned(),
-            _ => arg
-                .strip_prefix("--config=")
-                .or_else(|| arg.strip_prefix("-c").filter(|rest| !rest.is_empty()))
-                .map(|value| value.strip_prefix('=').unwrap_or(value).to_string()),
-        };
-        if let Some(value) = value {
-            server.extend(["-c".to_string(), value]);
-        }
-    }
     let mut wrapped = vec![
         "/bin/sh".into(),
         launcher.to_string_lossy().into_owned(),
         command[0].clone(),
         endpoint.to_string(),
         pid_file.to_string_lossy().into_owned(),
-        server.len().to_string(),
+        server_args.len().to_string(),
     ];
-    wrapped.extend(server);
+    wrapped.extend(server_args.iter().cloned());
     wrapped.extend(command.into_iter().skip(1));
     wrapped
 }
@@ -873,10 +856,10 @@ mod tests {
 
     use super::*;
 
-    /// A config override given to the Codex TUI (a bot's `project_doc_max_bytes`) reaches the app-server, which
-    /// loads the thread's config and so reads the home's instructions file with it; the TUI keeps it as well.
+    /// A Codex bot's launch text reaches its app-server whole, as developer instructions (configuration, which Codex
+    /// applies in a folder it does not trust), and a task that looks like an option reaches only the TUI.
     #[test]
-    fn a_config_override_given_to_the_tui_reaches_the_app_server() {
+    fn a_bots_launch_text_reaches_the_app_server_and_a_task_never_does() {
         use std::os::unix::{fs::PermissionsExt, net::UnixListener};
         use std::process::{Command, Stdio};
         let directory = std::env::temp_dir().join(format!("pc-{}", uuid::Uuid::new_v4()));
@@ -894,21 +877,26 @@ mod tests {
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
         let out = directory.join("out");
         std::fs::create_dir(&out).unwrap();
-        let budget = format!(
-            "project_doc_max_bytes={}",
-            crate::memory::GENERATED_MAX_BYTES
-        );
+        let text =
+            crate::bots::launch_text("Bea", "Answer in French.", "# Memory\n2026-11-29: one.\n");
+        let pinned = crate::instructions::Pinned {
+            text,
+            folders: Vec::new(),
+            sources: Vec::new(),
+            hash: String::new(),
+        };
+        let server_args =
+            crate::instructions::launch_args("codex", &pinned, &directory.join("i.md"))
+                .codex_server;
         let endpoint = format!("unix://{}", socket.display());
         let argv = wrap(
             vec![
                 executable.to_string_lossy().into_owned(),
-                "-c".into(),
-                budget.clone(),
-                "--config=model=\"m\"".into(),
                 "resume".into(),
                 "thread-1".into(),
+                "--config=x=1".into(),
             ],
-            &["-c".into(), "developer_instructions=\"x\"".into()],
+            &server_args,
             &launcher,
             &endpoint,
             &directory.join("server.pid"),
@@ -935,30 +923,32 @@ mod tests {
         }
         let _ = parent.wait();
         std::fs::remove_dir_all(&directory).unwrap();
+        let server: Vec<&str> = server.lines().collect();
         assert_eq!(
-            server.lines().collect::<Vec<_>>(),
+            server,
             [
                 "app-server",
                 "-c",
-                "developer_instructions=\"x\"",
-                "-c",
-                budget.as_str(),
-                "-c",
-                "model=\"m\"",
+                server_args[1].as_str(),
                 "--listen",
                 endpoint.as_str()
             ]
+        );
+        assert!(
+            server[2].starts_with("developer_instructions=\"# You are the bot")
+                && server[2].contains("Answer in French.")
+                && server[2].ends_with("2026-11-29: one.\\n```\\n\""),
+            "{}",
+            server[2]
         );
         assert_eq!(
             tui.lines().collect::<Vec<_>>(),
             [
                 "--remote",
                 endpoint.as_str(),
-                "-c",
-                budget.as_str(),
-                "--config=model=\"m\"",
                 "resume",
-                "thread-1"
+                "thread-1",
+                "--config=x=1"
             ]
         );
     }

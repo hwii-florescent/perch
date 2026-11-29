@@ -256,6 +256,33 @@ pub struct LaunchArgs {
     pub codex_server: Vec<String>,
 }
 
+/// The `-c` value that gives Codex's app-server `text` as its developer instructions: configuration, so Codex
+/// applies it whether or not it trusts the folder (unlike a project file such as `AGENTS.md`).
+pub fn codex_instructions(text: &str) -> String {
+    format!("developer_instructions={}", toml_string(text))
+}
+
+/// The longest one argument may be: Linux's `MAX_ARG_STRLEN` (128 KiB, its NUL included). macOS caps only the
+/// whole command line, at more than that.
+pub const MAX_ARGUMENT_BYTES: usize = 128 * 1024 - 1;
+
+/// `pinned` (a session's Instructions, if any) with `text` after it: what a bot's lead is given at launch.
+pub fn with_appended(pinned: Option<Pinned>, text: String) -> Pinned {
+    match pinned {
+        Some(pin) if !pin.text.is_empty() => Pinned {
+            text: format!("{}\n\n{text}", pin.text),
+            ..pin
+        },
+        Some(pin) => Pinned { text, ..pin },
+        None => Pinned {
+            text,
+            folders: Vec::new(),
+            sources: Vec::new(),
+            hash: String::new(),
+        },
+    }
+}
+
 /// The flags that give `provider` this pin. `file` is where [`Pinned::file_text`] was written
 /// (a private 0600 file, so a long text stays out of the process list). Providers without
 /// support get nothing.
@@ -289,10 +316,8 @@ pub fn launch_args(provider: &str, pinned: &Pinned, file: &Path) -> LaunchArgs {
         "codex" => {
             let text = pinned.file_text("codex");
             if !text.is_empty() {
-                args.codex_server.extend([
-                    "-c".into(),
-                    format!("developer_instructions={}", toml_string(&text)),
-                ]);
+                args.codex_server
+                    .extend(["-c".into(), codex_instructions(&text)]);
             }
         }
         _ => {}

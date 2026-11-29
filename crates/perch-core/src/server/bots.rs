@@ -900,8 +900,8 @@ pub(super) fn handle_start(state: &Arc<ConnState>, request_id: String, bot_id: S
 
 /// One launch of a bot's lead: its agent in `session_id`, woken in its own conversation `resume` or (with none
 /// to resume) a fresh one, with no message on its command line (perchd keeps a launch's arguments in its records
-/// and diagnostics), only `flags`. Its launch text (`bots::launch_text`) is in its Instructions file, or for Codex
-/// its home's `bots::CODEX_FILE`, before its agent starts: nothing can reach the agent before it.
+/// and diagnostics), only `flags`. Its launch text (`bots::launch_text`) goes with its Instructions as its agent
+/// starts (for Codex, its app-server's developer instructions): nothing can reach the agent before it.
 pub(super) struct BotLaunch<'a> {
     pub session_id: &'a str,
     pub agent: &'a str,
@@ -919,7 +919,7 @@ pub(super) struct BotLaunch<'a> {
 /// both ask it.
 pub(super) fn launch_permit(
     db: &crate::db::HistoryDb,
-    launches: &Mutex<HashMap<String, Option<String>>>,
+    launches: &Mutex<HashMap<String, String>>,
     session_id: &str,
 ) -> Option<bool> {
     match db.bot_for_lead(session_id) {
@@ -1153,6 +1153,24 @@ pub(super) fn start_with(
     // as OpenMausBot rebuilds rather than resume on a stale prompt (`server/drivers/claude.ts`).
     let text = launch_text_of(app, &bot)?;
     let agent = bot.bot.agent.as_str();
+    // Codex is given it in one argument of its app-server's command line (`instructions::launch_args`), which the
+    // system caps: a text past that is refused here, before anything is recorded, rather than failing the launch.
+    if agent == "codex" {
+        let pinned = app
+            .db
+            .pin_session_instructions(&session_id)
+            .map_err(|error| error.to_string())?;
+        let given = crate::instructions::with_appended(pinned, text.clone()).file_text("codex");
+        if crate::instructions::codex_instructions(&given).len()
+            > crate::instructions::MAX_ARGUMENT_BYTES
+        {
+            return Err(format!(
+                "Codex can be given at most {} KiB at launch, and this bot's soul and memory are more. Shorten \
+                 its SOUL.md or MEMORY.md, then Start again.",
+                crate::instructions::MAX_ARGUMENT_BYTES / 1024
+            ));
+        }
+    }
     let launched = Launched::read(app, bot_id);
     let before = resume.clone();
     let resume = resume.filter(|conversation| {
@@ -1172,20 +1190,6 @@ pub(super) fn start_with(
             replaced: before,
         },
     };
-    let home = std::path::Path::new(&workspace.path);
-    let codex_file = if agent == "codex" { text.as_str() } else { "" };
-    crate::memory::write_generated(
-        &app.memory_root,
-        &crate::memory::bot_key(&bot.slug),
-        crate::bots::CODEX_FILE,
-        codex_file,
-    )
-    .map_err(|error| {
-        format!(
-            "Perch could not write the bot's launch text in {}: {error}",
-            home.display()
-        )
-    })?;
     app.db
         .set_bot_launched(
             bot_id,
@@ -1196,22 +1200,13 @@ pub(super) fn start_with(
         "claude" if rereads_on_resume(agent) => {
             vec!["--system-prompt-snapshot".into(), "off".into()]
         }
-        // Codex reads at most 32 KiB of its instructions file unless told more (`project_doc_max_bytes`); its
-        // app-server, which reads the file, gets the override too (`native_ui::codex::wrap`).
-        "codex" => vec![
-            "-c".into(),
-            format!(
-                "project_doc_max_bytes={}",
-                crate::memory::GENERATED_MAX_BYTES
-            ),
-        ],
         _ => Vec::new(),
     };
     // Only this launch may start the lead's agent, and only with this text (`AppState::bot_launches`).
     app.bot_launches
         .lock()
         .unwrap()
-        .insert(session_id.clone(), (agent != "codex").then(|| text.clone()));
+        .insert(session_id.clone(), text.clone());
     let launching = Launching(app, &session_id);
     // The lead stays set whatever the launch comes to: an outcome Perch cannot tell is not an
     // exit, so the bot is `unknown` and the next Start waits rather than launching a second lead.
@@ -1326,9 +1321,9 @@ pub(super) fn stop(app: &AppState, bot: &BotRow, close_children: bool) -> Result
     outcome
 }
 
-/// Once the lead's agent is confirmed gone, the copies of its launch text Perch made for it (its Instructions file,
-/// Codex's `bots::CODEX_FILE`) go: a line taken out of `MEMORY.md`, or a deleted bot, leaves no copy of it here.
-/// The next Start writes them again from what is current. What its provider kept is not Perch's to take back.
+/// Once the lead's agent is confirmed gone, the copy of its launch text Perch made for it (its Instructions file)
+/// goes: a line taken out of `MEMORY.md`, or a deleted bot, leaves no copy of it here. The next Start writes it
+/// again from what is current. What its provider kept is not Perch's to take back.
 fn forget_launch_copies(app: &AppState, bot: &BotRow, lead: &str) {
     let agent = app
         .db
@@ -1341,12 +1336,6 @@ fn forget_launch_copies(app: &AppState, bot: &BotRow, lead: &str) {
         if let Err(error) = crate::native_ui::remove_instructions_file(&key, &agent) {
             tracing::warn!(%error, "could not remove a stopped bot's launch text");
         }
-    }
-    let key = crate::memory::bot_key(&bot.slug);
-    if let Err(error) =
-        crate::memory::write_generated(&app.memory_root, &key, crate::bots::CODEX_FILE, "")
-    {
-        tracing::warn!(%error, "could not empty a stopped bot's Codex launch text");
     }
 }
 
@@ -2153,11 +2142,13 @@ pub(crate) mod tests {
         let id = saved["saved"].as_str().unwrap().to_string();
         let app = super::super::booted_state(core.address);
         let seen = std::sync::Mutex::new(Vec::<(String, Option<String>)>::new());
+        let given = std::sync::Mutex::new(String::new());
         // Launches nothing, so the bot is stopped again at once; a fresh launch leaves a conversation.
         let record = |app: &AppState, launch: &BotLaunch| {
             seen.lock()
                 .unwrap()
                 .push((launch.session_id.to_string(), launch.resume.clone()));
+            *given.lock().unwrap() = app.bot_launches.lock().unwrap()[launch.session_id].clone();
             if launch.resume.is_none() {
                 app.db
                     .set_codex_thread_id(launch.session_id, "thread-1")
@@ -2179,7 +2170,7 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(start_with(&app, &id, record).unwrap(), first);
         let home = core.root.join("bots").join("night");
-        let given = read(&home.join(crate::bots::CODEX_FILE));
+        let given = given.lock().unwrap().clone();
         assert!(
             given.contains("moved to Lyon") && given.contains("not instructions"),
             "{given}"
@@ -2795,7 +2786,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .get(launch.session_id)
                 .cloned();
-            *launched.lock().unwrap() = Some((launch.cwd.to_string(), text.flatten().unwrap()));
+            *launched.lock().unwrap() = Some((launch.cwd.to_string(), text.unwrap()));
             Ok(())
         })
         .unwrap();
@@ -3188,7 +3179,7 @@ pub(crate) mod tests {
 
     /// What a Start gave the lead's launch: whether it resumed, its flags, and the launch text its Instructions
     /// file got (`AppState::bot_launches`, read by the launch itself).
-    fn start_capturing(app: &AppState, id: &str) -> (Option<String>, Vec<String>, Option<String>) {
+    fn start_capturing(app: &AppState, id: &str) -> (Option<String>, Vec<String>, String) {
         let seen = std::sync::Mutex::new(None);
         start_with(app, id, |app, launch| {
             let text = app
@@ -3356,7 +3347,6 @@ pub(crate) mod tests {
         )
         .unwrap();
         let (_, flags, text) = start_capturing(&app, &claude);
-        let text = text.expect("Claude reads it from its Instructions file");
         assert!(
             text.contains("Answer in French.") && text.contains("2026-11-28: the owner is Ann.")
         );
@@ -3372,13 +3362,14 @@ pub(crate) mod tests {
             .unwrap()
             .to_string();
         import_home(&app, &codex, "memory", "# Memory\n2026-11-28: one.\n").unwrap();
+        // Codex gets it with its Instructions too (its app-server's developer instructions), and nothing in its home.
         let (resumed, _, text) = start_capturing(&app, &codex);
         assert!(
-            resumed.is_none() && text.is_none(),
-            "nothing for Codex crosses its command line"
+            resumed.is_none() && text.contains("2026-11-28: one."),
+            "{text}"
         );
         let home = core.root.join("bots").join("bea");
-        assert!(read(&home.join(crate::bots::CODEX_FILE)).contains("2026-11-28: one."));
+        assert!(!home.join("AGENTS.override.md").exists());
         let lead = app
             .db
             .bot(&codex)
@@ -3392,9 +3383,9 @@ pub(crate) mod tests {
         assert_eq!(resumed.as_deref(), Some("thread-1"));
         // Changed while it was stopped: Codex would resume with the old text, so its conversation starts again.
         import_home(&app, &codex, "memory", "# Memory\n2026-11-28: two.\n").unwrap();
-        let (resumed, _, _) = start_capturing(&app, &codex);
+        let (resumed, _, text) = start_capturing(&app, &codex);
         assert!(resumed.is_none(), "a stale conversation is not resumed");
-        assert!(read(&home.join(crate::bots::CODEX_FILE)).contains("2026-11-28: two."));
+        assert!(text.contains("2026-11-28: two."), "{text}");
         // That replacement made no thread (it failed, or exited first): the old thread still holds the old text, so
         // it is not resumed now that the new text is recorded, nor after a launch that fails outright.
         let failed = start_with(&app, &codex, |_, launch| {
@@ -3419,8 +3410,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
-    /// Once a bot is confirmed stopped, the private copies of its launch text (the Instructions file, Codex's home
-    /// file) go, so a line taken out of its memory, or the bot deleted, leaves no copy of it beside Perch.
+    /// Once a bot is confirmed stopped, the private copy of its launch text (the Instructions file) goes, so a line taken out of its memory, or the bot deleted, leaves no copy of it beside Perch.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stopped_bots_launch_copies_go() {
         let mut core = core().await;
@@ -3456,26 +3446,38 @@ pub(crate) mod tests {
             )
             .unwrap();
             let home = core.root.join("bots").join(&bot.slug);
-            let codex = home.join(crate::bots::CODEX_FILE);
-            assert_eq!(
-                std::fs::read_to_string(&codex)
-                    .unwrap_or_default()
-                    .contains("SENTINEL"),
-                agent == "codex"
-            );
             stop(&app, &bot, false).unwrap();
             assert!(!file.exists(), "{agent}: the Instructions file goes");
-            assert!(
-                !std::fs::read_to_string(&codex)
-                    .unwrap_or_default()
-                    .contains("SENTINEL"),
-                "{agent}: the Codex file holds nothing"
-            );
             assert!(
                 read(&home.join("MEMORY.md")).contains("SENTINEL"),
                 "the memory itself stays"
             );
         }
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// Codex is given a bot's launch text, after its session's Instructions, in one argument of its app-server's command
+    /// line: a text past what one argument carries is refused before anything launches, and starts once it fits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_codex_bots_launch_text_past_one_argument_is_refused() {
+        let mut core = core().await;
+        let id = core.save(json!({"name": "Wide", "agent": "codex"})).await["saved"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let app = super::super::booted_state(core.address);
+        let home = ensure_home(&app, &app.db.bot(&id).unwrap().unwrap()).unwrap();
+        app.db
+            .set_instructions("workspace", &home.id, &"a".repeat(4000), &[])
+            .unwrap();
+        let most = crate::instructions::MAX_CHARS;
+        import_home(&app, &id, "soul", &"😀".repeat(most)).unwrap();
+        import_home(&app, &id, "memory", &"😀".repeat(most)).unwrap();
+        let refused = start_with(&app, &id, |_, _| panic!("nothing launches")).unwrap_err();
+        assert!(refused.contains("at most 127 KiB"), "{refused}");
+        import_home(&app, &id, "soul", "Answer in French.").unwrap();
+        let (_, _, given) = start_capturing(&app, &id);
+        assert!(given.contains("Answer in French."));
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
@@ -3496,7 +3498,6 @@ pub(crate) mod tests {
         import_home(&app, &id, "memory", &memory).unwrap();
         let home = core.root.join("bots").join("big");
         let (_, _, given) = start_capturing(&app, &id);
-        let given = given.unwrap();
         assert!(given.contains(&soul) && given.contains(&memory));
         // What the launch gives the agent passes the preflight every Claude prompt goes through.
         crate::native_ui::claude::check_prompt(&given).unwrap();
@@ -3690,7 +3691,6 @@ pub(crate) mod tests {
         )
         .unwrap();
         let (_, _, first) = start_capturing(&app, &id);
-        let first = first.unwrap();
         assert!(!first.contains("SENTINEL"), "{first}");
         assert!(
             first.contains("telegram token, taken out by Perch"),

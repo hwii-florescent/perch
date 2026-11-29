@@ -415,10 +415,10 @@ struct AppState {
     /// One lock per bot, held across each change to its lifecycle, sources or tokens
     /// (`server/bots.rs` `bot_lock`).
     bot_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
-    /// The bot leads a Start is launching now, each with the launch text its agent is given in its
-    /// Instructions file (none for Codex, which reads it from its home: `bots::CODEX_FILE`). Only a lead here
-    /// may have its agent started; any other attach to a bot's lead only joins an agent already running.
-    bot_launches: Arc<Mutex<HashMap<String, Option<String>>>>,
+    /// The bot leads a Start is launching now, each with the launch text its agent is given with its
+    /// Instructions (`instructions::launch_args`). Only a lead here may have its agent started; any other attach
+    /// to a bot's lead only joins an agent already running.
+    bot_launches: Arc<Mutex<HashMap<String, String>>>,
     /// Background worktree creates — see `worktree_jobs.rs`.
     worktree_jobs: worktree_jobs::JobTable,
     /// One retained-descriptor service per durable workspace. The service
@@ -726,27 +726,10 @@ pub async fn run(
                 return Ok(None);
             }
             let pinned = instructions_db.pin_session_instructions(&key.session_id)?;
-            let launch = launching
-                .lock()
-                .unwrap()
-                .get(&key.session_id)
-                .cloned()
-                .flatten();
+            let launch = launching.lock().unwrap().get(&key.session_id).cloned();
             Ok(match launch {
                 None => pinned,
-                Some(text) => Some(match pinned {
-                    Some(pin) if !pin.text.is_empty() => crate::instructions::Pinned {
-                        text: format!("{}\n\n{text}", pin.text),
-                        ..pin
-                    },
-                    Some(pin) => crate::instructions::Pinned { text, ..pin },
-                    None => crate::instructions::Pinned {
-                        text,
-                        folders: Vec::new(),
-                        sources: Vec::new(),
-                        hash: String::new(),
-                    },
-                }),
+                Some(text) => Some(crate::instructions::with_appended(pinned, text)),
             })
         }))?;
 

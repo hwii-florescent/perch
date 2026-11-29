@@ -27,8 +27,8 @@ pub const MAX_FILES: usize = 64;
 const MAX_NAME_BYTES: usize = 64;
 /// More than any text of [`MAX_CHARS`] characters needs; a longer file was put there outside Perch.
 const MAX_BYTES: u64 = MAX_CHARS as u64 * 4;
-/// The largest file Perch writes itself ([`write_generated`]): a Codex bot's launch text, which carries its whole
-/// soul and its whole memory (each at most [`MAX_BYTES`]) beside a page of Perch's own text.
+/// The largest file Perch writes itself ([`write_generated`]): room for a soul and a memory (each at most
+/// [`MAX_BYTES`]) beside a page of Perch's own text, far more than a bot's generated rules need.
 pub const GENERATED_MAX_BYTES: usize = 2 * MAX_BYTES as usize + 16 * 1024;
 const PROVENANCE: &str = ".provenance.json";
 /// Present in a Project's folder when its agents are not to use memory. A file, not a column: the
