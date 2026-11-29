@@ -5,7 +5,7 @@
 //! Bots Project, never a Project's checkout). Start resumes it: its own session again, its agent woken
 //! in its own conversation (`sub_sessions::resume_agent`); only a bot with no session to resume gets a
 //! new one, launched as a sub-session is (`sub_sessions::launch_agent`) with the bot's agent, model,
-//! effort and first message. Stop is a confirmed stop with the lead's sub-sessions kept or closed, by
+//! effort and launch text (its rules, soul and memory, given in the launch itself: [`start_with`]). Stop is a confirmed stop with the lead's sub-sessions kept or closed, by
 //! the lead's close guard. Nothing
 //! here starts a bot on its own: a lead that exited, or whose state perchd cannot give, is listed
 //! `stopped` or `unknown` and waits for a person's Start. A secret goes in and never comes out:
@@ -779,7 +779,7 @@ pub(super) fn check_no_token(app: &AppState, bot: &BotRow, text: &str) -> Result
 }
 
 /// `text`, a soul or memory as it is on disk (a file edited outside Perch, or kept before the check), with each
-/// of the bot's own tokens taken out, for what goes to its agent: its rules and its first message.
+/// of the bot's own tokens taken out, for what goes to its agent: its rules and its launch text.
 fn without_tokens(app: &AppState, bot: &BotRow, text: &str) -> Result<String, String> {
     Ok(known_tokens(app, bot)?
         .into_iter()
@@ -1286,7 +1286,7 @@ fn conversation_of(
 
 /// Start the bot's lead: its own session again when it still has one (the same lead, its agent
 /// woken in its own conversation, as the sleeping banner's Resume agent does), else a new session
-/// of its Project's own Workspace. Returns the lead's session.
+/// in the bot's home ([`ensure_home`]), never a Project's checkout. Returns the lead's session.
 pub(super) fn start(app: &AppState, bot_id: &str) -> Result<String, String> {
     start_with(app, bot_id, launch_for_real)
 }
@@ -2999,7 +2999,7 @@ pub(crate) mod tests {
     /// A bot's lead runs in the bot's home, never in a Project's checkout: Start makes the home (`SOUL.md` and
     /// `MEMORY.md` seeded, `AGENTS.md` with the soul written in and `CLAUDE.md` importing it) as a Workspace
     /// of the Bots Project, which no client is sent, and launches the lead there with its memory as data in
-    /// its first message. A bot needs no Project. Its rules are written again when they differ; the person's
+    /// its launch text. A bot needs no Project. Its rules are written again when they differ; the person's
     /// soul never is, and the memory dialog does not list the files Perch writes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn start_runs_the_lead_in_the_bots_home() {
@@ -4105,7 +4105,7 @@ pub(crate) mod tests {
     }
 
     /// A bot's own token never reaches its agent from its home: Soul > Edit and the bot's own memory writes refuse
-    /// it, and one put into its files outside Perch is taken out of its rules and its first message.
+    /// it, and one put into its files outside Perch is taken out of its rules and its launch text.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_bots_token_in_its_home_never_reaches_its_agent() {
         let mut core = core().await;
