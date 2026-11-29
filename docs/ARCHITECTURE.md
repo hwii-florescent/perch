@@ -331,7 +331,7 @@ runtime starts a bot lead's agent only while that Start's launch holds its permi
 any other attach (a terminal open, a wake) only joins one already running. Start builds the launch text
 (`bots::launch_text`: rules, soul, then the memory fenced as data) on every launch and resume and gives it in the
 launch itself, so no message reaches the agent before it: Claude, Pi and OMP read it from the session's
-Instructions file, Codex from the home's `AGENTS.override.md`. Claude 2.1.267 and later rereads it on resume
+Instructions file, Codex as its app-server's developer instructions (one argument; Start refuses a longer text). Claude 2.1.267 and later rereads it on resume
 (`--system-prompt-snapshot off`) and Pi rebuilds its prompt at each start; an agent that keeps the text its
 conversation began with (Codex, OMP, an older Claude) is resumed only while the text's digest (`bots.launched`)
 is unchanged, else its conversation starts again in the same session. The memory is data by framing only.

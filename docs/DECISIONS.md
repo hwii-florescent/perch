@@ -95,6 +95,27 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
   - **Deferred:** a saved bot without a lead keeps no row in the Bots group. Orca lists every bot there
     (`src/renderer/src/components/bots/SidebarBotsSection.tsx` `useBots()`), but the approved row is "its lead, which
     opens its chat"; what a lead-less row opens is the owner's choice.
+- **Amended 2026-11-29, decided from the references** (owner, 2026-11-28, delegated to the lead; counsel:
+  [report](../plans/reports/counsel-261129-bots-home-convergence.md), round-5 review:
+  [report](../plans/reports/adversarial-review-261129-bots-home-round-5.md)). Same Orca and OpenMausBot revisions as above.
+  - **Codex gets the launch text as developer instructions**, the session Instructions channel Perch already gives
+    Codex (`-c developer_instructions=…` on its app-server). This replaces "the home's `AGENTS.override.md` for Codex"
+    above; Perch writes no such file. Orca passes a bot's rules as `developerInstructions` on `thread/start`
+    (`src/main/codex/structured/launch/codex-bot-launch-options.ts`), and OpenMausBot "sends bot rules as
+    `developerInstructions` on thread start and resume" (`docs/verification/codex-instructions.md`,
+    `server/drivers/codex-instructions.ts`). It is configuration, not project-doc discovery, so a home Codex does not
+    trust still gets its rules, soul and memory. The text is on the app-server's command line and in perchd's launch
+    record, as a session's Instructions already are; Start refuses one longer than one argument may be (128 KiB). Codex
+    keeps the instructions a thread began with, so the resume rule above stands.
+  - **No automatic instructions-file import.** This replaces "an existing instructions file is imported the same way,
+    once, after the database is copied aside" (2026-11-26) and "An old instructions file is never given up while its
+    Project folder is away" above. No bot exists to migrate: `main` has no bots code and the base bots branch was
+    never shipped. Orca seeds `SOUL.md` once and never overwrites it (`src/main/bots/bot-home.ts`
+    `seededBotHomeFiles`) and migrates no pointer; OpenMausBot has none either. A bot kept from before homes starts on
+    the seed soul, and Import… is the only way a file becomes a soul. The schema stays additive (its home's `slug`,
+    `launched`); nothing reads or clears the old `instructions_file`, so no `.pre-bot-homes.bak` is kept. The
+    `.pre-bots.bak` of 2026-11-22 is unchanged.
+  - **Codex, Pi and OMP stay bot agents**, as Orca lists them (`src/shared/bots/bot-record-schemas.ts` `BOT_AGENTS`).
 
 ## 2026-11-22 — Perch bots: an always-running agent you message, whose jobs are sub-sessions (owner)
 
