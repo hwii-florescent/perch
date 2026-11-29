@@ -1688,26 +1688,30 @@ mod tests {
         run.db.save_bot(&bot).unwrap();
         // Its repository loses its only branch: no commit to make the job's checkout from, so Start refuses before
         // any sub-session is made or agent launched (no job ever runs in the Project's own folder).
-        let nest = run
-            .db
-            .get_project(&bot.project_id)
-            .unwrap()
-            .unwrap()
-            .path;
+        let nest = run.db.get_project(&bot.project_id).unwrap().unwrap().path;
         let branch = std::process::Command::new("git")
             .args(["-C", &nest, "symbolic-ref", "--short", "HEAD"])
             .output()
             .unwrap();
         let branch = String::from_utf8(branch.stdout).unwrap();
         assert!(std::process::Command::new("git")
-            .args(["-C", &nest, "update-ref", "-d", &format!("refs/heads/{}", branch.trim())])
+            .args([
+                "-C",
+                &nest,
+                "update-ref",
+                "-d",
+                &format!("refs/heads/{}", branch.trim())
+            ])
             .status()
             .unwrap()
             .success());
         let before = run.db.sub_sessions_of("lead").unwrap().len();
         let (status, answer) = call(&run, "spawn", &run.lead_token, body("start")).await;
         assert_eq!(status, 400, "{answer}");
-        assert!(answer["error"].as_str().unwrap().contains("with a commit"), "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("with a commit"),
+            "{answer}"
+        );
         assert_eq!(run.db.sub_sessions_of("lead").unwrap().len(), before);
     }
 
