@@ -115,7 +115,7 @@ and, with `fs.search.recent.v1`, an empty query lists the ones that still exist.
 workspace, folders and capabilities when it opens, and its open, run and save operations are the shared
 definitions in `workspaceActions.ts`; the explorer's file menu and the tab menu open and run through the
 same definitions with the target frozen when the menu opens. The core validates each (`fs.read`,
-`workspace.run.v1`, `project.commands.v1`). The native client runs the same stock Navigator: file search
+`workspace.run.v2`, `project.commands.v1`). The native client runs the same stock Navigator: file search
 (`useWorkspaceFiles`) and the window's recent files as the workspace's core advertises them, saved commands
 and Run on local workspaces only (`tests/navigator_run_window.rs`).
 
@@ -129,7 +129,7 @@ visible terminal owner, and never paste into a busy agent or shell, auto-run rep
 configuration or infer commands from filenames. A scheduler is not needed for alpha.
 
 Implemented, locally and on a remote workspace: `> command` in Navigator confirms host,
-folder and command, then `workspace.run.v1` starts a NEW owned terminal (the
+folder and command as the core holds them (`workspace.run.ask`), then `workspace.run.v2` starts a NEW owned terminal (the
 command is one positional argument of a wrapper shell, never PTY input). The
 request id is a durable one-shot admission (`workspace_runs`), so a lost reply,
 core crash or deleted tab never re-runs it; an unknown outcome is reported, not

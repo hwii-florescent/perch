@@ -26,7 +26,8 @@ answers. nBot (MausBot) was not compared: there is no checkout of it here. Sourc
   launches nothing, and only when the program that printed it runs on this computer. Native terminal:
   Cmd+click opens a file of a local workspace in its file tab and shows anything else (a folder, a file in no
   workspace) in Finder (`open -R`). Orca's Shift+Cmd escape to the default app is not copied: it launches any kind,
-  an `.app` folder included, which Perch's threat model forbids for program output. The explorer's explicit
+  an `.app` folder included, which Perch's threat model forbids for program output. Browser tabs show only the web:
+  a `file:` tab kept from before opens on an empty bar, and no page may open a local file itself. The explorer's explicit
   Open in Default App stays the one way to hand a file to its app. A path a remote host's program printed still
   opens nothing here. Not built: native Markdown preview file links (they open nothing, as before).
 - **Installing a mod is not a person's intent to run a program.** Orca's plugins consent at install to a closed list
@@ -37,9 +38,11 @@ answers. nBot (MausBot) was not compared: there is no checkout of it here. Sourc
   `project.new` takes `argv`, it adds nothing either). The Run confirmation is Perch's own, not `stock:confirm` or a
   slot (2026-11-09 now covers every confirmation but this one): a mod's screen could otherwise answer it. It shows
   the host, folder and command as separate fields, bidi-isolated with any control or invisible formatting character
-  written out (`\u{202E}`), and such a command is refused; it runs exactly the folder it showed (the core refuses
-  `workspace.run` when the workspace has moved since, `expectedPath`), only on a person's fresh press (no repeat key,
-  no synthetic event), and once. On native a Navigator Run closes the palette before the question appears; on the web
+  written out (`\u{202E}`), and such a command is refused; it shows what the core holds to run (`workspace.run.ask`: the host, the folder's real path, each argument of an
+  `argv` on its own) and runs exactly that, once, under the same request id, only in that very folder (the core
+  refuses another program, workspace or folder, and the terminal itself refuses to start anywhere else). Only a
+  person's fresh press runs it (no repeat key, no synthetic event); each question opens on Cancel and a newer one
+  waits behind the one shown, never replacing it. A cancel adds and runs nothing, on the web too. On native a Navigator Run closes the palette before the question appears; on the web
   a cancel returns to it. This
   amends 2026-11-15 only for these two commands: mods stay trusted code, and a web mod's own `api.socket`/`api.exec`
   is still not gated (2026-11-08).

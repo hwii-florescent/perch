@@ -124,12 +124,12 @@ intent, local workspaces only).
   (new: saves a command that would write the marker, adds the folder again on a fresh socket, and
   asserts no `run-*` session in any frame and no marker), `clean_saved_commands` tests.
 - One-shot admission across a lost reply and a core restart: `db::sessions::tests::run_admission_survives_session_deletion_and_database_reopen`,
-  `e2e/workspace-run.check.mjs` (a resent request is refused "already admitted" and the command ran
-  once; passes on this branch), `runs.test.ts` (no resend on drop, timeout or reconnect; a lost
+  `e2e/workspace-run.check.mjs` (asked first; a resent request is refused "nothing ran" and the command ran
+  once), `runs.test.ts` (no resend on drop, timeout or reconnect; a lost
   remote reply settles only by the host's session list), `hub::runtime::tests::remote_run_forwards_its_uuid_unchanged_and_routes_the_run_session`
   (the remote's admission key is kept; a second send while in flight is refused).
 - A remote Run is never redirected to the local host: `qualified_or_unknown_runtime_requests_never_reach_local_handlers`
-  (absent host; new: a host that relays terminals but lacks `workspace.run.v1` is refused and
+  (absent host; new: a host that relays terminals but lacks `workspace.run.v2` is refused and
   nothing is forwarded), `workspace-run.check.mjs` (a `remote:` id is refused by the local handler,
   which also requires the workspace's `host_id` to be local).
 - External open: desktop `open_external` (http(s) only); a link's file goes to Perch's own tab or to
@@ -172,20 +172,39 @@ intent, local workspaces only).
   covered: a web mod is trusted JavaScript with `api.socket` and `api.exec` (DECISIONS 2026-11-08), so
   its own code can still start a program without asking. The confirmation is Perch's own (`RunConfirm`,
   native `workspace/run_ask.rs`), not `stock:confirm`, so a mod's screen or slot cannot answer it; it
-  answers once, only to a trusted fresh press, and runs the folder it showed (`expectedPath`, checked by
-  the core). Tests (jsdom and the native test window, not the real webview): `RunConfirm.test.tsx`,
-  `runs.confirm.test.ts`, `stock-ui/confirm/confirm.test.tsx`, `Navigator.test.tsx`,
-  `server::terminal::tests`, native `tests/navigator_run_window.rs`, `tests/mods_screens.rs`.
+  answers once, only to a trusted fresh press, opens on Cancel, and a newer question waits behind it.
+  What it shows is what the core holds (`workspace.run.ask`: host, real folder with its inode, the
+  command or each `argv` argument, which runs as `"$@"`, never through a shell); `workspace.run` takes that
+  one approval once, for that request id and connection (the hub binds remote ones to the asking
+  browser), and the terminal's first process refuses to run anything unless its `pwd -P` and inode are
+  the approved folder's, so a moved, replaced or vanished folder (perchd's fallback to its own cwd
+  included) runs nothing. Tests (jsdom, the native test window and real processes, not the real
+  webview): `RunConfirm.test.tsx`, `runs.confirm.test.ts`, `modCommands.test.ts`, `Navigator.test.tsx`,
+  `server::terminal::tests::one_approval_runs_once_for_the_request_it_was_asked_as` and
+  `run_refuses_anything_but_the_confirmed_program_workspace_and_folder` (real folders: moved and
+  replaced, a symlink, gone), `agent_runtime::run_launch_tests::a_run_starts_only_in_the_very_folder_confirmed`
+  (the real wrapper under `/bin/sh`), `hub::runtime::tests`, native `tests/navigator_run_window.rs`,
+  `tests/workspace_keys_window.rs`. Not proven: the native per-question button id (a revert of it alone
+  fails no test; GPUI already drops a press across the redraw), and no real WKWebView or Finder run.
 - Changed: a page in the desktop's child browser may go itself (link, redirect, frame, popup kept in
-  the tab) only to http(s) and `about:`, plus the one local file the UI asked that tab for. Test:
-  `browser::script_tests::a_page_opens_only_the_web_by_itself` (the policy function only).
+  the tab) only to http(s) and `about:`, plus the one local file the UI asked that tab for, and the
+  web UI now asks for none: a `file:` tab or page kept from before opens on an empty bar
+  (`WorkspaceBrowser.test.tsx` "a local file kept from before"). The native child browser refuses
+  `file:` for typed, kept, page-, frame- and popup-initiated loads (`browser::tests::only_web_and_blank_pages_navigate`,
+  `browser::view::tests::frames_may_load_the_web_and_inline_content_only`). Tests: the policy functions
+  only (`browser::script_tests::a_page_opens_only_the_web_by_itself`); a mod (trusted code) can still
+  ask the desktop tab for a local file.
+- File links are decoded once, by the core (`native_ui::file_links`): the web sends a terminal's link
+  as one `file:` URL and a Markdown link as written, and the desktop's `file_link_path` gives Finder
+  and the workspace choice the same decode. Tests: `server::fs::link_tests::a_link_is_decoded_once_to_the_file_it_names`
+  (real files named with `%20`, `#`, `?`, spaces and `é`, `file://`, `#L`, `:line`, `~`), desktop
+  `tests::a_file_link_names_its_file_decoded_once`, `links.test.ts`, `WorkspaceViewers.test.tsx`.
 - What the tests prove: the web cases run in jsdom with `tauri` IPC, the core's `fs.links` and the
   socket mocked; the desktop case tests the policy function, not WKWebView calling it. Not run in the
   real desktop or a real WKWebView here. Native terminal links activate on Cmd+click only (a plain
   click selects text); the web activates on a plain click.
-- Why the box stays open: the child browser's navigation policy has no end-to-end run in a real
-  webview, and the native child webview has no such policy; both belong to the untrusted web content
-  gate.
+- Why the box stays open: neither child browser's navigation policy has an end-to-end run in a real
+  webview; both belong to the untrusted web content gate.
 
 ### Markdown/HTML/SVG cannot reach privileged DOM, credentials or Tauri authority (not ticked)
 

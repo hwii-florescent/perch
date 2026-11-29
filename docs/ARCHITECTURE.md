@@ -398,7 +398,7 @@ Remote cores retain their own UUIDs and own all resource authorization/storage.
 
 Owned remote runtimes (`hub/runtime.rs`): persistent shells, provider terminals, their
 control leases and Run run in the remote core's perchd. The hub relays them only to a host that
-advertises `runtime.relay.v1` (and `workspace.run.v1` for Run), routed by a `hostId` that must
+advertises `runtime.relay.v1` (and `workspace.run.v2` for Run and its question, which only the browser that asked may answer), routed by a `hostId` that must
 match the session's route or by a qualified `remote:` terminal/workspace id, never to a local
 handler. Mutations are sent once. Input is never queued: a per-host 256 KiB budget, and
 `input_not_delivered` past it or while the host is away. A disconnect answers in-flight requests
@@ -985,9 +985,10 @@ Adding or opening a project runs nothing it carries. Git reads go through
 compares worktree content (git-lfs depends on it), which is an open decision. A link a program
 printed (terminal, agent chat, Markdown) opens a local file inside Perch (its file tab, never the browser
 tab) or shows it in Finder, never with its default app, so no kind of file is refused or launched
-(DECISIONS 2026-11-28). A page in the desktop's child browser can go itself only to http(s) and
-`about:` documents, plus the one local file the UI asked that tab for (`browser::may_navigate`);
-popups stay in the tab under the same rule. Evidence:
+(DECISIONS 2026-11-28). A browser tab shows only the web: the web UI never asks a tab for a local file (one kept from before
+opens empty), a page in the desktop's child browser can go itself only to http(s) and `about:` documents
+(`browser::may_navigate`), and the native child browser refuses `file:` for pages, frames, popups and
+kept pages (`browser::navigable`); popups stay in the tab under the same rule. Evidence:
 [security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.
