@@ -7,6 +7,44 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-28 — Program-printed file links, mod-run programs and the iOS spike (owner delegated)
+
+The owner delegated these, with Orca as the reference (and VS Code as a second), and the safer choice where neither
+answers. nBot (MausBot) was not compared: there is no checkout of it here. Sources: Orca
+`src/renderer/src/components/terminal-pane/terminal-file-open-routing.ts`, `terminal-file-link-actions.ts`,
+`src/main/ipc/shell.ts` and `src/shared/plugins/plugin-capabilities.ts` (`stablyai/orca@564f1352`); VS Code's
+`terminalLinkOpeners.ts` and Workspace Trust.
+
+- **A link a program printed opens a local file inside Perch, never with its default app.** Orca's Cmd/Ctrl+click on a
+  terminal or Markdown file link opens any kind in its own editor (HTML in its browser); VS Code's terminal opens a
+  file in the editor and a folder in the explorer, and hands nothing to the OS. Neither refuses a kind, so Perch
+  keeps no list of kinds either: the blocklist (`RUNNABLE_KINDS`, `shows_when_opened`, the desktop's `link` flag)
+  is removed, and no allowlist replaces it. Web (terminal, chat, Markdown preview): a click opens the file in Perch's
+  tab as before; Cmd/Ctrl+click shows it in Finder (`reveal_in_finder`), which launches nothing. Native terminal:
+  Cmd+click opens a file of a local workspace in its file tab and shows anything else (a folder, a file in no
+  workspace) in Finder (`open -R`). Orca's Shift+Cmd escape to the default app is not copied: it launches any kind,
+  an `.app` folder included, which Perch's threat model forbids for program output. The explorer's explicit
+  Open in Default App stays the one way to hand a file to its app. A path a remote host's program printed still
+  opens nothing here. Not built: native Markdown preview file links (they open nothing, as before).
+- **Installing a mod is not a person's intent to run a program.** Orca's plugins consent at install to a closed list
+  of capabilities, none of which starts a program, opens a terminal or adds a project (`terminal:send` types into a
+  terminal already open). VS Code trusts installed extensions fully, but Orca is the reference. So `tab.new {argv}`
+  and `project.new {argv}`, whoever asks (a mod's `api.run`, a key, `perch mod do`, Settings' Log in), show the
+  Run confirmation with the host, folder and command first; a cancel runs nothing (on native, where only
+  `project.new` takes `argv`, it adds nothing either). This
+  amends 2026-11-15 only for these two commands: mods stay trusted code, and a web mod's own `api.socket`/`api.exec`
+  is still not gated (2026-11-08).
+- **The iOS spike** (`plans/reports/code-review-261123-ios-spike.md`, "The five owner decisions"), as the review
+  recommends: (1) the Rust phone view stays the iOS shell for now and grows no features of its own (pair, list,
+  terminal, question card); the stock screens on native are the target once the `perch` host module is decoupled
+  from `Workspace`. (2) The phone links `perch-core` whole until a device or TestFlight build is planned; the
+  `perch-protocol` split is scheduled then. (3) The relay's phone role is deferred; Tailscale covers off-LAN use and
+  the app refuses relay links with a clear message. (4) The unpair behaviour is accepted and documented: with phone
+  access off, a LAN phone keeps its pairing ("unknown is not exit"); Settings > Devices > remove revokes it; the
+  phone's own Unpair must revoke the device or tell the person to revoke it on the computer. (5) The one-character
+  IME placeholder on iOS is accepted (`cfg`-gated; desktop input is unchanged), with an upstream gpui fix tracked.
+  `nm/ios-spike` is not merged or changed by this entry.
+
 ## 2026-11-23 — Settings cleanup (owner approved the audit's proposal)
 
 From `plans/261123-0126-non-bots-alpha-run/settings-cleanup-proposal.md`, built as proposed:

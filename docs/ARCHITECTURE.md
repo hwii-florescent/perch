@@ -983,8 +983,9 @@ Adding or opening a project runs nothing it carries. Git reads go through
 `source_control::GitService`, which passes `-c core.fsmonitor=false` and, for diffs,
 `--no-ext-diff --no-textconv`; a repository's configured clean filter still runs when Git
 compares worktree content (git-lfs depends on it), which is an open decision. A link a program
-printed (terminal, agent chat) opens a local file only when `filesystem::shows_when_opened` holds:
-never an executable, app, script or installer. Evidence:
+printed (terminal, agent chat, Markdown) opens a local file inside Perch (a file tab or Perch's browser)
+or shows it in Finder, never with its default app, so no kind of file is refused or launched
+(DECISIONS 2026-11-28). Evidence:
 [security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.

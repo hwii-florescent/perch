@@ -107,8 +107,10 @@ person accepting a dialog that names the host, folder and command, once; nothing
 (saved commands, scripts), a reconnect, a lost reply or a restart may start one, and a Run meant for
 a remote host may never run on this computer. External open hands a URL or file to the OS, which
 can launch apps: only http(s) (and `mailto:` in the native terminal) goes to the OS browser, a link
-a program printed (terminal, agent chat, Markdown) may only open a local file that shows when opened,
-and a path a remote host's program printed is the remote's, never a file on this computer. The
+a program printed (terminal, agent chat, Markdown) opens a local file inside Perch or shows it in
+Finder and never hands it to its default app (DECISIONS 2026-11-28, as Orca and VS Code open a
+terminal's file link in their own editor), and a path a remote host's program printed is the
+remote's, never a file on this computer. The
 explorer's explicit "Open in Default App" and "Reveal in Finder" keep Finder semantics (explicit
 intent, local workspaces only).
 
@@ -130,9 +132,12 @@ intent, local workspaces only).
   (absent host; new: a host that relays terminals but lacks `workspace.run.v1` is refused and
   nothing is forwarded), `workspace-run.check.mjs` (a `remote:` id is refused by the local handler,
   which also requires the workspace's `host_id` to be local).
-- External open: desktop `open_external` (http(s) only), `open_in_default_app` with `link: true`
-  (`a_link_never_opens_a_runnable_file`, `filesystem::tests::only_a_file_that_shows_may_be_opened_from_a_link`),
-  native `handoff::open_link` (https only), native terminal `links::resolve`, native Markdown
+- External open: desktop `open_external` (http(s) only); a link's file goes to Perch's own tab or to
+  `reveal_in_finder`, never `open_in_default_app` (`links.test.ts` desktop case, `chat.links.test.tsx`
+  "shows it in Finder on Cmd-click"); native `handoff::open_link` (https only), native terminal
+  `links::resolve` and `Workspace::open_link_file` (`tests/workspace_render.rs` "a clicked link reaches
+  the window's opener": a `.command` in a local workspace opens in its file tab and nothing reaches the
+  system, a folder goes to Finder, `open -R`), native Markdown
   (`hostile_images_stay_text_and_hostile_links_never_open`), native browser `openExternal` (web
   pages only), `files.openDefault`/`files.reveal` (local workspace, path confined by
   `local_entry`). Web: `links.test.ts`, `chat.links.test.tsx`.
@@ -146,16 +151,28 @@ intent, local workspaces only).
   here) refuse such paths unless the printing session is known to be local (the web reads the
   terminal's or chat's own session host, not the focused workspace; an unknown host counts as
   remote); web links still open. Tests: `links.test.ts` desktop case,
-  `terminal::links::tests::a_path_opens_only_when_it_shows_a_plain_file`.
+  `terminal::links::tests::a_path_of_any_kind_opens_when_it_exists_here`.
+- Changed (owner delegated, 2026-11-28): the kind blocklist (`filesystem::RUNNABLE_KINDS`,
+  `shows_when_opened`, the desktop's `link` flag) is removed with the last link that reached a file's
+  default app: the web's Cmd/Ctrl+click on a terminal, chat or Markdown file link now shows it in
+  Finder, and the native terminal's Cmd+click opens it in a file tab or shows it in Finder. Orca and
+  VS Code refuse no kind because their links open files in their own editor; Perch now does the same.
 - Gap fixed (found by the saved-command test, same class as the project-open gate): `worktree::run_git`
   ran `git status` for the worktree listing without `-c core.fsmonitor=false`, so adding a folder
   again ran the repository's `core.fsmonitor` and its `post-index-change` hook. It now passes the
   same config as `GitService` and `GIT_OPTIONAL_LOCKS=0`. Tests: `worktree::tests::the_dirty_check_runs_none_of_the_repositorys_own_programs`
   and the boot test above; both fail without the fix.
-- Why the box stays open: (1) a mod's typed commands `tab.new {argv}` and `project.new {argv}`
-  (DECISIONS, herdr commands) start a program through `workspace.run` without Perch's confirmation:
-  mods are trusted code the person installed, but whether installing one counts as intent for Run is
-  the owner's call; (2) in-page navigation of the desktop/native child-webview browser to a custom
+- Gap fixed (owner delegated, 2026-11-28): a mod's typed commands `tab.new {argv}` and
+  `project.new {argv}` (also a key's, `perch mod do`'s and Settings' Log in) started a program through
+  `workspace.run` without Perch's confirmation. Installing a mod is not intent to run a program (as
+  Orca's plugins get no capability to start one), so both now ask with the Run confirmation's host,
+  folder and command, and a cancel runs nothing. Tests: `modCommands.test.ts` "tab.new with argv runs
+  its program only after the person confirms; a cancel runs nothing" and the `project.new` case, native
+  `tests/workspace_keys_window.rs` "new project running" (asked first; Escape adds nothing). Not
+  covered: a web mod is trusted JavaScript with `api.socket` and `api.exec` (DECISIONS 2026-11-08), so
+  its own code can still start a program without asking; the confirmation is drawn by `stock:confirm`
+  or the package the person chose for it.
+- Why the box stays open: in-page navigation of the desktop/native child-webview browser to a custom
   scheme (WKWebView refuses unknown schemes by default) has no test here; it belongs to the
   untrusted web content gate.
 
@@ -182,6 +199,8 @@ intent, local workspaces only).
   copies config), so the risk is a command that something on this computer wrote into the
   repository's own `.git/config`. Comparison: `plans/reports/research-261123-git-filters-peers.md`.
   The project-open gate stays unticked with this risk named.
+- **File links open inside Perch; a mod's program asks first (owner delegated, 2026-11-28).** See
+  DECISIONS 2026-11-28 and the Run/external-open section above.
 - `forwardAgent` gets a switch in Settings > Hosts with the Settings cleanup.
 
 ## Not in this run

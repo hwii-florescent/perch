@@ -208,7 +208,7 @@ Evidence: [security gates 2026-11](evidence/security-gates-2026-11.md).
 - [x] SSH host verification remains enabled; agent forwarding is opt-in, not an implicit default.
 - [ ] Remote installer/update verifies the selected artifact and never restarts live work without consent.
 - [ ] Merely adding/opening a project never executes its setup/tasks/plugins/hooks. Hooks, fsmonitor, ext-diff and textconv are proven off ([evidence](evidence/security-gates-2026-11.md)); a repository-local Git clean filter still runs, an accepted risk (owner 2026-11-23).
-- [ ] Run/external-open actions validate scheme/path/host and require user intent. Tested ([evidence](evidence/security-gates-2026-11.md)); open: whether installing a mod is intent for its `tab.new`/`project.new` commands (owner), and child-webview navigation to custom schemes.
+- [ ] Run/external-open actions validate scheme/path/host and require user intent. Tested ([evidence](evidence/security-gates-2026-11.md)); a program-printed file link opens inside Perch or in Finder, never its default app, and a mod's `tab.new`/`project.new` with a program asks first (DECISIONS 2026-11-28); open: child-webview navigation to custom schemes.
 - [ ] Markdown/HTML/SVG cannot reach privileged DOM, Perch credentials or Tauri authority; adversarial file tests cover this. Sanitizer, header and native tests pass; no end-to-end run in the real webview ([evidence](evidence/security-gates-2026-11.md)).
 - [ ] Untrusted web content has no access to privileged app DOM, credentials or Tauri authority. Existing native child-webview browser features require separate security evidence; browser presence does not waive the gate.
 
