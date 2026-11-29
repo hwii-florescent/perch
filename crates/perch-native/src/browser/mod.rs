@@ -90,16 +90,11 @@ pub enum Action {
     Reload,
 }
 
-/// Whether a page may go to `url`: the web (`http(s)`), a blank page, or, as the desktop app shows them, a local
-/// file an agent printed. Everything else (other schemes, remote `file:` hosts, a missing file) is refused.
+/// Whether a page may go to `url`: the web (`http(s)`) or a blank page. Never a local file: a link a program printed
+/// opens in a file tab (DECISIONS 2026-11-28) and nothing asks a browser page for one, so a kept, typed,
+/// page-initiated or popup `file:` is refused like every other scheme, and a kept one reopens on an empty bar.
 pub fn navigable(url: &str) -> bool {
-    if url == "about:blank" || address::web_url(url).is_some() {
-        return true;
-    }
-    address::file_url(url)
-        .and_then(|u| url::Url::parse(&u).ok())
-        .and_then(|u| u.to_file_path().ok())
-        .is_some_and(|path| path.is_file())
+    url == "about:blank" || address::web_url(url).is_some()
 }
 
 /// What a page last showed, kept so a restart reopens it and the tab strip can name it before its view exists.
@@ -1149,19 +1144,18 @@ mod tests {
     }
 
     #[test]
-    fn only_web_blank_and_existing_local_files_navigate() {
+    fn only_web_and_blank_pages_navigate() {
         let file = std::env::temp_dir().join(format!("perch-nav-{}.html", std::process::id()));
         std::fs::write(&file, "<p>hi</p>").unwrap();
         let path = file.to_str().unwrap();
         assert!(navigable("https://example.com/"));
         assert!(navigable("http://localhost:3000/"));
         assert!(navigable("about:blank"));
-        assert!(navigable(&format!("file://{path}")));
-        assert!(
-            navigable(path),
-            "a bare absolute path as an agent prints it"
-        );
+        // An existing local page, however it is named, runs in no browser tab.
+        let url = format!("file://{path}");
         for refused in [
+            url.as_str(),
+            path,
             "javascript:alert(1)",
             "data:text/html,x",
             "perch://open",

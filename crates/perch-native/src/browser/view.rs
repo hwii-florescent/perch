@@ -80,26 +80,23 @@ pub(super) fn download_allowed(dest: &Path, folder: &Path) -> bool {
             .is_some_and(|n| !n.is_empty() && n != ".." && !n.starts_with('.'))
 }
 
-/// Which navigations a page (or a frame in it) may make: the web, a blank or inline frame, and a local file
-/// [`navigable`] allows. Other schemes (custom app links, `perch:`) are refused.
+/// Which navigations a page (or a frame in it) may make: the web and a blank or inline frame. A local file
+/// (no page may open one, [`navigable`]) and other schemes (custom app links, `perch:`) are refused.
 pub(super) fn frame_navigation_allowed(url: &str) -> bool {
     let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
-    match scheme.as_str() {
-        "http" | "https" | "about" | "data" | "blob" => true,
-        "file" => navigable(url),
-        _ => false,
-    }
+    matches!(
+        scheme.as_str(),
+        "http" | "https" | "about" | "data" | "blob"
+    )
 }
 
 impl PageFactory for WryFactory {
     fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView> {
-        let file = super::address::web_url(url).is_none() && url != "about:blank";
-        let first = if file { "about:blank" } else { url };
         // target=_blank and window.open stay in this page instead of vanishing.
         let navigate_to: Rc<RefCell<Weak<wry::WebView>>> = Default::default();
         let opener = navigate_to.clone();
         let builder = WebViewBuilder::new()
-            .with_url(first)
+            .with_url(url)
             .with_bounds(rect(frame))
             .with_focused(false)
             .with_navigation_handler(|url| frame_navigation_allowed(&url))
@@ -134,9 +131,6 @@ impl PageFactory for WryFactory {
         page.release_focus();
         page.round_bottom();
         let _ = page.view.zoom(zoom);
-        if file {
-            page.navigate(url);
-        }
         Box::new(page)
     }
 }
@@ -243,31 +237,6 @@ impl WryPage {
             let _: () = msg_send![layer, setMasksToBounds: true];
         }
     }
-
-    /// WKWebView refuses a `file:` URL given to `loadRequest` (what wry navigates with); it needs `loadFileURL`
-    /// with a read root, the file's folder, so the page's relative styles and images load.
-    fn load_file(&self, url: &str) {
-        let Some(path) = url::Url::parse(url)
-            .ok()
-            .and_then(|u| u.to_file_path().ok())
-        else {
-            return;
-        };
-        let dir = path.parent().unwrap_or(&path).to_path_buf();
-        // SAFETY: main thread, live WKWebView; NSURL and NSString are made here and retained by the call.
-        unsafe {
-            let file: *mut AnyObject = msg_send![class!(NSURL), fileURLWithPath: ns(&path.to_string_lossy()), isDirectory: false];
-            let root: *mut AnyObject = msg_send![class!(NSURL), fileURLWithPath: ns(&dir.to_string_lossy()), isDirectory: true];
-            let _: *mut AnyObject =
-                msg_send![self.web(), loadFileURL: file, allowingReadAccessToURL: root];
-        }
-    }
-}
-
-fn ns(text: &str) -> *mut AnyObject {
-    let text = std::ffi::CString::new(text.replace('\0', "")).unwrap_or_default();
-    // SAFETY: a valid C string; the result is autoreleased and used at once.
-    unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
 }
 
 impl PageView for WryPage {
@@ -287,11 +256,7 @@ impl PageView for WryPage {
         if !navigable(url) {
             return;
         }
-        if super::address::web_url(url).is_some() || url == "about:blank" {
-            let _ = self.view.load_url(url);
-        } else if let Some(file) = super::address::file_url(url) {
-            self.load_file(&file);
-        }
+        let _ = self.view.load_url(url);
     }
 
     fn act(&mut self, action: Action) {
@@ -456,6 +421,7 @@ mod tests {
             "mailto:a@b",
             "javascript:alert(1)",
             "file:///no/such/file",
+            "file:///etc/hosts",
             "slack://open",
             "ftp://x/",
         ] {

@@ -28,19 +28,6 @@ pub fn web_url(uri: &str) -> Option<String> {
     matches!(url.scheme(), "http" | "https").then(|| url.to_string())
 }
 
-/// A local `file:` URL as an agent prints it (host empty or `localhost`), or a bare absolute path made one
-/// (`links.ts` `fileUrl`). Whether the file exists is the page's check, not this one.
-pub fn file_url(uri: &str) -> Option<String> {
-    let text = if uri.starts_with('/') && !uri.starts_with("//") {
-        format!("file://{uri}")
-    } else {
-        uri.to_string()
-    };
-    let url = Url::parse(&text).ok()?;
-    (url.scheme() == "file" && matches!(url.host_str(), None | Some("" | "localhost")))
-        .then(|| url.to_string())
-}
-
 /// `^(?:[^\s/:?#]+|\[[^\]]+\]):\d+(?:[/?#]|$)`: a host and a port, which is not a scheme.
 fn host_port(value: &str) -> bool {
     let rest = if let Some(inner) = value.strip_prefix('[') {
@@ -249,20 +236,5 @@ mod tests {
                 "{typed:?}"
             );
         }
-    }
-
-    #[test]
-    fn file_urls_are_local_only() {
-        assert_eq!(
-            file_url("/tmp/a b.html").as_deref(),
-            Some("file:///tmp/a%20b.html")
-        );
-        assert_eq!(
-            file_url("file://localhost/tmp/x.pdf").as_deref(),
-            Some("file:///tmp/x.pdf")
-        );
-        assert_eq!(file_url("file://server/share/x"), None);
-        assert_eq!(file_url("//tmp/x"), None);
-        assert_eq!(file_url("https://example.com/"), None);
     }
 }

@@ -5,10 +5,12 @@ import { StockRoute } from "./mod-root";
 // suggestions stay this file's.
 import BrowserToolbar from "../stock-ui/browser-toolbar/main";
 import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, nativeBrowser, noteBrowserFocus, onPassthrough, passthroughActive } from "../browserNative";
-import { browserAddress, fileUrl, openExternal, parseUrl, webUrl } from "../links";
+import { browserAddress, openExternal, parseUrl, webUrl } from "../links";
 
-/** A page this browser shows: the web, or (desktop) a local file an agent linked. */
-const shownUrl = (uri: string) => webUrl(uri) ?? (nativeBrowser ? fileUrl(uri) : null);
+/** A page this browser shows: the web only. A local file opens in a file tab (DECISIONS 2026-11-28) and nothing asks a
+ * browser tab for one, so a `file:` address a tab or page kept from before (a terminal link opened one here once) is
+ * not loaded: the tab opens on an empty bar, and the page never runs. */
+const shownUrl = (uri: string) => webUrl(uri);
 import { useBrowserPages, safeIcon } from "../browserPages";
 import { recordPage, removePage, searchHistory, searchSuggestions, type HistoryEntry } from "../browserHistory";
 import { addressRows, type AddressRow } from "../addressSuggestions";
@@ -30,7 +32,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
 }) {
   const id = browserId(tabId);
   // After a restart the page it last showed (not the address the tab was opened with) comes back.
-  const [start] = useState(() => shownUrl(useBrowserPages.getState().pages[tabId]?.url ?? "") ?? initialUrl);
+  const [start] = useState(() => shownUrl(useBrowserPages.getState().pages[tabId]?.url ?? "") ?? shownUrl(initialUrl) ?? "");
   const [url, setUrl] = useState(start);
   const [draft, setDraft] = useState(() => browserAddressDrafts.get(id)?.value ?? start);
   const [reloads, setReloads] = useState(0);

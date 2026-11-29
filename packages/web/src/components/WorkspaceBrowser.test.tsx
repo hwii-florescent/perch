@@ -50,6 +50,22 @@ async function show(initialUrl: string) {
   vi.mocked(browserCall).mockClear();
 }
 
+it("a local file kept from before (a tab or its last page) is not loaded: the tab opens on an empty bar", async () => {
+  const { useBrowserPages } = await import("../browserPages");
+  for (const [initial, kept] of [["file:///tmp/page.html", undefined], ["https://example.com/", "file:///tmp/page.html"]] as const) {
+    useBrowserPages.setState({ pages: kept ? { test: { url: kept, title: "", icon: "" } } : {} } as never);
+    await act(async () => root.render(<WorkspaceBrowser tabId="test" initialUrl={initial} active />));
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+    const asked = vi.mocked(browserCall).mock.calls.map(([, args]) => (args as { url?: string } | undefined)?.url).filter(Boolean);
+    expect(asked.some((url) => url!.startsWith("file:")), String(asked)).toBe(false);
+    if (!kept) expect(host.querySelector("input")!.value).toBe("");
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(browserCall).mockClear();
+  }
+  useBrowserPages.setState({ pages: {} } as never);
+});
+
 async function enter(value: string, isComposing = false) {
   const input = host.querySelector("input")!;
   act(() => {
