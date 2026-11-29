@@ -70,21 +70,52 @@ pub fn launch(
 ) -> anyhow::Result<Vec<String>> {
     ensure!(!command.is_empty(), "missing Codex executable");
     let paths = paths(key)?;
+    Ok(wrap(
+        command,
+        server_args,
+        &paths.extension,
+        &format!("unix://{}", paths.socket.display()),
+        &paths.extension.with_extension("pid"),
+    ))
+}
+
+/// The launcher's argv: `server_args`, then every config override the TUI is given (`-c key=value`), go to the
+/// app-server too. The app-server loads each thread's config, so an override only the TUI saw (it forwards a few
+/// keys of its own, not `project_doc_max_bytes`: Codex 0.166 `tui/src/app_server_session.rs`) never reaches the
+/// thread. The TUI keeps its own copy.
+fn wrap(
+    command: Vec<String>,
+    server_args: &[String],
+    launcher: &std::path::Path,
+    endpoint: &str,
+    pid_file: &std::path::Path,
+) -> Vec<String> {
+    let mut server: Vec<String> = server_args.to_vec();
+    let mut args = command[1..].iter();
+    while let Some(arg) = args.next() {
+        let value = match arg.as_str() {
+            "--" => break,
+            "-c" | "--config" => args.next().cloned(),
+            _ => arg
+                .strip_prefix("--config=")
+                .or_else(|| arg.strip_prefix("-c").filter(|rest| !rest.is_empty()))
+                .map(|value| value.strip_prefix('=').unwrap_or(value).to_string()),
+        };
+        if let Some(value) = value {
+            server.extend(["-c".to_string(), value]);
+        }
+    }
     let mut wrapped = vec![
         "/bin/sh".into(),
-        paths.extension.to_string_lossy().into_owned(),
+        launcher.to_string_lossy().into_owned(),
         command[0].clone(),
-        format!("unix://{}", paths.socket.display()),
-        paths
-            .extension
-            .with_extension("pid")
-            .to_string_lossy()
-            .into_owned(),
-        server_args.len().to_string(),
+        endpoint.to_string(),
+        pid_file.to_string_lossy().into_owned(),
+        server.len().to_string(),
     ];
-    wrapped.extend(server_args.iter().cloned());
+    wrapped.extend(server);
     wrapped.extend(command.into_iter().skip(1));
-    Ok(wrapped)
+    wrapped
 }
 
 fn message(id: &str, role: &str) -> NativeUiMessage {
@@ -841,6 +872,95 @@ mod tests {
     }
 
     use super::*;
+
+    /// A config override given to the Codex TUI (a bot's `project_doc_max_bytes`) reaches the app-server, which
+    /// loads the thread's config and so reads the home's instructions file with it; the TUI keeps it as well.
+    #[test]
+    fn a_config_override_given_to_the_tui_reaches_the_app_server() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        use std::process::{Command, Stdio};
+        let directory = std::env::temp_dir().join(format!("pc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let socket = directory.join("s");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        let (executable, launcher) = (directory.join("codex"), directory.join("launch.sh"));
+        std::fs::write(&launcher, LAUNCHER).unwrap();
+        std::fs::write(
+            &executable,
+            "#!/bin/sh\nrole=tui; [ \"$1\" = app-server ] && role=server\nprintf '%s\\n' \"$@\" > \"$PERCH_TEST_OUT/$role\"\nsleep 5\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out = directory.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let budget = format!(
+            "project_doc_max_bytes={}",
+            crate::memory::GENERATED_MAX_BYTES
+        );
+        let endpoint = format!("unix://{}", socket.display());
+        let argv = wrap(
+            vec![
+                executable.to_string_lossy().into_owned(),
+                "-c".into(),
+                budget.clone(),
+                "--config=model=\"m\"".into(),
+                "resume".into(),
+                "thread-1".into(),
+            ],
+            &["-c".into(), "developer_instructions=\"x\"".into()],
+            &launcher,
+            &endpoint,
+            &directory.join("server.pid"),
+        );
+        let mut parent = Command::new(&argv[0])
+            .args(&argv[1..])
+            .env("PERCH_TEST_OUT", &out)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let written =
+            |path: &std::path::Path| std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0);
+        for _ in 0..1000 {
+            if written(&out.join("server")) && written(&out.join("tui")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let read = |role: &str| std::fs::read_to_string(out.join(role)).unwrap_or_default();
+        let (server, tui) = (read("server"), read("tui"));
+        unsafe {
+            libc::kill(parent.id() as i32, libc::SIGHUP);
+        }
+        let _ = parent.wait();
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(
+            server.lines().collect::<Vec<_>>(),
+            [
+                "app-server",
+                "-c",
+                "developer_instructions=\"x\"",
+                "-c",
+                budget.as_str(),
+                "-c",
+                "model=\"m\"",
+                "--listen",
+                endpoint.as_str()
+            ]
+        );
+        assert_eq!(
+            tui.lines().collect::<Vec<_>>(),
+            [
+                "--remote",
+                endpoint.as_str(),
+                "-c",
+                budget.as_str(),
+                "--config=model=\"m\"",
+                "resume",
+                "thread-1"
+            ]
+        );
+    }
 
     #[test]
     fn closing_the_terminal_stops_both_native_children() {

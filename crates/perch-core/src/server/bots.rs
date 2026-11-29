@@ -1379,7 +1379,8 @@ pub(super) fn start_with(
         "claude" if rereads_on_resume(agent) => {
             vec!["--system-prompt-snapshot".into(), "off".into()]
         }
-        // Codex reads at most 32 KiB of its instructions file unless told more (`project_doc_max_bytes`).
+        // Codex reads at most 32 KiB of its instructions file unless told more (`project_doc_max_bytes`); its
+        // app-server, which reads the file, gets the override too (`native_ui::codex::wrap`).
         "codex" => vec![
             "-c".into(),
             format!(
