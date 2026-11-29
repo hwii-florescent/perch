@@ -435,10 +435,8 @@ impl HistoryDb {
     }
 
     /// The first open that adds the bots tables to a database that already holds sessions keeps a
-    /// consistent copy beside it first (`<db>.pre-bots.bak`, never over an earlier one). The copy is
-    /// written to a temporary sibling, checked, then renamed, so an interrupted copy never takes the
-    /// backup's name; an existing backup that is not a whole database refuses the migration rather
-    /// than going on without one.
+    /// consistent copy beside it first (`<db>.pre-bots.bak`, [`HistoryDb::keep_backup`]); an existing
+    /// backup that is not a whole history refuses the migration rather than going on without one.
     pub(super) fn back_up_before_bots(conn: &Connection, path: &Path) -> anyhow::Result<()> {
         let table = |name: &str| -> anyhow::Result<bool> {
             Ok(conn
@@ -455,41 +453,7 @@ impl HistoryDb {
         }
         let mut backup = path.as_os_str().to_owned();
         backup.push(".pre-bots.bak");
-        let backup = PathBuf::from(backup);
-        let usable = |copy: &Path| -> bool {
-            let check = || -> anyhow::Result<bool> {
-                let copy =
-                    Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-                let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-                let sessions: i64 = copy.query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                Ok(quick == "ok" && sessions == 1)
-            };
-            check().unwrap_or(false)
-        };
-        if backup.exists() {
-            anyhow::ensure!(
-                usable(&backup),
-                "{} is not a whole copy of the history; move it aside and open Perch again",
-                backup.display()
-            );
-            return Ok(());
-        }
-        let mut partial = backup.clone().into_os_string();
-        partial.push(".partial");
-        let partial = PathBuf::from(partial);
-        // A copy an earlier open left unfinished is never trusted.
-        let _ = std::fs::remove_file(&partial);
-        conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
-        if !usable(&partial) {
-            let _ = std::fs::remove_file(&partial);
-            anyhow::bail!("the copy of the history made before adding bots did not check out");
-        }
-        std::fs::rename(&partial, &backup)?;
-        Ok(())
+        Self::keep_backup(conn, Path::new(&backup))
     }
 
     /// Every bot, oldest first.
@@ -1477,6 +1441,44 @@ mod tests {
             std::fs::metadata(&backup).unwrap().modified().unwrap(),
             modified
         );
+    }
+
+    /// The backups that still run (`.pre-bots.bak` on the first open with bots, and Quickchat's) are as private as the
+    /// history (0600) under the usual umask, which would leave SQLite's own copy readable by every account.
+    #[test]
+    fn a_kept_backup_is_private_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("perch-backup-mode-{}", Uuid::new_v4()));
+        let path = dir.join("history.sqlite");
+        // SAFETY: umask only changes the mode new files get; 022 is the usual default.
+        let before = unsafe { libc::umask(0o022) };
+        {
+            let db = HistoryDb::open(&path).unwrap();
+            db.create_session("old", "/tmp").unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "DROP TABLE bots; DROP TABLE bot_secrets; DROP TABLE bot_cursors;
+                     DROP TABLE bot_events; DROP TABLE bot_posts; DROP TABLE bot_jobs;",
+                )
+                .unwrap();
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let db = HistoryDb::open(&path).unwrap();
+        db.back_up_once(".pre-quickchat.bak").unwrap();
+        unsafe { libc::umask(before) };
+        for name in [
+            "history.sqlite.pre-bots.bak",
+            "history.sqlite.pre-quickchat.bak",
+        ] {
+            let mode = std::fs::metadata(dir.join(name))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A bot kept from before homes never takes a home folder already on disk.

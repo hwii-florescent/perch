@@ -1179,6 +1179,51 @@ mod quickchat_tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A Quickchat backup cut off before it held anything (an empty file at its name, or an unfinished copy beside it)
+    /// is no backup: the old Chats sessions stay until a whole copy is kept, as on the next launch once it is moved
+    /// aside.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unusable_quickchat_backup_keeps_the_old_chats() {
+        let root = std::env::temp_dir().join(format!("perch-legacy-backup-{}", Uuid::new_v4()));
+        let folder = root.join("home/.perch/scratch");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (address, db) = super::super::sub_sessions::tests::boot(&root).await;
+        let app = super::super::booted_state(address);
+        let (_, workspace) = db
+            .create_project("local", &folder.to_string_lossy(), Some("Chats"), None)
+            .unwrap();
+        db.create_session_in_workspace("ended", &workspace, &home_dir())
+            .unwrap();
+        let backup = root.join("history.sqlite.pre-quickchat.bak");
+        std::fs::write(&backup, "").unwrap();
+        let refused = remove_legacy_chats(&app).unwrap_err();
+        assert!(
+            refused.to_string().contains("not a whole copy"),
+            "{refused}"
+        );
+        assert!(db.get_session("ended").unwrap().is_some(), "the rows stay");
+
+        // Moved aside, with a copy an interrupted launch left unfinished beside it: the next launch keeps a whole one.
+        std::fs::remove_file(&backup).unwrap();
+        std::fs::write(
+            root.join("history.sqlite.pre-quickchat.bak.partial"),
+            "SQLite format 3",
+        )
+        .unwrap();
+        assert_eq!(remove_legacy_chats(&app).unwrap(), 0);
+        assert!(db.get_session("ended").unwrap().is_none());
+        let copy = rusqlite::Connection::open(&backup).unwrap();
+        let kept: i64 = copy
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE id = 'ended'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "the backup holds what was removed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The old Chats project goes with its ended sessions, after a backup; a live session keeps it
     /// until perchd shows it ended. The folder stays.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

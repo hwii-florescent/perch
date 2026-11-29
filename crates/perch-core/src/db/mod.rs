@@ -133,26 +133,73 @@ impl HistoryDb {
         }
         let mut backup = path.as_os_str().to_owned();
         backup.push(".pre-run-identity.bak");
-        let backup = PathBuf::from(backup);
-        if !backup.exists() {
-            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()])?;
-        }
-        Ok(())
+        Self::keep_backup(conn, Path::new(&backup))
     }
 
     /// Keep a consistent copy of the database beside it, named with `suffix`, before a data
-    /// change that cannot be undone. Never over an earlier copy; an in-memory database has none.
+    /// change that cannot be undone ([`Self::keep_backup`]); an in-memory database has none.
     pub fn back_up_once(&self, suffix: &str) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let path: String = conn.query_row("PRAGMA database_list", [], |row| row.get(2))?;
         if path.is_empty() {
             return Ok(());
         }
-        let backup = format!("{path}{suffix}");
-        if !Path::new(&backup).exists() {
-            conn.execute("VACUUM INTO ?1", params![backup])?;
+        Self::keep_backup(&conn, Path::new(&format!("{path}{suffix}")))
+    }
+
+    /// Keep a copy of the history at `backup` before a change that cannot be undone, never over an earlier one.
+    /// It is as private as the history (0600 from creation, whatever the umask) and published only whole: written
+    /// into a sibling `.partial` made 0600 first (`VACUUM INTO` fills an empty file and keeps its mode), checked,
+    /// then renamed, so an interrupted copy never takes the backup's name. A backup already there counts only if
+    /// it is a whole history (`quick_check` ok and a `sessions` table): one that is not is an error, so the
+    /// caller changes nothing the backup was to protect.
+    pub(crate) fn keep_backup(conn: &Connection, backup: &Path) -> anyhow::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let usable = |copy: &Path| -> bool {
+            let check = || -> anyhow::Result<bool> {
+                let copy =
+                    Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+                let sessions: i64 = copy.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok(quick == "ok" && sessions == 1)
+            };
+            check().unwrap_or(false)
+        };
+        if backup.exists() {
+            anyhow::ensure!(
+                usable(backup),
+                "{} is not a whole copy of the history; move it aside and open Perch again",
+                backup.display()
+            );
+            return Ok(());
         }
-        Ok(())
+        let mut partial = backup.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        // A copy an earlier open left unfinished is never trusted.
+        let _ = std::fs::remove_file(&partial);
+        let made = (|| -> anyhow::Result<()> {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&partial)?;
+            conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
+            anyhow::ensure!(
+                usable(&partial),
+                "the copy of the history kept at {} did not check out",
+                backup.display()
+            );
+            Ok(std::fs::rename(&partial, backup)?)
+        })();
+        if made.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        made
     }
 
     pub fn limits(&self) -> crate::sub_sessions::RunLimits {
