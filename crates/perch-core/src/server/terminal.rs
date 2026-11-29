@@ -813,24 +813,45 @@ pub(crate) struct RunApproval {
     pub program: RunProgram,
 }
 
-/// A connection's waiting Run questions, oldest first.
+/// A connection's waiting Run questions, oldest first: none while the core still resolves what it
+/// would run, then the approval the question shows.
 #[derive(Default)]
-pub(super) struct RunAsks(std::collections::VecDeque<(String, RunApproval)>);
+pub(super) struct RunAsks(std::collections::VecDeque<(String, Option<RunApproval>)>);
 
 impl RunAsks {
-    fn hold(&mut self, request_id: String, approval: RunApproval) -> anyhow::Result<()> {
+    /// A question arrived: it takes its place before the core resolves it, so a cancel sent while it
+    /// resolves finds and drops it.
+    fn ask(&mut self, request_id: String) -> anyhow::Result<()> {
         self.0.retain(|(id, _)| *id != request_id);
         anyhow::ensure!(
             self.0.len() < RUN_MAX_WAITING,
             "Too many Run questions are waiting here; answer or cancel one first"
         );
-        self.0.push_back((request_id, approval));
+        self.0.push_back((request_id, None));
         Ok(())
     }
 
-    pub(super) fn take(&mut self, request_id: &str) -> Option<RunApproval> {
-        let at = self.0.iter().position(|(id, _)| id == request_id)?;
-        self.0.remove(at).map(|(_, approval)| approval)
+    /// The question resolved: held, and to be shown, only if it was not cancelled meanwhile.
+    fn hold(&mut self, request_id: &str, approval: RunApproval) -> bool {
+        let Some((_, held)) = self.0.iter_mut().find(|(id, _)| id == request_id) else {
+            return false;
+        };
+        *held = Some(approval);
+        true
+    }
+
+    /// `workspace.run.cancel`, or the question failed: drop it, resolved or not.
+    pub(super) fn cancel(&mut self, request_id: &str) {
+        self.0.retain(|(id, _)| id != request_id);
+    }
+
+    /// The person confirmed: the approval, once; nothing for a question still resolving.
+    fn take(&mut self, request_id: &str) -> Option<RunApproval> {
+        let at = self
+            .0
+            .iter()
+            .position(|(id, held)| id == request_id && held.is_some())?;
+        self.0.remove(at).and_then(|(_, approval)| approval)
     }
 }
 
@@ -875,9 +896,18 @@ pub(super) fn handle_workspace_run_ask(
     command: Option<String>,
     argv: Option<Vec<String>>,
 ) {
+    if let Err(error) = state.run_asks.lock().unwrap().ask(request_id.clone()) {
+        return fail(
+            &state.out_tx,
+            request_id,
+            "workspace_run_failed",
+            format!("{error}. Nothing was asked or run."),
+            false,
+        );
+    }
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let result = (|| -> anyhow::Result<ServerMessage> {
+        let result = (|| -> anyhow::Result<Option<ServerMessage>> {
             anyhow::ensure!(
                 Uuid::parse_str(&request_id).is_ok(),
                 "Run requires a UUID request id"
@@ -915,27 +945,32 @@ pub(super) fn handle_workspace_run_ask(
                 command,
                 argv,
             };
-            state.run_asks.lock().unwrap().hold(
-                request_id.clone(),
+            // Cancelled while it resolved: nobody waits for it, so it is neither held nor shown.
+            let held = state.run_asks.lock().unwrap().hold(
+                &request_id,
                 RunApproval {
                     workspace_id,
                     folder,
                     program,
                 },
-            )?;
-            Ok(asked)
+            );
+            Ok(held.then_some(asked))
         })();
         match result {
-            Ok(asked) => {
+            Ok(Some(asked)) => {
                 let _ = state.out_tx.send(asked);
             }
-            Err(error) => fail(
-                &state.out_tx,
-                request_id,
-                "workspace_run_failed",
-                format!("{error}. Nothing was asked or run."),
-                false,
-            ),
+            Ok(None) => {}
+            Err(error) => {
+                state.run_asks.lock().unwrap().cancel(&request_id);
+                fail(
+                    &state.out_tx,
+                    request_id,
+                    "workspace_run_failed",
+                    format!("{error}. Nothing was asked or run."),
+                    false,
+                );
+            }
         }
     });
 }
@@ -1774,7 +1809,12 @@ mod tests {
     fn one_approval_runs_once_for_the_request_it_was_asked_as() {
         let folder = RunFolder::of(&std::env::temp_dir().to_string_lossy()).unwrap();
         let mut asks = RunAsks::default();
-        asks.hold("a".into(), approval(Some("w"), &folder)).unwrap();
+        let hold = |asks: &mut RunAsks, id: &str| {
+            asks.ask(id.into())?;
+            assert!(asks.hold(id, approval(Some("w"), &folder)));
+            anyhow::Ok(())
+        };
+        hold(&mut asks, "a").unwrap();
         // A replacement question has its own id: it never inherits another's approval.
         assert!(asks.take("b").is_none());
         assert!(asks.take("a").is_some());
@@ -1783,20 +1823,55 @@ mod tests {
             "an answered question runs nothing again"
         );
         for n in 0..super::RUN_MAX_WAITING {
-            asks.hold(format!("q{n}"), approval(Some("w"), &folder))
-                .unwrap();
+            hold(&mut asks, &format!("q{n}")).unwrap();
         }
         // Too many waiting refuses the new one; the oldest, maybe on screen, still runs.
-        assert!(asks
-            .hold("new".into(), approval(Some("w"), &folder))
-            .is_err());
+        assert!(hold(&mut asks, "new").is_err());
         assert!(asks.take("new").is_none());
         // A cancel (`workspace.run.cancel`) drops its own, which then runs nothing, and makes room.
-        assert!(asks.take("q1").is_some());
-        assert!(asks
-            .hold("new".into(), approval(Some("w"), &folder))
-            .is_ok());
+        asks.cancel("q1");
+        assert!(asks.take("q1").is_none());
+        assert!(hold(&mut asks, "new").is_ok());
         assert!(asks.take("q0").is_some() && asks.take("new").is_some());
+    }
+
+    /// A cancel that comes while the core still resolves a question (the browser gave up waiting)
+    /// drops it: whatever the order of ask, resolve and cancel, nothing is held or shown after a
+    /// cancel, and its place is free again.
+    #[test]
+    fn a_run_question_cancelled_in_any_order_holds_nothing_and_keeps_no_place() {
+        let folder = RunFolder::of(&std::env::temp_dir().to_string_lossy()).unwrap();
+        let full = || {
+            let mut asks = RunAsks::default();
+            for n in 1..super::RUN_MAX_WAITING {
+                asks.ask(format!("other{n}")).unwrap();
+            }
+            asks
+        };
+        // Cancel before the ask: the question then asks as usual.
+        let mut asks = full();
+        asks.cancel("q");
+        asks.ask("q".into()).unwrap();
+        assert!(asks.hold("q", approval(None, &folder)));
+        assert!(asks.take("q").is_some());
+        // Cancel while it resolves: not held, so not shown, and it cannot be confirmed.
+        let mut asks = full();
+        asks.ask("q".into()).unwrap();
+        assert!(
+            asks.take("q").is_none(),
+            "nothing to confirm while it resolves"
+        );
+        asks.cancel("q");
+        assert!(!asks.hold("q", approval(None, &folder)), "not shown");
+        assert!(asks.take("q").is_none());
+        assert!(asks.ask("fresh".into()).is_ok(), "its place is free");
+        // Cancel after it was shown.
+        let mut asks = full();
+        asks.ask("q".into()).unwrap();
+        assert!(asks.hold("q", approval(None, &folder)));
+        asks.cancel("q");
+        assert!(asks.take("q").is_none());
+        assert!(asks.ask("fresh".into()).is_ok(), "its place is free");
     }
 
     #[test]

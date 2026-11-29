@@ -398,28 +398,30 @@ impl HubManager {
                 self.send_request(conn, tx, raw, host, Kind::RunAsk, request_id, None)
             }
             C::WorkspaceRunCancel { request_id } => {
+                // Under `pending`'s lock, which every move of a Run question takes: the remote's
+                // answer, the hub's timer and the browser leaving find it on its way or held, never
+                // between, so it is dropped exactly once whatever comes first.
                 let held = {
-                    let mut asks = self.runtime_relay.run_asks.lock().unwrap();
-                    let at = asks
-                        .iter()
-                        .position(|((_, id), asker)| id == request_id && asker == conn);
-                    at.and_then(|at| asks.remove(at))
-                };
-                // A question still on its way from the remote (the browser gave up waiting): its
-                // late answer is dropped there (`release_late`), so it holds no approval nobody sees.
-                if held.is_none() {
-                    let pending = {
-                        let mut requests = self.runtime_relay.pending.lock().unwrap();
-                        let asked = requests.get(request_id).is_some_and(|pending| {
+                    let mut requests = self.runtime_relay.pending.lock().unwrap();
+                    let held = {
+                        let mut asks = self.runtime_relay.run_asks.lock().unwrap();
+                        let at = asks
+                            .iter()
+                            .position(|((_, id), asker)| id == request_id && asker == conn);
+                        at.and_then(|at| asks.remove(at))
+                    };
+                    // A question still on its way from the remote (the browser gave up waiting): its
+                    // late answer is dropped there (`release_late`), so it holds no approval nobody sees.
+                    let asked = held.is_none()
+                        && requests.get(request_id).is_some_and(|pending| {
                             pending.kind == Kind::RunAsk && pending.conn == conn
                         });
-                        asked.then(|| requests.remove(request_id)).flatten()
-                    };
-                    if let Some(pending) = pending {
+                    if let Some(pending) = asked.then(|| requests.remove(request_id)).flatten() {
                         self.abandon(request_id.clone(), pending);
                         return true;
                     }
-                }
+                    held
+                };
                 // Not a question this browser has at a remote: this core's own, if any.
                 let Some(((host, _), _)) = held else {
                     return false;
@@ -435,21 +437,22 @@ impl HubManager {
                 ..
             } => match split(workspace_id) {
                 Ok(Some((host, _))) => {
-                    let asks = &mut self.runtime_relay.run_asks.lock().unwrap();
                     let key = (host.clone(), request_id.clone());
                     // Another browser's attempt leaves the question to the one that asked it.
-                    let asked = asks
-                        .iter()
-                        .position(|(k, asker)| *k == key && asker == conn);
-                    match asked.and_then(|at| asks.remove(at)) {
-                        Some(_) => {}
-                        None => {
-                            return refuse(
-                                Some(request_id),
-                                "workspace_run_failed",
-                                "This Run was not asked through Perch's question here, or was answered already; nothing ran",
-                            )
-                        }
+                    // The guard ends here: `send_request` takes `pending`, which comes first.
+                    let asked = {
+                        let mut asks = self.runtime_relay.run_asks.lock().unwrap();
+                        let at = asks
+                            .iter()
+                            .position(|(k, asker)| *k == key && asker == conn);
+                        at.and_then(|at| asks.remove(at))
+                    };
+                    if asked.is_none() {
+                        return refuse(
+                            Some(request_id),
+                            "workspace_run_failed",
+                            "This Run was not asked through Perch's question here, or was answered already; nothing ran",
+                        );
                     }
                     self.send_request(conn, tx, raw, host, Kind::Run, request_id, None)
                 }
@@ -647,22 +650,23 @@ impl HubManager {
         tokio::spawn(async move {
             tokio::time::sleep(REPLY_TIMEOUT).await;
             if let Some(hub) = hub.upgrade() {
-                // A Run's question and its confirmation share the id: the question's timer must
-                // not expire the confirmation sent after it was answered.
-                let pending = {
-                    let mut requests = hub.runtime_relay.pending.lock().unwrap();
-                    match requests.get(&id) {
-                        Some(pending) if pending.seq == seq => requests.remove(&id),
-                        _ => None,
-                    }
-                };
-                if let Some(pending) = pending {
-                    hub.outcome_unknown(&pending, "The host did not answer in time");
-                    hub.abandon(id, pending);
-                }
+                hub.expire(id, seq);
             }
         });
         true
+    }
+
+    /// The reply timer armed for request `seq` under `id` ran out. A Run's question and its
+    /// confirmation share the id: the question's timer must not expire the confirmation sent after
+    /// it was answered. Moved to `abandoned` under `pending`'s lock, so a reply arriving now finds
+    /// it in one or the other.
+    fn expire(&self, id: String, seq: u64) {
+        let mut requests = self.runtime_relay.pending.lock().unwrap();
+        if requests.get(&id).is_some_and(|pending| pending.seq == seq) {
+            let pending = requests.remove(&id).expect("just found");
+            self.outcome_unknown(&pending, "The host did not answer in time");
+            self.abandon(id, pending);
+        }
     }
 
     fn outcome_unknown(&self, pending: &Pending, why: &str) {
@@ -867,8 +871,10 @@ impl HubManager {
             } => return self.relay_frame(host, terminal_id, view_id.as_deref(), message),
             _ => return false,
         };
+        // Held until the reply has moved to where cleanup looks for it (`abandoned`, `run_asks`):
+        // a timer, cancel or departure taking the same lock sees it in one place, never in neither.
+        let mut requests = self.runtime_relay.pending.lock().unwrap();
         let pending = {
-            let mut requests = self.runtime_relay.pending.lock().unwrap();
             match requests.get(request_id) {
                 // A Run opens and releases its own creation view under the
                 // Run's id before it answers; those replies are the remote's
@@ -895,12 +901,20 @@ impl HubManager {
                     _ => None,
                 }
             };
+            drop(requests);
             let Some((_, pending)) = late else {
                 return false;
             };
             self.release_late(host, &pending, message);
             return true;
         };
+        if let ServerMessage::WorkspaceRunAsked { request_id, .. } = message {
+            let mut asks = self.runtime_relay.run_asks.lock().unwrap();
+            let key = (host.to_string(), request_id.clone());
+            asks.retain(|(k, _)| *k != key);
+            asks.push_back((key, pending.conn.clone()));
+        }
+        drop(requests);
         let mut reply = message.clone();
         match &mut reply {
             ServerMessage::TerminalOpened { terminal, .. } => {
@@ -984,7 +998,6 @@ impl HubManager {
                 }
             }
             ServerMessage::WorkspaceRunAsked {
-                request_id,
                 host_id,
                 workspace_id,
                 ..
@@ -993,10 +1006,6 @@ impl HubManager {
                 if let Some(workspace_id) = workspace_id {
                     *workspace_id = qualify(host, workspace_id);
                 }
-                let mut asks = self.runtime_relay.run_asks.lock().unwrap();
-                let key = (host.to_string(), request_id.clone());
-                asks.retain(|(k, _)| *k != key);
-                asks.push_back((key, pending.conn.clone()));
             }
             ServerMessage::WorkspaceRunStarted { session_id, .. } => {
                 // Deterministic `run-<requestId>`: route it to the host that ran it.
@@ -1113,6 +1122,12 @@ impl HubManager {
         for pending in failed {
             self.outcome_unknown(&pending, "The host disconnected");
         }
+        // Its socket held the questions it asked: none is there to confirm or keep a place.
+        self.runtime_relay
+            .run_asks
+            .lock()
+            .unwrap()
+            .retain(|((owner, _), _)| owner != host);
         self.runtime_relay
             .abandoned
             .lock()
@@ -1134,20 +1149,33 @@ impl HubManager {
     /// A browser connection closed: abandon its requests, release its views
     /// and the leases it held at each remote, so another browser can take them.
     pub(super) fn unregister_runtime_connection(&self, conn: &str) {
-        let left: Vec<(String, Pending)> = {
+        // Its requests and the Run questions it held move under one hold of `pending`'s lock, so
+        // a reply arriving meanwhile is either abandoned with them or already held and dropped.
+        let asked: Vec<(String, String)> = {
             let mut requests = self.runtime_relay.pending.lock().unwrap();
             let ids: Vec<String> = requests
                 .iter()
                 .filter(|(_, pending)| pending.conn == conn)
                 .map(|(id, _)| id.clone())
                 .collect();
-            ids.into_iter()
-                .filter_map(|id| requests.remove(&id).map(|pending| (id, pending)))
-                .collect()
+            for id in ids {
+                if let Some(pending) = requests.remove(&id) {
+                    self.abandon(id, pending);
+                }
+            }
+            let mut asked = Vec::new();
+            self.runtime_relay
+                .run_asks
+                .lock()
+                .unwrap()
+                .retain(|(key, asker)| {
+                    if asker == conn {
+                        asked.push(key.clone());
+                    }
+                    asker != conn
+                });
+            asked
         };
-        for (id, pending) in left {
-            self.abandon(id, pending);
-        }
         let mut releases = Vec::new();
         self.runtime_relay
             .views
@@ -1186,22 +1214,14 @@ impl HubManager {
             },
         );
         // Its Run questions: nobody can answer them any more.
-        self.runtime_relay
-            .run_asks
-            .lock()
-            .unwrap()
-            .retain(|((host, request_id), asker)| {
-                if asker != conn {
-                    return true;
-                }
-                if self.host_relays(host, RUN_CANCEL) {
-                    releases.push((
-                        host.clone(),
-                        json!({"type": "workspace.run.cancel", "requestId": request_id}),
-                    ));
-                }
-                false
-            });
+        for (host, request_id) in asked {
+            if self.host_relays(&host, RUN_CANCEL) {
+                releases.push((
+                    host,
+                    json!({"type": "workspace.run.cancel", "requestId": request_id}),
+                ));
+            }
+        }
         for (host, message) in releases {
             // A disconnected host dropped these views and leases itself.
             let _ = self.forward(&host, &message.to_string());
@@ -1990,6 +2010,119 @@ mod tests {
             let id = ask(&hub, &mut ws, "one", 100 + n);
             asked(&hub, &id);
             assert_eq!(next(&mut rx)["type"], "workspace.run.asked");
+        }
+    }
+
+    /// Whatever order the remote's answer, the browser's cancel, the hub's timer and the browser
+    /// leaving come in, and however they interleave on their own tasks, a remote Run question is
+    /// dropped at the remote exactly once and keeps no browser's place.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_remote_run_question_is_dropped_once_whatever_order_its_ends_come_in() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum End {
+            Asked,
+            Cancel,
+            Timeout,
+            Leave,
+        }
+        let Remote { hub, mut ws, .. } =
+            connected(&["runtime.relay.v1", "workspace.run.v2", RUN_CANCEL]);
+        let (tx, _rx) = crate::ws_outbox::channel();
+        let end = |hub: &Arc<HubManager>, conn: &str, id: &str, seq: u64, end: End| match end {
+            End::Asked => {
+                reply(
+                    hub,
+                    "a",
+                    json!({"type": "workspace.run.asked", "requestId": id, "hostId": "local",
+                        "workspaceId": "w", "folder": "/srv/repo", "command": "make"}),
+                );
+            }
+            End::Cancel => {
+                route(
+                    hub,
+                    conn,
+                    &tx,
+                    json!({"type": "workspace.run.cancel", "requestId": id}),
+                );
+            }
+            End::Timeout => hub.expire(id.to_string(), seq),
+            End::Leave => hub.unregister_runtime_connection(conn),
+        };
+        let ask = |hub: &Arc<HubManager>, conn: &str, id: &str| {
+            assert!(route(
+                hub,
+                conn,
+                &tx,
+                json!({"type": "workspace.run.ask", "requestId": id,
+                    "workspaceId": qualify("a", "w"), "command": "make"})
+            ));
+            hub.runtime_relay.pending.lock().unwrap()[id].seq
+        };
+        let check = |hub: &Arc<HubManager>, ws: &mut UnboundedReceiver<String>, id: &str, how| {
+            let mut cancels = 0;
+            while let Ok(frame) = ws.try_recv() {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                if frame["type"] == "workspace.run.cancel" {
+                    assert_eq!(frame["requestId"], id);
+                    cancels += 1;
+                }
+            }
+            assert_eq!(cancels, 1, "{how}");
+            assert!(
+                hub.runtime_relay.run_asks.lock().unwrap().is_empty(),
+                "{how}"
+            );
+            assert!(
+                hub.runtime_relay.pending.lock().unwrap().is_empty(),
+                "{how}"
+            );
+            assert!(
+                !hub.runtime_relay.abandoned.lock().unwrap().contains_key(id),
+                "{how}"
+            );
+        };
+        // Every order, one after another.
+        let ends = [End::Asked, End::Cancel, End::Timeout, End::Leave];
+        let mut orders = vec![vec![]];
+        for _ in 0..ends.len() {
+            orders = orders
+                .into_iter()
+                .flat_map(|order: Vec<End>| {
+                    ends.iter()
+                        .filter(|e| !order.contains(e))
+                        .map(|e| [order.clone(), vec![*e]].concat())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+        }
+        assert_eq!(orders.len(), 24);
+        for (n, order) in orders.iter().enumerate() {
+            let (conn, id) = (format!("b{n}"), format!("00000000-0000-4000-8000-{n:012}"));
+            let seq = ask(&hub, &conn, &id);
+            for e in order {
+                end(&hub, &conn, &id, seq, *e);
+            }
+            check(&hub, &mut ws, &id, format!("{order:?}"));
+        }
+        // The answer racing each way out on its own thread.
+        for departure in [End::Cancel, End::Timeout, End::Leave] {
+            for n in 0..2000 {
+                let (conn, id) = (format!("r{n}"), format!("00000000-0000-4000-9000-{n:012}"));
+                let seq = ask(&hub, &conn, &id);
+                let start = std::sync::Barrier::new(2);
+                std::thread::scope(|threads| {
+                    for e in [End::Asked, departure] {
+                        let (hub, start, end, conn, id) = (&hub, &start, &end, &conn, &id);
+                        threads.spawn(move || {
+                            start.wait();
+                            end(hub, conn, id, seq, e);
+                        });
+                    }
+                });
+                // Whatever stays held, its browser's other ways out still drop it once.
+                end(&hub, &conn, &id, seq, End::Leave);
+                check(&hub, &mut ws, &id, format!("{departure:?} race {n}"));
+            }
         }
     }
 
