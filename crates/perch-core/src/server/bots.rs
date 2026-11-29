@@ -1088,6 +1088,26 @@ pub(super) struct BotLaunch<'a> {
     pub flags: Vec<String>,
 }
 
+/// The one gate for starting an agent in a session, for bots: `None` for a session that leads no bot; for a bot's
+/// lead, `Some(true)` only while its Start holds the launch permit (`AppState::bot_launches`), else `Some(false)`:
+/// it may only be joined while its agent runs. A bot lookup that fails is a bot's lead without a permit, never an
+/// ordinary session (unknown is not "not a bot"). The runtime (`set_bare_resolver`) and the legacy agent terminal
+/// both ask it.
+pub(super) fn launch_permit(
+    db: &crate::db::HistoryDb,
+    launches: &Mutex<HashMap<String, Option<String>>>,
+    session_id: &str,
+) -> Option<bool> {
+    match db.bot_for_lead(session_id) {
+        Ok(None) => None,
+        Ok(Some(_)) => Some(launches.lock().unwrap().contains_key(session_id)),
+        Err(error) => {
+            tracing::warn!(%error, "could not tell whether a session leads a bot; it starts no agent");
+            Some(false)
+        }
+    }
+}
+
 fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
     match &launch.resume {
         Some(conversation) => resume_agent(
@@ -3731,6 +3751,31 @@ mod tests {
             "nothing registered"
         );
         assert!(app.agent_terminals.runtime_identity(&lead).is_none());
+        // An older client's way in: register the session's cwd, then the legacy agent terminal, which would start a
+        // plain CLI under its own key. Refused before any process, whatever the daemon holds.
+        core.ask(
+            json!({"type": "session.resume", "sessionId": lead}),
+            "session.created",
+        )
+        .await;
+        for agent in ["claude", "codex"] {
+            let refused = core
+                .ask(
+                    json!({"type": "terminal.create", "cols": 80, "rows": 24,
+                           "agentAttach": {"sessionId": lead, "agent": agent}}),
+                    "error",
+                )
+                .await;
+            assert!(
+                refused.to_string().contains("Start in Settings > Bots"),
+                "{refused}"
+            );
+        }
+        assert!(app.agent_terminals.runtime_identity(&lead).is_none());
+        assert!(!core
+            .seen
+            .iter()
+            .any(|frame| frame.contains("terminal.created")));
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
@@ -4151,5 +4196,29 @@ mod tests {
             "{heard:?}"
         );
         let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A session Perch cannot tell leads no bot is a bot's lead without a permit: a failed lookup never starts an agent
+    /// as an ordinary session would, through the runtime or the legacy terminal (`launch_permit`).
+    #[test]
+    fn a_session_perch_cannot_look_up_starts_no_agent() {
+        let dir = std::env::temp_dir().join(format!("perch-permit-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.sqlite");
+        let db = crate::db::HistoryDb::open(&path).unwrap();
+        let launches = Mutex::new(HashMap::new());
+        assert_eq!(
+            launch_permit(&db, &launches, "plain"),
+            None,
+            "an ordinary session"
+        );
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TABLE bots")
+            .unwrap();
+        assert!(db.bot_for_lead("plain").is_err());
+        assert_eq!(launch_permit(&db, &launches, "plain"), Some(false));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

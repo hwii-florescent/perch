@@ -756,12 +756,7 @@ pub async fn run(
     let bots_db = state.db.clone();
     let launching = state.bot_launches.clone();
     state.agent_runtime.set_bare_resolver(Arc::new(move |key| {
-        let lead = bots_db
-            .bot_for_lead(&key.session_id)
-            .ok()
-            .flatten()
-            .is_some();
-        lead.then(|| launching.lock().unwrap().contains_key(&key.session_id))
+        bots::launch_permit(&bots_db, &launching, &key.session_id)
     }))?;
 
     // Mark every previously launched local runtime attach-only BEFORE accepting

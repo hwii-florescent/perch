@@ -796,6 +796,20 @@ pub(super) fn handle_terminal_create(
         return;
     };
 
+    // The legacy agent terminal starts a plain CLI, never a bot's launch text: a bot's lead (or a session Perch cannot
+    // tell is not one) is refused here, whatever the daemon holds (`bots::launch_permit`).
+    if super::bots::launch_permit(&state.app.db, &state.app.bot_launches, &attach.session_id)
+        .is_some()
+    {
+        fail(
+            &state.out_tx,
+            None,
+            "bot_lead_starts_in_settings",
+            BOT_LEAD_STARTS_IN_SETTINGS.to_string(),
+            false,
+        );
+        return;
+    }
     let runtime_cwd = {
         let map = state.runtimes.lock().unwrap();
         let Some(runtime) = map.get(&attach.session_id) else {
