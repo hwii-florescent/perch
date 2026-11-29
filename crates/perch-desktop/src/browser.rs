@@ -34,6 +34,43 @@ fn web_url(url: &str) -> Result<tauri::Url, String> {
     }
 }
 
+/// Where a page already in the tab may go itself (a link, a redirect, a frame, a popup kept in the tab): the
+/// web, and `about:` documents (`about:blank`, `about:srcdoc` frames). Never a `file:` (a page reading this
+/// computer's files), `javascript:`, `data:`, `blob:` or a custom scheme that hands off to another app.
+/// A local file opens only when the UI asks for it (`web_url`, then `load_file`): `may_navigate`.
+fn page_may_open(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "about")
+}
+
+/// The local file the UI last asked each tab (by webview label) to show: the one `file:` it may load.
+static ASKED_FILE: std::sync::Mutex<Option<std::collections::HashMap<String, tauri::Url>>> =
+    std::sync::Mutex::new(None);
+
+fn ask_file(label: &str, url: &tauri::Url) {
+    let mut asked = ASKED_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    asked
+        .get_or_insert_default()
+        .insert(label.to_owned(), url.clone());
+}
+
+/// Any navigation of tab `label`, the page's own or a frame's: `page_may_open`, or the file the UI asked for.
+fn may_navigate(label: &str, url: &tauri::Url) -> bool {
+    if page_may_open(url) {
+        return true;
+    }
+    let without_fragment = |u: &tauri::Url| {
+        let mut u = u.clone();
+        u.set_fragment(None);
+        u
+    };
+    let asked = ASKED_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    url.scheme() == "file"
+        && asked
+            .as_ref()
+            .and_then(|map| map.get(label))
+            .is_some_and(|file| without_fragment(file) == without_fragment(url))
+}
+
 fn is_local_file(url: &tauri::Url) -> bool {
     url.scheme() == "file"
         && matches!(url.host_str(), None | Some("" | "localhost"))
@@ -45,6 +82,7 @@ fn is_local_file(url: &tauri::Url) -> bool {
 /// styles and images load. The child has no app IPC, as for any page here.
 #[cfg(target_os = "macos")]
 fn load_file(view: &tauri::Webview, url: &tauri::Url) -> Result<(), String> {
+    ask_file(view.label(), url);
     let path = url.to_file_path().map_err(|_| "not a local file")?;
     let dir = path.parent().unwrap_or(&path).to_path_buf();
     view.with_webview(move |platform| {
@@ -328,7 +366,7 @@ pub async fn browser_show(
         return view.show().map_err(|e| e.to_string());
     }
     let window = app.get_window("main").ok_or("no main window")?;
-    let (handle, own_label) = (app.clone(), label.clone());
+    let (handle, own_label, nav_label) = (app.clone(), label.clone(), label.clone());
     let target = web_url(&url)?;
     let first = if target.scheme() == "file" {
         "about:blank".parse().map_err(|e| format!("{e}"))?
@@ -336,13 +374,16 @@ pub async fn browser_show(
         target.clone()
     };
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
-        // target=_blank / window.open stay in this tab instead of vanishing.
+        // target=_blank / window.open stay in this tab instead of vanishing, if the tab may go there.
         .on_new_window(move |url, _| {
-            if let Some(view) = handle.get_webview(&own_label) {
-                let _ = view.navigate(url);
+            if page_may_open(&url) {
+                if let Some(view) = handle.get_webview(&own_label) {
+                    let _ = view.navigate(url);
+                }
             }
             NewWindowResponse::Deny
-        });
+        })
+        .on_navigation(move |url| may_navigate(&nav_label, url));
     let view = window
         .add_child(builder, position, size)
         .map_err(|e| e.to_string())?;
@@ -497,6 +538,13 @@ pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
         Some(view) => {
             #[cfg(target_os = "macos")]
             release_focus(&app, &view).await?;
+            if let Some(asked) = ASKED_FILE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                asked.remove(view.label());
+            }
             view.close().map_err(|e| e.to_string())
         }
         None => Ok(()),
@@ -650,6 +698,38 @@ pub async fn browser_info(app: AppHandle, id: String) -> Result<Option<(String, 
 
 #[cfg(test)]
 mod script_tests {
+    #[test]
+    fn a_page_opens_only_the_web_by_itself() {
+        let opens = |url: &str| super::page_may_open(&url.parse().unwrap());
+        for url in [
+            "https://example.com/",
+            "http://localhost:3000/x",
+            "about:blank",
+            "about:srcdoc",
+        ] {
+            assert!(opens(url), "{url}");
+        }
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<script>1</script>",
+            "blob:https://example.com/1",
+            "vscode://file/x",
+            "x-apple.systempreferences:",
+            "ssh://host",
+        ] {
+            assert!(!opens(url), "{url}");
+        }
+        // A tab's page may load only the local file the UI asked that tab for, never another one.
+        let file: tauri::Url = "file:///tmp/page.html".parse().unwrap();
+        super::ask_file("browser-a", &file);
+        let may = |label: &str, url: &str| super::may_navigate(label, &url.parse().unwrap());
+        assert!(may("browser-a", "file:///tmp/page.html#part"));
+        assert!(may("browser-a", "https://example.com/"));
+        assert!(!may("browser-a", "file:///etc/passwd"));
+        assert!(!may("browser-b", "file:///tmp/page.html"));
+    }
+
     const EPOCH: &str = "00000000-0000-4000-8000-000000000000";
     #[test]
     fn close_binding_counter_is_document_scoped_and_identifiers_are_checked() {
