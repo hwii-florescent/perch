@@ -66,8 +66,10 @@ export function openExternal(raw: string): void {
 }
 
 /** A click on a link in a terminal or agent TUI: Cmd/Ctrl+click opens the OS browser,
- * a plain click opens perch's own browser tab in the workspace on screen. `hostId` is the host whose
- * program printed the link (the terminal's or chat's session), `undefined` when unknown. */
+ * a plain click opens perch's own browser tab in the workspace on screen. A local file opens inside Perch
+ * (its browser tab shows it), as Orca and VS Code open a terminal's file link; Cmd/Ctrl+click shows it in
+ * Finder, which launches nothing, so a program's link never reaches the OS's default app. `hostId` is the
+ * host whose program printed the link (the terminal's or chat's session), `undefined` when unknown. */
 export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, uri: string, hostId: string | undefined): void {
   const workspace = effectiveWorkspace(usePerchStore.getState());
   // A path a remote host's program printed names a file on that host, never one on this computer: only a
@@ -77,7 +79,7 @@ export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">,
   if (!url) return;
   if (local && tauriInvoke && (event.metaKey || event.ctrlKey || !workspace)) {
     try {
-      void tauriInvoke("open_in_default_app", { path: decodeURIComponent(new URL(local).pathname), link: true }).catch(() => {});
+      void tauriInvoke("reveal_in_finder", { path: decodeURIComponent(new URL(local).pathname) }).catch(() => {});
     } catch { /* a malformed escape names no file */ }
     return;
   }

@@ -102,8 +102,8 @@ describe("terminal links", () => {
       expect(tabs.getState().tabs.at(-1)?.path).toBe("file:///tmp/perch-separator-study/tray.png");
       links.openTerminalLink({ metaKey: false, ctrlKey: false }, "//evil.example/x", "local");
       links.openTerminalLink({ metaKey: true, ctrlKey: false }, "file:///tmp/a%20b.png", "local");
-      // A link a program printed may only open a file that shows (the desktop checks `link`).
-      expect(invoke).toHaveBeenCalledWith("open_in_default_app", { path: "/tmp/a b.png", link: true });
+      // A link a program printed never reaches the file's default app: Cmd/Ctrl+click shows it in Finder.
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("reveal_in_finder", { path: "/tmp/a b.png" });
       links.openTerminalLink({ metaKey: false, ctrlKey: false }, "file://evil.example/x", "local");
       expect(tabs.getState().tabs).toHaveLength(2);
       // A path a remote host printed is the remote's, and so is one from an unknown origin: nothing on

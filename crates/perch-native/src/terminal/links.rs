@@ -11,7 +11,6 @@
 
 use super::vt::Vt;
 use ghostty_sys as g;
-use perch_core::filesystem::shows_when_opened;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -133,10 +132,11 @@ pub enum Target {
 /// included, would let the program that wrote the link start another one.
 const OPENABLE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
-/// What a link opens: a `http`, `https` or `mailto` URL, or a file that exists here and only
-/// shows when opened (`perch_core::filesystem::shows_when_opened`); a relative path needs the
-/// terminal's folder. `here`: the terminal runs on this computer. A path a remote host's program
-/// printed names a file on that host, so it never opens one here.
+/// What a link opens: a `http`, `https` or `mailto` URL, or a file or folder that exists here; a
+/// relative path needs the terminal's folder. A file of any kind may be named: the window opens it
+/// inside Perch or shows it in Finder, never with its default app (`Workspace::open_link_file`).
+/// `here`: the terminal runs on this computer. A path a remote host's program printed names a file
+/// on that host, so it never opens one here.
 pub fn resolve(link: &str, cwd: Option<&Path>, here: bool) -> Option<Target> {
     // `code.rs:12` is a place in a file, not a scheme.
     let scheme = link.split_once(':').filter(|(s, rest)| {
@@ -175,7 +175,7 @@ pub fn resolve(link: &str, cwd: Option<&Path>, here: bool) -> Option<Target> {
         cwd?.join(expanded)
     };
     if full.exists() {
-        return shows_when_opened(&full).then_some(Target::File(full));
+        return Some(Target::File(full));
     }
     // The period ending a sentence, or `:42` / `:42:7` naming a place in the file.
     let text = full.to_str()?;
@@ -189,7 +189,7 @@ pub fn resolve(link: &str, cwd: Option<&Path>, here: bool) -> Option<Target> {
         }
     }
     let bare = PathBuf::from(bare);
-    shows_when_opened(&bare).then_some(Target::File(bare))
+    bare.exists().then_some(Target::File(bare))
 }
 
 /// The path a `file:` URL names on this computer, percent-decoded.
@@ -223,15 +223,16 @@ pub fn pwd_path(reported: &str) -> Option<PathBuf> {
     file_url_path(&format!("file://{}", &rest[rest.find('/')?..]))
 }
 
-/// Hand a link to the system's default handler. This runs a program, so it is for a person's
-/// click only: nothing calls it but the window, and no test does.
+/// Hand a link to the system: a URL to its default handler, a file or folder to Finder, which
+/// shows it selected (`open -R`) and launches nothing. This starts a program, so it is for a
+/// person's click only: nothing calls it but the window, and no test does.
 pub fn open_in_system(target: &Target) {
-    let arg = match target {
-        Target::Url(url) => std::ffi::OsStr::new(url),
-        Target::File(path) => path.as_os_str(),
+    let mut open = std::process::Command::new("open");
+    match target {
+        Target::Url(url) => open.arg(url),
+        Target::File(path) => open.arg("-R").arg(path),
     };
-    let spawned = std::process::Command::new("open")
-        .arg(arg)
+    let spawned = open
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -607,35 +608,39 @@ mod tests {
     }
 
     #[test]
-    fn a_path_opens_only_when_it_shows_a_plain_file() {
+    fn a_path_of_any_kind_opens_when_it_exists_here() {
         use std::os::unix::fs::{symlink, PermissionsExt};
         let dir = std::env::temp_dir().join(format!("perch-links-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Tool.app/Contents")).unwrap();
         std::fs::create_dir_all(dir.join("folder")).unwrap();
-        for name in [
-            "notes.txt",
-            "run.sh",
-            "x.command",
-            "X.COMMAND",
-            "a.terminal",
-            "a.tool",
-            "a.workflow",
-            "a.scpt",
-            "a.pkg",
-            "a.dmg",
-            "Tool.app/Contents/Info.txt",
-        ] {
+        for name in ["notes.txt", "run.sh", "x.command", "a.pkg"] {
             std::fs::write(dir.join(name), "").unwrap();
         }
         std::fs::set_permissions(dir.join("run.sh"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
-        symlink(dir.join("notes.txt"), dir.join("shown.txt")).unwrap();
         symlink(dir.join("x.command"), dir.join("looks-plain.txt")).unwrap();
-        symlink(dir.join("run.sh"), dir.join("runs.txt")).unwrap();
 
-        for ok in ["notes.txt", "shown.txt", "notes.txt:12:3", "notes.txt."] {
-            assert!(resolve(ok, Some(&dir), true).is_some(), "{ok}");
+        // The window opens a file inside Perch or shows it in Finder, never with its default app,
+        // so a script, an installer or an app is named like any other file.
+        for ok in [
+            "notes.txt",
+            "notes.txt:12:3",
+            "notes.txt.",
+            "run.sh",
+            "x.command",
+            "x.command:3",
+            "looks-plain.txt",
+            "a.pkg",
+            "Tool.app",
+            "folder",
+        ] {
+            let bare = ok.trim_end_matches('.').split(':').next().unwrap();
+            assert_eq!(
+                resolve(ok, Some(&dir), true),
+                Some(Target::File(dir.join(bare))),
+                "{ok}"
+            );
             // A remote terminal's path names the remote's file, even when one shows here.
             assert_eq!(resolve(ok, Some(&dir), false), None, "{ok}");
         }
@@ -645,26 +650,7 @@ mod tests {
             resolve("https://a.dev/x", None, false),
             Some(Target::Url("https://a.dev/x".into()))
         );
-        for bad in [
-            "run.sh",
-            "runs.txt",
-            "x.command",
-            "X.COMMAND",
-            "looks-plain.txt",
-            "a.terminal",
-            "a.tool",
-            "a.workflow",
-            "a.scpt",
-            "a.pkg",
-            "a.dmg",
-            "x.command:3",
-            "Tool.app",
-            "Tool.app/Contents/Info.txt",
-            "folder",
-            "/",
-        ] {
-            assert_eq!(resolve(bad, Some(&dir), true), None, "{bad}");
-        }
+        assert_eq!(resolve("missing.txt", Some(&dir), true), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

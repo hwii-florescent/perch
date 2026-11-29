@@ -523,15 +523,39 @@ fn a_split_shows_each_pane() {
     println!("workspace_render: split ok");
 }
 
+/// A link's URL goes to the opener (the system's handler); a file of a local workspace opens in a
+/// file tab inside Perch, whatever its kind; a folder, or a file in no workspace, goes to the opener,
+/// which shows it in Finder. No link hands a file to its default app.
 fn a_clicked_link_reaches_the_windows_opener() {
-    let mut h = Harness::new(model(&[("alpha", json!({})), ("bravo", json!({}))]));
+    let dir = std::env::temp_dir().join(format!("perch-link-ws-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/run.command"), "#!/bin/sh\n").unwrap();
+    let root = dir.canonicalize().unwrap();
+    let mut state = state_with_agents(&[("alpha", json!({})), ("bravo", json!({}))], &[]);
+    let project = json!({"id": "p", "hostId": "local", "name": "Work", "path": "/work",
+        "favorite": false, "createdAt": 0, "updatedAt": 0});
+    state.apply(&message(
+        json!({"type": "workspace.snapshot", "requestId": "r",
+        "hostId": "local", "snapshotEpoch": "e", "snapshotRevision": 2, "projects": [project],
+        "workspaces": [{"id": "wl", "projectId": "p", "hostId": "local",
+            "path": root.to_str().unwrap(), "name": "main", "dirty": false, "state": "active",
+            "createdAt": 0, "updatedAt": 0, "pinned": false}]}),
+    ));
+    let mut h = Harness::new(state.model());
     h.open("alpha");
     h.open("bravo");
     h.draw();
+    // The terminal that says each link; the file tab a link opens takes the screen from it.
+    let view = h
+        .window
+        .update(&mut h.cx, |ws, _, _| {
+            ws.terminal().expect("a terminal on screen").clone()
+        })
+        .unwrap();
     let say = |h: &mut Harness, target: Target| {
         h.window
-            .update(&mut h.cx, |ws, _, cx| {
-                let view = ws.terminal().expect("a terminal on screen").clone();
+            .update(&mut h.cx, |_, _, cx| {
                 view.update(cx, |_, cx| cx.emit(TerminalEvent::OpenLink(target)))
             })
             .unwrap();
@@ -541,7 +565,23 @@ fn a_clicked_link_reaches_the_windows_opener() {
     let file = Target::File("/work/notes.txt".into());
     say(&mut h, url.clone());
     say(&mut h, file.clone());
-    assert_eq!(*h.opened.borrow(), [url, file]);
+    assert_eq!(*h.opened.borrow(), [url.clone(), file.clone()]);
+
+    // A script in a workspace opens as text in its file tab; nothing is handed to the system.
+    say(&mut h, Target::File(dir.join("src/run.command")));
+    assert_eq!(*h.opened.borrow(), [url.clone(), file.clone()]);
+    assert!(
+        h.strip().iter().any(|t| t == "wl\nsrc/run.command"),
+        "{:?}",
+        h.strip()
+    );
+    // A folder is shown in Finder, not opened.
+    say(&mut h, Target::File(dir.join("src")));
+    assert_eq!(
+        *h.opened.borrow(),
+        [url, file, Target::File(dir.join("src"))]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
     println!("workspace_render: link opener ok");
 }
 

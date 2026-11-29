@@ -63,10 +63,11 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     if (event.metaKey || event.ctrlKey) {
       const workspace = workspaceRecord(usePerchStore.getState(), workspaceId);
       if (!tauriInvoke || workspace?.hostId !== "local") {
-        setLinkError("Open in the default app is only available for local files in the desktop app.");
+        setLinkError("Show in Finder is only available for local files in the desktop app.");
         return;
       }
-      void tauriInvoke("open_in_default_app", { path: joinPath(workspace.path.replace(/\/+$/, ""), link.path), link: true })
+      // As a terminal's file link: shown in Finder, never handed to its default app (links.ts).
+      void tauriInvoke("reveal_in_finder", { path: joinPath(workspace.path.replace(/\/+$/, ""), link.path) })
         .catch((error: unknown) => setLinkError(error instanceof Error ? error.message : String(error)));
     } else openFileAction({ workspaceId, path: link.path });
   };

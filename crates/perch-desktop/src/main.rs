@@ -75,17 +75,14 @@ async fn capture_window(window: tauri::WebviewWindow) -> Result<String, String> 
 
 /// Explicit explorer action, with Finder semantics: the OS association decides what
 /// opens (including launching executable documents or application bundles).
-/// Only the trusted main webview has this IPC; never accept URLs or relative paths.
-/// `link`: the path came from a link a program printed (terminal, agent chat), so only a
-/// file that shows when opened goes through, never one the system would run or install.
+/// Only the trusted main webview has this IPC; never accept URLs or relative paths. A link a
+/// program printed (terminal, agent chat) never comes here: it opens inside Perch or is shown in
+/// Finder (`reveal_in_finder`).
 #[tauri::command]
-async fn open_in_default_app(path: String, link: Option<bool>) -> Result<(), String> {
+async fn open_in_default_app(path: String) -> Result<(), String> {
     let path = std::path::PathBuf::from(path);
     if !path.is_absolute() || !path.exists() {
         return Err("not an existing absolute path".into());
-    }
-    if link == Some(true) && !perch_core::filesystem::shows_when_opened(&path) {
-        return Err("a link may only open a file that shows, not one that runs".into());
     }
     let opener = if cfg!(target_os = "macos") {
         "open"
@@ -382,33 +379,10 @@ mod tests {
             "/dev/null/perch-missing-file",
         ] {
             assert_eq!(
-                super::open_in_default_app(path.into(), None).await,
+                super::open_in_default_app(path.into()).await,
                 Err("not an existing absolute path".into()),
                 "{path}"
             );
         }
-    }
-
-    /// A link a program printed never runs what it names; the check comes before any launch.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_link_never_opens_a_runnable_file() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("perch-link-open-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("run.command");
-        std::fs::write(&script, "#!/bin/sh\n").unwrap();
-        let tool = dir.join("tool");
-        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        for path in [&script, &tool] {
-            assert_eq!(
-                super::open_in_default_app(path.display().to_string(), Some(true)).await,
-                Err("a link may only open a file that shows, not one that runs".into()),
-                "{}",
-                path.display()
-            );
-        }
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

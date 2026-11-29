@@ -664,6 +664,8 @@ fn links_in_the_pane() {
         })
         .unwrap();
     h.view(|v, _| v.set_cwd(Some(dir.clone())));
+    // A path names a file here only when the terminal runs here.
+    h.view(|v, _| v.set_host("local"));
     h.attach(
         100,
         24,

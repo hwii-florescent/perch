@@ -2551,7 +2551,9 @@ impl Workspace {
     fn on_terminal(&mut self, id: &str, event: &TerminalEvent, cx: &mut Context<Self>) {
         self.chat_heard(id, event, cx);
         match event {
-            // A click on a link is a person's: the window runs the system's handler for it.
+            // A click on a link is a person's: a file opens inside Perch where it can, anything
+            // else goes to the system (a URL's handler, Finder for a file).
+            TerminalEvent::OpenLink(Target::File(path)) => self.open_link_file(path, cx),
             TerminalEvent::OpenLink(target) => (self.opener)(target),
             TerminalEvent::AskAgentOffered(at) => self.offer_ask_agent(id, *at, cx),
             // The bridge's menu took this right-click (the web's stops it there).
@@ -4290,6 +4292,36 @@ impl Workspace {
         view.update(cx, |view, _| view.end(stop_sub_sessions));
         if let Some(pane) = self.panes.get_mut(id) {
             pane.closing = Some(task);
+        }
+    }
+
+    /// A file a terminal's link names on this computer opens inside Perch, as Orca and VS Code open
+    /// a terminal's file link: a file of a local workspace in its file tab, whose editor or preview
+    /// shows any kind and runs nothing. A folder, or a file outside every workspace, is shown in
+    /// Finder (the opener's `open -R`), which launches nothing either. No link reaches a file's
+    /// default app.
+    fn open_link_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let real = path.canonicalize().ok().filter(|real| real.is_file());
+        let store = &self.sidebar.read(cx).model().store;
+        // The innermost workspace holding it (a worktree may sit inside its repository's folder).
+        // ponytail: canonicalizes every local workspace's folder per click; fine for tens of them.
+        let found = real.and_then(|real| {
+            store
+                .workspaces
+                .iter()
+                .filter(|w| w.host_id == LOCAL)
+                .filter_map(|w| {
+                    let root = std::path::Path::new(&w.path).canonicalize().ok()?;
+                    let inside = real.strip_prefix(&root).ok()?.to_str()?.to_string();
+                    Some((root.components().count(), w.id.clone(), inside))
+                })
+                .max_by_key(|(depth, ..)| *depth)
+        });
+        match found {
+            Some((_, workspace, inside)) if !inside.is_empty() => {
+                self.open_file(&workspace, &inside, true, cx)
+            }
+            _ => (self.opener)(&Target::File(path.to_path_buf())),
         }
     }
 
