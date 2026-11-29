@@ -874,15 +874,6 @@ pub async fn run(
     }
 
     spawn_legacy_chats_task(state.clone());
-    {
-        // A bot kept before bots had a home: its instructions file becomes its SOUL.md, once.
-        let app = state.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(error) = bots::import_instructions_files(&app) {
-                tracing::warn!(%error, "could not import bots' instructions files");
-            }
-        });
-    }
     spawn_git_poll_task(state.clone());
     spawn_agent_idle_sweep_task(state.clone());
     spawn_daemon_health_task(state.clone());

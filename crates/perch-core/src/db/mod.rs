@@ -98,7 +98,6 @@ impl HistoryDb {
         let conn = Connection::open(db_path)?;
         Self::back_up_before_run_identity(&conn, db_path)?;
         Self::back_up_before_bots(&conn, db_path)?;
-        Self::back_up_before_bot_homes(&conn, db_path)?;
         let db = Self {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
@@ -141,16 +140,19 @@ impl HistoryDb {
         Ok(())
     }
 
-    /// Keep a consistent copy of the database beside it, named with `suffix` and holding `table`, before a
-    /// data change that cannot be undone (`back_up_checked`): never over an earlier copy, and an earlier copy
-    /// that does not check out refuses the change. An in-memory database has none.
-    pub fn back_up_once(&self, suffix: &str, table: &str) -> anyhow::Result<()> {
+    /// Keep a consistent copy of the database beside it, named with `suffix`, before a data
+    /// change that cannot be undone. Never over an earlier copy; an in-memory database has none.
+    pub fn back_up_once(&self, suffix: &str) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let path: String = conn.query_row("PRAGMA database_list", [], |row| row.get(2))?;
         if path.is_empty() {
             return Ok(());
         }
-        Self::back_up_checked(&conn, Path::new(&path), suffix, table)
+        let backup = format!("{path}{suffix}");
+        if !Path::new(&backup).exists() {
+            conn.execute("VACUUM INTO ?1", params![backup])?;
+        }
+        Ok(())
     }
 
     pub fn limits(&self) -> crate::sub_sessions::RunLimits {

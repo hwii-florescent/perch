@@ -265,66 +265,6 @@ fn row_of(row: &rusqlite::Row) -> rusqlite::Result<BotRow> {
     })
 }
 
-/// An existing backup is taken as one only when it is a regular file of this account's own (not a link to
-/// somewhere else, nor another's file); one readable by others (kept by an older Perch) is made private first.
-fn private_backup(path: &Path, meta: &std::fs::Metadata) -> anyhow::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    anyhow::ensure!(
-        meta.file_type().is_file() && meta.uid() == unsafe { libc::geteuid() },
-        "{} is not a copy of the history this account made; move it aside and open Perch again",
-        path.display()
-    );
-    if meta.mode() & 0o077 != 0 {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
-}
-
-fn has_table(conn: &Connection, name: &str) -> anyhow::Result<bool> {
-    Ok(conn
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            params![name],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
-}
-
-/// An old instructions file a bot kept before homes still names, whole: `(bot id, file, the Project it is
-/// relative to, that Project's folder)`. The Project is the one pinned when Perch first saw the file, else (in a
-/// database from before that) the bot's own; its folder is `None` when no Project row has it.
-type Pointer = (String, String, String, Option<String>);
-
-/// Every old instructions file a bot kept before homes still names ([`Pointer`]): what a copy of the history made
-/// before that file is copied must hold, so a restore finds the same file in the same folder. None in a database
-/// without bots.
-fn pending_instructions(conn: &rusqlite::Connection) -> anyhow::Result<Vec<Pointer>> {
-    if !has_table(conn, "bots")? {
-        return Ok(Vec::new());
-    }
-    let source = if HistoryDb::has_column(conn, "bots", "instructions_project")? {
-        "COALESCE(NULLIF(b.instructions_project, ''), b.project_id)"
-    } else {
-        "b.project_id"
-    };
-    let folder = if has_table(conn, "projects")? {
-        format!("(SELECT p.path FROM projects p WHERE p.id = {source})")
-    } else {
-        "NULL".to_string()
-    };
-    let mut statement = conn.prepare(&format!(
-        "SELECT b.id, b.instructions_file, {source}, {folder} FROM bots b
-         WHERE b.instructions_file IS NOT NULL AND b.instructions_file != ''"
-    ))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    Ok(rows)
-}
-
 /// A home folder name for `name` that no other bot has and no folder in `root` (the bots' homes) has:
 /// `crate::bots::slug_of`, then `-2`, `-3`, …. A deleted bot's home stays on disk with its soul and memory,
 /// so a new bot of the same name gets a home of its own rather than inheriting it.
@@ -469,17 +409,6 @@ impl HistoryDb {
         if !Self::has_column(conn, "bots", "slug")? {
             conn.execute("ALTER TABLE bots ADD COLUMN slug TEXT", [])?;
         }
-        // The Project an old instructions file is in, kept apart from the bot's default Project, which the
-        // person may change before the file is copied (`server::bots::import_instructions_file`).
-        if !Self::has_column(conn, "bots", "instructions_project")? {
-            conn.execute("ALTER TABLE bots ADD COLUMN instructions_project TEXT", [])?;
-        }
-        conn.execute(
-            "UPDATE bots SET instructions_project = project_id
-             WHERE instructions_file IS NOT NULL AND instructions_file != ''
-               AND (instructions_project IS NULL OR instructions_project = '')",
-            [],
-        )?;
         let homeless: Vec<(String, String)> = conn
             .prepare(
                 "SELECT id, name FROM bots WHERE slug IS NULL OR slug = '' ORDER BY created_at, id",
@@ -511,120 +440,56 @@ impl HistoryDb {
     /// backup's name; an existing backup that is not a whole database refuses the migration rather
     /// than going on without one.
     pub(super) fn back_up_before_bots(conn: &Connection, path: &Path) -> anyhow::Result<()> {
-        if !has_table(conn, "sessions")? || has_table(conn, "bot_posts")? {
-            return Ok(());
-        }
-        Self::back_up_checked(conn, path, ".pre-bots.bak", "sessions")
-    }
-
-    /// The first open that gives bots their homes (the `slug` column, the Project an old instructions file is
-    /// in, then the Project a job names) keeps a
-    /// checked copy beside the database first (`<db>.pre-bot-homes.bak`), before any of those changes; the
-    /// copy of each bot's old instructions file into its soul (`server::bots`) relies on the same copy.
-    pub(super) fn back_up_before_bot_homes(conn: &Connection, path: &Path) -> anyhow::Result<()> {
-        if !has_table(conn, "bots")? || Self::has_column(conn, "bots", "instructions_project")? {
-            return Ok(());
-        }
-        Self::back_up_checked(conn, path, ".pre-bot-homes.bak", "bots")
-    }
-
-    /// A consistent copy of the database as `<path><suffix>`, never over an earlier one. It is written to a
-    /// temporary sibling (readable by its owner only), checked (whole, holding `table` and every old instructions file
-    /// a bot still names with its Project and folder, [`pending_instructions`]), then published under the backup's
-    /// name without replacing one there, so an interrupted copy never takes the backup's name; an
-    /// existing backup that is not a whole database refuses the change rather than going on without one. A
-    /// whole one that does not hold those pointers (a copy of another history, or of this one before they were
-    /// kept) protects nothing it would be needed for: a copy of its own is kept beside it, as
-    /// `<path><suffix>` with `-2`, `-3`, … before `.bak`.
-    pub(super) fn back_up_checked(
-        conn: &Connection,
-        path: &Path,
-        suffix: &str,
-        table: &str,
-    ) -> anyhow::Result<()> {
-        let pointers = pending_instructions(conn)?;
-        let named = |n: usize| {
-            let mut backup = path.as_os_str().to_owned();
-            match (n, suffix.strip_suffix(".bak")) {
-                (1, _) | (_, None) => backup.push(suffix),
-                (n, Some(stem)) => backup.push(format!("{stem}-{n}.bak")),
-            }
-            PathBuf::from(backup)
-        };
-        let whole = |copy: &Path| -> anyhow::Result<Connection> {
-            let copy =
-                Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-            anyhow::ensure!(quick == "ok" && has_table(&copy, table)?, "not whole");
-            Ok(copy)
-        };
-        let holds = |copy: &Connection| -> bool {
-            pending_instructions(copy).is_ok_and(|kept| pointers.iter().all(|p| kept.contains(p)))
-        };
-        let mut n = 1;
-        let backup = loop {
-            let backup = named(n);
-            match std::fs::symlink_metadata(&backup) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break backup,
-                Err(error) => return Err(error.into()),
-                Ok(meta) => private_backup(&backup, &meta)?,
-            }
-            let copy = whole(&backup).map_err(|_| {
-                anyhow::anyhow!(
-                    "{} is not a whole copy of the history; move it aside and open Perch again",
-                    backup.display()
+        let table = |name: &str| -> anyhow::Result<bool> {
+            Ok(conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    params![name],
+                    |_| Ok(()),
                 )
-            })?;
-            if holds(&copy) {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                n < 100,
-                "too many copies of the history beside it; move some aside"
-            );
-            n += 1;
+                .optional()?
+                .is_some())
         };
-        let usable = |copy: &Path| whole(copy).is_ok_and(|copy| holds(&copy));
-        // An unfinished copy an older Perch left beside the backup is never trusted, and goes.
-        let mut legacy = backup.clone().into_os_string();
-        legacy.push(".partial");
-        let _ = std::fs::remove_file(PathBuf::from(legacy));
-        // The copy is made in a folder of this open's own, readable by its owner only from the moment it exists
-        // (SQLite makes the file with the usual mode), so no one else reads the history through it, and no other
-        // core sharing the data folder can remove or replace it before it is checked and published.
-        // ponytail: a staging folder left by a killed open stays (private); sweep `.backup-*` folders if they pile up.
-        let staging = {
-            let mut name = backup.clone().into_os_string();
-            name.push(format!(".backup-{}", uuid::Uuid::new_v4()));
-            PathBuf::from(name)
+        if !table("sessions")? || table("bot_posts")? {
+            return Ok(());
+        }
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(".pre-bots.bak");
+        let backup = PathBuf::from(backup);
+        let usable = |copy: &Path| -> bool {
+            let check = || -> anyhow::Result<bool> {
+                let copy =
+                    Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+                let sessions: i64 = copy.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok(quick == "ok" && sessions == 1)
+            };
+            check().unwrap_or(false)
         };
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
-        }
-        let partial = staging.join("copy");
-        let made = (|| -> anyhow::Result<()> {
-            conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600))?;
+        if backup.exists() {
             anyhow::ensure!(
-                usable(&partial),
-                "the copy of the history made before this change did not check out"
+                usable(&backup),
+                "{} is not a whole copy of the history; move it aside and open Perch again",
+                backup.display()
             );
-            Ok(())
-        })();
-        // Published under its name only if none is there yet: another core sharing the folder that published one
-        // meanwhile keeps it, and that one is checked like any other.
-        let published = made.map(|()| std::fs::hard_link(&partial, &backup));
-        let _ = std::fs::remove_dir_all(&staging);
-        let published = published?;
-        match published {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                Self::back_up_checked(conn, path, suffix, table)
-            }
-            Err(error) => Err(error.into()),
+            return Ok(());
         }
+        let mut partial = backup.clone().into_os_string();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        // A copy an earlier open left unfinished is never trusted.
+        let _ = std::fs::remove_file(&partial);
+        conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
+        if !usable(&partial) {
+            let _ = std::fs::remove_file(&partial);
+            anyhow::bail!("the copy of the history made before adding bots did not check out");
+        }
+        std::fs::rename(&partial, &backup)?;
+        Ok(())
     }
 
     /// Every bot, oldest first.
@@ -814,30 +679,6 @@ impl HistoryDb {
             .optional()?)
     }
 
-    /// Each bot that still names an instructions file (kept before bots had a home), with the Project
-    /// it is in, its default Project when the file was first seen and never the one it has now:
-    /// `(bot id, project id, file)`. Its text is imported once into `SOUL.md`.
-    pub fn bots_with_instructions_file(&self) -> anyhow::Result<Vec<(String, String, String)>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, COALESCE(NULLIF(instructions_project, ''), project_id), instructions_file FROM bots
-             WHERE instructions_file IS NOT NULL AND instructions_file != '' ORDER BY created_at, id",
-        )?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<Result<_, _>>()?;
-        Ok(rows)
-    }
-
-    /// The bot's instructions file was imported (or there was nothing to import): it is not read again.
-    pub fn forget_instructions_file(&self, id: &str) -> anyhow::Result<()> {
-        self.conn.lock().unwrap().execute(
-            "UPDATE bots SET instructions_file = NULL WHERE id = ?1",
-            params![id],
-        )?;
-        Ok(())
-    }
-
     /// Point a bot at a Project id that may not exist (tests of a bot whose Project is gone).
     #[cfg(test)]
     pub fn set_bot_project_for_tests(&self, id: &str, project_id: &str) -> anyhow::Result<()> {
@@ -848,11 +689,11 @@ impl HistoryDb {
         Ok(())
     }
 
-    /// Name an instructions file as a bot kept before bots had a home did (tests of its import).
+    /// Name an instructions file as a bot kept before bots had a home did.
     #[cfg(test)]
     pub fn set_instructions_file(&self, id: &str, file: &str) -> anyhow::Result<()> {
         self.conn.lock().unwrap().execute(
-            "UPDATE bots SET instructions_file = ?2, instructions_project = project_id WHERE id = ?1",
+            "UPDATE bots SET instructions_file = ?2 WHERE id = ?1",
             params![id, file],
         )?;
         Ok(())
@@ -1638,126 +1479,22 @@ mod tests {
         );
     }
 
-    /// A database whose bots have no homes yet is copied aside, checked, before the first home change;
-    /// a garbled copy at the backup's name refuses the change; and a bot kept from before homes never
-    /// takes a home folder already on disk.
+    /// A bot kept from before homes never takes a home folder already on disk.
     #[test]
-    fn homes_come_after_a_checked_copy_and_never_take_a_folder_on_disk() {
-        let dir = std::env::temp_dir().join(format!("perch-bot-homes-bak-{}", Uuid::new_v4()));
-        let path = dir.join("history.sqlite");
-        let older = || {
-            let _ = std::fs::remove_dir_all(&dir);
-            let db = HistoryDb::open(&path).unwrap();
-            let id = db.save_bot(&draft("")).unwrap();
-            db.conn
-                .lock()
-                .unwrap()
-                .execute_batch(
-                    "ALTER TABLE bots DROP COLUMN slug; ALTER TABLE bots DROP COLUMN instructions_project",
-                )
-                .unwrap();
-            id
-        };
-        let backup = dir.join("history.sqlite.pre-bot-homes.bak");
-        let id = older();
-        std::fs::create_dir_all(dir.join("bots").join("triage")).unwrap();
-        let db = HistoryDb::open(&path).unwrap();
-        assert_eq!(db.bot(&id).unwrap().unwrap().slug, "triage-2");
-        let copy = Connection::open(&backup).unwrap();
-        assert!(
-            !HistoryDb::has_column(&copy, "bots", "slug").unwrap(),
-            "copied before"
-        );
-        drop((copy, db));
-
-        older();
-        std::fs::write(&backup, "not a database").unwrap();
-        let refused = HistoryDb::open(&path).err().expect("the change is refused");
-        assert!(
-            refused.to_string().contains("not a whole copy"),
-            "{refused}"
-        );
-        let conn = Connection::open(&path).unwrap();
-        assert!(!HistoryDb::has_column(&conn, "bots", "slug").unwrap());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A whole copy at the backup's name that does not hold the old instructions files bots still name (a copy of
-    /// another history, or of this one from before) protects nothing: a checked copy of this history is kept
-    /// beside it, and the one there is left as it is.
-    #[test]
-    fn a_backup_without_the_pointers_it_protects_gets_a_copy_of_its_own() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("perch-bot-homes-foreign-{}", Uuid::new_v4()));
+    fn a_bot_kept_before_homes_never_takes_a_folder_on_disk() {
+        let dir = std::env::temp_dir().join(format!("perch-bot-homes-{}", Uuid::new_v4()));
         let path = dir.join("history.sqlite");
         let db = HistoryDb::open(&path).unwrap();
         let id = db.save_bot(&draft("")).unwrap();
-        db.set_instructions_file(&id, "BOT.md").unwrap();
         db.conn
             .lock()
             .unwrap()
-            .execute_batch("ALTER TABLE bots DROP COLUMN instructions_project")
+            .execute_batch("ALTER TABLE bots DROP COLUMN slug")
             .unwrap();
         drop(db);
-        let foreign = dir.join("foreign.sqlite");
-        drop(HistoryDb::open(&foreign).unwrap());
-        let backup = dir.join("history.sqlite.pre-bot-homes.bak");
-        std::fs::copy(&foreign, &backup).unwrap();
+        std::fs::create_dir_all(dir.join("bots").join("triage")).unwrap();
         let db = HistoryDb::open(&path).unwrap();
-        let own = Connection::open(dir.join("history.sqlite.pre-bot-homes-2.bak")).unwrap();
-        assert_eq!(
-            pending_instructions(&own)
-                .unwrap()
-                .into_iter()
-                .map(|(id, file, ..)| (id, file))
-                .collect::<Vec<_>>(),
-            [(id.clone(), "BOT.md".to_string())]
-        );
-        assert_eq!(
-            std::fs::metadata(dir.join("history.sqlite.pre-bot-homes-2.bak"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600,
-            "only its owner reads the copy"
-        );
-        assert!(pending_instructions(&Connection::open(&backup).unwrap())
-            .unwrap()
-            .is_empty());
-        // A later change finds its copy and makes no other.
-        db.back_up_once(".pre-bot-homes.bak", "bots").unwrap();
-        assert!(!dir.join("history.sqlite.pre-bot-homes-3.bak").exists());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A copy that names the same bot and file but relative to another Project (an older history in which the bot
-    /// had moved) would restore a different file: a checked copy of this history is kept beside it.
-    #[test]
-    fn a_backup_naming_the_file_in_another_project_gets_a_copy_of_its_own() {
-        let dir = std::env::temp_dir().join(format!("perch-bot-homes-moved-{}", Uuid::new_v4()));
-        let path = dir.join("history.sqlite");
-        let db = HistoryDb::open(&path).unwrap();
-        let id = db.save_bot(&draft("")).unwrap();
-        db.set_instructions_file(&id, "BOT.md").unwrap();
-        let backup = dir.join("history.sqlite.pre-bot-homes.bak");
-        db.back_up_once(".pre-bot-homes.bak", "bots").unwrap();
-        assert!(backup.exists());
-        // The kept copy is made to name the file in another Project; this history is as it was.
-        {
-            let copy = Connection::open(&backup).unwrap();
-            copy.execute(
-                "UPDATE bots SET instructions_project = 'elsewhere', project_id = 'elsewhere' WHERE id = ?1",
-                params![id],
-            )
-            .unwrap();
-        }
-        db.back_up_once(".pre-bot-homes.bak", "bots").unwrap();
-        let own = dir.join("history.sqlite.pre-bot-homes-2.bak");
-        assert_eq!(
-            pending_instructions(&Connection::open(&own).unwrap()).unwrap(),
-            pending_instructions(&db.conn.lock().unwrap()).unwrap()
-        );
+        assert_eq!(db.bot(&id).unwrap().unwrap().slug, "triage-2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1814,63 +1551,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(bots, 0, "the history is left as it was");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The copy is made where no one else reads it and no other core sharing the folder can touch it (another's
-    /// copy in progress at the old shared name included), is published readable by its owner only, and leaves
-    /// nothing else behind; an existing backup is one only if it is this account's own regular file (a link is
-    /// refused), and one readable by others is made private.
-    #[test]
-    fn a_backup_is_private_and_its_own() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("perch-bots-private-{}", Uuid::new_v4()));
-        let path = dir.join("history.sqlite");
-        let older = || {
-            let db = HistoryDb::open(&path).unwrap();
-            db.create_session("old", "/tmp").unwrap();
-            db.conn
-                .lock()
-                .unwrap()
-                .execute_batch(
-                    "DROP TABLE bots; DROP TABLE bot_secrets; DROP TABLE bot_cursors;
-                     DROP TABLE bot_events; DROP TABLE bot_posts; DROP TABLE bot_jobs;",
-                )
-                .unwrap();
-        };
-        let backup = dir.join("history.sqlite.pre-bots.bak");
-        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        older();
-        let _ = std::fs::remove_file(&backup);
-        // Another core's copy in progress under the old shared name.
-        let other = dir.join("history.sqlite.pre-bots.bak.partial");
-        std::fs::create_dir(&other).unwrap();
-        drop(HistoryDb::open(&path).unwrap());
-        assert_eq!(mode(&backup), 0o600);
-        assert!(other.is_dir(), "another core's copy is not touched");
-        let left: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.contains(".backup-"))
-            .collect();
-        assert!(left.is_empty(), "{left:?}");
-
-        // Kept readable by others by an older Perch: made private.
-        older();
-        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o644)).unwrap();
-        drop(HistoryDb::open(&path).unwrap());
-        assert_eq!(mode(&backup), 0o600);
-
-        // A link at the backup's name is no backup, wherever it points.
-        older();
-        let elsewhere = dir.join("elsewhere.bak");
-        std::fs::rename(&backup, &elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &backup).unwrap();
-        let refused = HistoryDb::open(&path).err().expect("refused");
-        assert!(
-            refused.to_string().contains("this account made"),
-            "{refused}"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
