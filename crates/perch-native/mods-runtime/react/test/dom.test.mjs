@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadSidebar } from "./support.mjs";
+import { GLOBALS, installGlobals } from "../dom.mjs";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
@@ -403,4 +404,18 @@ test("a re-sorted list keeps the descriptions of rows that did not change, and e
   } finally {
     handle.unmount();
   }
+});
+
+test("an engine with no Event gets one, and window.dispatchEvent reaches the window's listeners of that name", () => {
+  const target = { setTimeout() {}, clearTimeout() {}, queueMicrotask() {} };
+  const { window } = installGlobals({}, target);
+  assert.equal(target[GLOBALS].window, window);
+  const heard = [];
+  const listener = (event) => heard.push(event.type);
+  window.addEventListener("perch:sidebar-settings", listener);
+  window.addEventListener("other", () => heard.push("other"));
+  assert.equal(window.dispatchEvent(new target.Event("perch:sidebar-settings")), true);
+  window.removeEventListener("perch:sidebar-settings", listener);
+  window.dispatchEvent(new target.Event("perch:sidebar-settings"));
+  assert.deepEqual(heard, ["perch:sidebar-settings"]);
 });

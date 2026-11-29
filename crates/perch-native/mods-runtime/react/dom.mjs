@@ -5,7 +5,7 @@
 //! source registers; `localStorage`, timers, `window.location` and `navigator.clipboard` go to the `perch` host.
 //!
 //! `installGlobals(perch)` puts `window`, `document`, `localStorage`, `HTMLElement`, `DOMRect`, `getComputedStyle`
-//! and (where the engine has none) `setTimeout`/`clearTimeout`/`queueMicrotask` on `globalThis`, so a module that
+//! and (where the engine has none) `Event`/`setTimeout`/`clearTimeout`/`queueMicrotask` on `globalThis`, so a module that
 //! names them as globals runs unchanged. `window`, `document`, `localStorage` and `HTMLElement` read the record at
 //! `globalThis[GLOBALS]`, which each mount sets to its own and a host running several screens in one script context
 //! sets to the running screen's.
@@ -479,6 +479,11 @@ export class HostWindow extends Target {
   }
   get innerWidth() { return this.perch.viewport?.().width ?? 1000; }
   get innerHeight() { return this.perch.viewport?.().height ?? 800; }
+  /** The source's own events on the window (`new Event(name)`), to its listeners in the order they were added. */
+  dispatchEvent(event) {
+    for (const { type, listener } of [...this.listeners]) if (type === event.type) listener.call(this, event);
+    return true;
+  }
   setTimeout(fn, ms, ...args) { return globalThis.setTimeout(fn, ms, ...args); }
   clearTimeout(id) { return globalThis.clearTimeout(id); }
 }
@@ -489,6 +494,11 @@ export function hostTimers(perch) {
     setTimeout: (fn, ms = 0, ...args) => perch.setTimeout(() => fn(...args), Math.max(0, Number(ms) || 0)),
     clearTimeout: (id) => { if (id !== undefined && id !== null) perch.clearTimeout(id); },
   };
+}
+
+/** `Event`, for an engine without it: the name is all a window listener here reads. */
+export class HostEvent {
+  constructor(type) { this.type = String(type); }
 }
 
 /** Where `window`, `document` and `localStorage` are read from: `{ window, document, localStorage }`. */
@@ -527,6 +537,7 @@ export function installGlobals(perch, target = globalThis) {
   define(target, "DOMRect", DOMRect);
   define(target, "getComputedStyle", computedStyle);
   if (typeof target.CSS?.escape !== "function") define(target, "CSS", { escape: cssEscape });
+  if (typeof target.Event !== "function") define(target, "Event", HostEvent);
   if (typeof target.ResizeObserver !== "function") define(target, "ResizeObserver", HostResizeObserver);
   const navigator = target.navigator && typeof target.navigator === "object" ? target.navigator : {};
   if (!navigator.clipboard && perch.clipboard) {

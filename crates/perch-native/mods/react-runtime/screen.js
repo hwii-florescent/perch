@@ -214,10 +214,7 @@ export function screen(id, Component, options = {}) {
             // which is far cheaper than mounting it again; one that reads them only when it mounts is mounted again.
             let moved = copy.settingsMoved();
             if (moved && this.handle.listensFor(SETTINGS_EVENT)) {
-              const event = { type: SETTINGS_EVENT, target: this.handle.window, currentTarget: this.handle.window };
-              for (const { type, listener } of [...this.handle.window.listeners]) {
-                if (type === SETTINGS_EVENT) listener.call(this.handle.window, event);
-              }
+              this.handle.window.dispatchEvent(new Event(SETTINGS_EVENT));
               moved = false;
             }
             if (moved) this.mounts += 1;
