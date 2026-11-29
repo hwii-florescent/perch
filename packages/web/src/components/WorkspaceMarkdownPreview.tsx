@@ -74,6 +74,8 @@ export function WorkspaceMarkdownPreview({ workspaceId, path, content, local }: 
   }, (href) => (desktop ? localDocumentLink(href) : documentLink(path, href))), [content, local, desktop, path, workspaceId]);
   const [linkError, setLinkError] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
+  // The same object while the document is: React writes `innerHTML` again for a new one, dropping the anchors set up below.
+  const markup = useMemo(() => ({ __html: html }), [html]);
   // A local link the click opens takes focus and keys too.
   useEffect(() => { for (const anchor of Array.from(body.current?.querySelectorAll("a[data-file-path]") ?? [])) focusableLink(anchor); }, [html]);
   // Links act only on an explicit click and never navigate the app itself.
@@ -100,7 +102,7 @@ export function WorkspaceMarkdownPreview({ workspaceId, path, content, local }: 
     <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-3 text-[0.8rem]" tabIndex={0} role="region" aria-label={`Rendered preview of ${path}`} data-testid="workspace-markdown-preview">
       {truncated && <p role="status" className="mt-0 text-[0.7rem] text-yellow" data-testid="workspace-markdown-truncated">This document is large: only the first {FILE_PREVIEW_MAX_CHARS.toLocaleString()} characters are rendered. Switch to Source to see all of it.</p>}
       {/* The html is DOMPurify-sanitized by renderFilePreview with no implicit fetches. */}
-      <div ref={body} className="message__markdown file-markdown" onClick={onClick} onAuxClick={onAuxClick} onKeyDown={clickLinkOnKey} dangerouslySetInnerHTML={{ __html: html }} />
+      <div ref={body} className="message__markdown file-markdown" onClick={onClick} onAuxClick={onAuxClick} onKeyDown={clickLinkOnKey} dangerouslySetInnerHTML={markup} />
       {linkError && <p role="alert" className="mb-0 text-[0.75rem] text-red">{linkError}</p>}
     </div>
   );

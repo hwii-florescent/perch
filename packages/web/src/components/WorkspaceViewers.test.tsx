@@ -318,6 +318,12 @@ it("desktop: a local link a viewer opens takes focus, and Enter or Space opens i
   };
   await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="w" path="docs/README.md" content="[file](./a.md) [folder](./pics/) [web](https://example.com/) [js](javascript:alert(1))" local />));
   await check();
+  // A rerender that changes nothing in the document keeps the link, its focus and its keys.
+  const link = host.querySelector("a")!;
+  link.focus();
+  await act(async () => root.render(<WorkspaceMarkdownPreview workspaceId="w" path="docs/README.md" content="[file](./a.md) [folder](./pics/) [web](https://example.com/) [js](javascript:alert(1))" local />));
+  expect(document.activeElement).toBe(link);
+  await check();
   await act(async () => root.render(<ChatMarkdown text="[file](docs/a.md) [folder](docs/pics/) [web](https://example.com/) [js](javascript:alert(1))" fileLinks={{ workspaceId: "w", hostId: "local" }} />));
   await settle();
   await check();
