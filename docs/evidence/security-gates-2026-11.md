@@ -182,8 +182,10 @@ intent, local workspaces only).
   vanished folder (perchd's fallback to its own cwd included) runs nothing. A cancel drops the core's
   approval (`workspace.run.cancel`, capability `workspace.run.cancel.v1`, relayed by the hub, which also
   drops a leaving browser's), and a connection with 16 questions waiting is refused a new one rather than
-  losing one a person may still answer. A relayed question's reply timer expires only that request, never
-  the confirmation sent later under the same id. `project.new {argv}` finishes its add from the core's
+  losing one a person may still answer. A question still on its way when its browser leaves, stops waiting
+  (the web cancels a question unanswered after 20 seconds) or the hub's own timer expires is dropped at the
+  remote once it is asked, so it holds no approval nobody sees and takes no place waiting. A relayed
+  question's reply timer expires only that request, never the confirmation sent later under the same id. `project.new {argv}` finishes its add from the core's
   correlated snapshot (`createdProjectId`, `createdWorkspaceId`), so a remote snapshot that overtakes its
   row broadcasts no longer strands the approved Run. On native, a waiting question hides every live
   browser page and takes the keyboard back from it until answered. Tests (jsdom, the native test window and real processes, not the real
@@ -193,7 +195,8 @@ intent, local workspaces only).
   replaced, a symlink, gone), `agent_runtime::run_launch_tests::a_run_starts_only_in_the_very_folder_confirmed`
   (the real wrapper under `/bin/sh`, with a `printf` on `PATH` that must run instead of the builtin, and
   another device), `hub::runtime::tests` (`a_run_question_timer_never_expires_its_confirmation` on a paused
-  clock, `a_cancelled_or_abandoned_remote_run_question_is_dropped_at_the_remote`),
+  clock, `a_cancelled_or_abandoned_remote_run_question_is_dropped_at_the_remote`,
+  `a_remote_run_question_asked_after_its_browser_left_or_gave_up_is_dropped`),
   `hub::workspace::tests::project_create_completes_from_its_snapshot_when_the_rows_come_after`, `runs.test.ts`,
   native `tests/navigator_run_window.rs` (a cancel sends `workspace.run.cancel`), `tests/workspace_keys_window.rs`,
   `tests/browser_tabs_window.rs` "a run question covers the page" (recording page views). Not proven: the
@@ -213,14 +216,19 @@ intent, local workspaces only).
   only (`browser::script_tests::a_page_opens_only_the_web_by_itself`); a mod (trusted code) can still
   ask the desktop tab for a local file.
 - File links are decoded once, by the core (`native_ui::file_links`): the web sends a terminal's link
-  as one `file:` URL and a Markdown link as written, and the desktop's `file_link_path` gives Finder
-  and the workspace choice the same decode. Tests: `server::fs::link_tests::a_link_is_decoded_once_to_the_file_it_names`
+  as one `file:` URL and a Markdown or chat link as written with the folder it is relative to (the
+  document's, the chat's workspace), and the desktop's `file_link_path` names the one file Finder, the
+  workspace choice and the tab all use (`~/` is the home folder, never a folder named `~`). A non-web link
+  keeps what it names as inert data the sanitizers leave as written (chat `data-href`, preview
+  `data-file-path`), never a navigable `href`, so a `file:` URL or `notes:12` survives to the click. Tests: `server::fs::link_tests::a_link_is_decoded_once_to_the_file_it_names`
   (real files named with `%20`, `#`, `?`, spaces and `é`, `file://`, `#L`, `:line`, `~`, and the neighbours
   `notes` and `notes:12`: a link's `:line` is read before decoding, so `notes%3A12` names `notes:12`), desktop
-  `tests::a_file_link_names_its_file_decoded_once`, `links.test.ts`, `WorkspaceViewers.test.tsx`. A Markdown
-  preview's absolute or `file:` link, a relative link to a folder, and a chat link that names no workspace file
-  take a terminal's route on this computer in the desktop app (a workspace file in its tab, a folder or a file
-  elsewhere in Finder), and the native terminal resolves a local `file:` URL with the core's resolver (a file
+  `tests::a_file_link_names_its_file_decoded_once` and `a_relative_link_resolves_against_its_folder_and_home`,
+  `links.test.ts`, `WorkspaceViewers.test.tsx` (each viewer's `file:` click to `notes:12` beside `notes`, the
+  workspace root and a sibling folder, a `~/` link beside a literal `~` folder). On this computer in the desktop
+  app every local link of a Markdown preview (the workspace root and folders beside it included) and a chat link
+  that names no workspace file take a terminal's route (a workspace file in its tab, a folder or a file
+  elsewhere in Finder); a remote document's stay confined to its workspace and never reach local IPC, and the native terminal resolves a local `file:` URL with the core's resolver (a file
   of a workspace in its tab, anything else `open -R`): `WorkspaceViewers.test.tsx` "desktop: a Markdown or
   chat link takes a terminal's route", native `terminal::links::tests`. A remote document's links open nothing
   here.
