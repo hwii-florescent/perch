@@ -787,7 +787,17 @@ fn render_suggestions(answer: &Value) -> String {
     let mut text = String::new();
     for item in items {
         let field = |name: &str| item[name].as_str().unwrap_or("");
-        text += &format!("{}  {}  {}\n", field("id"), field("agent"), field("task"));
+        // A bot's job names the Project it would run in before its task.
+        let project = item["project"]
+            .as_str()
+            .map(|project| format!("in {project}  "))
+            .unwrap_or_default();
+        text += &format!(
+            "{}  {}  {project}{}\n",
+            field("id"),
+            field("agent"),
+            field("task")
+        );
     }
     text + "\nTo start one, a person types `perch start <id>` (or `perch start all`) in this \
             terminal, as `!perch start <id>` in Claude or Pi; `perch dismiss <id>` drops one. \
@@ -2786,6 +2796,12 @@ mod tests {
         );
         assert!(text.contains("a person types `perch start <id>`"), "{text}");
         assert!(text.contains("An agent running them is refused"), "{text}");
+        let job = render_suggestions(&json!({"suggestions": [
+            {"id": "b1", "agent": "codex", "project": "web (/src/web)", "task": "fix the build"}]}));
+        assert!(
+            job.starts_with("b1  codex  in web (/src/web)  fix the build\n"),
+            "{job}"
+        );
         assert_eq!(
             render_suggestions(&json!({"suggestions": []})),
             "no suggested task is waiting\n"

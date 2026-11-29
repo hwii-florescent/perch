@@ -284,6 +284,8 @@ pub(super) fn waiting(app: &AppState, caller: &AgentIdentity) -> Result<Value, F
                 "model": row.model,
                 "effort": row.effort,
                 "worktree": row.worktree,
+                // A bot's job: the Project it runs in, as its card names it, so whoever types `perch start` sees it.
+                "project": row.project.as_deref().and_then(|id| shown_name(app, id)),
                 "task": clip(&row.task, LIST_TASK_CHARS),
             }))
             .collect::<Vec<_>>(),
@@ -1817,6 +1819,31 @@ mod tests {
             .unwrap()
             .iter()
             .any(|p| p["id"] == project.as_str()));
+        // `perch suggestions`, where a person may type `perch start`, names it too.
+        let (status, waiting) = call(
+            &run,
+            "suggestions",
+            &run.lead_token,
+            json!({"session": "lead"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{waiting}");
+        let item = waiting["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == rows.last().unwrap().id.as_str())
+            .unwrap()
+            .clone();
+        assert_eq!(
+            item["project"],
+            format!("{} ({})", placed.name, placed.path).as_str(),
+            "{item}"
+        );
+        // A card kept from before cards named their Project is never sent to whatever the default is now.
+        run.db.set_bot_project_for_tests(&id, &project).unwrap();
+        let refused = super::super::bots::job_workspace(&app, "lead", None, true).unwrap_err();
+        assert!(refused.contains("suggest it again"), "{refused}");
     }
 
     /// `whoami` says `bot` for a bot's lead and its sub-sessions, so `perch guide` offers

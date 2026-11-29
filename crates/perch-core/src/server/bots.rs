@@ -568,6 +568,14 @@ pub(super) fn job_workspace(
             ));
         }
     }
+    // A card made before cards named their Project would take whatever the default is now: never so.
+    if by_id_only && named.is_none() {
+        return Err(
+            "This job was suggested before jobs named their Project, so Perch does not guess where it runs: \
+             dismiss it and ask the bot to suggest it again."
+                .into(),
+        );
+    }
     let project = match named {
         Some(name) => match projects.iter().find(|project| project.id == name) {
             Some(project) => project,
