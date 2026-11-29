@@ -7,16 +7,17 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //!
 //! The data and the actions are Perch's: sessions, the workspace's file search (`useWorkspaceFiles`: ranked results,
 //! and with `supportsRecent` an empty query lists the recent files), the host's agents, and what a row does (`actions`: switch, open a file, a new terminal, start an agent,
-//! run a command after its confirmation). Matching, order, keys (arrows and the `navigator.*` bindings, Enter, Escape;
-//! never while an input method is composing) and the look are this screen's. A `>` command asks first with
-//! `ConfirmDialog` from `@perch/sdk`, so a copy chosen for `stock:confirm` asks it.
+//! run a command). Matching, order, keys (arrows and the `navigator.*` bindings, Enter, Escape;
+//! never while an input method is composing) and the look are this screen's. A `>` command goes to `actions.run`,
+//! which asks the person in Perch's own Run question (host, folder, command) before anything starts: the screen
+//! never approves a run itself, so neither does a copy of it.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:navigator` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files beside
 //! it (docs/MOD-SDK.md).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { cn, ConfirmDialog, formatPath, SessionDot, useHome, useWorkspaceFiles, shortcutFor } from "@perch/sdk";
+import { cn, formatPath, SessionDot, useHome, useWorkspaceFiles, shortcutFor } from "@perch/sdk";
 const ROW = "flex w-full cursor-pointer items-center gap-2 px-4 py-[0.45rem] text-left [font-family:inherit] text-[0.85rem] text-fg";
 const row = (selected) => cn(ROW, selected ? "bg-surface-1" : "[background:none]");
 // The name wins the row's width (up to 50% of it); the folder, already shortened by `formatPath`, takes what is left.
@@ -41,8 +42,6 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
     const [query, setQuery] = useState("");
     const [filter, setFilter] = useState("all");
     const [selected, setSelected] = useState(0);
-    const [runTarget, setRunTarget] = useState(null);
-    const [running, setRunning] = useState(false);
     const runPending = useRef(false);
     const [runError, setRunError] = useState(null);
     const inputRef = useRef(null);
@@ -63,7 +62,17 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
             if (!connected || !supportsRun || !workspace)
                 return [];
             const command = query.trimStart().slice(1).trim();
-            const confirm = (text) => () => { setRunError(null); setRunTarget({ workspaceId: workspace.id, cwd: workspace.path, host: workspace.host, command: text }); };
+            // Perch asks the person (host, folder, command); a cancel leaves the Navigator as it was.
+            const confirm = (text) => () => {
+                if (runPending.current)
+                    return;
+                runPending.current = true;
+                setRunError(null);
+                void Promise.resolve(actions.run(workspace.id, text)).then((ran) => { if (ran === false)
+                    inputRef.current?.focus();
+                else
+                    onClose(); }, (error) => { setRunError(error instanceof Error ? error.message : String(error)); }).finally(() => { runPending.current = false; });
+            };
             const saved = savedCommands.includes(command);
             const save = (next) => () => { setRunError(null); void Promise.resolve(actions.saveCommands?.(next)).catch((error) => setRunError(error instanceof Error ? error.message : String(error))); };
             return [
@@ -88,7 +97,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
         ];
         const search = query.trim().toLowerCase();
         return [...files, ...choices.filter((choice) => !search || choice.label.toLowerCase().includes(search))];
-    }, [agents, actions, connected, terminalCwd, cwd, filter, query, matchingSearch, workspace, runMode, supportsRun, supportsSavedCommands, savedCommands]);
+    }, [agents, actions, connected, terminalCwd, cwd, filter, query, matchingSearch, workspace, runMode, supportsRun, supportsSavedCommands, savedCommands, onClose]);
     // Reset transient state every time the Navigator opens.
     useEffect(() => {
         if (!open)
@@ -97,7 +106,6 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
         setFilter("all");
         setSelected(0);
         setRunError(null);
-        setRunTarget(null);
         // Focus the search input once it's mounted.
         const id = requestAnimationFrame(() => inputRef.current?.focus());
         return () => cancelAnimationFrame(id);
@@ -124,7 +132,7 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
         row?.scrollIntoView({ block: "nearest" });
     }, [selected]);
     useEffect(() => {
-        if (!open || runTarget)
+        if (!open)
             return;
         function handleKeyDown(e) {
             if (e.defaultPrevented || e.isComposing || e.keyCode === 229)
@@ -167,27 +175,9 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
         }
         document.addEventListener("keydown", handleKeyDown);
         return () => document.removeEventListener("keydown", handleKeyDown);
-    }, [open, rows, commands, selected, actions, onClose, runTarget]);
+    }, [open, rows, commands, selected, actions, onClose]);
     if (!open)
         return null;
-    if (runTarget)
-        return _jsx(ConfirmDialog, {
-            message: `Run in a new terminal?\n\nHost: ${runTarget.host ?? "This computer"}\nFolder: ${runTarget.cwd}\n\n${runTarget.command}`,
-            confirmLabel: "Run",
-            busy: running,
-            onCancel: () => { setRunTarget(null); requestAnimationFrame(() => inputRef.current?.focus()); },
-            onConfirm: () => {
-                if (runPending.current)
-                    return;
-                runPending.current = true;
-                setRunning(true);
-                void Promise.resolve(actions.run(runTarget.workspaceId, runTarget.command)).then(() => onClose(), (error) => { setRunError(error instanceof Error ? error.message : String(error)); }).finally(() => {
-                    runPending.current = false;
-                    setRunning(false);
-                    setRunTarget(null);
-                });
-            }
-        });
     const modal = (_jsx("div", {
         className: "fixed inset-0 z-[2000] flex items-start justify-center bg-[rgba(0,0,0,0.55)] pt-[12vh]",
         onClick: onClose,

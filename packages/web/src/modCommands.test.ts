@@ -2,8 +2,8 @@
 import { expect, it, vi } from "vitest";
 
 it("project.new checks argv before it adds the folder, and runs the program only once the project is added and the person confirms", async () => {
-  const started = vi.fn(() => Promise.resolve("run-1"));
-  vi.doMock("./runs", async (real) => ({ ...(await real<typeof import("./runs")>()), runInWorkspace: started }));
+  const started = vi.fn((_workspace: string, _command: string) => Promise.resolve("run-1"));
+  vi.doMock("./runs", async (real) => ({ ...(await real<typeof import("./runs")>()), runTarget: (target: { workspaceId: string; command: string }) => started(target.workspaceId, target.command) }));
   vi.resetModules();
   const { useRunAsk } = await import("./runs");
   const { usePerchStore } = await import("./store");
@@ -22,10 +22,14 @@ it("project.new checks argv before it adds the folder, and runs the program only
   made("pending");
   expect(started).not.toHaveBeenCalled();
   // The add does not move focus: the new project is found in the list, then shown.
-  usePerchStore.setState({ workspaceProjects: [{ id: "p-new", hostId: "local", path: "/p" }] as never, workspaces: [{ id: "ws-new", projectId: "p-new", state: "active" }] as never, connected: true });
+  // A pinned worktree of the project sorts first and takes focus; the run still goes to the project's own folder.
+  usePerchStore.setState({ workspaceProjects: [{ id: "p-new", hostId: "local", path: "/p" }] as never, workspaces: [
+    { id: "ws-pinned", projectId: "p-new", hostId: "local", path: "/p-worktrees/pinned", state: "active" },
+    { id: "ws-new", projectId: "p-new", hostId: "local", path: "/p", state: "active" },
+  ] as never, activeWorkspaceId: "ws-pinned", connected: true });
   made("success");
   // Installing a mod is not intent to run a program: the person is asked first.
-  await vi.waitFor(() => expect(useRunAsk.getState().pending).toMatchObject({ workspaceId: "ws-new", command: "'claude' 'hi'" }));
+  await vi.waitFor(() => expect(useRunAsk.getState().pending).toMatchObject({ workspaceId: "ws-new", path: "/p", command: "'claude' 'hi'" }));
   expect(started).not.toHaveBeenCalled();
   useRunAsk.getState().pending!.answer(true);
   await vi.waitFor(() => expect(started).toHaveBeenCalledWith("ws-new", "'claude' 'hi'"));
@@ -51,13 +55,13 @@ it("project.new checks argv before it adds the folder, and runs the program only
 });
 
 it("tab.new with argv runs its program only after the person confirms; a cancel runs nothing", async () => {
-  const started = vi.fn(() => Promise.resolve("run-2"));
-  vi.doMock("./runs", async (real) => ({ ...(await real<typeof import("./runs")>()), runInWorkspace: started }));
+  const started = vi.fn((_workspace: string, _command: string) => Promise.resolve("run-2"));
+  vi.doMock("./runs", async (real) => ({ ...(await real<typeof import("./runs")>()), runTarget: (target: { workspaceId: string; command: string }) => started(target.workspaceId, target.command) }));
   vi.resetModules();
   const { useRunAsk } = await import("./runs");
   const { usePerchStore } = await import("./store");
   const { TYPED_COMMANDS } = await import("./modCommands");
-  usePerchStore.setState({ activeWorkspaceId: "w1", toasts: [] });
+  usePerchStore.setState({ activeWorkspaceId: "w1", workspaces: [{ id: "w1", hostId: "local", path: "/w1" }] as never, toasts: [] });
   const asked = async () => { await vi.waitFor(() => expect(useRunAsk.getState().pending?.command).toBe("'sh' '-c' 'touch x'")); return useRunAsk.getState().pending!; };
 
   TYPED_COMMANDS["tab.new"]!.run({ argv: ["sh", "-c", "touch x"] });
@@ -75,6 +79,30 @@ it("tab.new with argv runs its program only after the person confirms; a cancel 
   useRunAsk.getState().pending!.answer(true);
   await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
   expect(started).toHaveBeenCalledWith("w1", "'sh' '-c' 'touch x'");
+  vi.doUnmock("./runs");
+});
+
+it("Settings' Log in runs ssh on this computer, not on a focused remote, and says so when there is no local project", async () => {
+  const started = vi.fn((_workspace: string, _command: string) => Promise.resolve("run-3"));
+  vi.doMock("./runs", async (real) => ({ ...(await real<typeof import("./runs")>()), runTarget: (target: { workspaceId: string; command: string }) => started(target.workspaceId, target.command) }));
+  vi.resetModules();
+  const { useRunAsk } = await import("./runs");
+  const { usePerchStore } = await import("./store");
+  const { logInHere } = await import("./modCommands");
+  usePerchStore.setState({ activeWorkspaceId: "r1", toasts: [], workspaces: [
+    { id: "r1", hostId: "box", path: "/srv", state: "active" },
+    { id: "l1", hostId: "local", path: "/Users/me/app", state: "active" },
+  ] as never });
+  logInHere(["ssh", "box", "exit"]);
+  await vi.waitFor(() => expect(useRunAsk.getState().pending).toMatchObject({ workspaceId: "l1", host: "This computer", path: "/Users/me/app", command: "'ssh' 'box' 'exit'" }));
+  useRunAsk.getState().pending!.answer(true);
+  await vi.waitFor(() => expect(started).toHaveBeenCalledExactlyOnceWith("l1", "'ssh' 'box' 'exit'"));
+
+  usePerchStore.setState({ activeWorkspaceId: null, workspaces: [{ id: "r1", hostId: "box", path: "/srv", state: "active" }] as never });
+  logInHere(["ssh", "box", "exit"]);
+  await vi.waitFor(() => expect(usePerchStore.getState().toasts.map((t) => t.title)).toEqual(["Log in runs ssh in a terminal on this computer: add a project on this computer first."]));
+  expect(useRunAsk.getState().pending).toBeNull();
+  expect(started).toHaveBeenCalledTimes(1);
   vi.doUnmock("./runs");
 });
 

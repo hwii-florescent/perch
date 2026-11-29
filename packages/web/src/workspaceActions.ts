@@ -5,7 +5,7 @@
  * for a command: host, folder and one-shot admission). A new entry point calls these, not its own copy.
  */
 import { useFileTabs } from "./fileTabs";
-import { runInWorkspace, saveProjectCommands } from "./runs";
+import { confirmRun, runTarget, saveProjectCommands } from "./runs";
 import { usePerchStore } from "./store";
 
 /** A target is copied and frozen when its surface opens. */
@@ -16,13 +16,17 @@ export const openFileAction = (target: Readonly<{ workspaceId: string; path: str
   useFileTabs.getState().open(target.workspaceId, target.path, undefined, target.scope);
 };
 
-/** Runs `command` in a NEW owned terminal of the workspace and shows it. Ask first: this is the confirmed step. */
-export async function runAction(target: Readonly<{ workspaceId: string; command: string }>): Promise<void> {
-  const id = await runInWorkspace(target.workspaceId, target.command);
+/** Asks the person (`RunConfirm`: host, folder, command), then runs `command` in a NEW owned terminal of the workspace
+ * and shows it. False when they cancel: nothing ran. */
+export async function runAction(target: Readonly<{ workspaceId: string; command: string }>): Promise<boolean> {
+  const approved = await confirmRun(target.workspaceId, target.command);
+  if (!approved) return false;
+  const id = await runTarget(approved);
   const store = usePerchStore.getState();
   store.startCli(id, "terminal");
   useFileTabs.getState().showSession();
   store.switchSession(id);
+  return true;
 }
 
 export const saveCommandsAction = (target: Readonly<{ projectId: string; commands: string[] }>): Promise<void> =>

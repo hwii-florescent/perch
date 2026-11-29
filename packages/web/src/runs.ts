@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { socket } from "./ws";
 import { newId } from "./ids";
 import { usePerchStore } from "./store";
+import { hasHidden } from "./visibleText";
 
 /** Replaces the project's saved Run commands. Saving runs nothing; the core re-checks every command. */
 export function saveProjectCommands(projectId: string, commands: string[]): Promise<void> {
@@ -28,21 +29,47 @@ export function saveProjectCommands(projectId: string, commands: string[]): Prom
   });
 }
 
-/** A program a mod, a key or `perch mod do` asked to run (`tab.new`/`project.new` with `argv`), waiting on the
- * person's answer in `RunConfirm`: installing a mod is not a person's intent to run a program (DECISIONS 2026-11-28). */
-export const useRunAsk = create<{ pending: { workspaceId: string; command: string; answer: (run: boolean) => void } | null }>(() => ({ pending: null }));
+/** What a person is asked to approve, read once when the question is asked: the workspace, its host and folder, and
+ * the command line exactly as the core will run it. Running it later uses this, never what the store says by then. */
+export type RunTarget = Readonly<{ workspaceId: string; hostId: string; host: string; path: string; command: string }>;
 
-/** True once the person confirms running `command` in workspace `workspaceId`; false on cancel, or when a newer ask
- * replaces this one (one question at a time, and an unanswered one never runs later). */
-export function confirmRun(workspaceId: string, command: string): Promise<boolean> {
+/** The one Run question on screen (`RunConfirm`, app-owned: no mod draws it or holds its answer). The Navigator's Run
+ * and `tab.new`/`project.new` with `argv` (a mod, a key, Settings, `perch mod do`) all ask here: installing a mod is
+ * not a person's intent to run a program (DECISIONS 2026-11-28). */
+export const useRunAsk = create<{ pending: (RunTarget & { answer: (run: boolean) => void }) | null }>(() => ({ pending: null }));
+
+/** Ask the person to run `command` in workspace `workspaceId`. Resolves the target they saw once they accept it, or
+ * null when they cancel or a newer question replaces this one (one at a time; an unanswered one never runs later).
+ * Answers after the first are ignored. Rejects, asking nothing, when the workspace is unknown or the command holds a
+ * character the question could not show as it runs. */
+export function confirmRun(workspaceId: string, command: string): Promise<RunTarget | null> {
+  const state = usePerchStore.getState();
+  const workspace = state.workspaces.find((w) => w.id === workspaceId);
+  if (!workspace) return Promise.reject(new Error("Run needs a workspace Perch lists."));
+  if (!command.trim() || hasHidden(command)) return Promise.reject(new Error("Run takes one line without control or invisible formatting characters; nothing was asked or run."));
+  const host = workspace.hostId === "local" ? "This computer" : state.hosts.find((h) => h.id === workspace.hostId)?.name ?? workspace.hostId;
+  const target: RunTarget = Object.freeze({ workspaceId, hostId: workspace.hostId, host, path: workspace.path, command });
   useRunAsk.getState().pending?.answer(false);
   return new Promise((resolve) => {
-    const pending = { workspaceId, command, answer: (run: boolean) => {
+    let answered = false;
+    const pending = { ...target, answer: (run: boolean) => {
+      if (answered) return;
+      answered = true;
       if (useRunAsk.getState().pending === pending) useRunAsk.setState({ pending: null });
-      resolve(run);
+      resolve(run ? target : null);
     } };
     useRunAsk.setState({ pending });
   });
+}
+
+/** Run what the person approved: refused, running nothing, when the workspace has since moved to another host or
+ * folder (a linked worktree's path can change under the same id); the core checks the folder again on admission. */
+export function runTarget(target: RunTarget): Promise<string> {
+  const workspace = usePerchStore.getState().workspaces.find((w) => w.id === target.workspaceId);
+  if (workspace && (workspace.hostId !== target.hostId || workspace.path !== target.path)) {
+    return Promise.reject(new Error(`The workspace is now at ${workspace.path} (you confirmed ${target.path}); nothing ran.`));
+  }
+  return runInWorkspace(target.workspaceId, target.command, target.path);
 }
 
 /** How long a lost remote Run reply waits for its host to come back and list its sessions. */
@@ -74,7 +101,9 @@ function reconcileLostRun(hostId: string, requestId: string): Promise<string> {
   });
 }
 
-export function runInWorkspace(workspaceId: string, command: string): Promise<string> {
+/** Runs `command` in a new terminal of the workspace. Only for a confirmed target: `runTarget`. `expectedPath`: the
+ * folder the person confirmed, which the core requires the workspace to still be at. */
+export function runInWorkspace(workspaceId: string, command: string, expectedPath?: string): Promise<string> {
   const state = usePerchStore.getState();
   const workspace = state.workspaces.find((w) => w.id === workspaceId);
   const capabilities = workspace?.hostId === "local" ? state.serverInfo?.capabilities : state.workspaceCapabilitiesByHost?.[workspace?.hostId ?? ""];
@@ -100,6 +129,6 @@ export function runInWorkspace(workspaceId: string, command: string): Promise<st
       if (error) reject(error);
       else if (sessionId) resolve(sessionId);
     }
-    socket.send({ type: "workspace.run", requestId, workspaceId, command });
+    socket.send({ type: "workspace.run", requestId, workspaceId, command, ...(expectedPath === undefined ? {} : { expectedPath }) });
   });
 }

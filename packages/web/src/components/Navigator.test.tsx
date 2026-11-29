@@ -8,7 +8,8 @@ import { useWorkspaceFilesStore } from "../filesystemStore";
 import { useFileTabs } from "../fileTabs";
 const run = vi.hoisted(() => vi.fn());
 const save = vi.hoisted(() => vi.fn());
-vi.mock("../runs", () => ({ runInWorkspace: run, saveProjectCommands: save }));
+vi.mock("../runs", async (real) => ({ ...(await real<typeof import("../runs")>()), runTarget: (target: { workspaceId: string; command: string }) => run(target.workspaceId, target.command), saveProjectCommands: save }));
+import { RunConfirm, personal } from "./RunConfirm";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -32,7 +33,8 @@ beforeEach(async () => {
   usePerchStore.setState({ connected: true, sessions: [], activeHostId: "local", activeWorkspaceId: "w", workspaces: [{ id: "w", hostId: "local", path: "/project" }] as never, serverInfo: { capabilities: ["fs.search"] } as never, fetchAgentManifests: vi.fn() });
   useWorkspaceFilesStore.setState({ searches: {}, searchFiles: search });
   useFileTabs.setState({ tabs: [], active: null });
-  await act(async () => root.render(<Navigator open onClose={close} />));
+  personal.event = () => true;
+  await act(async () => root.render(<><Navigator open onClose={close} /><RunConfirm /></>));
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); useWorkspaceFilesStore.setState({ searchFiles: originalSearch }); vi.useRealTimers(); });
 it("debounces within the selected workspace, ignores stale results and opens a file with Enter", async () => {
@@ -47,21 +49,28 @@ it("debounces within the selected workspace, ignores stale results and opens a f
   expect(useFileTabs.getState().active).toBe("w\nsrc/Example.ts");
   expect(close).toHaveBeenCalledOnce();
 });
-it("confirms a frozen Run target; cancelling creates nothing", async () => {
+it("asks Perch's Run question about the frozen target; cancelling creates nothing and keeps the Navigator", async () => {
   await act(async () => usePerchStore.setState({ serverInfo: { capabilities: ["fs.search", "workspace.run.v1"] } as never }));
   type("> printf hello");
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  const asked = document.querySelector('[data-testid="confirm-dialog"]')?.textContent;
-  for (const part of ["Host: This computer", "Folder: /project", "printf hello"]) expect(asked).toContain(part);
+  await act(async () => {});
+  expect(text("run-confirm-host")).toBe("This computer");
+  expect(text("run-confirm-folder")).toBe("/project");
+  expect(text("run-confirm-command")).toBe("printf hello");
   expect(run).not.toHaveBeenCalled();
-  act(() => document.querySelector<HTMLButtonElement>('[data-testid="confirm-cancel"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="run-confirm-cancel"]')!.click());
   expect(run).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-testid="navigator"]')).not.toBeNull();
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  await act(async () => usePerchStore.setState({ activeWorkspaceId: "other", workspaces: [{ id: "other", hostId: "local", path: "/other" }] as never }));
+  await act(async () => {});
+  await act(async () => usePerchStore.setState({ activeWorkspaceId: "other", workspaces: [{ id: "w", hostId: "local", path: "/project" }, { id: "other", hostId: "local", path: "/other" }] as never }));
   let fail!: (error: Error) => void;
   run.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
-  act(() => document.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')!.click());
+  // One Enter answers the question; the Navigator beneath does not hear it, so nothing is asked again.
+  act(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  await act(async () => {});
   expect(run).toHaveBeenCalledExactlyOnceWith("w", "printf hello");
   await act(async () => fail(new Error("unknown outcome")));
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("unknown outcome");
@@ -71,29 +80,30 @@ it("names a remote workspace's host in the Run confirmation and runs there only 
     activeHostId: "box", activeWorkspaceId: "r", workspaces: [{ id: "r", hostId: "box", path: "/srv/app" }] as never,
     hosts: [{ id: "box", name: "devbox" }] as never, workspaceCapabilitiesByHost: { box: ["workspace.run.v1"] },
   }));
-  await act(async () => root.render(<Navigator open={false} onClose={close} />));
-  await act(async () => root.render(<Navigator open onClose={close} />));
+  await act(async () => root.render(<><Navigator open={false} onClose={close} /><RunConfirm /></>));
+  await act(async () => root.render(<><Navigator open onClose={close} /><RunConfirm /></>));
   type("> make");
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-  const asked = document.querySelector('[data-testid="confirm-dialog"]')?.textContent;
-  for (const part of ["Host: devbox", "Folder: /srv/app", "make"]) expect(asked).toContain(part);
-  expect(asked).not.toContain("This computer");
+  await act(async () => {});
+  expect(text("run-confirm-host")).toBe("devbox");
+  expect(text("run-confirm-folder")).toBe("/srv/app");
+  expect(text("run-confirm-command")).toBe("make");
   expect(run).not.toHaveBeenCalled();
   run.mockResolvedValue("run-x");
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')!.click());
+  await act(async () => { const accept = document.querySelector<HTMLButtonElement>('[data-testid="run-confirm-accept"]')!; accept.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); accept.click(); });
   expect(run).toHaveBeenCalledExactlyOnceWith("r", "make");
 });
 it("cancels pending debounce on close and never searches an older peer", async () => {
   type("Example");
-  await act(async () => root.render(<Navigator open={false} onClose={close} />));
+  await act(async () => root.render(<><Navigator open={false} onClose={close} /><RunConfirm /></>));
   await act(async () => { vi.advanceTimersByTime(500); });
   expect(search).not.toHaveBeenCalled();
-  await act(async () => { usePerchStore.setState({ serverInfo: { capabilities: [] } as never }); root.render(<Navigator open onClose={close} />); });
+  await act(async () => { usePerchStore.setState({ serverInfo: { capabilities: [] } as never }); root.render(<><Navigator open onClose={close} /><RunConfirm /></>); });
   type("Example");
   await act(async () => { vi.advanceTimersByTime(500); });
   expect(search).not.toHaveBeenCalled();
 });
-const reopen = async () => { await act(async () => root.render(<Navigator open={false} onClose={close} />)); await act(async () => root.render(<Navigator open onClose={close} />)); };
+const reopen = async () => { await act(async () => root.render(<><Navigator open={false} onClose={close} /><RunConfirm /></>)); await act(async () => root.render(<><Navigator open onClose={close} /><RunConfirm /></>)); };
 const enter = () => act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
 const text = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent;
 const session = (id: string, extra = {}) => ({ id, title: id, cwd: "/project", createdAt: 1, status: "idle", hostId: "local", ...extra });
@@ -101,9 +111,9 @@ const session = (id: string, extra = {}) => ({ id, title: id, cwd: "/project", c
 it("lists recent files for an empty query only when the core supports them, and ranks nothing itself", async () => {
   await act(async () => { vi.advanceTimersByTime(500); });
   expect(search).not.toHaveBeenCalled();
-  await act(async () => { root.render(<Navigator open={false} onClose={close} />); });
+  await act(async () => { root.render(<><Navigator open={false} onClose={close} /><RunConfirm /></>); });
   await act(async () => usePerchStore.setState({ serverInfo: { capabilities: ["fs.search", "fs.search.recent.v1"] } as never }));
-  await act(async () => { root.render(<Navigator open onClose={close} />); });
+  await act(async () => { root.render(<><Navigator open onClose={close} /><RunConfirm /></>); });
   await act(async () => { vi.advanceTimersByTime(0); });
   expect(search).toHaveBeenCalledExactlyOnceWith("w", "");
   await act(async () => useWorkspaceFilesStore.setState({ searches: { w: { query: "", state: "ready", truncated: false, entries: [{ name: "Recent.ts", path: "src/Recent.ts", kind: "file" } as never] } } }));
@@ -133,9 +143,10 @@ it("offers the project's saved commands after >, confirms before running one, an
   expect(text("navigator-command-saved:npm test")).toContain("Run npm test");
   expect(text("navigator-command-saved:cargo build")).toContain("Run cargo build");
   enter();
-  expect(document.querySelector('[data-testid="confirm-dialog"]')?.textContent).toContain("npm test");
+  await act(async () => {});
+  expect(text("run-confirm-command")).toBe("npm test");
   expect(run).not.toHaveBeenCalled();
-  act(() => document.querySelector<HTMLButtonElement>('[data-testid="confirm-cancel"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="run-confirm-cancel"]')!.click());
   type("> make");
   expect(text("navigator-command-save")).toContain("Save command make");
   act(() => document.querySelector<HTMLButtonElement>('[data-testid="navigator-command-save"]')!.click());

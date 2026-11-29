@@ -13,24 +13,25 @@ vi.mock("../ws", () => ({
     send: (message: Record<string, unknown>) => { sent.push(message); },
   },
 }));
-const runCommand = vi.fn();
+const logIn = vi.fn();
 // The view draws with the SDK's class strings only; the rest of the SDK is the whole app.
 vi.mock("@perch/sdk", () => ({ settingsClass: { primary: "primary", muted: "muted" } }));
-vi.mock("../modApp", () => ({ runCommand: (...args: unknown[]) => runCommand(...args) }));
+vi.mock("../modCommands", () => ({ logInHere: (argv: string[]) => logIn(argv) }));
 
 import { useMachineCheck } from "./MachineCheck";
+import { logInHere } from "../modCommands";
 import { MachineCheck as MachineCheckView, describe } from "../stock-ui/settings-hosts/machine-check";
 
 /** The host's engine (`useMachineCheck`) behind the screen's view, as the SSH hosts page wires them. */
 function MachineCheck({ sshHost, onCore }: { sshHost: string; onCore?: () => void }) {
   const machine = useMachineCheck();
   return <MachineCheckView sshHost={sshHost} machine={machine.state} onCore={onCore} actions={{
-    checkMachine: machine.check, installCore: machine.install, logIn: (argv) => { runCommand("tab.new", { argv }); },
+    checkMachine: machine.check, installCore: machine.install, logIn: (argv) => logInHere(argv),
   }} />;
 }
 
 const reply = (message: unknown) => act(() => handlers.forEach((handler) => handler(message as ServerMessage)));
-afterEach(() => { handlers.clear(); sent.length = 0; runCommand.mockReset(); document.body.innerHTML = ""; });
+afterEach(() => { handlers.clear(); sent.length = 0; logIn.mockReset(); document.body.innerHTML = ""; });
 
 function mount(sshHost: string, onCore = vi.fn()) {
   const host = document.createElement("div");
@@ -73,7 +74,7 @@ it("shows the next step for a failure, and Log in runs ssh in a terminal when ss
   reply({ type: "machine.result", requestId: probe.requestId, sshHost: "box", error: { kind: "needs_login", message: "ssh needs a person to log in to this machine", hint: "Use Log in." }, loginArgv: ["ssh", "-o", "ControlMaster=auto", "box", "exit"] });
   expect(view.byId("machine-error")!.textContent).toBe("ssh needs a person to log in to this machine. Use Log in.");
   act(() => view.byId("machine-login")!.click());
-  expect(runCommand).toHaveBeenCalledWith("tab.new", { argv: ["ssh", "-o", "ControlMaster=auto", "box", "exit"] });
+  expect(logIn).toHaveBeenCalledWith(["ssh", "-o", "ControlMaster=auto", "box", "exit"]);
   expect(view.byId("machine-install")).toBeNull();
   view.show("other-box"); // an answer about one machine is not shown for another
   expect(view.byId("machine-error")).toBeNull();

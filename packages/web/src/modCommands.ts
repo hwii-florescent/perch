@@ -13,7 +13,7 @@ import { tauriInvoke } from "./links";
 import { fileTabKey, useFileTabs } from "./fileTabs";
 import { PROJECT_HOME } from "./projectHome";
 import { isPinned, setPinned, setTerminalOrder } from "./pinnedTerminals";
-import { confirmRun, runInWorkspace } from "./runs";
+import { confirmRun, runTarget } from "./runs";
 import { usePerchStore } from "./store";
 import { orderProjects, writeScope } from "./sidebarOrder";
 import { requestCloseSession } from "./closeGuard";
@@ -180,9 +180,23 @@ const programIn = (args: unknown) => {
   const quote = (part: string) => `'${part.replace(/'/g, "'\\''")}'`;
   const command = [...argv as string[], ...(word(args, "task") ? [word(args, "task")!] : [])].map(quote).join(" ");
   return async (workspaceId: string) => {
-    if (await confirmRun(workspaceId, command)) showWhenListed(await runInWorkspace(workspaceId, command));
+    const approved = await confirmRun(workspaceId, command);
+    if (approved) showWhenListed(await runTarget(approved));
   };
 };
+
+/** Settings' Log in: ssh runs on this computer, the core that probed the host, whatever is focused. It goes in a
+ * terminal of the focused local workspace, else of the first local one; the Run question names it. */
+export function logInHere(argv: string[]): void {
+  const start = programIn({ argv });
+  later(async () => {
+    const { workspaces, activeWorkspaceId } = usePerchStore.getState();
+    const active = workspaces.find((w) => w.id === activeWorkspaceId && w.hostId === "local");
+    const workspace = active ?? workspaces.find((w) => w.hostId === "local" && w.state === "active");
+    if (!workspace) throw new Error("Log in runs ssh in a terminal on this computer: add a project on this computer first.");
+    await start(workspace.id);
+  })(undefined);
+}
 
 /** The projects of the computer on screen, in the order the sidebar shows them (Quickchat is none). */
 const projectsOnScreen = () => {
@@ -338,9 +352,10 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
       if (made.status !== "success" || !created) return fail(made.error ?? "The project could not be added");
       state.focusWorkspaceProject(created.id);
       if (!start) return;
-      const workspaceId = usePerchStore.getState().activeWorkspaceId;
-      if (workspaceId) later(() => start(workspaceId))(undefined);
-      else fail("The new project has no workspace");
+      // The project's own folder, never the workspace focus lands on (a pinned worktree of it sorts first).
+      const workspace = usePerchStore.getState().workspaces.find((w) => w.projectId === created.id && w.hostId === created.hostId && w.path === created.path);
+      if (workspace) later(() => start(workspace.id))(undefined);
+      else fail(`The new project has no workspace at ${created.path}`);
     });
     const timer = setTimeout(() => { stop(); fail("The project was not added in time"); }, 30_000);
   } },

@@ -26,7 +26,7 @@ import { useAgentChoices } from "./AgentPicker";
 // `createPerchTerminal` actually clamps to cannot drift apart.
 import { MIN_SCROLLBACK, MAX_SCROLLBACK } from "../xtermSetup";
 import { newId } from "../ids";
-import { runCommand } from "../modApp";
+import { logInHere } from "../modCommands";
 import { useIsMobileWidth } from "../responsive";
 import { setPhoneChatMode, useChatMode } from "../chatMode";
 import { useIsTouchPhone } from "../responsive";
@@ -205,7 +205,7 @@ export function HostsSettings() {
       deleteHost,
       checkMachine: machine.check,
       installCore: machine.install,
-      logIn: (argv) => { runCommand("tab.new", { argv }); },
+      logIn: (argv) => logInHere(argv),
     },
   };
   return <StockRoute name="settings-hosts" props={props} stock={HostsPage} exact={isMobile} />;

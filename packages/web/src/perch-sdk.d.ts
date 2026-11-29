@@ -1990,8 +1990,10 @@ declare module "@perch/sdk" {
       newTerminal(): void;
       startAgent(agent: string): void;
       manageAgents(): void;
-      /** Runs `command` in a new terminal of the workspace (ask first); rejects with the reason. */
-      run(workspaceId: string, command: string): Promise<void>;
+      /** Asks the person in Perch's own Run question (host, folder and command; a screen does not ask itself), then
+       * runs `command` in a new terminal of the workspace. Resolves false when they cancel (nothing ran); rejects with
+       * the reason. The native window resolves once it has asked. */
+      run(workspaceId: string, command: string): Promise<void | boolean>;
       /** Replaces the project's saved Run commands (saving runs nothing); rejects with the reason. */
       saveCommands?(commands: string[]): Promise<void>;
     };

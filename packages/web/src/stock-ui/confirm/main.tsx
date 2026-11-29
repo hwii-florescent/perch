@@ -5,7 +5,8 @@
 //!
 //! The caller owns the decision: `onConfirm`/`onCancel` run its action, and `busy` says a confirmed action is in
 //! flight, so neither button nor key may start or cancel it again. Enter confirms and Escape cancels (not while an
-//! input method is composing, not on key repeat); a click outside cancels; the confirm button takes focus.
+//! input method is composing, not on key repeat), and only in the confirmation opened last while several are up, so
+//! one key answers one question; a click outside cancels; the confirm button takes focus.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:confirm` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files beside it
@@ -13,6 +14,9 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { buttonClass, Slot, type ConfirmProps } from "@perch/sdk";
+
+/** The confirmations up now, oldest first: only the last one answers a key. */
+const open: object[] = [];
 
 export default function Confirm({
   message,
@@ -24,11 +28,18 @@ export default function Confirm({
   busy = false,
 }: ConfirmProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const self = useRef({});
+
+  useEffect(() => {
+    const me = self.current;
+    open.push(me);
+    return () => { open.splice(open.indexOf(me), 1); };
+  }, []);
 
   useEffect(() => {
     confirmRef.current?.focus();
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.isComposing || e.repeat || busy) return;
+      if (e.isComposing || e.repeat || busy || open.at(-1) !== self.current) return;
       if (e.key === "Enter") {
         e.preventDefault();
         onConfirm();
