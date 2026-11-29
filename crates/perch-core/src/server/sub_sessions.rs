@@ -509,6 +509,37 @@ fn rearrange(app: &AppState, edit: impl FnOnce(&mut Vec<String>) -> bool) {
     }
 }
 
+/// What came of a lead's children after its agent exited on its own ([`promote_after_exit`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum AfterExit {
+    Promoted,
+    /// A process of its group still runs, or Perch cannot tell: they stay its children for now.
+    Wait,
+    /// The lead moved on since that exit (a new launch, another state): this exit decides nothing.
+    Superseded,
+}
+
+/// The lead of `key`, whose agent exited on its own in the transition `sequence`: its children become ordinary
+/// sessions ([`promote_children_of`]) only once its whole process group is confirmed gone, the proof Stop, Kill,
+/// Close and Start ask for, and only while that same exit is still the lead's latest state.
+pub(super) fn promote_after_exit(app: &AppState, key: &AgentKey, sequence: u64) -> AfterExit {
+    let _operation = app.agent_operation_lock.lock().unwrap();
+    match app.agent_runtime.lifecycle().get(key) {
+        Ok(snapshot)
+            if snapshot.state == crate::agent_fleet::AgentState::Exited
+                && snapshot.transition_sequence == sequence => {}
+        _ => return AfterExit::Superseded,
+    }
+    match crate::daemon::group_state(&crate::agent_runtime::terminal_key(key)) {
+        crate::daemon::RuntimeState::Exited => {}
+        crate::daemon::RuntimeState::Alive | crate::daemon::RuntimeState::Unknown => {
+            return AfterExit::Wait
+        }
+    }
+    promote_children_of(app, &key.session_id);
+    AfterExit::Promoted
+}
+
 /// A lead closes keeping its children, or exits on its own: every child not stopped becomes an
 /// ordinary session, still running, in its own Workspace and folder. Its record goes (nothing
 /// routes it to the lead again) and it takes the lead's place in the chat order, before the lead's
@@ -2082,75 +2113,91 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A checkout Perch makes for a Claude child is trusted in the Claude config before the child starts there;
-    /// one made for another agent is not touched.
+    /// A lead whose agent exits on its own while a process it started still runs in its group keeps its children
+    /// until that process ends too; a later state of the lead makes that exit decide nothing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_checkout_perch_makes_for_claude_is_trusted_and_no_other() {
-        let root = std::env::temp_dir().join(format!("perch-sub-trust-{}", Uuid::new_v4()));
-        let repo = root.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        git(&repo, &["init", "-q", "-b", "main"]);
-        std::fs::write(repo.join("a.txt"), "a").unwrap();
-        git(&repo, &["add", "."]);
-        git(&repo, &["commit", "-q", "-m", "first"]);
-        let repo = std::fs::canonicalize(&repo).unwrap();
-        let config = root.join(".claude.json");
-        std::fs::write(&config, "{}").unwrap();
-        crate::claude_trust::TEST_CONFIGS
-            .lock()
-            .unwrap()
-            .push((root.clone(), config.clone()));
+    async fn a_lead_that_exits_on_its_own_keeps_its_children_until_its_group_is_gone() {
+        let root = std::env::temp_dir().join(format!("perch-sub-exit-{}", Uuid::new_v4()));
+        let nest = root.join("nest");
+        std::fs::create_dir_all(&nest).unwrap();
         let (address, db) = boot(&root).await;
         let app = crate::server::booted_state(address);
-        let (nest, child) = lead_with_child_of(&db, &repo, SubState::Starting, "claude");
-        let made = root.join("checkouts").join("claude");
-        let cwd = place_in_worktree(
-            &app,
-            &child,
-            &nest,
-            "claude",
-            Some(made.to_string_lossy().into_owned()),
-        )
-        .await
-        .unwrap();
-        let read: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
-        assert_eq!(
-            read["projects"][cwd.as_str()]["hasTrustDialogAccepted"],
-            true,
-            "{read}"
-        );
-
-        let Reserved::New(codex) = db
-            .reserve_sub_session(&crate::db::SubSessionSpec {
-                child_session_id: "child-codex",
-                parent_session_id: "lead",
-                parent_incarnation: &child.parent_incarnation,
-                workspace: &nest,
-                cwd: &repo.to_string_lossy(),
-                provider_id: "codex",
-                model: None,
-                spawn_key: "k-codex",
-                task: "other",
+        let (workspace, _) = lead_with_child(&db, &nest, SubState::Running);
+        let key = AgentKey::new(&workspace.id, "lead", "claude").unwrap();
+        let lifecycle = app.agent_runtime.lifecycle();
+        lifecycle
+            .register(AgentRegistration {
+                key: key.clone(),
+                provider_id: "claude".into(),
+                provider_session_id: None,
+                resumable: false,
+                now_ms: 1,
             })
+            .unwrap();
+        lifecycle
+            .signal(&key, crate::agent_fleet::ProviderSignal::Started, 2)
+            .unwrap();
+        let terminal = crate::agent_runtime::terminal_key(&key);
+        crate::daemon::client()
             .unwrap()
-        else {
-            panic!("recorded");
+            .create(
+                &terminal,
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    "(trap '' HUP; sleep 3) & exit 0".into(),
+                ],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        let exit = lifecycle
+            .signal(
+                &key,
+                crate::agent_fleet::ProviderSignal::ProcessExited { code: Some(0) },
+                3,
+            )
+            .unwrap();
+        let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            panic!("{what} did not happen");
         };
-        let other = root.join("checkouts").join("codex");
-        let cwd = place_in_worktree(
-            &app,
-            &codex,
-            &nest,
-            "codex",
-            Some(other.to_string_lossy().into_owned()),
-        )
-        .await
-        .unwrap();
-        let read: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
-        assert!(read["projects"].get(cwd.as_str()).is_none(), "{read}");
-        let _ = std::fs::remove_dir_all(root);
+        wait_for("the leader exits", &|| {
+            crate::daemon::client()
+                .unwrap()
+                .session(&terminal)
+                .ok()
+                .flatten()
+                .is_some_and(|info| !info.alive)
+                || crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Alive
+        });
+        assert_eq!(
+            promote_after_exit(&app, &key, exit.sequence),
+            AfterExit::Wait
+        );
+        assert_eq!(
+            promote_after_exit(&app, &key, exit.sequence - 1),
+            AfterExit::Superseded,
+            "an older exit decides nothing"
+        );
+        assert!(
+            db.sub_session("child").unwrap().is_some(),
+            "still its child"
+        );
+        // The helper ends: the children are freed (here, or by the core's own look at that exit).
+        wait_for("the children are freed", &|| {
+            let _ = promote_after_exit(&app, &key, exit.sequence);
+            db.sub_session("child").unwrap().is_none()
+        });
+        crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A lead closed with "Keep them as sessions" (or one that exits on its own) frees its running

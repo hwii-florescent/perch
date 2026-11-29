@@ -1791,10 +1791,25 @@ fn spawn_agent_turn_state_task(state: AppState, mut open_turns: attention::OpenT
             attention::on_transition(&state, &key, &transition, starts_turn, &mut open_turns);
             // A lead that exits on its own leaves its children running, as ordinary sessions. (A
             // person's close settled them before the lead stopped; then nothing is left here.)
+            // Only once its whole process group is gone, as Stop, Kill, Close and Start ask: while a process it
+            // started still runs (or Perch cannot tell), they stay its children, and this exit is looked at again.
             if transition.changed && transition.to == AgentState::Exited {
-                let (app, lead) = (state.clone(), key.session_id.clone());
-                tokio::task::spawn_blocking(move || {
-                    sub_sessions::promote_children_of(&app, &lead);
+                let (app, key, sequence) = (state.clone(), key.clone(), transition.sequence);
+                tokio::spawn(async move {
+                    // ponytail: about seven minutes of looking, then the children stay the lead's; a person's
+                    // Close settles them then, under the same proof.
+                    for step in 1..=60u64 {
+                        let (app, key) = (app.clone(), key.clone());
+                        let after = tokio::task::spawn_blocking(move || {
+                            sub_sessions::promote_after_exit(&app, &key, sequence)
+                        })
+                        .await;
+                        if !matches!(after, Ok(sub_sessions::AfterExit::Wait)) {
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(250 * step.min(60)))
+                            .await;
+                    }
                 });
             }
             // A finished turn is summarised for `perch list` and the family strip; the lead is
