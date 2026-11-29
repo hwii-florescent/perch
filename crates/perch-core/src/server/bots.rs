@@ -938,26 +938,15 @@ pub(super) fn launch_permit(
 }
 
 fn launch_for_real(app: &AppState, launch: &BotLaunch) -> Result<(), LaunchFailure> {
-    replacing_launch(app, launch.session_id, launch.agent, || {
-        launch_now(app, launch)
-    })
+    replacing_launch(app, || launch_now(app, launch))
 }
 
-/// Run `launch`, which replaces the record of the lead `session_id`'s `agent`, under the lock a lead's natural-exit
+/// Run `launch`, which replaces the record of a bot's lead, under the lock a lead's natural-exit
 /// promotion holds from its state check to its last detach (`sub_sessions::promote_after_exit`), as an agent
-/// terminal's open does. An exit whose promotion still waits is settled first
-/// (`sub_sessions::settle_exit_before_launch`): whichever comes first, the earlier launch's children are promoted and
-/// the new launch never takes them.
-pub(super) fn replacing_launch<T>(
-    app: &AppState,
-    session_id: &str,
-    agent: &str,
-    launch: impl FnOnce() -> T,
-) -> T {
+/// terminal's open does: a worker for an earlier exit never detaches the new launch's children. Its Start promoted the
+/// earlier run's children before (`start_with`).
+pub(super) fn replacing_launch<T>(app: &AppState, launch: impl FnOnce() -> T) -> T {
     let _operation = app.agent_operation_lock.lock().unwrap();
-    if let Ok(key) = key_of(app, session_id, agent) {
-        super::sub_sessions::settle_exit_before_launch(app, &key);
-    }
     launch()
 }
 
@@ -1125,8 +1114,16 @@ pub(super) fn start_with(
     // new launch would run (the same proof Stop, Delete and Close ask for: [`group_gone`]).
     // Its earlier lead's launch copies go now, whatever ended it (Stop, or its agent exiting on its own), before this
     // Start may replace it.
+    // Under the lock a lead's natural-exit promotion holds (`sub_sessions::promote_after_exit`), its group confirmed gone,
+    // the children of its run before become ordinary sessions now, whether or not that exit reached its lifecycle record
+    // (a lead that quit while the core was closed comes back `Reconnecting`, with no exit to act on): the launch below
+    // never takes them. A person's Close all keeps them for its retry (`sub_sessions::promote_children_of`).
     if let Some(lead) = &bot.lead_session_id {
-        group_gone(app, &bot, lead)?;
+        {
+            let _operation = app.agent_operation_lock.lock().unwrap();
+            group_gone(app, &bot, lead)?;
+            super::sub_sessions::promote_children_of(app, lead);
+        }
         forget_launch_copies(app, lead).map_err(|why| format!("{why}. Start again."))?;
     }
     // Checked again before any session is made or reused: a bot kept before a rule, or an agent
@@ -2176,6 +2173,92 @@ pub(crate) mod tests {
             None,
             "kept as an ordinary session"
         );
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// A lead that ended while the core was closed comes back with a stale `Reconnecting` record and no exit to act on.
+    /// Start still promotes its children from perchd's confirmed group exit, before its launch runs: while a process of
+    /// the lead's group still runs, Start launches nothing and they stay its children.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_promotes_the_earlier_runs_children_on_a_confirmed_group_exit_with_a_stale_record(
+    ) {
+        use crate::agent_fleet::{AgentRegistration, AgentState, ProviderSignal};
+        use crate::sub_sessions::SubState;
+        let mut core = core().await;
+        let id = bot_with_child(&mut core, SubState::Running, "codex").await;
+        let app = super::super::booted_state(core.address);
+        let key = key_of(&app, "lead", "claude").unwrap();
+        let lifecycle = app.agent_runtime.lifecycle();
+        lifecycle
+            .register(AgentRegistration {
+                key: key.clone(),
+                provider_id: "claude".into(),
+                provider_session_id: Some("first".into()),
+                resumable: false,
+                now_ms: 1,
+            })
+            .unwrap();
+        lifecycle.signal(&key, ProviderSignal::Started, 2).unwrap();
+        lifecycle
+            .signal(
+                &key,
+                ProviderSignal::TransportLost {
+                    reason: "core restarted; reconnect to the existing process only".into(),
+                },
+                3,
+            )
+            .unwrap();
+        assert_eq!(lifecycle.get(&key).unwrap().state, AgentState::Reconnecting);
+        // The lead's agent is gone; a process it started lives until the test releases it.
+        let release = core.root.join("release");
+        let terminal = crate::agent_runtime::terminal_key(&key);
+        crate::daemon::client()
+            .unwrap()
+            .create(
+                &terminal,
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    format!(
+                        "trap '' HUP; (while [ ! -e '{}' ]; do sleep 0.05; done) & exit 0",
+                        release.display()
+                    ),
+                ],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        wait_until("the agent gone and its helper seen", || {
+            crate::daemon::session_state(&terminal) == crate::daemon::RuntimeState::Exited
+                && crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Alive
+        });
+        let launches = std::sync::atomic::AtomicUsize::new(0);
+        let launch = |app: &AppState, _: &BotLaunch| {
+            replacing_launch(app, || {
+                launches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(
+                    app.db.parent_of("child").unwrap(),
+                    None,
+                    "promoted before the launch"
+                );
+                Ok(())
+            })
+        };
+        let refused = start_with(&app, &id, launch).unwrap_err();
+        assert!(refused.contains("still running"), "{refused}");
+        assert_eq!(launches.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(core.db.parent_of("child").unwrap().as_deref(), Some("lead"));
+
+        std::fs::write(&release, "").unwrap();
+        wait_until("the group is gone", || {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
+        });
+        start_with(&app, &id, launch).unwrap();
+        assert_eq!(launches.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(core.db.sub_session("child").unwrap().is_none());
+        crate::daemon::terminate(&terminal);
         let _ = std::fs::remove_dir_all(&core.root);
     }
 

@@ -533,18 +533,6 @@ pub(super) fn promote_after_exit(app: &AppState, key: &AgentKey, sequence: u64) 
     promote_once_group_gone(app, key)
 }
 
-/// Before a launch replaces the record of `key` (the caller holds `agent_operation_lock`): an exit of it still
-/// waiting to promote the lead's children (its worker saw a process of the group alive) is settled now, so the new
-/// launch never inherits them and that worker, finding the record replaced, has nothing left to decide.
-pub(super) fn settle_exit_before_launch(app: &AppState, key: &AgentKey) -> AfterExit {
-    match app.agent_runtime.lifecycle().get(key) {
-        Ok(snapshot) if snapshot.state == crate::agent_fleet::AgentState::Exited => {
-            promote_once_group_gone(app, key)
-        }
-        _ => AfterExit::Superseded,
-    }
-}
-
 fn promote_once_group_gone(app: &AppState, key: &AgentKey) -> AfterExit {
     match crate::daemon::group_state(&crate::agent_runtime::terminal_key(key)) {
         crate::daemon::RuntimeState::Exited => {}
@@ -2215,9 +2203,10 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A lead's natural exit promotes its children whichever comes first, its worker's look once its group is gone or
-    /// a Start's launch replacing its record: the new launch (told apart by its provider session, not by a sequence
-    /// that each registration counts from zero) never takes them.
+    /// A lead's natural-exit worker and a launch replacing its record hold the same lock, whichever comes first: a launch
+    /// that came first leaves that exit nothing to decide (its Start promoted the children before: `bots::start_with`),
+    /// and a worker that came first promotes them before the launch (told apart by its provider session, not by a
+    /// sequence that each registration counts from zero).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_lead_exit_promotes_its_children_before_a_new_launch_in_either_order() {
         let root = std::env::temp_dir().join(format!("perch-sub-exit-order-{}", Uuid::new_v4()));
@@ -2299,13 +2288,9 @@ pub(super) mod tests {
         });
 
         // A Start wins the lock before the worker looks again.
-        crate::server::bots::replacing_launch(&app, "lead", "claude", || run("second"));
+        crate::server::bots::replacing_launch(&app, || run("second"));
         assert_eq!(launch_of().as_deref(), Some("second"));
         assert_eq!(promote_after_exit(&app, &key, first), AfterExit::Superseded);
-        assert!(
-            db.sub_session("child").unwrap().is_none(),
-            "promoted before the new launch"
-        );
 
         // The worker comes first: it promotes, and the Start after it finds nothing to take.
         let lead = db.issue_in_current_run(&key).unwrap();
@@ -2335,7 +2320,7 @@ pub(super) mod tests {
         );
         assert_eq!(promote_after_exit(&app, &key, second), AfterExit::Promoted);
         assert!(db.sub_session("child-two").unwrap().is_none());
-        crate::server::bots::replacing_launch(&app, "lead", "claude", || run("third"));
+        crate::server::bots::replacing_launch(&app, || run("third"));
         assert_eq!(launch_of().as_deref(), Some("third"));
         crate::daemon::terminate(&terminal);
         let _ = std::fs::remove_dir_all(&root);
