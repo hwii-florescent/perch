@@ -573,6 +573,14 @@ async fn place_in_worktree(
 ) -> Result<String, Failure> {
     match make_worktree(app, lead_workspace, name, path).await {
         Ok((checkout, created)) => {
+            // Perch made this checkout: Claude's folder-trust question is answered for it, as for a bot's home.
+            if row.provider_id == "claude" {
+                let folder = std::path::PathBuf::from(&created);
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::claude_trust::grant_made_folder(&folder)
+                })
+                .await;
+            }
             if let Err(error) =
                 app.db
                     .run_child_in_checkout(&row.child_session_id, &checkout, &created)
@@ -2071,6 +2079,77 @@ pub(super) mod tests {
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert!(db.get_session("child-two").unwrap().is_none());
         assert!(db.sub_session("child-two").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A checkout Perch makes for a Claude child is trusted in the Claude config before the child starts there;
+    /// one made for another agent is not touched.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_checkout_perch_makes_for_claude_is_trusted_and_no_other() {
+        let root = std::env::temp_dir().join(format!("perch-sub-trust-{}", Uuid::new_v4()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        let repo = std::fs::canonicalize(&repo).unwrap();
+        let config = root.join(".claude.json");
+        std::fs::write(&config, "{}").unwrap();
+        crate::claude_trust::TEST_CONFIGS
+            .lock()
+            .unwrap()
+            .push((root.clone(), config.clone()));
+        let (address, db) = boot(&root).await;
+        let app = crate::server::booted_state(address);
+        let (nest, child) = lead_with_child_of(&db, &repo, SubState::Starting, "claude");
+        let made = root.join("checkouts").join("claude");
+        let cwd = place_in_worktree(
+            &app,
+            &child,
+            &nest,
+            "claude",
+            Some(made.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+        let read: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert_eq!(
+            read["projects"][cwd.as_str()]["hasTrustDialogAccepted"],
+            true,
+            "{read}"
+        );
+
+        let Reserved::New(codex) = db
+            .reserve_sub_session(&crate::db::SubSessionSpec {
+                child_session_id: "child-codex",
+                parent_session_id: "lead",
+                parent_incarnation: &child.parent_incarnation,
+                workspace: &nest,
+                cwd: &repo.to_string_lossy(),
+                provider_id: "codex",
+                model: None,
+                spawn_key: "k-codex",
+                task: "other",
+            })
+            .unwrap()
+        else {
+            panic!("recorded");
+        };
+        let other = root.join("checkouts").join("codex");
+        let cwd = place_in_worktree(
+            &app,
+            &codex,
+            &nest,
+            "codex",
+            Some(other.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+        let read: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert!(read["projects"].get(cwd.as_str()).is_none(), "{read}");
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -1227,6 +1227,10 @@ pub(super) fn start_with(
         ],
         _ => Vec::new(),
     };
+    // Claude asks whether to trust a folder before it starts there; Perch made this one, so it answers for it.
+    if agent == "claude" {
+        crate::claude_trust::grant_made_folder(home);
+    }
     // Only this launch may start the lead's agent, and only with this text (`AppState::bot_launches`).
     app.bot_launches
         .lock()
@@ -3208,6 +3212,33 @@ mod tests {
             "the launch's permit ends with it"
         );
         seen.into_inner().unwrap().expect("launched")
+    }
+
+    /// A Claude bot's home, which Perch made, is trusted in the Claude config before its agent starts there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_claude_bots_home_is_trusted_before_its_agent_starts() {
+        let mut core = core().await;
+        let app = super::super::booted_state(core.address);
+        let config = core.root.join(".claude.json");
+        std::fs::write(&config, "{}").unwrap();
+        crate::claude_trust::TEST_CONFIGS
+            .lock()
+            .unwrap()
+            .push((core.root.clone(), config.clone()));
+        let id = core.save(json!({"name": "Cal", "agent": "claude"})).await["saved"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let trusted = std::sync::Mutex::new(false);
+        start_with(&app, &id, |_, launch| {
+            let read: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+            *trusted.lock().unwrap() =
+                read["projects"][launch.cwd]["hasTrustDialogAccepted"] == true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(*trusted.lock().unwrap(), "trusted before the launch");
+        let _ = std::fs::remove_dir_all(&core.root);
     }
 
     /// A Start gives the lead its rules, soul and memory in the launch itself (its Instructions file, or Codex's
