@@ -914,13 +914,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-suggest-http-{}", Uuid::new_v4()));
         let nest = root.join("nest");
         std::fs::create_dir_all(&nest).unwrap();
-        // A bot's job runs only in a Git Project.
-        assert!(std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&nest)
-            .status()
-            .unwrap()
-            .success());
+        // A bot's job runs only in a Git Project with a commit.
+        super::super::bots::tests::git_init(&nest);
         let (address, db) = boot(&root).await;
         let (workspace, _) = super::super::sub_sessions::tests::lead_with_child(
             &db,
@@ -1689,12 +1684,28 @@ mod tests {
         bot.id = Some(id.clone());
         bot.approval = Some("start".into());
         run.db.save_bot(&bot).unwrap();
+        // Its repository loses its only branch: no commit to make the job's checkout from, so Start refuses before
+        // any sub-session is made or agent launched (no job ever runs in the Project's own folder).
+        let nest = run
+            .db
+            .get_project(&bot.project_id)
+            .unwrap()
+            .unwrap()
+            .path;
+        let branch = std::process::Command::new("git")
+            .args(["-C", &nest, "symbolic-ref", "--short", "HEAD"])
+            .output()
+            .unwrap();
+        let branch = String::from_utf8(branch.stdout).unwrap();
+        assert!(std::process::Command::new("git")
+            .args(["-C", &nest, "update-ref", "-d", &format!("refs/heads/{}", branch.trim())])
+            .status()
+            .unwrap()
+            .success());
         let before = run.db.sub_sessions_of("lead").unwrap().len();
         let (status, answer) = call(&run, "spawn", &run.lead_token, body("start")).await;
-        assert_eq!(
-            status, 502,
-            "Start tried the worktree, which a plain folder cannot have: {answer}"
-        );
+        assert_eq!(status, 400, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains("with a commit"), "{answer}");
         assert_eq!(run.db.sub_sessions_of("lead").unwrap().len(), before);
     }
 

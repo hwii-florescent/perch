@@ -315,7 +315,7 @@ pub(super) fn save(app: &AppState, draft: BotDraft) -> Result<String, Unsaved> {
         Some(None) => return Err(String::from("That Project is not on this computer.").into()),
         Some(Some(project)) if !takes_jobs(app, &project) => {
             return Err(String::from(
-                "A bot's jobs run in a checkout of a Git Project; that Project is not a Git repository.",
+                "A bot's jobs run in a checkout of a Git Project; that Project is not a Git repository's main checkout with a commit.",
             )
             .into())
         }
@@ -504,16 +504,33 @@ pub(super) fn job_projects(app: &AppState) -> Result<Vec<crate::db::ProjectRow>,
         .collect())
 }
 
-/// Whether a bot's job may run in `project`: a Git repository on this computer (its folder holds `.git`; a
-/// folder inside someone's repository is not one), so the job gets a checkout of its own and never works in
-/// the person's own files (DECISIONS 2026-11-22), as Orca refuses a worker worktree in a folder Project
-/// (`folder-worktree-placement.ts`). Never the Bots Project or Quick chat. One rule for `perch projects`, a
-/// job, a card, Save and the form's list (`bots.state` `jobProjects`).
+/// Whether a bot's job may run in `project`: the main checkout of a Git repository on this computer, with a commit
+/// to start from, so the job gets a checkout of its own and never works in the person's own files (DECISIONS
+/// 2026-11-22), as Orca refuses a worker worktree in a folder Project (`folder-worktree-placement.ts`). Not a
+/// folder inside someone's repository, and not a linked checkout or submodule registered as a Project of its own
+/// (its `.git` is a file): a job's checkout is made from, and registered under, the repository's main checkout
+/// (`worktree::prepare_create`, `workspace::register_worktree_listing`), which would be another Project. Never the
+/// Bots Project or Quick chat. One rule for `perch projects`, a job, a card, Save and the form's list
+/// (`bots.state` `jobProjects`).
 fn takes_jobs(app: &AppState, project: &crate::db::ProjectRow) -> bool {
     project.host_id == "local"
         && !is_bots_project(app, project)
         && !super::session::is_quickchat_project(project)
-        && std::fs::symlink_metadata(std::path::Path::new(&project.path).join(".git")).is_ok()
+        && is_main_checkout_with_a_commit(std::path::Path::new(&project.path))
+}
+
+/// `folder` is a repository's main checkout (`.git` a real folder, the top of its work tree) whose `HEAD` names a
+/// commit a new branch can start from.
+fn is_main_checkout_with_a_commit(folder: &std::path::Path) -> bool {
+    let main = std::fs::symlink_metadata(folder.join(".git")).is_ok_and(|meta| meta.is_dir());
+    main && std::process::Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// The Workspace a job of the bot led by `lead` runs in (a checkout of it is made for the job): the
@@ -546,7 +563,7 @@ pub(super) fn job_workspace(
                 && (p.id == name || (!by_id_only && p.name.eq_ignore_ascii_case(name)))
         }) {
             return Err(format!(
-                "{} is not a Git repository: a bot's job runs in a checkout of a Git Project; {LIST}.",
+                "{} is not a Git repository's main checkout with a commit: a bot's job runs in a checkout of a Git Project; {LIST}.",
                 project.name
             ));
         }
@@ -572,10 +589,20 @@ pub(super) fn job_workspace(
                 }
             }
         },
-        None => projects
-            .iter()
-            .find(|project| project.id == bot.bot.project_id)
-            .ok_or_else(|| format!("This bot has no default Project: name the job's Project with --project <name|id>; {LIST}."))?,
+        None => match projects.iter().find(|project| project.id == bot.bot.project_id) {
+            Some(project) => project,
+            // A default that takes no job now (its disk away, its last branch gone) is named as such.
+            None => {
+                return Err(match app.db.get_project(&bot.bot.project_id).ok().flatten() {
+                    Some(project) if !bot.bot.project_id.is_empty() => format!(
+                        "The bot's default Project {} is not a Git repository's main checkout with a commit now: name \
+                         the job's Project with --project <name|id>; {LIST}.",
+                        project.name
+                    ),
+                    _ => format!("This bot has no default Project: name the job's Project with --project <name|id>; {LIST}."),
+                })
+            }
+        },
     };
     let workspaces = app
         .db
@@ -1603,7 +1630,7 @@ pub(super) fn delete(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use futures::{SinkExt, StreamExt};
     use serde_json::{json, Value};
@@ -1626,14 +1653,29 @@ mod tests {
         seen: Vec<String>,
     }
 
-    /// A Git repository at `dir`, which a bot's job can run in.
-    fn git_init(dir: &std::path::Path) {
-        let status = std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        assert!(status.success());
+    /// A Git repository at `dir` with a first commit, which a bot's job can run in.
+    pub(crate) fn git_init(dir: &std::path::Path) {
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "first",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
     }
 
     async fn core() -> Core {
@@ -3537,6 +3579,40 @@ mod tests {
             .db
             .create_project("local", &inside.to_string_lossy(), Some("Inside"), None)
             .unwrap();
+        // A linked checkout of the default Project's repository, registered as a Project of its own (a job's
+        // checkout would be made from, and filed under, the main one), and a repository with no commit yet.
+        let linked = core.root.join("linked");
+        let unborn = core.root.join("unborn");
+        std::fs::create_dir_all(&unborn).unwrap();
+        for (dir, args) in [
+            (
+                &core.nest,
+                vec![
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "side",
+                    linked.to_str().unwrap(),
+                ],
+            ),
+            (&unborn, vec!["init", "-q"]),
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(&args)
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let (linked, _) = core
+            .db
+            .create_project("local", &linked.to_string_lossy(), Some("Linked"), None)
+            .unwrap();
+        let (unborn, _) = core
+            .db
+            .create_project("local", &unborn.to_string_lossy(), Some("Unborn"), None)
+            .unwrap();
         let app = super::super::booted_state(core.address);
         let listed: Vec<String> = job_projects(&app)
             .unwrap()
@@ -3544,7 +3620,7 @@ mod tests {
             .map(|p| p.id)
             .collect();
         assert_eq!(listed, vec![core.project.clone()]);
-        for project in [&plain.id, &inside.id] {
+        for project in [&plain.id, &inside.id, &linked.id, &unborn.id] {
             let refused = core
                 .save(json!({"name": "Jobs", "projectId": project, "agent": "claude"}))
                 .await;
@@ -3562,7 +3638,7 @@ mod tests {
             .create_session_in_workspace("lead", &core.workspace, &core.nest.to_string_lossy())
             .unwrap();
         core.db.set_bot_lead(&id, Some("lead")).unwrap();
-        for project in [&plain.id, &inside.id] {
+        for project in [&plain.id, &inside.id, &linked.id, &unborn.id] {
             assert!(job_workspace(&app, "lead", Some(project), true).is_err());
             let refused = job_workspace(&app, "lead", Some(project), false).unwrap_err();
             assert!(refused.contains("not a Git repository"), "{refused}");
