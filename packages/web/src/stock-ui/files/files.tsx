@@ -568,7 +568,7 @@ export function WorkspaceFilesView({ workspaceId, initialPath, onPathChange, lay
             </HeaderIcon>
             <HeaderIcon label="Refresh file tree" onClick={refreshTree}><path d="M13 5a5.5 5.5 0 1 0 0 6M13 2v3H10" /></HeaderIcon>
           </div>
-          {searchOpen && <label className="mx-[0.5rem] mb-[0.35rem] flex shrink-0 items-center gap-[0.4rem] px-[0.2rem] py-[0.3rem] text-subtext-0">
+          {searchOpen && <div className="mx-[0.5rem] mb-[0.35rem] flex shrink-0 items-center gap-[0.4rem] px-[0.2rem] py-[0.3rem] text-subtext-0">
             <svg className="shrink-0" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m13.5 13.5-3.25-3.25" /></svg>
             <input autoFocus type="search" className="min-w-0 flex-1 bg-transparent text-[0.72rem] text-fg outline-none placeholder:text-subtext-0" aria-label="Search workspace files" placeholder="Search files in workspace…" maxLength={256} value={fileQuery} onChange={(event) => setFileQuery(event.target.value)} onKeyDown={(event) => {
               if (event.key === "Escape") { setFileQuery(""); setSearchOpen(false); }
@@ -576,7 +576,7 @@ export function WorkspaceFilesView({ workspaceId, initialPath, onPathChange, lay
               if (event.key === "ArrowDown" && rows.length > 0) { event.preventDefault(); setCursor(rows[0]!.path); treeRef.current?.focus(); }
             }} data-testid="workspace-files-search" />
             <button type="button" className={cn(GHOST_BUTTON, "shrink-0 px-1.5 text-[0.7rem]")} onClick={() => { setFileQuery(""); setSearchOpen(false); }}>Close</button>
-          </label>}
+          </div>}
           <div
             ref={treeRef}
             role="tree"

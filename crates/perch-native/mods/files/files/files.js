@@ -698,7 +698,7 @@ export function WorkspaceFilesView({ workspaceId, initialPath, onPathChange, lay
                                     })
                                 ]
                             }),
-                            searchOpen && _jsxs("label", {
+                            searchOpen && _jsxs("div", {
                                 className: "mx-[0.5rem] mb-[0.35rem] flex shrink-0 items-center gap-[0.4rem] px-[0.2rem] py-[0.3rem] text-subtext-0",
                                 children: [
                                     _jsxs("svg", {
