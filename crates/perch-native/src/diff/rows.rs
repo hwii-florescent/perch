@@ -126,8 +126,10 @@ pub fn syntax(files: &[DiffFile], live: &dyn Fn() -> bool) -> Vec<Vec<Vec<Box<[S
                         ReviewSide::New
                     },
                 );
+                // No grammar for this side's name (a rename from `notes.txt`), too long, or stopped: the other side
+                // still gets its turn (a stopped parse ends on its first line).
                 let Some(spans) = highlight::spans_of_lines(name, &text, live) else {
-                    return out;
+                    continue;
                 };
                 for ((h, i), spans) in side.into_iter().zip(spans) {
                     out[h][i] = spans;
@@ -678,6 +680,18 @@ mod tests {
         let mut plain = file("notes.unknown-ext", false);
         plain.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "const a = 1;")];
         assert!(syntax(&[plain], &|| true)[0][0][0].is_empty());
+        // A rename into a language colours its new side though the old name has no grammar.
+        let mut renamed = file("a.rs", false);
+        renamed.old_path = Some("a.txt".into());
+        renamed.hunks[0].lines = vec![
+            line(DiffLineKind::Deletion, Some(1), None, "fn old() {}"),
+            line(DiffLineKind::Addition, None, Some(1), "fn new() {}"),
+        ];
+        let colours = &syntax(&[renamed], &|| true)[0][0];
+        assert!(
+            colours[0].is_empty() && !colours[1].is_empty(),
+            "{colours:?}"
+        );
         // A parse nobody waits for any more stops: no colours.
         let mut gone = file("lib.rs", false);
         gone.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "fn main() {}")];
