@@ -207,12 +207,25 @@ intent, local workspaces only).
   native `tests/navigator_run_window.rs` (a cancel sends `workspace.run.cancel`), `tests/workspace_keys_window.rs`,
   `tests/browser_tabs_window.rs` "a run question covers the page" (recording page views). Not proven: the
   native per-question button id (a revert of it alone fails no test; GPUI already drops a press across the
-  redraw). Not verified on the platforms, and so still open: that a focused Tauri webview or a native
-  WKWebView actually hands AppKit's first responder back (the web test checks the cover selector, the
-  native one that the window hides the page and asks it to release the keyboard, through a fake view);
-  that native GPUI draws a mixed right-to-left field in stored order (`visible()` writes out bidi controls,
-  but the question sets no explicit direction and no test looks at the rendered glyphs); how long fields
-  look; and any real webview navigation callback or Finder reveal (bundles, symlinks).
+  redraw). Backed by the sources of the platform pieces, not by a run on this computer
+  (`plans/reports/research-261129-2317-platform-gate-by-sources.md`): the keyboard goes back by the call wry's
+  own `focus_parent` makes (`makeFirstResponder` on the parent view, wry 0.55.1 `src/wkwebview/mod.rs:1045`) on
+  native, and by Tauri's `set_focus` on the main webview (wry's `focus`, `makeFirstResponder` on it) on the
+  desktop, before the page hides, as VS Code's integrated browser hands a focused view's keyboard to its window
+  when it hides (`browserView.ts:893`). A mixed right-to-left field was not drawn in stored order: GPUI lays text
+  out with CoreText and sets no direction (GPUI 0.3.13 `text_system.rs:590`), so the first strong letter decides
+  it, and `שלום && rm -rf ~` was drawn `~` first. Changed: each native field is wrapped in the controls CSS
+  defines `unicode-bidi: isolate-override` by (LRI LRO … PDF PDI), the web's `STORED_ORDER`; the value cannot
+  close them, `visible()` writes any it holds (`workspace::run_ask::tests::a_right_to_left_field_is_drawn_in_stored_order`
+  lays three fields out with the real text system and checks each glyph stands right of the one stored before it).
+  A long field wraps, a long word broken rather than cut (GPUI's `LineWrapper` falls back to a grapheme, as VS Code's
+  dialog has `word-wrap: break-word`), and the fields scroll; nothing is ellipsized. Finder is shown the path as
+  given, as Electron's `shell.showItemInFolder` (so VS Code's Reveal in Finder) and Zed's `reveal_path` do
+  (`selectFile:inFileViewerRootedAtPath:` on the unresolved path; tauri-plugin-opener canonicalizes first, which
+  would show a link's target); `open -R` documents that it reveals instead of opening, so a bundle is shown,
+  never launched. Still for a real machine: that no first responder stays inside a hidden page (the calls are the
+  ones above; nothing has watched them run), how a field looks painted, and whether `open -R` selects a symlink
+  or its target (`man open` does not say; NSWorkspace's call would settle it as Electron does).
 - Changed: a page in the desktop's child browser may go itself (link, redirect, frame, popup kept in
   the tab) only to http(s) and `about:`, plus the one local file the UI asked that tab for, and the
   web UI now asks for none: a `file:` tab or page kept from before opens on an empty bar
@@ -220,7 +233,17 @@ intent, local workspaces only).
   `file:` for typed, kept, page-, frame- and popup-initiated loads (`browser::tests::only_web_and_blank_pages_navigate`,
   `browser::view::tests::frames_may_load_the_web_and_inline_content_only`). Tests: the policy functions
   only (`browser::script_tests::a_page_opens_only_the_web_by_itself`); a mod (trusted code) can still
-  ask the desktop tab for a local file.
+  ask the desktop tab for a local file. When the callbacks run, by wry's and WebKit's source: wry's navigation
+  handler is WebKit's `decidePolicyForNavigationAction` for every navigation, the main frame's and each frame's
+  alike (it is given only the URL, wry 0.55.1 `src/wkwebview/navigation.rs:50`), and WebKit asks it again for
+  each server redirect (`DocumentLoader::willSendRequest`, and itself cancels a redirect to `about:` or `data:`);
+  a popup comes to the new-window handler instead, which loads it in the tab as the app's own request, and that
+  load passes the navigation handler too. A page's subresources (a shown local file's images and styles in its
+  folder) are no navigation and reach no handler, as in Electron. Changed: the native popup handler used the
+  frames' policy, so `window.open("data:…")` became the whole page by an app request that WebKit's own refusal of a
+  page's top-level `data:` navigation does not cover; a popup now goes only where a page may (`navigable`, as the
+  desktop's `page_may_open`, and VS Code's integrated browser opens only http(s) popups):
+  `browser::view::tests::a_popup_takes_the_page_only_where_the_page_may_go`.
 - File links are decoded once, by the core (`native_ui::file_links`): the web sends a terminal's link
   as one `file:` URL and a Markdown or chat link as written with the folder it is relative to (the
   document's, the chat's workspace), and the desktop's `file_link_path` names the one file Finder, the
