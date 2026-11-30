@@ -2103,8 +2103,10 @@ impl AgentRuntimeAdapter {
         }
         self.active.lock().unwrap().remove(key);
         self.lifecycle.remove(key)?;
-        // Confirmed gone and forgotten: its bridge files and shell wrapper in /tmp go with it.
+        // Confirmed gone and forgotten: its bridge files and shell wrapper in /tmp go with it,
+        // and perchd drops its screen and log, which it would otherwise keep for good.
         crate::shell_integration::remove_files(key);
+        crate::daemon::forget(&terminal_key(key));
         Ok(())
     }
 
@@ -3895,6 +3897,44 @@ mod tests {
         assert!(adapter.runtime_alive(&key));
         adapter.terminals.kill(&terminal_key(&key));
         let _ = data;
+    }
+
+    /// Deleting a session drops its terminal from perchd once the stop is confirmed. perchd
+    /// otherwise keeps every deleted session's screen and log for as long as it runs.
+    #[test]
+    fn removing_a_session_drops_its_terminal_from_the_daemon() {
+        let adapter = adapter();
+        let key = key();
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![key.clone()],
+        };
+        let registration = AgentRegistration {
+            key: key.clone(),
+            provider_id: "fixture".to_string(),
+            provider_session_id: None,
+            resumable: false,
+            now_ms: 1,
+        };
+        adapter
+            .attach_cli(
+                registration,
+                "/tmp",
+                client("desktop"),
+                80,
+                24,
+                Arc::new(|_, _| {}),
+                Arc::new(|_, _| {}),
+            )
+            .unwrap();
+        let daemon = crate::daemon::client().unwrap();
+        assert!(daemon.session(&terminal_key(&key)).unwrap().is_some());
+
+        adapter.remove(&key).unwrap();
+        assert!(
+            daemon.session(&terminal_key(&key)).unwrap().is_none(),
+            "perchd still holds the deleted session's terminal"
+        );
     }
 
     /// A boundary capture can fail for reasons that have nothing to do with

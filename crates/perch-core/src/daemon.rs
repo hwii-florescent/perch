@@ -530,6 +530,13 @@ pub(crate) fn terminate_with(client: &Client, key: &str) -> bool {
 /// Terminate `key` and delete its history — for terminals closed for good.
 pub fn discard(key: &str) {
     terminate(key);
+    forget(key);
+}
+
+/// Delete `key`'s screen and output log from perchd, which otherwise keeps them for as long as
+/// it runs. perchd refuses while the process runs or its group is unconfirmed, so call it once
+/// the stop is confirmed; a missing session then reads as exited to every state check.
+pub fn forget(key: &str) {
     if let Ok(client) = client() {
         let _ = client.remove(key);
     }

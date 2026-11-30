@@ -189,6 +189,9 @@ starts with a terminal reset and carries the scrollback the screen holds (up to
 first), both screens, cursor, modes, keyboard stacks and a half-received escape
 sequence, so it replaces the replayed tail on the client. A screen that
 never saw output (a session reloaded after a daemon restart) sends no repaint.
+Deleting a session in the core removes its terminals from perchd (screen, history
+and metadata) once their stop is confirmed (`daemon::forget`); an exited session
+the core still lists keeps its own, so its tab and Resume still work.
 
 Released-only cleanup is daemon-authoritative (`released-cleanup.v1`). New
 runtimes are retained; legacy/restored ownership is unknown. Only an explicit

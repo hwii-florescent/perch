@@ -1070,6 +1070,8 @@ fn end_session(app: &AppState, session_id: &str, delete_row: bool) -> anyhow::Re
         let _ = app.agent_persistence.delete_snapshot(key);
     }
     app.cli_active_sessions.lock().unwrap().remove(session_id);
+    // The session's own terminal from before agent keys (stopped above) leaves perchd too.
+    crate::daemon::forget(session_id);
     Ok(())
 }
 
