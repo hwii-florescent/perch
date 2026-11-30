@@ -989,7 +989,15 @@ impl Screen {
         );
         // A daemon screen never draws images, and a repaint can't carry them.
         term.set(g::GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &0u64);
-        term.set_mode_bit(2027, true);
+        // Grapheme clustering is the reset default too, so a program's full reset
+        // (`ESC c`, `reset`) leaves emoji the width they had before it.
+        term.set(
+            g::GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,
+            &g::GhosttyTerminalModeConfig {
+                mode: mode_id(2027, false),
+                value: true,
+            },
+        );
         Some(Self {
             term,
             cols,
@@ -1147,6 +1155,11 @@ impl Screen {
         copy.set_mode_bit(7, true);
 
         let mut head = b"\x1bc".to_vec();
+        // Grapheme clustering is the reset default here, so the formatter leaves it out; a view
+        // that only sets it as the current mode (before 2026-11-30) still needs it said.
+        if copy.mode(2027, false) {
+            head.extend(b"\x1b[?2027h");
+        }
         let title: String = self.title().chars().filter(|c| !c.is_control()).collect();
         if !title.is_empty() {
             head.extend(format!("\x1b]2;{title}\x1b\\").bytes());
@@ -1390,6 +1403,19 @@ mod tests {
         assert_eq!(screen.cursor_position(), (0, 3));
         // The repaint carries the mode, so a client that reads it parses as this screen did.
         assert_same(&screen, &reattached(&screen));
+    }
+
+    #[test]
+    fn a_full_reset_keeps_grapheme_clustering_on() {
+        let screen = fed(10, 2, "\x1bc\u{270d}\u{fe0f}x".as_bytes());
+        assert!(
+            screen.dec_mode(2027),
+            "ESC c turned grapheme clustering off"
+        );
+        assert_eq!(screen.cursor_position(), (0, 3));
+        assert_same(&screen, &reattached(&screen));
+        // An older view turns it on only when the repaint says so.
+        assert!(String::from_utf8_lossy(&screen.restore_bytes()).contains("\x1b[?2027h"));
     }
 
     /// What a client gets on attach: a fresh emulator fed the repaint.
