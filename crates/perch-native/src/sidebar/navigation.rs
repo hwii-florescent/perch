@@ -420,13 +420,18 @@ pub fn quickchat_placeholder(host_id: &str) -> String {
 }
 
 /// The checkout a new tab of project `project_id` lands in (the web's launcher): the one session
-/// `shown` belongs to when it is the project's, else the project's first. `(id, path)`.
+/// `shown` belongs to when it is the project's, else the project's first. Only checkouts the
+/// sidebar lists: a hidden worktree's sessions are listed under the project, so they land on its
+/// listed checkout, as a click on the project row does. `(id, path)`.
 pub fn landing_workspace(
     store: &Store,
     project_id: &str,
     shown: Option<&str>,
 ) -> Option<(String, String)> {
-    let mine = workspaces_for_project(&store.workspaces, project_id);
+    let mine: Vec<_> = workspaces_for_project(&store.workspaces, project_id)
+        .into_iter()
+        .filter(|w| !w.hidden)
+        .collect();
     let session = shown.and_then(|id| store.sessions.iter().find(|s| s.id == id));
     let on_screen = session.and_then(|s| mine.iter().find(|w| in_workspace(s, w)));
     on_screen
@@ -1578,6 +1583,34 @@ mod tests {
             "dirty": false, "state": "active", "createdAt": 0, "updatedAt": 0,
         }))
         .unwrap()
+    }
+
+    /// A hidden worktree is never where a project lands (a workspace key, a new tab), even when
+    /// it is newer or holds the session shown: the sidebar lists that session under the project,
+    /// and a click on the project row opens its listed checkout.
+    #[test]
+    fn a_project_never_lands_on_a_hidden_worktree() {
+        let mut main = workspace("main", "/a");
+        let mut hidden = workspace("hidden", "/a-wt");
+        main.project_id = "p".into();
+        hidden.project_id = "p".into();
+        hidden.hidden = true;
+        hidden.updated_at = 9;
+        let mut inside = session("s", LOCAL, "/a-wt", 1);
+        inside.workspace_id = Some("hidden".into());
+        let store = Store {
+            workspaces: vec![main, hidden.clone()],
+            sessions: vec![inside],
+            ..Store::default()
+        };
+        let land = |store: &Store, shown| landing_workspace(store, "p", shown).map(|(id, _)| id);
+        assert_eq!(land(&store, None).as_deref(), Some("main"));
+        assert_eq!(land(&store, Some("s")).as_deref(), Some("main"));
+        let only_hidden = Store {
+            workspaces: vec![hidden],
+            ..Store::default()
+        };
+        assert_eq!(land(&only_hidden, None), None);
     }
 
     /// The vectors of the web's `terminalScope.test.ts`.
