@@ -345,6 +345,17 @@ Perch takes out the bot's own Source tokens it knows of (soul, memory and import
 is not detected. Closing a lead stops its bot, and a lead whose helper is alive is neither closed nor started
 again.
 
+Storage (`storage.rs`, `server/storage.rs`, `stock:storage`; capability `storage.v1`) owns finding and deleting
+rebuildable leftovers. The core scans by fixed rules (no client-given paths) on one volume, never inside a found
+folder or `~/Library` beyond the named tool locations, and measures with hard links counted once; the person's
+client sends only ids from the latest scan. Each item is checked again right before deletion: the same
+(device, inode), canonical path unchanged, not a symlink, strictly inside its rule's root, and its lock (cargo's
+`.cargo-lock`, a running app or tool, a booted simulator, an open file, a session's folder) checked again; a
+failed check refuses that item with its reason. Tool-owned items go through the tool (`xcrun simctl`, `brew cleanup`), daemon
+history through perchd's `Remove`. Only a person cleans: the WebSocket refuses agent tokens and the handlers
+refuse phone connections. `storage.state` is host-private (the hub drops it). Protected folders are read only
+when Full Disk Access is already granted.
+
 Switching/quitting is different from explicit close:
 - A global session close stops and deletes it; a watcher only dismisses its
   observation. Keep execution discoverable and confirm stop before forgetting it.

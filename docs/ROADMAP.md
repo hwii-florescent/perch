@@ -676,6 +676,9 @@ builds of the native client (untried), highlighting in Git review diffs.
 - Structured JSON/CSV/log viewers where useful; workspace-associated
   port forwarding/remote app preview; phone wide-terminal and delivery polish.
 - Sort chats by last updated; chrome font trial remains undecided.
+- **Storage** (built 2026-11-30, [decision](DECISIONS.md)): the popup, rules and rechecked clean are done. Not
+  built: remote hosts, user-added paths, and the Perch tests that leave `perch-*` temp folders behind (a separate
+  bug; Storage only offers to delete them).
 
 ## Release evidence still owed
 
