@@ -468,6 +468,9 @@ impl GitService {
             ahead,
             behind,
         );
+        let branch_base = self
+            .branch_base(target, branch.as_deref(), upstream.as_deref())
+            .await;
         Ok(GitStatus {
             workspace_id: target.workspace_id.clone(),
             root: target.root.display().to_string(),
@@ -477,8 +480,55 @@ impl GitService {
             ahead,
             behind,
             entries,
+            branch_base,
             observed_fingerprint,
         })
+    }
+
+    /// The review's Branch comparison: where HEAD left the default branch (`origin/HEAD`'s branch, else `main` or
+    /// `master`), or, on the default branch itself, where it left its upstream.
+    // ponytail: up to four more git runs on every status; cache by HEAD and the refs if status gets hot.
+    async fn branch_base(
+        &self,
+        target: &WorkspaceTarget,
+        branch: Option<&str>,
+        upstream: Option<&str>,
+    ) -> Option<BranchBase> {
+        let remote = self
+            .optional_text(
+                target,
+                &[
+                    "symbolic-ref",
+                    "--quiet",
+                    "--short",
+                    "refs/remotes/origin/HEAD",
+                ],
+            )
+            .await;
+        let named = remote
+            .as_deref()
+            .and_then(|name| name.split_once('/'))
+            .map(|(_, name)| name.to_string());
+        let mut default = None;
+        for name in named.into_iter().chain(["main".into(), "master".into()]) {
+            let local = format!("refs/heads/{name}");
+            if self
+                .optional_text(target, &["rev-parse", "--verify", "--quiet", &local])
+                .await
+                .is_some()
+            {
+                default = Some(name);
+                break;
+            }
+        }
+        let name = match default.or(remote)? {
+            name if Some(name.as_str()) == branch => upstream?.to_string(),
+            name => name,
+        };
+        let commit = self
+            .optional_text(target, &["merge-base", &name, "HEAD"])
+            .await?;
+        Some(BranchBase { name, commit })
     }
 
     pub async fn branch_refs(&self, target: &WorkspaceTarget) -> Result<Vec<BranchRef>, GitError> {
@@ -1369,6 +1419,16 @@ pub struct StatusOptions {
     pub include_ignored: bool,
 }
 
+/// Where HEAD left the branch the review's Branch comparison is against.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchBase {
+    /// That branch as git names it (`main`, `origin/main`).
+    pub name: String,
+    /// The merge base of that branch and HEAD.
+    pub commit: String,
+}
+
 /// A complete status snapshot for one workspace.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1381,6 +1441,9 @@ pub struct GitStatus {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub entries: Vec<StatusEntry>,
+    /// Absent when no default branch is found, or on it without an upstream (and from older cores).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_base: Option<BranchBase>,
     /// Index object ids plus bounded worktree content/metadata. Kept private
     /// because it is an approval token rather than a wire/display field.
     #[serde(skip)]
@@ -2798,6 +2861,57 @@ mod tests {
             "the working tree's content, not the snapshot's: {:?}",
             loose[0]
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn status_names_where_the_branch_left_the_default_branch() {
+        let root = temp_repo("branch-base");
+        fs::write(root.join("file.txt"), "base\n").unwrap();
+        git(&root, &["add", "file.txt"]);
+        git(&root, &["commit", "-qm", "base"]);
+        git(&root, &["branch", "-M", "main"]);
+        let fork = git(&root, &["rev-parse", "HEAD"]);
+        let service = GitService::default();
+        let target = target(&root);
+        let base = |name: &str| {
+            Some(BranchBase {
+                name: name.to_string(),
+                commit: fork.clone(),
+            })
+        };
+        // On the default branch without an upstream there is nothing to compare with.
+        let status = service
+            .status(&target, StatusOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(status.branch_base, None);
+
+        // A branch is compared with where it left main, not with main's tip after main moved on.
+        git(&root, &["checkout", "-qb", "feature"]);
+        fs::write(root.join("file.txt"), "feature\n").unwrap();
+        git(&root, &["commit", "-qam", "feature"]);
+        git(&root, &["checkout", "-q", "main"]);
+        fs::write(root.join("other.txt"), "main\n").unwrap();
+        git(&root, &["add", "other.txt"]);
+        git(&root, &["commit", "-qm", "later"]);
+        git(&root, &["checkout", "-q", "feature"]);
+        let status = service
+            .status(&target, StatusOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(status.branch_base, base("main"));
+
+        // On main itself, its upstream is the base: what is not pushed yet.
+        git(&root, &["checkout", "-q", "main"]);
+        git(&root, &["remote", "add", "origin", "/nonexistent"]);
+        git(&root, &["update-ref", "refs/remotes/origin/main", &fork]);
+        git(&root, &["branch", "-u", "origin/main"]);
+        let status = service
+            .status(&target, StatusOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(status.branch_base, base("origin/main"));
         let _ = fs::remove_dir_all(root);
     }
 

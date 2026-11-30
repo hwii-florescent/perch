@@ -985,6 +985,14 @@ export interface GitStatus {
   ahead?: number;
   behind?: number;
   entries: GitStatusEntry[];
+  /** Where HEAD left the default branch (on it, its upstream); absent when neither is known, and from older cores. */
+  branchBase?: GitBranchBase;
+}
+
+/** The branch the review's Branch comparison is against (`main`, `origin/main`), and its merge base with HEAD. */
+export interface GitBranchBase {
+  name: string;
+  commit: string;
 }
 
 export interface GitBranchRef {
