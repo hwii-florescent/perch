@@ -357,6 +357,22 @@ fn main() {
     assert_eq!(rig.ws(|ws, _, _| ws.screens_open()), ["confirm"]);
     rig.press("escape");
     assert_eq!(rig.strip(), ["alpha", "bravo", "charlie"], "cancel kept it");
+    // Stop for everyone asks the core, and the tab goes once the core says the session is deleted.
+    rig.click("tab-close:alpha");
+    assert_eq!(rig.ws(|ws, _, _| ws.screens_open()), ["confirm"]);
+    rig.press("enter");
+    let mut core = state(&["alpha", "bravo", "charlie"]);
+    core.apply(&message(
+        json!({"type": "session.deleted", "sessionId": "alpha"}),
+    ));
+    let model = core.model();
+    rig.ws(|ws, _, cx| {
+        ws.sidebar()
+            .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
+    });
+    rig.draw();
+    assert_eq!(rig.strip(), ["bravo", "charlie"], "stopped for everyone");
+    assert_eq!(rig.keys("tab"), ["bravo", "charlie"]);
     rig.click("tab:bravo");
 
     // A right click opens the tab's menu.
@@ -403,7 +419,7 @@ fn main() {
         .count();
     assert_eq!(usage_asks, 1, "usage.get went out once on connect");
     assert!(rig.keys("usage-account").is_empty(), "no answer yet");
-    let mut answered = state(&["alpha", "bravo", "charlie"]);
+    let mut answered = state(&["bravo", "charlie"]);
     answered.usage_result(
         json!([
             {"provider": "claude", "label": "dev@example.com", "plan": "Max 5x",
@@ -504,14 +520,14 @@ fn main() {
     );
     println!("mods_chrome_window: pane headers ok");
 
-    // Each pane's header is its own copy of the mod: when a split moves on, the header that stays
-    // and the new one both redraw when their sessions change.
+    // Each pane's header is its own copy of the mod: when a split grows, the headers that stay and
+    // the new one all redraw when their sessions change.
     split(&mut rig, "charlie");
     split(&mut rig, "delta");
     assert_eq!(
         rig.ws(|ws, _, _| ws.tabs().shown().to_vec()),
-        ["charlie", "delta"],
-        "the split moved on"
+        ["bravo", "charlie", "delta"],
+        "a split holds a third pane"
     );
     let dot = |rig: &mut Rig, id: &str| {
         rig.record(&format!("pane-header-state-dot:{id}"))
@@ -519,11 +535,7 @@ fn main() {
             .background
     };
     let before = (dot(&mut rig, "charlie"), dot(&mut rig, "delta"));
-    let model = state_with(
-        &["alpha", "bravo", "charlie", "delta"],
-        &["charlie", "delta"],
-    )
-    .model();
+    let model = state_with(&["bravo", "charlie", "delta"], &["charlie", "delta"]).model();
     rig.ws(|ws, _, cx| {
         ws.sidebar()
             .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
@@ -535,21 +547,21 @@ fn main() {
         "the header that stayed redrew"
     );
     assert_ne!(dot(&mut rig, "delta"), before.1, "the new header redrew");
-    // A third pane, then one closed: the headers that stay redraw when their sessions change.
+    // A fourth pane, then one closed: the headers that stay redraw when their sessions change.
     split(&mut rig, "echo");
     assert_eq!(
         rig.ws(|ws, _, _| ws.tabs().shown().to_vec()),
-        ["charlie", "delta", "echo"],
-        "a split holds a third pane"
+        ["bravo", "charlie", "delta", "echo"],
+        "a split holds a fourth pane"
     );
     rig.click("pane-close:echo");
     assert_eq!(
         rig.ws(|ws, _, _| ws.tabs().shown().to_vec()),
-        ["charlie", "delta"],
+        ["bravo", "charlie", "delta"],
         "pane.close ran"
     );
     let blocked = (dot(&mut rig, "charlie"), dot(&mut rig, "delta"));
-    let model = state_with(&["alpha", "bravo", "charlie", "delta"], &[]).model();
+    let model = state_with(&["bravo", "charlie", "delta"], &[]).model();
     rig.ws(|ws, _, cx| {
         ws.sidebar()
             .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
