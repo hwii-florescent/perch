@@ -1816,8 +1816,6 @@ declare module "@perch/sdk" {
     /** Stops the session; `never` also turns this warning off. With sub-sessions, `stopSubSessions` stops
      * them too; otherwise the running ones become ordinary sessions where the lead was and keep running. */
     onStop(never: boolean, stopSubSessions?: boolean): void;
-    /** Dismisses this view of it; the session keeps running. */
-    onKeepRunning(): void;
     onCancel(): void;
   }
 

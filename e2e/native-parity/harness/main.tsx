@@ -474,7 +474,7 @@ const SCREENS: Record<string, Screen> = {
     // `via` names a caller that opens the confirmation (the close guard asks it with its own extra rows).
     load: (via) => via === "close-guard" ? import("../../../packages/web/src/stock-ui/close-guard/main") : import("../../../packages/web/src/stock-ui/confirm/main"),
     mount: "stage",
-    props: (fixed) => ({ ...fixed, onConfirm: noop, onCancel: noop, onStop: noop, onKeepRunning: noop }),
+    props: (fixed) => ({ ...fixed, onConfirm: noop, onCancel: noop, onStop: noop }),
     Probe: PropsProbe,
   },
   dialog: {

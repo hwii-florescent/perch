@@ -21,8 +21,8 @@
 //!   alert's card opens nothing; a mod's runs its action; a card goes by itself; the keyboard stays on the terminal and a
 //!   press beside a card reaches what is beneath.
 //! - Confirmation: closing an agent's tab asks through the close guard drawn in the confirmation;
-//!   Escape and a press on the dim backdrop cancel and keep the tab, Keep running puts the tab
-//!   away without ending it, and Enter stops it (with Don't show again, the warning is turned off).
+//!   Escape and a press on the dim backdrop cancel and keep the tab, there is no choice that only
+//!   puts the tab away, and Enter stops it (with Don't show again, the warning is turned off).
 //!
 //! Offscreen, as the other render tests: no window is shown or focused, no core runs, and every
 //! event goes through the window's own dispatch.
@@ -650,17 +650,15 @@ fn tab_menu(rig: &mut Rig) {
     .unwrap();
 
     // Close tab is the tab's ×: bravo's terminal is attached to nothing, so the core is asked to
-    // end it as the web does, through the close guard of an agent; Keep running puts the tab away
-    // and ends nothing (the guard's other answers are `confirm`'s test).
+    // end it as the web does, through the close guard of an agent; Cancel keeps the tab (the
+    // guard's other answers are `confirm`'s test).
     rig.mouse_with(MouseButton::Right, x, y);
     rig.click("tab-menu-item:tab-menu-close");
     assert_eq!(rig.open_screens(), ["confirm"], "an agent is asked first");
-    rig.click("confirm-extra");
-    assert!(!tabs(rig).contains(&"bravo".to_string()), "the tab went");
-    let notice = rig.ws(|ws, _, _| ws.notice().map(str::to_string));
+    rig.press("escape");
     assert!(
-        notice.is_some_and(|n| n.contains("keeps running")),
-        "and says the session was not ended"
+        tabs(rig).contains(&"bravo".to_string()),
+        "cancel kept the tab"
     );
     rig.draw();
     println!("tab-menu: ok");
@@ -1018,18 +1016,20 @@ fn confirm(rig: &mut Rig) {
     assert_eq!(ends(&mut to_core), 0);
     assert!(rig.terminal_focused());
 
-    // A press inside keeps it; Keep running puts the tab away and ends nothing.
+    // A press inside keeps it. Its only extra row is Don't show again: no choice puts the tab away
+    // while the agent runs on.
     close_tab(rig);
     rig.click("confirm-message");
     assert_eq!(rig.open_screens(), ["confirm"], "a press inside keeps it");
-    rig.click("confirm-extra");
-    assert!(rig.open_screens().is_empty());
-    assert!(
-        !tabs(rig).contains(&"alpha".to_string()),
-        "the tab was put away"
-    );
-    assert_eq!(ends(&mut to_core), 0, "and its agent keeps running");
-    assert!(rig.ws(|ws, _, _| ws.notice().is_some_and(|n| n.contains("keeps running"))));
+    let extras = rig
+        .draw()
+        .into_iter()
+        .filter(|r| r.name.starts_with("confirm-extra"))
+        .count();
+    assert_eq!(extras, 1, "Don't show again is the guard's one extra row");
+    rig.press("escape");
+    assert!(tabs(rig).contains(&"alpha".to_string()), "kept");
+    assert_eq!(ends(&mut to_core), 0);
 
     // Opened again: Don't show again, then Enter stops it for everyone and turns the warning off.
     rig.ws(|ws, _, cx| {
@@ -1041,7 +1041,7 @@ fn confirm(rig: &mut Rig) {
     let (mut to_core, core) = link(rig);
     close_tab(rig);
     // A click on the row's words ticks its box, as on the web.
-    rig.click("confirm-extra@1");
+    rig.click("confirm-extra");
     rig.asked();
     rig.press("enter");
     assert!(rig.open_screens().is_empty(), "Enter closed it");
@@ -1526,7 +1526,13 @@ fn toast(rig: &mut Rig) {
     );
     assert!(saved, "the theme is the core's to keep");
 
-    // Left alone, a card goes by itself (6 s for a finished session).
+    // Left alone, a card goes by itself (6 s for a finished session). The pointer is moved off
+    // where cards show first: a card under the pointer waits, as on the web.
+    rig.input(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(20.), px(HEIGHT - 20.)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    }));
     rig.ws(|ws, _, cx| ws.toast(heard(Alert::Done, "alpha", "alpha", None), cx));
     rig.draw();
     rig.cx.advance_clock(std::time::Duration::from_secs(7));

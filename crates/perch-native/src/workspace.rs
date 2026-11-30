@@ -4226,9 +4226,9 @@ impl Workspace {
     /// watches a session another view controls just leaves the view. An agent's tab asks first
     /// while Settings > Warn before closing an agent is on (it is until the core says otherwise),
     /// with the web's close guard drawn by the `confirm` screen (`CloseGuardProps`): stop for
-    /// everyone ends it (and may turn the warning off), keep running only puts the tab away, and
-    /// cancel keeps it. A lead with sub-sessions always asks, warning or not, whether they stop
-    /// with it ("Close all sub-sessions") or keep running as ordinary sessions (the default).
+    /// everyone ends it (and may turn the warning off) and cancel keeps it. A lead with
+    /// sub-sessions always asks, warning or not, whether they stop with it ("Close all
+    /// sub-sessions") or keep running as ordinary sessions (the default).
     /// With no mod to ask through it is not ended. Everything else is ended at once. Ending asks the core to delete the session over the terminal's own
     /// connection, the one that holds the keyboard, because the core refuses to end a session
     /// another connection controls; the tab goes only when the core confirms it is deleted. If
@@ -4296,9 +4296,7 @@ impl Workspace {
                 guard_props(id, &label, subs),
                 None,
                 Some(Box::new(move |this, result, _, cx| {
-                    if result.get("keepRunning").and_then(Value::as_bool) == Some(true) {
-                        this.put_away(&target, "It keeps running.", cx);
-                    } else if result.get("confirmed").and_then(Value::as_bool) == Some(true) {
+                    if result.get("confirmed").and_then(Value::as_bool) == Some(true) {
                         if result.get("never").and_then(Value::as_bool) == Some(true) {
                             this.change(Change::WarnCloseAgent(false), cx);
                         }
@@ -4612,7 +4610,7 @@ impl Workspace {
     /// End session `id`, which has no tab here, as the web's `requestCloseSession`: an agent asks
     /// first through the close guard while Settings > Warn before closing an agent is on, and
     /// anything else is ended at once. Ending is the core's: the sidebar row goes when it says
-    /// the session is deleted. Keep running puts its tab away, if it has one, and ends nothing.
+    /// the session is deleted.
     fn close_untabbed(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         // Wherever the core lists it, also outside any project.
         let open = {
@@ -4636,7 +4634,6 @@ impl Workspace {
             session_id: target.clone(),
             stop_sub_sessions,
         };
-        let target = id.to_string();
         if !self.warns_before_ending(&open, cx) {
             self.sidebar.read(cx).send(delete(false));
             return Ok(());
@@ -4657,10 +4654,6 @@ impl Workspace {
             guard_props(id, &label, subs),
             None,
             Some(Box::new(move |this, result, _, cx| {
-                if result.get("keepRunning").and_then(Value::as_bool) == Some(true) {
-                    this.put_away(&target, "It keeps running.", cx);
-                    return;
-                }
                 if result.get("confirmed").and_then(Value::as_bool) != Some(true) {
                     return;
                 }

@@ -4,7 +4,7 @@
 //! with the same props.
 //!
 //! The decision stays Perch's: `onStop` stops the session (and, with `never`, turns this warning off in Settings),
-//! `onKeepRunning` only dismisses this view of it, `onCancel` does nothing. A lead with `subSessions` asks
+//! `onCancel` does nothing. A lead with `subSessions` asks
 //! what becomes of them: "Keep them as sessions" (the default, Enter) leaves them running as ordinary sessions in
 //! the lead's place, "Close all sub-sessions" stops them with it. A Stop of a lead (`action: "stop"`) asks the same
 //! question, and only that one. The question is `ConfirmDialog` from
@@ -16,7 +16,7 @@
 import { useState } from "react";
 import { ConfirmDialog, type CloseGuardProps } from "@perch/sdk";
 
-export default function CloseGuard({ label, action = "close", subSessions = 0, onStop, onKeepRunning, onCancel }: CloseGuardProps) {
+export default function CloseGuard({ label, action = "close", subSessions = 0, onStop, onCancel }: CloseGuardProps) {
   const [never, setNever] = useState(false);
   const subs = subSessions === 1 ? "1 sub-session" : `${subSessions} sub-sessions`;
   if (action === "stop") {
@@ -47,7 +47,6 @@ export default function CloseGuard({ label, action = "close", subSessions = 0, o
           Close all sub-sessions
         </button>
       )}
-      <button type="button" className="mb-4 text-sm underline" onClick={onKeepRunning}>Keep running and dismiss this view</button>
       <label className="mb-4 flex cursor-pointer items-center gap-2 text-[0.8rem] text-subtext-0">
         <input type="checkbox" data-testid="close-agent-never" checked={never} onChange={(e) => setNever(e.target.checked)} />
         Don't show this warning again

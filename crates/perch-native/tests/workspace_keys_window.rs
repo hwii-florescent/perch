@@ -713,25 +713,37 @@ fn new_project_running(rig: &mut Rig) {
 fn close_last_tab(rig: &mut Rig) {
     rig.open("alpha");
     let mut closed = Vec::new();
+    // What the core has said: each session it deletes stays deleted.
+    let mut core = state();
     while rig.active().is_some() {
         let handle = rig.ws(|ws, _, cx| ws.terminal().expect("a terminal").focus_handle(cx));
         rig.ws(|ws, window, cx| ws.run_command("tabs.close", None, window, cx))
             .unwrap();
         rig.draw();
-        // An agent attached to nothing asks first; Keep running puts its tab away.
+        // An agent attached to nothing asks first; Stop for everyone asks the core, and its tab
+        // goes once the core says the session is deleted.
         if rig.ws(|ws, _, _| ws.screens_open()) == ["confirm"] {
-            let keep = rig
-                .draw()
-                .into_iter()
-                .find(|r| r.name == "confirm-extra")
-                .expect("the guard's Keep running")
-                .bounds
-                .center();
-            click_at(rig, keep);
+            let gone = rig.active().expect("the tab asked about");
+            rig.press("enter");
+            core.apply(&message(
+                json!({"type": "session.deleted", "sessionId": gone}),
+            ));
+            let model = core.model();
+            rig.ws(|ws, _, cx| {
+                ws.sidebar()
+                    .update(cx, |s, cx| s.apply(Update::Model(model), cx))
+            });
+            rig.draw();
         }
         closed.push(handle);
         assert!(closed.len() < 20, "the tabs close");
     }
+    // The steps after open these sessions again: a core that lists them all.
+    let model = state().model();
+    rig.ws(|ws, _, cx| {
+        ws.sidebar()
+            .update(cx, |s, cx| s.apply(Update::Model(model), cx))
+    });
     let held = rig.ws(|_, window, _| closed.iter().any(|h| h.is_focused(window)));
     assert!(!held, "no closed terminal keeps the keyboard");
     assert!(
