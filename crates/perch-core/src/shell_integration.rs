@@ -62,7 +62,9 @@ pub(crate) fn pty_key(key: &AgentKey) -> String {
     crate::agent_runtime::terminal_key(tab.as_ref().unwrap_or(key))
 }
 /// Every generated wrapper directory has this file, including those written before the recursion fix,
-/// so another Perch shell can tell an inherited wrapper `ZDOTDIR` from the user's own.
+/// so another Perch shell can tell an inherited wrapper `ZDOTDIR` from the user's own. macOS's
+/// tmp_cleaner deletes it (with the startup files) from a wrapper idle for days, so the zsh startup
+/// also recognises a wrapper by where it lives: any `*.shell` directory in Perch's private root.
 const MARKER: &str = "bash-launch";
 
 /// A private command wrapper is not evidence that its underlying CLI exists.
@@ -295,12 +297,17 @@ exec {exec} "$@"
             }
         }
         let shell = dir.join("shell");
+        // Every wrapper sits beside this one; a pattern on the path, not a file, so a purged one counts.
+        let wrappers = format!(
+            "{}/*.shell",
+            quoted(dir.parent().context("wrapper has no parent")?)
+        );
         // zsh sources each original startup file with the user's ZDOTDIR, then
         // restores the private shim directory for the next startup stage.
         for file in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
             let source = format!(
                 r#"ZDOTDIR=${{PERCH_USER_ZDOTDIR:-$HOME}}
-[[ -e "$ZDOTDIR/{MARKER}" ]] && ZDOTDIR=$HOME
+[[ -e "$ZDOTDIR/{MARKER}" || $ZDOTDIR == {wrappers} ]] && ZDOTDIR=$HOME
 [[ ${{HISTFILE-}} == {dir}/.zsh_history ]] && HISTFILE=$ZDOTDIR/.zsh_history
 [[ -r "$ZDOTDIR/{file}" ]] && source "$ZDOTDIR/{file}"
 PERCH_USER_ZDOTDIR=$ZDOTDIR
@@ -310,7 +317,8 @@ function __perch_path() {{ typeset -gU path; path=({bin} $path); }}
 __perch_path
 "#,
                 dir = quoted(&dir),
-                bin = quoted(&bin)
+                bin = quoted(&bin),
+                wrappers = wrappers
             );
             write(&dir.join(file), &source, 0o600)?;
         }
@@ -330,7 +338,7 @@ __perch_path
             r#"#!/bin/sh
 export PATH={bin}:"$PATH"
 case {name} in
-  zsh) if [ "${{ZDOTDIR-}}" != {dir} ] && [ ! -e "${{ZDOTDIR-}}/{MARKER}" ]; then export PERCH_USER_ZDOTDIR="${{ZDOTDIR:-$HOME}}"; fi; export ZDOTDIR={dir};;
+  zsh) case "${{ZDOTDIR-}}" in {wrappers}) ;; *) [ -e "${{ZDOTDIR-}}/{MARKER}" ] || export PERCH_USER_ZDOTDIR="${{ZDOTDIR:-$HOME}}";; esac; export ZDOTDIR={dir};;
   bash) exec {real} --noprofile --norc {bash} "$@";;
   fish) exec {real} --init-command {fish} "$@";;
 esac
@@ -344,6 +352,7 @@ exec {real} "$@"
                     .unwrap_or_default()
             ),
             dir = quoted(&dir),
+            wrappers = wrappers,
             real = quote(real_shell),
             bash = quoted(&dir.join("bash-launch")),
             fish = quote(&format!("set -gx PATH {} $PATH", quoted(&bin)))
@@ -415,9 +424,16 @@ mod tests {
             let output = command.output().unwrap();
             String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned()
         };
-        for legacy in [false, true] {
+        for (legacy, purged) in [(false, false), (true, false), (false, true)] {
             let outer = new_key();
             prepare_with(&outer, vec!["true".into()], ZSH, None, None).unwrap();
+            if purged {
+                // What macOS's tmp_cleaner leaves of a wrapper idle for days: the directory and its
+                // bin, without the startup files or the marker.
+                for file in [".zshenv", ".zprofile", ".zshrc", ".zlogin", MARKER, "shell"] {
+                    fs::remove_file(directory(&outer).unwrap().join(file)).unwrap();
+                }
+            }
             if legacy {
                 // Wrappers from before the fix: same files, but their startup files had no guard.
                 for file in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
@@ -437,7 +453,7 @@ mod tests {
                 let text = run(&outer, flags, Some(&user));
                 assert!(
                     !text.contains("recursion"),
-                    "legacy={legacy} {flags}: {text}"
+                    "legacy={legacy} purged={purged} {flags}: {text}"
                 );
                 assert!(
                     text.contains("decoy=\n") || text.ends_with("decoy="),
@@ -445,7 +461,7 @@ mod tests {
                 );
                 assert!(
                     text.contains(&format!("ran= {}", expected.join(" "))),
-                    "legacy={legacy} {flags}: the user's own startup must run in order: {text}"
+                    "legacy={legacy} purged={purged} {flags}: the user's own startup must run in order: {text}"
                 );
             }
             // A wrapper that lost its remembered user directory falls back to $HOME, not to itself.
@@ -453,6 +469,13 @@ mod tests {
             assert!(
                 !text.contains("recursion"),
                 "legacy={legacy} no PERCH_USER_ZDOTDIR: {text}"
+            );
+            // A remembered user directory that is itself a wrapper (a tab started under a purged
+            // one) is not the user's: it falls back to $HOME rather than sourcing nothing.
+            let text = run(&outer, "-ic", Some(&directory(&outer).unwrap()));
+            assert!(
+                text.contains("decoy=1"),
+                "legacy={legacy} purged={purged} wrapper as user dir: {text}"
             );
         }
         let _ = fs::remove_dir_all(&root);
