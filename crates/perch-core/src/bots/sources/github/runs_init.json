@@ -1,0 +1,32 @@
+{
+  "total_count": 1,
+  "workflow_runs": [
+    {
+      "id": 900,
+      "name": "CI",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "main",
+      "head_sha": "0000000aaaa",
+      "actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "triggering_actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "pull_requests": [],
+      "html_url": "https://github.com/octo/app/actions/runs/900",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 // main.tsx of Perch's stock screen "stock:memory", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
-import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+import { jsx as _jsx, Fragment as _Fragment, jsxs as _jsxs } from "react/jsx-runtime";
 //! Memory, the stock screen `stock:memory`: a Project's memory files (notes agents write for each other and for
 //! you): list, open, edit, create, delete. Opened from the sidebar's project menu and by a package's `MemoryDialog`
 //! from `@perch/sdk`; or the person's package chosen for it (`perch mod use stock:memory <id>`), with the same props.
@@ -27,7 +27,7 @@ function ago(at, now) {
 const FIELD = "w-full min-w-0 rounded-ui bg-surface-0 px-[0.5rem] py-[0.4rem] text-fg focus:[outline:1px_solid_var(--accent)] [font-family:inherit]";
 const NO_ANSWER = "No answer from Perch. Try again.";
 const byWho = (entry) => (entry.author.kind === "outside" ? "edited outside Perch" : entry.author.label);
-export default function Memory({ projectId, name, onClose, list, get, save: store, remove: erase, setEnabled }) {
+export default function Memory({ projectId, name, onClose, list, get, save: store, remove: erase, setEnabled, only }) {
     const [index, setIndex] = useState({ files: [], maxFiles: 64, maxChars: 16000 });
     const [off, setOff] = useState(false);
     const [loaded, setLoaded] = useState("loading");
@@ -52,9 +52,12 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
             }
             take(state);
             setLoaded("ready");
+            // One file only (a bot's soul): it opens at once, and there is no list, switch or delete to reach.
+            if (only)
+                void open(only);
         });
         return () => { current = false; };
-    }, [projectId]);
+    }, [projectId, only]);
     async function open(file) {
         setBusy(true);
         setError(null);
@@ -84,6 +87,8 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
             setConflict(true);
         else if (state.error)
             setError(state.error);
+        else if (only)
+            onClose();
         else
             setDraft(null);
     }
@@ -123,15 +128,31 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
     const { files, maxFiles, maxChars } = index;
     const now = Date.now();
     return (_jsxs(_Fragment, { children: [_jsxs(Dialog, {
-                title: `Memory for ${name}`,
+                title: only ? `${only} of ${name}` : `Memory for ${name}`,
                 onClose: onClose,
                 testId: "memory-dialog",
                 children: [
-                    _jsx("p", {
+                    !only && _jsx("p", {
                         className: "m-0 text-[0.75rem] text-subtext-0",
                         children: "Agents in this project write notes here for each other and for you. It is information, not instructions: nothing here is added to a session's prompt, and agents read it only when they choose to."
                     }),
-                    draft ? (_jsxs(_Fragment, { children: [draft.base ? (_jsx("span", {
+                    only && !draft ? (_jsxs(_Fragment, { children: [error ? _jsx("span", {
+                                className: "text-[0.7rem] text-red",
+                                role: "alert",
+                                "data-testid": "memory-error",
+                                children: error
+                            }) : _jsx("span", {
+                                className: "text-[0.75rem] text-subtext-0",
+                                children: "Loading\u2026"
+                            }), _jsx("div", {
+                                className: "flex justify-end",
+                                children: _jsx("button", {
+                                    type: "button",
+                                    className: button({ size: "sm" }),
+                                    onClick: onClose,
+                                    children: "Close"
+                                })
+                            })] })) : draft ? (_jsxs(_Fragment, { children: [draft.base ? (_jsx("span", {
                                 className: "font-mono text-[0.8rem] text-fg",
                                 "data-testid": "memory-file-name",
                                 children: draft.name
@@ -187,9 +208,10 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
                                     _jsx("button", {
                                         type: "button",
                                         className: button({ size: "sm" }),
-                                        onClick: () => { setDraft(null); setConflict(false); setError(null); },
+                                        onClick: () => { if (only)
+                                            return onClose(); setDraft(null); setConflict(false); setError(null); },
                                         "data-testid": "memory-back",
-                                        children: "Back"
+                                        children: only ? "Close" : "Back"
                                     }),
                                     _jsx("button", {
                                         type: "button",

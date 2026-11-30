@@ -73,7 +73,7 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(result)
 }
 
-fn reaches(version: Option<&str>, floor: &str) -> bool {
+pub(crate) fn reaches(version: Option<&str>, floor: &str) -> bool {
     let have = version
         .and_then(numbers)
         .or_else(|| numbers(UNRESOLVED_VERSION));
@@ -91,7 +91,7 @@ fn events_for(version: Option<&str>) -> Vec<&'static str> {
 
 /// The installed Claude's version, probed with a bounded `--version` and cached for
 /// five minutes. `None` when it cannot be read (Orca then keeps the old-CLI floor).
-pub(super) fn cli_version() -> Option<String> {
+pub(crate) fn cli_version() -> Option<String> {
     use std::sync::{Mutex, OnceLock};
     use std::time::Instant;
     type Probed = Option<(Instant, Option<String>)>;
@@ -1010,19 +1010,25 @@ pub(super) fn example_placeholder(row: &str, on_cursor_row: bool, cursor_col: us
         && !inner.chars().any(char::is_control)
 }
 
+/// Whether `prompt` can be pasted into a CLI at all: no terminal control character but a newline or a tab. A
+/// refusal is about the text, so trying again never changes it.
+pub fn check_prompt(prompt: &str) -> anyhow::Result<()> {
+    ensure!(
+        !prompt
+            .chars()
+            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t'),
+        "A CLI prompt cannot contain terminal control characters"
+    );
+    Ok(())
+}
+
 /// Run only while the runtime's existing input authority is held. The capture
 /// is a preflight, never an acknowledgement; native hooks confirm acceptance.
 pub fn prepare_input(key: &AgentKey, prompt: Option<&str>) -> anyhow::Result<Option<String>> {
     if key.agent_id != "claude" {
         return Ok(None);
     }
-    ensure!(
-        !prompt
-            .unwrap_or_default()
-            .chars()
-            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t'),
-        "A CLI prompt cannot contain terminal control characters"
-    );
+    check_prompt(prompt.unwrap_or_default())?;
     let terminal = crate::shell_integration::pty_key(key);
     let client = crate::daemon::client().context("CLI prompt is unavailable")?;
     let session = client

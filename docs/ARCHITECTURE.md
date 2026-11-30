@@ -315,14 +315,32 @@ revision per file) and one process-wide lock. Safety contract: contents are neve
 or merged into Instructions, and agents get only a pointer (`perch whoami`, `perch guide`) and the
 instruction to treat what they read as peer information; every write and delete carries the revision it
 read and a stale one is refused, never overwritten; writes are a temp file plus rename; a file edited on
-disk is reported as edited outside Perch; only regular files count (symlinks are skipped, reads do not
-follow them). An agent reaches only its own session's Project; a person reaches any local Project through
+disk is reported as edited outside Perch; only regular files count (symlinks are skipped, and every read,
+temporary file and rename goes through the folder opened from the root with no link followed, leaves opened
+without blocking before they are checked). An agent reaches only its own session's Project; a person reaches any local Project through
 `memory.list/get/set/delete`. A core serves only Projects whose host is `local` and refuses the rest.
 Removing a Project removes its memory folder (`memory::remove_project`, from `project.remove`; the startup
 purge of legacy archived Projects does not). A Project's memory can be turned off for its agents
 (`memory.enable`, capability `memory.off.v1`): a `.off` marker in the folder (never an entry, since names
 cannot start with a dot) makes every `/agent/memory/*` call answer 403 and `perch whoami` name no folder,
 while a person still lists and edits the files; `memory.state` carries `off` and an older core's absence means on.
+
+A bot's home (`server/bots.rs`, `db/bots.rs`; [DECISIONS](DECISIONS.md) 2026-11-26) is the exception: its
+`MEMORY.md` goes into each of its sessions as fenced data. Only Start in Settings > Bots starts a bot's agent: the
+runtime starts a bot lead's agent only while that Start's launch holds its permit (`AppState::bot_launches`), and
+any other attach (a terminal open, a wake) only joins one already running. Start builds the launch text
+(`bots::launch_text`: rules, soul, then the memory fenced as data) on every launch and resume and gives it in the
+launch itself, so no message reaches the agent before it: Claude, Pi and OMP read it from the session's
+Instructions file, Codex as its app-server's developer instructions (one argument; Start refuses a longer text). Claude 2.1.267 and later rereads it on resume
+(`--system-prompt-snapshot off`) and Pi rebuilds its prompt at each start; an agent that keeps the text its
+conversation began with (Codex, OMP, an older Claude) is resumed only while the text's digest (`bots.launched`)
+is unchanged, else its conversation starts again in the same session. The memory is data by framing only.
+A bot's job runs only in a Git Project, in a checkout Perch makes (`server/bots.rs` `takes_jobs`, one rule for
+`perch projects`, jobs, cards, Save and `bots.state` `jobProjects`). Perch never writes Claude's config: Claude's
+folder-trust question in a new home or checkout is the person's to answer (DECISIONS 2026-11-26, amended 2026-11-29).
+Perch takes out the bot's own Source tokens it knows of (soul, memory and imported files); any other secret in them
+is not detected. Closing a lead stops its bot, and a lead whose helper is alive is neither closed nor started
+again.
 
 Switching/quitting is different from explicit close:
 - A global session close stops and deletes it; a watcher only dismisses its

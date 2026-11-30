@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HeldMessage, InboundActResultMessage } from "@perch/shared";
+import type { BotPost, HeldMessage, InboundActResultMessage } from "@perch/shared";
 import { newId } from "./ids";
 import { usePerchStore } from "./store";
 import { socket } from "./ws";
@@ -13,7 +13,8 @@ const TIMEOUT_MS = 5000;
 const ACT_TIMEOUT_MS = 30_000;
 
 export type InboundModeName = "accept" | "hold" | "refuse";
-export interface InboundState { mode: InboundModeName; held: HeldMessage[] }
+/** `posts`: a bot's lead's posts and their receipts, with the outbox (`bots.v1`). */
+export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
 const NONE: InboundState = { mode: "accept", held: [] };
 
 const pending = new Map<string, (state: InboundState | null) => void>();
@@ -26,7 +27,7 @@ const UNHEARD: InboundOutcome = { outcome: "refused", reason: "Perch did not hea
 socket.onMessage((message) => {
   if (message.type === "inbound.state") {
     const mode = message.mode === "hold" || message.mode === "refuse" ? message.mode : "accept";
-    pending.get(message.requestId)?.(message.error ? null : { mode, held: message.held });
+    pending.get(message.requestId)?.(message.error ? null : { mode, held: message.held, posts: message.posts ?? [] });
     pending.delete(message.requestId);
   } else if (message.type === "inbound.changed") {
     for (const listener of listeners) listener(message.sessionId);
@@ -46,15 +47,21 @@ function ask(sessionId: string): Promise<InboundState | null> {
   return new Promise((resolve) => {
     pending.set(requestId, resolve);
     setTimeout(() => { if (pending.delete(requestId)) resolve(null); }, TIMEOUT_MS);
-    socket.send({ type: "inbound.get", requestId, sessionId });
+    // A bot lead's posts are asked for only from a core that has bots.
+    const bots = usePerchStore.getState().serverInfo?.capabilities?.includes("bots.v1") ?? false;
+    socket.send({ type: "inbound.get", requestId, sessionId, ...(bots ? { bots: true } : {}) });
   });
 }
 
 export interface InboundAction {
   sessionId: string;
-  action: "set_mode" | "deliver" | "discard" | "deliver_all" | "discard_all";
+  action: "set_mode" | "deliver" | "discard" | "deliver_all" | "discard_all" | "post" | "discard_post" | "retry_post" | "deliver_again" | "dismiss_post";
   mode?: InboundModeName;
   messageId?: string;
+  /** A bot's post (`post`, `discard_post`, `retry_post`, and for a message that is unresolved `deliver_again` or
+   * `dismiss_post`), and the edited text for `post`. */
+  postId?: string;
+  text?: string;
   /** The chat's input lease; deliver and discard need it, the mode does not. */
   generation?: number;
 }

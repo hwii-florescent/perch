@@ -171,8 +171,10 @@ export type NativeUiBlock =
  * (`agent_mail.rs::parse_envelope`). `sender`: `session` (another agent: `provider`, `label`, `session`),
  * `person` (the person, through the family strip) or `perch` (a roster of status notes). */
 export interface NativeUiEnvelope {
-  kind: "message" | "steer" | "note" | "status";
-  sender: "session" | "person" | "perch";
+  /** `external`: a message someone outside Perch sent a bot (`bots.v1`). */
+  kind: "message" | "steer" | "note" | "status" | "external";
+  /** `external`: `provider` is the bot's source (`telegram`, ...) and `label` the sender's name there. */
+  sender: "session" | "person" | "perch" | "external";
   provider?: string;
   label?: string;
   session?: string;
@@ -788,6 +790,8 @@ export interface SessionSummary {
   parentSessionId?: string;
   /** What this session does with messages from other sessions: `hold` (keep each for its person) or `refuse`; absent = accept. */
   inboundMode?: "hold" | "refuse";
+  /** The name of the bot this session is the lead of (local only). The sidebar marks the row. */
+  botName?: string;
   /** Where a local terminal's shell is now (follows `cd`) and that directory's
    * git branch (absent outside a repo). the Files/Git drawer follows these. */
   currentCwd?: string;
@@ -1606,6 +1610,11 @@ export interface SuggestionItem {
   childSessionId?: string;
   dispatch?: string;
   reason?: string;
+  /** A bot's job: the Project its Start runs in (resolved when the card was made), and that Project's name
+   * now, with its folder when another Project has the same name; no name when the Project is gone, and Start
+   * then refuses. */
+  projectId?: string;
+  projectName?: string;
 }
 
 /** The tasks one `perch suggest` put in front of the person. */
@@ -1657,6 +1666,9 @@ export interface InboundGetMessage {
   type: "inbound.get";
   requestId: string;
   sessionId: string;
+  /** A client that knows bots (capability `bots.v1`) asks for a bot lead's posts with it; without it (and without a
+   * `bots.list` on the connection) none are sent. */
+  bots?: boolean;
 }
 
 /** A person's action on a session's inbound control: `set_mode` (with `mode`: `accept`, `hold` or `refuse`),
@@ -1671,6 +1683,11 @@ export interface InboundActMessage {
   mode?: string;
   messageId?: string;
   generation?: number;
+  /** A bot's lead (capability `bots.v1`): `post` (from the outbox, with `text` when edited), `discard_post` or
+   * `retry_post`, each naming `postId`, under the lease; for a message Perch cannot show reached the bot (a post of
+   * kind `delivery`, state `unresolved`), `deliver_again` or `dismiss_post`. */
+  postId?: string;
+  text?: string;
 }
 
 /** A message another session sent that this session's person has not answered. `text` is cut to a preview
@@ -1685,7 +1702,30 @@ export interface HeldMessage {
   at: number;
 }
 
-/** Reply to `inbound.get`: the session's mode (`accept`, `hold`, `refuse`) and what it holds, oldest first. */
+/** One post of a bot, for the bot's chat (capability `bots.v1`): a reply, a job's report or the note a stranger was
+ * sent, with its receipt. `kind`: `reply`, `report` or `refusal`. `state`: `held` (in the outbox: Post, Edit,
+ * Discard), `queued`, `posting`, `posted`, `failed`, `unconfirmed` (may have been posted; Retry), `discarded` or
+ * `empty` (the turn left no reply). `kind` `delivery`: a message handed to the bot that Perch cannot show it read,
+ * `unresolved` until the person delivers it again (`redelivered`) or dismisses it (`dismissed`). `mailId` is the message
+ * it answers, whose banner the transcript shows. */
+export interface BotPost {
+  id: string;
+  source: string;
+  threadId: string;
+  senderName: string;
+  /** The sender's stable id there, so a refusal row shows whom to add to the bot's list. */
+  senderId?: string;
+  kind: string;
+  text: string;
+  file?: string;
+  state: string;
+  reason?: string;
+  mailId?: string;
+  at: number;
+}
+
+/** Reply to `inbound.get`: the session's mode (`accept`, `hold`, `refuse`) and what it holds, oldest first. A bot's
+ * lead also gets the bot's latest posts, oldest first (`bots.v1`). */
 export interface InboundStateMessage {
   type: "inbound.state";
   requestId: string;
@@ -1693,6 +1733,7 @@ export interface InboundStateMessage {
   mode: string;
   held: HeldMessage[];
   error?: string;
+  posts?: BotPost[];
 }
 
 /** Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why); `count` is
@@ -1711,6 +1752,168 @@ export interface InboundActResultMessage {
 export interface InboundChangedMessage {
   type: "inbound.changed";
   sessionId: string;
+}
+
+// ---- Bots (capability `bots.v1`) ------------------------------------------------------------------------------
+
+/** Who may message a bot on one of its sources: the person's stable id there, never a display name. */
+export interface BotAllowEntry {
+  source: string;
+  userId: string;
+  /** The person's name there, only to show: on GitHub the login the account had when it was added (`userId` is its
+   * numeric id). */
+  name?: string;
+}
+
+/** One source of a bot (`telegram`, `slack`, `schedule`, `github`, `linear`) with its non-secret settings.
+ * Its tokens are never here: they go through `bots.secret.set`. */
+export interface BotSource {
+  kind: string;
+  config?: Record<string, unknown>;
+}
+
+/** A bot as a person saves it. Without `id` it is new. `approval`: `ask` (default) or `start`; `posting`:
+ * `now` (default) or `outbox`. */
+export interface BotDraft {
+  id?: string;
+  name: string;
+  /** The default Project of a job that names none; absent: none. */
+  projectId?: string;
+  agent: string;
+  model?: string;
+  effort?: string;
+  approval?: string;
+  posting?: string;
+  allowlist?: BotAllowEntry[];
+  sources?: BotSource[];
+  /** An older client's Instructions file, which a core with bot homes no longer reads: a draft with one is refused. Never sent by this client. */
+  instructionsFile?: string;
+}
+
+/** Whether one secret of a bot's source is kept. The value never leaves the core. */
+export interface BotSecretSlot {
+  source: string;
+  slot: string;
+  set: boolean;
+}
+
+/** A bot as `bots.state` lists it. `state`: `running`, `stopped` or `unknown`; Perch never starts one on its
+ * own. `subSessions` counts its lead's live sub-sessions. */
+export interface BotInfo {
+  id: string;
+  name: string;
+  /** The default Project of a job that names none; empty: none. */
+  projectId: string;
+  agent: string;
+  model?: string;
+  effort?: string;
+  /** The bot's home folder, where its lead runs (`SOUL.md`, `MEMORY.md`). */
+  home?: string;
+  /** What `memory.*` takes as `projectId` for the home's files (`bot:<slug>`). */
+  memoryId?: string;
+  approval: string;
+  posting: string;
+  allowlist: BotAllowEntry[];
+  sources: BotSource[];
+  leadSessionId?: string;
+  state: "running" | "stopped" | "unknown";
+  secrets: BotSecretSlot[];
+  subSessions?: number;
+  /** What a source's last read found wrong (a webhook on the token, a refused token), by kind. */
+  sourceProblems?: Record<string, string>;
+  /** When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered. */
+  scheduleRuns?: Record<string, number>;
+}
+
+/** This core's bots. Answered with `bots.state`. */
+export interface BotsListMessage {
+  type: "bots.list";
+  requestId: string;
+}
+
+/** Create or change a bot. Answered with `bots.state` (`saved` names it, or `error`). */
+export interface BotsSaveMessage {
+  type: "bots.save";
+  requestId: string;
+  bot: BotDraft;
+}
+
+/** Keep (`value`) or remove (no `value`) one secret. Write-only: answered with `bots.secret.state`. */
+export interface BotsSecretSetMessage {
+  type: "bots.secret.set";
+  requestId: string;
+  botId: string;
+  source: string;
+  slot: string;
+  value?: string;
+}
+
+/** Copy `text`, a file the person chose (read by the client), once into the bot's `SOUL.md` (`file` "soul", Import...)
+ * or `MEMORY.md` ("memory", Browse...) (capability `bots.home.v1`). Answered with `bots.state`. */
+export interface BotsHomeImportMessage {
+  type: "bots.home.import";
+  requestId: string;
+  botId: string;
+  file: "soul" | "memory";
+  text: string;
+}
+
+/** Start a stopped bot's lead. Answered with `bots.state`. */
+export interface BotsStartMessage {
+  type: "bots.start";
+  requestId: string;
+  botId: string;
+}
+
+/** Stop a bot's lead; with `stopSubSessions` its sub-sessions too. Answered with `bots.state`. */
+export interface BotsStopMessage {
+  type: "bots.stop";
+  requestId: string;
+  botId: string;
+  stopSubSessions?: boolean;
+  /** How many live sub-sessions the choice was made against (the listing's `subSessions`); a different count now
+   * refuses it, so the person chooses again. */
+  subSessions?: number;
+}
+
+/** Stop a bot and forget it and its secrets; refused while the stop is not confirmed. Answered with `bots.state`. */
+export interface BotsDeleteMessage {
+  type: "bots.delete";
+  requestId: string;
+  botId: string;
+  stopSubSessions?: boolean;
+  /** How many live sub-sessions the choice was made against (the listing's `subSessions`); a different count now
+   * refuses it, so the person chooses again. */
+  subSessions?: number;
+}
+
+/** Reply to every `bots.*` request but `bots.secret.set`: all bots, `saved` (the id a save kept) and `error`. */
+export interface BotsStateMessage {
+  type: "bots.state";
+  requestId: string;
+  bots: BotInfo[];
+  /** The effort levels each agent takes; an agent not listed has no effort setting. */
+  efforts?: Record<string, string[]>;
+  saved?: string;
+  error?: string;
+  /** The Projects a bot's job can run in (each a Git repository on this computer), by id; the form lists only these. Absent from an older core. */
+  jobProjects?: string[];
+}
+
+/** Reply to `bots.secret.set`: whether the slot now holds a secret, never the secret. */
+export interface BotsSecretStateMessage {
+  type: "bots.secret.state";
+  requestId: string;
+  botId: string;
+  source: string;
+  slot: string;
+  set: boolean;
+  error?: string;
+}
+
+/** Broadcast when a bot was saved, started, stopped or deleted; clients showing bots ask again. */
+export interface BotsChangedMessage {
+  type: "bots.changed";
 }
 
 /** One member of a session's run for the family strip. What it is doing is four records, never one
@@ -1879,7 +2082,7 @@ export interface CrewStateMessage {
 /** Who wrote a memory file: `person`, `agent` (`session` is its session id) or `outside` (the
  * content on disk is not what Perch recorded: edited outside Perch). */
 export interface MemoryAuthor {
-  kind: "person" | "agent" | "mod" | "outside";
+  kind: "person" | "agent" | "mod" | "perch" | "outside";
   session?: string;
   label: string;
 }
@@ -2890,6 +3093,13 @@ export type ClientMessage =
   | SuggestionActMessage
   | InboundGetMessage
   | InboundActMessage
+  | BotsListMessage
+  | BotsSaveMessage
+  | BotsSecretSetMessage
+  | BotsHomeImportMessage
+  | BotsStartMessage
+  | BotsStopMessage
+  | BotsDeleteMessage
   | InstructionsSetMessage
   | MemorySetMessage
   | MemoryDeleteMessage
@@ -4030,6 +4240,9 @@ export type ServerMessage =
   | InboundStateMessage
   | InboundActResultMessage
   | InboundChangedMessage
+  | BotsStateMessage
+  | BotsSecretStateMessage
+  | BotsChangedMessage
   | SessionDeletedMessage
   | ServerInfoMessage
   | CommandsListResponseMessage

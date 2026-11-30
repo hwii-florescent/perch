@@ -29,6 +29,7 @@ import { ModelPicker, OptionLabels } from "./OptionLabels.js";
 import { SubagentRoster } from "./SubagentRoster.js";
 import { blocksOf, slid, windowAround, windowOf } from "./transcript.js";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard.js";
+import { BotPostRow, placePosts } from "./BotPosts.js";
 import { ContextRing } from "./ContextRing.js";
 import { FolderIcon } from "./icons.js";
 const HINT = "text-[12px] text-subtext-0";
@@ -231,7 +232,15 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
     // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
     const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
-    const decisionCount = waitingTasks + chat.inbound.state.held.length;
+    // A bot's lead: its replies held in the outbox are Pending decisions too; its other posts are rows in the transcript.
+    const posts = chat.inbound.state.posts ?? [];
+    const decisionCount = waitingTasks + chat.inbound.state.held.length + posts.filter((post) => post.state === "held").length;
+    const placed = placePosts(posts, blocks);
+    const postRow = (post) => _jsx(BotPostRow, {
+        post: post,
+        canAct: controlling && connected,
+        act: chat.inbound.act
+    }, `post:${post.id}`);
     return _jsxs("div", {
         className: "native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]",
         "data-testid": "native-cli-chat",
@@ -331,10 +340,11 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     // Git's changed-files card speaks for the newest turn once it has settled; the rollup is for the others and for no Git.
                                     const diffs = rollups.after.get(block.id)?.filter((diff) => !(lastTurn && diff.turn === blocks[blocks.length - 1]?.turn));
                                     const groups = rosters.get(block.id);
-                                    return diffs?.length || groups?.length ? _jsxs(Fragment, { children: [row, groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
+                                    const posted = placed.after.get(block.id);
+                                    return diffs?.length || groups?.length || posted?.length ? _jsxs(Fragment, { children: [row, groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
                                                 diff: diff,
                                                 cards: rollups.card
-                                            }, `${diff.turn}:rollup`))] }, block.id) : row;
+                                            }, `${diff.turn}:rollup`)), posted?.map(postRow)] }, block.id) : row;
                                 }),
                                 !atEnd && _jsx("div", {
                                     className: "flex min-h-6 items-center justify-center text-[12px] text-subtext-0",
@@ -350,6 +360,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     turn: lastTurn,
                                     load: chat.loadTurnDiff
                                 }),
+                                atEnd && placed.end.map(postRow),
                                 _jsx(Receipts, { items: receipts }),
                                 chat.ranCommand && !error && _jsxs("div", {
                                     className: ROW,

@@ -70,21 +70,35 @@ pub fn launch(
 ) -> anyhow::Result<Vec<String>> {
     ensure!(!command.is_empty(), "missing Codex executable");
     let paths = paths(key)?;
+    Ok(wrap(
+        command,
+        server_args,
+        &paths.extension,
+        &format!("unix://{}", paths.socket.display()),
+        &paths.extension.with_extension("pid"),
+    ))
+}
+
+/// The launcher's argv: `server_args` go to the app-server, and only they; `command` (the TUI and its arguments, a
+/// task among them) goes to the TUI as it is.
+fn wrap(
+    command: Vec<String>,
+    server_args: &[String],
+    launcher: &std::path::Path,
+    endpoint: &str,
+    pid_file: &std::path::Path,
+) -> Vec<String> {
     let mut wrapped = vec![
         "/bin/sh".into(),
-        paths.extension.to_string_lossy().into_owned(),
+        launcher.to_string_lossy().into_owned(),
         command[0].clone(),
-        format!("unix://{}", paths.socket.display()),
-        paths
-            .extension
-            .with_extension("pid")
-            .to_string_lossy()
-            .into_owned(),
+        endpoint.to_string(),
+        pid_file.to_string_lossy().into_owned(),
         server_args.len().to_string(),
     ];
     wrapped.extend(server_args.iter().cloned());
     wrapped.extend(command.into_iter().skip(1));
-    Ok(wrapped)
+    wrapped
 }
 
 fn message(id: &str, role: &str) -> NativeUiMessage {
@@ -842,6 +856,103 @@ mod tests {
     }
 
     use super::*;
+
+    /// A Codex bot's launch text reaches its app-server whole, as developer instructions (configuration, which Codex
+    /// applies in a folder it does not trust), and a task that looks like an option reaches only the TUI.
+    #[test]
+    fn a_bots_launch_text_reaches_the_app_server_and_a_task_never_does() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        use std::process::{Command, Stdio};
+        let directory = std::env::temp_dir().join(format!("pc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let socket = directory.join("s");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        let (executable, launcher) = (directory.join("codex"), directory.join("launch.sh"));
+        std::fs::write(&launcher, LAUNCHER).unwrap();
+        std::fs::write(
+            &executable,
+            // Written whole, then renamed: the test never reads a half-written list.
+            "#!/bin/sh\nrole=tui; [ \"$1\" = app-server ] && role=server\nprintf '%s\\n' \"$@\" > \"$PERCH_TEST_OUT/.$role\" && mv \"$PERCH_TEST_OUT/.$role\" \"$PERCH_TEST_OUT/$role\"\nsleep 5\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out = directory.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let text =
+            crate::bots::launch_text("Bea", "Answer in French.", "# Memory\n2026-11-29: one.\n");
+        let pinned = crate::instructions::Pinned {
+            text,
+            folders: Vec::new(),
+            sources: Vec::new(),
+            hash: String::new(),
+        };
+        let server_args =
+            crate::instructions::launch_args("codex", &pinned, &directory.join("i.md"))
+                .codex_server;
+        let endpoint = format!("unix://{}", socket.display());
+        let argv = wrap(
+            vec![
+                executable.to_string_lossy().into_owned(),
+                "resume".into(),
+                "thread-1".into(),
+                "--config=x=1".into(),
+            ],
+            &server_args,
+            &launcher,
+            &endpoint,
+            &directory.join("server.pid"),
+        );
+        let mut parent = Command::new(&argv[0])
+            .args(&argv[1..])
+            .env("PERCH_TEST_OUT", &out)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let written =
+            |path: &std::path::Path| std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0);
+        for _ in 0..3000 {
+            if written(&out.join("server")) && written(&out.join("tui")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let read = |role: &str| std::fs::read_to_string(out.join(role)).unwrap_or_default();
+        let (server, tui) = (read("server"), read("tui"));
+        unsafe {
+            libc::kill(parent.id() as i32, libc::SIGHUP);
+        }
+        let _ = parent.wait();
+        std::fs::remove_dir_all(&directory).unwrap();
+        let server: Vec<&str> = server.lines().collect();
+        assert_eq!(
+            server,
+            [
+                "app-server",
+                "-c",
+                server_args[1].as_str(),
+                "--listen",
+                endpoint.as_str()
+            ]
+        );
+        assert!(
+            server[2].starts_with("developer_instructions=\"# You are the bot")
+                && server[2].contains("Answer in French.")
+                && server[2].ends_with("2026-11-29: one.\\n```\\n\""),
+            "{}",
+            server[2]
+        );
+        assert_eq!(
+            tui.lines().collect::<Vec<_>>(),
+            [
+                "--remote",
+                endpoint.as_str(),
+                "resume",
+                "thread-1",
+                "--config=x=1"
+            ]
+        );
+    }
 
     #[test]
     fn closing_the_terminal_stops_both_native_children() {

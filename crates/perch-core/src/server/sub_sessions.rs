@@ -143,8 +143,13 @@ pub(super) struct SpawnRequest {
     pub name: Option<String>,
     pub key: String,
     pub worktree: bool,
+    /// `--project`: the Project a bot's job runs in, by id or name; none: the bot's default Project.
+    pub project: Option<String>,
     /// Minutes of silence before `perch list` marks the child quiet; `None` = the default.
     pub quiet_after: Option<u32>,
+    /// The suggested-task card a person started this from: a bot's job then answers the card's
+    /// message (or none), never the one open at approval.
+    pub card: Option<String>,
 }
 
 impl SpawnRequest {
@@ -189,9 +194,39 @@ impl SpawnRequest {
             name: body["name"].as_str().map(str::to_string),
             key,
             worktree: body["worktree"].as_bool().unwrap_or(false),
+            project: project_field(&body["project"]).map_err(bad)?,
             quiet_after,
+            card: None,
         })
     }
+}
+
+/// The `project` of a spawn or suggestion (`--project`): absent or null for none, else a Project's name or id.
+/// Any other value, an empty name included, is refused, never read as none.
+pub(super) fn project_field(value: &Value) -> Result<Option<String>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(project) if !project.trim().is_empty() => {
+            Ok(Some(project.trim().to_string()))
+        }
+        _ => Err("--project names a Project by its name or its id".into()),
+    }
+}
+
+/// Only a bot's lead names a Project for a job (`--project`); anyone else's sub-session runs in its own
+/// Workspace. Checked before a job is started or put on a card, by every way one is asked for.
+pub(super) fn check_project(
+    app: &AppState,
+    caller: &AgentIdentity,
+    project: Option<&str>,
+) -> Result<(), Failure> {
+    if project.is_some() && !leads_a_bot(app, &caller.session_id) {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "--project is for a bot's jobs; a sub-session of yours runs in your own Workspace",
+        ));
+    }
+    Ok(())
 }
 
 /// Name a new child after its work (`sub_sessions::session_name`) through the auto-title path, so the
@@ -235,6 +270,18 @@ pub(super) async fn start(
     caller: &AgentIdentity,
     request: SpawnRequest,
 ) -> Result<Value, Failure> {
+    start_with(app, caller, request, None, launch).await
+}
+
+/// `start`, with the checkout a job is placed in (`None`: Perch's default) and the launcher given: a test
+/// places a real checkout and launches nothing.
+pub(super) async fn start_with(
+    app: &AppState,
+    caller: &AgentIdentity,
+    request: SpawnRequest,
+    checkout: Option<String>,
+    launcher: impl FnOnce(&AppState, &SubSessionRow, &str) -> Result<(), LaunchFailure> + Send + 'static,
+) -> Result<Value, Failure> {
     let lead = app
         .db
         .get_session(&caller.session_id)
@@ -246,7 +293,20 @@ pub(super) async fn start(
             "sub-sessions can be started only from a session on this computer",
         ));
     }
-    let workspace = {
+    // A bot's lead runs in its home, so its job runs in the Project it names (or the bot's default),
+    // in a checkout of its own; anyone else's sub-session runs in its lead's Workspace.
+    check_project(app, caller, request.project.as_deref())?;
+    let bot_job = leads_a_bot(app, &caller.session_id);
+    let workspace = if bot_job {
+        // A card's Project is the id it was placed in (`suggestions.rs`), never looked up by name again.
+        super::bots::job_workspace(
+            app,
+            &caller.session_id,
+            request.project.as_deref(),
+            request.card.is_some(),
+        )
+        .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
+    } else {
         let id = lead
             .workspace_id
             .as_deref()
@@ -254,6 +314,11 @@ pub(super) async fn start(
         app.db
             .resolve_workspace(id)
             .map_err(|error| fail(StatusCode::FORBIDDEN, error.to_string()))?
+    };
+    let start_cwd = if bot_job {
+        workspace.path.clone()
+    } else {
+        lead.cwd.clone()
     };
     let (_, preferences) = app
         .db
@@ -269,17 +334,39 @@ pub(super) async fn start(
         ));
     }
     let child_id = Uuid::new_v4().to_string();
+    // A bot's job is for the message its lead's turn answers, read back to the turn's start once, here: the
+    // same answer gives its task the message's link and binds its report there. A card got both when it
+    // was suggested.
+    let origin = match &request.card {
+        Some(_) => None,
+        None => super::bot_engine::origin_now(app, &caller.session_id).await,
+    };
+    let task = if request.key.starts_with(&crate::suggestions::spawn_key("")) {
+        request.task.clone()
+    } else {
+        super::bot_engine::job_task(origin.as_ref(), &request.task)
+    };
     let spec = SubSessionSpec {
         child_session_id: &child_id,
         parent_session_id: &caller.session_id,
         parent_incarnation: &caller.incarnation,
         workspace: &workspace,
-        cwd: &lead.cwd,
+        cwd: &start_cwd,
         provider_id: &request.agent,
         model: request.model.as_deref(),
         spawn_key: &request.key,
-        task: &request.task,
+        task: &task,
     };
+    // A bot's job remembers the message it was started for (its report and `perch reply` go there),
+    // before it is reserved and launched: a report can come before this call returns.
+    match &request.card {
+        Some(card) => {
+            if let Err(error) = app.db.inherit_bot_job(card, &child_id, &caller.session_id) {
+                tracing::warn!(%error, "could not carry a card's message over to its job");
+            }
+        }
+        None => super::bot_engine::remember_job(&app.db, origin.as_ref(), &child_id),
+    }
     let row = match app
         .db
         .reserve_sub_session(&spec)
@@ -321,16 +408,16 @@ pub(super) async fn start(
         }
     }
 
-    let mut cwd = lead.cwd.clone();
-    if request.worktree {
+    let mut cwd = start_cwd;
+    if request.worktree || bot_job {
         let name = checkout_name(request.name.as_deref(), &request.task);
-        cwd = place_in_worktree(app, &row, &workspace, &name, None).await?;
+        cwd = place_in_worktree(app, &row, &workspace, &name, checkout).await?;
     }
     place_beside_lead(app, &caller.session_id, &child_id);
 
     let launch_app = app.clone();
     let launch_row = row.clone();
-    let launched = tokio::task::spawn_blocking(move || launch(&launch_app, &launch_row, &cwd))
+    let launched = tokio::task::spawn_blocking(move || launcher(&launch_app, &launch_row, &cwd))
         .await
         .map_err(|error| internal("start the sub-session", error))?;
     match launched {
@@ -358,6 +445,13 @@ pub(super) async fn start(
             Err(fail(StatusCode::BAD_GATEWAY, launch_error.message))
         }
     }
+}
+
+/// Whether `lead` is a bot's lead: each of its jobs runs in its own worktree, asked for or not
+/// (docs/DECISIONS.md "Perch bots"), so a bot never changes the owner's checkout. An unreadable bot
+/// record counts as one: a job is never put in the shared checkout on uncertainty.
+pub(super) fn leads_a_bot(app: &AppState, lead: &str) -> bool {
+    !matches!(app.db.bot_approval_for_lead(lead), Ok(None))
 }
 
 /// A child that was recorded and then confirmed never to have started leaves nothing behind.
@@ -415,6 +509,41 @@ fn rearrange(app: &AppState, edit: impl FnOnce(&mut Vec<String>) -> bool) {
     }
 }
 
+/// What came of a lead's children after its agent exited on its own ([`promote_after_exit`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum AfterExit {
+    Promoted,
+    /// A process of its group still runs, or Perch cannot tell: they stay its children for now.
+    Wait,
+    /// The lead moved on since that exit (a new launch, another state): this exit decides nothing.
+    Superseded,
+}
+
+/// The lead of `key`, whose agent exited on its own in the transition `sequence`: its children become ordinary
+/// sessions ([`promote_children_of`]) only once its whole process group is confirmed gone, the proof Stop, Kill,
+/// Close and Start ask for, and only while that same exit is still the lead's latest state.
+pub(super) fn promote_after_exit(app: &AppState, key: &AgentKey, sequence: u64) -> AfterExit {
+    let _operation = app.agent_operation_lock.lock().unwrap();
+    match app.agent_runtime.lifecycle().get(key) {
+        Ok(snapshot)
+            if snapshot.state == crate::agent_fleet::AgentState::Exited
+                && snapshot.transition_sequence == sequence => {}
+        _ => return AfterExit::Superseded,
+    }
+    promote_once_group_gone(app, key)
+}
+
+fn promote_once_group_gone(app: &AppState, key: &AgentKey) -> AfterExit {
+    match crate::daemon::group_state(&crate::agent_runtime::terminal_key(key)) {
+        crate::daemon::RuntimeState::Exited => {}
+        crate::daemon::RuntimeState::Alive | crate::daemon::RuntimeState::Unknown => {
+            return AfterExit::Wait
+        }
+    }
+    promote_children_of(app, &key.session_id);
+    AfterExit::Promoted
+}
+
 /// A lead closes keeping its children, or exits on its own: every child not stopped becomes an
 /// ordinary session, still running, in its own Workspace and folder. Its record goes (nothing
 /// routes it to the lead again) and it takes the lead's place in the chat order, before the lead's
@@ -422,9 +551,18 @@ fn rearrange(app: &AppState, edit: impl FnOnce(&mut Vec<String>) -> bool) {
 /// oldest first, as clients show them. Every client hears each child's new summary. Returns the
 /// children promoted.
 pub(super) fn promote_children_of(app: &AppState, lead: &str) -> Vec<String> {
+    try_promote_children_of(app, lead).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not free a lead's sub-sessions");
+        Vec::new()
+    })
+}
+
+/// [`promote_children_of`] for a caller that must not go on while the children are still the lead's: a failed detach
+/// is its error. A person's Close all keeping them is not one.
+pub(super) fn try_promote_children_of(app: &AppState, lead: &str) -> anyhow::Result<Vec<String>> {
     // A person is stopping it with its children: they are stopped, not promoted, once it is.
     if app.leads_closing_children.lock().unwrap().contains(lead) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let workspace = app
         .db
@@ -432,15 +570,9 @@ pub(super) fn promote_children_of(app: &AppState, lead: &str) -> Vec<String> {
         .ok()
         .flatten()
         .and_then(|row| row.workspace_id);
-    let children = match app.db.detach_children(lead) {
-        Ok(children) => children,
-        Err(error) => {
-            tracing::warn!(%error, "could not free a lead's sub-sessions");
-            return Vec::new();
-        }
-    };
+    let children = app.db.detach_children(lead)?;
     if children.is_empty() {
-        return children;
+        return Ok(children);
     }
     let mut shown: Vec<String> = app
         .db
@@ -461,7 +593,7 @@ pub(super) fn promote_children_of(app: &AppState, lead: &str) -> Vec<String> {
     for child in &children {
         notify_session_updated(app, child);
     }
-    children
+    Ok(children)
 }
 
 /// `perch spawn --worktree`: make the child a checkout of the lead's repository, registered under
@@ -525,19 +657,48 @@ async fn make_worktree(
     Ok((checkout, path))
 }
 
-struct LaunchFailure {
-    message: String,
+pub(super) struct LaunchFailure {
+    pub(super) message: String,
     /// perchd confirms no process exists for the child.
-    confirmed_absent: bool,
+    pub(super) confirmed_absent: bool,
 }
 
 /// Start the child's agent. Blocking: it talks to perchd.
 fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFailure> {
-    let key = key_of(app, &row.child_session_id, &row.provider_id).map_err(|(_, message)| {
-        LaunchFailure {
-            message,
-            confirmed_absent: true,
-        }
+    let effort = app
+        .db
+        .sub_session_effort(&row.child_session_id)
+        .ok()
+        .flatten();
+    launch_agent(
+        app,
+        &row.child_session_id,
+        &row.provider_id,
+        row.model.as_deref(),
+        effort.as_deref(),
+        vec![sub_sessions::first_message(
+            &row.parent_session_id,
+            &row.task,
+        )],
+        cwd,
+    )
+}
+
+/// Start `provider` in `session_id` with nobody viewing it, `tail` last on its command line: a sub-session's
+/// launch (its first message), and a bot's lead (`server/bots.rs`: no message, only flags; its rules, soul and
+/// memory reach it in its Instructions file). Blocking: it talks to perchd.
+pub(super) fn launch_agent(
+    app: &AppState,
+    session_id: &str,
+    provider: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    tail: Vec<String>,
+    cwd: &str,
+) -> Result<(), LaunchFailure> {
+    let key = key_of(app, session_id, provider).map_err(|(_, message)| LaunchFailure {
+        message,
+        confirmed_absent: true,
     })?;
     let terminal = crate::agent_runtime::terminal_key(&key);
     let failure = |message: String| LaunchFailure {
@@ -546,51 +707,26 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
             == crate::daemon::RuntimeState::Exited
             && !app.agent_runtime.runtime_alive(&key),
     };
-    let provider = row.provider_id.as_str();
     let manifest = app
         .agent_runtime
         .providers()
         .get(provider)
         .ok_or_else(|| failure(format!("unknown agent {provider}")))?;
 
-    let mut extra: Vec<String> = Vec::new();
-    if let Some(model) = &row.model {
-        extra.extend(["--model".into(), model.clone()]);
-    }
-    if let Ok(Some(effort)) = app.db.sub_session_effort(&row.child_session_id) {
-        // Checked against the harness's own levels when it was asked for; checked again here.
-        if sub_sessions::check_effort(provider, &effort).is_ok() {
-            extra.extend(sub_sessions::effort_args(provider, &effort));
-        }
-    }
+    let mut extra = model_args(provider, model, effort);
     let provider_session_id = if provider == "claude" {
         let id = Uuid::new_v4().to_string();
         app.db
-            .set_claude_session_id(&row.child_session_id, &id)
+            .set_claude_session_id(session_id, &id)
             .map_err(|error| failure(error.to_string()))?;
         extra.extend(["--session-id".into(), id.clone()]);
         Some(id)
     } else {
         None
     };
-    let paths = crate::native_ui::prepare(&key, provider, true)
-        .map_err(|error| failure(error.to_string()))?;
-    if provider != "codex" {
-        extra.extend([
-            if provider == "claude" {
-                "--settings"
-            } else {
-                "--extension"
-            }
-            .into(),
-            paths.extension.to_string_lossy().into_owned(),
-        ]);
-    }
-    // The task is the last argument: the agent reads it as its first message.
-    extra.push(sub_sessions::first_message(
-        &row.parent_session_id,
-        &row.task,
-    ));
+    extra.extend(bridge_args(&key, provider, true).map_err(|error| failure(error.to_string()))?);
+    // A task is the last argument: the agent reads it as its first message.
+    extra.extend(tail);
 
     let registration = AgentRegistration {
         key: key.clone(),
@@ -609,7 +745,7 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
             .register(registration.clone())
             .map_err(|error| failure(error.to_string()))?;
         app.db
-            .set_cli_provider(&row.child_session_id, provider)
+            .set_cli_provider(session_id, provider)
             .map_err(|error| failure(error.to_string()))?;
         persist_agent_runtime(app, &key).map_err(|error| failure(error.to_string()))?;
     }
@@ -634,24 +770,142 @@ fn launch(app: &AppState, row: &SubSessionRow, cwd: &str) -> Result<(), LaunchFa
             |_, _| {},
         )
         .map_err(|error| failure(error.to_string()))?;
+    launched(app, &key, &client);
+    Ok(())
+}
+
+/// Wake `provider`'s agent of `session_id` again in its own conversation, `provider_session_id`,
+/// with nobody viewing it: a bot's Start of the lead it already has (`server/bots.rs`). Through the
+/// runtime's resume path (`resume_cli`, a wake), never a fresh conversation. Blocking.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resume_agent(
+    app: &AppState,
+    session_id: &str,
+    provider: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    cwd: &str,
+    provider_session_id: &str,
+    tail: Vec<String>,
+) -> Result<(), LaunchFailure> {
+    let key = key_of(app, session_id, provider).map_err(|(_, message)| LaunchFailure {
+        message,
+        confirmed_absent: true,
+    })?;
+    let terminal = crate::agent_runtime::terminal_key(&key);
+    let failure = |message: String| LaunchFailure {
+        message,
+        confirmed_absent: crate::daemon::session_state(&terminal)
+            == crate::daemon::RuntimeState::Exited
+            && !app.agent_runtime.runtime_alive(&key),
+    };
+    let manifest = app
+        .agent_runtime
+        .providers()
+        .get(provider)
+        .ok_or_else(|| failure(format!("unknown agent {provider}")))?;
+    let mut extra = model_args(provider, model, effort);
+    extra.extend(bridge_args(&key, provider, false).map_err(|error| failure(error.to_string()))?);
+    extra.extend(tail);
+    {
+        let _guard = app.foundation_lock.lock().unwrap();
+        let lifecycle = app.agent_runtime.lifecycle();
+        let kept = match lifecycle.get(&key) {
+            Ok(_) => lifecycle
+                .set_provider_session_id(&key, Some(provider_session_id.to_string()))
+                .map(|_| ()),
+            Err(_) => lifecycle
+                .register(AgentRegistration {
+                    key: key.clone(),
+                    provider_id: provider.to_string(),
+                    provider_session_id: Some(provider_session_id.to_string()),
+                    resumable: manifest.supports_capability(
+                        crate::agent_fleet::AgentMode::Cli,
+                        ProviderCapability::Resume,
+                    ),
+                    now_ms: now_millis(),
+                })
+                .map(|_| ()),
+        };
+        kept.map_err(|error| failure(error.to_string()))?;
+        app.db
+            .set_cli_provider(session_id, provider)
+            .map_err(|error| failure(error.to_string()))?;
+        persist_agent_runtime(app, &key).map_err(|error| failure(error.to_string()))?;
+    }
+    let client = service_client().map_err(|(_, message)| failure(message))?;
+    let on_data: crate::terminal::TerminalDataListener = Arc::new(|_, _| {});
+    let on_exit: crate::terminal::TerminalExitListener = Arc::new(|_, _| {});
+    app.agent_runtime
+        .resume_cli(
+            &key,
+            cwd,
+            client.clone(),
+            120,
+            32,
+            &extra,
+            on_data,
+            on_exit,
+            now_millis(),
+        )
+        .map_err(|error| failure(error.to_string()))?;
+    launched(app, &key, &client);
+    Ok(())
+}
+
+/// `--model` and the effort flags of a launch.
+fn model_args(provider: &str, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    let mut extra: Vec<String> = Vec::new();
+    if let Some(model) = model {
+        extra.extend(["--model".into(), model.to_string()]);
+    }
+    if let Some(effort) = effort {
+        // Checked against the harness's own levels when it was asked for; checked again here.
+        if sub_sessions::check_effort(provider, effort).is_ok() {
+            extra.extend(sub_sessions::effort_args(provider, effort));
+        }
+    }
+    extra
+}
+
+/// The native bridge's arguments (`fresh`: a new conversation's bridge files).
+fn bridge_args(key: &AgentKey, provider: &str, fresh: bool) -> anyhow::Result<Vec<String>> {
+    let paths = crate::native_ui::prepare(key, provider, fresh)?;
+    if provider == "codex" {
+        return Ok(Vec::new());
+    }
+    let flag = if provider == "claude" {
+        "--settings"
+    } else {
+        "--extension"
+    };
+    Ok(vec![
+        flag.into(),
+        paths.extension.to_string_lossy().into_owned(),
+    ])
+}
+
+/// After a launch or a resume nobody views: the launcher lets go, the chat is observed and the
+/// session is listed.
+fn launched(app: &AppState, key: &AgentKey, client: &ClientIdentity) {
+    let session_id = key.session_id.as_str();
     // Nobody views a child; the agent keeps running in perchd without the launcher.
-    let _ = app.agent_runtime.detach(&key, &client);
+    let _ = app.agent_runtime.detach(key, client);
     if let Err(error) = native_ui::observe(app, key.clone()) {
         tracing::warn!(%error, "native UI observation unavailable for a sub-session");
     }
-    if let Err(error) = app.db.mark_cli_activity(&row.child_session_id) {
+    if let Err(error) = app.db.mark_cli_activity(session_id) {
         tracing::warn!(%error, "could not make a sub-session visible");
     } else {
         app.cli_active_sessions
             .lock()
             .unwrap()
-            .insert(row.child_session_id.clone());
+            .insert(session_id.to_string());
     }
-    if let Err(error) = persist_agent_runtime(app, &key) {
+    if let Err(error) = persist_agent_runtime(app, key) {
         tracing::warn!(%error, "could not checkpoint a sub-session");
     }
-    notify_session_updated(app, &row.child_session_id);
-    Ok(())
+    notify_session_updated(app, session_id);
 }
 
 /// A member's report, always a claim: its own `perch report` of the latest turn, else (for a child
@@ -1856,6 +2110,223 @@ pub(super) mod tests {
         assert!(db.get_session("child-two").unwrap().is_none());
         assert!(db.sub_session("child-two").unwrap().is_none());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A lead whose agent exits on its own while a process it started still runs in its group keeps its children
+    /// until that process ends too; a later state of the lead makes that exit decide nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lead_that_exits_on_its_own_keeps_its_children_until_its_group_is_gone() {
+        let root = std::env::temp_dir().join(format!("perch-sub-exit-{}", Uuid::new_v4()));
+        let nest = root.join("nest");
+        std::fs::create_dir_all(&nest).unwrap();
+        let (address, db) = boot(&root).await;
+        let app = crate::server::booted_state(address);
+        let (workspace, _) = lead_with_child(&db, &nest, SubState::Running);
+        let key = AgentKey::new(&workspace.id, "lead", "claude").unwrap();
+        let lifecycle = app.agent_runtime.lifecycle();
+        lifecycle
+            .register(AgentRegistration {
+                key: key.clone(),
+                provider_id: "claude".into(),
+                provider_session_id: None,
+                resumable: false,
+                now_ms: 1,
+            })
+            .unwrap();
+        lifecycle
+            .signal(&key, crate::agent_fleet::ProviderSignal::Started, 2)
+            .unwrap();
+        let terminal = crate::agent_runtime::terminal_key(&key);
+        // The helper ignores the hangup from before it is forked (so it cannot die of the leader's exit first)
+        // and ends only once the test writes `release`.
+        let release = root.join("release");
+        crate::daemon::client()
+            .unwrap()
+            .create(
+                &terminal,
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    format!(
+                        "trap '' HUP; (while [ ! -e '{}' ]; do sleep 0.05; done) & exit 0",
+                        release.display()
+                    ),
+                ],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        let exit = lifecycle
+            .signal(
+                &key,
+                crate::agent_fleet::ProviderSignal::ProcessExited { code: Some(0) },
+                3,
+            )
+            .unwrap();
+        let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            panic!("{what} did not happen");
+        };
+        wait_for("the leader exits", &|| {
+            crate::daemon::client()
+                .unwrap()
+                .session(&terminal)
+                .ok()
+                .flatten()
+                .is_some_and(|info| !info.alive)
+                || crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Alive
+        });
+        assert_eq!(
+            promote_after_exit(&app, &key, exit.sequence),
+            AfterExit::Wait
+        );
+        assert_eq!(
+            promote_after_exit(&app, &key, exit.sequence - 1),
+            AfterExit::Superseded,
+            "an older exit decides nothing"
+        );
+        assert!(
+            db.sub_session("child").unwrap().is_some(),
+            "still its child"
+        );
+        // The helper ends: the children are freed (here, or by the core's own look at that exit).
+        std::fs::write(&release, "").unwrap();
+        wait_for("the children are freed", &|| {
+            let _ = promote_after_exit(&app, &key, exit.sequence);
+            db.sub_session("child").unwrap().is_none()
+        });
+        crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A lead's natural-exit worker and a launch replacing its record hold the same lock, whichever comes first: a launch
+    /// that came first leaves that exit nothing to decide (its Start promoted the children before: `bots::start_with`),
+    /// and a worker that came first promotes them before the launch (told apart by its provider session, not by a
+    /// sequence that each registration counts from zero).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lead_exit_promotes_its_children_before_a_new_launch_in_either_order() {
+        let root = std::env::temp_dir().join(format!("perch-sub-exit-order-{}", Uuid::new_v4()));
+        let nest = root.join("nest");
+        std::fs::create_dir_all(&nest).unwrap();
+        let (address, db) = boot(&root).await;
+        let app = crate::server::booted_state(address);
+        let (workspace, _) = lead_with_child(&db, &nest, SubState::Running);
+        let key = AgentKey::new(&workspace.id, "lead", "claude").unwrap();
+        let lifecycle = app.agent_runtime.lifecycle();
+        let run = |launch: &str| {
+            let _ = lifecycle.remove(&key);
+            lifecycle
+                .register(AgentRegistration {
+                    key: key.clone(),
+                    provider_id: "claude".into(),
+                    provider_session_id: Some(launch.into()),
+                    resumable: false,
+                    now_ms: 1,
+                })
+                .unwrap();
+            lifecycle
+                .signal(&key, crate::agent_fleet::ProviderSignal::Started, 2)
+                .unwrap();
+        };
+        let exit = || {
+            lifecycle
+                .signal(
+                    &key,
+                    crate::agent_fleet::ProviderSignal::ProcessExited { code: Some(0) },
+                    3,
+                )
+                .unwrap()
+                .sequence
+        };
+        let launch_of = || lifecycle.get(&key).unwrap().provider_session_id;
+        let terminal = crate::agent_runtime::terminal_key(&key);
+        let release = root.join("release");
+        run("first");
+        crate::daemon::client()
+            .unwrap()
+            .create(
+                &terminal,
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    format!(
+                        "trap '' HUP; (while [ ! -e '{}' ]; do sleep 0.05; done) & exit 0",
+                        release.display()
+                    ),
+                ],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        let first = exit();
+        let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            panic!("{what} did not happen");
+        };
+        wait_for("the helper is seen", &|| {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Alive
+        });
+        assert_eq!(
+            promote_after_exit(&app, &key, first),
+            AfterExit::Wait,
+            "the worker waits"
+        );
+        std::fs::write(&release, "").unwrap();
+        wait_for("the group is gone", &|| {
+            crate::daemon::group_state(&terminal) == crate::daemon::RuntimeState::Exited
+        });
+
+        // A Start wins the lock before the worker looks again.
+        crate::server::bots::replacing_launch(&app, || run("second"));
+        assert_eq!(launch_of().as_deref(), Some("second"));
+        assert_eq!(promote_after_exit(&app, &key, first), AfterExit::Superseded);
+
+        // The worker comes first: it promotes, and the Start after it finds nothing to take.
+        let lead = db.issue_in_current_run(&key).unwrap();
+        let cwd = nest.to_string_lossy().into_owned();
+        let Reserved::New(_) = db
+            .reserve_sub_session(&crate::db::SubSessionSpec {
+                child_session_id: "child-two",
+                parent_session_id: "lead",
+                parent_incarnation: &lead.incarnation,
+                workspace: &workspace,
+                cwd: &cwd,
+                provider_id: "codex",
+                model: None,
+                spawn_key: "k2",
+                task: "fix the lexer",
+            })
+            .unwrap()
+        else {
+            panic!("the second child should have been recorded");
+        };
+        db.move_sub_session("child-two", &[SubState::Starting], SubState::Running)
+            .unwrap();
+        let second = exit();
+        assert_eq!(
+            second, first,
+            "each registration counts its own transitions"
+        );
+        assert_eq!(promote_after_exit(&app, &key, second), AfterExit::Promoted);
+        assert!(db.sub_session("child-two").unwrap().is_none());
+        crate::server::bots::replacing_launch(&app, || run("third"));
+        assert_eq!(launch_of().as_deref(), Some("third"));
+        crate::daemon::terminate(&terminal);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A lead closed with "Keep them as sessions" (or one that exits on its own) frees its running

@@ -91,6 +91,8 @@ pub struct SessionListRow {
     pub parent_session_id: Option<String>,
     /// `hold` or `refuse` (`SessionSummary::inbound_mode`); `None` accepts messages.
     pub inbound_mode: Option<String>,
+    /// The bot this session is the lead of (`SessionSummary::bot_name`).
+    pub bot_name: Option<String>,
 }
 
 /// Shared `SELECT` body for [`HistoryDb::list_sessions`] and
@@ -129,7 +131,8 @@ const SESSION_LIST_ROW_SELECT: &str = "SELECT
                 s.workspace_id,
                 s.cli_provider_id,
                 s.parent_session_id,
-                s.inbound_mode
+                s.inbound_mode,
+                (SELECT name FROM bots WHERE lead_session_id = s.id LIMIT 1) AS bot_name
              FROM sessions s
              ";
 
@@ -170,6 +173,7 @@ fn session_list_row_from_row(row: &rusqlite::Row) -> rusqlite::Result<SessionLis
         cli_provider_id: row.get(11)?,
         parent_session_id: row.get(12)?,
         inbound_mode: row.get(13)?,
+        bot_name: row.get(14)?,
     })
 }
 
@@ -441,17 +445,21 @@ impl HistoryDb {
     /// Permanently remove a session and all of its persisted messages. Callers
     /// are responsible for tearing down any in-memory runtime/PTY state first.
     pub fn delete_session(&self, id: &str) -> anyhow::Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let conn = conn.transaction()?;
         conn.execute("DELETE FROM messages WHERE session_id = ?1", params![id])?;
         Self::delete_session_instructions_locked(&conn, id)?;
         Self::delete_agent_identities_locked(&conn, id)?;
         Self::delete_agent_launchers_locked(&conn, id)?;
         Self::delete_sub_sessions_locked(&conn, id)?;
+        // Before its mail goes: a bot's message that certainly never reached it is new again.
+        Self::return_undelivered_bot_events_locked(&conn, id)?;
         Self::delete_agent_mail_locked(&conn, id)?;
         Self::delete_agent_runs_locked(&conn, id)?;
         Self::delete_suggestions_locked(&conn, id)?;
         Self::delete_summary_locked(&conn, id)?;
         conn.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        conn.commit()?;
         Ok(())
     }
 

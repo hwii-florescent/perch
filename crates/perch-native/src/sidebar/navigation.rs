@@ -147,6 +147,9 @@ pub struct SessionInfo {
     pub workspace_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// The bot this session is the lead of (`SessionSummary::bot_name`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     /// `AgentState`: blocked, working, done or idle.
@@ -245,6 +248,8 @@ pub struct Navigation {
     pub reorderable: bool,
     pub projects: Vec<ProjectInfo>,
     pub quickchat: Option<ProjectInfo>,
+    /// The Bots group: one row per bot, its lead, by the bot's name (the web's `bots`).
+    pub bots: Vec<SessionInfo>,
     pub sessions: Vec<SessionInfo>,
     pub status: Vec<StatusGroup>,
     pub needs_you: usize,
@@ -402,6 +407,11 @@ fn workspaces_for_project<'a>(
             .then_with(|| b.updated_at.cmp(&a.updated_at))
     });
     all
+}
+
+/// A bot's lead (`SessionSummary::bot_name`, not a sub-session): a row of the Bots group.
+fn is_bot_lead(session: &SessionSummary) -> bool {
+    session.bot_name.is_some() && session.parent_session_id.is_none()
 }
 
 /// The id the Quickchat section has on `host_id` before the core has made its project.
@@ -844,6 +854,7 @@ impl<'a> Builder<'a> {
             workspace_id: session.workspace_id.clone(),
             workspace_label: self.workspace_label(session),
             parent_id: session.parent_session_id.clone(),
+            bot: session.bot_name.clone(),
             provider: provider_of(session).map(str::to_string),
             state: dot_word(dot(session)),
             section: section_key(section),
@@ -1176,11 +1187,15 @@ impl<'a> Builder<'a> {
             .chain(quickchat.as_ref())
             .collect();
         let known: HashSet<&str> = in_order.iter().map(|p| p.id.as_str()).collect();
+        // A bot's lead outside every listed Project (its home's Project is listed to no one) is under Bots.
         let by_project = |list: &[&SessionSummary]| -> Vec<StatusProject> {
             let groups = in_order
                 .iter()
                 .map(|p| (p.id.clone(), p.name.clone(), Some((*p).clone())))
-                .chain([("other".to_string(), "Other".to_string(), None)]);
+                .chain([
+                    ("bots".to_string(), "Bots".to_string(), None),
+                    ("other".to_string(), "Other".to_string(), None),
+                ]);
             groups
                 .filter_map(|(id, name, project)| {
                     let rows: Vec<SessionInfo> = list
@@ -1190,7 +1205,7 @@ impl<'a> Builder<'a> {
                                 .project_id
                                 .as_deref()
                                 .filter(|p| known.contains(p))
-                                .unwrap_or("other");
+                                .unwrap_or(if is_bot_lead(s) { "bots" } else { "other" });
                             group == id
                         })
                         .map(|s| self.info(s))
@@ -1252,6 +1267,13 @@ impl<'a> Builder<'a> {
             }]
         };
 
+        // The Bots group: every bot's lead on this computer, whatever the terminal filter says, by the bot's name.
+        let mut bots: Vec<&SessionSummary> = store
+            .sessions
+            .iter()
+            .filter(|s| s.host_id == host_id && is_bot_lead(s))
+            .collect();
+        bots.sort_by(|a, b| a.bot_name.cmp(&b.bot_name));
         let snapshot = store.snapshots.get(host_id);
         let can_reorder = self.reachable
             && (host_id != LOCAL || store.hostname.is_some())
@@ -1270,6 +1292,7 @@ impl<'a> Builder<'a> {
             reorderable: can_reorder && !self.view.sort_by_attention,
             projects,
             quickchat,
+            bots: bots.iter().map(|s| self.info(s)).collect(),
             sessions: host_sessions.iter().map(|s| self.info(s)).collect(),
             needs_you: if self.reachable {
                 group(Attention::NeedsYou).len()
@@ -1502,6 +1525,51 @@ mod tests {
             ..View::default()
         };
         assert!(folders(&shown)[1].1, "the shown session's folder");
+    }
+
+    /// As the web's sidebar test: a bot's lead is one row of the Bots group, by name, terminal or not, and by status
+    /// a lead outside every listed Project is under Bots, not Other; its sub-session is not a row there.
+    #[test]
+    fn a_bots_lead_is_one_row_of_the_bots_group_by_name() {
+        let bot = |id: &str, name: &str, parent: Option<&str>, provider: &str| -> SessionSummary {
+            serde_json::from_value(json!({
+                "id": id, "title": id, "cwd": "/h", "createdAt": 1, "status": "idle", "hostId": LOCAL,
+                "cliProviderId": provider, "projectId": "bots", "botName": name, "parentSessionId": parent,
+            }))
+            .unwrap()
+        };
+        let store = Store {
+            sessions: vec![
+                bot("zed", "Zed", None, "claude"),
+                bot("ann", "Ann", None, "terminal"),
+                bot("job", "Ann", Some("ann"), "claude"),
+                session("plain", LOCAL, "/a", 1),
+            ],
+            ..Store::default()
+        };
+        let nav = navigation(&store, &View::default());
+        let ids: Vec<&str> = nav.bots.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["ann", "zed"]);
+        let by_status: Vec<(String, Vec<String>)> = nav
+            .status
+            .iter()
+            .flat_map(|g| g.projects.iter())
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    p.sessions.iter().map(|s| s.id.clone()).collect(),
+                )
+            })
+            .collect();
+        assert!(
+            by_status
+                .iter()
+                .any(|(id, rows)| id == "bots" && rows.contains(&"zed".to_string())),
+            "{by_status:?}"
+        );
+        assert!(!by_status
+            .iter()
+            .any(|(id, rows)| id == "other" && rows.contains(&"zed".to_string())));
     }
 
     fn workspace(id: &str, path: &str) -> WorkspaceSummary {

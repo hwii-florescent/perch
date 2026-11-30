@@ -16,12 +16,7 @@ fn main() -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn serve() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("perch_core=info".parse()?),
-        )
-        .init();
+    perch_core::boot::init_logging();
 
     // The local UI credential (a launcher may choose it in PERCH_LOCAL_TOKEN): read first, and
     // removed from the environment before any child can inherit it.

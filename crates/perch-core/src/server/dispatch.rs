@@ -235,7 +235,15 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
         ClientMessage::InboundGet {
             request_id,
             session_id,
-        } => super::inbound::handle_get(state, request_id, session_id),
+            bots,
+        } => {
+            // A bot's posts only for a request or a connection that opted in under `bots.v1`.
+            let bots = bots
+                || state
+                    .bots_subscribed
+                    .load(std::sync::atomic::Ordering::Relaxed);
+            super::inbound::handle_get(state, request_id, session_id, bots)
+        }
         ClientMessage::InboundAct {
             request_id,
             session_id,
@@ -243,8 +251,20 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             mode,
             message_id,
             generation,
+            post_id,
+            text,
         } => super::inbound::handle_act(
-            state, request_id, session_id, action, mode, message_id, generation,
+            state,
+            request_id,
+            session_id,
+            action,
+            mode,
+            super::inbound::ActOn {
+                message_id,
+                post_id,
+                text,
+            },
+            generation,
         ),
         ClientMessage::SuggestionsGet {
             request_id,
@@ -290,6 +310,44 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             generation,
             text,
         ),
+        ClientMessage::BotsList { request_id } => {
+            // Asking for bots opts this connection in to `bots.changed`.
+            state
+                .bots_subscribed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            super::bots::handle_list(state, request_id)
+        }
+        ClientMessage::BotsSave { request_id, bot } => {
+            super::bots::handle_save(state, request_id, bot)
+        }
+        ClientMessage::BotsSecretSet {
+            request_id,
+            bot_id,
+            source,
+            slot,
+            value,
+        } => super::bots::handle_secret_set(state, request_id, bot_id, source, slot, value),
+        ClientMessage::BotsHomeImport {
+            request_id,
+            bot_id,
+            file,
+            text,
+        } => super::bots::handle_home_import(state, request_id, bot_id, file, text),
+        ClientMessage::BotsStart { request_id, bot_id } => {
+            super::bots::handle_start(state, request_id, bot_id)
+        }
+        ClientMessage::BotsStop {
+            request_id,
+            bot_id,
+            stop_sub_sessions,
+            sub_sessions,
+        } => super::bots::handle_stop(state, request_id, bot_id, stop_sub_sessions, sub_sessions),
+        ClientMessage::BotsDelete {
+            request_id,
+            bot_id,
+            stop_sub_sessions,
+            sub_sessions,
+        } => super::bots::handle_delete(state, request_id, bot_id, stop_sub_sessions, sub_sessions),
         ClientMessage::InstructionsGet {
             request_id,
             scope,

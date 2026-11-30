@@ -320,7 +320,7 @@ it("lists the sections by how often they are used, finds Keyboard and Hosts rows
   };
   try {
     await act(async () => root.render(<SettingsPage />));
-    expect(ids()).toEqual(["general", "appearance", "terminal", "keyboard", "notifications", "agents", "sub-sessions", "hosts", "devices", "mods"]);
+    expect(ids()).toEqual(["general", "appearance", "terminal", "keyboard", "notifications", "agents", "bots", "sub-sessions", "hosts", "devices", "mods"]);
     expect(host.querySelector('[data-testid="settings-nav-hosts"]')!.textContent).toBe("Hosts");
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="settings-nav-notifications"]')!.click());
     expect(host.querySelector('[data-testid="settings-maxLiveSubSessions"]')).toBeNull();

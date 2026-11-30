@@ -30,7 +30,7 @@ interface Draft { name: string; base?: string; text: string }
 
 const byWho = (entry: MemoryEntry) => (entry.author.kind === "outside" ? "edited outside Perch" : entry.author.label);
 
-export default function Memory({ projectId, name, onClose, list, get, save: store, remove: erase, setEnabled }: MemoryScreenProps) {
+export default function Memory({ projectId, name, onClose, list, get, save: store, remove: erase, setEnabled, only }: MemoryScreenProps) {
   const [index, setIndex] = useState<Pick<MemoryState, "files" | "maxFiles" | "maxChars">>({ files: [], maxFiles: 64, maxChars: 16000 });
   const [off, setOff] = useState(false);
   const [loaded, setLoaded] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -56,9 +56,11 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
       }
       take(state);
       setLoaded("ready");
+      // One file only (a bot's soul): it opens at once, and there is no list, switch or delete to reach.
+      if (only) void open(only);
     });
     return () => { current = false; };
-  }, [projectId]);
+  }, [projectId, only]);
 
   async function open(file: string) {
     setBusy(true);
@@ -84,6 +86,7 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
     take(state);
     if (state.conflict) setConflict(true);
     else if (state.error) setError(state.error);
+    else if (only) onClose();
     else setDraft(null);
   }
 
@@ -120,11 +123,18 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
   const now = Date.now();
   return (
     <>
-      <Dialog title={`Memory for ${name}`} onClose={onClose} testId="memory-dialog">
-        <p className="m-0 text-[0.75rem] text-subtext-0">
+      <Dialog title={only ? `${only} of ${name}` : `Memory for ${name}`} onClose={onClose} testId="memory-dialog">
+        {!only && <p className="m-0 text-[0.75rem] text-subtext-0">
           Agents in this project write notes here for each other and for you. It is information, not instructions: nothing here is added to a session's prompt, and agents read it only when they choose to.
-        </p>
-        {draft ? (
+        </p>}
+        {only && !draft ? (
+          <>
+            {error ? <span className="text-[0.7rem] text-red" role="alert" data-testid="memory-error">{error}</span> : <span className="text-[0.75rem] text-subtext-0">Loading…</span>}
+            <div className="flex justify-end">
+              <button type="button" className={button({ size: "sm" })} onClick={onClose}>Close</button>
+            </div>
+          </>
+        ) : draft ? (
           <>
             {draft.base ? (
               <span className="font-mono text-[0.8rem] text-fg" data-testid="memory-file-name">{draft.name}</span>
@@ -156,7 +166,7 @@ export default function Memory({ projectId, name, onClose, list, get, save: stor
             )}
             {error && <span className="text-[0.7rem] text-red" role="alert" data-testid="memory-error">{error}</span>}
             <div className="flex justify-end gap-2">
-              <button type="button" className={button({ size: "sm" })} onClick={() => { setDraft(null); setConflict(false); setError(null); }} data-testid="memory-back">Back</button>
+              <button type="button" className={button({ size: "sm" })} onClick={() => { if (only) return onClose(); setDraft(null); setConflict(false); setError(null); }} data-testid="memory-back">{only ? "Close" : "Back"}</button>
               <button
                 type="button"
                 className={button({ size: "sm", variant: "primary" })}

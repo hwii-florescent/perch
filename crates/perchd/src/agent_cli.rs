@@ -216,6 +216,19 @@ fn environment_from(read: impl Fn(&str) -> Option<String>) -> Result<Environment
     }
 }
 
+/// The routes of a request that names a job's Project: a core that does not know `--project` has none of
+/// them, so it refuses such a request rather than starting the job in the lead's own Project.
+const PROJECT_ROUTES: &str = "v2/";
+
+/// `route` for a spawn or suggest request, by whether it names a Project.
+fn job_route(route: &str, names_a_project: bool) -> String {
+    if names_a_project {
+        format!("{PROJECT_ROUTES}{route}")
+    } else {
+        route.to_string()
+    }
+}
+
 /// Ask the core as this agent. The core's own refusal text is what the agent should read.
 fn ask(route: &str, extra: Value) -> Result<Value, String> {
     let env = environment()?;
@@ -228,10 +241,34 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
     if status == 200 {
         return Ok(answer);
     }
+    if status == 404 && route.starts_with(PROJECT_ROUTES) {
+        return Err(
+            "this Perch is older than --project, so nothing was started or suggested: update Perch, or leave --project out"
+                .into(),
+        );
+    }
     Err(answer["error"]
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| format!("the Perch core refused the request (status {status})")))
+}
+
+/// `perch projects`: the Projects a job can run in, one a line.
+fn projects(json_output: bool) -> Result<(), String> {
+    let answer = ask("projects", json!({}))?;
+    if json_output {
+        println!("{answer}");
+        return Ok(());
+    }
+    let listed = answer["projects"].as_array().cloned().unwrap_or_default();
+    if listed.is_empty() {
+        println!("No Projects on this computer.");
+    }
+    for project in listed {
+        let text = |key: &str| project[key].as_str().unwrap_or_default().to_string();
+        println!("{}  {}  {}", text("name"), text("id"), text("path"));
+    }
+    Ok(())
 }
 
 fn whoami(json_output: bool) -> Result<(), String> {
@@ -353,10 +390,11 @@ struct SpawnArgs {
     name: Option<String>,
     key: Option<String>,
     worktree: bool,
+    project: Option<String>,
     quiet_after: Option<u64>,
 }
 
-const SPAWN_USAGE: &str = "usage: perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>";
+const SPAWN_USAGE: &str = "usage: perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text>";
 
 /// `--quiet-after`'s minutes, as the text of a number.
 fn quiet_minutes(text: &str, usage: &str) -> Result<u64, String> {
@@ -388,6 +426,7 @@ fn parse_spawn(args: &[String]) -> Result<SpawnArgs, String> {
         name: None,
         key: None,
         worktree: false,
+        project: None,
         quiet_after: None,
     };
     let mut words = args.iter().peekable();
@@ -405,6 +444,7 @@ fn parse_spawn(args: &[String]) -> Result<SpawnArgs, String> {
             "--key" => parsed.key = Some(value("--key")?),
             "--name" => parsed.name = Some(name_words(&mut words, SPAWN_USAGE)?),
             "--worktree" => parsed.worktree = true,
+            "--project" => parsed.project = Some(project_name(value("--project")?, SPAWN_USAGE)?),
             "--quiet-after" => {
                 parsed.quiet_after = Some(quiet_minutes(&value("--quiet-after")?, SPAWN_USAGE)?);
             }
@@ -432,7 +472,7 @@ fn spawn(args: &[String]) -> Result<(), String> {
         None => fresh_key()?,
     };
     let answer = ask(
-        "spawn",
+        &job_route("spawn", parsed.project.is_some()),
         json!({
             "agent": parsed.agent,
             "model": parsed.model,
@@ -441,6 +481,7 @@ fn spawn(args: &[String]) -> Result<(), String> {
             "name": parsed.name,
             "key": key,
             "worktree": parsed.worktree,
+            "project": parsed.project,
             "quietAfter": parsed.quiet_after,
         }),
     )?;
@@ -472,14 +513,23 @@ struct SuggestedTask {
     model: Option<String>,
     effort: Option<String>,
     worktree: bool,
+    project: Option<String>,
     quiet_after: Option<u64>,
     task: String,
 }
 
 const SUGGEST_USAGE: &str =
     "usage: perch suggest [--agent <claude|codex|pi|omp>] [--model <name>] [--effort <level>] \
-     [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text> \
+     [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text> \
      [more options and --task <text> for each further task]";
+
+/// A `--project` value: a Project's name or id, never empty (which would mean no Project at all).
+fn project_name(value: String, usage: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err(format!("--project needs a Project's name or id. {usage}"));
+    }
+    Ok(value)
+}
 
 /// The option words that end a task's text on a suggest line. A task that has to contain one of them
 /// as a word of its own is passed as one quoted argument.
@@ -492,6 +542,7 @@ fn is_suggest_word(word: &str) -> bool {
             | "--effort"
             | "--name"
             | "--worktree"
+            | "--project"
             | "--quiet-after"
             | "--key"
     )
@@ -504,10 +555,11 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
     };
     let (mut agent, mut model, mut effort, mut name, mut worktree, mut quiet_after) =
         (None, None, None, None, false, None);
+    let mut project = None;
     let mut words = args.iter().peekable();
     while let Some(word) = words.next() {
         match word.as_str() {
-            "--agent" | "--model" | "--effort" | "--quiet-after" | "--key" => {
+            "--agent" | "--model" | "--effort" | "--project" | "--quiet-after" | "--key" => {
                 let name = word.as_str();
                 let value = words
                     .next()
@@ -517,6 +569,7 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
                     "--agent" => agent = Some(value),
                     "--model" => model = Some(value),
                     "--effort" => effort = Some(value),
+                    "--project" => project = Some(project_name(value, SUGGEST_USAGE)?),
                     "--quiet-after" => quiet_after = Some(quiet_minutes(&value, SUGGEST_USAGE)?),
                     _ => parsed.key = Some(value),
                 }
@@ -540,6 +593,7 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
                     model: model.take(),
                     effort: effort.take(),
                     worktree: std::mem::take(&mut worktree),
+                    project: project.take(),
                     quiet_after: quiet_after.take(),
                     task,
                 });
@@ -552,10 +606,11 @@ fn parse_suggest(args: &[String]) -> Result<SuggestArgs, String> {
         || effort.is_some()
         || name.is_some()
         || worktree
+        || project.is_some()
         || quiet_after.is_some()
     {
         return Err(format!(
-            "put --agent, --model, --effort, --name, --worktree and --quiet-after before the --task they belong to. {SUGGEST_USAGE}"
+            "put --agent, --model, --effort, --name, --worktree, --project and --quiet-after before the --task they belong to. {SUGGEST_USAGE}"
         ));
     }
     if parsed.suggestions.is_empty() {
@@ -597,11 +652,16 @@ fn suggest(args: &[String]) -> Result<(), String> {
                 "model": task.model,
                 "effort": task.effort,
                 "worktree": task.worktree,
+                "project": task.project,
                 "quietAfter": task.quiet_after,
             })
         })
         .collect();
-    let answer = ask("suggest", json!({ "suggestions": suggestions, "key": key }))?;
+    let route = job_route(
+        "suggest",
+        parsed.suggestions.iter().any(|task| task.project.is_some()),
+    );
+    let answer = ask(&route, json!({ "suggestions": suggestions, "key": key }))?;
     println!("{}", render_suggested(&answer));
     Ok(())
 }
@@ -727,7 +787,17 @@ fn render_suggestions(answer: &Value) -> String {
     let mut text = String::new();
     for item in items {
         let field = |name: &str| item[name].as_str().unwrap_or("");
-        text += &format!("{}  {}  {}\n", field("id"), field("agent"), field("task"));
+        // A bot's job names the Project it would run in before its task.
+        let project = item["project"]
+            .as_str()
+            .map(|project| format!("in {project}  "))
+            .unwrap_or_default();
+        text += &format!(
+            "{}  {}  {project}{}\n",
+            field("id"),
+            field("agent"),
+            field("task")
+        );
     }
     text + "\nTo start one, a person types `perch start <id>` (or `perch start all`) in this \
             terminal, as `!perch start <id>` in Claude or Pi; `perch dismiss <id>` drops one. \
@@ -1275,6 +1345,57 @@ fn exec(args: &[String]) -> Result<(), String> {
         Some(code) => std::process::exit(i32::try_from(code).unwrap_or(1)),
         None => Err("the program was stopped by a signal".into()),
     }
+}
+
+const REPLY_USAGE: &str = "usage: perch reply [--file <path>] <text>";
+
+/// What `perch reply` was asked: the text, and the file as an absolute path.
+fn parse_reply(args: &[String]) -> Result<(Option<String>, String), String> {
+    let mut file = None;
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--file" if file.is_none() => {
+                let path = rest.next().ok_or(REPLY_USAGE)?;
+                let path = std::fs::canonicalize(path)
+                    .map_err(|_| format!("there is no file at {path}"))?;
+                file = Some(path.display().to_string());
+            }
+            _ => words.push(word.clone()),
+        }
+    }
+    Ok((file, words.join(" ")))
+}
+
+fn reply(args: &[String]) -> Result<(), String> {
+    let (file, mut text) = parse_reply(args)?;
+    if text.trim().is_empty() && !std::io::stdin().is_terminal() {
+        let mut limited = String::new();
+        std::io::stdin()
+            .take(64 * 1024 + 1)
+            .read_to_string(&mut limited)
+            .map_err(|_| "could not read the reply from standard input".to_string())?;
+        text = limited;
+    }
+    if text.trim().is_empty() {
+        return Err(format!("a reply needs text. {REPLY_USAGE}"));
+    }
+    let answer = ask("reply", json!({ "text": text.trim(), "file": file }))?;
+    let id = answer["id"].as_str().unwrap_or_default();
+    let reason = answer["reason"].as_str().unwrap_or_default();
+    println!(
+        "reply {id}: {}",
+        match answer["state"].as_str().unwrap_or_default() {
+            "posted" => "posted".to_string(),
+            "held" => "held for the person to post, edit or discard".into(),
+            "unconfirmed" =>
+                format!("sent but not confirmed ({reason}); it will not be sent again"),
+            "failed" => format!("not posted: {reason}"),
+            other => other.to_string(),
+        }
+    );
+    Ok(())
 }
 
 fn cancel(args: &[String]) -> Result<(), String> {
@@ -1895,6 +2016,15 @@ fn launch(args: &[String]) -> Result<(), String> {
     Err(format!("could not start {program}: {}", command.exec()))
 }
 
+/// The guide as `whoami` says this session may use it: `perch reply` only for a bot's session or one
+/// of its sub-sessions (`"bot": true`).
+fn for_this_session(text: String, whoami: Option<&Value>) -> String {
+    match whoami.and_then(|answer| answer["bot"].as_bool()) {
+        Some(true) => text,
+        _ => crate::guide::without_reply(&text),
+    }
+}
+
 /// `perch guide [topic]`: the core, or one topic.
 fn guide(args: &[String]) -> Result<(), String> {
     let json_output = args.iter().any(|arg| arg == "--json");
@@ -1909,6 +2039,7 @@ fn guide(args: &[String]) -> Result<(), String> {
     // Inside a session the paths of its run's notes folder and its Project's memory folder
     // follow. Outside one, or with no core to answer, the guide is the text alone.
     let paths = ask("whoami", json!({})).ok();
+    let text = for_this_session(text, paths.as_ref());
     if json_output {
         let mut out = json!({ "topic": topic, "text": text });
         if let Some(answer) = &paths {
@@ -1934,6 +2065,35 @@ fn guide(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Every agent verb [`run`] takes: the `perch` binary dispatches exactly these to it, so a verb added
+/// here is reachable from the shipped command (`bin/perch.rs`).
+pub const VERBS: [&str; 24] = [
+    "whoami",
+    "projects",
+    "report",
+    "guide",
+    "spawn",
+    "suggest",
+    "suggestions",
+    "start",
+    "dismiss",
+    "read",
+    "search",
+    "open",
+    "list",
+    "stop",
+    "send",
+    "inbox",
+    "cancel",
+    "reply",
+    "steer",
+    "interrupt",
+    "memory",
+    "mod",
+    "exec",
+    "__launch",
+];
+
 /// Run an agent verb. `Err` is the line to print after `perch: `.
 pub fn run(command: &str, args: &[String]) -> Result<(), String> {
     if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
@@ -1946,12 +2106,16 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
         };
     }
     if command == "guide" && args.iter().any(|arg| arg == "--short") {
-        print!("{}", short_guide());
+        print!(
+            "{}",
+            for_this_session(short_guide(), ask("whoami", json!({})).ok().as_ref())
+        );
         return Ok(());
     }
     match command {
         "__launch" => launch(args),
         "whoami" => whoami(args.iter().any(|arg| arg == "--json")),
+        "projects" => projects(args.iter().any(|arg| arg == "--json")),
         "report" => report(args),
         "spawn" => spawn(args),
         "suggest" => suggest(args),
@@ -1965,6 +2129,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
         "send" => send(args),
         "inbox" => inbox(args.iter().any(|arg| arg == "--json")),
         "cancel" => cancel(args),
+        "reply" => reply(args),
         "steer" => steer(args),
         "exec" => exec(args),
         "interrupt" => interrupt(args),
@@ -2091,6 +2256,7 @@ mod tests {
         let short = short_guide();
         for verb in [
             "whoami",
+            "projects",
             "report",
             "spawn",
             "suggest",
@@ -2104,6 +2270,7 @@ mod tests {
             "send",
             "inbox",
             "cancel",
+            "reply",
             "steer",
             "interrupt",
             "open",
@@ -2261,9 +2428,16 @@ mod tests {
                 name: None,
                 key: None,
                 worktree: true,
+                project: None,
                 quiet_after: None,
             }
         );
+        let job = parse_spawn(&words("--agent claude --project perch --task fix it")).unwrap();
+        // An empty Project is refused, never sent as no Project (the bot's default).
+        let empty = |line: &[&str]| line.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        assert!(parse_spawn(&empty(&["--agent", "pi", "--project", " ", "--task", "x"])).is_err());
+        assert!(parse_suggest(&empty(&["--project", "", "--task", "x"])).is_err());
+        assert_eq!(job.project.as_deref(), Some("perch"));
         let long = parse_spawn(&words("--agent pi --quiet-after 45 --task refactor")).unwrap();
         assert_eq!(long.quiet_after, Some(45));
         assert!(
@@ -2323,6 +2497,20 @@ mod tests {
             ]
         );
         assert!(parse_suggest(&words("--task a --effort high"))
+            .unwrap_err()
+            .contains("before the --task"));
+        let jobs = parse_suggest(&words("--project perch --task a --task b")).unwrap();
+        let projects: Vec<_> = jobs
+            .suggestions
+            .iter()
+            .map(|t| t.project.as_deref())
+            .collect();
+        assert_eq!(
+            projects,
+            [Some("perch"), None],
+            "--project belongs to the --task after it"
+        );
+        assert!(parse_suggest(&words("--task a --project perch"))
             .unwrap_err()
             .contains("before the --task"));
         assert!(parse_suggest(&words("--quiet-after soon --task a"))
@@ -2608,6 +2796,12 @@ mod tests {
         );
         assert!(text.contains("a person types `perch start <id>`"), "{text}");
         assert!(text.contains("An agent running them is refused"), "{text}");
+        let job = render_suggestions(&json!({"suggestions": [
+            {"id": "b1", "agent": "codex", "project": "web (/src/web)", "task": "fix the build"}]}));
+        assert!(
+            job.starts_with("b1  codex  in web (/src/web)  fix the build\n"),
+            "{job}"
+        );
         assert_eq!(
             render_suggestions(&json!({"suggestions": []})),
             "no suggested task is waiting\n"
@@ -2810,5 +3004,36 @@ mod tests {
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(binary_beside(&exe), Some(cli));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reply_takes_its_file_as_an_absolute_path_and_the_rest_as_text() {
+        let dir = temp("reply");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("log.txt");
+        std::fs::write(&file, "x").unwrap();
+        let args: Vec<String> = ["done,", "--file", &file.display().to_string(), "see", "log"]
+            .iter()
+            .map(|word| word.to_string())
+            .collect();
+        let (path, text) = parse_reply(&args).unwrap();
+        assert_eq!(text, "done, see log");
+        assert_eq!(
+            path.as_deref(),
+            Some(
+                std::fs::canonicalize(&file)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .as_str()
+            )
+        );
+        assert!(parse_reply(&["--file".to_string()]).is_err());
+        assert!(
+            parse_reply(&["--file".to_string(), dir.join("none").display().to_string()])
+                .unwrap_err()
+                .contains("no file")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

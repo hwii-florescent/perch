@@ -11,6 +11,39 @@ use anyhow::Result;
 use crate::db::HistoryDb;
 use crate::server::{run, CliArgs, ServerOptions};
 
+/// Whether a log line comes from the WebSocket transport (`tungstenite`, `tokio_tungstenite`). At debug and
+/// trace it writes out each frame it reads or sends, before Perch's handler sees it, and a frame can carry
+/// a bot's token (`bots.secret.set`), so its lines are never logged.
+fn from_transport(target: &str) -> bool {
+    ["tungstenite", "tokio_tungstenite"].iter().any(|name| {
+        target
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+    })
+}
+
+/// The core's log filter: `directives` (as `RUST_LOG` spells them) with Perch's own lines at info, and
+/// never the WebSocket transport's, whatever the directives say (`from_transport`).
+pub fn log_filter<S>(directives: &str) -> impl tracing_subscriber::layer::Filter<S>
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    use tracing_subscriber::filter::{filter_fn, EnvFilter, FilterExt};
+    EnvFilter::builder()
+        .parse_lossy(directives)
+        .add_directive("perch_core=info".parse().expect("a fixed directive"))
+        .and(filter_fn(|meta| !from_transport(meta.target())))
+}
+
+/// Log to stdout through `log_filter` of `RUST_LOG`. Call once, first thing.
+pub fn init_logging() {
+    use tracing_subscriber::prelude::*;
+    let directives = std::env::var("RUST_LOG").unwrap_or_default();
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(log_filter(&directives)))
+        .init();
+}
+
 /// Remove Claude Code nesting markers from the current process environment
 /// so that any agent subprocess or PTY terminal spawned by perch does NOT
 /// inherit them. Without this, `claude` CLIs spawned inside a perch session

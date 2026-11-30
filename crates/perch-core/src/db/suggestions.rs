@@ -17,6 +17,8 @@ pub struct SuggestionRow {
     pub effort: Option<String>,
     pub quiet_after: Option<u32>,
     pub worktree: bool,
+    /// A bot's job: the Project it runs in; none: the bot's default.
+    pub project: Option<String>,
     pub state: SuggestionState,
     /// The sub-session the person started from it.
     pub child_session_id: Option<String>,
@@ -35,7 +37,7 @@ pub enum Added {
 }
 
 const COLUMNS: &str = "id, lead_session_id, card_id, position, task, agent, model, worktree,
-    state, child_session_id, reason, created_at, name, effort, quiet_after";
+    state, child_session_id, reason, created_at, name, effort, quiet_after, project_id";
 
 fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
     let state: String = row.get(8)?;
@@ -56,6 +58,7 @@ fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
         name: row.get(12)?,
         effort: row.get(13)?,
         quiet_after: row.get(14)?,
+        project: row.get(15)?,
     })
 }
 
@@ -67,11 +70,29 @@ impl HistoryDb {
         key: &str,
         items: &[Suggested],
     ) -> anyhow::Result<Added> {
+        self.add_suggestions_in(lead_session_id, key, items, None)
+    }
+
+    /// `add_suggestions` for the request the lead made in `asked_in`, the run it was authorised in: refused when
+    /// the lead is in another run by now (its conversation reset while the request waited), so a card never
+    /// lands in a run that did not ask for it.
+    pub fn add_suggestions_in(
+        &self,
+        lead_session_id: &str,
+        key: &str,
+        items: &[Suggested],
+        asked_in: Option<&str>,
+    ) -> anyhow::Result<Added> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         // A card belongs to the run that made it, and its key is unique within that run.
         let run = super::agent_runs::run_of(&tx, lead_session_id)?
             .unwrap_or_else(|| lead_session_id.to_string());
+        if asked_in.is_some_and(|asked| asked != run) {
+            return Ok(Added::Refused(
+                "This session's conversation was reset while Perch read it, so the card was not kept.".into(),
+            ));
+        }
         let key = &super::scoped_key(&run, lead_session_id, key);
         let earlier = {
             let mut stmt = tx.prepare(&format!(
@@ -102,9 +123,9 @@ impl HistoryDb {
                 "INSERT INTO suggestions
                     (id, lead_session_id, card_id, card_key, position, task, agent, model,
                      worktree, state, reason, created_at, updated_at, run_id, name, effort,
-                     quiet_after)
+                     quiet_after, project_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', '', ?10, ?10, ?11, ?12,
-                         ?13, ?14)",
+                         ?13, ?14, ?15)",
                 params![
                     uuid::Uuid::new_v4().to_string(),
                     lead_session_id,
@@ -119,7 +140,8 @@ impl HistoryDb {
                     run,
                     item.name,
                     item.effort,
-                    item.quiet_after
+                    item.quiet_after,
+                    item.project
                 ],
             )?;
         }
@@ -269,6 +291,7 @@ mod tests {
             effort: None,
             worktree: false,
             quiet_after: None,
+            project: None,
         }
     }
 

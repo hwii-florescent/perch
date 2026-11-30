@@ -1,0 +1,10 @@
+{
+  "data": {
+    "commentCreate": {
+      "success": false,
+      "comment": {
+        "id": "c-0"
+      }
+    }
+  }
+}

@@ -1,0 +1,205 @@
+{
+  "data": {
+    "viewer": {
+      "id": "u-bot",
+      "name": "Perch Bot",
+      "displayName": "perchbot",
+      "url": "https://linear.app/acme/profiles/perchbot"
+    },
+    "teams": {
+      "nodes": [
+        {
+          "id": "t-1",
+          "key": "ENG"
+        }
+      ]
+    },
+    "issues": {
+      "nodes": [
+        {
+          "id": "i-2",
+          "identifier": "ENG-2",
+          "title": "Label me",
+          "description": null,
+          "url": "https://linear.app/acme/issue/ENG-2/label-me",
+          "updatedAt": "2026-11-22T20:02:00.000Z",
+          "creator": {
+            "id": "u-zed",
+            "name": "Zed Roe",
+            "displayName": "zed"
+          },
+          "assignee": null,
+          "labels": {
+            "nodes": [
+              {
+                "name": "Perch"
+              }
+            ]
+          },
+          "history": {
+            "nodes": [
+              {
+                "actor": {
+                  "id": "u-ana",
+                  "name": "Ana Lima",
+                  "displayName": "ana"
+                },
+                "toAssigneeId": null,
+                "addedLabels": [
+                  {
+                    "name": "perch"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "i-1",
+          "identifier": "ENG-1",
+          "title": "Fix the build",
+          "description": "It fails on main.\n",
+          "url": "https://linear.app/acme/issue/ENG-1/fix-the-build",
+          "updatedAt": "2026-11-22T20:01:00.000Z",
+          "creator": {
+            "id": "u-zed",
+            "name": "Zed Roe",
+            "displayName": "zed"
+          },
+          "assignee": {
+            "id": "u-bot"
+          },
+          "labels": {
+            "nodes": []
+          },
+          "history": {
+            "nodes": [
+              {
+                "actor": {
+                  "id": "u-cy",
+                  "name": "Cy Park",
+                  "displayName": "cy"
+                },
+                "toAssigneeId": null,
+                "addedLabels": null
+              },
+              {
+                "actor": {
+                  "id": "u-ana",
+                  "name": "Ana Lima",
+                  "displayName": "ana"
+                },
+                "toAssigneeId": "u-bot",
+                "addedLabels": null
+              }
+            ]
+          }
+        },
+        {
+          "id": "i-3",
+          "identifier": "ENG-3",
+          "title": "Not for the bot",
+          "description": null,
+          "url": "https://linear.app/acme/issue/ENG-3/not-for-the-bot",
+          "updatedAt": "2026-11-22T20:03:00.000Z",
+          "creator": {
+            "id": "u-zed",
+            "name": "Zed Roe",
+            "displayName": "zed"
+          },
+          "assignee": {
+            "id": "u-cy"
+          },
+          "labels": {
+            "nodes": [
+              {
+                "name": "bug"
+              }
+            ]
+          },
+          "history": {
+            "nodes": []
+          }
+        }
+      ]
+    },
+    "comments": {
+      "nodes": [
+        {
+          "id": "c-2",
+          "body": "thanks [Perch Bot](https://linear.app/acme/profiles/perchbot), please summarise",
+          "url": "https://linear.app/acme/issue/ENG-1#comment-c2",
+          "updatedAt": "2026-11-22T20:05:00.000Z",
+          "user": {
+            "id": "u-cy",
+            "name": "Cy Park",
+            "displayName": "cy"
+          },
+          "parent": {
+            "id": "c-1"
+          },
+          "issue": {
+            "id": "i-1",
+            "identifier": "ENG-1",
+            "title": "Fix the build",
+            "url": "https://linear.app/acme/issue/ENG-1"
+          }
+        },
+        {
+          "id": "c-1",
+          "body": "@perchbot can you look?",
+          "url": "https://linear.app/acme/issue/ENG-1#comment-c1",
+          "updatedAt": "2026-11-22T20:04:00.000Z",
+          "user": {
+            "id": "u-ana",
+            "name": "Ana Lima",
+            "displayName": "ana"
+          },
+          "parent": null,
+          "issue": {
+            "id": "i-1",
+            "identifier": "ENG-1",
+            "title": "Fix the build",
+            "url": "https://linear.app/acme/issue/ENG-1"
+          }
+        },
+        {
+          "id": "c-3",
+          "body": "@perchbotter not you",
+          "url": "https://linear.app/acme/issue/ENG-1#comment-c3",
+          "updatedAt": "2026-11-22T20:06:00.000Z",
+          "user": {
+            "id": "u-ana",
+            "name": "Ana Lima",
+            "displayName": "ana"
+          },
+          "parent": null,
+          "issue": {
+            "id": "i-1",
+            "identifier": "ENG-1",
+            "title": "Fix the build",
+            "url": "https://linear.app/acme/issue/ENG-1"
+          }
+        },
+        {
+          "id": "c-4",
+          "body": "@perchbot talking to myself",
+          "url": "https://linear.app/acme/issue/ENG-1#comment-c4",
+          "updatedAt": "2026-11-22T20:07:00.000Z",
+          "user": {
+            "id": "u-bot",
+            "name": "Perch Bot",
+            "displayName": "perchbot"
+          },
+          "parent": null,
+          "issue": {
+            "id": "i-1",
+            "identifier": "ENG-1",
+            "title": "Fix the build",
+            "url": "https://linear.app/acme/issue/ENG-1"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -90,7 +90,10 @@ fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailRow> {
 
 use super::agent_runs::run_of;
 
-fn live_incarnation_of(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<String>> {
+pub(super) fn live_incarnation_of(
+    conn: &Connection,
+    session_id: &str,
+) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT incarnation FROM agent_identities
          WHERE session_id = ?1 AND revoked_at IS NULL
@@ -170,14 +173,30 @@ impl HistoryDb {
         kind: MailKind,
         state: MailState,
     ) -> anyhow::Result<Enqueued> {
-        let from_person = new.sender_session_id == crate::crew_actions::PERSON;
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let target_run = run_of(&tx, new.target_session_id)?;
+        let admitted = self.admit_mail_in(&tx, new, kind, state)?;
+        tx.commit()?;
+        Ok(admitted)
+    }
+
+    /// `admit_mail` inside a transaction the caller commits, so a bot's event and its mail are kept
+    /// together (`HistoryDb::queue_bot_event_mail`).
+    pub(super) fn admit_mail_in(
+        &self,
+        tx: &Connection,
+        new: &NewMail<'_>,
+        kind: MailKind,
+        state: MailState,
+    ) -> anyhow::Result<Enqueued> {
+        // Text from outside the run (the person's, or a bot's message from outside Perch).
+        let from_person =
+            new.sender_session_id == crate::crew_actions::PERSON || kind == MailKind::External;
+        let target_run = run_of(tx, new.target_session_id)?;
         let sender_run = if from_person {
             target_run.clone()
         } else {
-            run_of(&tx, new.sender_session_id)?
+            run_of(tx, new.sender_session_id)?
         };
         if from_person && target_run.is_none() {
             // A session in no run: there is nobody to write to.
@@ -205,7 +224,7 @@ impl HistoryDb {
         if let Some(existing) = existing {
             return Ok(Enqueued::Existing(existing));
         }
-        let incarnation = live_incarnation_of(&tx, new.target_session_id)?;
+        let incarnation = live_incarnation_of(tx, new.target_session_id)?;
         // What an agent of the run sent counts, a person's does not.
         let run_messages: i64 = tx.query_row(
             "SELECT COUNT(*) FROM agent_mail
@@ -225,13 +244,13 @@ impl HistoryDb {
                 run_messages as usize
             },
             max_messages: self.limits().messages as usize,
-            target_pending: pending_for(&tx, new.target_session_id)?,
+            target_pending: pending_for(tx, new.target_session_id)?,
         };
         if let Err(refusal) = agent_mail::admit_send(&context) {
             return Ok(Enqueued::Refused(refusal));
         }
         // The receiver's own say over what other sessions send it (never a person's text).
-        let mode = inbound_mode_of(&tx, new.target_session_id)?;
+        let mode = inbound_mode_of(tx, new.target_session_id)?;
         let (state, reason) = match agent_mail::gate(mode, kind, from_person) {
             Gate::Pass => (state, ""),
             Gate::Hold => (MailState::Held, agent_mail::HELD_REASON),
@@ -274,7 +293,6 @@ impl HistoryDb {
             params![id],
             row_from,
         )?;
-        tx.commit()?;
         Ok(Enqueued::New(row))
     }
 

@@ -151,3 +151,26 @@ it("from a chat a task's details offer Do it here: sent first, recorded as hande
   expect(u.q("native-cli-suggestion-here")).toBeNull();
   u.done();
 });
+
+it("a bot's held reply is a Pending decision: Post as written, Post an edit, or Discard", async () => {
+  const held = { id: "p1", source: "telegram", threadId: "t", senderName: "Ana", kind: "reply", text: "draft", state: "held", at: 0 };
+  const act_ = vi.fn().mockResolvedValue({ outcome: "done", count: 1 });
+  const inbound = { state: { mode: "accept" as const, held: [], posts: [held, { ...held, id: "p2", state: "posted" }] }, act: act_, onOpen: vi.fn() };
+  const t = mount({ cards: [], inbound });
+  expect(t.all("native-cli-outbox-post").length).toBe(1);
+  expect(t.q("native-cli-outbox-to").textContent).toBe("Reply to Telegram · Ana");
+  expect(document.body.textContent).toContain("Pending decisions (1)");
+  await act(async () => t.q("native-cli-outbox-post-button").click());
+  expect(act_).toHaveBeenLastCalledWith({ action: "post", postId: "p1" });
+  await act(async () => t.q("native-cli-outbox-edit").click());
+  const editor = t.q("native-cli-outbox-editor") as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "edited");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => t.q("native-cli-outbox-post-button").click());
+  expect(act_).toHaveBeenLastCalledWith({ action: "post", postId: "p1", text: "edited" });
+  await act(async () => t.q("native-cli-outbox-discard").click());
+  expect(act_).toHaveBeenLastCalledWith({ action: "discard_post", postId: "p1" });
+  t.done();
+});

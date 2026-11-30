@@ -24,8 +24,10 @@ pub use attention::{AttentionAdmit, AttentionRow, ATTENTION_WINDOW_MS};
 mod browser_history;
 pub use browser_history::BrowserHistoryRow;
 mod agent_mail;
+mod bots;
 mod instructions;
 pub use agent_mail::{Cancelled, Enqueued, MailRow, NewMail};
+pub use bots::{BotEventRow, BotPostRow, BotRow, EventQueued, NewBotPost, OpenBotEvent};
 mod reporter;
 pub use reporter::{ReporterRun, StoredSummary};
 mod sub_sessions;
@@ -61,6 +63,9 @@ pub struct HistoryDb {
     /// sets them from Settings at boot and whenever they change; the defaults are today's numbers.
     // ponytail: held here, not passed to each call, so the many admission paths keep their signatures.
     limits: Mutex<crate::sub_sessions::RunLimits>,
+    /// The folder bots' homes are in (`<data dir>/bots`), set by the core at boot: a new bot's home name is
+    /// never one a folder there already has, so a deleted bot's home is never inherited (`db::bots`).
+    bots_root: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// Borrow the application's existing SQLite connection for bounded auxiliary
@@ -92,9 +97,11 @@ impl HistoryDb {
         }
         let conn = Connection::open(db_path)?;
         Self::back_up_before_run_identity(&conn, db_path)?;
+        Self::back_up_before_bots(&conn, db_path)?;
         let db = Self {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
+            bots_root: Mutex::new(None),
         };
         db.migrate()?;
         Ok(db)
@@ -126,26 +133,73 @@ impl HistoryDb {
         }
         let mut backup = path.as_os_str().to_owned();
         backup.push(".pre-run-identity.bak");
-        let backup = PathBuf::from(backup);
-        if !backup.exists() {
-            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()])?;
-        }
-        Ok(())
+        Self::keep_backup(conn, Path::new(&backup))
     }
 
     /// Keep a consistent copy of the database beside it, named with `suffix`, before a data
-    /// change that cannot be undone. Never over an earlier copy; an in-memory database has none.
+    /// change that cannot be undone ([`Self::keep_backup`]); an in-memory database has none.
     pub fn back_up_once(&self, suffix: &str) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let path: String = conn.query_row("PRAGMA database_list", [], |row| row.get(2))?;
         if path.is_empty() {
             return Ok(());
         }
-        let backup = format!("{path}{suffix}");
-        if !Path::new(&backup).exists() {
-            conn.execute("VACUUM INTO ?1", params![backup])?;
+        Self::keep_backup(&conn, Path::new(&format!("{path}{suffix}")))
+    }
+
+    /// Keep a copy of the history at `backup` before a change that cannot be undone, never over an earlier one.
+    /// It is as private as the history (0600 from creation, whatever the umask) and published only whole: written
+    /// into a sibling `.partial` made 0600 first (`VACUUM INTO` fills an empty file and keeps its mode), checked,
+    /// then renamed, so an interrupted copy never takes the backup's name. A backup already there counts only if
+    /// it is a whole history (`quick_check` ok and a `sessions` table): one that is not is an error, so the
+    /// caller changes nothing the backup was to protect.
+    pub(crate) fn keep_backup(conn: &Connection, backup: &Path) -> anyhow::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let usable = |copy: &Path| -> bool {
+            let check = || -> anyhow::Result<bool> {
+                let copy =
+                    Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let quick: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+                let sessions: i64 = copy.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok(quick == "ok" && sessions == 1)
+            };
+            check().unwrap_or(false)
+        };
+        if backup.exists() {
+            anyhow::ensure!(
+                usable(backup),
+                "{} is not a whole copy of the history; move it aside and open Perch again",
+                backup.display()
+            );
+            return Ok(());
         }
-        Ok(())
+        let mut partial = backup.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        // A copy an earlier open left unfinished is never trusted.
+        let _ = std::fs::remove_file(&partial);
+        let made = (|| -> anyhow::Result<()> {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&partial)?;
+            conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
+            anyhow::ensure!(
+                usable(&partial),
+                "the copy of the history kept at {} did not check out",
+                backup.display()
+            );
+            Ok(std::fs::rename(&partial, backup)?)
+        })();
+        if made.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        made
     }
 
     pub fn limits(&self) -> crate::sub_sessions::RunLimits {
@@ -154,6 +208,10 @@ impl HistoryDb {
 
     pub fn set_limits(&self, limits: crate::sub_sessions::RunLimits) {
         *self.limits.lock().unwrap() = limits;
+    }
+
+    pub fn set_bots_root(&self, root: std::path::PathBuf) {
+        *self.bots_root.lock().unwrap() = Some(root);
     }
 
     /// Additive migration: creates the full-shape tables for fresh installs,
@@ -658,6 +716,8 @@ impl HistoryDb {
             // The reasoning effort and quiet threshold a lead asked for (`perch suggest --effort`).
             ("suggestions", "effort", "TEXT"),
             ("suggestions", "quiet_after", "INTEGER"),
+            // The Project a bot's job runs in (`perch spawn --project`); NULL = the bot's default.
+            ("suggestions", "project_id", "TEXT"),
             // The reasoning effort a sub-session was launched with; NULL = the agent's default.
             ("sub_sessions", "effort", "TEXT"),
         ] {
@@ -822,6 +882,7 @@ impl HistoryDb {
         Self::migrate_attention(&conn)?;
         Self::migrate_browser_history(&conn)?;
         Self::migrate_workspace_order(&conn)?;
+        Self::migrate_bots(&conn)?;
         // Materialize first-class project/workspace metadata for every old
         // session. This is a metadata-only pass: it never creates a runtime,
         // resumes an agent, or changes an existing archived project flag.

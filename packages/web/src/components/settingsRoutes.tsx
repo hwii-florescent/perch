@@ -38,6 +38,9 @@ import TerminalPage from "../stock-ui/settings-terminal/main";
 import NotificationsPage from "../stock-ui/settings-notifications/main";
 import HostsPage from "../stock-ui/settings-hosts/main";
 import DevicesPage from "../stock-ui/settings-devices/main";
+import BotsPage from "../stock-ui/settings-bots/main";
+import type { BotsSettingsProps, SettingsBot } from "@perch/sdk";
+import type { BotInfo, ServerMessage } from "@perch/shared";
 import { StockRoute } from "./mod-root";
 
 /** The saved settings and the one way a page writes them. */
@@ -255,4 +258,112 @@ export function DevicesSettings() {
     },
   };
   return <StockRoute name="settings-devices" props={props} stock={DevicesPage} exact={isMobile} />;
+}
+
+/** What Settings > Bots asks again on besides `bots.changed`: each bot's lead and its sub-sessions as the session list
+ * shows them, so a child that starts, ends or is kept, or a lead whose agent quits, is seen while the page is open.
+ * Null until the bots are listed. */
+export function botsLifecycleKey(
+  bots: { leadSessionId?: string }[] | null,
+  sessions: { id: string; status: string; parentSessionId?: string; chatProviderId?: string }[],
+): string | null {
+  if (!bots) return null;
+  const leads = new Set(bots.flatMap((bot) => (bot.leadSessionId ? [bot.leadSessionId] : [])));
+  return sessions
+    .filter((session) => leads.has(session.id) || (session.parentSessionId !== undefined && leads.has(session.parentSessionId)))
+    .map((session) => [session.id, session.parentSessionId ?? "", session.status, session.chatProviderId ?? ""].join(":"))
+    .sort()
+    .join("|");
+}
+
+/** The Projects a bot's job can run in: the ones the core names (`jobProjects`: its Git repositories on this computer),
+ * so the form offers what a job and Save accept; from an older core that names none, this computer's, without the one
+ * that holds the bots' homes (each home is a folder of it). */
+export function botProjects(projects: { id: string; name?: string; path: string; hostId?: string | null }[], bots: SettingsBot[] | null, jobProjects?: string[] | null) {
+  const homes = new Set((bots ?? []).flatMap((bot) => (bot.home ? [bot.home.replace(/\/[^/]+$/, "")] : [])));
+  const takes = jobProjects ? new Set(jobProjects) : null;
+  return projects
+    .filter((project) => takes ? takes.has(project.id) : (project.hostId ?? "local") === "local" && !homes.has(project.path))
+    .map((project) => ({ id: project.id, name: project.name || project.path }));
+}
+
+/** Settings > Bots (`stock:settings-bots`): the core's bots over the socket (`bots.*`, capability `bots.v1`). Every
+ * answer is the whole list; `bots.changed` from another window asks again. A token is sent once in
+ * `bots.secret.set` and only whether one is set comes back. */
+export function BotsSettings() {
+  const connected = usePerchStore((s) => s.connected);
+  const available = usePerchStore((s) => s.serverInfo?.capabilities?.includes("bots.v1") ?? false);
+  const projects = usePerchStore((s) => s.workspaceProjects);
+  const { choices } = useAgentChoices("local");
+  const homes = usePerchStore((s) => s.serverInfo?.capabilities?.includes("bots.home.v1") ?? false);
+  const fetchHarnessModels = usePerchStore((s) => s.fetchHarnessModels);
+  const harnessModels = usePerchStore((s) => s.harnessModels);
+  useEffect(() => { fetchHarnessModels(); }, [connected, fetchHarnessModels]);
+  const isMobile = useIsMobileWidth();
+  const [bots, setBots] = useState<SettingsBot[] | null>(null);
+  const [efforts, setEfforts] = useState<Record<string, string[]>>({});
+  const [jobProjects, setJobProjects] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const waiting = useRef(new Map<string, (message: ServerMessage) => void>());
+  const send = useCallback((message: Record<string, unknown>): Promise<ServerMessage | null> => {
+    const requestId = newId();
+    return new Promise((resolve) => {
+      waiting.current.set(requestId, resolve);
+      setTimeout(() => { if (waiting.current.delete(requestId)) resolve(null); }, 30_000);
+      socket.send({ ...message, requestId } as never);
+    });
+  }, []);
+  const settle = useCallback((answer: ServerMessage | null) => {
+    if (answer?.type !== "bots.state") { if (!answer) setError("Perch did not answer. Look at the list before trying again."); return answer; }
+    setBots(answer.bots as SettingsBot[]);
+    setEfforts(answer.efforts ?? {});
+    setJobProjects(answer.jobProjects ?? null);
+    setError(answer.error ?? null);
+    return answer;
+  }, []);
+  const refresh = useCallback(() => { void send({ type: "bots.list" }).then(settle); }, [send, settle]);
+  useEffect(() => {
+    const off = socket.onMessage((message) => {
+      const requestId = (message as { requestId?: string }).requestId;
+      if (requestId && waiting.current.has(requestId)) { waiting.current.get(requestId)?.(message); waiting.current.delete(requestId); }
+      if (message.type === "bots.changed") refresh();
+    });
+    return off;
+  }, [refresh]);
+  useEffect(() => { if (connected && available) refresh(); else setBots(null); }, [connected, available, refresh]);
+  const sessions = usePerchStore((s) => s.sessions);
+  const lifecycle = botsLifecycleKey(bots, sessions);
+  const seenLifecycle = useRef<string | null>(null);
+  useEffect(() => {
+    if (seenLifecycle.current !== null && lifecycle !== null && lifecycle !== seenLifecycle.current) refresh();
+    seenLifecycle.current = lifecycle;
+  }, [lifecycle, refresh]);
+  const props: BotsSettingsProps = {
+    // A core with bots but not their homes keeps the older form's fields, which this one no longer sends.
+    connected, available: available && homes, bots, error, efforts,
+    projects: botProjects(projects, bots, jobProjects),
+    agents: choices.map((choice) => ({ id: choice.id, label: choice.label })),
+    models: Object.fromEntries((harnessModels ?? []).map((harness) => [harness.id, harness.models])),
+    actions: {
+      ...(homes ? { importFile: async (botId: string, file: "soul" | "memory", text: string) => {
+        const answer = settle(await send({ type: "bots.home.import", botId, file, text }));
+        return answer?.type === "bots.state" ? { error: answer.error } : { error: "Perch did not answer." };
+      } } : {}),
+      save: async (bot) => {
+        const answer = settle(await send({ type: "bots.save", bot }));
+        return answer?.type === "bots.state" ? { id: answer.saved, error: answer.error } : { error: "Perch did not answer." };
+      },
+      setSecret: async (botId, source, slot, value) => {
+        const answer = await send({ type: "bots.secret.set", botId, source, slot, ...(value === null ? {} : { value }) });
+        if (answer?.type !== "bots.secret.state") return { set: false, error: "Perch did not answer. Look at the token's state before trying again." };
+        setBots((was) => was?.map((bot) => bot.id !== botId ? bot : { ...bot, secrets: bot.secrets.map((entry) => entry.source === source && entry.slot === slot ? { ...entry, set: answer.set } : entry) }) ?? null);
+        return { set: answer.set, error: answer.error };
+      },
+      start: (botId) => { void send({ type: "bots.start", botId }).then(settle); },
+      stop: (botId, stopSubSessions, subSessions) => { void send({ type: "bots.stop", botId, stopSubSessions, subSessions }).then(settle); },
+      remove: (botId, stopSubSessions, subSessions) => { void send({ type: "bots.delete", botId, stopSubSessions, subSessions }).then(settle); },
+      refresh,
+    },
+  };
+  return <StockRoute name="settings-bots" props={props} stock={BotsPage} exact={isMobile} />;
 }

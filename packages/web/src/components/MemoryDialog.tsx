@@ -7,9 +7,9 @@ import { deleteMemory, getMemory, listMemory, memoryOffAvailable, saveMemory, se
 import Memory from "../stock-ui/memory/main";
 import { StockRoute } from "./mod-root";
 
-export function MemoryDialog({ projectId, name, onClose }: { projectId: string; name: string; onClose: () => void }) {
+export function MemoryDialog({ projectId, name, onClose, only }: { projectId: string; name: string; onClose: () => void; only?: string }) {
   const props = {
-    projectId, name, onClose,
+    projectId, name, onClose, only,
     list: () => listMemory(projectId),
     get: (file: string) => getMemory(projectId, file),
     save: (file: string, text: string, baseRevision?: string) => saveMemory(projectId, file, text, baseRevision),

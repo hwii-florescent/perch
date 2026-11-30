@@ -155,12 +155,7 @@ fn main() {
     // `<exe> __perchd …` is the terminal daemon, not the app (see daemon.rs).
     perch_core::daemon::run_if_requested();
     // Initialise tracing before anything else so early errors are visible.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("perch_core=info".parse().unwrap()),
-        )
-        .init();
+    perch_core::boot::init_logging();
 
     // PATH/env fixups first — a Dock/Finder launch gives us a bare PATH and
     // nothing may spawn a subprocess before these run.

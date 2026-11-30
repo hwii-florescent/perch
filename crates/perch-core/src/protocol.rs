@@ -474,6 +474,10 @@ pub struct SessionSummary {
     /// and from older peers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_state: Option<RunState>,
+    /// The name of the bot this session is the lead of (`bots.lead_session_id`, local only). The
+    /// sidebar marks the row. Older peers omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_name: Option<String>,
     /// Where a local terminal's shell is now (follows `cd`), and that
     /// directory's git branch (absent outside a repo). the Files/Git
     /// drawer follows these; other peers omit them.
@@ -505,6 +509,115 @@ pub struct SuggestionItem {
     pub dispatch: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
+    /// A bot's job: the Project its Start runs in (resolved when the card was made), and that Project's
+    /// name now, with its folder when another Project has the same name; no name when the Project is gone,
+    /// and Start then refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+}
+
+/// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
+/// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotAllowEntry {
+    pub source: String,
+    pub user_id: String,
+    /// The person's name there, only to show: on GitHub the login the account had when it was added
+    /// (`user_id` is its numeric id). Older peers send and read none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// One source of a bot: `telegram`, `slack`, `schedule`, `github` or `linear`, with its
+/// non-secret settings. Its tokens are never here: they go through `bots.secret.set`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSource {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<serde_json::Value>,
+}
+
+/// A bot as a person saves it (`bots.save`). Without `id` it is a new bot. `approval` is `ask`
+/// (the default: each job is a Pending decisions card) or `start`; `posting` is `now` (the
+/// default) or `outbox`. `project_id` is the default Project of a job that names none; empty: none.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotDraft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_id: String,
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posting: Option<String>,
+    #[serde(default)]
+    pub allowlist: Vec<BotAllowEntry>,
+    #[serde(default)]
+    pub sources: Vec<BotSource>,
+    /// An older client's Instructions file, which this core no longer reads: a draft with one is refused, so the
+    /// edit is not dropped unseen (a bot's soul is chosen with Import... instead). Never sent.
+    #[serde(default, skip_serializing)]
+    pub instructions_file: Option<String>,
+}
+
+/// Whether one secret of a bot's source is kept. The value itself never leaves the core.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSecretSlot {
+    pub source: String,
+    pub slot: String,
+    pub set: bool,
+}
+
+/// A bot as `bots.state` lists it. `state` is `running`, `stopped` or `unknown` (perchd could not
+/// say); Perch never starts a bot on its own, so a stopped or unknown one waits for Start.
+/// `subSessions` counts the lead's live sub-sessions, for the question Stop and Delete ask.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotInfo {
+    pub id: String,
+    pub name: String,
+    /// The default Project of a job that names none; empty: none. Always sent: a `bots.v1` client requires it.
+    #[serde(default)]
+    pub project_id: String,
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The bot's home folder, where its lead runs (`SOUL.md`, `MEMORY.md`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home: String,
+    /// What `memory.*` takes as `projectId` for the home's files (`bot:<slug>`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub memory_id: String,
+    pub approval: String,
+    pub posting: String,
+    pub allowlist: Vec<BotAllowEntry>,
+    pub sources: Vec<BotSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_session_id: Option<String>,
+    pub state: String,
+    pub secrets: Vec<BotSecretSlot>,
+    #[serde(default)]
+    pub sub_sessions: u32,
+    /// What a source's last read found wrong (a webhook on the token, a refused token), by kind.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_problems: std::collections::BTreeMap<String, String>,
+    /// When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub schedule_runs: std::collections::BTreeMap<String, i64>,
 }
 
 /// The tasks one `perch suggest` put in front of the person.
@@ -529,6 +642,35 @@ pub struct SuggestionResult {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_session_id: Option<String>,
+}
+
+/// One post of a bot, for the bot's chat (capability `bots.v1`, in `inbound.state`): a reply, a job's
+/// report or the note a stranger was sent, with its receipt. `kind`: `reply`, `report` or `refusal`.
+/// `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
+/// `unconfirmed` (may have been posted; Retry), `discarded` or `empty` (the turn left no reply).
+/// `kind` `delivery`: a message handed to the bot that Perch cannot show it read, `unresolved` until
+/// the person delivers it again (`redelivered`) or dismisses it (`dismissed`). `mailId` is the
+/// message it answers, whose banner the transcript shows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotPost {
+    pub id: String,
+    pub source: String,
+    pub thread_id: String,
+    pub sender_name: String,
+    /// The sender's stable id there, so a refusal row shows whom to add to the bot's list.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender_id: String,
+    pub kind: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_id: Option<String>,
+    pub at: i64,
 }
 
 /// A message another session sent that this session's person has not answered (`inbound.state`).
@@ -1682,12 +1824,20 @@ pub enum ClientMessage {
     InboundGet {
         request_id: String,
         session_id: String,
+        /// A client that knows bots (capability `bots.v1`) asks for a bot lead's posts with it; a
+        /// connection that listed bots gets them too. Anyone else is sent none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bots: bool,
     },
 
     /// A person's action on a session's inbound control (capability `inbound.v1`): `set_mode` (with
     /// `mode`: `accept`, `hold` or `refuse`), `deliver` or `discard` (one held message, `message_id`),
     /// `deliver_all` or `discard_all`. Delivering and discarding need the chat's input lease
     /// (`generation`), as typing in it does; the mode does not. Answered with `inbound.act.result`.
+    /// A bot's lead also answers its posts (capability `bots.v1`): `post` (from the outbox, with
+    /// `text` when edited), `discard_post` or `retry_post`, each naming `post_id`, under the lease;
+    /// for a message Perch cannot show reached the bot (a post of kind `delivery`, state
+    /// `unresolved`), `deliver_again` or `dismiss_post`.
     #[serde(rename = "inbound.act", rename_all = "camelCase")]
     InboundAct {
         request_id: String,
@@ -1699,6 +1849,76 @@ pub enum ClientMessage {
         message_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         generation: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+
+    /// This core's bots (capability `bots.v1`). Answered with `bots.state`.
+    #[serde(rename = "bots.list", rename_all = "camelCase")]
+    BotsList { request_id: String },
+
+    /// Create or change a bot (capability `bots.v1`). A running bot keeps what it started with
+    /// until its next Start. Answered with `bots.state`, `saved` naming the bot, or `error`.
+    #[serde(rename = "bots.save", rename_all = "camelCase")]
+    BotsSave { request_id: String, bot: BotDraft },
+
+    /// Keep (`value`) or remove (no `value`) one secret of a bot's source (capability `bots.v1`).
+    /// Write-only: answered with `bots.secret.state`, which says only whether one is set.
+    #[serde(rename = "bots.secret.set", rename_all = "camelCase")]
+    BotsSecretSet {
+        request_id: String,
+        bot_id: String,
+        source: String,
+        slot: String,
+        #[serde(default)]
+        value: Option<String>,
+    },
+
+    /// Copy `text`, a file the person chose (read by the client), once into the bot's `SOUL.md`
+    /// (`file` "soul", Import...) or `MEMORY.md` ("memory", Browse...) (capability `bots.home.v1`).
+    /// Answered with `bots.state`, or its `error`.
+    #[serde(rename = "bots.home.import", rename_all = "camelCase")]
+    BotsHomeImport {
+        request_id: String,
+        bot_id: String,
+        file: String,
+        text: String,
+    },
+
+    /// Start a stopped bot's lead session (capability `bots.v1`). Answered with `bots.state`.
+    #[serde(rename = "bots.start", rename_all = "camelCase")]
+    BotsStart { request_id: String, bot_id: String },
+
+    /// Stop a bot's lead; with `stopSubSessions` its live sub-sessions too, else they stay as
+    /// ordinary sessions (capability `bots.v1`). Answered with `bots.state`.
+    #[serde(rename = "bots.stop", rename_all = "camelCase")]
+    BotsStop {
+        request_id: String,
+        bot_id: String,
+        #[serde(default)]
+        stop_sub_sessions: bool,
+        /// How many live sub-sessions the person's choice was made against (`subSessions` of the
+        /// listing they saw). A different count now refuses the request, so they choose again. Older
+        /// clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub_sessions: Option<u32>,
+    },
+
+    /// Stop a bot (as `bots.stop`) and forget it and its secrets. Refused while its stop is not
+    /// confirmed (capability `bots.v1`). Answered with `bots.state`.
+    #[serde(rename = "bots.delete", rename_all = "camelCase")]
+    BotsDelete {
+        request_id: String,
+        bot_id: String,
+        #[serde(default)]
+        stop_sub_sessions: bool,
+        /// How many live sub-sessions the person's choice was made against (`subSessions` of the
+        /// listing they saw). A different count now refuses the request, so they choose again. Older
+        /// clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub_sessions: Option<u32>,
     },
 
     /// Save a Project's or Workspace's Instructions (text and reference folders). New sessions
@@ -3094,6 +3314,10 @@ pub enum ServerMessage {
         held: Vec<HeldMessage>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// For a bot's lead (capability `bots.v1`), when the request or its connection opted in: the
+        /// bot's latest posts and every one still waiting for the person, oldest first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        posts: Vec<BotPost>,
     },
 
     /// Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why).
@@ -3114,6 +3338,42 @@ pub enum ServerMessage {
     /// again with `inbound.get`.
     #[serde(rename = "inbound.changed", rename_all = "camelCase")]
     InboundChanged { session_id: String },
+
+    /// Reply to every `bots.*` request but `bots.secret.set`: all of this core's bots. `saved` is
+    /// the id of the bot a `bots.save` kept; `error` says why a request changed nothing.
+    #[serde(rename = "bots.state", rename_all = "camelCase")]
+    BotsState {
+        request_id: String,
+        bots: Vec<BotInfo>,
+        /// The effort levels each agent takes; an agent not listed has no effort setting.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        efforts: std::collections::BTreeMap<String, Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        /// The Projects a bot's job can run in (each a Git repository on this computer), by id; the form lists
+        /// only these. Absent from an older core.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job_projects: Option<Vec<String>>,
+    },
+
+    /// Reply to `bots.secret.set`: whether the slot now holds a secret, never the secret.
+    #[serde(rename = "bots.secret.state", rename_all = "camelCase")]
+    BotsSecretState {
+        request_id: String,
+        bot_id: String,
+        source: String,
+        slot: String,
+        set: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+
+    /// Sent when a bot was saved, started, stopped or deleted, only to a connection that sent
+    /// `bots.list` (an older client is sent nothing new); it asks again.
+    #[serde(rename = "bots.changed")]
+    BotsChanged {},
 
     /// Reply to `browser.history.search`, best match first.
     #[serde(rename = "browser.history.result", rename_all = "camelCase")]

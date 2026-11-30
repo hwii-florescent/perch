@@ -5,6 +5,8 @@
 /// Every verb of the core, described in full (`perch guide commands`).
 pub const COMMANDS: &str = "
   perch whoami [--json]   Which session you are. Read-only.
+  perch projects [--json] The Projects on this computer a job can run in: name, id and folder.
+                          Read-only. A bot names one with `perch spawn --project`.
   perch report [--outcome succeeded|failed|blocked] [--files a,b] <text>
                           Say something specific to the session that started you: a result to
                           hand over, or what blocks you. A sub-session's lead is woken
@@ -13,9 +15,11 @@ pub const COMMANDS: &str = "
                           characters; for more, write a file and report its path. --outcome
                           and --files say how it went and which files it touched; they are
                           still your claim. Reading from standard input also works.
-  perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text>
+  perch spawn --agent <claude|codex|pi|omp> [--model <name>] [--effort <level>] [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text>
                           Start a sub-session in this Workspace: an ordinary Perch session of its
-                          own, with its own agent. The task is its first message, so make it
+                          own, with its own agent. A bot's job runs in a Project instead, in a
+                          checkout of its own: --project names it (`perch projects` lists them),
+                          else the bot's default Project. The task is its first message, so make it
                           complete (up to 3000 characters; for more, write a file and name
                           its path). --name is what the sidebar, its tab, `perch list` and your
                           notes call it (a few words, about 40 characters; without it, the
@@ -31,12 +35,12 @@ pub const COMMANDS: &str = "
                           omp those and auto. An agent without a level, or a level it does not take,
                           is refused, never ignored; with none, the agent's own default applies.
                           `perch list` shows what each sub-session started as and what it reports.
-  perch suggest [--agent <a>] [--model <m>] [--effort <level>] [--name <text>] [--worktree] [--quiet-after <minutes>] --task <text> [more --task ...]
+  perch suggest [--agent <a>] [--model <m>] [--effort <level>] [--name <text>] [--worktree] [--project <name|id>] [--quiet-after <minutes>] --task <text> [more --task ...]
                           Put one or more tasks in front of the person as a card in your
                           chat. They press Start (or Start all), choose Options, or have
                           you do it here; nothing starts until they do, and a Start goes
                           through the same limits as `perch spawn`. Options written before
-                          a --task belong to it. Up to 5 tasks a card, 10 waiting at once.
+                          a --task belong to it; a bot's --project is placed as spawn's is. Up to 5 tasks a card, 10 waiting at once.
                           Write each task as complete as for spawn. `perch list` shows
                           which are waiting and which started.
   perch suggestions [--json]
@@ -93,6 +97,12 @@ pub const COMMANDS: &str = "
   perch inbox [--json]    What was sent to you and what you sent, with each receipt. Read-only;
                           it does not mark anything read.
   perch cancel <message>  Take back a message of yours while it is still queued.
+  perch reply [--file <path>] <text>
+                          For a bot and its sub-sessions only: Perch posts the text (and the
+                          file) now to where the message being answered came from; a
+                          sub-session's goes to the message its job was started for. A bot
+                          whose replies are held waits for its person to post it. Your final
+                          reply of a turn is posted without this.
   perch exec --on <host> [--cwd <dir>] [--timeout <seconds>] -- <command> [args...]
                           Run one program on a computer from Settings > Hosts, over that host's
                           ssh login (nothing is installed there), and print exactly its output;
@@ -423,6 +433,24 @@ pub fn all_commands() -> String {
 }
 
 /// The core: what every agent reads. A topic list ends it.
+/// `text` without the `perch reply` entry (its line and the lines that continue it): a session that is
+/// neither a bot's nor one of its sub-sessions cannot reply, so its guide does not offer it.
+pub fn without_reply(text: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("  perch ") {
+            skipping = line.starts_with("  perch reply ");
+        } else if skipping && !line.starts_with("    ") {
+            skipping = false;
+        }
+        if !skipping {
+            out += line;
+        }
+    }
+    out
+}
+
 pub fn core() -> String {
     let mut out = String::from(
         "perch: working inside Perch\n\nYou are an agent running in a Perch session. Perch is the program that started you and shows\nyour terminal to a person.\n\nCommands (`perch <command> --help` describes one; `perch guide commands` all of them)\n",
@@ -463,6 +491,25 @@ pub fn full() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a bot's sessions are offered `perch reply`; every other verb stays.
+    #[test]
+    fn the_reply_entry_goes_for_a_session_that_is_not_a_bot() {
+        let full = core();
+        assert!(full.contains("perch reply"));
+        let plain = without_reply(&full);
+        assert!(!plain.contains("perch reply"), "{plain}");
+        assert!(!plain.contains("For a bot and its sub-sessions"));
+        for verb in ["perch inbox", "perch cancel", "perch exec", "perch whoami"] {
+            assert_eq!(plain.contains(verb), full.contains(verb), "{verb}");
+        }
+        let all = all_commands();
+        assert_eq!(
+            without_reply(&all).lines().count() + 6,
+            all.lines().count(),
+            "the entry and its five lines go"
+        );
+    }
 
     #[test]
     fn the_core_stays_short_and_every_topic_resolves() {

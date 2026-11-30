@@ -12,7 +12,27 @@ use crate::agent_identity::AgentIdentity;
 use crate::memory::{self, Author, Error};
 use serde_json::{json, Value};
 
+/// Whether this change of a bot's home file is the caller's to make (`bots::may_change`); any change of a
+/// Project's memory is. A bot's memory is always on, so its switch is nobody's.
+fn may_change(project_id: &str, name: Option<&str>, by_person: bool) -> Result<(), Error> {
+    if !project_id.starts_with(memory::BOT_PREFIX) {
+        return Ok(());
+    }
+    match name {
+        Some(name) => crate::bots::may_change(name, by_person).map_err(Error::Invalid),
+        None => Err(Error::Invalid("A bot's memory is always on.".into())),
+    }
+}
+
 fn check_local(app: &AppState, project_id: &str) -> Result<(), Error> {
+    // A bot's home (`bot:<slug>`): bots are this computer's own.
+    if let Some(slug) = project_id.strip_prefix(memory::BOT_PREFIX) {
+        return match app.db.bot_by_slug(slug) {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(Error::NotFound("This bot does not exist.".into())),
+            Err(error) => Err(Error::Io(std::io::Error::other(error))),
+        };
+    }
     match app.db.get_project(project_id) {
         Ok(Some(project)) if project.host_id == "local" => Ok(()),
         Ok(Some(_)) => Err(Error::Invalid(
@@ -81,17 +101,28 @@ fn set_message(
     text: &str,
     base_revision: Option<&str>,
 ) -> ServerMessage {
-    let outcome = check_local(app, &project_id).and_then(|()| {
-        memory::write(
-            &app.memory_root,
-            &project_id,
-            &name,
-            text,
-            base_revision.filter(|base| !base.is_empty()),
-            &Author::person(),
-        )
-        .map(drop)
-    });
+    let outcome = check_local(app, &project_id)
+        .and_then(|()| may_change(&project_id, Some(&name), true))
+        .and_then(|()| {
+            super::bots::check_home_write(app, &project_id, text).map_err(Error::Invalid)
+        })
+        .and_then(|()| {
+            memory::write(
+                &app.memory_root,
+                &project_id,
+                &name,
+                text,
+                base_revision.filter(|base| !base.is_empty()),
+                &Author::person(),
+            )
+            .map(drop)
+        });
+    // A soul the person wrote here counts as Import's does.
+    if outcome.is_ok() && name == crate::bots::SOUL {
+        if let Err(error) = super::bots::soul_written(app, &project_id) {
+            tracing::warn!(%error, "a bot's new soul was kept but not settled");
+        }
+    }
     state_message(app, request_id, project_id, Some(name), outcome)
 }
 
@@ -102,7 +133,14 @@ fn delete_message(
     name: String,
     base_revision: &str,
 ) -> ServerMessage {
+    // A bot's soul is replaced, never deleted, and its memory is the bot's own.
     let outcome = check_local(app, &project_id)
+        .and_then(|()| match project_id.starts_with(memory::BOT_PREFIX) {
+            true => Err(Error::Invalid(format!(
+                "A bot's {name} is not deleted here."
+            ))),
+            false => Ok(()),
+        })
         .and_then(|()| memory::delete(&app.memory_root, &project_id, &name, base_revision));
     state_message(app, request_id, project_id, Some(name), outcome)
 }
@@ -116,6 +154,7 @@ pub(super) fn handle_enable(
     enabled: bool,
 ) {
     let outcome = check_local(&state.app, &project_id)
+        .and_then(|()| may_change(&project_id, None, true))
         .and_then(|()| memory::set_enabled(&state.app.memory_root, &project_id, enabled));
     let _ = state.out_tx.send(state_message(
         &state.app, request_id, project_id, None, outcome,
@@ -174,8 +213,16 @@ pub(super) fn handle_delete(
     ));
 }
 
-/// The Project the caller's session belongs to, on this computer.
+/// The Project the caller's session belongs to, on this computer; for a bot's lead, the bot's home
+/// (its `SOUL.md`, `MEMORY.md`), whose memory is always on.
 fn caller_project(app: &AppState, caller: &AgentIdentity) -> Result<String, Failure> {
+    if let Some(bot) = app
+        .db
+        .bot_for_lead(&caller.session_id)
+        .map_err(|error| internal("read the bots", error))?
+    {
+        return Ok(memory::bot_key(&bot.slug));
+    }
     let session = app
         .db
         .get_session(&caller.session_id)
@@ -270,12 +317,16 @@ pub(super) fn agent_write(
     body: &Value,
 ) -> Result<Value, Failure> {
     let project_id = caller_project(app, caller)?;
+    may_change(&project_id, Some(name_of(body)?), false).map_err(failure)?;
+    let text = body["text"].as_str().unwrap_or_default();
+    super::bots::check_home_write(app, &project_id, text)
+        .map_err(|error| failure(Error::Invalid(error)))?;
     let label = super::agent_mail::sender_label(app, &caller.session_id, &caller.provider_id);
     let entry = memory::write(
         &app.memory_root,
         &project_id,
         name_of(body)?,
-        body["text"].as_str().unwrap_or_default(),
+        text,
         body["base"].as_str().filter(|base| !base.is_empty()),
         &Author::agent(&caller.session_id, &label),
     )
@@ -298,6 +349,7 @@ pub(super) fn agent_delete(
                 "a delete names the revision you read: perch memory delete <name> --base <revision>",
             )
         })?;
+    may_change(&project_id, Some(name_of(body)?), false).map_err(failure)?;
     memory::delete(&app.memory_root, &project_id, name_of(body)?, base).map_err(failure)?;
     Ok(json!({ "ok": true }))
 }
@@ -309,6 +361,56 @@ mod tests {
     use super::*;
     use crate::agent_fleet::AgentKey;
     use crate::agent_identity::IdentityStore;
+
+    /// A bot's home through the memory store: the person changes only its soul (Browse... is how they preload
+    /// its memory), deletes nothing and turns nothing off; the bot changes only its memory; nobody writes the
+    /// files Perch generates.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_owner_writes_its_soul_and_the_bot_its_memory() {
+        let root = std::env::temp_dir().join(format!("perch-memory-bot-{}", Uuid::new_v4()));
+        let (address, db) = boot(&root).await;
+        let app = super::super::booted_state(address);
+        let id = db
+            .save_bot(&crate::protocol::BotDraft {
+                id: None,
+                name: "Keeper".into(),
+                project_id: String::new(),
+                agent: "claude".into(),
+                model: None,
+                effort: None,
+                approval: None,
+                posting: None,
+                allowlist: Vec::new(),
+                sources: Vec::new(),
+                instructions_file: None,
+            })
+            .unwrap();
+        let key = memory::bot_key(&db.bot(&id).unwrap().unwrap().slug);
+        let error_of = |message: ServerMessage| match message {
+            ServerMessage::MemoryState { error, .. } => error,
+            _ => panic!("a state reply"),
+        };
+        let set =
+            |name: &str| set_message(&app, "r".into(), key.clone(), name.into(), "text", None);
+        assert_eq!(error_of(set("SOUL.md")), None);
+        for refused in ["MEMORY.md", "AGENTS.md", "CLAUDE.md", "other.md"] {
+            assert!(error_of(set(refused)).is_some(), "{refused}");
+        }
+        let soul = memory::read(&app.memory_root, &key, "SOUL.md").unwrap();
+        let deleted = delete_message(
+            &app,
+            "r".into(),
+            key.clone(),
+            "SOUL.md".into(),
+            &soul.entry.revision,
+        );
+        assert!(error_of(deleted).is_some());
+        assert!(may_change(&key, None, true).is_err(), "no memory switch");
+        assert!(may_change(&key, Some("MEMORY.md"), false).is_ok());
+        assert!(may_change(&key, Some("SOUL.md"), false).is_err());
+        assert!(may_change("project-1", Some("SOUL.md"), false).is_ok());
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     /// Memory over real HTTP against a booted core (its memory root is the temp database's
     /// folder): an agent reaches only its own Project's files, conflicts are refused with the

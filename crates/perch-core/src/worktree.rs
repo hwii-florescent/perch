@@ -801,9 +801,11 @@ async fn resolve_start_ref(primary: &str, start_from: &str) -> Result<String, Wo
 }
 
 /// The repo's base ref as a short remote name (`origin/main`), from
-/// `origin/HEAD`. `None` when the repo has no such remote default.
+/// `origin/HEAD`. `None` when the repo has no such remote default, or when
+/// it names a ref that no longer holds a commit (a default branch renamed on
+/// the remote, not yet re-fetched): a new branch then starts from `HEAD`.
 pub async fn base_ref(repo: &str) -> Option<String> {
-    run_git(
+    let target = run_git(
         &[
             "-C",
             repo,
@@ -814,8 +816,16 @@ pub async fn base_ref(repo: &str) -> Option<String> {
         GIT_QUICK_TIMEOUT,
     )
     .await
-    .ok()
-    .and_then(|r| r.trim().strip_prefix("refs/remotes/").map(str::to_string))
+    .ok()?;
+    let target = target.trim();
+    let commit = format!("{target}^{{commit}}");
+    run_git(
+        &["-C", repo, "rev-parse", "--verify", "--quiet", &commit],
+        GIT_QUICK_TIMEOUT,
+    )
+    .await
+    .ok()?;
+    target.strip_prefix("refs/remotes/").map(str::to_string)
 }
 
 async fn local_branch_exists(repo: &str, branch: &str) -> bool {
@@ -1960,6 +1970,28 @@ prunable stale
         let plan = create_from(&clone, &root, "from base", "").await;
         assert_eq!(plan.start_ref.as_deref(), Some("refs/remotes/origin/main"));
         assert_eq!(head(Path::new(&plan.target)), head(&upstream));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A remote default that names a branch the remote no longer has (renamed, not re-fetched) is no base: a new
+    /// checkout starts from the local `HEAD`, as offline as online.
+    #[tokio::test]
+    async fn a_dangling_remote_default_falls_back_to_head() {
+        let (root, upstream) = repo("dangling");
+        let clone = root.join("clone");
+        git(&root, &["clone", "-q", s(&upstream), s(&clone)]);
+        git(
+            &clone,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/gone",
+            ],
+        );
+        assert_eq!(base_ref(s(&clone)).await, None);
+        let plan = create_from(&clone, &root, "from head", "").await;
+        assert_eq!(plan.start_ref.as_deref(), Some("HEAD"));
+        assert_eq!(head(Path::new(&plan.target)), head(&clone));
         std::fs::remove_dir_all(root).unwrap();
     }
 

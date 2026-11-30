@@ -2,7 +2,7 @@
 // search box and Back to app) on the native React runtime, over the whole window: the window opens this mod as its
 // `settings` screen from the sidebar's gear and Cmd+, (`global.settings`), with `page: "agents"` to land on that
 // section. Each section is the app's own stock source (`settings-<page>/`, written by `mods-runtime/react/build.mjs`) with
-// the props the web builds for it (`settings-props.js`: the core's settings, computers, devices and agents, saved through
+// the props the web builds for it (`settings-props.js`: the core's settings, computers, devices, agents and bots, saved through
 // the core as the web saves them). Mods and Permissions are not the web's pages here: they say, in the web's words,
 // what the section is, and where this app keeps it.
 //
@@ -15,10 +15,11 @@ import { closeWith, screen } from "./screen.js";
 import { runningHost } from "./host.js";
 import { Component, createElement as h, useEffect, useState } from "react";
 import { cn, ghostButton, SettingsQuery } from "@perch/sdk";
-import { useAgentsProps, useAppearanceProps, useDevicesProps, useGeneralProps, useHostsProps, keyboardPages, useKeyboardProps, useNotificationsProps, useSubSessionsProps, useTerminalProps } from "./settings-props.js";
+import { useAgentsProps, useAppearanceProps, useBotsProps, useDevicesProps, useGeneralProps, useHostsProps, keyboardPages, useKeyboardProps, useNotificationsProps, useSubSessionsProps, useTerminalProps } from "./settings-props.js";
 import General from "./settings-general/main.js";
 import Appearance from "./settings-appearance/main.js";
 import Agents from "./settings-agents/main.js";
+import Bots from "./settings-bots/main.js";
 import Keyboard from "./settings-keyboard/main.js";
 import Terminal from "./settings-terminal/main.js";
 import Notifications from "./settings-notifications/main.js";
@@ -80,6 +81,7 @@ const TABS = [
   { id: "keyboard", label: "Keyboard", Content: KeyboardSection },
   { id: "notifications", label: "Notifications", Content: page(Notifications, useNotificationsProps) },
   { id: "agents", label: "Agents", Content: page(Agents, useAgentsProps) },
+  { id: "bots", label: "Bots", Content: page(Bots, useBotsProps) },
   { id: "sub-sessions", label: "Sub-sessions", Content: page(SubSessions, useSubSessionsProps) },
   { id: "hosts", label: "Hosts", Content: page(Hosts, useHostsProps) },
   { id: "devices", label: "Devices", Content: page(Devices, useDevicesProps) },

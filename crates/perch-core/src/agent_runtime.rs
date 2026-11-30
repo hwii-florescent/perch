@@ -67,6 +67,13 @@ fn in_shell(argv: Vec<String>, marker: &Path, cores: &Path) -> Vec<String> {
     .collect()
 }
 
+/// Whether a launch of `key` runs its agent bare, without [`in_shell`]'s fallback shell: then the
+/// PTY ends when the agent does, and perchd's word on the PTY is the word on the agent. A bot's lead
+/// is launched so (`server/bots.rs`); every other agent keeps the shell. `Some(may_start)` for a bare
+/// one: only when `may_start` (its bot's Start is launching it) may an attach start its process; any
+/// other attach only joins a process already running, whatever its record says. `None` for the rest.
+pub type BareResolver = Arc<dyn Fn(&AgentKey) -> Option<bool> + Send + Sync>;
+
 pub type TurnBoundaryListener = Arc<dyn Fn(&AgentKey, bool) -> anyhow::Result<()> + Send + Sync>;
 pub type PersonTurnListener = Arc<dyn Fn(&AgentKey) + Send + Sync>;
 
@@ -74,7 +81,7 @@ pub type PersonTurnListener = Arc<dyn Fn(&AgentKey) + Send + Sync>;
 /// Instructions file. Returns the command and, for Codex, the arguments for its shared
 /// app-server. A provider without Instructions support is returned unchanged.
 /// `pinned` is what the session launches with, the Perch pointer included when it has one.
-fn with_instructions(
+pub(crate) fn with_instructions(
     key: &AgentKey,
     provider_id: &str,
     mut command: Vec<String>,
@@ -276,6 +283,7 @@ pub struct AgentRuntimeAdapter {
     /// Told once a process's exit is confirmed (never for a lost connection or an intentional stop).
     exit_listener: std::sync::OnceLock<PersonTurnListener>,
     instructions: std::sync::OnceLock<InstructionsResolver>,
+    bare: std::sync::OnceLock<BareResolver>,
     identities: std::sync::OnceLock<Arc<dyn crate::agent_identity::IdentityStore>>,
     /// Per terminal, the desktop view a phone took the size from and the PTY size it had then:
     /// when the phone gives the size up, that view has it again at that size
@@ -315,6 +323,7 @@ impl AgentRuntimeAdapter {
             born: std::time::Instant::now(),
             exit_listener: std::sync::OnceLock::new(),
             instructions: std::sync::OnceLock::new(),
+            bare: std::sync::OnceLock::new(),
             identities: std::sync::OnceLock::new(),
             size_before_phone: Mutex::new(HashMap::new()),
             nudge: Arc::new(tokio::sync::Notify::new()),
@@ -392,6 +401,12 @@ impl AgentRuntimeAdapter {
         self.instructions
             .set(resolver)
             .map_err(|_| anyhow::anyhow!("Instructions resolver already installed"))
+    }
+
+    pub fn set_bare_resolver(&self, resolver: BareResolver) -> anyhow::Result<()> {
+        self.bare
+            .set(resolver)
+            .map_err(|_| anyhow::anyhow!("bare resolver already installed"))
     }
 
     pub fn providers(&self) -> &Arc<ProviderRegistry> {
@@ -1183,9 +1198,11 @@ impl AgentRuntimeAdapter {
             }
         };
 
+        let owned = self.bare.get().and_then(|bare| bare(&key));
         let existing_only = attach_only
             || snapshot.state == AgentState::Exited
-            || (snapshot.state == AgentState::Reconnecting && snapshot.reason != "wake requested");
+            || (snapshot.state == AgentState::Reconnecting && snapshot.reason != "wake requested")
+            || owned == Some(false);
         let prepared = match (|| {
             // The pin is read here, once per launch, and covers wake and resume: it is
             // the session's snapshot, never the current Instructions. A failure refuses
@@ -1222,7 +1239,8 @@ impl AgentRuntimeAdapter {
                 }
                 _ => command,
             };
-            let command = if provider_id == crate::agent_fleet::TERMINAL_PROVIDER {
+            let bare = owned.is_some();
+            let command = if provider_id == crate::agent_fleet::TERMINAL_PROVIDER || bare {
                 command
             } else {
                 in_shell(
@@ -1552,7 +1570,59 @@ impl AgentRuntimeAdapter {
         at_ms: u64,
     ) -> Result<RuntimeAttach, RuntimeAdapterError> {
         let snapshot = self.lifecycle.get(key)?;
-        let WakePlan { action, .. } = self.lifecycle.wake(key, at_ms)?;
+        let plan = self.lifecycle.wake(key, at_ms)?;
+        self.attach_woken(
+            key, snapshot, plan, cwd, client, cols, rows, extra_args, on_data, on_exit, at_ms,
+        )
+    }
+
+    /// Wake an agent whose process is gone in its own conversation: a sleeping one as
+    /// [`Self::wake_cli_with_args`] does, or one that exited (a bot's Start after its Stop or a quit).
+    /// Refused while perchd does not confirm the process gone; like wake, it needs the record's
+    /// provider continuation and never starts a fresh conversation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resume_cli(
+        &self,
+        key: &AgentKey,
+        cwd: impl AsRef<Path>,
+        client: ClientIdentity,
+        cols: u16,
+        rows: u16,
+        extra_args: &[String],
+        on_data: TerminalDataListener,
+        on_exit: TerminalExitListener,
+        at_ms: u64,
+    ) -> Result<RuntimeAttach, RuntimeAdapterError> {
+        if self.runtime_alive(key)
+            || crate::daemon::session_state(&terminal_key(key))
+                != crate::daemon::RuntimeState::Exited
+        {
+            return Err(RuntimeAdapterError::Process(anyhow::anyhow!(
+                "perchd does not confirm that the agent's process ended"
+            )));
+        }
+        let snapshot = self.lifecycle.get(key)?;
+        let plan = self.lifecycle.wake_after_exit(key, at_ms)?;
+        self.attach_woken(
+            key, snapshot, plan, cwd, client, cols, rows, extra_args, on_data, on_exit, at_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attach_woken(
+        &self,
+        key: &AgentKey,
+        snapshot: AgentSnapshot,
+        WakePlan { action, .. }: WakePlan,
+        cwd: impl AsRef<Path>,
+        client: ClientIdentity,
+        cols: u16,
+        rows: u16,
+        extra_args: &[String],
+        on_data: TerminalDataListener,
+        on_exit: TerminalExitListener,
+        at_ms: u64,
+    ) -> Result<RuntimeAttach, RuntimeAdapterError> {
         let provider_session_id = match action {
             ResumeAction::ExistingSession(id) => id,
             ResumeAction::FreshSession { .. } => {
@@ -3006,6 +3076,169 @@ mod tests {
             status_detection: StatusDetection::ExitStatus,
             environment: EnvironmentPolicy::default(),
         }
+    }
+
+    /// An agent that quits ends a bare launch's PTY, so perchd says it exited; the same agent under
+    /// the fallback shell leaves the shell running and its PTY alive. A bot's lead is launched bare.
+    #[test]
+    fn a_bare_agent_that_quits_ends_its_pty_and_a_wrapped_one_leaves_its_shell() {
+        let mut quitter = fixture_manifest();
+        quitter.id = "quitter".into();
+        quitter
+            .launch
+            .mode_overrides
+            .get_mut(&AgentMode::Cli)
+            .unwrap()
+            .prefix_args = vec!["-c".into(), "sleep 0.3; exit 0".into()];
+        let providers = Arc::new(ProviderRegistry::empty());
+        providers.register(quitter).unwrap();
+        let adapter = AgentRuntimeAdapter::new(
+            providers,
+            Arc::new(AgentLifecycleRegistry::new()),
+            Arc::new(AgentTerminalRegistry::new(Arc::new(|_| {}))),
+        );
+        let (bare, wrapped) = (key(), key());
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![bare.clone(), wrapped.clone()],
+        };
+        let bare_session = bare.session_id.clone();
+        adapter
+            .set_bare_resolver(Arc::new(move |key| {
+                (key.session_id == bare_session).then_some(true)
+            }))
+            .unwrap();
+        for key in [&bare, &wrapped] {
+            adapter
+                .attach_cli(
+                    AgentRegistration {
+                        key: key.clone(),
+                        provider_id: "quitter".into(),
+                        provider_session_id: None,
+                        resumable: false,
+                        now_ms: now_millis(),
+                    },
+                    "/tmp",
+                    client("desktop"),
+                    80,
+                    24,
+                    Arc::new(|_, _| {}),
+                    Arc::new(|_, _| {}),
+                )
+                .unwrap();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while crate::daemon::session_state(&terminal_key(&bare))
+            != crate::daemon::RuntimeState::Exited
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the bare agent's PTY did not end"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!adapter.runtime_alive(&bare));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(
+            crate::daemon::session_state(&terminal_key(&wrapped)),
+            crate::daemon::RuntimeState::Alive,
+            "the wrapped agent quit too, but its shell keeps the PTY"
+        );
+    }
+
+    /// A bot's lead that its Start is not launching (a viewer opening its terminal just as its agent exited, its
+    /// record still saying it runs) is never started by the attach: it only joins a process already running.
+    #[test]
+    fn a_bare_agent_its_owner_is_not_starting_is_never_started_by_an_attach() {
+        let adapter = adapter();
+        let key = key();
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![key.clone()],
+        };
+        adapter
+            .set_bare_resolver(Arc::new(|_| Some(false)))
+            .unwrap();
+        let attached = adapter.attach_cli(
+            AgentRegistration {
+                key: key.clone(),
+                provider_id: "fixture".into(),
+                provider_session_id: None,
+                resumable: true,
+                now_ms: now_millis(),
+            },
+            "/tmp",
+            client("desktop"),
+            80,
+            24,
+            Arc::new(|_, _| {}),
+            Arc::new(|_, _| {}),
+        );
+        assert!(attached.is_err(), "an attach-only join found no process");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!crate::daemon::session_alive(&terminal_key(&key)));
+        assert!(!adapter.runtime_alive(&key));
+    }
+
+    /// An agent whose process ended (a bot's Stop, or its quit) is woken in its own conversation:
+    /// the record's provider id goes to the resume flag. Nothing starts while perchd says the
+    /// process may still run.
+    #[test]
+    fn an_exited_agent_resumes_its_own_conversation() {
+        let adapter = adapter();
+        let key = key();
+        let _cleanup = RuntimeCleanup {
+            adapter: &adapter,
+            keys: vec![key.clone()],
+        };
+        let noop_data: TerminalDataListener = Arc::new(|_, _| {});
+        let noop_exit: TerminalExitListener = Arc::new(|_, _| {});
+        adapter
+            .attach_cli(
+                AgentRegistration {
+                    key: key.clone(),
+                    provider_id: "fixture".into(),
+                    provider_session_id: Some("conversation-1".into()),
+                    resumable: true,
+                    now_ms: 1,
+                },
+                "/tmp",
+                client("desktop"),
+                80,
+                24,
+                noop_data.clone(),
+                noop_exit.clone(),
+            )
+            .unwrap();
+        let resume = || {
+            adapter.resume_cli(
+                &key,
+                "/tmp",
+                client("desktop"),
+                80,
+                24,
+                &[],
+                noop_data.clone(),
+                noop_exit.clone(),
+                now_millis(),
+            )
+        };
+        assert!(resume().is_err(), "a running agent is not started again");
+        adapter.stop_confirmed(&key).unwrap();
+        let attach = resume().unwrap();
+        assert_eq!(
+            attach.handle.provider_session_id.as_deref(),
+            Some("conversation-1")
+        );
+        assert!(adapter.runtime_alive(&key));
+        assert_eq!(
+            adapter
+                .snapshot(&key)
+                .unwrap()
+                .provider_session_id
+                .as_deref(),
+            Some("conversation-1")
+        );
     }
 
     fn adapter() -> AgentRuntimeAdapter {

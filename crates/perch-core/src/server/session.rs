@@ -262,6 +262,7 @@ pub(super) fn build_session_summary(
         workspace_id: row.workspace_id,
         parent_session_id: row.parent_session_id,
         inbound_mode: row.inbound_mode,
+        bot_name: row.bot_name,
     }
 }
 
@@ -441,7 +442,7 @@ pub(super) fn quickchat_pair(
         .create_project("local", &home_dir(), Some("Quickchat"), None)
 }
 
-fn home_dir() -> String {
+pub(super) fn home_dir() -> String {
     std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
 }
 
@@ -671,7 +672,14 @@ pub(super) fn handle_session_create(
     // a folder becomes a project). Once started, the session stays in that
     // project whatever the terminal later cd's into.
     let requested = if let Some(cwd) = cwd.filter(|cwd| cwd != "~") {
-        let listed = state.app.db.listed_workspace_at("local", &cwd);
+        // The Bots Project's folders are bots' homes, not a Project a session is started in.
+        let listed = state
+            .app
+            .db
+            .listed_workspace_at("local", &cwd)
+            .map(|found| {
+                found.filter(|workspace| super::workspace::in_listed_project(&state.app, workspace))
+            });
         if !matches!(listed, Ok(Some(_))) || !std::path::Path::new(&cwd).is_dir() {
             let _ = state.out_tx.send(ServerMessage::Error {
                 message: format!(
@@ -966,7 +974,19 @@ pub(super) fn delete_session(
     session_id: &str,
     stop_sub_sessions: bool,
 ) -> anyhow::Result<()> {
-    if stop_sub_sessions {
+    // A bot's lead closes under its bot's lock, as the bot's Start and Stop do: a Start cannot launch into a
+    // session being closed, nor a close remove one a Start is launching.
+    let bot_lock = app
+        .db
+        .bot_for_lead(session_id)?
+        .map(|bot| super::bots::bot_lock(app, &bot.id));
+    let _bot = bot_lock.as_ref().map(|lock| lock.lock().unwrap());
+    if let Some(bot) = app.db.bot_for_lead(session_id)? {
+        // The bot's own close guard: its agent's whole process group confirmed gone, its children
+        // stopped or kept, as its Stop and Delete do (`bots::stop`).
+        super::bots::stop(app, &bot, stop_sub_sessions)
+            .map_err(|error| anyhow::anyhow!("{error} The session was not closed."))?;
+    } else if stop_sub_sessions {
         // A lead's live children stop first, each confirmed like a person's kill. If one cannot
         // be shown stopped the lead is kept: unknown is not exit. (Takes the operation lock.)
         super::sub_sessions::stop_children_of(app, session_id)
@@ -1220,6 +1240,51 @@ mod quickchat_tests {
         );
         drop(db);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A Quickchat backup cut off before it held anything (an empty file at its name, or an unfinished copy beside it)
+    /// is no backup: the old Chats sessions stay until a whole copy is kept, as on the next launch once it is moved
+    /// aside.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unusable_quickchat_backup_keeps_the_old_chats() {
+        let root = std::env::temp_dir().join(format!("perch-legacy-backup-{}", Uuid::new_v4()));
+        let folder = root.join("home/.perch/scratch");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (address, db) = super::super::sub_sessions::tests::boot(&root).await;
+        let app = super::super::booted_state(address);
+        let (_, workspace) = db
+            .create_project("local", &folder.to_string_lossy(), Some("Chats"), None)
+            .unwrap();
+        db.create_session_in_workspace("ended", &workspace, &home_dir())
+            .unwrap();
+        let backup = root.join("history.sqlite.pre-quickchat.bak");
+        std::fs::write(&backup, "").unwrap();
+        let refused = remove_legacy_chats(&app).unwrap_err();
+        assert!(
+            refused.to_string().contains("not a whole copy"),
+            "{refused}"
+        );
+        assert!(db.get_session("ended").unwrap().is_some(), "the rows stay");
+
+        // Moved aside, with a copy an interrupted launch left unfinished beside it: the next launch keeps a whole one.
+        std::fs::remove_file(&backup).unwrap();
+        std::fs::write(
+            root.join("history.sqlite.pre-quickchat.bak.partial"),
+            "SQLite format 3",
+        )
+        .unwrap();
+        assert_eq!(remove_legacy_chats(&app).unwrap(), 0);
+        assert!(db.get_session("ended").unwrap().is_none());
+        let copy = rusqlite::Connection::open(&backup).unwrap();
+        let kept: i64 = copy
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE id = 'ended'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "the backup holds what was removed");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The old Chats project goes with its ended sessions, after a backup; a live session keeps it

@@ -27,6 +27,7 @@ import { ModelPicker, OptionLabels, type OptionChange } from "./OptionLabels";
 import { SubagentRoster } from "./SubagentRoster";
 import { blocksOf, slid, windowAround, windowOf, type DrawnWindow } from "./transcript";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard";
+import { BotPostRow, placePosts } from "./BotPosts";
 import { ContextRing } from "./ContextRing";
 import { FolderIcon } from "./icons";
 
@@ -185,7 +186,11 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
   // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
   const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
-  const decisionCount = waitingTasks + chat.inbound.state.held.length;
+  // A bot's lead: its replies held in the outbox are Pending decisions too; its other posts are rows in the transcript.
+  const posts = chat.inbound.state.posts ?? [];
+  const decisionCount = waitingTasks + chat.inbound.state.held.length + posts.filter((post) => post.state === "held").length;
+  const placed = placePosts(posts, blocks);
+  const postRow = (post: (typeof posts)[number]) => <BotPostRow key={`post:${post.id}`} post={post} canAct={controlling && connected} act={chat.inbound.act} />;
   return <div className="native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]" data-testid="native-cli-chat" data-state={state} data-provider={providerId} data-native-pid={snapshot?.pid} data-native-session={snapshot?.providerSessionId} tabIndex={-1}
     onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") { event.preventDefault(); setFind((value) => value ?? ""); } }}
     // Files dropped anywhere on the chat, transcript or composer, are attached to the draft.
@@ -220,10 +225,12 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
           // Git's changed-files card speaks for the newest turn once it has settled; the rollup is for the others and for no Git.
           const diffs = rollups.after.get(block.id)?.filter((diff) => !(lastTurn && diff.turn === blocks[blocks.length - 1]?.turn));
           const groups = rosters.get(block.id);
-          return diffs?.length || groups?.length ? <Fragment key={block.id}>{row}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}</Fragment> : row;
+          const posted = placed.after.get(block.id);
+          return diffs?.length || groups?.length || posted?.length ? <Fragment key={block.id}>{row}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}{posted?.map(postRow)}</Fragment> : row;
         })}
         {!atEnd && <div className="flex min-h-6 items-center justify-center text-[12px] text-subtext-0"><button type="button" onClick={() => moveWindow(slid(blocks, { from, to }, { nearTop: false, nearEnd: true, upper: false }) ?? null)} data-testid="native-cli-later" className="cursor-pointer rounded-ui bg-transparent px-2 py-0.5 text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg">Show later messages</button></div>}
         {atEnd && lastTurn && chat.workspaceId && <ChangedFiles turn={lastTurn} load={chat.loadTurnDiff} />}
+        {atEnd && placed.end.map(postRow)}
         <Receipts items={receipts} />
         {chat.ranCommand && !error && <div className={ROW} role="status" data-testid="native-cli-command-ran"><span className="min-w-0 truncate">Ran <code>{chat.ranCommand}</code> in the CLI. Its output is in Terminal.</span>
           <button type="button" className={cn(buttonClass({ size: "sm" }), "ml-auto")} onClick={chat.dismissRanCommand}>Dismiss</button></div>}

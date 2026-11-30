@@ -83,6 +83,8 @@ mod agent_mail;
 mod agent_open;
 mod agents;
 mod attention;
+mod bot_engine;
+mod bots;
 mod browser_history;
 mod browser_suggest;
 mod context_bridge;
@@ -286,6 +288,16 @@ struct AppState {
     /// The directory that holds `memory/<project id>/` (`crate::memory`): the history
     /// database's own directory, so it lives as long as the database and follows `PERCH_DB`.
     memory_root: PathBuf,
+    /// Where bot tokens are kept (`crate::secrets`): the Keychain on macOS, a 0600 file beside the
+    /// database elsewhere or with `PERCH_SECRETS=file`.
+    secrets: Arc<crate::secrets::SecretStore>,
+    /// Each bot's source connectors, made once (`bot_engine::source_for`), keyed `<bot id>/<source>`.
+    bot_sources: Arc<Mutex<HashMap<String, Arc<dyn crate::bots::source::Source>>>>,
+    /// Each bot source's generation, keyed as `bot_sources`: moved on whenever its connector is retired, so
+    /// what a retired connector fetched or was claimed for is never kept (`bot_engine::Fence`).
+    bot_generations: Arc<Mutex<HashMap<String, u64>>>,
+    /// The bot polls and lead settlements running now (`bot_engine::round`): each runs once at a time.
+    bot_rounds: Arc<Mutex<HashSet<String>>>,
     /// The served web build's `stock-ui/` (`crate::mods::stock`): the stock screens this core lists and
     /// clones. Absent with no web build.
     stock_ui_dir: PathBuf,
@@ -402,6 +414,13 @@ struct AppState {
     /// Leads a person is stopping together with their sub-sessions: their exit does not promote
     /// the children meanwhile (`sub_sessions::stop_lead`).
     leads_closing_children: Arc<Mutex<HashSet<String>>>,
+    /// One lock per bot, held across each change to its lifecycle, sources or tokens
+    /// (`server/bots.rs` `bot_lock`).
+    bot_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// The bot leads a Start is launching now, each with the launch text its agent is given with its
+    /// Instructions (`instructions::launch_args`). Only a lead here may have its agent started; any other attach
+    /// to a bot's lead only joins an agent already running.
+    bot_launches: Arc<Mutex<HashMap<String, String>>>,
     /// Background worktree creates — see `worktree_jobs.rs`.
     worktree_jobs: worktree_jobs::JobTable,
     /// One retained-descriptor service per durable workspace. The service
@@ -612,8 +631,13 @@ pub async fn run(
         .map(Path::to_path_buf)
         .or_else(|| crate::db::default_db_path().parent().map(Path::to_path_buf))
         .unwrap_or_default();
+    db.set_bots_root(memory_root.join("bots"));
     let state = AppState {
         db,
+        secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),
+        bot_sources: Arc::new(Mutex::new(HashMap::new())),
+        bot_generations: Arc::new(Mutex::new(HashMap::new())),
+        bot_rounds: Arc::new(Mutex::new(HashSet::new())),
         memory_root,
         stock_ui_dir: options.web_dist_dir.join("stock-ui"),
         default_cwd: effective_cwd,
@@ -651,6 +675,8 @@ pub async fn run(
         snapshot_revision: Arc::new(AtomicU64::new(0)),
         foundation_lock: Arc::new(Mutex::new(())),
         leads_closing_children: Arc::new(Mutex::new(HashSet::new())),
+        bot_locks: Arc::new(Mutex::new(HashMap::new())),
+        bot_launches: Arc::new(Mutex::new(HashMap::new())),
         worktree_jobs: Arc::new(Mutex::new(HashMap::new())),
         filesystem_services: Arc::new(Mutex::new(HashMap::new())),
         filesystem_operation_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -685,16 +711,32 @@ pub async fn run(
     state.agent_runtime.set_identity_store(state.db.clone())?;
 
     // Every launch reads its session's Instructions pin through the database; a session the
-    // database does not know has nothing to inject.
+    // database does not know has nothing to inject. A bot's lead that a Start launches gets its launch
+    // text after it (`bots::launch_text`: its rules, soul and memory), read when the Start began.
     let instructions_db = state.db.clone();
+    let launching = state.bot_launches.clone();
     state
         .agent_runtime
         .set_instructions_resolver(Arc::new(move |key| {
             if instructions_db.get_session(&key.session_id)?.is_none() {
                 return Ok(None);
             }
-            instructions_db.pin_session_instructions(&key.session_id)
+            let pinned = instructions_db.pin_session_instructions(&key.session_id)?;
+            let launch = launching.lock().unwrap().get(&key.session_id).cloned();
+            Ok(match launch {
+                None => pinned,
+                Some(text) => Some(crate::instructions::with_appended(pinned, text)),
+            })
         }))?;
+
+    // A bot's lead runs its agent bare: its state is its agent's, so an agent that quits ends its
+    // PTY and the bot is listed stopped, not running a shell (`server/bots.rs`). Its agent is started
+    // only by its bot's Start, with its launch text; every other attach only joins one already running.
+    let bots_db = state.db.clone();
+    let launching = state.bot_launches.clone();
+    state.agent_runtime.set_bare_resolver(Arc::new(move |key| {
+        bots::launch_permit(&bots_db, &launching, &key.session_id)
+    }))?;
 
     // Mark every previously launched local runtime attach-only BEFORE accepting
     // clients, including idle agents and plain Terminal sessions. Probing perchd
@@ -761,6 +803,10 @@ pub async fn run(
     if let Err(error) = state.db.reconcile_review_packets_with_prompt_operations() {
         tracing::warn!("could not reconcile review packet states: {error}");
     }
+    // A bot's post claimed when the last core stopped may have gone out: it waits for a Retry.
+    if let Err(error) = state.db.mark_posting_bot_posts_unconfirmed() {
+        tracing::error!(%error, "could not mark a bot's interrupted posts unconfirmed");
+    }
     // Mail claimed when the last core stopped may have reached its receiver: never sent again.
     if let Err(error) = state.db.mark_delivering_mail_unconfirmed() {
         tracing::warn!("could not recover mail delivery states: {error}");
@@ -813,6 +859,12 @@ pub async fn run(
     spawn_agent_lifecycle_task(state.clone());
     spawn_agent_turn_state_task(state.clone(), open_turns);
     tokio::spawn(agent_mail::run_deliveries(state.clone()));
+    // After the claimed posts above were made unconfirmed: what is still queued never left Perch.
+    {
+        let app = state.clone();
+        tokio::task::spawn_blocking(move || bot_engine::drain_queued_posts(&app));
+    }
+    tokio::spawn(bot_engine::run_bot_sources(state.clone()));
     spawn_agent_hibernation_task(state.clone());
     spawn_filesystem_watch_task(state.clone());
     mods::spawn_watch(state.clone());
@@ -862,11 +914,25 @@ pub async fn run(
             post(agent::report).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
+            &format!("{base_path}agent/projects"),
+            post(agent::projects).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             &format!("{base_path}agent/spawn"),
             post(agent::spawn).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             &format!("{base_path}agent/suggest"),
+            post(agent::suggest).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        // The same, for a request that names a job's Project (`--project`): a core older than that field
+        // has no such route, so it refuses the request instead of ignoring the Project.
+        .route(
+            &format!("{base_path}agent/v2/spawn"),
+            post(agent::spawn).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/v2/suggest"),
             post(agent::suggest).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
@@ -896,6 +962,10 @@ pub async fn run(
         .route(
             &format!("{base_path}agent/send"),
             post(agent::send).layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/reply"),
+            post(agent::reply).layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
         )
         .route(
             &format!("{base_path}agent/steer"),
@@ -1698,10 +1768,25 @@ fn spawn_agent_turn_state_task(state: AppState, mut open_turns: attention::OpenT
             attention::on_transition(&state, &key, &transition, starts_turn, &mut open_turns);
             // A lead that exits on its own leaves its children running, as ordinary sessions. (A
             // person's close settled them before the lead stopped; then nothing is left here.)
+            // Only once its whole process group is gone, as Stop, Kill, Close and Start ask: while a process it
+            // started still runs (or Perch cannot tell), they stay its children, and this exit is looked at again.
             if transition.changed && transition.to == AgentState::Exited {
-                let (app, lead) = (state.clone(), key.session_id.clone());
-                tokio::task::spawn_blocking(move || {
-                    sub_sessions::promote_children_of(&app, &lead);
+                let (app, key, sequence) = (state.clone(), key.clone(), transition.sequence);
+                tokio::spawn(async move {
+                    // ponytail: about seven minutes of looking, then the children stay the lead's; a person's
+                    // Close settles them then, under the same proof.
+                    for step in 1..=60u64 {
+                        let (app, key) = (app.clone(), key.clone());
+                        let after = tokio::task::spawn_blocking(move || {
+                            sub_sessions::promote_after_exit(&app, &key, sequence)
+                        })
+                        .await;
+                        if !matches!(after, Ok(sub_sessions::AfterExit::Wait)) {
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(250 * step.min(60)))
+                            .await;
+                    }
                 });
             }
             // A finished turn is summarised for `perch list` and the family strip; the lead is
@@ -2325,6 +2410,9 @@ struct ConnState {
     /// The Run questions this connection asked and the person has not answered
     /// (`workspace.run.ask`); confirming one takes it.
     run_asks: Mutex<terminal::RunAsks>,
+    /// This connection asked for bots (`bots.list`), so it is sent `bots.changed`; an older client
+    /// that never did is sent no message it does not know (capability `bots.v1`).
+    bots_subscribed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2505,6 +2593,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         agent_input_leases: Mutex::new(HashMap::new()),
         mod_formats: Mutex::new(Vec::new()),
         run_asks: Mutex::new(Default::default()),
+        bots_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     // Subscribed before the snapshots below are read: a change made between the
@@ -2660,6 +2749,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     // Spawn a task that forwards hub broadcast events (host.info, remote
     // session.list / session.updated, relayed chat frames, …) to this connection.
     let hub_out_tx = state.out_tx.clone();
+    let hub_bots = state.bots_subscribed.clone();
     let hub_app = app.clone();
     let hub_conn_id = conn_id.clone();
     let hub_task = tokio::spawn(async move {
@@ -2683,7 +2773,10 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                                 .observes(session, agent, &hub_conn_id)
                         })
                     };
-                    if !forward {
+                    if !forward
+                        || (matches!(&*msg, ServerMessage::BotsChanged {})
+                            && !hub_bots.load(std::sync::atomic::Ordering::Relaxed))
+                    {
                         continue;
                     }
                     // `session.list` from the hub is the *remote-only*
@@ -2880,6 +2973,8 @@ fn foundation_capabilities() -> Vec<String> {
         "project.overview.v1",
         "suggestions.v1",
         "inbound.v1",
+        "bots.v1",
+        "bots.home.v1",
         "fs.tree",
         "fs.search",
         "fs.search.recent.v1",
@@ -3059,7 +3154,15 @@ fn persist_agent_runtime(app: &AppState, key: &AgentKey) -> anyhow::Result<()> {
 /// Publish a foundation metadata row to every connected client. The caller
 /// holds `foundation_lock` through this call and the corresponding DB
 /// mutation, revision allocation, and local reply.
+/// Publish a foundation row event to every client. The Bots Project is listed nowhere (`workspace::listed`),
+/// so no event about it is published, whatever changed it; its Workspaces (bots' homes) still are, for the
+/// bots' chats.
 fn broadcast_foundation(app: &AppState, message: ServerMessage) {
+    if let ServerMessage::ProjectUpdated { project, .. } = &message {
+        if bots::is_bots_path(app, &project.host_id, &project.path) {
+            return;
+        }
+    }
     let _ = app.hub.hub_events_tx.send(Arc::new(message));
 }
 
@@ -3470,6 +3573,7 @@ mod session_viewer_filter_tests {
                 parent_session_id: None,
                 inbound_mode: None,
                 run_state: None,
+                bot_name: None,
             },
         };
         let workspace_git = ServerMessage::WorkspaceGit {

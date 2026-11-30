@@ -72,6 +72,15 @@ fn check_lead(app: &AppState, caller: &AgentIdentity) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The run `caller` asks in, read before anything waits (the transcript read back): its card is kept only in it.
+fn asked_in(app: &AppState, caller: &AgentIdentity) -> Result<String, Failure> {
+    Ok(app
+        .db
+        .run_of(&caller.session_id)
+        .map_err(|error| sub_sessions::internal("read the session's run", error))?
+        .unwrap_or_else(|| caller.session_id.clone()))
+}
+
 fn added_json(added: Added) -> Result<Value, Failure> {
     let (rows, duplicate) = match added {
         Added::New(rows) => (rows, false),
@@ -92,7 +101,7 @@ fn added_json(added: Added) -> Result<Value, Failure> {
 }
 
 /// `perch suggest`: one card of one or more tasks. Nothing is started.
-pub(super) fn suggest(
+pub(super) async fn suggest(
     app: &AppState,
     caller: &AgentIdentity,
     body: &Value,
@@ -103,6 +112,14 @@ pub(super) fn suggest(
         .map_err(bad)?
         .to_string();
     let entries = body["suggestions"].as_array().cloned().unwrap_or_default();
+    // A bot's jobs run in their own worktree: its cards say so from the start.
+    let bot = sub_sessions::leads_a_bot(app, &caller.session_id);
+    let run = asked_in(app, caller)?;
+    // The message the lead's turn answers, read back to its start once: every card's task link and its
+    // binding come from this one answer.
+    let origin = super::bot_engine::origin_now(app, &caller.session_id)
+        .await
+        .filter(|origin| origin.run == run);
     let mut items = Vec::new();
     for entry in &entries {
         let agent = match entry["agent"].as_str().filter(|agent| !agent.is_empty()) {
@@ -140,23 +157,42 @@ pub(super) fn suggest(
             ),
             None => None,
         };
+        let named = sub_sessions::project_field(&entry["project"]).map_err(bad)?;
+        sub_sessions::check_project(app, caller, named.as_deref())?;
+        // A bot's job runs in a Project, placed now as `perch spawn` places it: a card the person could
+        // start but Perch could not place is never made.
+        let project = if bot {
+            Some(
+                super::bots::job_workspace(app, &caller.session_id, named.as_deref(), false)
+                    .map_err(bad)?
+                    .project_id,
+            )
+        } else {
+            None
+        };
         items.push(Suggested {
-            task,
+            task: super::bot_engine::job_task(origin.as_ref(), &task),
             name: entry["name"].as_str().map(str::to_string),
             agent: agent.to_string(),
             model,
             effort,
-            worktree: entry["worktree"].as_bool().unwrap_or(false),
+            worktree: bot || entry["worktree"].as_bool().unwrap_or(false),
             quiet_after,
+            project,
         });
     }
     suggestions::check_batch(items.len(), 0, app.db.limits().waiting_cards as usize)
         .map_err(bad)?;
     let added = app
         .db
-        .add_suggestions(&caller.session_id, &key, &items)
+        .add_suggestions_in(&caller.session_id, &key, &items, Some(&run))
         .map_err(|error| sub_sessions::internal("keep the suggestions", error))?;
     let fresh = matches!(added, Added::New(_));
+    if let Added::New(rows) = &added {
+        for row in rows {
+            super::bot_engine::remember_job(&app.db, origin.as_ref(), &row.id);
+        }
+    }
     let answer = added_json(added)?;
     if fresh {
         announce(app, &caller.session_id);
@@ -166,26 +202,48 @@ pub(super) fn suggest(
 
 /// `perch spawn` while leads may not start sub-sessions without asking: the same task as a card of
 /// one, waiting for the person. The spawn key names the card, so a retry returns it.
-pub(super) fn suggest_spawn(
+pub(super) async fn suggest_spawn(
     app: &AppState,
     caller: &AgentIdentity,
     request: SpawnRequest,
 ) -> Result<Value, Failure> {
     check_lead(app, caller)?;
+    sub_sessions::check_project(app, caller, request.project.as_deref())?;
+    let run = asked_in(app, caller)?;
+    let origin = super::bot_engine::origin_now(app, &caller.session_id)
+        .await
+        .filter(|origin| origin.run == run);
+    let bot_job = sub_sessions::leads_a_bot(app, &caller.session_id);
+    // A bot's job names its Project now, so a name Perch cannot place is refused before a card is made.
+    let project = if bot_job {
+        Some(
+            super::bots::job_workspace(app, &caller.session_id, request.project.as_deref(), false)
+                .map_err(|text| fail(StatusCode::BAD_REQUEST, text))?
+                .project_id,
+        )
+    } else {
+        None
+    };
     let item = Suggested {
-        task: request.task,
+        task: super::bot_engine::job_task(origin.as_ref(), &request.task),
         name: request.name,
         agent: request.agent,
         model: request.model,
         effort: request.effort,
-        worktree: request.worktree,
+        worktree: request.worktree || bot_job,
         quiet_after: request.quiet_after,
+        project,
     };
     let added = app
         .db
-        .add_suggestions(&caller.session_id, &request.key, &[item])
+        .add_suggestions_in(&caller.session_id, &request.key, &[item], Some(&run))
         .map_err(|error| sub_sessions::internal("keep the suggestion", error))?;
     let fresh = matches!(added, Added::New(_));
+    if let Added::New(rows) = &added {
+        for row in rows {
+            super::bot_engine::remember_job(&app.db, origin.as_ref(), &row.id);
+        }
+    }
     let answer = added_json(added)?;
     if fresh {
         announce(app, &caller.session_id);
@@ -226,6 +284,8 @@ pub(super) fn waiting(app: &AppState, caller: &AgentIdentity) -> Result<Value, F
                 "model": row.model,
                 "effort": row.effort,
                 "worktree": row.worktree,
+                // A bot's job: the Project it runs in, as its card names it, so whoever types `perch start` sees it.
+                "project": row.project.as_deref().and_then(|id| shown_name(app, id)),
                 "task": clip(&row.task, LIST_TASK_CHARS),
             }))
             .collect::<Vec<_>>(),
@@ -380,6 +440,23 @@ pub(super) fn listed(app: &AppState, lead_session_id: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A job's Project as a card names it: its name, with its folder when another Project on its host has the same
+/// name, so two same-named repositories are never two identical cards. None when it is gone.
+fn shown_name(app: &AppState, id: &str) -> Option<String> {
+    let project = app.db.get_project(id).ok().flatten()?;
+    let namesake = app
+        .db
+        .list_projects(&project.host_id, false)
+        .unwrap_or_default()
+        .iter()
+        .any(|other| other.id != project.id && other.name == project.name);
+    Some(if namesake {
+        format!("{} ({})", project.name, project.path)
+    } else {
+        project.name
+    })
+}
+
 /// Cards still worth showing: something waits, or a sub-session started from one still runs.
 pub(super) fn cards(app: &AppState, lead_session_id: &str) -> Vec<SuggestionCard> {
     let mut cards: Vec<(String, Vec<(SuggestionItem, bool)>)> = Vec::new();
@@ -396,6 +473,8 @@ pub(super) fn cards(app: &AppState, lead_session_id: &str) -> Vec<SuggestionCard
             child_session_id: row.child_session_id.clone(),
             dispatch,
             reason: row.reason.clone(),
+            project_name: row.project.as_deref().and_then(|id| shown_name(app, id)),
+            project_id: row.project.clone(),
         };
         match cards.iter_mut().find(|(id, _)| *id == row.card_id) {
             Some((_, items)) => items.push((item, live)),
@@ -526,6 +605,7 @@ async fn start_one(
         },
         worktree: chosen.worktree.unwrap_or(row.worktree),
         quiet_after: row.quiet_after,
+        project: row.project.clone(),
     };
     // The effort must be one the chosen agent takes: a card that switched agents may not carry the
     // first agent's level over, and nothing is silently dropped.
@@ -554,7 +634,9 @@ async fn start_one(
         key: key.clone(),
         effort: picked.effort.clone(),
         worktree: picked.worktree,
+        project: picked.project.clone(),
         quiet_after: picked.quiet_after,
+        card: Some(row.id.clone()),
     };
     let settle = |state: SuggestionState, child: Option<&str>, reason: &str| {
         if let Err(error) =
@@ -834,6 +916,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-suggest-http-{}", Uuid::new_v4()));
         let nest = root.join("nest");
         std::fs::create_dir_all(&nest).unwrap();
+        // A bot's job runs only in a Git Project with a commit.
+        super::super::bots::tests::git_init(&nest);
         let (address, db) = boot(&root).await;
         let (workspace, _) = super::super::sub_sessions::tests::lead_with_child(
             &db,
@@ -995,6 +1079,7 @@ mod tests {
             effort: None,
             worktree: false,
             quiet_after: None,
+            project: None,
         }
     }
 
@@ -1386,6 +1471,38 @@ mod tests {
 
     /// With leads not allowed to start without asking, `perch spawn` is a card and starts nothing; with
     /// the setting on it is the spawn it always was.
+    /// An ordinary lead's `--project` is refused by every way a job is asked for (a spawn that becomes a card
+    /// included), on the route a Project-naming request takes, and a Project that is not a name is refused,
+    /// never read as none. Nothing is kept.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_project_is_refused_for_an_ordinary_lead_whichever_way_it_asks() {
+        let run = run().await;
+        let app = super::super::booted_state(run.address);
+        for asks in [false, true] {
+            app.settings
+                .update(crate::settings::SettingsPatch {
+                    leads_start_without_asking: Some(!asks),
+                    ..Default::default()
+                })
+                .unwrap();
+            let spawn = json!({"session": "lead", "agent": "codex", "task": "fix it", "key": format!("p{asks}"), "project": "nest"});
+            let suggest = json!({"session": "lead", "key": format!("q{asks}"), "suggestions": [{"task": "fix it", "project": "nest"}]});
+            for (route, body) in [("v2/spawn", spawn), ("v2/suggest", suggest)] {
+                let (status, refused) = call(&run, route, &run.lead_token, body).await;
+                assert_eq!(status, 400, "{route} asks={asks}: {refused}");
+                assert!(
+                    refused["error"].as_str().unwrap().contains("bot's jobs"),
+                    "{refused}"
+                );
+            }
+        }
+        let typed =
+            json!({"session": "lead", "agent": "codex", "task": "x", "key": "t", "project": 7});
+        let (status, refused) = call(&run, "v2/spawn", &run.lead_token, typed).await;
+        assert_eq!(status, 400, "{refused}");
+        assert!(run.db.suggestions_of("lead").unwrap().is_empty());
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn spawn_is_a_card_unless_the_person_let_leads_start_without_asking() {
         let run = run().await;
@@ -1444,6 +1561,336 @@ mod tests {
             .contains("Settings > Sub-sessions"));
         assert!(answer.get("suggested").is_none(), "{answer}");
         assert_eq!(run.db.suggestions_of("lead").unwrap().len(), 1);
+
+        // A bot's lead follows its bot's approval instead, whatever the global switch says: Ask
+        // makes the spawn a card although leads may start without asking...
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let bot = |approval: &str| {
+            crate::bots::validate(crate::protocol::BotDraft {
+                id: None,
+                name: "Triage".into(),
+                project_id: project.clone(),
+                agent: "claude".into(),
+                model: None,
+                effort: None,
+                approval: Some(approval.into()),
+                posting: None,
+                allowlist: Vec::new(),
+                sources: Vec::new(),
+                instructions_file: None,
+            })
+            .unwrap()
+        };
+        let id = run.db.save_bot(&bot("ask")).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("s3")).await;
+        assert_eq!(
+            (status, answer["suggested"].as_bool()),
+            (200, Some(true)),
+            "{answer}"
+        );
+        assert_eq!(run.db.suggestions_of("lead").unwrap().len(), 2);
+        // ...and Start lets the limits admit it although leads may not.
+        app.settings
+            .update(crate::settings::SettingsPatch {
+                leads_start_without_asking: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut start = bot("start");
+        start.id = Some(id.clone());
+        run.db.save_bot(&start).unwrap();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("s4")).await;
+        assert_eq!(status, 409, "{answer}");
+        assert!(answer.get("suggested").is_none(), "{answer}");
+        assert_eq!(run.db.suggestions_of("lead").unwrap().len(), 2);
+        // The override is keyed by the lead's session alone: another lead keeps the global switch.
+        assert_eq!(run.db.bot_approval_for_lead("child").unwrap(), None);
+    }
+
+    /// A bot's lead's jobs run in their own worktree whether or not it asked for one: Ask makes its
+    /// cards (from `perch spawn` and `perch suggest`) with the worktree set, and Start places the
+    /// child in a checkout (here the lead's folder is no repository, so that fails and nothing is
+    /// started). An ordinary lead's flag stays its own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bot_leads_jobs_always_get_their_own_worktree() {
+        let run = run().await;
+        let app = super::super::booted_state(run.address);
+        app.settings
+            .update(crate::settings::SettingsPatch {
+                leads_start_without_asking: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        let body = |key: &str| json!({"session": "lead", "agent": "codex", "model": "gpt-5.6-luna", "task": "fix the parser", "key": key});
+        let newest = || {
+            run.db
+                .suggestions_of("lead")
+                .unwrap()
+                .into_iter()
+                .max_by_key(|row| row.created_at)
+                .unwrap()
+        };
+        let (status, _) = call(&run, "spawn", &run.lead_token, body("plain")).await;
+        assert_eq!(status, 200);
+        assert!(
+            !newest().worktree,
+            "an ordinary lead's card keeps its own flag"
+        );
+
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let mut bot = crate::bots::validate(crate::protocol::BotDraft {
+            id: None,
+            name: "Triage".into(),
+            project_id: project,
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            approval: Some("ask".into()),
+            posting: None,
+            allowlist: Vec::new(),
+            sources: Vec::new(),
+            instructions_file: None,
+        })
+        .unwrap();
+        let id = run.db.save_bot(&bot).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("ask")).await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(
+            newest().worktree,
+            "Ask's card puts the job in its own worktree"
+        );
+        let (status, answer) = call(
+            &run,
+            "suggest",
+            &run.lead_token,
+            json!({"session": "lead", "key": "g1", "suggestions": [{"task": "look at the logs"}]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(newest().worktree);
+
+        bot.id = Some(id.clone());
+        bot.approval = Some("start".into());
+        run.db.save_bot(&bot).unwrap();
+        // Its repository loses its only branch: no commit to make the job's checkout from, so Start refuses before
+        // any sub-session is made or agent launched (no job ever runs in the Project's own folder).
+        let nest = run.db.get_project(&bot.project_id).unwrap().unwrap().path;
+        let branch = std::process::Command::new("git")
+            .args(["-C", &nest, "symbolic-ref", "--short", "HEAD"])
+            .output()
+            .unwrap();
+        let branch = String::from_utf8(branch.stdout).unwrap();
+        assert!(std::process::Command::new("git")
+            .args([
+                "-C",
+                &nest,
+                "update-ref",
+                "-d",
+                &format!("refs/heads/{}", branch.trim())
+            ])
+            .status()
+            .unwrap()
+            .success());
+        let before = run.db.sub_sessions_of("lead").unwrap().len();
+        let (status, answer) = call(&run, "spawn", &run.lead_token, body("start")).await;
+        assert_eq!(status, 400, "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("with a commit"),
+            "{answer}"
+        );
+        assert_eq!(run.db.sub_sessions_of("lead").unwrap().len(), before);
+    }
+
+    /// A bot's `perch suggest` places each task's Project when the card is made, as `perch spawn` does: one it
+    /// cannot place makes no card the person could press Start on and see fail. `--project` and
+    /// `perch projects` are a bot lead's alone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_suggested_job_is_placed_in_its_project_when_the_card_is_made() {
+        let run = run().await;
+        let suggest = |key: &str, project: Option<&str>| json!({"session": "lead", "key": key, "suggestions": [{"task": "look at the logs", "project": project}]});
+        let (status, answer) =
+            call(&run, "suggest", &run.lead_token, suggest("p0", Some("x"))).await;
+        assert_eq!(status, 400, "an ordinary lead names no Project: {answer}");
+        let (status, _) = call(
+            &run,
+            "projects",
+            &run.lead_token,
+            json!({"session": "lead"}),
+        )
+        .await;
+        assert_eq!(status, 403, "perch projects is a bot lead's");
+
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let bot = crate::bots::validate(crate::protocol::BotDraft {
+            id: None,
+            name: "Triage".into(),
+            project_id: String::new(),
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            approval: Some("ask".into()),
+            posting: None,
+            allowlist: Vec::new(),
+            sources: Vec::new(),
+            instructions_file: None,
+        })
+        .unwrap();
+        let id = run.db.save_bot(&bot).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let before = run.db.suggestions_of("lead").unwrap().len();
+        let (status, answer) = call(&run, "suggest", &run.lead_token, suggest("p1", None)).await;
+        assert_eq!(status, 400, "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("--project"),
+            "{answer}"
+        );
+        assert_eq!(
+            run.db.suggestions_of("lead").unwrap().len(),
+            before,
+            "no card it cannot start"
+        );
+        let (status, answer) = call(
+            &run,
+            "suggest",
+            &run.lead_token,
+            suggest("p2", Some(&project)),
+        )
+        .await;
+        assert_eq!(status, 200, "{answer}");
+        let rows = run.db.suggestions_of("lead").unwrap();
+        assert_eq!(
+            rows.last().unwrap().project.as_deref(),
+            Some(project.as_str())
+        );
+        // The card the person approves names that Project, by its name now.
+        let app = super::super::booted_state(run.address);
+        let shown = cards(&app, "lead")
+            .into_iter()
+            .flat_map(|card| card.items)
+            .find(|item| item.id == rows.last().unwrap().id)
+            .unwrap();
+        let placed = run.db.get_project(&project).unwrap().unwrap();
+        assert_eq!(shown.project_id.as_deref(), Some(project.as_str()));
+        assert_eq!(shown.project_name.as_deref(), Some(placed.name.as_str()));
+        // Another Project of the same name: the card says which folder, so the two never look alike.
+        run.db
+            .create_project(
+                "local",
+                "/tmp/perch-namesake-elsewhere",
+                Some(&placed.name),
+                None,
+            )
+            .unwrap();
+        let shown = cards(&app, "lead")
+            .into_iter()
+            .flat_map(|card| card.items)
+            .find(|item| item.id == rows.last().unwrap().id)
+            .unwrap();
+        assert_eq!(
+            shown.project_name.as_deref(),
+            Some(format!("{} ({})", placed.name, placed.path).as_str())
+        );
+        let (status, listed) = call(
+            &run,
+            "projects",
+            &run.lead_token,
+            json!({"session": "lead"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{listed}");
+        assert!(listed["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == project.as_str()));
+        // `perch suggestions`, where a person may type `perch start`, names it too.
+        let (status, waiting) = call(
+            &run,
+            "suggestions",
+            &run.lead_token,
+            json!({"session": "lead"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{waiting}");
+        let item = waiting["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == rows.last().unwrap().id.as_str())
+            .unwrap()
+            .clone();
+        assert_eq!(
+            item["project"],
+            format!("{} ({})", placed.name, placed.path).as_str(),
+            "{item}"
+        );
+        // A card kept from before cards named their Project is never sent to whatever the default is now.
+        run.db.set_bot_project_for_tests(&id, &project).unwrap();
+        let refused = super::super::bots::job_workspace(&app, "lead", None, true).unwrap_err();
+        assert!(refused.contains("suggest it again"), "{refused}");
+    }
+
+    /// `whoami` says `bot` for a bot's lead and its sub-sessions, so `perch guide` offers
+    /// `perch reply` to them and to no one else.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn whoami_says_which_sessions_are_a_bots() {
+        let run = run().await;
+        let who = |token: String, session: &'static str| {
+            let run = &run;
+            async move {
+                call(run, "whoami", &token, json!({"session": session}))
+                    .await
+                    .1["bot"]
+                    .clone()
+            }
+        };
+        assert_eq!(who(run.lead_token.clone(), "lead").await, false);
+        assert_eq!(who(run.child_token.clone(), "child").await, false);
+        let project = run
+            .db
+            .get_session("lead")
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        let bot = crate::bots::validate(crate::protocol::BotDraft {
+            id: None,
+            name: "Triage".into(),
+            project_id: project,
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            approval: None,
+            posting: None,
+            allowlist: Vec::new(),
+            sources: Vec::new(),
+            instructions_file: None,
+        })
+        .unwrap();
+        let id = run.db.save_bot(&bot).unwrap();
+        run.db.set_bot_lead(&id, Some("lead")).unwrap();
+        assert_eq!(who(run.lead_token.clone(), "lead").await, true);
+        assert_eq!(who(run.child_token.clone(), "child").await, true);
     }
 
     /// The cards a chat asks for are over the socket, local sessions only.

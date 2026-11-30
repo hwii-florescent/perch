@@ -636,7 +636,9 @@ describe("Quickchat", () => {
       workspaceProjects: [project("p", "/work/p"), project("q", "/home/me", true)],
       workspaces: [workspace("wp", "p", "/work/p"), workspace("wq", "q", "/home/me")],
       // The chat is the newest session, so a project made of it would win the fallback.
-      sessions: [session({ id: "work", cwd: "/work/p", workspaceId: "wp", projectId: "p", createdAt: 1 }), session({ id: "chat", cwd: "/home/me", workspaceId: "wq", projectId: "q", createdAt: 9 })],
+      sessions: [session({ id: "work", cwd: "/work/p", workspaceId: "wp", projectId: "p", createdAt: 1 }), session({ id: "chat", cwd: "/home/me", workspaceId: "wq", projectId: "q", createdAt: 9 }),
+        // A bot's lead in its home, whose Project the core lists to no one: no project either.
+        session({ id: "bot", cwd: "/home/me/.perch/bots/triage", workspaceId: "wb", projectId: "bots", botName: "Triage", createdAt: 10 })],
     });
     const kept = () => {
       const state = usePerchStore.getState();
@@ -647,6 +649,8 @@ describe("Quickchat", () => {
     kept();
     expect(usePerchStore.getState().activeWorkspaceId).toBe("wq"); // its chats are on screen
     usePerchStore.getState().switchSession("chat");
+    kept();
+    usePerchStore.getState().switchSession("bot");
     kept();
     expect(projectsForHost(usePerchStore.getState(), "local").map((group) => group.cwd)).toEqual(["/work/p"]);
   });

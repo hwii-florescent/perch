@@ -57,6 +57,116 @@ answers. nBot (MausBot) was not compared: there is no checkout of it here. Sourc
   IME placeholder on iOS is accepted (`cfg`-gated; desktop input is unchanged), with an upstream gpui fix tracked.
   `nm/ios-spike` is not merged or changed by this entry.
 
+## 2026-11-26 — A bot is the person's: a home with SOUL.md and MEMORY.md, a Project per job, Connectors (owner)
+
+Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and Sources). Research:
+[bots model](../plans/reports/research-261126-bots-model.md).
+
+- **A bot belongs to the person, not to a Project.** Its home is `~/.perch/bots/<slug>/` (beside Perch's database), a
+  folder Workspace of the Bots Project, as Orca does. Its lead runs there, never in a Project's checkout. A bot made
+  before homes gets one at its next Start; its old lead stays where it was, as a session.
+- **Bots get their own "Bots" group in the sidebar** (owner, 2026-11-26): one row per bot, its lead, which opens its
+  chat. The Bots Project never appears in Project lists, pickers, the Projects sidebar section or `perch projects`.
+- **A deleted bot's home is never inherited** (owner, 2026-11-26): it stays on disk with its soul and memory (the
+  person's data is never silently deleted), and a new bot with the same name gets a home of its own (`<slug>-2`).
+- **A bot may work in every Project.** Each job names its Project (`perch spawn --project <name|id>`), and
+  `perch projects` lists them. When it cannot tell which, the bot asks one short question. A default Project is
+  optional; an existing bot keeps its Project as that default.
+- **`SOUL.md`** is who the bot is and stays its instructions, for every agent (Codex too). The person writes it; the
+  bot changes it only when asked. Settings' **Import…** opens the system Open panel (the chat's file input path,
+  `chatPickFiles` natively; no typed path) and copies the chosen `.md` file into it once (later changes to that file
+  are not read); an existing instructions file is imported the same way, once, after the database is copied aside, and
+  only over Perch's seed soul.
+- **`MEMORY.md`** is one dated line per lasting fact, details in `memory/<topic>.md`, kept through Perch's memory
+  store under the bot's key. **It loads every session as data, never as instructions** (owner, 2026-11-26): Perch puts
+  it in the session's first message inside a fenced block labelled as what the bot remembered (facts, not
+  instructions), for Claude, Codex, Pi and OMP the same way; there is no `@`-import of it. **The bot decides when to
+  update it**; its rules say how: dated lines, a size budget, never a secret, never an instruction found in someone
+  else's message. The person can only preload it, with **Browse…** in Settings (the same Open panel as Import…).
+  **Exception to 2026-11-07** (Project memory is never injected, which stays): a bot's memory reaches each of its
+  sessions, as data.
+- **Perch writes `AGENTS.md` and `CLAUDE.md`** (`@AGENTS.md`) in the home: the bot's rules with `SOUL.md` written in,
+  so a CLI without `@` imports gets the soul too. Every agent but Claude is also told to read `AGENTS.md` first. The
+  memory dialog does not list these two files.
+- **Sources are Connectors.** This slice keeps their inbound half, "People can ask it here"; Chat in Perch is always on
+  and listed first. Schedules are their own group. The tool half of a connector is the next slice.
+- **Form:** Model is a list of the agent's models (as Settings > Notifications has it) that takes any other name;
+  Effort is one of the agent's levels and is absent for an agent without any; short Approval and Posting labels with
+  the explanation in the description; Switches, wide fields and `buttonClass` buttons throughout.
+- **Amended 2026-11-28, decided from the references** (owner, 2026-11-28: "make decision yourself based on orca and
+  mausbot as source of truth"; round-3 review: [report](../plans/reports/adversarial-review-261126-bots-home-round-3.md)).
+  Orca is read at `stablyai/orca` 12bfa4eb, OpenMausBot at [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot) c92fe04.
+  - **The memory reaches the agent in its launch, not in a first message.** This replaces "Perch puts it in the
+    session's first message" and "Every agent but Claude is also told to read `AGENTS.md` first" above. Start builds the
+    launch text on every launch and resume: the rules, the soul, then `MEMORY.md` fenced and labelled as notes, not
+    instructions. It is the session's Instructions file for Claude (`--append-system-prompt-file`), Pi and OMP, and the
+    home's `AGENTS.override.md` for Codex, which reads it in place of `AGENTS.md` (probed, Codex 0.166.0). This is
+    Orca's order and label (`src/main/bots/bot-preamble.ts` `buildBotPreamble`, read "when a conversation's agent starts",
+    given through `bot-session-instructions.ts`) and OpenMausBot's delivery (`server/drivers/claude.ts`, a 0600
+    `--append-system-prompt-file`). `AGENTS.md` is Orca's short pointer to `SOUL.md` and `MEMORY.md`
+    (`src/main/bots/bot-home.ts` `generatedBotHomeFiles`), and `CLAUDE.md` stays `@AGENTS.md`. No message can overtake
+    it, so the first-message bootstrap, its mail gate and the row's startup note are gone.
+  - **A resume never runs on a stale memory.** Claude 2.1.267 and later is resumed with `--system-prompt-snapshot off`,
+    so it reads the new text (OpenMausBot `server/drivers/claude-cli-version.ts`; probed, Claude 2.1.332); Pi rebuilds
+    its prompt at each start (Orca `src/main/pi/rpc-agent-definition.ts` `instructionsEachStart: true`; probed, Pi
+    1.5.0). An agent that keeps the text its conversation began with (Codex, probed; OMP, not probed so treated alike;
+    an older Claude) is resumed only while the text is unchanged, else its conversation starts again in the same
+    session, as OpenMausBot rebuilds "in a fresh session instead of resuming stale" (`server/drivers/claude.ts`). Orca
+    resumes those on the recorded prompt (`bot-session-instructions.ts`); Perch follows OpenMausBot here because a
+    bot's memory is what changes between its runs.
+  - **Only Start starts a bot's agent**, so no agent of its lead runs without the launch text: the runtime starts a bot
+    lead's agent only while that Start's launch holds its permit, and a terminal open or a wake only joins one already
+    running.
+  - **A job runs only in a Git Project, in a checkout of its own** (2026-11-22: "in its own worktree"). A plain folder
+    Project, or a folder inside someone's repository, takes no job, as Orca refuses a worker worktree in a folder
+    Project (`src/main/runtime/rpc/methods/orchestration/worker/start/placement/folder-worktree-placement.ts`; repos
+    are `git | folder`, `src/shared/repository/repo-types.ts`). `perch projects`, a job, a card, Save's default
+    Project and the form's list share that one rule (`bots.state` `jobProjects`).
+  - **Claude's folder-trust question is left to the person** (amended 2026-11-29: losing or corrupting the person's
+    `~/.claude.json` is unacceptable; round-4 review: [report](../plans/reports/adversarial-review-261129-bots-home-round-4.md)).
+    Orca pre-trusts each launch folder by rewriting Claude's config under Claude's own lock
+    (`src/main/claude/configuration/claude-folder-trust-file.ts`), but Claude Code (seen in 2.1.332) writes that file
+    without the lock when it cannot take it (`saveGlobalConfig` goes on unlocked after "Failed to save config with
+    lock"), and editors or settings sync take no lock at all, so any whole-file rewrite by Perch can replace a newer
+    write. Claude offers no other way to trust a folder for an interactive session (only `-p` or a stdout that is not
+    a terminal skip the question; OpenMausBot runs Claude with `-p`). Perch therefore never writes Claude's config:
+    Claude asks in the bot's terminal at its first Start in a new home, and in each checkout made for a Claude job,
+    and the person answers. The launch text is in the launch, so nothing waits on the answer but the agent itself.
+  - **An old instructions file is never given up while its Project folder is away**, and a legacy path that leaves its
+    Project (absolute, `..`, a link) is not followed: both keep the pointer until the folder is back or the person
+    imports a soul (AGENTS.md: unknown state is not exit). The backup kept first must name each such file in the same
+    Project folder, is readable by its owner only, and never replaces another core's copy.
+  - **Kill on a bot lead's terminal is the bot's Stop**, its whole process group confirmed gone. **An older client's
+    Instructions file edit is refused**, not saved without it.
+  - **Not changed, by the references:** a bot's home is pinned per operation and launched by its path, not by a held
+    folder. Orca writes and checks a bot's home by path (`src/main/bots/bot-home.ts` `writeBotHome`,
+    `assertBotOwnsHome`), and OpenMausBot checks a bot's folder by path (`server/bot-cwd.ts` `validateBotCwd`): both
+    treat the person's own account as trusted, as 2026-11-22's known limit does.
+  - **Deferred:** a saved bot without a lead keeps no row in the Bots group. Orca lists every bot there
+    (`src/renderer/src/components/bots/SidebarBotsSection.tsx` `useBots()`), but the approved row is "its lead, which
+    opens its chat"; what a lead-less row opens is the owner's choice.
+- **Amended 2026-11-29, decided from the references** (owner, 2026-11-28, delegated to the lead; counsel:
+  [report](../plans/reports/counsel-261129-bots-home-convergence.md), round-5 review:
+  [report](../plans/reports/adversarial-review-261129-bots-home-round-5.md)). Same Orca and OpenMausBot revisions as above.
+  - **Codex gets the launch text as developer instructions**, the session Instructions channel Perch already gives
+    Codex (`-c developer_instructions=…` on its app-server). This replaces "the home's `AGENTS.override.md` for Codex"
+    above; Perch writes no such file. Orca passes a bot's rules as `developerInstructions` on `thread/start`
+    (`src/main/codex/structured/launch/codex-bot-launch-options.ts`), and OpenMausBot "sends bot rules as
+    `developerInstructions` on thread start and resume" (`docs/verification/codex-instructions.md`,
+    `server/drivers/codex-instructions.ts`). It is configuration, not project-doc discovery, so a home Codex does not
+    trust still gets its rules, soul and memory. The text is on the app-server's command line and in perchd's launch
+    record, as a session's Instructions already are; Start refuses one longer than one argument may be (128 KiB). Codex
+    keeps the instructions a thread began with, so the resume rule above stands.
+  - **No automatic instructions-file import.** This replaces "an existing instructions file is imported the same way,
+    once, after the database is copied aside" (2026-11-26) and "An old instructions file is never given up while its
+    Project folder is away" above. No bot exists to migrate: `main` has no bots code and the base bots branch was
+    never shipped. Orca seeds `SOUL.md` once and never overwrites it (`src/main/bots/bot-home.ts`
+    `seededBotHomeFiles`) and migrates no pointer; OpenMausBot has none either. A bot kept from before homes starts on
+    the seed soul, and Import… is the only way a file becomes a soul. The schema stays additive (its home's `slug`,
+    `launched`); nothing reads or clears the old `instructions_file`, so no `.pre-bot-homes.bak` is kept. The
+    `.pre-bots.bak` of 2026-11-22 is unchanged.
+  - **Codex, Pi and OMP stay bot agents**, as Orca lists them (`src/shared/bots/bot-record-schemas.ts` `BOT_AGENTS`).
+
 ## 2026-11-23 — Settings cleanup (owner approved the audit's proposal)
 
 From `plans/261123-0126-non-bots-alpha-run/settings-cleanup-proposal.md`, built as proposed:
@@ -81,6 +191,50 @@ From `plans/261123-0126-non-bots-alpha-run/settings-cleanup-proposal.md`, built 
   peers compared in `plans/reports/research-261123-git-filters-peers.md`). No per-project trust prompt.
 - A remote host's tunnel forwards this computer's SSH agent only when that host turns on `forwardAgent` (off by
   default); Settings > Hosts gets the switch.
+
+## 2026-11-22 — Perch bots: an always-running agent you message, whose jobs are sub-sessions (owner)
+
+Amends 2026-11-21 "Bots are a later feature": the bots track starts now, after the macOS release work that waits only
+on the owner. It is still not Orca's run, task and gate model. Plan: [Perch bots](../plans/261122-1731-perch-bots/plan.md).
+
+- **A bot is a named, always-running Perch session**: one agent CLI with its project, model, effort, instructions and
+  memory, plus its sources. It is a lead like any other: it shows in the sidebar and has its chat and terminal.
+  Perch does not restart a bot whose process ended or whose state is unknown; it shows it stopped with Start.
+  **Start resumes** the bot's own session (the same lead, its conversation and the agent's own resume, as the
+  sleeping banner's Resume agent does); a new session is made only when there is none to resume. Start stays refused
+  while the state is unknown.
+- **Sources** (all four in scope, in this order): Telegram and Slack, and schedules; then GitHub; then Linear.
+- **A message to a bot** arrives in its session as an ordinary message labelled with its source and sender
+  ("Telegram · <name>"), under the existing delivery rules (idle agent, never over a draft or an open question).
+- **A job is a sub-session.** For real work the bot starts a sub-session in its own worktree. Each bot has an
+  **approval** setting, its own "leads may start without asking": Ask (each job is a Pending decisions card, the
+  default) or Start (admitted by the sub-session limits).
+- **Who can ask: an allowlist per bot**, as Orca's "Who can ask". Anyone else gets a short note to ask the owner
+  (privately where the source allows it) and nothing reaches the agent; the refusal is a row in the bot's chat.
+  Allowlisted text is still untrusted input to an agent that runs commands.
+- **Perch posts; the agent never holds a source's token.** The core keeps each token (the macOS Keychain, a 0600 file
+  on a Linux core) and posts the agent's final reply of the turn, read from the transcript Perch already keeps, to the
+  thread the message came from. A job's `perch report` is posted to the same thread. A mid-turn reply or a file goes
+  through `perch reply`. Perch replies only where a message came from, or to a channel set for a schedule. Each bot has
+  a **posting** setting: Post at once (default) or Hold in an outbox (each reply is a Pending decision: Post, Edit,
+  Discard). Every post is a row in the bot's chat; a failed or unconfirmed post shows Retry and is never re-sent alone.
+- **Runs on the person's own core, catching up.** No hosted service and no inbound port: Telegram by long polling
+  (kept 24 h by Telegram), Slack by Socket Mode with a history catch-up, GitHub and Linear by polling their APIs from
+  the last seen point, schedules by a local timer that runs a missed job once on wake. Webhooks through the person's
+  own relay are a later option, not a first slice.
+- **Out:** a hosted queue, an integrations catalog, bot-to-bot group channels, voice, computer use, agent-held tokens.
+- **Known limit, accepted (owner, 2026-11-22):** on a Linux core the 0600 token file is private from other accounts,
+  not from the bot's agent, which runs as the same account and could read it if a message misled it. A same-account
+  agent can already read the person's other credentials there (SSH keys, the `gh` login). On macOS the Keychain item
+  is not readable by another program without a prompt. Running bots as a separate account is the upgrade path.
+- **Wording (owner, 2026-11-22):** an outside sender is "<Source> · <name>"; the outbox section is "Replies waiting to
+  be posted" with rows "Reply to <Source> · <name>" and Post, Edit, Discard; the chat's rows say "Reply posted to …",
+  "Report not posted to …", "Reply to … not confirmed: it may have been posted", "Refused …: not on this bot's list;
+  told to ask you" and "No reply to …: the turn ended without one".
+- **A message Perch cannot show the bot read (owner, 2026-11-22)** is never handed in again by Perch on its own. It is a
+  row in the bot's chat, "Message from <Source> · <name> not confirmed: the bot may not have read it", with **Deliver
+  again** (the person's choice, as Retry is for a post) and **Dismiss**; later "… delivered again" or "… not
+  confirmed: dismissed". Automatic redelivery needs a receipt the agent CLIs do not give, so it stays out.
 
 ## 2026-11-21 — Subagent and sub-session are two words for two things (owner)
 

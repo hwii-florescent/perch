@@ -182,6 +182,28 @@ it.each(["project", "status", "list"])("%s always lists Quickchat terminals, reg
   }
 });
 
+it("a bot's lead is one row of the Bots group, by name, and its home's Project is listed nowhere", () => {
+  storage.set("perch.sidebar.organize", "project");
+  // The core sends no Project for the bots' homes: their leads name a Project id the client does not have.
+  usePerchStore.setState({ sessions: [
+    chat("plain"),
+    chat("zed", { projectId: "bots", workspaceId: "home-z", cwd: "/home/.perch/bots/zed", botName: "Zed" }),
+    chat("ann", { projectId: "bots", workspaceId: "home-a", cwd: "/home/.perch/bots/ann", botName: "Ann", cliProviderId: "terminal" }),
+    chat("job", { parentSessionId: "ann", botName: "Ann" }),
+  ] });
+  act(() => root.render(<WorkspaceOverview />));
+  expect(rowsIn("workspace-bots")).toEqual(["ann", "zed"]);
+  expect(host.textContent).not.toContain("Bots ·");
+  act(() => (get("workspace-bots-collapse") as HTMLElement).click());
+  expect(rowsIn("workspace-bots")).toEqual([]);
+  // By status, a lead outside every listed Project sits under Bots, not Other.
+  act(() => root.unmount());
+  storage.set("perch.sidebar.organize", "status");
+  root = createRoot(host);
+  act(() => root.render(<WorkspaceOverview />));
+  expect(rowsIn("status-project-idle-bots")).toEqual(["zed"]);
+});
+
 it("In one list uses plain harness marks and the tree's state badges, with no state claims offline", () => {
   storage.set("perch.sidebar.organize", "list");
   act(() => root.render(<WorkspaceOverview />));

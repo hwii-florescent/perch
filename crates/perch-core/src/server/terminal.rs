@@ -14,6 +14,10 @@
 use super::*;
 use agents::lifecycle_control_key;
 
+/// Why a bot's lead is not started from its terminal.
+pub(super) const BOT_LEAD_STARTS_IN_SETTINGS: &str =
+    "This is a bot's session: start it with Start in Settings > Bots, which gives it its memory first.";
+
 /// Resolve the durable session and provider identity before touching a PTY.
 /// Serialize first allocation across connections; a live process always keeps
 /// its existing continuation identity, even if another view has stale state.
@@ -47,7 +51,7 @@ fn open_agent_terminal(
         "persistent agent views are not supported by this remote host"
     );
     let client = connection_client_identity(state).map_err(anyhow::Error::msg)?;
-    let (registration, cwd, extra_args, resume_existing) = {
+    let (registration, cwd, extra_args, resume_existing, bot_lead) = {
         let _guard = state.app.foundation_lock.lock().unwrap();
         let row = state
             .app
@@ -88,6 +92,16 @@ fn open_agent_terminal(
             };
             crate::daemon::expect_incarnation(&runtime, expected)?;
         }
+        // A bot's lead starts only through its bot's Start, which gives its agent its memory first
+        // (`server/bots.rs`): here it is attached to while its agent runs, never launched or woken.
+        let bot_lead = state.app.db.bot_for_lead(session_id)?.is_some();
+        anyhow::ensure!(
+            !bot_lead
+                || live.is_some()
+                || crate::daemon::session_state(&crate::agent_runtime::terminal_key(&key))
+                    == crate::daemon::RuntimeState::Alive,
+            BOT_LEAD_STARTS_IN_SETTINGS
+        );
         if live.is_none() && row.cli_provider_id.as_deref() != Some(provider_id) {
             let (_, preferences) = state.app.db.provider_preferences()?;
             anyhow::ensure!(
@@ -214,7 +228,7 @@ fn open_agent_terminal(
                 .set_cli_title(session_id, title.as_deref().unwrap_or("Terminal"))?;
         }
         persist_agent_runtime(&state.app, &key)?;
-        (registration, row.cwd, extra, resume)
+        (registration, row.cwd, extra, resume, bot_lead)
     };
     let key = registration.key.clone();
     // Serializes opens/releases on this connection. The host spawn reservation
@@ -315,6 +329,9 @@ fn open_agent_terminal(
                 "The agent is asleep; it was not woken.",
             )
             .into());
+        }
+        Err(crate::agent_runtime::RuntimeAdapterError::RequiresWake(_)) if bot_lead => {
+            return Err(anyhow::anyhow!(BOT_LEAD_STARTS_IN_SETTINGS));
         }
         Err(crate::agent_runtime::RuntimeAdapterError::RequiresWake(_)) => {
             let (on_data, on_exit) = listeners();
@@ -929,6 +946,10 @@ pub(super) fn handle_workspace_run_ask(
                         workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
                         "Run in an owned terminal is not supported on remote hosts yet"
                     );
+                    anyhow::ensure!(
+                        super::workspace::in_listed_project(&state.app, &workspace),
+                        "That folder is a bot's home, not a Project"
+                    );
                     RunFolder::of(&workspace.path)?
                 }
                 (None, Some(folder)) => {
@@ -1007,6 +1028,10 @@ pub(super) fn handle_workspace_run(
                 anyhow::ensure!(
                     workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
                     "Run in an owned terminal is not supported on remote hosts yet"
+                );
+                anyhow::ensure!(
+                    super::workspace::in_listed_project(&state.app, &workspace),
+                    "That folder is a bot's home, not a Project"
                 );
                 check_run_approval(
                     &approval,
@@ -1188,6 +1213,20 @@ pub(super) fn handle_terminal_create(
         return;
     };
 
+    // The legacy agent terminal starts a plain CLI, never a bot's launch text: a bot's lead (or a session Perch cannot
+    // tell is not one) is refused here, whatever the daemon holds (`bots::launch_permit`).
+    if super::bots::launch_permit(&state.app.db, &state.app.bot_launches, &attach.session_id)
+        .is_some()
+    {
+        fail(
+            &state.out_tx,
+            None,
+            "bot_lead_starts_in_settings",
+            BOT_LEAD_STARTS_IN_SETTINGS.to_string(),
+            false,
+        );
+        return;
+    }
     let runtime_cwd = {
         let map = state.runtimes.lock().unwrap();
         let Some(runtime) = map.get(&attach.session_id) else {
@@ -1639,6 +1678,23 @@ pub(super) fn handle_terminal_resize(
     }
 }
 
+/// Kill on an agent's terminal, by the viewer holding its input lease (`stop`). A bot's lead stops as its bot's
+/// Stop does (`bots::stop_from_terminal`: its lock, its whole process group confirmed gone, its children kept on
+/// a stop that is not); any other lead through `sub_sessions::stop_lead`. Blocking.
+pub(super) fn kill_agent<E: std::fmt::Debug>(
+    app: &AppState,
+    key: &AgentKey,
+    stop_sub_sessions: bool,
+    stop: impl FnOnce() -> Result<(), E>,
+) -> Result<(), String> {
+    if let Some(outcome) = super::bots::stop_from_terminal(app, &key.session_id, stop_sub_sessions)
+    {
+        return outcome;
+    }
+    super::sub_sessions::stop_lead(app, key, stop_sub_sessions, stop);
+    Ok(())
+}
+
 pub(super) fn handle_terminal_kill(
     state: &Arc<ConnState>,
     raw_text: &str,
@@ -1712,9 +1768,11 @@ pub(super) fn handle_terminal_kill(
         if let Some(lease) = lease {
             let app = state.app.clone();
             tokio::task::spawn_blocking(move || {
-                super::sub_sessions::stop_lead(&app, &key, stop_sub_sessions, || {
+                if let Err(error) = kill_agent(&app, &key, stop_sub_sessions, || {
                     app.agent_runtime.stop(&key, &lease, now_millis())
-                });
+                }) {
+                    tracing::warn!(%error, "a Kill was not confirmed");
+                }
             });
         }
         return;

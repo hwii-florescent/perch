@@ -972,7 +972,7 @@ pub const NOT_CONNECTED: &str =
     "Perch is not connected to its core, so nothing was changed. Try again once it is back.";
 
 /// The questions a screen puts to the core that change nothing there.
-const READS: [&str; 12] = [
+const READS: [&str; 13] = [
     "fs.browse",
     "project.overview.get",
     "context.preview",
@@ -985,6 +985,7 @@ const READS: [&str; 12] = [
     "machine.hosts",
     "agent.models.list",
     "agent.manifest.list",
+    "bots.list",
 ];
 
 impl Command {
@@ -1071,6 +1072,46 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("providerId", Field::Text),
             ("enabled", Field::MaybeFlag),
             ("isDefault", Field::MaybeFlag),
+        ],
+    ),
+    // Settings > Bots (`bots.v1`): every answer is the whole list (`bots.state`); a token goes in once
+    // (`bots.secret.set`) and only whether one is set comes back. The core checks the bot.
+    ("bots.list", &[]),
+    ("bots.save", &[("bot", Field::Object)]),
+    (
+        "bots.secret.set",
+        &[
+            ("botId", Field::Text),
+            ("source", Field::Text),
+            ("slot", Field::Text),
+            ("value", Field::MaybeText),
+        ],
+    ),
+    ("bots.start", &[("botId", Field::Text)]),
+    // Import... and Browse...: the chosen file's text, copied once into the bot's SOUL.md or MEMORY.md
+    // (`bots.home.v1`).
+    (
+        "bots.home.import",
+        &[
+            ("botId", Field::Text),
+            ("file", Field::Text),
+            ("text", Field::Text),
+        ],
+    ),
+    (
+        "bots.stop",
+        &[
+            ("botId", Field::Text),
+            ("stopSubSessions", Field::Flag),
+            ("subSessions", Field::MaybeCount),
+        ],
+    ),
+    (
+        "bots.delete",
+        &[
+            ("botId", Field::Text),
+            ("stopSubSessions", Field::Flag),
+            ("subSessions", Field::MaybeCount),
         ],
     ),
     (
@@ -1163,6 +1204,10 @@ enum Field {
     Host,
     /// A flag, or null to leave it out.
     MaybeFlag,
+    /// A set of fields, passed on whole for the core to check (a bot being saved).
+    Object,
+    /// A whole number of things, or null to leave it out.
+    MaybeCount,
 }
 
 /// The frame for question `kind` with `args`' fields, checked against [`ASKS`] (its request
@@ -1274,6 +1319,10 @@ pub fn ask_frame(kind: &str, args: &Value) -> Result<Value, String> {
             Field::Flag => Some(value.as_bool().ok_or_else(bad)?.into()),
             Field::MaybeFlag if value.is_null() => None,
             Field::MaybeFlag => Some(value.as_bool().ok_or_else(bad)?.into()),
+            Field::MaybeCount if value.is_null() => None,
+            Field::MaybeCount => Some(value.as_u64().ok_or_else(bad)?.into()),
+            Field::Object if value.is_object() => Some(value.clone()),
+            Field::Object => return Err(bad()),
             Field::Scope => Some(
                 value
                     .as_str()
@@ -1348,6 +1397,8 @@ impl Field {
             Field::MaybeFlag => "true, false or null",
             Field::Texts => "a list of text",
             Field::Scope => "\"project\" or \"workspace\"",
+            Field::Object => "a set of fields",
+            Field::MaybeCount => "a whole number or null",
         }
     }
 }
@@ -1396,7 +1447,9 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
         | ServerMessage::AgentModelsList { request_id, .. }
         | ServerMessage::AgentManifestList { request_id, .. }
         | ServerMessage::BrowserHistoryResult { request_id, .. }
-        | ServerMessage::BrowserSuggestResult { request_id, .. } => {
+        | ServerMessage::BrowserSuggestResult { request_id, .. }
+        | ServerMessage::BotsState { request_id, .. }
+        | ServerMessage::BotsSecretState { request_id, .. } => {
             let mut state = serde_json::to_value(message).unwrap_or(Value::Null);
             if let Some(state) = state.as_object_mut() {
                 state.remove("type");
@@ -1506,6 +1559,9 @@ pub enum Update {
     /// What a session holds for its person, or how it takes messages from other sessions, changed
     /// (`inbound.changed`): its chat asks again.
     Inbound(String),
+    /// A bot changed, or what one of its sources says is wrong with it (`bots.changed`): Settings > Bots asks
+    /// again (`settings-props.js` `useBotsProps`).
+    Bots,
     /// A review delivery for the window's Git store (`git::store`), broadcast with no request.
     Review(Box<ServerMessage>),
 }
@@ -1765,6 +1821,11 @@ async fn live(
                     if updates.unbounded_send(Update::Inbound(session_id.clone())).is_err() {
                         return Ok(());
                     }
+                }
+                if matches!(message, ServerMessage::BotsChanged {})
+                    && updates.unbounded_send(Update::Bots).is_err()
+                {
+                    return Ok(());
                 }
                 if matches!(message, ServerMessage::ReviewBatchDelivery { .. })
                     && updates.unbounded_send(Update::Review(Box::new(message.clone()))).is_err()
@@ -2177,7 +2238,35 @@ mod tests {
                 "worktree.branch.delete",
                 json!({"hostId": "local", "repoPath": "/r", "branch": "a", "expectedHead": "c1"}),
             ),
+            ("bots.list", json!({})),
+            (
+                "bots.save",
+                json!({"bot": {"name": "Triage", "projectId": "p", "agent": "claude",
+                    "sources": [{"kind": "telegram"}], "allowlist": [{"source": "telegram", "userId": "42"}]}}),
+            ),
+            (
+                "bots.secret.set",
+                json!({"botId": "b", "source": "telegram", "slot": "botToken", "value": "t"}),
+            ),
+            (
+                "bots.secret.set",
+                json!({"botId": "b", "source": "telegram", "slot": "botToken", "value": null}),
+            ),
+            ("bots.start", json!({"botId": "b"})),
+            (
+                "bots.home.import",
+                json!({"botId": "b", "file": "soul", "text": "I answer in haiku."}),
+            ),
+            (
+                "bots.stop",
+                json!({"botId": "b", "stopSubSessions": true, "subSessions": 2}),
+            ),
+            (
+                "bots.delete",
+                json!({"botId": "b", "stopSubSessions": false}),
+            ),
         ];
+        assert!(ask_frame("bots.save", &json!({"bot": "Triage"})).is_err());
         for (kind, args) in asks {
             let mut frame = ask_frame(kind, &args).unwrap();
             frame["requestId"] = json!("r");

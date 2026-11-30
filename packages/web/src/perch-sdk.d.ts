@@ -453,6 +453,8 @@ declare module "@perch/sdk" {
     workspaceLabel?: string;
     /** A sub-session's lead (`nestSessions` puts it under its lead). */
     parentId?: string;
+    /** The name of the bot this session is the lead of (`bots.v1`); the sidebar marks the row. */
+    bot?: string;
     /** Its agent (`claude`, `codex`, `terminal`, …). */
     provider?: string;
     state: AgentState;
@@ -545,6 +547,9 @@ declare module "@perch/sdk" {
     /** The projects, favourites first, then the order the core keeps (or by attention, when asked). Not Quickchat. */
     projects: ProjectInfo[];
     quickchat: ProjectInfo | null;
+    /** The host's bots, one row each: its lead session, by the bot's name (`SessionInfo.bot`). Their homes' Project is
+     * not one of `projects`. Absent from clients before bots had homes. */
+    bots?: SessionInfo[];
     /** Every listed session of the host, newest first. */
     sessions: SessionInfo[];
     /** The listed sessions by status, newest first in each, empty sections left out. */
@@ -625,7 +630,7 @@ declare module "@perch/sdk" {
   /** The instructions of a project or workspace (what every new session there starts with); drawn by Perch. */
   export function InstructionsDialog(props: { scope: "project" | "workspace"; id: string; name: string; onClose(): void }): ReactElement;
   /** A project's memory files; drawn by Perch. */
-  export function MemoryDialog(props: { projectId: string; name: string; onClose(): void }): ReactElement;
+  export function MemoryDialog(props: { projectId: string; name: string; onClose(): void; /** Open this one file alone: no list, delete or switch. */ only?: string }): ReactElement;
   /** Perch's folder browser on `hostId` (typed path or browse); `onUseFolder` gets the chosen folder. */
   export function FolderBrowser(props: { hostId: string; onUseFolder(path: string): void }): ReactElement;
   /** What a modal is given (`Dialog`, and the `stock:dialog` screen or a package chosen in its place). */
@@ -1338,10 +1343,11 @@ declare module "@perch/sdk" {
   }
   /** A user row that is a banner Perch delivered; the chat draws a card from it instead of the row's text
    * (`agent_mail.rs::parse_envelope`). `sender`: `session` (another agent: `provider`, `label`, `session`),
-   * `person` (the person, through the family strip) or `perch` (a roster of status notes). */
+   * `person` (the person, through the family strip), `perch` (a roster of status notes) or `external` (someone outside
+   * Perch who messaged a bot: `provider` is its source, `label` their name there; `kind` is `external`). */
   export interface NativeUiEnvelope {
-    kind: "message" | "steer" | "note" | "status";
-    sender: "session" | "person" | "perch";
+    kind: "message" | "steer" | "note" | "status" | "external";
+    sender: "session" | "person" | "perch" | "external";
     provider?: string;
     label?: string;
     session?: string;
@@ -1624,6 +1630,9 @@ declare module "@perch/sdk" {
     childSessionId?: string;
     dispatch?: string;
     reason?: string;
+    /** A bot's job: the Project its Start runs in, and that Project's name now; no name when it is gone. */
+    projectId?: string;
+    projectName?: string;
   }
   /** The tasks one `perch suggest` put in front of the person. */
   export interface SuggestionCard {
@@ -1652,9 +1661,16 @@ declare module "@perch/sdk" {
   /** What a family-strip action came to, in the core's words. */
   export interface ActOutcome { outcome: string; reason?: string }
   export type InboundModeName = "accept" | "hold" | "refuse";
-  export interface InboundState { mode: InboundModeName; held: HeldMessage[] }
+  /** One post of a bot (a reply, a job's report or the note a stranger was sent) with its receipt, for the bot's chat
+   * (`bots.v1`). `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
+   * `unconfirmed` (may have been posted; Retry), `discarded` or `empty`. `kind` `delivery`: a message Perch cannot
+   * show reached the bot, `unresolved` until the person answers it (Deliver again, Dismiss). `mailId`: the message it answers. */
+  export interface BotPost { id: string; source: string; threadId: string; senderName: string; senderId?: string; kind: string; text: string; file?: string; state: string; reason?: string; mailId?: string; at: number }
+  /** What a session holds for its person; a bot's lead also has its bot's latest posts. */
+  export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
   export interface InboundOutcome { outcome: string; reason?: string; count?: number }
-  export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" };
+  export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" }
+    | { action: "post"; postId: string; text?: string } | { action: "discard_post" | "retry_post" | "deliver_again" | "dismiss_post"; postId: string };
   export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
   export interface SuggestionOutcome { outcome: string; reason?: string; results?: SuggestionResult[] }
 
@@ -1790,7 +1806,7 @@ declare module "@perch/sdk" {
 
   /** `stock:memory`: a project's memory files. Every write names the revision it is based on; a stale one comes back
    * with `conflict` and nothing saved. Null: the core did not answer. */
-  export interface MemoryEntry { name: string; size: number; revision: string; author: { kind: "person" | "agent" | "mod" | "outside"; session?: string; label: string }; updatedAt: number; summary: string }
+  export interface MemoryEntry { name: string; size: number; revision: string; author: { kind: "person" | "agent" | "mod" | "perch" | "outside"; session?: string; label: string }; updatedAt: number; summary: string }
   export interface MemoryState { projectId: string; files: MemoryEntry[]; maxFiles: number; maxChars: number; name?: string; conflict?: boolean; /** True when the Project's agents are not to use its memory. */ off?: boolean; error?: string }
   export interface MemoryScreenProps {
     projectId: string;
@@ -1803,6 +1819,8 @@ declare module "@perch/sdk" {
     remove(file: string, revision: string): Promise<MemoryState | null>;
     /** Let the Project's agents use its memory or not; absent when the core cannot. */
     setEnabled?(enabled: boolean): Promise<MemoryState | null>;
+    /** Edit this one file alone (a bot's `SOUL.md`): it opens at once, with no file list, New, Delete or switch. */
+    only?: string;
   }
 
   /** `stock:close-guard`: closing an agent's tab stops it for everyone. */
@@ -2381,6 +2399,71 @@ declare module "@perch/sdk" {
       /** What the QR carries for `address` (an address's url) and `code`. */
       pairLink(address: string, code: string): string;
       openExternal(url: string): void;
+    };
+  }
+
+  /** One bot as Settings > Bots shows it (the core's `bots.state`, capability `bots.v1`). A token is never here:
+   * `secrets` says only which are set. `state` is `unknown` when Perch cannot tell; Perch never starts a bot itself. */
+  export interface SettingsBot {
+    id: string;
+    name: string;
+    /** The default Project of a job that names none; absent: none (the bot works in every Project). */
+    projectId?: string;
+    agent: string;
+    model?: string;
+    effort?: string;
+    /** The bot's home folder, where its lead runs (`SOUL.md`, `MEMORY.md`). */
+    home?: string;
+    /** The `projectId` a `MemoryDialog` opens the home's files with. */
+    memoryId?: string;
+    /** `ask`: each job is a Pending decision; `start`: the sub-session limits admit it. */
+    approval: string;
+    /** `now`: replies are posted at once; `outbox`: each waits as a Pending decision. */
+    posting: string;
+    /** `name` is only shown: on GitHub the login of the account whose numeric id is `userId`. */
+    allowlist: { source: string; userId: string; name?: string }[];
+    sources: { kind: string; config?: Record<string, unknown> }[];
+    leadSessionId?: string;
+    state: "running" | "stopped" | "unknown";
+    secrets: { source: string; slot: string; set: boolean }[];
+    /** The lead's live sub-sessions, for the question Stop and Delete ask. */
+    subSessions?: number;
+    /** What a source's last read found wrong (a webhook on the token, a refused token), by kind. */
+    sourceProblems?: Record<string, string>;
+    /** When Perch last handed each schedule's run to the bot (ms since the epoch), by schedule id; none never triggered. */
+    scheduleRuns?: Record<string, number>;
+  }
+  /** What Save sends: a bot without `id` is new. */
+  export type SettingsBotDraft = Omit<SettingsBot, "id" | "state" | "secrets" | "subSessions" | "sourceProblems" | "scheduleRuns" | "leadSessionId" | "approval" | "posting" | "home" | "memoryId"> & { id?: string; approval?: string; posting?: string };
+  /** `stock:settings-bots`: the bots on this computer, each an always-running session with its sources. Every change is
+   * the core's: Save, Start, Stop and Delete answer with the whole list; a token is sent once and never read back. */
+  export interface BotsSettingsProps {
+    connected: boolean;
+    /** The core runs bots with their homes (`bots.v1` and `bots.home.v1`). */
+    available: boolean;
+    /** Null until the core answers. */
+    bots: SettingsBot[] | null;
+    projects: { id: string; name: string }[];
+    agents: { id: string; label: string }[];
+    /** The models each installed agent offers, by agent id (as Settings > Notifications gets them); any other name may be typed. */
+    models?: Record<string, { id: string; label: string }[]>;
+    /** The effort levels each agent takes, from the core; an agent not listed has no effort setting. */
+    efforts?: Record<string, string[]>;
+    /** Why the last change was refused, in the core's words. */
+    error: string | null;
+    actions: {
+      /** Saves a bot; resolves with its id, or why it was refused (with its id too when the bot was kept all the same). */
+      save(bot: SettingsBotDraft): Promise<{ id?: string; error?: string }>;
+      /** Copies `text`, read from a file the person chose, once into the bot's `SOUL.md` (`soul`) or `MEMORY.md`
+       * (`memory`); absent when the core cannot (`bots.home.v1`). */
+      importFile?(botId: string, file: "soul" | "memory", text: string): Promise<{ error?: string }>;
+      /** Keeps a token (`value`) or removes it (null); resolves with whether one is set now. */
+      setSecret(botId: string, source: string, slot: string, value: string | null): Promise<{ set: boolean; error?: string }>;
+      start(botId: string): void;
+      /** `subSessions`: the count the choice was made against (the question's); the core refuses it if that changed. */
+      stop(botId: string, stopSubSessions: boolean, subSessions?: number): void;
+      remove(botId: string, stopSubSessions: boolean, subSessions?: number): void;
+      refresh(): void;
     };
   }
 

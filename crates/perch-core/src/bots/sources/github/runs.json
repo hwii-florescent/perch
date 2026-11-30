@@ -1,0 +1,136 @@
+{
+  "total_count": 4,
+  "workflow_runs": [
+    {
+      "id": 903,
+      "name": "Release",
+      "status": "completed",
+      "conclusion": "failure",
+      "event": "push",
+      "head_branch": "main",
+      "head_sha": "abc1234def5678",
+      "actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "triggering_actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "pull_requests": [],
+      "html_url": "https://github.com/octo/app/actions/runs/903",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
+    },
+    {
+      "id": 902,
+      "name": "CI",
+      "status": "completed",
+      "conclusion": "failure",
+      "event": "pull_request",
+      "head_branch": "fix-flaky",
+      "head_sha": "feedbeef00",
+      "actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "triggering_actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "pull_requests": [
+        {
+          "number": 13,
+          "head": {
+            "ref": "fix-flaky",
+            "sha": "feedbeef00"
+          },
+          "base": {
+            "ref": "main",
+            "repo": {
+              "id": 7,
+              "url": "https://api.github.com/repos/octo/app",
+              "name": "app"
+            }
+          }
+        }
+      ],
+      "html_url": "https://github.com/octo/app/actions/runs/902",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
+    },
+    {
+      "id": 901,
+      "name": "CI",
+      "status": "completed",
+      "conclusion": "failure",
+      "event": "pull_request",
+      "head_branch": "mine",
+      "head_sha": "1111111",
+      "actor": {
+        "login": "mallory",
+        "id": 66,
+        "type": "User",
+        "html_url": "https://github.com/mallory"
+      },
+      "triggering_actor": {
+        "login": "mallory",
+        "id": 66,
+        "type": "User",
+        "html_url": "https://github.com/mallory"
+      },
+      "pull_requests": [
+        {
+          "number": 15
+        }
+      ],
+      "html_url": "https://github.com/octo/app/actions/runs/901",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
+    },
+    {
+      "id": 900,
+      "name": "CI",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "main",
+      "head_sha": "0000000aaaa",
+      "actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "triggering_actor": {
+        "login": "alice",
+        "id": 11,
+        "type": "User",
+        "html_url": "https://github.com/alice"
+      },
+      "pull_requests": [],
+      "html_url": "https://github.com/octo/app/actions/runs/900",
+      "run_attempt": 1,
+      "repository": {
+        "id": 7,
+        "full_name": "octo/app"
+      }
+    }
+  ]
+}

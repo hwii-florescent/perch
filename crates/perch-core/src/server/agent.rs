@@ -67,6 +67,12 @@ pub(super) fn authorize(
     Ok(identity)
 }
 
+/// Whether `session` is a bot's lead or a sub-session of one.
+fn is_bots(state: &AppState, session: &str) -> bool {
+    let leads = |id: &str| matches!(state.db.bot_for_lead(id), Ok(Some(_)));
+    leads(session) || matches!(state.db.parent_of(session), Ok(Some(parent)) if leads(&parent))
+}
+
 /// `POST {base}agent/whoami`: which run the token belongs to.
 pub(super) async fn whoami(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -92,6 +98,8 @@ pub(super) async fn whoami(
         "provider": identity.provider_id,
         "incarnation": identity.incarnation,
         "notes": notes,
+        // A bot's lead or one of its sub-sessions: only these may `perch reply` (`perch guide` offers it).
+        "bot": is_bots(&state, &identity.session_id),
         // The Project's memory folder: plain files, never injected anywhere (`perch memory`).
         "memory": memory::agent_folder(&state, &identity),
     }))
@@ -228,7 +236,9 @@ pub(super) async fn report(
                 let (app, text, outcome) =
                     (state.clone(), text.to_string(), outcome.map(str::to_string));
                 let _ = tokio::task::spawn_blocking(move || {
-                    super::agent_mail::note_report(&app, &child, &text, outcome.as_deref(), &files)
+                    super::agent_mail::note_report(&app, &child, &text, outcome.as_deref(), &files);
+                    // A bot's job: its report goes to the thread of the message it was started for.
+                    super::bot_engine::on_report(&app, &child.session_id, &text);
                 })
                 .await;
             }
@@ -252,6 +262,51 @@ fn answer(result: Result<Value, sub_sessions::Failure>) -> Response {
     }
 }
 
+/// Whether `lead`'s `perch spawn` is a card for the person: a bot's lead follows its bot's
+/// approval (`ask` or `start`), any other lead the global "leads may start without asking". An
+/// unreadable bot record asks, never starts.
+fn asks_first(state: &AppState, lead: &str) -> bool {
+    match state.db.bot_approval_for_lead(lead) {
+        Ok(Some(approval)) => approval != "start",
+        Ok(None) => !state.settings.get().leads_start_without_asking,
+        Err(error) => {
+            tracing::warn!(%error, "could not read a lead's bot approval; asking the person");
+            true
+        }
+    }
+}
+
+/// `POST {base}agent/projects`: `perch projects`, the Projects a job can run in (`bots::job_projects`).
+/// Read-only.
+pub(super) async fn projects(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let identity = match authorize(&state, &peer, &headers, &body) {
+        Ok(identity) => identity,
+        Err((status, error)) => return refuse(status, error),
+    };
+    // Only a bot's lead names a Project for a job; anyone else's sub-session runs in its own Workspace.
+    if !super::sub_sessions::leads_a_bot(&state, &identity.session_id) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "perch projects is for a bot's lead: its jobs name a Project with --project",
+        );
+    }
+    match super::bots::job_projects(&state) {
+        Ok(projects) => Json(json!({
+            "projects": projects
+                .into_iter()
+                .map(|project| json!({"id": project.id, "name": project.name, "path": project.path}))
+                .collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    }
+}
+
 /// `POST {base}agent/spawn`: start a sub-session (`server/sub_sessions.rs`).
 pub(super) async fn spawn(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -265,8 +320,8 @@ pub(super) async fn spawn(
     };
     match sub_sessions::SpawnRequest::parse(&body) {
         // Leads that may not start without asking put the task in front of the person instead.
-        Ok(request) if !state.settings.get().leads_start_without_asking => {
-            answer(suggestions::suggest_spawn(&state, &identity, request))
+        Ok(request) if asks_first(&state, &identity.session_id) => {
+            answer(suggestions::suggest_spawn(&state, &identity, request).await)
         }
         Ok(request) => answer(sub_sessions::spawn(&state, &identity, request).await),
         Err(failure) => answer(Err(failure)),
@@ -282,7 +337,7 @@ pub(super) async fn suggest(
     Json(body): Json<Value>,
 ) -> Response {
     match authorize(&state, &peer, &headers, &body) {
-        Ok(identity) => answer(suggestions::suggest(&state, &identity, &body)),
+        Ok(identity) => answer(suggestions::suggest(&state, &identity, &body).await),
         Err((status, error)) => refuse(status, error),
     }
 }
@@ -466,6 +521,31 @@ pub(super) async fn send(
         Err((status, error)) => return refuse(status, error),
     };
     answer(agent_mail::send(&state, &identity, &body))
+}
+
+/// `POST {base}agent/reply`: `perch reply [--file <path>] <text>`, a bot's post to the thread the
+/// caller answers. Only a bot's lead or its sub-sessions (`bot_engine::reply`).
+pub(super) async fn reply(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let identity = match authorize(&state, &peer, &headers, &body) {
+        Ok(identity) => identity,
+        Err((status, error)) => return refuse(status, error),
+    };
+    let text = body["text"].as_str().unwrap_or_default().to_string();
+    let file = body["file"]
+        .as_str()
+        .filter(|file| !file.is_empty())
+        .map(str::to_string);
+    match super::bot_engine::reply_now(&state, &identity.session_id, text, file).await {
+        Ok(post) => Json(json!({ "id": post.id, "state": post.state, "reason": post.reason }))
+            .into_response(),
+        Err(why) if why == super::bot_engine::NOT_A_BOT => refuse(StatusCode::FORBIDDEN, &why),
+        Err(why) => refuse(StatusCode::CONFLICT, &why),
+    }
 }
 
 /// `POST {base}agent/inbox`: what was sent to the caller and what it sent, with receipts.
