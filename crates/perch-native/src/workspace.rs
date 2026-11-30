@@ -5804,9 +5804,14 @@ impl gpui::Render for Workspace {
             let width = self
                 .chrome
                 .tools_width(self.viewport_width, self.shown_sidebar(cx));
+            let changed = crate::git::host(cx)
+                .zip(self.drawer_review_workspace(cx))
+                .map(|(git, id)| git.changed_count(&id))
+                .filter(|n| *n > 0);
             let tabs = shell::Tools::ALL.into_iter().map(|each| {
                 let this = this.clone();
-                shell::tools_tab(each, each == tab, tokens, move |_, cx| {
+                let count = changed.filter(|_| each == shell::Tools::Git);
+                shell::tools_tab(each, each == tab, count, tokens, move |_, cx| {
                     this.update(cx, |this, cx| {
                         this.chrome.set_tools(Some(each));
                         cx.notify();

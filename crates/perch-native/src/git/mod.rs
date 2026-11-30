@@ -28,6 +28,8 @@ struct Git {
     waiters: HashMap<Ticket, oneshot::Sender<Value>>,
     /// The revision of each workspace's review as last published.
     published: HashMap<String, u64>,
+    /// Each workspace's count of changed paths as last published.
+    counts: HashMap<String, usize>,
     workspace: WeakEntity<Workspace>,
 }
 
@@ -57,12 +59,21 @@ pub fn can_take(connected: bool, store: &crate::sidebar::navigation::Store, id: 
     connected && capabilities.is_some_and(|c| c.iter().any(|c| c == GIT_CAPABILITY))
 }
 
+/// The paths a review's status lists as changed.
+fn changed_paths(review: Option<&store::WorkspaceReview>) -> usize {
+    review
+        .and_then(|r| r.status.as_ref())
+        .and_then(|s| s["entries"].as_array())
+        .map_or(0, Vec::len)
+}
+
 /// Gives the window `workspace` a Git store.
 pub fn install(workspace: &Entity<Workspace>, cx: &mut App) {
     cx.set_global(GitHost(Rc::new(RefCell::new(Git {
         store: GitReviewStore::default(),
         waiters: HashMap::new(),
         published: HashMap::new(),
+        counts: HashMap::new(),
         workspace: workspace.downgrade(),
     }))));
 }
@@ -76,6 +87,11 @@ impl GitHost {
     /// Workspace `id`'s review as the store has it now.
     pub fn review(&self, id: &str) -> store::WorkspaceReview {
         self.0.borrow().store.workspace_or_default(id)
+    }
+
+    /// How many paths workspace `id`'s last status lists as changed (none before a status arrived).
+    pub fn changed_count(&self, id: &str) -> usize {
+        changed_paths(self.0.borrow().store.workspace(id))
     }
 
     /// Runs `change` on the store for workspace `id` (told whether its computer can take Git requests now), then
@@ -223,6 +239,19 @@ impl GitHost {
         };
         if moved.is_empty() {
             return;
+        }
+        // The drawer's Git tab shows the count of changed paths: the window draws it again when a count moved.
+        let recount = {
+            let mut git = self.0.borrow_mut();
+            let mut moved_count = false;
+            for (id, review) in &moved {
+                let count = changed_paths(Some(review));
+                moved_count |= git.counts.insert(id.clone(), count) != Some(count);
+            }
+            moved_count.then(|| git.workspace.entity_id())
+        };
+        if let Some(window) = recount {
+            cx.notify(window);
         }
         let mods = cx
             .try_global::<crate::mods::WindowMods>()

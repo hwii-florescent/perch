@@ -7,6 +7,34 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-30 — Review and sidebar after OpenCode (Rune) (owner)
+
+The owner compared Perch's review, Files and sidebar with OpenCode (Rune) (`anomalyco/opencode-rune@6ec2a993`, MIT;
+layout, measurements and behaviour are copied, no code) and chose what to take. **This work is for the native app
+only**: the review, Files and sidebar are stock screens, so their source in `packages/web/src/stock-ui/` changes, but
+the Tauri/web client is neither built nor verified for it, and the native parity gate records the states that now
+differ from the web reference on purpose.
+
+- **One scroll stays, with file arrows.** Every file of the diff stays in one scroll (2026-11-18). The toolbar gains
+  ← → that jump to the previous or next file in the rail's tree order, wrapping at both ends, and a "2/7" position
+  while the rail is shut. Amends 2026-11-18.
+- **The changed-files rail is on the start (left) edge.** Its toggle is pinned at the review's top-left and stays
+  there when the rail is shut; the Compare picker (title-style, no box) and the summed `+N −M` sit in the rail's
+  header; the filter is borderless and Enter reveals the first match in tree order. Narrow (a drawer under 700 px)
+  is unchanged.
+- **Unchanged lines are two states.** Hide unchanged lines (3 lines of context) and Show all lines replace the
+  ±0/±3/±8 select; ±0 and ±8 go. The diff draws "N unmodified lines" rows between hunks.
+- **The sidebar is quieter.** 28 px rows; titles faint at rest; "Whisper" section headers (sentence case, no box or
+  rule) in place of uppercase PROJECTS and QUICKCHAT; keycaps only on hover or focus; the "…" button takes the state
+  word's place on hover instead of adding width. The "Needs you" and "Done" words stay. Amends 2026-11-08 (row height,
+  headers) and 2026-11-15/16 (where "…" sits).
+- **Three sidebar behaviours are added:** a Search sessions row that opens the Navigator, a peek that slides a hidden
+  sidebar out while the pointer rests at the window's start edge, and multi-select (⌘-click, ⇧-click) with bulk
+  Close. Named sections (⌘G), tab groups, Customize, Recent, a pinned area, archive, external "Open in" apps and the
+  source's one-file-at-a-time diff are not taken.
+- Kept: Perch's Git letters in the tree, staging and commit, comments and Context Bridge, the project tree, the system
+  UI font and 22 px Files rows (2026-10-25).
+
 ## 2026-11-28 — Program-printed file links, mod-run programs and the iOS spike (owner delegated)
 
 The owner delegated these, with Orca as the reference (and VS Code as a second), and the safer choice where neither

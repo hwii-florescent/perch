@@ -108,6 +108,12 @@ impl Workspace {
         self.after_change(cx);
     }
 
+    /// The workspace the drawer's Git tab reviews: the one shown, else the one `workspace.git` named.
+    pub(super) fn drawer_review_workspace(&self, cx: &App) -> Option<String> {
+        self.drawer_scope(cx)
+            .or_else(|| self.explorer_workspace.clone())
+    }
+
     /// The review screens the window places: the drawer's while it shows Git, one in each review tab on screen.
     pub(super) fn review_wanted(
         &self,
@@ -115,8 +121,7 @@ impl Workspace {
         cx: &App,
     ) {
         if self.chrome.tools() == Some(shell::Tools::Git) {
-            let shown = self.drawer_scope(cx);
-            if let Some(workspace_id) = shown.or_else(|| self.explorer_workspace.clone()) {
+            if let Some(workspace_id) = self.drawer_review_workspace(cx) {
                 want(
                     "review",
                     "review#drawer".into(),

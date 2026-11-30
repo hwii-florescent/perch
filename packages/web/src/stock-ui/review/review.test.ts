@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import type { GitDiffFile, GitDiffLine } from "@perch/sdk";
-import { allFilesLabel, fileSignature, focusedFile, headerTitle, isAgentSession, naturalCompare, sessionLabel, treeRows, treeWindow } from "./review";
+import { allFilesLabel, diffTotals, fileSignature, firstMatch, focusedFile, headerTitle, isAgentSession, isNotRepository, naturalCompare, railWidthFor, sessionLabel, treeRows, treeWindow } from "./review";
 
 /** A 50,000-line file whose lines count every read of their text. */
 function bigFile(): { file: GitDiffFile; reads: () => number } {
@@ -91,4 +91,32 @@ it("sorts changed paths by their numbers, not letter by letter, in the rail's tr
   const entry = (path: string) => ({ path, status: "modified", staged: false }) as never;
   const rows = treeRows(["src/module_10.ts", "src/module_2.ts", "src/module_1.ts", "dir_10/x.ts", "dir_9/x.ts"].map(entry), new Set(), "");
   expect(rows.map((row) => row.name)).toEqual(["dir_9", "x.ts", "dir_10", "x.ts", "src", "module_1.ts", "module_2.ts", "module_10.ts"]);
+});
+
+it("Enter in the filter reveals the first matching file in the tree's order, folders first", () => {
+  const entry = (path: string) => ({ path, status: "modified", staged: false }) as never;
+  const entries = ["zeta.ts", "src/Module_b.ts", "src/module_a.ts", "docs/module.md"].map(entry);
+  // Folders come before files and each level is sorted, so docs/ wins over the root's files; the match is case-blind.
+  expect(firstMatch(treeRows(entries, new Set(), "MODULE"))).toBe("docs/module.md");
+  expect(firstMatch(treeRows(entries, new Set(), "src/"))).toBe("src/module_a.ts");
+  // A folded folder does not hide a match while a filter is typed.
+  expect(firstMatch(treeRows(entries, new Set(["docs/"]), "module.md"))).toBe("docs/module.md");
+  expect(firstMatch(treeRows(entries, new Set(), "nothing"))).toBeUndefined();
+});
+
+it("sums the rail header's totals over every file shown", () => {
+  expect(diffTotals(new Map([["a", { added: 3, removed: 1 }], ["b", { added: 0, removed: 4 }]]))).toEqual({ added: 3, removed: 5 });
+  expect(diffTotals(new Map())).toEqual({ added: 0, removed: 0 });
+});
+
+it("tells a folder with no repository from another failed Git read", () => {
+  expect(isNotRepository("The status could not be read: git failed with status Some(128): fatal: not a git repository (or any of the parent directories): .git")).toBe(true);
+  expect(isNotRepository("The Git request timed out. Check the host connection and try again.")).toBe(false);
+  expect(isNotRepository(undefined)).toBe(false);
+});
+
+it("keeps the rail between 200 px and 272 px, at most 60% of the review", () => {
+  expect(railWidthFor(1400)).toBe(272);
+  expect(railWidthFor(400)).toBe(240);
+  expect(railWidthFor(250)).toBe(200);
 });
