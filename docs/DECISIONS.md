@@ -12,7 +12,7 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 - **What it lists.** Five categories, by fixed rules only: build output across the whole home folder (a Rust
   `target/` must carry cargo's `CACHEDIR.TAG`; other build folders count only when Git ignores them); the copies
   apps leave behind (`*.code_sign_clone`, Chrome's above all); Xcode and simulators; package caches (npm, Yarn,
-  pnpm, Cargo, pip, uv, Homebrew, older Playwright browsers); Perch's own leftovers (replaced app copies, worktrees no session uses,
+  pnpm, Cargo, pip, uv, Homebrew, older Playwright browsers); Perch's own leftovers (replaced app copies, worktree folders with no `.git` entry that no session uses,
   `perch-*` temp folders older than a day, and the daemon's logs of sessions the core no longer lists, removed
   through perchd's own Remove). Not a disk explorer: no user-added paths, no remote hosts, no non-coding apps, no
   scheduled cleaning.

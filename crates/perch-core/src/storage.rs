@@ -120,6 +120,10 @@ enum Lock {
     Project {
         project: PathBuf,
     },
+    /// Running sessions inside `folder`, and `folder` must still have no `.git` entry.
+    NoGit {
+        folder: PathBuf,
+    },
     /// While an app with this bundle id runs.
     App {
         bundle: String,
@@ -635,6 +639,12 @@ fn lock_reason(check: &Lock, parts: &[Part], ctx: &Context, probe: &mut Probe) -
         }
         Lock::Project { project } => session_inside(ctx, project)
             .then(|| "A running Perch session works in this project".into()),
+        Lock::NoGit { folder } => match git_entry(folder) {
+            Some(false) => session_inside(ctx, folder)
+                .then(|| "A running Perch session works in this project".into()),
+            Some(true) => Some("It is a Git checkout now".into()),
+            None => unknown("it is a Git checkout"),
+        },
         Lock::App { bundle } => {
             let mut bundles = vec![bundle.as_str()];
             if let Some(app) = bundle.strip_suffix(".helper") {
@@ -780,22 +790,25 @@ fn git(dir: &Path) -> Command {
     command
 }
 
-/// Whether `dir` is the top of a Git working tree (a clone or a live worktree). Git is not let
-/// look above `dir`'s parent for one.
-fn git_working_tree(dir: &Path) -> bool {
-    let mut command = git(dir);
-    if let Some(parent) = dir.parent() {
-        command.env("GIT_CEILING_DIRECTORIES", parent);
+/// Whether Git runs here at all (it is missing, or only the Xcode stub, on a bare Mac).
+fn git_runs() -> bool {
+    Command::new("git")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Whether `dir` has a `.git` entry of any kind (a folder, a worktree's file, a link); None when
+/// that cannot be read.
+fn git_entry(dir: &Path) -> Option<bool> {
+    match fs::symlink_metadata(dir.join(".git")) {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
     }
-    command
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .is_some_and(|out| {
-            let top = String::from_utf8_lossy(&out.stdout);
-            canonical(Path::new(top.trim())) == canonical(dir)
-        })
 }
 
 /// Which of `candidates` (inside checkout `root`) Git ignores: one `check-ignore` per checkout.
@@ -1156,10 +1169,21 @@ fn perch_leftovers(found: &mut Found, home: &Path) {
             }
         }
     }
-    // Folders under ~/.perch/worktrees/<project>/ that are no Git working tree and no session uses.
-    for (_, project) in subfolders(&perch.join("worktrees")) {
+    // Folders under ~/.perch/worktrees/<project>/ with no `.git` entry at all that no session uses.
+    // A `.git` file or folder marks a checkout, even one Git can no longer read (its repository
+    // moved or was removed), and it may hold uncommitted work: never offered.
+    let worktrees = perch.join("worktrees");
+    let projects = subfolders(&worktrees);
+    let git = projects.is_empty() || git_runs();
+    if !git {
+        found.notes.push(Note {
+            path: display(&worktrees),
+            reason: "Git could not be run, so its folders were not checked".into(),
+        });
+    }
+    for (_, project) in projects.into_iter().filter(|_| git) {
         for (name, path) in subfolders(&project) {
-            if used(ctx, &path) || git_working_tree(&path) {
+            if used(ctx, &path) || git_entry(&path) != Some(false) {
                 continue;
             }
             let label = format!("{name} (not a Git worktree)");
@@ -1171,7 +1195,7 @@ fn perch_leftovers(found: &mut Found, home: &Path) {
                     project.clone(),
                     vec![part],
                     Removal::Delete,
-                    Lock::Project { project: path },
+                    Lock::NoGit { folder: path },
                 );
             }
         }
@@ -2042,6 +2066,36 @@ mod tests {
             history.join("agent-gone.log").exists(),
             "perchd, not this, deletes it"
         );
+    }
+
+    #[test]
+    fn a_worktree_folder_with_any_git_entry_is_never_offered() {
+        let root = TestDir::new("worktrees");
+        let ctx = context(&root.0);
+        let project = ctx.home.join(".perch/worktrees/proj");
+        // Its repository was moved away: Git calls it "not a git repository", yet it may hold work.
+        write(&project.join("moved/src/main.rs"), 10);
+        fs::write(
+            project.join("moved/.git"),
+            format!(
+                "gitdir: {}\n",
+                root.0.join("gone/.git/worktrees/moved").display()
+            ),
+        )
+        .unwrap();
+        // A `.git` folder Git cannot read either.
+        write(&project.join("emptied/.git/junk"), 10);
+        write(&project.join("stray/file"), 10);
+        let found = run(&ctx);
+        assert_eq!(labels(&found), ["stray (not a Git worktree)"]);
+        // A `.git` that appears after the scan refuses the clean.
+        fs::write(project.join("stray/.git"), "gitdir: /elsewhere\n").unwrap();
+        let mut probe = Probe::new(false);
+        assert_eq!(
+            recheck(&found.items[0], &ctx, &mut probe).unwrap_err(),
+            "It is a Git checkout now"
+        );
+        assert!(project.join("moved/src/main.rs").exists());
     }
 
     #[test]
