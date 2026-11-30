@@ -1274,7 +1274,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                         }) : badge
                     })] }),
             _jsx("span", {
-                className: END_SLOT,
+                className: cn(END_SLOT, variant === "status" && "static"),
                 children: _jsx("button", {
                     type: "button",
                     className: cn(SESSION_MENU, END_MENU, active && "opacity-100"),

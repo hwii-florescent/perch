@@ -1086,7 +1086,8 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
           {hiddenKey ? <Rollup count={hiddenCount} section={hiddenKey} testId={`session-rollup-${session.id}`} className={wordClass} /> : badge}
         </div>
       </>}
-      <span className={END_SLOT}>
+      {/* A By status row has no state word for the "…" to take the place of: it keeps its own room after the detail. */}
+      <span className={cn(END_SLOT, variant === "status" && "static")}>
       <button
         type="button"
         className={cn(SESSION_MENU, END_MENU, active && "opacity-100")}
