@@ -494,6 +494,31 @@ test("a title, or the aria-label of an icon-only button, is the node's tooltip a
   }
 });
 
+test("a row hears the pointer as on the web: onMouseMove on a move, onMouseEnter/onMouseLeave as it crosses, without bubbling", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const seen = [];
+  function Probe() {
+    return h("div", { "data-testid": "list", onMouseEnter: () => seen.push("list enter") },
+      h("button", { type: "button", "data-testid": "moved", onMouseMove: () => seen.push("move") }, "a"),
+      h("button", { type: "button", "data-testid": "crossed", onMouseEnter: () => seen.push("enter"), onMouseLeave: () => seen.push("leave") }, "b"));
+  }
+  const perch = { isMac: true, render() {}, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, Probe, { container: { width: 200, height: 100 } });
+  try {
+    await new Promise((r) => setTimeout(r, 0));
+    const { kit, handlers } = recordingKit();
+    describeToGpui(handle.description, kit, handle, files);
+    const handler = (testId, name) => handlers.get([...handlers.keys()].find((key) => key.endsWith(`:${testId}:${name}`)));
+    handler("moved", "on_mouse_move")({ position: { x: 4, y: 4 } }, cx());
+    handler("crossed", "on_hover")(true, cx());
+    handler("crossed", "on_hover")(false, cx());
+    assert.deepEqual(seen, ["move", "enter", "leave"], "the list's own enter is not run by a row's");
+  } finally {
+    handle.unmount();
+  }
+});
+
 test("a node whose title changed is drawn again, and the nodes around it that did not change are kept", () => {
   const tipped = (title) => ({ kind: "div", id: 1, style: {}, children: [], meta: { tag: "button", attrs: { title } } });
   const sibling = { kind: "div", id: 2, style: {}, children: [] };

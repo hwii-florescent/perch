@@ -472,8 +472,19 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   const dropZone = events.has("drop") || IN_DROP.has(node);
   if (dropZone) for (const child of node.children ?? []) if (child.kind !== "text") IN_DROP.add(child);
   if (events.has("drop") || (pointer && IN_DROP.has(node))) el = el.on_drop((event, cx) => { handle.drop(node.id, event.paths ?? []); cx.notify(); });
-  if (events.has("mouse_move")) el = el.on_mouse_move((event) => { handle.dispatch(node.id, "pointermove", { ...point(event), pointerType: "mouse" }); });
-  if (node.track_hover && layoutGroups.has(node.group)) el = el.on_hover((on, cx) => { handle.hover(node.id, on); cx.notify(); });
+  // A mouse move is both a `pointermove` and a `mousemove`, as in a browser: `onPointerMove` and `onMouseMove` each hear it.
+  if (events.has("mouse_move")) el = el.on_mouse_move((event) => {
+    const at = point(event);
+    handle.dispatch(node.id, "pointermove", { ...at, pointerType: "mouse" });
+    handle.dispatch(node.id, "mousemove", at);
+  });
+  // One hover listener per element (GPUI keeps the last): the group's `:hover` state, and the pointer's entry and exit
+  // for `onMouseEnter`/`onMouseLeave`, which run only as the pointer crosses the element, never per move.
+  const tracksGroup = node.track_hover && layoutGroups.has(node.group);
+  if (tracksGroup || events.has("hover")) el = el.on_hover((on, cx) => {
+    if (events.has("hover")) for (const type of on ? ["pointerenter", "mouseenter"] : ["pointerleave", "mouseleave"]) handle.dispatch(node.id, type, { pointerType: "mouse" });
+    if (tracksGroup) { handle.hover(node.id, on); cx.notify(); }
+  });
   // GPUI calls each box's handler for a press outside that box; the press is the document's once every box of the
   // overlay has called it for the same point.
   if (region) {

@@ -155,7 +155,9 @@ export const createPortal = (children, container, key = null) => reconciler.crea
 /** React's prop for a DOM event type (`click` is `onClick`, `dblclick` `onDoubleClick`). */
 const PROP = {
   click: "onClick", dblclick: "onDoubleClick", contextmenu: "onContextMenu", mousedown: "onMouseDown", mouseup: "onMouseUp", mousemove: "onMouseMove",
+  mouseenter: "onMouseEnter", mouseleave: "onMouseLeave",
   pointerdown: "onPointerDown", pointerup: "onPointerUp", pointermove: "onPointerMove", pointercancel: "onPointerCancel",
+  pointerenter: "onPointerEnter", pointerleave: "onPointerLeave",
   keydown: "onKeyDown", keyup: "onKeyUp", focus: "onFocus", blur: "onBlur", input: "onInput", change: "onChange",
   submit: "onSubmit", scroll: "onScroll", paste: "onPaste", drop: "onDrop",
 };
@@ -169,6 +171,7 @@ const transfer = (files, text) => ({
 });
 
 const MOUSE_BUTTON_EVENTS = new Set(["click", "dblclick", "mousedown", "mouseup"]);
+const NO_BUBBLE = new Set(["scroll", "mouseenter", "mouseleave", "pointerenter", "pointerleave"]);
 const CONTROLS = new Set(["button", "input", "select", "textarea", "fieldset"]);
 /** Whether `node` is a disabled form control or inside one. */
 const insideDisabled = (node) => {
@@ -314,8 +317,9 @@ export function mount(perch, Component, options = {}) {
       if (MOUSE_BUTTON_EVENTS.has(type) && insideDisabled(target)) return false;
       const event = new HostEvent(type, init, target);
       const chain = [];
-      // A scroll event is the scrolled element's alone: it does not bubble (React's `onScroll` neither).
-      for (let node = target; node; node = type === "scroll" ? null : node.parentNode) chain.push(node);
+      // A scroll, enter or leave is that element's alone: it does not bubble (React's `onScroll` and
+      // `onMouseEnter` neither).
+      for (let node = target; node; node = NO_BUBBLE.has(type) ? null : node.parentNode) chain.push(node);
       const path = [...chain, document, window];
       discrete(() => {
         for (let i = path.length - 1; i > 0 && !event.propagationStopped; i--) fire(path[i], event, true);
