@@ -134,7 +134,12 @@ fn private_root() -> anyhow::Result<PathBuf> {
     {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
         let uid = unsafe { libc::geteuid() };
-        let root = PathBuf::from(format!("/tmp/perch-native-{uid}"));
+        // Unit tests get a directory of their own, so their keys never pile up beside the app's.
+        let root = PathBuf::from(if cfg!(test) {
+            format!("/tmp/perch-native-test-{uid}")
+        } else {
+            format!("/tmp/perch-native-{uid}")
+        });
         if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(&root) {
             if error.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(error.into());
@@ -196,6 +201,43 @@ pub fn remove_notes_dir(run_id: &str) {
         return;
     }
     let _ = std::fs::remove_dir_all(root.join("notes").join(run_id));
+}
+
+/// Delete every private file of these keys: each one's bridge file, socket, hook events,
+/// instructions and shell wrapper is named `<key name>.*`. Only for runtimes confirmed gone.
+pub fn remove_files(keys: &[AgentKey]) {
+    let Ok(prefixes) = keys
+        .iter()
+        .map(|key| paths(key).map(|paths| paths.socket.with_extension("")))
+        .collect::<anyhow::Result<Vec<_>>>()
+    else {
+        return;
+    };
+    let Some(root) = prefixes.first().and_then(|path| path.parent()) else {
+        return;
+    };
+    let prefixes: Vec<String> = prefixes
+        .iter()
+        .filter_map(|path| Some(format!("{}.", path.file_name()?.to_str()?)))
+        .collect();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !prefixes
+            .iter()
+            .any(|prefix| name.to_string_lossy().starts_with(prefix))
+        {
+            continue;
+        }
+        // A symlink is removed, never followed.
+        let _ = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            std::fs::remove_dir_all(entry.path())
+        } else {
+            std::fs::remove_file(entry.path())
+        };
+    }
 }
 
 pub fn paths(key: &AgentKey) -> anyhow::Result<NativePaths> {

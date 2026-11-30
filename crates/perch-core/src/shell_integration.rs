@@ -80,6 +80,19 @@ fn directory(key: &AgentKey) -> anyhow::Result<PathBuf> {
     Ok(native_ui::paths(key)?.socket.with_extension("shell"))
 }
 
+/// A runtime confirmed gone leaves nothing in the private directory: its own files, its shell
+/// wrapper, and those of the agents typed in that shell.
+pub(crate) fn remove_files(key: &AgentKey) {
+    let shell = format!("shell-{}", key.session_id);
+    let mut keys = vec![key.clone()];
+    keys.extend(
+        PROVIDERS
+            .iter()
+            .filter_map(|provider| AgentKey::new(&key.workspace_id, &shell, *provider).ok()),
+    );
+    native_ui::remove_files(&keys);
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShellAgent {
     pub key: AgentKey,
@@ -479,6 +492,36 @@ mod tests {
             );
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A runtime confirmed gone takes its private files along: its shell wrapper and the bridge
+    /// files (hook events included) of the agents typed in its shell. Another key's files stay.
+    #[test]
+    fn removing_a_runtime_removes_only_its_private_files() {
+        let new_key =
+            || AgentKey::new("gone", uuid::Uuid::new_v4().to_string(), "terminal").unwrap();
+        let (key, other) = (new_key(), new_key());
+        let files = |key: &AgentKey| {
+            prepare_with(key, vec!["true".into()], "/bin/sh", None, None).unwrap();
+            let bridge = native_ui::paths(&bridge_key(key, "claude").unwrap())
+                .unwrap()
+                .extension;
+            let event = bridge.with_extension("SessionStart.event");
+            fs::write(&event, "{}").unwrap();
+            [directory(key).unwrap(), bridge, event]
+        };
+        let (ours, theirs) = (files(&key), files(&other));
+        for path in ours.iter().chain(&theirs) {
+            assert!(path.exists(), "not created: {}", path.display());
+        }
+        remove_files(&key);
+        for path in &ours {
+            assert!(!path.exists(), "left behind: {}", path.display());
+        }
+        for path in &theirs {
+            assert!(path.exists(), "another key's file went: {}", path.display());
+        }
+        remove_files(&other);
     }
 
     /// macOS's /etc/zshrc sets `HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history` while ZDOTDIR is still Perch's private

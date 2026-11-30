@@ -2033,6 +2033,8 @@ impl AgentRuntimeAdapter {
         }
         self.active.lock().unwrap().remove(key);
         self.lifecycle.remove(key)?;
+        // Confirmed gone and forgotten: its bridge files and shell wrapper in /tmp go with it.
+        crate::shell_integration::remove_files(key);
         Ok(())
     }
 
