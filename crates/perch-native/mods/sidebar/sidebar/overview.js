@@ -544,47 +544,49 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                                 }
                             },
                             onBlur: () => setRenamingId(null)
-                        })) : (_jsx("div", {
-                            className: cn("flex flex-wrap items-stretch rounded-ui hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1"),
-                            children: _jsxs("button", {
-                                type: "button",
-                                className: cn(ENTRY_BTN, "flex-1 bg-transparent pr-12", workspaceActive && "workspace-entry__button--active"),
-                                "aria-pressed": workspaceActive,
-                                onClick: () => navigateToWorkspace(workspace.id),
-                                title: workspace.path,
-                                children: [
-                                    _jsx(CheckoutIcon, { linked: workspace.linked }),
-                                    _jsxs("span", {
-                                        className: cn(BODY, "flex items-baseline gap-[0.35rem]"),
-                                        children: [
-                                            _jsx("strong", {
-                                                className: cn(WORKSPACE_TITLE, workspaceActive ? "text-fg" : "text-subtext-0"),
-                                                title: "Double-click to rename",
-                                                onDoubleClick: (event) => {
-                                                    event.stopPropagation();
-                                                    setRenamingId(workspace.id);
-                                                },
-                                                children: workspace.name
-                                            }),
-                                            workspace.branch && workspace.branch !== workspace.name && _jsx("span", {
-                                                className: TRAILING_BRANCH,
-                                                children: workspace.branch
-                                            })
-                                        ]
-                                    }),
-                                    workspace.dirty && _jsx("span", {
-                                        className: DOT,
-                                        title: "Uncommitted changes",
-                                        "aria-label": "Uncommitted changes",
-                                        children: "\u25CF"
-                                    }),
-                                    nestHint(workspace),
-                                    (workspace.pinned || workspace.sleeping) && (_jsx("span", {
-                                        className: "shrink-0 text-[0.58rem] text-subtext-0",
-                                        children: [workspace.pinned && "pinned", workspace.sleeping && "sleeping"].filter(Boolean).join(" · ")
-                                    }))
-                                ]
-                            })
+                        })) : (_jsxs("div", {
+                            className: cn("relative flex flex-wrap items-stretch rounded-ui hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1"),
+                            children: [
+                                _jsxs("button", {
+                                    type: "button",
+                                    className: cn(ENTRY_BTN, "flex-1 bg-transparent pr-12", workspaceActive && "workspace-entry__button--active"),
+                                    "aria-pressed": workspaceActive,
+                                    onClick: () => navigateToWorkspace(workspace.id),
+                                    title: workspace.path,
+                                    children: [
+                                        _jsx(CheckoutIcon, { linked: workspace.linked }),
+                                        _jsxs("span", {
+                                            className: cn(BODY, "flex items-baseline gap-[0.35rem]"),
+                                            children: [
+                                                _jsx("strong", {
+                                                    className: cn(WORKSPACE_TITLE, workspaceActive ? "text-fg" : "text-subtext-0"),
+                                                    title: "Double-click to rename",
+                                                    onDoubleClick: (event) => {
+                                                        event.stopPropagation();
+                                                        setRenamingId(workspace.id);
+                                                    },
+                                                    children: workspace.name
+                                                }),
+                                                workspace.branch && workspace.branch !== workspace.name && _jsx("span", {
+                                                    className: TRAILING_BRANCH,
+                                                    children: workspace.branch
+                                                })
+                                            ]
+                                        }),
+                                        workspace.dirty && _jsx("span", {
+                                            className: DOT,
+                                            title: "Uncommitted changes",
+                                            "aria-label": "Uncommitted changes",
+                                            children: "\u25CF"
+                                        }),
+                                        (workspace.pinned || workspace.sleeping) && (_jsx("span", {
+                                            className: "shrink-0 text-[0.58rem] text-subtext-0",
+                                            children: [workspace.pinned && "pinned", workspace.sleeping && "sleeping"].filter(Boolean).join(" · ")
+                                        }))
+                                    ]
+                                }),
+                                nestHint(workspace)
+                            ]
                         })),
                         workspace.sleeping && (_jsx("button", {
                             type: "button",
@@ -685,8 +687,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             collapsible && _jsx(Chevron, {
                                 open: !projectCollapsed,
                                 className: "shrink-0 text-subtext-0 min-[701px]:hidden"
-                            }),
-                            shortcutHint
+                            })
                         ]
                     })),
                     foldedTop && foldedCount > 0 && (_jsx("span", {
@@ -710,7 +711,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                         },
                         children: _jsx(EllipsisIcon, {})
                     }),
-                    projectPlus(project, cn(PROJECT_ICON, shortcutHint && "invisible"))
+                    projectPlus(project, cn(PROJECT_ICON, shortcutHint && "invisible")),
+                    shortcutHint
                 ]
             }),
             (!projectCollapsed || single) && (project.workspaces.length + project.hidden.length > 0 || project.jobs.length > 0) && (_jsxs("div", {
