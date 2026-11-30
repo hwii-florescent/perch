@@ -33,6 +33,9 @@
 //!   records a key through the keymap, saves it through the core (`settings.update`), and once the
 //!   core sends the settings back the window answers the new key and no longer the old one;
 //!   Escape closes it, except while a key is being recorded.
+//! - Storage: the app menu's command opens it on the core's latest scan; Scan asks the core; a
+//!   ticked row is cleaned through the core by id after the confirmation drawn in place, a locked
+//!   one has no tick box; what the clean freed follows the core's next state; Escape closes it.
 //! - Start: the main area with nothing open; New session, `?`, a workspace's agent buttons and the
 //!   connecting page.
 //!
@@ -612,6 +615,91 @@ const SECTIONS: [&str; 12] = [
 /// The core's `settings.current` after it saved `keybindings`, as every follower receives it.
 fn core_keeps(rig: &mut Rig, keybindings: Value) {
     core_saves(rig, json!({"keybindings": keybindings}));
+}
+
+/// This computer's core can scan storage, and has sent `more` (`storage.state`).
+fn storage_state(more: &[Value]) -> State {
+    let mut state = state();
+    state.apply(&message(json!({
+        "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
+        "capabilities": ["workspace.snapshot", "storage.v1"]})));
+    for frame in more {
+        state.apply(&message(frame.clone()));
+    }
+    state
+}
+
+/// A finished scan holding `items`, after a clean with `results` that freed `freed` bytes.
+fn scanned(items: Value, results: Value, freed: u64) -> Value {
+    json!({"type": "storage.state", "scanning": false, "cleaning": false, "items": items,
+        "notScanned": [], "freedBytes": freed, "results": results, "scannedAt": 1})
+}
+
+fn storage(rig: &mut Rig) {
+    let target = |id: &str, lock: Option<&str>| {
+        json!({"id": id, "category": "build", "label": format!("{id}/target"),
+            "path": format!("/Users/me/{id}/target"), "bytes": 81_000_000_000u64, "modifiedMs": 0,
+            "parts": 1, "lock": lock})
+    };
+    show(rig, storage_state(&[]));
+    rig.asked();
+    // The app menu's Storage… runs the window's command, which opens the popup.
+    rig.ws(|ws, window, cx| ws.run_command("global.storage", None, window, cx))
+        .unwrap();
+    rig.draw();
+    assert_eq!(rig.open_screens(), ["storage"]);
+    // Nothing is scanned until asked.
+    assert!(sent(rig.asked()).is_empty(), "no scan by itself");
+    rig.click("storage-scan");
+    assert_eq!(sent(rig.asked()), [json!({"type": "storage.scan"})]);
+    // The core's scan: a locked target has no tick box; a ticked one is cleaned by id once the
+    // confirmation, drawn in place, says yes.
+    let items = json!([
+        target("perch", None),
+        target("busy", Some("cargo is building here"))
+    ]);
+    show(rig, storage_state(&[scanned(items, json!([]), 0)]));
+    rig.click("storage-group:build");
+    assert!(
+        rig.record("storage-lock:busy").is_some(),
+        "the lock's reason"
+    );
+    assert!(
+        rig.record("storage-tick:busy").is_none(),
+        "no tick box on a locked item"
+    );
+    rig.click("storage-tick:perch");
+    rig.click("storage-delete");
+    assert!(
+        rig.record("storage-confirm-paths").is_some(),
+        "the question lists the paths"
+    );
+    assert_eq!(rig.open_screens(), ["storage"], "drawn in the popup");
+    assert!(sent(rig.asked()).is_empty(), "nothing deleted before yes");
+    let accept = by_test_id(rig, "confirm-accept");
+    rig.click(&accept);
+    assert_eq!(
+        sent(rig.asked()),
+        [json!({"type": "storage.clean", "ids": ["perch"]})]
+    );
+    // The core's next state: the item is gone and what it freed is said.
+    show(
+        rig,
+        storage_state(&[scanned(
+            json!([target("busy", Some("cargo is building here"))]),
+            json!([{"id": "perch", "ok": true}]),
+            81_000_000_000,
+        )]),
+    );
+    assert!(
+        rig.record("storage-freed").is_some(),
+        "what the clean freed"
+    );
+    rig.press("escape");
+    assert!(rig.open_screens().is_empty(), "Escape closed it");
+    assert!(rig.terminal_focused());
+    show(rig, state());
+    println!("storage: ok");
 }
 
 /// The frames among `asked` commands.
@@ -1697,6 +1785,7 @@ fn main() {
     add_project_scroll(&mut rig);
     instructions(&mut rig);
     memory(&mut rig);
+    storage(&mut rig);
     worktree(&mut rig);
     worktree_jobs(&mut rig);
     terminal_find(&mut rig);

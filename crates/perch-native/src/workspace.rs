@@ -3936,6 +3936,14 @@ impl Workspace {
                     self.open_screen("settings", json!({ "page": page }), None, None, cx);
                 }
             }
+            "global.storage" => {
+                if !self.screens.is_open("storage") {
+                    if self.screens.is_open("settings") {
+                        self.screen_closed("settings", Value::Null, window, cx);
+                    }
+                    self.open_screen("storage", json!({}), None, None, cx);
+                }
+            }
             "workspace.pin" => {
                 // Bare, it flips the current workspace; with arguments it is the web's, which
                 // pins unless `pinned` is false.

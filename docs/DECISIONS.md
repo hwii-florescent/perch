@@ -7,6 +7,29 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-30 — Storage: a popup that finds coding leftovers and deletes only what a person ticks (owner)
+
+- **What it lists.** Five categories, by fixed rules only: build output across the whole home folder (a Rust
+  `target/` must carry cargo's `CACHEDIR.TAG`; other build folders count only when Git ignores them); the copies
+  apps leave behind (`*.code_sign_clone`, Chrome's above all); Xcode and simulators; package caches (npm, Yarn,
+  pnpm, Cargo, pip, uv, Homebrew, older Playwright browsers); Perch's own leftovers (replaced app copies, worktree folders with no `.git` entry that no session uses,
+  `perch-*` temp folders older than a day, and the daemon's logs of sessions the core no longer lists, removed
+  through perchd's own Remove). Not a disk explorer: no user-added paths, no remote hosts, no non-coding apps, no
+  scheduled cleaning.
+- **Deleting.** Items are deleted outright, not moved to the Trash. Nothing goes without the person ticking it and
+  answering a question that lists every path. Anything in use (cargo building in it, a program running from it, the
+  app or tool running, a booted simulator, an open file) shows why in place of its tick box.
+- **A running session warns, it does not lock (owner, 2026-11-30).** Running Perch sessions inside an item's project
+  may or may not use the folder, and only the person can tell: the row keeps its tick box and says "N running Perch
+  sessions work in this project. Their agents may be using this folder.", the question repeats that under the path,
+  and the clean goes ahead if they confirm. A worktree folder a session is registered to is still never offered.
+- **Where.** One popup (`stock:storage`, the same on the web and native), from the app menu (the native client:
+  under Settings…; the desktop app: under About) and from Settings > General's Storage row. Not on a phone: a
+  phone does not clean the computer.
+- **Protected folders.** Desktop, Documents, Downloads, iCloud Drive, Pictures, Movies and Music are scanned only
+  when Full Disk Access is already granted, otherwise listed as not scanned with a Full Disk Access… button. A
+  scan never asks for consent.
+
 ## 2026-11-30 — Review and sidebar after OpenCode (Rune) (owner)
 
 The owner compared Perch's review, Files and sidebar with OpenCode (Rune) (`anomalyco/opencode-rune@6ec2a993`, MIT;

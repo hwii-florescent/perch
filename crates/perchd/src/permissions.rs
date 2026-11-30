@@ -40,6 +40,27 @@ fn checks() -> Vec<PermissionCheck> {
     Vec::new()
 }
 
+/// Whether this process has Full Disk Access, by the same read-only probe as [`snapshot`]: never a
+/// prompt, and no protected folder is read.
+#[cfg(target_os = "macos")]
+pub fn full_disk_access() -> PermissionState {
+    // The per-user database may not exist, even with FDA enabled. Probe the
+    // system database too; only open/close these files, never read their content.
+    file_access_state(
+        std::iter::once(std::fs::File::open(
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+        ))
+        .chain(user_home().map(|home| {
+            std::fs::File::open(home.join("Library/Application Support/com.apple.TCC/TCC.db"))
+        })),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn full_disk_access() -> PermissionState {
+    PermissionState::Unknown
+}
+
 /// Read-only *heuristic*, not a public FDA status API. Any readable probe is
 /// evidence of access; missing databases and unrelated errors prove neither
 /// grant nor denial and must not mask another probe's result.
@@ -74,16 +95,7 @@ fn automation_state(status: i32) -> PermissionState {
 fn checks() -> Vec<PermissionCheck> {
     use PermissionState::{Granted, NotGranted, Unknown};
     let home = user_home();
-    // The per-user database may not exist, even with FDA enabled. Probe the
-    // system database too; only open/close these files, never read their content.
-    let fda = file_access_state(
-        std::iter::once(std::fs::File::open(
-            "/Library/Application Support/com.apple.TCC/TCC.db",
-        ))
-        .chain(home.as_ref().map(|home| {
-            std::fs::File::open(home.join("Library/Application Support/com.apple.TCC/TCC.db"))
-        })),
-    );
+    let fda = full_disk_access();
     let state = |allowed| if allowed { Granted } else { NotGranted };
     let mut checks = vec![
         PermissionCheck {

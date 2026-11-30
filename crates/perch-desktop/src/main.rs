@@ -274,6 +274,8 @@ fn main() {
         // Close Tab uses the effective Settings > Keyboard binding in every webview.
         .on_menu_event(|app, event| {
             #[cfg(target_os = "macos")]
+            menu::on_menu_event(app, &event);
+            #[cfg(target_os = "macos")]
             browser::on_menu_event(app, event);
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);

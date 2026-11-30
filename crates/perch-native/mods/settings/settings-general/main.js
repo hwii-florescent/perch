@@ -1,7 +1,7 @@
 // main.tsx of Perch's stock screen "stock:settings-general", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 //! General settings, the stock screen `stock:settings-general`: how agent tabs are viewed and what Enter does while an
-//! agent works, tab behaviour, the browser's search and history, and the folder new sessions start in. Settings > General shows it (the
+//! agent works, tab behaviour, the browser's search and history, Storage, and the folder new sessions start in. Settings > General shows it (the
 //! phone keeps Perch's own); or the person's package chosen for it (`perch mod use stock:settings-general <id>`) with
 //! the same props.
 //!
@@ -156,6 +156,24 @@ function Browser({ settings, searchEngines, actions }) {
         ]
     }));
 }
+function Storage({ isMobile, actions }) {
+    if (isMobile || !actions.openStorage)
+        return null;
+    return (_jsx(SettingsGroup, {
+        title: "Storage",
+        children: _jsx(SettingRow, {
+            title: "Storage",
+            description: "Find build output and caches you can delete.",
+            children: _jsx("button", {
+                type: "button",
+                className: settingsClass.select,
+                "data-testid": "settings-open-storage",
+                onClick: () => actions.openStorage?.(),
+                children: "Open\u2026"
+            })
+        })
+    }));
+}
 function NewSessions({ settings, actions }) {
     const saved = settings?.defaultCwd ?? "";
     const [cwd, setCwd] = useDraft("settings:general:defaultCwd", saved);
@@ -193,5 +211,5 @@ function NewSessions({ settings, actions }) {
     }));
 }
 export default function GeneralSettings(props) {
-    return _jsxs(_Fragment, { children: [_jsx(Chat, { ...props }), _jsx(Tabs, { ...props }), _jsx(Browser, { ...props }), _jsx(NewSessions, { ...props })] });
+    return _jsxs(_Fragment, { children: [_jsx(Chat, { ...props }), _jsx(Tabs, { ...props }), _jsx(Browser, { ...props }), _jsx(Storage, { ...props }), _jsx(NewSessions, { ...props })] });
 }

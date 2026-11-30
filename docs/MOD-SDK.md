@@ -97,7 +97,7 @@ A package's default export is a React component. It receives:
     `SelectProps`, `TabMenuScreenProps`, `PaneMenuScreenProps`,
     `FileMenuScreenProps`, `NewSessionScreenProps`, `LauncherProps`,
     `NavigatorScreenProps`, `FolderBrowserProps`, `WorktreeScreenProps`,
-    `InstructionsScreenProps`, `MemoryScreenProps`, `CloseGuardProps`,
+    `InstructionsScreenProps`, `MemoryScreenProps`, `StorageScreenProps` (1.13), `CloseGuardProps`,
     `TabDragProps`, `OnboardingProps` and `ContextBridgeScreenProps`. The data
     comes in props and each action is a function in `actions` (or an `on…`
     callback), so a copy shows the same things and does the same things, and

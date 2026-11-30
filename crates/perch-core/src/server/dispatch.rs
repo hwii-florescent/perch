@@ -1216,6 +1216,9 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
         ClientMessage::WorktreeJobDismiss { job_id } => {
             worktree_jobs::handle_dismiss(&state.app, &job_id)
         }
+        ClientMessage::StorageScan {} => storage::handle_scan(state),
+        ClientMessage::StorageCancel {} => storage::handle_cancel(&state.app),
+        ClientMessage::StorageClean { ids } => storage::handle_clean(state, ids),
 
         // -------------------------------------------------------------------
         // Durable project/workspace foundation. This first slice is local

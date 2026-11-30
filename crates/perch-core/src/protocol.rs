@@ -1084,6 +1084,59 @@ pub struct WorktreeJob {
     pub host_id: Option<String>,
 }
 
+/// One leftover a storage scan found (`storage.state`, capability `storage.v1`). `path` is for
+/// showing only: a clean names items by `id`, from the latest scan, never by path. `lock` says
+/// why it cannot be cleaned now; such an item is never deleted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageItem {
+    pub id: String,
+    /// `"build"` | `"apps"` | `"xcode"` | `"caches"` | `"perch"`.
+    pub category: String,
+    pub label: String,
+    pub path: String,
+    /// On-disk size, as `du` counts it.
+    pub bytes: u64,
+    /// The newest change inside it, in ms since the epoch; 0 when unknown.
+    pub modified_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<String>,
+    /// Why deleting it may disturb work (running Perch sessions in its project). It can still be
+    /// ticked: the person decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// How many folders or files it is: a group of copies counts each.
+    pub parts: u32,
+}
+
+/// A place a storage scan did not read, and why (`"Needs Full Disk Access"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageNote {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Where a running storage scan is: step `done` of `total`, in `root`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageProgress {
+    pub root: String,
+    pub done: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+}
+
+/// What the latest clean did with one item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageResult {
+    pub id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// A request-scoped, persisted approval receipt for a destructive Git action.
 /// The opaque id is bound by the server to the workspace, operation, canonical
 /// paths, current content fingerprint, and expiry; clients must not synthesize
@@ -2922,6 +2975,21 @@ pub enum ClientMessage {
     #[serde(rename = "worktree.job.dismiss", rename_all = "camelCase")]
     WorktreeJobDismiss { job_id: String },
 
+    /// Scan this computer for leftovers (capability `storage.v1`, a person's own computer only).
+    /// Starts a scan, or a new one after one finished; ignored while one runs. Progress and the
+    /// result arrive as `storage.state`.
+    #[serde(rename = "storage.scan")]
+    StorageScan {},
+
+    /// Stop a running scan. The last finished scan stays.
+    #[serde(rename = "storage.cancel")]
+    StorageCancel {},
+
+    /// Delete these items of the latest scan, each checked again just before. Ids only, never
+    /// paths; an id the latest scan does not have is refused.
+    #[serde(rename = "storage.clean", rename_all = "camelCase")]
+    StorageClean { ids: Vec<String> },
+
     /// List durable projects on one host.  The request id is echoed by the
     /// response so concurrent sidebar refreshes cannot race each other.
     #[serde(rename = "project.list", rename_all = "camelCase")]
@@ -4193,6 +4261,32 @@ pub enum ServerMessage {
         /// Set by a hub on a list relayed from that host; one list per host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host_id: Option<String>,
+    },
+
+    /// This computer's storage scan, whole: sent on connect once there is one, and after every
+    /// change (at most every 250 ms while scanning). `results` and `freedBytes` are the latest
+    /// clean's. Never relayed to another computer's hub.
+    #[serde(rename = "storage.state", rename_all = "camelCase")]
+    StorageState {
+        #[serde(default)]
+        scanning: bool,
+        #[serde(default)]
+        cleaning: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<StorageProgress>,
+        #[serde(default)]
+        items: Vec<StorageItem>,
+        #[serde(default)]
+        not_scanned: Vec<StorageNote>,
+        #[serde(default)]
+        freed_bytes: u64,
+        #[serde(default)]
+        results: Vec<StorageResult>,
+        /// When the items were found, ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scanned_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
 
     /// A local workspace's shared tabs: sent on connect for each workspace that

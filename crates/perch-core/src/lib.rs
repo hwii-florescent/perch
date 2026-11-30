@@ -51,6 +51,7 @@ mod shell_integration;
 pub mod source_control;
 pub mod ssh;
 pub mod status;
+pub mod storage;
 pub mod sub_sessions;
 pub mod suggestions;
 pub mod surfaces;

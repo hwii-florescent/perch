@@ -642,9 +642,13 @@ declare module "perch" {
   export function paneLook(): PaneLook;
   /** The core's settings as it last sent them (`PerchSettings` in `@perch/sdk`), null until it has. */
   export function settings(): Record<string, unknown> | null;
+  /** This computer's storage scan as the core last broadcast it (`storage.state`, `StorageState` in `@perch/sdk`), null
+   * before the first. */
+  export function storageScan(): Record<string, unknown> | null;
   /** A change to the core: `settings.update` with its `patch` (only the fields that change), `hosts.upsert` with a
-   * `host`, `hosts.delete` with an `id`, `browser.history.clear`. Throws when the arguments are not what the core takes. The core answers
-   * with its broadcast, which `settings()` and `hostEntries()` then show. */
+   * `host`, `hosts.delete` with an `id`, `browser.history.clear`, `storage.scan`, `storage.cancel`, `storage.clean` with
+   * `ids` (of the latest scan). Throws when the arguments are not what the core takes. The core answers with its
+   * broadcast, which `settings()`, `hostEntries()` and `storageScan()` then show. */
   export function send(kind: string, args: Record<string, unknown>): void;
   /** Settings > SSH hosts: the configured computers and each one's connection by id. */
   export function hostEntries(): { hosts: Record<string, unknown>[]; hostStates: Record<string, { state: string; error?: string }> };

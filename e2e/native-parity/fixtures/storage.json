@@ -1,0 +1,724 @@
+{
+  "schema": "perch-native-parity-fixture/1",
+  "screen": "storage",
+  "note": "Floating screen: it is drawn through a portal into the page body and placed against the window, so the reference is the whole default 1280x800 window on the app's backdrop and every box is in window coordinates. Storage (stock-ui/storage): the coding leftovers on this computer that can be rebuilt, as the core's latest scan found them, by category, with a delete of the ticked ones after a confirmation. Props are `StorageScreenProps`: `state` (the core's `storage.state`, null before the first scan), `available`, `onClose`, `scan`, `cancel`, `clean(ids)` and `openPermissions`; the harness answers nothing, so `state` stays the fixture's. The native window reads `state` from the core's broadcast instead (`perch.storageScan()`), which the capture feeds from the same value. Ages ('5m ago', '9d ago') are from the clock, which both hold at the fixed instant 1800000000000 ms. The shell is the stock `Dialog` (the `dialog` screen); a delete asks first through the stock `ConfirmDialog` drawn over it (the `confirm` screen). A category opens, a row is ticked and Delete is pressed with `steps`.",
+  "dataFrom": "sidebar",
+  "size": {
+    "width": 1280,
+    "height": 800
+  },
+  "window": {
+    "width": 1280,
+    "height": 800
+  },
+  "data": {},
+  "props": {
+    "state": {
+      "scanning": false,
+      "cleaning": false,
+      "items": [
+        {
+          "id": "chrome",
+          "category": "apps",
+          "label": "com.google.Chrome (128 copies)",
+          "path": "/private/var/folders/8v/xx/X/com.google.Chrome.code_sign_clone",
+          "bytes": 197300000000,
+          "modifiedMs": 1799827200000,
+          "parts": 128
+        },
+        {
+          "id": "perch",
+          "category": "build",
+          "label": "perch/target",
+          "path": "/Users/me/Github/perch/target",
+          "bytes": 97980000000,
+          "modifiedMs": 1800000000000,
+          "parts": 1,
+          "lock": "cargo is building here"
+        },
+        {
+          "id": "tests",
+          "category": "perch",
+          "label": "Perch test folders (412)",
+          "path": "/private/var/folders/8v/xx/T",
+          "bytes": 30870000000,
+          "modifiedMs": 1799740800000,
+          "parts": 412
+        },
+        {
+          "id": "sidebar",
+          "category": "build",
+          "label": "sidebar-design/target",
+          "path": "/Users/me/.perch/worktrees/perch/sidebar-design/target",
+          "bytes": 17980000000,
+          "modifiedMs": 1799222400000,
+          "parts": 1
+        },
+        {
+          "id": "ios",
+          "category": "xcode",
+          "label": "iOS 26.5 simulator runtime",
+          "path": "/Library/Developer/CoreSimulator/Volumes/iOS_23F79",
+          "bytes": 8490000000,
+          "modifiedMs": 1796544000000,
+          "parts": 1
+        },
+        {
+          "id": "gpui",
+          "category": "build",
+          "label": "gpui-kit/target",
+          "path": "/Users/me/Github/perch/vendor/gpui-kit/target",
+          "bytes": 5670000000,
+          "modifiedMs": 1793520000000,
+          "parts": 1
+        },
+        {
+          "id": "registry",
+          "category": "caches",
+          "label": "Cargo registry src",
+          "path": "/Users/me/.cargo/registry/src",
+          "bytes": 1930000000,
+          "modifiedMs": 1799913600000,
+          "parts": 1,
+          "lock": "cargo is running"
+        },
+        {
+          "id": "portfolio",
+          "category": "build",
+          "label": "personal_portfolio/node_modules",
+          "path": "/Users/me/Github/personal_portfolio/node_modules",
+          "bytes": 650000000,
+          "modifiedMs": 1765440000000,
+          "parts": 1
+        },
+        {
+          "id": "npm",
+          "category": "caches",
+          "label": "npm cache",
+          "path": "/Users/me/.npm/_cacache",
+          "bytes": 840000000,
+          "modifiedMs": 1800000000000,
+          "parts": 1
+        }
+      ],
+      "notScanned": [
+        {
+          "path": "/Users/me/Documents",
+          "reason": "Needs Full Disk Access"
+        },
+        {
+          "path": "/Users/me/Desktop",
+          "reason": "Needs Full Disk Access"
+        }
+      ],
+      "freedBytes": 0,
+      "results": [],
+      "scannedAt": 1799999700000
+    }
+  },
+  "states": [
+    {
+      "id": "first",
+      "title": "Before the first scan: the intro, 'Not scanned yet.' and the primary Scan button; Delete disabled (40%)",
+      "props": {
+        "state": null
+      }
+    },
+    {
+      "id": "scanning",
+      "title": "A scan running: 'Scanning <place>...' and Stop; nothing listed yet",
+      "props": {
+        "state": {
+          "scanning": true,
+          "cleaning": false,
+          "progress": {
+            "root": "/Users/me/Github",
+            "done": 12,
+            "total": 40
+          },
+          "items": [],
+          "notScanned": [],
+          "freedBytes": 0,
+          "results": []
+        }
+      }
+    },
+    {
+      "id": "scanned",
+      "title": "A finished scan: the total and 'scanned 5m ago' with Rescan, the five categories closed (tick, chevron, title, count, size), the not-scanned lines with Full Disk Access..., Close and Delete (disabled)",
+      "props": {
+        "state": {
+          "scanning": false,
+          "cleaning": false,
+          "items": [
+            {
+              "id": "chrome",
+              "category": "apps",
+              "label": "com.google.Chrome (128 copies)",
+              "path": "/private/var/folders/8v/xx/X/com.google.Chrome.code_sign_clone",
+              "bytes": 197300000000,
+              "modifiedMs": 1799827200000,
+              "parts": 128
+            },
+            {
+              "id": "perch",
+              "category": "build",
+              "label": "perch/target",
+              "path": "/Users/me/Github/perch/target",
+              "bytes": 97980000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1,
+              "lock": "cargo is building here"
+            },
+            {
+              "id": "tests",
+              "category": "perch",
+              "label": "Perch test folders (412)",
+              "path": "/private/var/folders/8v/xx/T",
+              "bytes": 30870000000,
+              "modifiedMs": 1799740800000,
+              "parts": 412
+            },
+            {
+              "id": "sidebar",
+              "category": "build",
+              "label": "sidebar-design/target",
+              "path": "/Users/me/.perch/worktrees/perch/sidebar-design/target",
+              "bytes": 17980000000,
+              "modifiedMs": 1799222400000,
+              "parts": 1
+            },
+            {
+              "id": "ios",
+              "category": "xcode",
+              "label": "iOS 26.5 simulator runtime",
+              "path": "/Library/Developer/CoreSimulator/Volumes/iOS_23F79",
+              "bytes": 8490000000,
+              "modifiedMs": 1796544000000,
+              "parts": 1
+            },
+            {
+              "id": "gpui",
+              "category": "build",
+              "label": "gpui-kit/target",
+              "path": "/Users/me/Github/perch/vendor/gpui-kit/target",
+              "bytes": 5670000000,
+              "modifiedMs": 1793520000000,
+              "parts": 1
+            },
+            {
+              "id": "registry",
+              "category": "caches",
+              "label": "Cargo registry src",
+              "path": "/Users/me/.cargo/registry/src",
+              "bytes": 1930000000,
+              "modifiedMs": 1799913600000,
+              "parts": 1,
+              "lock": "cargo is running"
+            },
+            {
+              "id": "portfolio",
+              "category": "build",
+              "label": "personal_portfolio/node_modules",
+              "path": "/Users/me/Github/personal_portfolio/node_modules",
+              "bytes": 650000000,
+              "modifiedMs": 1765440000000,
+              "parts": 1
+            },
+            {
+              "id": "npm",
+              "category": "caches",
+              "label": "npm cache",
+              "path": "/Users/me/.npm/_cacache",
+              "bytes": 840000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1
+            }
+          ],
+          "notScanned": [
+            {
+              "path": "/Users/me/Documents",
+              "reason": "Needs Full Disk Access"
+            },
+            {
+              "path": "/Users/me/Desktop",
+              "reason": "Needs Full Disk Access"
+            }
+          ],
+          "freedBytes": 0,
+          "results": [],
+          "scannedAt": 1799999700000
+        }
+      }
+    },
+    {
+      "id": "category-open",
+      "title": "Build output opened and one row ticked: each row's tick (none on the locked perch/target, which says why), label and size, then the shortened path and its age; Delete names the ticked count and size",
+      "props": {
+        "state": {
+          "scanning": false,
+          "cleaning": false,
+          "items": [
+            {
+              "id": "chrome",
+              "category": "apps",
+              "label": "com.google.Chrome (128 copies)",
+              "path": "/private/var/folders/8v/xx/X/com.google.Chrome.code_sign_clone",
+              "bytes": 197300000000,
+              "modifiedMs": 1799827200000,
+              "parts": 128
+            },
+            {
+              "id": "perch",
+              "category": "build",
+              "label": "perch/target",
+              "path": "/Users/me/Github/perch/target",
+              "bytes": 97980000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1,
+              "lock": "cargo is building here"
+            },
+            {
+              "id": "tests",
+              "category": "perch",
+              "label": "Perch test folders (412)",
+              "path": "/private/var/folders/8v/xx/T",
+              "bytes": 30870000000,
+              "modifiedMs": 1799740800000,
+              "parts": 412
+            },
+            {
+              "id": "sidebar",
+              "category": "build",
+              "label": "sidebar-design/target",
+              "path": "/Users/me/.perch/worktrees/perch/sidebar-design/target",
+              "bytes": 17980000000,
+              "modifiedMs": 1799222400000,
+              "parts": 1
+            },
+            {
+              "id": "ios",
+              "category": "xcode",
+              "label": "iOS 26.5 simulator runtime",
+              "path": "/Library/Developer/CoreSimulator/Volumes/iOS_23F79",
+              "bytes": 8490000000,
+              "modifiedMs": 1796544000000,
+              "parts": 1
+            },
+            {
+              "id": "gpui",
+              "category": "build",
+              "label": "gpui-kit/target",
+              "path": "/Users/me/Github/perch/vendor/gpui-kit/target",
+              "bytes": 5670000000,
+              "modifiedMs": 1793520000000,
+              "parts": 1
+            },
+            {
+              "id": "registry",
+              "category": "caches",
+              "label": "Cargo registry src",
+              "path": "/Users/me/.cargo/registry/src",
+              "bytes": 1930000000,
+              "modifiedMs": 1799913600000,
+              "parts": 1,
+              "lock": "cargo is running"
+            },
+            {
+              "id": "portfolio",
+              "category": "build",
+              "label": "personal_portfolio/node_modules",
+              "path": "/Users/me/Github/personal_portfolio/node_modules",
+              "bytes": 650000000,
+              "modifiedMs": 1765440000000,
+              "parts": 1
+            },
+            {
+              "id": "npm",
+              "category": "caches",
+              "label": "npm cache",
+              "path": "/Users/me/.npm/_cacache",
+              "bytes": 840000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1
+            }
+          ],
+          "notScanned": [
+            {
+              "path": "/Users/me/Documents",
+              "reason": "Needs Full Disk Access"
+            },
+            {
+              "path": "/Users/me/Desktop",
+              "reason": "Needs Full Disk Access"
+            }
+          ],
+          "freedBytes": 0,
+          "results": [],
+          "scannedAt": 1799999700000
+        }
+      },
+      "steps": [
+        {
+          "click": "[data-testid=\"storage-group-toggle-build\"]"
+        },
+        {
+          "click": "[data-testid=\"storage-tick-sidebar\"]"
+        }
+      ]
+    },
+    {
+      "id": "delete-ask",
+      "title": "Delete pressed: the confirmation over the popup, saying the items cannot be restored, with their paths listed",
+      "props": {
+        "state": {
+          "scanning": false,
+          "cleaning": false,
+          "items": [
+            {
+              "id": "chrome",
+              "category": "apps",
+              "label": "com.google.Chrome (128 copies)",
+              "path": "/private/var/folders/8v/xx/X/com.google.Chrome.code_sign_clone",
+              "bytes": 197300000000,
+              "modifiedMs": 1799827200000,
+              "parts": 128
+            },
+            {
+              "id": "perch",
+              "category": "build",
+              "label": "perch/target",
+              "path": "/Users/me/Github/perch/target",
+              "bytes": 97980000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1,
+              "lock": "cargo is building here"
+            },
+            {
+              "id": "tests",
+              "category": "perch",
+              "label": "Perch test folders (412)",
+              "path": "/private/var/folders/8v/xx/T",
+              "bytes": 30870000000,
+              "modifiedMs": 1799740800000,
+              "parts": 412
+            },
+            {
+              "id": "sidebar",
+              "category": "build",
+              "label": "sidebar-design/target",
+              "path": "/Users/me/.perch/worktrees/perch/sidebar-design/target",
+              "bytes": 17980000000,
+              "modifiedMs": 1799222400000,
+              "parts": 1
+            },
+            {
+              "id": "ios",
+              "category": "xcode",
+              "label": "iOS 26.5 simulator runtime",
+              "path": "/Library/Developer/CoreSimulator/Volumes/iOS_23F79",
+              "bytes": 8490000000,
+              "modifiedMs": 1796544000000,
+              "parts": 1
+            },
+            {
+              "id": "gpui",
+              "category": "build",
+              "label": "gpui-kit/target",
+              "path": "/Users/me/Github/perch/vendor/gpui-kit/target",
+              "bytes": 5670000000,
+              "modifiedMs": 1793520000000,
+              "parts": 1
+            },
+            {
+              "id": "registry",
+              "category": "caches",
+              "label": "Cargo registry src",
+              "path": "/Users/me/.cargo/registry/src",
+              "bytes": 1930000000,
+              "modifiedMs": 1799913600000,
+              "parts": 1,
+              "lock": "cargo is running"
+            },
+            {
+              "id": "portfolio",
+              "category": "build",
+              "label": "personal_portfolio/node_modules",
+              "path": "/Users/me/Github/personal_portfolio/node_modules",
+              "bytes": 650000000,
+              "modifiedMs": 1765440000000,
+              "parts": 1
+            },
+            {
+              "id": "npm",
+              "category": "caches",
+              "label": "npm cache",
+              "path": "/Users/me/.npm/_cacache",
+              "bytes": 840000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1
+            }
+          ],
+          "notScanned": [
+            {
+              "path": "/Users/me/Documents",
+              "reason": "Needs Full Disk Access"
+            },
+            {
+              "path": "/Users/me/Desktop",
+              "reason": "Needs Full Disk Access"
+            }
+          ],
+          "freedBytes": 0,
+          "results": [],
+          "scannedAt": 1799999700000
+        }
+      },
+      "steps": [
+        {
+          "click": "[data-testid=\"storage-group-toggle-build\"]"
+        },
+        {
+          "click": "[data-testid=\"storage-tick-sidebar\"]"
+        },
+        {
+          "click": "[data-testid=\"storage-delete\"]"
+        }
+      ]
+    },
+    {
+      "id": "warned",
+      "title": "A row whose project has running Perch sessions: its tick stays, the warning shows under it in yellow, and Delete's question repeats the warning under that path",
+      "props": {
+        "state": {
+          "scanning": false,
+          "cleaning": false,
+          "items": [
+            {
+              "id": "chrome",
+              "category": "apps",
+              "label": "com.google.Chrome (128 copies)",
+              "path": "/private/var/folders/8v/xx/X/com.google.Chrome.code_sign_clone",
+              "bytes": 197300000000,
+              "modifiedMs": 1799827200000,
+              "parts": 128
+            },
+            {
+              "id": "perch",
+              "category": "build",
+              "label": "perch/target",
+              "path": "/Users/me/Github/perch/target",
+              "bytes": 97980000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1,
+              "lock": "cargo is building here"
+            },
+            {
+              "id": "tests",
+              "category": "perch",
+              "label": "Perch test folders (412)",
+              "path": "/private/var/folders/8v/xx/T",
+              "bytes": 30870000000,
+              "modifiedMs": 1799740800000,
+              "parts": 412
+            },
+            {
+              "id": "sidebar",
+              "category": "build",
+              "label": "sidebar-design/target",
+              "path": "/Users/me/.perch/worktrees/perch/sidebar-design/target",
+              "bytes": 17980000000,
+              "modifiedMs": 1799222400000,
+              "parts": 1,
+              "warning": "2 running Perch sessions work in this project. Their agents may be using this folder."
+            },
+            {
+              "id": "ios",
+              "category": "xcode",
+              "label": "iOS 26.5 simulator runtime",
+              "path": "/Library/Developer/CoreSimulator/Volumes/iOS_23F79",
+              "bytes": 8490000000,
+              "modifiedMs": 1796544000000,
+              "parts": 1
+            },
+            {
+              "id": "gpui",
+              "category": "build",
+              "label": "gpui-kit/target",
+              "path": "/Users/me/Github/perch/vendor/gpui-kit/target",
+              "bytes": 5670000000,
+              "modifiedMs": 1793520000000,
+              "parts": 1
+            },
+            {
+              "id": "registry",
+              "category": "caches",
+              "label": "Cargo registry src",
+              "path": "/Users/me/.cargo/registry/src",
+              "bytes": 1930000000,
+              "modifiedMs": 1799913600000,
+              "parts": 1,
+              "lock": "cargo is running"
+            },
+            {
+              "id": "portfolio",
+              "category": "build",
+              "label": "personal_portfolio/node_modules",
+              "path": "/Users/me/Github/personal_portfolio/node_modules",
+              "bytes": 650000000,
+              "modifiedMs": 1765440000000,
+              "parts": 1
+            },
+            {
+              "id": "npm",
+              "category": "caches",
+              "label": "npm cache",
+              "path": "/Users/me/.npm/_cacache",
+              "bytes": 840000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1
+            }
+          ],
+          "notScanned": [
+            {
+              "path": "/Users/me/Documents",
+              "reason": "Needs Full Disk Access"
+            },
+            {
+              "path": "/Users/me/Desktop",
+              "reason": "Needs Full Disk Access"
+            }
+          ],
+          "freedBytes": 0,
+          "results": [],
+          "scannedAt": 1799999700000
+        }
+      },
+      "steps": [
+        {
+          "click": "[data-testid=\"storage-group-toggle-build\"]"
+        },
+        {
+          "click": "[data-testid=\"storage-tick-sidebar\"]"
+        },
+        {
+          "click": "[data-testid=\"storage-delete\"]"
+        }
+      ]
+    },
+    {
+      "id": "cleaned",
+      "title": "After a clean: what it freed in green, and the reason under an item the core refused",
+      "props": {
+        "state": {
+          "scanning": false,
+          "cleaning": false,
+          "items": [
+            {
+              "id": "chrome",
+              "category": "apps",
+              "label": "com.google.Chrome (128 copies)",
+              "path": "/private/var/folders/8v/xx/X/com.google.Chrome.code_sign_clone",
+              "bytes": 197300000000,
+              "modifiedMs": 1799827200000,
+              "parts": 128
+            },
+            {
+              "id": "perch",
+              "category": "build",
+              "label": "perch/target",
+              "path": "/Users/me/Github/perch/target",
+              "bytes": 97980000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1,
+              "lock": "cargo is building here"
+            },
+            {
+              "id": "tests",
+              "category": "perch",
+              "label": "Perch test folders (412)",
+              "path": "/private/var/folders/8v/xx/T",
+              "bytes": 30870000000,
+              "modifiedMs": 1799740800000,
+              "parts": 412
+            },
+            {
+              "id": "sidebar",
+              "category": "build",
+              "label": "sidebar-design/target",
+              "path": "/Users/me/.perch/worktrees/perch/sidebar-design/target",
+              "bytes": 17980000000,
+              "modifiedMs": 1799222400000,
+              "parts": 1
+            },
+            {
+              "id": "ios",
+              "category": "xcode",
+              "label": "iOS 26.5 simulator runtime",
+              "path": "/Library/Developer/CoreSimulator/Volumes/iOS_23F79",
+              "bytes": 8490000000,
+              "modifiedMs": 1796544000000,
+              "parts": 1
+            },
+            {
+              "id": "registry",
+              "category": "caches",
+              "label": "Cargo registry src",
+              "path": "/Users/me/.cargo/registry/src",
+              "bytes": 1930000000,
+              "modifiedMs": 1799913600000,
+              "parts": 1,
+              "lock": "cargo is running"
+            },
+            {
+              "id": "portfolio",
+              "category": "build",
+              "label": "personal_portfolio/node_modules",
+              "path": "/Users/me/Github/personal_portfolio/node_modules",
+              "bytes": 650000000,
+              "modifiedMs": 1765440000000,
+              "parts": 1
+            },
+            {
+              "id": "npm",
+              "category": "caches",
+              "label": "npm cache",
+              "path": "/Users/me/.npm/_cacache",
+              "bytes": 840000000,
+              "modifiedMs": 1800000000000,
+              "parts": 1
+            }
+          ],
+          "notScanned": [
+            {
+              "path": "/Users/me/Documents",
+              "reason": "Needs Full Disk Access"
+            },
+            {
+              "path": "/Users/me/Desktop",
+              "reason": "Needs Full Disk Access"
+            }
+          ],
+          "freedBytes": 5670000000,
+          "results": [
+            {
+              "id": "gpui",
+              "ok": true
+            },
+            {
+              "id": "portfolio",
+              "ok": false,
+              "error": "It was replaced after the scan"
+            }
+          ],
+          "scannedAt": 1799999700000
+        }
+      },
+      "steps": [
+        {
+          "click": "[data-testid=\"storage-group-toggle-build\"]"
+        }
+      ]
+    }
+  ]
+}

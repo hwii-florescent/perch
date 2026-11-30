@@ -406,6 +406,14 @@ const SCREENS: Record<string, Screen> = {
     }),
     Probe: PropsProbe,
   },
+  storage: {
+    // The core's latest scan is the fixture's `state` (null: none yet); the requests answer nothing, so nothing changes it.
+    clock: 1_800_000_000_000,
+    load: () => import("../../../packages/web/src/stock-ui/storage/main"),
+    mount: "stage",
+    props: ({ state, ...fixed }) => ({ ...fixed, state: state ?? null, available: true, onClose: noop, scan: noop, cancel: noop, clean: noop, openPermissions: noop }),
+    Probe: PropsProbe,
+  },
   worktree: {
     load: async () => {
       const { default: Menu } = await import("../../../packages/web/src/stock-ui/worktree/main");

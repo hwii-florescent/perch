@@ -953,6 +953,46 @@ export interface WorktreeJob {
   hostId?: string;
 }
 
+/** One leftover a storage scan found (`storage.state`, capability `storage.v1`). Mirrors
+ * `StorageItem` in `protocol.rs`. `path` is for showing only: a clean names items by `id`, from
+ * the latest scan, never by path. `lock` says why it cannot be cleaned now. */
+export interface StorageItem {
+  id: string;
+  category: "build" | "apps" | "xcode" | "caches" | "perch";
+  label: string;
+  path: string;
+  /** On-disk size, as `du` counts it. */
+  bytes: number;
+  /** The newest change inside it, in ms since the epoch; 0 when unknown. */
+  modifiedMs: number;
+  lock?: string;
+  /** Why deleting it may disturb work (running Perch sessions in its project). It can still be
+   * ticked: the person decides. */
+  warning?: string;
+  /** How many folders or files it is: a group of copies counts each. */
+  parts: number;
+}
+
+/** A place a storage scan did not read, and why ("Needs Full Disk Access"). */
+export interface StorageNote {
+  path: string;
+  reason: string;
+}
+
+/** Where a running storage scan is: step `done` of `total`, in `root`. */
+export interface StorageProgress {
+  root: string;
+  done: number;
+  total?: number;
+}
+
+/** What the latest clean did with one item. */
+export interface StorageResult {
+  id: string;
+  ok: boolean;
+  error?: string;
+}
+
 /** Git status state for one server-authorized workspace path. */
 export type GitFileState =
   | "unmodified"
@@ -2915,6 +2955,25 @@ export interface WorktreeJobDismissMessage {
   jobId: string;
 }
 
+/** Scan this computer for leftovers (capability `storage.v1`, a person's own computer only).
+ * Starts a scan, or a new one after one finished; ignored while one runs. Progress and the result
+ * arrive as `storage.state`. */
+export interface StorageScanMessage {
+  type: "storage.scan";
+}
+
+/** Stop a running scan. The last finished scan stays. */
+export interface StorageCancelMessage {
+  type: "storage.cancel";
+}
+
+/** Delete these items of the latest scan, each checked again just before. Ids only, never paths;
+ * an id the latest scan does not have is refused. */
+export interface StorageCleanMessage {
+  type: "storage.clean";
+  ids: string[];
+}
+
 // ---------------------------------------------------------------------------
 // Project/workspace foundation
 // ---------------------------------------------------------------------------
@@ -3211,6 +3270,9 @@ export type ClientMessage =
   | WorktreeJobCancelMessage
   | WorktreeJobRetryMessage
   | WorktreeJobDismissMessage
+  | StorageScanMessage
+  | StorageCancelMessage
+  | StorageCleanMessage
   | ProjectListMessage
   | ProjectCreateMessage
   | ProjectCommandsMessage
@@ -4136,6 +4198,23 @@ export interface WorktreeJobsMessage {
   hostId?: string;
 }
 
+/** This computer's storage scan, whole: sent on connect once there is one, and after every change
+ * (at most every 250 ms while scanning). `results` and `freedBytes` are the latest clean's. Never
+ * relayed to another computer's hub. */
+export interface StorageStateMessage {
+  type: "storage.state";
+  scanning: boolean;
+  cleaning: boolean;
+  progress?: StorageProgress;
+  items: StorageItem[];
+  notScanned: StorageNote[];
+  freedBytes: number;
+  results: StorageResult[];
+  /** When the items were found, ms since the epoch. */
+  scannedAt?: number;
+  error?: string;
+}
+
 /** A local workspace's shared tabs: sent on connect for each workspace that
  * has them, broadcast after each change (the writer's copy echoes
  * `requestId`), and sent to a stale writer alone with `conflict`. */
@@ -4325,6 +4404,7 @@ export type ServerMessage =
   | WorktreeErrorMessage
   | WorktreeJobStartedMessage
   | WorktreeJobsMessage
+  | StorageStateMessage
   | WorkspaceOrderMessage
   | WorkspaceTabsMessage
   | ProjectListResponseMessage

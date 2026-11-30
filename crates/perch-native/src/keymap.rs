@@ -113,6 +113,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Scope::OutsideTerminal,
     ),
     s("global.settings", "Open Settings", &["mod+,"]),
+    s("global.storage", "Open Storage", &[]),
     s("global.help", "Open this keybind help", &["mod+/"]),
     s(
         "global.drawer",

@@ -11,6 +11,8 @@ mod browser;
 #[allow(dead_code)]
 mod glass;
 #[cfg(target_os = "macos")]
+// The probe builds the menu and handles none of its events.
+#[allow(dead_code)]
 #[path = "../src/menu.rs"]
 mod menu;
 #[cfg(target_os = "macos")]

@@ -10,6 +10,7 @@ says so when the version is wrong. Generating the bindings also needs libclang
 
 ```sh
 cargo test -p perch-core                 # add a substring for focused tests
+cargo test -p perch-core --lib storage::tests::scan_this_home -- --ignored --nocapture  # read-only Storage scan of your real home: totals and per-phase times; deletes nothing
 cargo test -p perchd
 npm ci && npm run build                  # shared + web; axum serves web/dist
 npm test                                # Vitest
@@ -456,7 +457,7 @@ cargo test -p perch-native --lib      # state reduction, actions, frames, launch
 cargo test -p perch-native --test sidebar_render    # headless GPUI render of the sidebar (project and By status views, nested rows); no window opens
 cargo test -p perch-native --test workspace_render  # the window drawn offscreen: tabs, a split with different content in each pane, the palette, attention on a tab, keys.json and chosen keys
 cargo test -p perch-native --test workspace_shell   # the window shell: backdrop, rounded cards, 44 px heads, toggles, the drawer and its tabs, column handles; PERCH_NATIVE_SHOT_DIR=dir saves the four states as PNGs (compare with `PARITY_SCREENS=window npm run parity:web` in e2e, which is not in the default list)
-cargo test -p perch-native --test mods_chrome_screens_window  # the stock screens in the real window, offscreen; Settings: Cmd+, opens the web's page, a Keyboard binding changed there changes what the window does for that key, Escape clears the search, then closes
+cargo test -p perch-native --test mods_chrome_screens_window  # the stock screens in the real window, offscreen; Settings: Cmd+, opens the web's page, a Keyboard binding changed there changes what the window does for that key, Escape clears the search, then closes; Storage: Scan, a locked item has no tick box, Delete asks first and the clean sends ids only
 cargo test -p perch-native --test review_placements  # the Git review in every placement (drawer 300/420/600 px, review tab 900/1400/2000 px; `fixtures/review.json`'s `drawer-*` and `tab-*` states, a long agent name, both themes), offscreen: header and toolbar boxes never overlap or leave the screen, the send target's chip is cut at 12rem with nothing drawn past it, the tools sit under the pickers only in a diff column under 660 px
 cargo test -p perch-native --test files_toolbar_window  # the file editor's header with Context Bridge at 760 and 300 px, offscreen: "Ask agent…" has its words mid-button on one line with Save, and in the drawer's width the actions wrap under a readable path (natively a container query matches the window, not the pane)
 cargo test -p perch-native --test chat_window  # an agent tab's Chat offscreen with no core: the transcript drawn from the window's feed, Terminal and back drawn again at once with nothing asked; a pasted picture and dropped files (right after a key) staged in order, each picture's thumbnail and its enlarged view drawn from the picture; a sent message's picture drawn in its bubble from the core's `upload` route (pixel check, lightbox, the "gone" name, no second fetch or script render on reopening); the composer growing with a wrapped draft up to 30vh and back after Enter, a 16:9 picture's 56 px chip cropped (`object-fit: cover`) with its remove button on the corner, and the `+` menu marking one row at a time in both themes

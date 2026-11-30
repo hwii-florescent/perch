@@ -2341,6 +2341,14 @@ impl Perch {
                 perch.store().settings.clone().unwrap_or(Value::Null)
             }),
         )
+        // Storage: this computer's latest scan as the core broadcast it (`storage.state`), null
+        // before the first. `send("storage.scan" | "storage.cancel" | "storage.clean")` asks for more.
+        .function(
+            "storageScan",
+            reader(STORE, |perch, _| {
+                perch.store().storage.clone().unwrap_or(Value::Null)
+            }),
+        )
         // A change to the core's settings or computers: `send("settings.update", {patch})`,
         // `send("hosts.upsert", {host})`, `send("hosts.delete", {id})`. The core answers with
         // `settings.current` / `hosts.updated`, which the readers above and below follow.
