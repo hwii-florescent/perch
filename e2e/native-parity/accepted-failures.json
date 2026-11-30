@@ -144,6 +144,78 @@
     {
       "state": "review/tab-2000/light",
       "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+    },
+    {
+      "state": "review/comment-thread/dark",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/comment-thread/light",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/diff/dark",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/diff/light",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/drawer-300/dark",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/drawer-300/light",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/drawer-420/dark",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/drawer-420/light",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/drawer-600/dark",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/drawer-600/light",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/selection/dark",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/selection/light",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/tab-900/dark",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "review/tab-900/light",
+      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+    },
+    {
+      "state": "sidebar/by-project/dark",
+      "reason": "Native app only, 2026-11-30: with the \"…\" drawn over the row's end, the active lead row's title is 8 px wider natively (one more letter before the ellipsis); every other element matches."
+    },
+    {
+      "state": "sidebar/by-project/light",
+      "reason": "Native app only, 2026-11-30: with the \"…\" drawn over the row's end, the active lead row's title is 8 px wider natively (one more letter before the ellipsis); every other element matches."
+    },
+    {
+      "state": "sidebar/needs-you/dark",
+      "reason": "Native app only, 2026-11-30: with the \"…\" drawn over the row's end, the active lead row's title is 8 px wider natively (one more letter before the ellipsis); every other element matches."
+    },
+    {
+      "state": "sidebar/needs-you/light",
+      "reason": "Native app only, 2026-11-30: with the \"…\" drawn over the row's end, the active lead row's title is 8 px wider natively (one more letter before the ellipsis); every other element matches."
     }
   ]
 }
