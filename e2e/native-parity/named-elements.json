@@ -2631,6 +2631,18 @@
           "textSized": true
         },
         {
+          "name": "storage-warning",
+          "selector": "[data-testid^=\"storage-warning-\"]",
+          "description": "Why deleting the item may disturb work (running Perch sessions in its project), yellow, under its lines; its tick stays.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-warning-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
           "name": "storage-row-error",
           "selector": "[data-testid^=\"storage-row-\"] [role=\"alert\"]",
           "description": "Why the last clean did not delete the item, in red.",
@@ -2693,6 +2705,18 @@
           "selector": "[data-testid=\"storage-confirm-paths\"]",
           "description": "The ticked items' paths, a line each (monospace 0.68rem).",
           "text": true
+        },
+        {
+          "name": "storage-confirm-warning",
+          "selector": "[data-testid^=\"storage-confirm-warning-\"]",
+          "description": "A ticked item's warning, repeated in yellow under its path in the question.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-confirm-warning-"
+          },
+          "text": true,
+          "textSized": true
         }
       ]
     },

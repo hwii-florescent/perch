@@ -17,8 +17,12 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   through perchd's own Remove). Not a disk explorer: no user-added paths, no remote hosts, no non-coding apps, no
   scheduled cleaning.
 - **Deleting.** Items are deleted outright, not moved to the Trash. Nothing goes without the person ticking it and
-  answering a question that lists every path. Anything in use (cargo building in it, the app running, a booted
-  simulator, an open file, a session's folder) shows why in place of its tick box.
+  answering a question that lists every path. Anything in use (cargo building in it, a program running from it, the
+  app or tool running, a booted simulator, an open file) shows why in place of its tick box.
+- **A running session warns, it does not lock (owner, 2026-11-30).** Running Perch sessions inside an item's project
+  may or may not use the folder, and only the person can tell: the row keeps its tick box and says "N running Perch
+  sessions work in this project. Their agents may be using this folder.", the question repeats that under the path,
+  and the clean goes ahead if they confirm. A worktree folder a session is registered to is still never offered.
 - **Where.** One popup (`stock:storage`, the same on the web and native), from the app menu (the native client:
   under Settings…; the desktop app: under About) and from Settings > General's Storage row. Not on a phone: a
   phone does not clean the computer.

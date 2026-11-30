@@ -1833,8 +1833,9 @@ declare module "@perch/sdk" {
 
   /** `stock:storage` (1.13): the coding leftovers on this computer that can be rebuilt, as the core's latest scan found
    * them (`storage.state`). `path` is for showing only: a clean names items by `id`. `lock`: why it cannot be deleted
-   * now; it has no tick box. */
-  export interface StorageItem { id: string; category: "build" | "apps" | "xcode" | "caches" | "perch"; label: string; path: string; bytes: number; modifiedMs: number; lock?: string; parts: number }
+   * now; it has no tick box. `warning`: why deleting it may disturb work (running Perch sessions in its project); it can
+   * still be ticked, and the person decides. */
+  export interface StorageItem { id: string; category: "build" | "apps" | "xcode" | "caches" | "perch"; label: string; path: string; bytes: number; modifiedMs: number; lock?: string; warning?: string; parts: number }
   export interface StorageState {
     scanning: boolean;
     cleaning: boolean;

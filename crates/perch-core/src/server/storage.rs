@@ -48,6 +48,7 @@ fn wire(item: &crate::storage::Item) -> StorageItem {
         bytes: item.bytes,
         modified_ms: item.modified_ms,
         lock: item.lock.clone(),
+        warning: item.warning.clone(),
         parts: item.parts.len().max(1) as u32,
     }
 }
@@ -313,7 +314,7 @@ pub(super) fn handle_clean(state: &Arc<ConnState>, ids: Vec<String>) {
         let mut probe = crate::storage::Probe::new(ctx.tools);
         for item in chosen {
             // One failure never stops the others.
-            let (outcome, removed) = match crate::storage::recheck(&item, &ctx, &mut probe) {
+            let (outcome, removed) = match crate::storage::recheck(&item, &mut probe) {
                 Ok(parts) => (crate::storage::remove(&item, &parts, &remove_history), true),
                 Err(reason) => (Err(reason), false),
             };

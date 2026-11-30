@@ -7,7 +7,8 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //!
 //! The core owns every fact (`crates/perch-core/src/storage.rs`): what counts, the sizes, what is in use, and a check
 //! of each item again just before it is deleted. This screen only shows the latest scan (`state`), starts or stops a
-//! scan and asks for a clean of ticked ids. A locked item has no tick box. Every delete asks first, listing the paths,
+//! scan and asks for a clean of ticked ids. A locked item has no tick box; a warned one (running Perch sessions in its
+//! project) keeps its box and shows the warning. Every delete asks first, listing the paths and repeating each warning,
 //! through `ConfirmDialog`, and the shell is `Dialog`, both from `@perch/sdk`.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
@@ -244,6 +245,11 @@ export default function Storage({ state, available, onClose, scan, cancel, clean
                                                                     "data-testid": `storage-lock-${item.id}`,
                                                                     children: item.lock
                                                                 }),
+                                                                item.warning && _jsx("span", {
+                                                                    className: "text-[0.68rem] text-yellow",
+                                                                    "data-testid": `storage-warning-${item.id}`,
+                                                                    children: item.warning
+                                                                }),
                                                                 error && _jsx("span", {
                                                                     className: "text-[0.68rem] text-red",
                                                                     role: "alert",
@@ -328,16 +334,25 @@ export default function Storage({ state, available, onClose, scan, cancel, clean
                 onConfirm: () => { setAsking(false); clean(chosen.map((item) => item.id)); },
                 onCancel: () => setAsking(false),
                 children: _jsx("ul", {
-                    className: "m-0 mt-2 grid max-h-[30vh] list-none gap-[0.1rem] overflow-y-auto p-0 font-mono text-[0.68rem] text-subtext-0",
+                    className: "m-0 mt-2 grid max-h-[30vh] list-none gap-[0.1rem] overflow-y-auto p-0 text-[0.68rem] text-subtext-0",
                     "data-testid": "storage-confirm-paths",
-                    children: chosen.map((item) => _jsxs("li", {
-                        className: "truncate",
+                    children: chosen.map((item) => (_jsxs("li", {
                         title: item.path,
                         children: [
-                            short(item.path),
-                            item.parts > 1 ? ` (${item.parts})` : ""
+                            _jsxs("span", {
+                                className: "block truncate font-mono",
+                                children: [
+                                    short(item.path),
+                                    item.parts > 1 ? ` (${item.parts})` : ""
+                                ]
+                            }),
+                            item.warning && _jsx("span", {
+                                className: "block text-yellow",
+                                "data-testid": `storage-confirm-warning-${item.id}`,
+                                children: item.warning
+                            })
                         ]
-                    }, item.id))
+                    }, item.id)))
                 })
             }))] }));
 }

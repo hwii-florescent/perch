@@ -966,6 +966,9 @@ export interface StorageItem {
   /** The newest change inside it, in ms since the epoch; 0 when unknown. */
   modifiedMs: number;
   lock?: string;
+  /** Why deleting it may disturb work (running Perch sessions in its project). It can still be
+   * ticked: the person decides. */
+  warning?: string;
   /** How many folders or files it is: a group of copies counts each. */
   parts: number;
 }

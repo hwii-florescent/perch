@@ -17,8 +17,10 @@
 //!   Pictures, Movies, Music) are read only when Full Disk Access is already granted, else listed
 //!   as not scanned: a scan never makes macOS ask for consent.
 //! - Anything in use is locked, with the reason, and is not deleted: a cargo build holding
-//!   `.cargo-lock`, a running Perch session inside the project, the app or tool that owns it, a
-//!   booted simulator, an open file. A check that cannot be made locks too: unknown is not idle.
+//!   `.cargo-lock`, a program running from it, the app or tool that owns it, a booted simulator,
+//!   an open file. A check that cannot be made locks too: unknown is not idle. A running Perch
+//!   session inside the project only warns ([`Item::warning`]): its agent may or may not use the
+//!   folder, and the person decides.
 //! - Just before deleting, [`recheck`] reads each item again: the same `(dev, ino)`, no symlink
 //!   anywhere in its path, inside the folder it was found in, and its lock check run again.
 //! - Sizes are on disk (`st_blocks * 512`, as `du` counts), hard links counted once per scan.
@@ -112,15 +114,15 @@ pub struct Part {
 #[derive(Debug, Clone)]
 enum Lock {
     None,
-    /// A cargo `target/`: its `.cargo-lock` files, and running sessions inside `project`.
+    /// A cargo `target/`: its `.cargo-lock` files. Running sessions inside `project` warn.
     Cargo {
         project: PathBuf,
     },
-    /// Running sessions inside `project`.
+    /// Nothing locks; running sessions inside `project` warn.
     Project {
         project: PathBuf,
     },
-    /// Running sessions inside `folder`, and `folder` must still have no `.git` entry.
+    /// `folder` must still have no `.git` entry; running sessions inside it warn.
     NoGit {
         folder: PathBuf,
     },
@@ -152,6 +154,8 @@ pub struct Item {
     pub bytes: u64,
     pub modified_ms: i64,
     pub lock: Option<String>,
+    /// Running Perch sessions work in its project: it can still be ticked, with this said.
+    pub warning: Option<String>,
     pub remove: Removal,
     pub parts: Vec<Part>,
     /// The folder the rule looks in: every part must stay strictly inside it.
@@ -617,16 +621,32 @@ fn cargo_building(target: &Path) -> Option<bool> {
     Some(false)
 }
 
-fn session_inside(ctx: &Context, project: &Path) -> bool {
-    ctx.live_cwds.iter().any(|cwd| cwd.starts_with(project))
+/// What to tell the person before they delete an item that running Perch sessions work inside:
+/// their agents may be using it, but only the person can tell, so it never locks.
+fn warning(check: &Lock, ctx: &Context) -> Option<String> {
+    let (Lock::Cargo { project } | Lock::Project { project } | Lock::NoGit { folder: project }) =
+        check
+    else {
+        return None;
+    };
+    match ctx.live_cwds.iter().filter(|cwd| cwd.starts_with(project)).count() {
+        0 => None,
+        1 => Some(
+            "1 running Perch session works in this project. Its agent may be using this folder."
+                .into(),
+        ),
+        n => Some(format!(
+            "{n} running Perch sessions work in this project. Their agents may be using this folder."
+        )),
+    }
 }
 
 /// Why `check` holds `parts` now, or None when they are free.
-fn lock_reason(check: &Lock, parts: &[Part], ctx: &Context, probe: &mut Probe) -> Option<String> {
+fn lock_reason(check: &Lock, parts: &[Part], probe: &mut Probe) -> Option<String> {
     let unknown = |what: &str| Some(format!("Could not check whether {what}"));
     match check {
-        Lock::None | Lock::OpenFiles => None,
-        Lock::Cargo { project } => {
+        Lock::None | Lock::OpenFiles | Lock::Project { .. } => None,
+        Lock::Cargo { .. } => {
             for part in parts {
                 match cargo_building(&part.path) {
                     Some(true) => return Some("cargo is building here".into()),
@@ -634,14 +654,10 @@ fn lock_reason(check: &Lock, parts: &[Part], ctx: &Context, probe: &mut Probe) -
                     None => return unknown("cargo is building here"),
                 }
             }
-            session_inside(ctx, project)
-                .then(|| "A running Perch session works in this project".into())
+            None
         }
-        Lock::Project { project } => session_inside(ctx, project)
-            .then(|| "A running Perch session works in this project".into()),
         Lock::NoGit { folder } => match git_entry(folder) {
-            Some(false) => session_inside(ctx, folder)
-                .then(|| "A running Perch session works in this project".into()),
+            Some(false) => None,
             Some(true) => Some("It is a Git checkout now".into()),
             None => unknown("it is a Git checkout"),
         },
@@ -719,6 +735,7 @@ impl Found<'_> {
             bytes: 0,
             modified_ms: 0,
             lock: None,
+            warning: None,
             remove,
             parts,
             root,
@@ -730,7 +747,8 @@ impl Found<'_> {
         if self.items.iter().any(|known| known.id == item.id) {
             return;
         }
-        item.lock = lock_reason(&item.check, &item.parts, self.ctx, self.probe);
+        item.lock = lock_reason(&item.check, &item.parts, self.probe);
+        item.warning = warning(&item.check, self.ctx);
         self.items.push(item);
     }
 
@@ -1415,6 +1433,7 @@ fn xcode(found: &mut Found, home: &Path) {
             bytes: runtime["sizeBytes"].as_u64().unwrap_or(0),
             modified_ms: runtime["lastUsedAt"].as_str().map(utc_ms).unwrap_or(0),
             lock: None,
+            warning: None,
             remove: Removal::Tool {
                 argv: vec![
                     "xcrun".into(),
@@ -1580,7 +1599,7 @@ fn check_part(part: &Part, root: &Path) -> Result<(), String> {
 /// The parts of `item` that may be deleted now, checked again as the scan found them: the same
 /// files, no symlink in their path, inside their root, not in use. A group (several parts) keeps
 /// the parts that pass; a single part that fails refuses the item.
-pub fn recheck(item: &Item, ctx: &Context, probe: &mut Probe) -> Result<Vec<Part>, String> {
+pub fn recheck(item: &Item, probe: &mut Probe) -> Result<Vec<Part>, String> {
     let mut kept = Vec::new();
     let mut first = None;
     for part in &item.parts {
@@ -1615,7 +1634,7 @@ pub fn recheck(item: &Item, ctx: &Context, probe: &mut Probe) -> Result<Vec<Part
             return Err("It is gone".into());
         }
     }
-    if let Some(reason) = lock_reason(&item.check, &kept, ctx, probe) {
+    if let Some(reason) = lock_reason(&item.check, &kept, probe) {
         return Err(reason);
     }
     Ok(kept)
@@ -1735,7 +1754,8 @@ pub fn refresh(item: &Item, ctx: &Context, probe: &mut Probe) -> Option<Item> {
             out.label = format!("{name} ({count}{unit})");
         }
     }
-    out.lock = lock_reason(&out.check, &out.parts, ctx, probe);
+    out.lock = lock_reason(&out.check, &out.parts, probe);
+    out.warning = warning(&out.check, ctx);
     Some(out)
 }
 
@@ -1878,20 +1898,43 @@ mod tests {
         );
         let mut probe = Probe::new(false);
         assert_eq!(
-            recheck(&found.items[0], &ctx, &mut probe).unwrap_err(),
+            recheck(&found.items[0], &mut probe).unwrap_err(),
             "cargo is building here"
         );
-        drop(lock);
-        recheck(&found.items[0], &ctx, &mut probe).unwrap();
-        // A running session in the project locks it too.
+        // A running session in the project adds a warning; the build still locks.
         let busy = Context {
             live_cwds: vec![ctx.home.join("app/src")],
             ..ctx.clone()
         };
+        let warned = run(&busy);
         assert_eq!(
-            run(&busy).items[0].lock.as_deref(),
-            Some("A running Perch session works in this project")
+            warned.items[0].lock.as_deref(),
+            Some("cargo is building here")
         );
+        assert!(warned.items[0].warning.is_some());
+        drop(lock);
+        recheck(&found.items[0], &mut probe).unwrap();
+    }
+
+    #[test]
+    fn a_running_session_in_the_project_warns_and_the_clean_goes_ahead() {
+        let root = TestDir::new("warn");
+        let mut ctx = context(&root.0);
+        let target = ctx.home.join("app/target");
+        cargo_dir(&target);
+        ctx.live_cwds = vec![ctx.home.join("app/src"), ctx.home.join("app")];
+        let found = run(&ctx);
+        let item = &found.items[0];
+        assert_eq!(item.lock, None, "a session does not lock");
+        assert_eq!(
+            item.warning.as_deref(),
+            Some("2 running Perch sessions work in this project. Their agents may be using this folder.")
+        );
+        let mut probe = Probe::new(false);
+        let parts = recheck(item, &mut probe).unwrap();
+        remove(item, &parts, &|_| Ok(())).unwrap();
+        assert!(!target.exists(), "deleted");
+        assert!(ctx.home.join("app").exists(), "only the target");
     }
 
     #[test]
@@ -1926,7 +1969,7 @@ mod tests {
         fs::remove_dir_all(&target).unwrap();
         cargo_dir(&target);
         assert_eq!(
-            recheck(&item, &ctx, &mut probe).unwrap_err(),
+            recheck(&item, &mut probe).unwrap_err(),
             "It was replaced after the scan"
         );
         let fresh = run(&ctx).items.remove(0);
@@ -1934,7 +1977,7 @@ mod tests {
         fs::rename(&target, root.0.join("moved")).unwrap();
         std::os::unix::fs::symlink(root.0.join("moved"), &target).unwrap();
         assert_eq!(
-            recheck(&fresh, &ctx, &mut probe).unwrap_err(),
+            recheck(&fresh, &mut probe).unwrap_err(),
             "It is now a symbolic link"
         );
         // A parent swapped for a link: the same inode at the end of another path.
@@ -1943,7 +1986,7 @@ mod tests {
         fs::rename(root.0.join("moved"), root.0.join("app-real/target")).unwrap();
         std::os::unix::fs::symlink(root.0.join("app-real"), ctx.home.join("app")).unwrap();
         assert_eq!(
-            recheck(&fresh, &ctx, &mut probe).unwrap_err(),
+            recheck(&fresh, &mut probe).unwrap_err(),
             "Its path now goes through a symbolic link"
         );
         assert!(root.0.join("app-real/target/debug/app").exists());
@@ -2055,7 +2098,7 @@ mod tests {
         // Cleaning the history goes through perchd only.
         let removed = std::cell::RefCell::new(Vec::new());
         let mut probe = Probe::new(false);
-        let parts = recheck(history_item, &ctx, &mut probe).unwrap();
+        let parts = recheck(history_item, &mut probe).unwrap();
         remove(history_item, &parts, &|id| {
             removed.borrow_mut().push(id.to_string());
             Ok(())
@@ -2092,7 +2135,7 @@ mod tests {
         fs::write(project.join("stray/.git"), "gitdir: /elsewhere\n").unwrap();
         let mut probe = Probe::new(false);
         assert_eq!(
-            recheck(&found.items[0], &ctx, &mut probe).unwrap_err(),
+            recheck(&found.items[0], &mut probe).unwrap_err(),
             "It is a Git checkout now"
         );
         assert!(project.join("moved/src/main.rs").exists());
@@ -2147,7 +2190,7 @@ mod tests {
         cargo_dir(&ctx.home.join("app/target"));
         let item = run(&ctx).items.remove(0);
         let mut probe = Probe::new(false);
-        let parts = recheck(&item, &ctx, &mut probe).unwrap();
+        let parts = recheck(&item, &mut probe).unwrap();
         remove(&item, &parts, &|_| Err("no".into())).unwrap();
         assert!(!ctx.home.join("app/target").exists());
         assert!(ctx.home.join("app").exists());

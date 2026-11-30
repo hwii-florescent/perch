@@ -1101,6 +1101,10 @@ pub struct StorageItem {
     pub modified_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<String>,
+    /// Why deleting it may disturb work (running Perch sessions in its project). It can still be
+    /// ticked: the person decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     /// How many folders or files it is: a group of copies counts each.
     pub parts: u32,
 }

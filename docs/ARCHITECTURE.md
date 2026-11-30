@@ -350,8 +350,10 @@ rebuildable leftovers. The core scans by fixed rules (no client-given paths) on 
 folder or `~/Library` beyond the named tool locations, and measures with hard links counted once; the person's
 client sends only ids from the latest scan. Each item is checked again right before deletion: the same
 (device, inode), canonical path unchanged, not a symlink, strictly inside its rule's root, and its lock (cargo's
-`.cargo-lock`, a running app or tool, a booted simulator, an open file, a session's folder) checked again; a
-failed check refuses that item with its reason. Tool-owned items go through the tool (`xcrun simctl`, `brew cleanup`), daemon
+`.cargo-lock`, a program running from it, a running app or tool, a booted simulator, an open file, a worktree
+folder that gained a `.git`) checked again; a failed check refuses that item with its reason. Running Perch sessions
+in an item's project only add a `warning` (`StorageItem.warning`): the item stays tickable and the clean never
+refuses on it. Tool-owned items go through the tool (`xcrun simctl`, `brew cleanup`), daemon
 history through perchd's `Remove`. Only a person cleans: the WebSocket refuses agent tokens and the handlers
 refuse phone connections. `storage.state` is host-private (the hub drops it). Protected folders are read only
 when Full Disk Access is already granted.

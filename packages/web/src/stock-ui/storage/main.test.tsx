@@ -68,6 +68,19 @@ it("deletes only ticked, unlocked items, after a confirmation that lists their p
   expect(props.clean).toHaveBeenCalledWith(["perch"]);
 });
 
+it("a warned item stays tickable, and the question repeats its warning", () => {
+  const warning = "1 running Perch session works in this project. Its agent may be using this folder.";
+  const props = draw({ state: scanned([item("perch", 81_000_000_000, { warning }), item("site", 500_000_000)]) });
+  click("storage-group-toggle-build");
+  expect(q("storage-warning-perch")!.textContent).toBe(warning);
+  expect(q("storage-warning-site")).toBeNull();
+  click("storage-tick-perch");
+  click("storage-delete");
+  expect(q("storage-confirm-warning-perch")!.textContent).toBe(warning);
+  click("confirm-accept");
+  expect(props.clean).toHaveBeenCalledWith(["perch"]);
+});
+
 it("shows what a clean freed and why an item was not deleted; a removed item lets go of its tick", () => {
   const props = draw({ state: scanned([item("perch", 81_000_000_000), item("site", 500_000_000)]) });
   click("storage-group-toggle-build");
