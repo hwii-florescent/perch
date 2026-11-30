@@ -90,6 +90,13 @@ pub(super) fn frame_navigation_allowed(url: &str) -> bool {
     )
 }
 
+/// Where a popup (`target=_blank`, `window.open`) takes this page instead of a new window: only where the page
+/// itself may go ([`navigable`]). The page loads it as the app's own request, which WebKit's refusal of a page's
+/// own top-level `data:` navigation does not cover, so a frame's inline content never becomes the whole page.
+pub(super) fn popup_opens(url: &str) -> bool {
+    navigable(url)
+}
+
 impl PageFactory for WryFactory {
     fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView> {
         // target=_blank and window.open stay in this page instead of vanishing.
@@ -101,7 +108,7 @@ impl PageFactory for WryFactory {
             .with_focused(false)
             .with_navigation_handler(|url| frame_navigation_allowed(&url))
             .with_new_window_req_handler(move |url, _| {
-                if frame_navigation_allowed(&url) {
+                if popup_opens(&url) {
                     if let Some(view) = opener.borrow().upgrade() {
                         let _ = view.load_url(&url);
                     }
@@ -402,6 +409,23 @@ mod tests {
         assert!(!download_allowed(&folder.join("sub/file"), folder));
         assert!(!download_allowed(&folder.join(".zshrc"), folder));
         assert!(!download_allowed(Path::new("/tmp/file"), folder));
+    }
+
+    #[test]
+    fn a_popup_takes_the_page_only_where_the_page_may_go() {
+        for ok in ["https://a.test/", "http://localhost:3000/", "about:blank"] {
+            assert!(popup_opens(ok), "{ok}");
+        }
+        // A frame may hold these, but a page may not become one by opening a window.
+        for refused in [
+            "data:text/html,<form>",
+            "blob:https://a.test/1",
+            "about:srcdoc",
+            "file:///etc/hosts",
+            "javascript:alert(1)",
+        ] {
+            assert!(!popup_opens(refused), "{refused}");
+        }
     }
 
     #[test]
