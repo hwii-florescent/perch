@@ -73,6 +73,7 @@ mod reviews;
 use reviews::settle_review_packet_from_db;
 mod fs;
 use fs::{filesystem_operation_lock, workspace_file_service};
+mod storage;
 mod workspace;
 mod worktree_jobs;
 #[cfg(test)]
@@ -423,6 +424,8 @@ struct AppState {
     bot_launches: Arc<Mutex<HashMap<String, String>>>,
     /// Background worktree creates — see `worktree_jobs.rs`.
     worktree_jobs: worktree_jobs::JobTable,
+    /// The storage scan and its cleans — see `storage.rs`.
+    storage: Arc<storage::StorageJob>,
     /// One retained-descriptor service per durable workspace. The service
     /// contains only bounded limits and an open root handle; it never caches
     /// file contents. Keeping it in `AppState` prevents a root pathname swap
@@ -678,6 +681,7 @@ pub async fn run(
         bot_locks: Arc::new(Mutex::new(HashMap::new())),
         bot_launches: Arc::new(Mutex::new(HashMap::new())),
         worktree_jobs: Arc::new(Mutex::new(HashMap::new())),
+        storage: Arc::default(),
         filesystem_services: Arc::new(Mutex::new(HashMap::new())),
         filesystem_operation_locks: Arc::new(Mutex::new(HashMap::new())),
         filesystem_operation_overflow: Arc::new(Mutex::new(())),
@@ -2626,6 +2630,11 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         });
     }
     let _ = state.out_tx.send(worktree_jobs::jobs_message(&state.app));
+    if !state.phone {
+        if let Some(storage) = storage::on_connect(&state.app) {
+            let _ = state.out_tx.send(storage);
+        }
+    }
     let _ = state
         .out_tx
         .send(workspace::order_message(&state.app, None));
@@ -2975,6 +2984,7 @@ fn foundation_capabilities() -> Vec<String> {
         "inbound.v1",
         "bots.v1",
         "bots.home.v1",
+        "storage.v1",
         "fs.tree",
         "fs.search",
         "fs.search.recent.v1",

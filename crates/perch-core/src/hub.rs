@@ -1686,6 +1686,7 @@ impl HubManager {
             | ServerMessage::BotsState { .. }
             | ServerMessage::BotsSecretState { .. }
             | ServerMessage::BotsChanged { .. }
+            | ServerMessage::StorageState { .. }
             | ServerMessage::FsError { .. } => {
                 // Settings/pairing/attention remain host-private. Workspace
                 // replies/events were consumed by workspace's qualified relay
