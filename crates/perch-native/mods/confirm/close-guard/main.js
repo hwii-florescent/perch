@@ -6,7 +6,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! with the same props.
 //!
 //! The decision stays Perch's: `onStop` stops the session (and, with `never`, turns this warning off in Settings),
-//! `onKeepRunning` only dismisses this view of it, `onCancel` does nothing. A lead with `subSessions` asks
+//! `onCancel` does nothing. A lead with `subSessions` asks
 //! what becomes of them: "Keep them as sessions" (the default, Enter) leaves them running as ordinary sessions in
 //! the lead's place, "Close all sub-sessions" stops them with it. A Stop of a lead (`action: "stop"`) asks the same
 //! question, and only that one. The question is `ConfirmDialog` from
@@ -17,7 +17,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! beside it (docs/MOD-SDK.md).
 import { useState } from "react";
 import { ConfirmDialog } from "@perch/sdk";
-export default function CloseGuard({ label, action = "close", subSessions = 0, onStop, onKeepRunning, onCancel }) {
+export default function CloseGuard({ label, action = "close", subSessions = 0, onStop, onCancel }) {
     const [never, setNever] = useState(false);
     const subs = subSessions === 1 ? "1 sub-session" : `${subSessions} sub-sessions`;
     if (action === "stop") {
@@ -50,12 +50,6 @@ export default function CloseGuard({ label, action = "close", subSessions = 0, o
                 onClick: () => onStop(never, true),
                 children: "Close all sub-sessions"
             })),
-            _jsx("button", {
-                type: "button",
-                className: "mb-4 text-sm underline",
-                onClick: onKeepRunning,
-                children: "Keep running and dismiss this view"
-            }),
             _jsxs("label", {
                 className: "mb-4 flex cursor-pointer items-center gap-2 text-[0.8rem] text-subtext-0",
                 children: [

@@ -524,7 +524,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               onBlur={() => setRenamingId(null)}
             />
           ) : (
-            <div className={cn("flex flex-wrap items-stretch rounded-ui hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1")}>
+            <div className={cn("relative flex flex-wrap items-stretch rounded-ui hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1")}>
               <button
                 type="button"
                 className={cn(ENTRY_BTN, "flex-1 bg-transparent pr-12", workspaceActive && "workspace-entry__button--active")}
@@ -548,7 +548,6 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
                   {workspace.branch && workspace.branch !== workspace.name && <span className={TRAILING_BRANCH}>{workspace.branch}</span>}
                 </span>
                 {workspace.dirty && <span className={DOT} title="Uncommitted changes" aria-label="Uncommitted changes">●</span>}
-                {nestHint(workspace)}
                 {/* Only what needs attention; "ready" is the norm. */}
                 {(workspace.pinned || workspace.sleeping) && (
                   <span className="shrink-0 text-[0.58rem] text-subtext-0">
@@ -556,6 +555,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
                   </span>
                 )}
               </button>
+              {nestHint(workspace)}
             </div>
           )}
           {workspace.sleeping && (
@@ -642,7 +642,6 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               {single?.branch && single.branch !== project.name && <span className={TRAILING_BRANCH}>{single.branch}</span>}
               {single?.dirty && <span className={DOT} title="Uncommitted changes" aria-label="Uncommitted changes">●</span>}
               {collapsible && <Chevron open={!projectCollapsed} className="shrink-0 text-subtext-0 min-[701px]:hidden" />}
-              {shortcutHint}
             </button>
           )}
           {foldedTop && foldedCount > 0 && (
@@ -663,6 +662,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
             <EllipsisIcon />
           </button>
           {projectPlus(project, cn(PROJECT_ICON, shortcutHint && "invisible"))}
+          {/* The row's, not the button's: it ends where the row ends, over the hidden actions. */}
+          {shortcutHint}
         </div>
         {(!projectCollapsed || single) && (project.workspaces.length + project.hidden.length > 0 || project.jobs.length > 0) && (
           <div className="workspace-project__workspaces flex flex-col gap-[2px]">

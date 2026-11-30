@@ -74,7 +74,7 @@ const EVENTS = {
   click: ["onClick", "onClickCapture"], double_click: ["onDoubleClick"], context_menu: ["onContextMenu"],
   mouse_down: ["onPointerDown", "onMouseDown", "onPointerDownCapture", "onMouseDownCapture"], mouse_up: ["onPointerUp", "onMouseUp", "onPointerCancel"],
   mouse_move: ["onPointerMove", "onMouseMove"], key_down: ["onKeyDown", "onKeyUp"], focus: ["onFocus", "onBlur"], input: ["onChange", "onInput"],
-  scroll: ["onScroll"], drop: ["onDrop"],
+  scroll: ["onScroll"], drop: ["onDrop"], hover: ["onMouseEnter", "onMouseLeave", "onPointerEnter", "onPointerLeave"],
 };
 const EVENT_NAMES = Object.keys(EVENTS);
 /** Each event prop's bit, by its event's place in `EVENT_NAMES` (`ownOf`). */

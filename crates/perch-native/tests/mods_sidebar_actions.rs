@@ -501,19 +501,19 @@ fn session_menu(rig: &mut Rig) {
     })
     .unwrap();
 
-    // Bravo put away: charlie's menu shows bravo beside it, and its tab opens again.
+    // Closing bravo, attached to nothing, asks first through the close guard; Cancel keeps its tab,
+    // and charlie's menu shows bravo beside it.
     rig.ws(|ws, window, cx| {
         ws.run_command("tabs.close", Some(&json!({"id": "bravo"})), window, cx)
     })
     .unwrap();
     rig.draw();
-    // Bravo's terminal is attached to nothing: the close guard asks first, and Keep running puts
-    // the tab away.
-    rig.click("confirm-extra");
+    assert_eq!(rig.open_screens(), ["confirm"], "the close guard asks");
+    rig.press("escape");
     assert_eq!(
         rig.tabs().0,
-        strings(&["alpha", "charlie"]),
-        "bravo's tab is put away"
+        strings(&["alpha", "bravo", "charlie"]),
+        "cancel keeps bravo's tab"
     );
     rig.right_click("session-button:charlie");
     rig.click("tab-menu-show-beside");

@@ -35,7 +35,7 @@ it("the guard keeps the sub-sessions by default and closes them on its own butto
   document.body.append(host);
   const root = createRoot(host);
   const stops: unknown[][] = [];
-  act(() => root.render(<CloseGuard sessionId="lead" label="lead" subSessions={2} onStop={(...a) => stops.push(a)} onKeepRunning={() => {}} onCancel={() => {}} />));
+  act(() => root.render(<CloseGuard sessionId="lead" label="lead" subSessions={2} onStop={(...a) => stops.push(a)} onCancel={() => {}} />));
   const button = (id: string) => document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
   expect(button("confirm-accept").textContent).toBe("Keep them as sessions");
   expect(document.activeElement).toBe(button("confirm-accept"));
@@ -61,7 +61,7 @@ it("the Stop guard keeps the sub-sessions by default and closes them on its own 
   document.body.append(host);
   const root = createRoot(host);
   const answers: unknown[][] = [];
-  act(() => root.render(<CloseGuard sessionId="lead" label="lead" action="stop" subSessions={1} onStop={(...a) => answers.push(a)} onKeepRunning={() => {}} onCancel={() => {}} />));
+  act(() => root.render(<CloseGuard sessionId="lead" label="lead" action="stop" subSessions={1} onStop={(...a) => answers.push(a)} onCancel={() => {}} />));
   const button = (id: string) => document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
   expect(document.querySelector(".confirm-dialog__message")!.textContent).toMatch(/^Stop "lead"\?/);
   expect(document.querySelector('[data-testid="close-agent-never"]')).toBeNull();

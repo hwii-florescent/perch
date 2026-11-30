@@ -17,7 +17,6 @@ vi.mock("../stock-ui/pane-menu/main", () => ({ default: () => null }));
 vi.mock("../workspaceTabs", () => ({ sessionLabel: (s: { id: string }) => `label ${s.id}` }));
 vi.mock("../closeGuard", () => ({
   useCloseGuard: Object.assign((select: (s: { pending: unknown; stopping: boolean }) => unknown) => select({ pending: h.pending, stopping: h.stopping }), { setState: (next: { pending: null }) => { h.pending = next.pending; h.calls.push(["dismiss"]); } }),
-  dismissSessionView: (id: string) => h.calls.push(["dismissView", id]),
   subSessionsOf: () => 2,
   requestStopAgent: (id: string) => h.calls.push(["stop", id]),
 }));
@@ -60,9 +59,6 @@ it("routes the close warning as stock:close-guard; stop, keep running and cancel
   h.calls = [];
   props.onStop(false);
   expect(h.calls).toEqual([["delete", "s1"], ["dismiss"]]);
-  h.calls = [];
-  props.onKeepRunning();
-  expect(h.calls).toEqual([["dismissView", "s1"], ["dismiss"]]);
   h.calls = [];
   props.onCancel();
   expect(h.calls).toEqual([["dismiss"]]);
