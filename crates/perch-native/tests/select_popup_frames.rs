@@ -145,9 +145,12 @@ fn main() {
         })
         .collect();
     let files = json!([{ "clickTestId": "git-diff-file-select" }]);
+    // Beside the rail the tree picks the file: the tab shuts the rail to bring the file picker in.
+    let files_tab =
+        json!([{ "clickTestId": "git-rail-toggle" }, { "clickTestId": "git-diff-file-select" }]);
     let target = json!([{ "click": "[data-testid=\"git-diff-target\"]" }]);
     let review = base
-        .with("tab-900", "files-tab", json!({ "props": { "review": many }, "steps": files }))
+        .with("tab-900", "files-tab", json!({ "props": { "review": many }, "steps": files_tab }))
         // The drawer as wide as the window, so the list is wider than the room right of the field and slides back.
         .with("drawer-420", "files-drawer", json!({ "props": { "review": many }, "steps": files, "window": { "width": 420, "height": 720 } }))
         .with("tab-900", "target-tab", json!({ "steps": target }));
