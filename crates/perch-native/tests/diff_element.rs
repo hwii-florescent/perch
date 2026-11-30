@@ -187,7 +187,7 @@ impl Rig {
             .open_window(size(px(width), px(HEIGHT)), |window, cx| {
                 cx.new(|cx| {
                     let mut view = DiffView::new(&theme::resolve(theme::DEFAULT), cx);
-                    view.set_data(Some(Rc::new(diff)), Rc::new(comments), window, cx);
+                    view.set_data(Some(Arc::new(diff)), Rc::new(comments), window, cx);
                     view.set_props(props, window, cx);
                     view
                 })
@@ -374,7 +374,7 @@ impl Rig {
         self.cx
             .update_window(self.window.into(), |_, window: &mut Window, cx| {
                 view.update(cx, |v, cx| {
-                    v.set_data(Some(Rc::new(diff)), Rc::default(), window, cx)
+                    v.set_data(Some(Arc::new(diff)), Rc::default(), window, cx)
                 })
             })
             .unwrap();

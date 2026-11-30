@@ -102,7 +102,44 @@ struct State {
 }
 
 /// A styled run inside one line: byte offsets from the line's start and a kind ([`kind_name`]).
-type Span = (u32, u32, u8);
+pub type Span = (u32, u32, u8);
+
+/// The colours of `lines` read in order as one text in the grammar for the file `name`, one entry per line: for text
+/// that is not an editor's (a side of a diff). None when no grammar knows the name, the text is past the cap, or
+/// `live` turns false (asked every few hundred lines: nobody wants the result any more).
+pub fn spans_of_lines(
+    name: &str,
+    lines: &[&str],
+    live: &dyn Fn() -> bool,
+) -> Option<Vec<Box<[Span]>>> {
+    let syntax = syntax_for(name)?;
+    if lines.iter().map(|line| line.len()).sum::<usize>() > MAX_CHARS.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut state = Core::initial(syntax);
+    let mut kinds = Kinds::default();
+    // The grammars want each line with its newline; the spans stop at the line's end.
+    let mut text = String::new();
+    let mut spans = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        if i % 256 == 0 && !live() {
+            return None;
+        }
+        text.clear();
+        text.push_str(line);
+        text.push('\n');
+        let end = line.len() as u32;
+        spans.push(
+            parse_line(&mut state, &text, &mut kinds)
+                .iter()
+                .filter_map(|&(start, stop, kind)| {
+                    (start < end).then_some((start, stop.min(end), kind))
+                })
+                .collect(),
+        );
+    }
+    Some(spans)
+}
 
 #[derive(Clone)]
 struct Line {

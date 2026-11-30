@@ -159,7 +159,7 @@ fn main() {
     let diffs = rig.cx.update(|cx| cx.global::<WindowMods>().diffs.clone());
     let view = diffs.view("diff:w").expect("the screen opened the key");
     rig.cx
-        .update(|cx| diffs.set_data("w", Some(Rc::new(diff())), Rc::default(), cx));
+        .update(|cx| diffs.set_data("w", Some(Arc::new(diff())), Rc::default(), cx));
     rig.step();
     let rows = rig.cx.update(|cx| view.read(cx).rows().rows.len());
     assert_eq!(

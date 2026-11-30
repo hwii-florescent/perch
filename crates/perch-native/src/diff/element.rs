@@ -21,6 +21,8 @@
 
 use super::file_icon;
 use super::rows::{self, file_path, file_path_for_side, Row, Rows};
+use crate::editor::highlight::Span;
+use crate::editor::theme::kind_name;
 use crate::git::store::DiffSnapshot;
 use crate::mods::theme::Theme;
 use gpui::{
@@ -29,6 +31,7 @@ use gpui::{
     KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollEvent, SharedString, TouchPhase, Window,
 };
+use gpui_base::input::HighlightStyleResolver as _;
 use gpui_base::input::{InputEvent, Textarea, TextareaState};
 use perch_core::review::{ReviewComment, ReviewSide, ReviewStatus};
 use perch_core::source_control::{DiffFile, DiffFileStatus, DiffLine, DiffLineKind};
@@ -36,6 +39,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The web's root font size: `rem` in `review.tsx` is 16 px.
@@ -337,7 +341,7 @@ struct Anchor {
 pub struct DiffView {
     focus: FocusHandle,
     list: ListState,
-    diff: Option<Rc<DiffSnapshot>>,
+    diff: Option<Arc<DiffSnapshot>>,
     comments: Rc<Vec<ReviewComment>>,
     rows: Rc<Rows>,
     /// For each row, the index of its file's header row (for the pinned header).
@@ -376,7 +380,15 @@ pub struct DiffView {
     focus_compose: bool,
     /// Counts row builds (tests read it: a scroll must build none).
     pub builds: u64,
+    /// Each line's syntax colours for `diff` (by file, hunk and line), once its parse has finished; lines draw plain
+    /// until then.
+    syntax: Option<Rc<Syntax>>,
+    /// The parse of the current diff; replacing it drops a stale parse's result.
+    syntax_task: Option<gpui::Task<()>>,
 }
+
+/// Syntax spans by file, hunk and line ([`rows::syntax`]).
+type Syntax = Vec<Vec<Vec<Box<[Span]>>>>;
 
 impl EventEmitter<DiffEvent> for DiffView {}
 
@@ -414,6 +426,8 @@ impl DiffView {
             compose_row: None,
             focus_compose: false,
             builds: 0,
+            syntax: None,
+            syntax_task: None,
         }
     }
 
@@ -454,13 +468,13 @@ impl DiffView {
     /// The store's diff and comments; rows are rebuilt only when either is a different value.
     pub fn set_data(
         &mut self,
-        diff: Option<Rc<DiffSnapshot>>,
+        diff: Option<Arc<DiffSnapshot>>,
         comments: Rc<Vec<ReviewComment>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let same_diff = match (&self.diff, &diff) {
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
@@ -477,7 +491,48 @@ impl DiffView {
         let anchor = self.top_anchor();
         self.diff = diff;
         self.comments = comments;
+        if !same_diff {
+            self.parse_syntax(cx);
+        }
         self.rebuild(anchor.filter(|_| same_comparison), window, cx);
+    }
+
+    /// Colours the new diff's lines on a thread of its own (as the editor's highlighter: a headless test's executor
+    /// runs "background" tasks inline), installed when done if the diff is still the same.
+    fn parse_syntax(&mut self, cx: &mut Context<Self>) {
+        self.syntax = None;
+        self.syntax_task = None;
+        let Some(diff) = self.diff.clone() else {
+            return;
+        };
+        let (send, receive) = futures::channel::oneshot::channel();
+        let shared = diff.clone();
+        let spawned = std::thread::Builder::new()
+            .name("perch-diff-highlight".into())
+            .spawn(move || {
+                // Below the UI thread: colour can wait, a scroll cannot.
+                #[cfg(target_os = "macos")]
+                // SAFETY: sets this thread's own QoS class; no pointers.
+                unsafe {
+                    libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+                }
+                // A new diff or a closed view drops the receiver: the parse stops.
+                let syntax = rows::syntax(&shared.files, &|| !send.is_canceled());
+                let _ = send.send(syntax);
+            });
+        if spawned.is_err() {
+            return;
+        }
+        self.syntax_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(syntax) = receive.await else { return };
+            this.update(cx, |view, cx| {
+                if view.diff.as_ref().is_some_and(|d| Arc::ptr_eq(d, &diff)) {
+                    view.syntax = Some(Rc::new(syntax));
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Opens, keeps or closes the new comment's field as the props say, and moves it under the selection's last line;
@@ -970,7 +1025,7 @@ fn capitalized(word: &str) -> String {
 struct Frame {
     ordinal: Rc<Vec<usize>>,
     view: gpui::WeakEntity<DiffView>,
-    diff: Option<Rc<DiffSnapshot>>,
+    diff: Option<Arc<DiffSnapshot>>,
     comments: Rc<Vec<ReviewComment>>,
     rows: Rc<Rows>,
     props: Rc<DiffProps>,
@@ -987,6 +1042,7 @@ struct Frame {
     edit: Option<(String, gpui::Entity<TextareaState>)>,
     /// The new comment's field and the row it is drawn under.
     compose: Option<(usize, gpui::Entity<TextareaState>)>,
+    syntax: Option<Rc<Syntax>>,
 }
 
 /// The row kinds the parity probe names, as an index: file header, hunk header, line, thread, other.
@@ -1438,6 +1494,7 @@ impl Frame {
                 &diff.files[*file],
                 &diff.files[*file].hunks[*hunk].lines[*line],
                 self.rows.emphasis.get(&(*file, *hunk, *line)),
+                self.spans(*file, *hunk, *line),
             ),
             Row::Pair {
                 file,
@@ -1516,6 +1573,7 @@ impl Frame {
         file: &DiffFile,
         line: &DiffLine,
         span: Option<&Range<usize>>,
+        syntax: &[Span],
     ) -> AnyElement {
         self.cell(
             ix,
@@ -1523,8 +1581,17 @@ impl Frame {
             file,
             line,
             span,
+            syntax,
             self.focused && self.cursor == Some(ix),
         )
+    }
+
+    /// The syntax colours of a line, none while the diff's parse runs.
+    fn spans(&self, file: usize, hunk: usize, line: usize) -> &[Span] {
+        self.syntax
+            .as_deref()
+            .and_then(|s| s.get(file)?.get(hunk)?.get(line))
+            .map_or(&[], |spans| spans)
     }
 
     /// A split change: the old side's line beside the new side's, an empty half where a side has no line.
@@ -1545,6 +1612,7 @@ impl Frame {
                 file,
                 &lines[line],
                 self.rows.emphasis.get(&(file_ix, hunk, line)),
+                self.spans(file_ix, hunk, line),
                 false,
             ),
             None => div()
@@ -1590,6 +1658,7 @@ impl Frame {
         file: &DiffFile,
         line: &DiffLine,
         span: Option<&Range<usize>>,
+        syntax: &[Span],
         ring: bool,
     ) -> AnyElement {
         let (c, t) = (self.colors, self.tints);
@@ -1618,7 +1687,17 @@ impl Frame {
             DiffLineKind::Addition => t.addition_span,
             _ => t.deletion_span,
         };
-        let text = gpui::StyledText::new(text).with_highlights(span.map(|range| {
+        // Syntax colours the text; the changed part's tint goes over them.
+        let colours = (!syntax.is_empty()).then(crate::editor::theme::colours);
+        let coloured = colours.iter().flat_map(|colours| {
+            syntax.iter().filter_map(|&(start, end, kind)| {
+                Some((
+                    start as usize..end as usize,
+                    colours.style(kind_name(kind))?,
+                ))
+            })
+        });
+        let emphasis = span.map(|range| {
             (
                 range.clone(),
                 gpui::HighlightStyle {
@@ -1626,7 +1705,9 @@ impl Frame {
                     ..Default::default()
                 },
             )
-        }));
+        });
+        let text = gpui::StyledText::new(text)
+            .with_highlights(gpui::combine_highlights(coloured, emphasis).collect::<Vec<_>>());
         let wrap = self.props.wrap;
         let file_ix = self.rows.rows[ix].file();
         let offset_x = self.offsets.get(file_path(file)).copied().unwrap_or(0.);
@@ -2071,6 +2152,7 @@ impl Render for DiffView {
             focused: self.focus.is_focused(window),
             edit: self.edit.clone(),
             compose: self.compose_row.zip(self.compose.clone()),
+            syntax: self.syntax.clone(),
         };
         // The pinned header: the file of the row at the top, pushed up by the next file's header when it arrives.
         let top = self.list.logical_scroll_top();

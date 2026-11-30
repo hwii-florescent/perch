@@ -251,7 +251,7 @@ struct Data {
     /// Each workspace's review as the window's Git store last published it, without its diff.
     git: HashMap<String, Value>,
     /// Each workspace's diff, kept here: a screen reads its summary and one file's hunks at a time.
-    git_diffs: HashMap<String, Rc<crate::git::store::DiffSnapshot>>,
+    git_diffs: HashMap<String, std::sync::Arc<crate::git::store::DiffSnapshot>>,
     /// Each chat's transcript (by session and provider, `chat_key`), kept here: its screen reads what changed.
     chats: HashMap<String, super::chat_feed::ChatFeed>,
     /// Each session's terminal as its chat sees it (`TerminalView::chat_view`).

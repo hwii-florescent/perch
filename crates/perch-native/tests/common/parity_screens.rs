@@ -1599,7 +1599,7 @@ fn review_from(value: &Value) -> perch_native::git::store::WorkspaceReview {
         status_state: state(&value["statusState"]),
         diff: serde_json::from_value(value["diff"].clone())
             .ok()
-            .map(std::rc::Rc::new),
+            .map(Arc::new),
         diff_state: state(&value["diffState"]),
         comments: std::rc::Rc::new(
             serde_json::from_value(value["comments"].clone()).expect("the fixture's comments"),

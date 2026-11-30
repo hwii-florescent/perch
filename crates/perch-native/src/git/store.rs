@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long a request waits for the core.
@@ -105,7 +106,7 @@ pub struct WorkspaceReview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_error: Option<String>,
     #[serde(skip)]
-    pub diff: Option<Rc<DiffSnapshot>>,
+    pub diff: Option<Arc<DiffSnapshot>>,
     pub diff_state: LoadState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff_error: Option<String>,
@@ -667,7 +668,7 @@ impl GitReviewStore {
                     // The same diff read again (a refresh, a status change elsewhere) is no change: the screen and
                     // the diff view keep what they have.
                     if s.diff.as_deref() != Some(&diff) {
-                        s.diff = Some(Rc::new(diff));
+                        s.diff = Some(Arc::new(diff));
                         s.diff_revision += 1;
                     }
                     s.diff_state = LoadState::Ready;
@@ -930,7 +931,7 @@ mod tests {
             } else {
                 LoadState::Idle
             };
-            s.diff = diff.map(Rc::new);
+            s.diff = diff.map(Arc::new);
         });
         store
     }
@@ -1159,7 +1160,7 @@ mod tests {
         assert_eq!(sent(&o, "git.status").1["sessionId"], "session-other");
 
         store.update(WS, |s| {
-            s.diff = Some(Rc::new(diff(
+            s.diff = Some(Arc::new(diff(
                 DiffTarget::Compare {
                     base: "ref-before".into(),
                     head: Some("ref-after".into()),

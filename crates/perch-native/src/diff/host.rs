@@ -22,6 +22,7 @@ use perch_core::review::{ReviewComment, ReviewSide};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 const DECLARATIONS: &str =
     "export function open(key: string, options: { workspaceId: string }): void;
@@ -40,7 +41,7 @@ export function release(key: string): void;";
 /// What the store last published for one workspace.
 #[derive(Clone, Default)]
 struct Data {
-    diff: Option<Rc<DiffSnapshot>>,
+    diff: Option<Arc<DiffSnapshot>>,
     comments: Rc<Vec<ReviewComment>>,
 }
 
@@ -80,7 +81,7 @@ impl Diffs {
     pub fn set_data(
         &self,
         workspace_id: &str,
-        diff: Option<Rc<DiffSnapshot>>,
+        diff: Option<Arc<DiffSnapshot>>,
         comments: Rc<Vec<ReviewComment>>,
         cx: &mut App,
     ) {

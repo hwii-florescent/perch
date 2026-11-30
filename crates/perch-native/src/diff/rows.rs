@@ -6,6 +6,7 @@
 //! server anchored the comment to (path, side, target, revision, range) must still describe the diff on show. A
 //! comment over several lines is drawn under each of them, as the web does.
 
+use crate::editor::highlight::{self, Span};
 use crate::git::store::DiffSnapshot;
 use perch_core::review::{AnchorConfidence, ReviewComment, ReviewSide, ReviewStatus};
 use perch_core::source_control::{DiffFile, DiffHunk, DiffLine, DiffLineKind, DiffTarget};
@@ -77,6 +78,64 @@ pub struct Rows {
     pub counts: Vec<(u32, u32)>,
     /// The changed part of a paired deletion or addition (file, hunk, line), as a byte range of its text.
     pub emphasis: HashMap<(usize, usize, usize), Range<usize>>,
+}
+
+/// Syntax colours of every line of `files`, by file, hunk and line. Each side is read in order as one text (the old: its
+/// context and deletions; the new: its context and additions), so a line is coloured in its own side's context; a
+/// context line takes the new side's. A binary file, or one no grammar knows, has none.
+/// ponytail: the lines between hunks are not in the diff, so each side reads as if its hunks were contiguous; a block
+/// comment or string opened in a gap colours the next hunk wrongly until it closes. Reading both revisions whole would
+/// fix it. A parse `live` gives up on stops early (its result is then partial).
+pub fn syntax(files: &[DiffFile], live: &dyn Fn() -> bool) -> Vec<Vec<Vec<Box<[Span]>>>> {
+    files
+        .iter()
+        .map(|file| {
+            let mut out: Vec<Vec<Box<[Span]>>> = file
+                .hunks
+                .iter()
+                .map(|hunk| vec![Box::default(); hunk.lines.len()])
+                .collect();
+            if file.is_binary {
+                return out;
+            }
+            for old in [true, false] {
+                let side: Vec<(usize, usize)> = file
+                    .hunks
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(h, hunk)| {
+                        hunk.lines.iter().enumerate().filter_map(move |(i, line)| {
+                            let on = match line.kind {
+                                DiffLineKind::Context => true,
+                                DiffLineKind::Deletion => old,
+                                DiffLineKind::Addition => !old,
+                            };
+                            on.then_some((h, i))
+                        })
+                    })
+                    .collect();
+                let text: Vec<&str> = side
+                    .iter()
+                    .map(|&(h, i)| file.hunks[h].lines[i].content.as_str())
+                    .collect();
+                let name = file_path_for_side(
+                    file,
+                    if old {
+                        ReviewSide::Old
+                    } else {
+                        ReviewSide::New
+                    },
+                );
+                let Some(spans) = highlight::spans_of_lines(name, &text, live) else {
+                    return out;
+                };
+                for ((h, i), spans) in side.into_iter().zip(spans) {
+                    out[h][i] = spans;
+                }
+            }
+            out
+        })
+        .collect()
 }
 
 /// The lines before hunk `h` on one side: its start is the line after which it begins when it has no lines there.
@@ -581,6 +640,50 @@ mod tests {
             new_count: new.1,
             header: String::new(),
             lines,
+        }
+    }
+
+    #[test]
+    fn each_side_is_coloured_in_its_own_context() {
+        // A deletion that closes a block comment on the old side; on the new side the comment never opened.
+        let mut f = file("lib.rs", false);
+        f.hunks[0].lines = vec![
+            line(DiffLineKind::Deletion, Some(1), None, "/* old"),
+            line(DiffLineKind::Addition, None, Some(1), "// new"),
+            line(DiffLineKind::Context, Some(2), Some(2), "fn main() {}"),
+            line(DiffLineKind::Deletion, Some(3), None, "still comment */"),
+            line(DiffLineKind::Addition, None, Some(3), "let s = \"x\";"),
+        ];
+        let spans = &syntax(&[f], &|| true)[0][0];
+        let kind = |line: usize, at: u32| {
+            spans[line]
+                .iter()
+                .find(|(s, e, _)| *s <= at && at < *e)
+                .map(|(_, _, k)| crate::editor::theme::kind_name(*k))
+        };
+        assert_eq!(kind(0, 0), Some("comment"));
+        assert_eq!(kind(1, 0), Some("comment"));
+        // The old side is still inside "/* old" when it reaches its last line; the new side reads a string.
+        assert_eq!(
+            kind(3, 0),
+            Some("comment"),
+            "a deletion is coloured from the old text"
+        );
+        assert_eq!(kind(4, 8), Some("string"), "an addition from the new text");
+        assert_eq!(kind(2, 0), Some("keyword"), "context: {:?}", spans[2]);
+        // TypeScript reads with the JavaScript grammar; no grammar, no colour; spans stay inside their line.
+        let mut ts = file("a.ts", false);
+        ts.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "const a = 1;")];
+        assert!(!syntax(&[ts], &|| true)[0][0][0].is_empty());
+        let mut plain = file("notes.unknown-ext", false);
+        plain.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "const a = 1;")];
+        assert!(syntax(&[plain], &|| true)[0][0][0].is_empty());
+        // A parse nobody waits for any more stops: no colours.
+        let mut gone = file("lib.rs", false);
+        gone.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "fn main() {}")];
+        assert!(syntax(&[gone], &|| false)[0][0][0].is_empty());
+        for line in spans.iter() {
+            assert!(line.iter().all(|(s, e, _)| s < e));
         }
     }
 
