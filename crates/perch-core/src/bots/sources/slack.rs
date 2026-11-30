@@ -388,14 +388,33 @@ fn split_thread(thread_id: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// `text` in pieces of at most `max` characters, each cut after a line break when one is in its second half.
+/// Slack reads `&`, `<` and `>` as markup (`<!channel>` notifies a whole channel, `<@U1>` a person),
+/// so text to show as written goes with them escaped, as Slack's formatting guide asks.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// What [`escape`] did to a message's text, undone, so an agent reads `a < b` as the person wrote it.
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// `text` (escaped) in pieces of at most `max` characters, each cut after a line break when one is in its
+/// second half, and never inside an escape such as `&amp;`.
 fn pieces(text: &str, max: usize) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some((cut, _)) = rest.char_indices().nth(max) {
         let at = match rest[..cut].rfind('\n') {
             Some(line) if line >= cut / 2 => line + 1,
-            _ => cut,
+            _ => match rest[..cut].rfind('&') {
+                Some(amp) if cut - amp < "&amp;".len() && !rest[amp..cut].contains(';') => amp,
+                _ => cut,
+            },
         };
         out.push(&rest[..at]);
         rest = &rest[at..];
@@ -659,7 +678,7 @@ impl Inner {
         if !raw.dm && !mention.is_match(text) {
             return None;
         }
-        let text = mention.replace_all(text, "").trim().to_string();
+        let text = unescape(mention.replace_all(text, "").trim());
         let thread_id = match (raw.dm, message["thread_ts"].as_str()) {
             (true, None) => raw.channel.clone(),
             (_, thread) => format!("{}/{}", raw.channel, thread.unwrap_or(ts)),
@@ -1483,7 +1502,8 @@ impl Source for SlackSource {
         confirmed: &dyn Fn(usize) -> bool,
     ) -> (Posted, usize) {
         let (channel, thread) = split_thread(thread_id);
-        let pieces = pieces(text, MAX_TEXT);
+        let text = escape(text);
+        let pieces = pieces(&text, MAX_TEXT);
         let count = pieces.len();
         for (done, piece) in pieces.into_iter().enumerate().skip(sent) {
             let last = done + 1 == count;
@@ -1523,7 +1543,8 @@ impl Source for SlackSource {
 
     fn refuse(&self, thread_id: &str, sender_id: &str, note: &str) -> Posted {
         let (channel, thread) = split_thread(thread_id);
-        let mut form = vec![("channel", channel), ("user", sender_id), ("text", note)];
+        let note = escape(note);
+        let mut form = vec![("channel", channel), ("user", sender_id), ("text", &note)];
         if let Some(thread) = thread {
             form.push(("thread_ts", thread));
         }
