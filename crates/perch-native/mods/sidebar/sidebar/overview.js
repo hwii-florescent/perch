@@ -14,11 +14,25 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { beginReorderDrag, buttonClass, cn, ConfirmDialog, Dialog, FolderBrowser, ghostButton, InstructionsDialog, MemoryDialog, nestSessions, NewSessionMenu, pickFolder, rowActionClass, runCommand, segmentClass, Select, SessionDot, SessionMenu, startSession, tip, useAddProject, useAddProjectRequest, useHosts, useNavigation, WorktreeMenu, } from "@perch/sdk";
 import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons.js";
-import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, RowMenu, saveFlag, SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
+import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag, keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
 // Glyph buttons at the end of a row.
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
 const SESSION_MENU = rowActionClass({ reveal: "session" });
 const FOLD = rowActionClass({ className: "-ml-0.5" });
+/** A session row's end slot: its state word at rest; on hover or focus the "…" takes the word's place, drawn over it
+ * (outside the flow, so the title keeps its width). Both are opacity changes the engine draws without the script. On a
+ * touch screen, where "…" always shows, it sits in the flow after the word. */
+const END_SLOT = "absolute inset-y-0 right-0 flex items-center max-[700px]:static [@media(hover:none)]:static";
+const END_MENU = "bg-surface-1 max-[700px]:bg-transparent [@media(hover:none)]:bg-transparent";
+const WORD_AT_REST = "group-hover/row:opacity-0 group-focus-within/row:opacity-0";
+/** A Whisper header (Quickchat, Bots): a faint sentence-case label on the rows' spine, no box; the disclosure triangle
+ * sits in the gutter before it, shown on hover, on focus or while folded. */
+const WHISPER = "relative flex min-h-8 flex-1 cursor-pointer items-center rounded-[6px] py-1 pr-2 pl-2 text-left text-[13px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:min-h-7 min-[701px]:text-[12px] min-[701px]:font-medium";
+const WHISPER_TRIANGLE = "absolute top-3 -left-px opacity-0 group-hover/ph:opacity-100 group-focus-within/ph:opacity-100 min-[701px]:top-[10px] [@media(hover:none)]:opacity-100";
+/** The header's own buttons (organize, Add) show on hover or keyboard focus; a touch screen always shows them. */
+const HEADER_REVEAL = "opacity-0 group-hover/oh:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
+/** A folded section's most urgent state among `sessions` (none while the host is unreachable: its states are not trusted). */
+const urgentOf = (sessions, reachable) => reachable ? ["needs", "done", "working"].find((key) => sessions.some((session) => session.section === key)) : undefined;
 /** Folded projects, and folded sessions (a lead hiding its sub-sessions), each a list of ids kept per device. */
 const COLLAPSED_KEY = "perch.sidebar.collapsedProjects";
 const FOLDED_SESSIONS_KEY = "perch.sidebar.foldedSessions";
@@ -75,6 +89,27 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     // Folded projects hide their workspaces and sessions (per viewer).
     const [collapsed, setCollapsed] = useState(() => readIds(COLLAPSED_KEY));
     const [foldedSessions, setFoldedSessions] = useState(() => readIds(FOLDED_SESSIONS_KEY));
+    // Rows chosen with ⌘/⇧-click for a bulk close; `listed` is every session row this render draws, in order.
+    const [selection, setSelection] = useState(NO_SELECTION);
+    const [closing, setClosing] = useState(null);
+    const [closeFailures, setCloseFailures] = useState([]);
+    const listed = [];
+    const listedNow = useRef([]);
+    // Rows that left the list leave the selection.
+    const selecting = selection.ids.length > 0;
+    useEffect(() => {
+        listedNow.current = listed;
+        if (selecting)
+            setSelection((current) => keepListed(current, listed));
+    });
+    useEffect(() => {
+        if (!selecting)
+            return;
+        const key = (event) => { if (event.key === "Escape")
+            setSelection(NO_SELECTION); };
+        document.addEventListener("keydown", key);
+        return () => document.removeEventListener("keydown", key);
+    }, [selecting]);
     useEffect(() => {
         const reread = () => {
             setShowTerminals(readFlag(SHOW_TERMINALS_KEY, "1"));
@@ -178,6 +213,11 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         });
     }
     function openSessionMenu(session, x, y, siblings, flip = false) {
+        if (selection.ids.length > 1 && selection.ids.includes(session.id)) {
+            const ids = selection.ids;
+            setMenu({ x, y, label: "Selected sessions", items: [{ label: `Close ${ids.length} sessions`, testId: "workspace-selection-close-menu", danger: true, onSelect: () => setClosing(ids) }] });
+            return;
+        }
         setSessionMenu({ id: session.id, x, y, extraItems: moveItems("session", session.id, siblings, flip) });
     }
     function pickSession(id) {
@@ -191,7 +231,14 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     // What a row's handlers do, read when they run: rows are memoised (`SessionRow`) and keep the props they drew with.
     const rowActions = useRef(null);
     rowActions.current = {
-        pick: pickSession,
+        pick: (id, keys) => {
+            if (keys.meta || keys.ctrl || keys.shift) {
+                setSelection((current) => selectRows(current, id, keys, listedNow.current));
+                return;
+            }
+            setSelection(NO_SELECTION);
+            pickSession(id);
+        },
         menu: openSessionMenu,
         fold: toggleFolded,
         drag: (event, id, group, shown, flip) => dnd("session", id, group, shown, flip).handle.onPointerDown?.(event),
@@ -200,6 +247,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     function sessionRow(session, siblings, group, variant, detail = "", family = {}) {
         const { kids = [], folded = false, nested = false, last = false } = family;
         const active = session.id === sessionId;
+        listed.push(session.id);
         // Folded away, a lead still says what needs you among its sub-sessions.
         const hidden = folded ? Object.keys(SECTION_WORDS).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
         return (_jsx(SessionRow, {
@@ -213,6 +261,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             nested: nested,
             last: last,
             active: active,
+            selected: selection.ids.includes(session.id),
             lit: active || (folded && kids.some((kid) => kid.id === sessionId)),
             hiddenKey: hidden?.key,
             hiddenCount: hidden?.count ?? 0,
@@ -455,18 +504,27 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             "data-testid": "workspace-chats",
             children: [
                 _jsxs("div", {
-                    className: "group/ph flex items-stretch rounded-ui hover:bg-surface-1",
+                    className: "group/ph flex items-stretch",
                     children: [
                         _jsxs("button", {
                             type: "button",
-                            className: "flex min-h-8 flex-1 cursor-pointer items-center gap-[0.35rem] rounded-ui py-1 pr-[0.55rem] pl-[0.75rem] text-left text-[14px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:pl-[13px] min-[701px]:text-[0.62rem] min-[701px]:tracking-[0.045em] min-[701px]:uppercase",
+                            className: WHISPER,
                             "data-testid": "workspace-chats-collapse",
                             "aria-expanded": !chatsCollapsed,
                             onClick: () => toggleCollapsed(quickchat.id),
                             children: [
-                                "Quickchat",
-                                _jsx(Chevron, { open: !chatsCollapsed })
+                                _jsx(Chevron, {
+                                    open: !chatsCollapsed,
+                                    size: 8,
+                                    className: cn(WHISPER_TRIANGLE, chatsCollapsed && "opacity-100")
+                                }),
+                                "Quickchat"
                             ]
+                        }),
+                        chatsCollapsed && chats.length > 0 && _jsx(FoldedCount, {
+                            sessions: chats,
+                            reachable: reachable,
+                            testId: "workspace-chats-rollup"
                         }),
                         chats.length > 0 && (_jsx("button", {
                             type: "button",
@@ -486,7 +544,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                         })),
                         _jsx("button", {
                             type: "button",
-                            className: rowActionClass(),
+                            className: PROJECT_ICON,
                             "data-testid": "workspace-chats-new",
                             title: tip("New chat", "nests.scratchpad"),
                             "aria-label": "New chat",
@@ -499,7 +557,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                     ]
                 }),
                 !chatsCollapsed && chats.length > 0 && (_jsx("div", {
-                    className: "flex flex-col gap-[2px] pt-[2px] pr-[0.3rem] pl-[0.4rem]",
+                    className: "flex flex-col gap-[2px] pt-[2px]",
                     children: sessionList(shownChats, "chats", "tree")
                 }))
             ]
@@ -511,22 +569,33 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         className: "flex flex-col gap-[2px]",
         "data-testid": "workspace-bots",
         children: [
-            _jsx("div", {
-                className: "group/ph flex items-stretch rounded-ui hover:bg-surface-1",
-                children: _jsxs("button", {
-                    type: "button",
-                    className: "flex min-h-8 flex-1 cursor-pointer items-center gap-[0.35rem] rounded-ui py-1 pr-[0.55rem] pl-[0.75rem] text-left text-[14px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:pl-4 min-[701px]:text-[0.62rem] min-[701px]:tracking-[0.045em] min-[701px]:uppercase",
-                    "data-testid": "workspace-bots-collapse",
-                    "aria-expanded": !collapsed.includes(botsKey),
-                    onClick: () => toggleCollapsed(botsKey),
-                    children: [
-                        "Bots",
-                        _jsx(Chevron, { open: !collapsed.includes(botsKey) })
-                    ]
-                })
+            _jsxs("div", {
+                className: "group/ph flex items-stretch",
+                children: [
+                    _jsxs("button", {
+                        type: "button",
+                        className: WHISPER,
+                        "data-testid": "workspace-bots-collapse",
+                        "aria-expanded": !collapsed.includes(botsKey),
+                        onClick: () => toggleCollapsed(botsKey),
+                        children: [
+                            _jsx(Chevron, {
+                                open: !collapsed.includes(botsKey),
+                                size: 8,
+                                className: cn(WHISPER_TRIANGLE, collapsed.includes(botsKey) && "opacity-100")
+                            }),
+                            "Bots"
+                        ]
+                    }),
+                    collapsed.includes(botsKey) && _jsx(FoldedCount, {
+                        sessions: bots,
+                        reachable: reachable,
+                        testId: "workspace-bots-rollup"
+                    })
+                ]
             }),
             !collapsed.includes(botsKey) && (_jsx("div", {
-                className: "flex flex-col gap-[2px] pt-[2px] pr-[0.3rem] pl-[0.4rem]",
+                className: "flex flex-col gap-[2px] pt-[2px]",
                 children: sessionList(bots, "bots", "tree")
             }))
         ]
@@ -571,7 +640,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             },
                             onBlur: () => setRenamingId(null)
                         })) : (_jsxs("div", {
-                            className: cn("relative flex flex-wrap items-stretch rounded-ui hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1"),
+                            className: cn("group/ws relative flex flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1"),
                             children: [
                                 _jsxs("button", {
                                     type: "button",
@@ -585,7 +654,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                                             className: cn(BODY, "flex items-baseline gap-[0.35rem]"),
                                             children: [
                                                 _jsx("strong", {
-                                                    className: cn(WORKSPACE_TITLE, workspaceActive ? "text-fg" : "text-subtext-0"),
+                                                    className: cn(WORKSPACE_TITLE, workspaceActive ? "text-fg" : "text-subtext-0 group-hover/ws:text-fg"),
                                                     title: "Double-click to rename",
                                                     onDoubleClick: (event) => {
                                                         event.stopPropagation();
@@ -646,7 +715,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         return (_createElement("div", { ...projectDnd.zone, className: "workspace-project flex flex-col gap-[2px]", key: project.id, "data-testid": `workspace-project-${project.id}` },
             _jsxs("div", {
                 ...withDrag(longPress((x, y) => setMenu({ x, y, label: "Project actions", items: projectMenu(project) })), renamingProjectId === project.id ? {} : projectDnd.handle),
-                className: cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-ui hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1"),
+                className: cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1"),
                 "data-testid": single ? `workspace-entry-${single.id}` : undefined,
                 onClick: (event) => {
                     if (renamingProjectId === project.id || event.target.closest("button, input, a"))
@@ -677,7 +746,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                         onBlur: () => setRenamingProjectId(null)
                     })) : (_jsxs("button", {
                         type: "button",
-                        className: cn(ROW_BTN, "min-h-8 flex-1 cursor-pointer gap-[0.45rem] rounded-ui bg-transparent py-[3px] pr-3 pl-1.5 text-fg", single && "workspace-entry__button", single && single.id === activeWorkspaceId && "workspace-entry__button--active", FOCUS),
+                        className: cn(ROW_BTN, ROW_SHAPE, "flex-1 cursor-pointer gap-2 bg-transparent py-[3px] pr-3 pl-2 text-fg min-[701px]:py-0", single && "workspace-entry__button", single && single.id === activeWorkspaceId && "workspace-entry__button--active", FOCUS),
                         "data-testid": `project-toggle-${project.id}`,
                         "aria-expanded": collapsible ? !projectCollapsed : undefined,
                         onClick: onHeaderClick,
@@ -696,7 +765,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             _jsx("span", {
                                 className: "grid min-w-0 flex-1 gap-[0.1rem]",
                                 children: _jsx("strong", {
-                                    className: STRONG,
+                                    className: cn(STRONG, single && single.id === activeWorkspaceId ? "text-fg" : "text-subtext-0 group-hover/ph:text-fg"),
                                     children: project.name
                                 })
                             }),
@@ -764,7 +833,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     }
     const organizeButton = (_jsx("button", {
         type: "button",
-        className: cn(segmentClass(), "grid w-9 place-items-center p-0 min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:h-[2.75rem] [@media(max-width:700px)]:w-[2.75rem] [@media(max-width:700px)]:min-w-[2.75rem]"),
+        className: cn(segmentClass(), HEADER_REVEAL, "grid w-9 place-items-center p-0 min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:h-[2.75rem] [@media(max-width:700px)]:w-[2.75rem] [@media(max-width:700px)]:min-w-[2.75rem]"),
         title: "Organize sidebar",
         "aria-label": "Organize sidebar",
         "aria-haspopup": "menu",
@@ -793,13 +862,13 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         "aria-label": "Projects and workspaces",
         children: [
             _jsxs("div", {
-                className: "flex shrink-0 items-stretch justify-between gap-[0.45rem] pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-4",
+                className: "group/oh flex shrink-0 items-stretch justify-between gap-[0.45rem] pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-[11px]",
                 children: [
                     _jsxs("div", {
                         className: "flex min-w-0 items-center gap-[0.45rem] py-[0.55rem]",
                         children: [
                             _jsx("span", {
-                                className: "text-[0.72rem] font-bold tracking-[0.08em] text-fg uppercase min-[701px]:text-[0.62rem] min-[701px]:font-semibold min-[701px]:tracking-[0.045em] min-[701px]:text-subtext-0",
+                                className: "text-[13px] font-semibold text-fg min-[701px]:text-[12px] min-[701px]:font-medium min-[701px]:text-subtext-0",
                                 children: organize === "project" ? "Projects" : "Sessions"
                             }),
                             _jsx("span", {
@@ -829,7 +898,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             organizeButton,
                             _jsxs("button", {
                                 type: "button",
-                                className: cn(segmentClass(), "gap-1 px-[0.6rem] text-[0.72rem] font-medium min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:min-h-[2.75rem] [@media(max-width:700px)]:px-[0.65rem]"),
+                                className: cn(segmentClass(), HEADER_REVEAL, "gap-1 px-[0.6rem] text-[0.72rem] font-medium min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:min-h-[2.75rem] [@media(max-width:700px)]:px-[0.65rem]"),
                                 "data-testid": "workspace-add-project",
                                 title: tip("Add project", "nests.addBirdhouse"),
                                 "aria-label": "Add project",
@@ -960,6 +1029,88 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                 "data-testid": "project-list",
                 children: organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : _jsxs(_Fragment, { children: [shownProjects.map(renderProject), chatsSection, botsSection] })
             }),
+            (selection.ids.length > 1 || closeFailures.length > 0) && (_jsxs("div", {
+                className: "flex shrink-0 flex-col gap-1 border-t border-overlay-0 px-[11px] py-1.5 text-[12px] text-subtext-0",
+                "data-testid": "workspace-selection-bar",
+                role: "toolbar",
+                "aria-label": "Selected sessions",
+                children: [
+                    selection.ids.length > 1 && (_jsxs("div", {
+                        className: "flex items-center gap-2",
+                        children: [
+                            _jsxs("span", {
+                                className: "min-w-0 flex-1 truncate tabular-nums",
+                                "data-testid": "workspace-selection-count",
+                                children: [
+                                    selection.ids.length,
+                                    " selected"
+                                ]
+                            }),
+                            _jsx("button", {
+                                type: "button",
+                                className: buttonClass({ size: "xs", tone: "danger" }),
+                                "data-testid": "workspace-selection-close",
+                                onClick: () => setClosing(selection.ids),
+                                children: "Close"
+                            }),
+                            _jsx("button", {
+                                type: "button",
+                                className: buttonClass({ size: "xs" }),
+                                "data-testid": "workspace-selection-clear",
+                                onClick: () => setSelection(NO_SELECTION),
+                                children: "Clear"
+                            })
+                        ]
+                    })),
+                    closeFailures.length > 0 && (_jsxs("div", {
+                        className: "flex items-start gap-2 text-red",
+                        role: "alert",
+                        "data-testid": "workspace-selection-failures",
+                        children: [
+                            _jsx("span", {
+                                className: "grid min-w-0 flex-1 gap-0.5",
+                                children: closeFailures.map((line) => _jsx("span", {
+                                    className: "[overflow-wrap:anywhere]",
+                                    children: line
+                                }, line))
+                            }),
+                            _jsx("button", {
+                                type: "button",
+                                className: buttonClass({ size: "xs" }),
+                                onClick: () => setCloseFailures([]),
+                                children: "Dismiss"
+                            })
+                        ]
+                    }))
+                ]
+            })),
+            closing && (() => {
+                const byId = new Map(nav.sessions.map((session) => [session.id, session]));
+                const agents = closing.filter((id) => (byId.get(id)?.provider ?? "terminal") !== "terminal").length;
+                const message = `Close ${closing.length} sessions? ${agents ? `${agents === closing.length ? "All" : agents} of them run${agents === 1 ? "s an agent, which stops" : " agents, which stop"}; transcripts stay on disk.` : "Their shells end."}`;
+                return (_jsx(ConfirmDialog, {
+                    message: message,
+                    confirmLabel: "Close",
+                    onConfirm: () => {
+                        // Each closes on its own: one that fails is named, the others still close.
+                        const failed = [];
+                        for (const id of closing) {
+                            const name = byId.get(id)?.title || "Untitled session";
+                            try {
+                                if (!runCommand("session.close", { id }))
+                                    failed.push(`${name}: not closed`);
+                            }
+                            catch (error) {
+                                failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+                            }
+                        }
+                        setCloseFailures(failed);
+                        setSelection(NO_SELECTION);
+                        setClosing(null);
+                    },
+                    onCancel: () => setClosing(null)
+                }));
+            })(),
             menu && _jsx(RowMenu, {
                 ...menu,
                 onClose: () => setMenu(null)
@@ -998,32 +1149,50 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         ]
     }));
 }
+/** A folded Whisper header's end: how many chats it holds and the most urgent state among them, where a row's word sits. */
+function FoldedCount({ sessions, reachable, testId }) {
+    const urgent = urgentOf(sessions, reachable);
+    return (_jsxs("span", {
+        className: "flex shrink-0 items-center gap-1.5 self-center pr-1",
+        "data-testid": testId,
+        children: [
+            _jsx("span", {
+                className: "text-[11px] text-subtext-0 tabular-nums",
+                "aria-label": `${sessions.length} chats`,
+                children: sessions.length
+            }),
+            urgent && _jsx(StateBadge, { section: urgent })
+        ]
+    }));
+}
 /** One chat row. `variant`: the tree's and Quickchat's (state badge), By status's (one line with `detail`), or
  * the flat list's (its project's name, then the badge). No row is filled at rest, only the
  * active and the hovered one; each sub-session hangs off an elbow connector, and the lead carries the fold chevron. Memoised: a row whose
  * session and place are unchanged is not rendered again when another row changes. */
-const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, lit, hiddenKey, hiddenCount, reachable, draggable, actions }) {
+const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, selected, lit, hiddenKey, hiddenCount, reachable, draggable, actions }) {
     const siblings = siblingIds ? siblingIds.split("\n") : [];
     const flip = group === "chats" || group.startsWith("status:"); // groups shown newest first
     const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
+    const wordClass = cn(WORD_AT_REST, active && "opacity-0");
     const badge = reachable && session.provider !== "terminal" && variant !== "status" && _jsx(StateBadge, {
         section: session.section,
         dot: nested,
-        testId: `session-state-${session.id}`
+        testId: `session-state-${session.id}`,
+        className: wordClass
     });
-    const pick = () => actions.current.pick(session.id);
+    const pick = (event) => actions.current.pick(session.id, { meta: event?.metaKey, ctrl: event?.ctrlKey, shift: event?.shiftKey });
     const openMenu = (x, y) => actions.current.menu(session, x, y, siblings, flip);
     const press = longPress(openMenu);
     // A chat row's wrapper props: drag within `group`, and a menu (right-click or hold) with Move up/down.
     const zone = draggable ? { "data-reorder-group": group, "data-reorder-id": session.id } : {};
     const button = (_jsx("button", {
         type: "button",
-        className: cn(SESSION, lead && "w-auto min-w-0 flex-initial pr-1", variant === "status" && "min-h-9 py-0 min-[701px]:min-h-6", variant === "status" && !nested && "pl-[1.875rem]", variant === "tree" && group !== "chats" && !nested && "pl-[1.525rem]", nested && "pl-1", active ? "workspace-entry__session--active text-fg" : "text-subtext-0"),
+        className: cn(SESSION, lead && "w-auto min-w-0 flex-initial pr-1", variant === "status" && "min-h-9 py-0", variant === "status" && !nested && "pl-[1.875rem]", variant === "tree" && group !== "chats" && !nested && "pl-[1.525rem]", nested && "pl-1", active ? "workspace-entry__session--active text-fg" : "text-subtext-0"),
         "aria-current": active ? "page" : undefined,
         title: variant === "tree" ? title : session.cwd,
         "data-testid": `workspace-session-${session.id}`,
         "data-session": variant === "status" ? session.id : undefined,
-        onClick: pick,
+        onClick: (event) => pick(event),
         children: variant === "status" ? _jsxs(_Fragment, { children: [_jsx(SessionDot, {
                     plain: true,
                     id: session.id,
@@ -1032,7 +1201,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                     className: "flex min-w-0 flex-1 items-baseline gap-2",
                     children: [
                         _jsx("span", {
-                            className: "min-w-0 shrink-[2] truncate",
+                            className: cn("min-w-0 shrink-[2] truncate", !active && "group-hover/row:text-fg"),
                             children: title
                         }),
                         session.bot && _jsx(BotMark, { name: session.bot }),
@@ -1047,7 +1216,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                     id: session.id,
                     className: "h-[18px] w-[18px]"
                 }), _jsx("span", {
-                    className: cn(SESSION_TITLE, lead && "flex-initial"),
+                    className: cn(SESSION_TITLE, lead && "flex-initial", !active && "group-hover/row:text-fg"),
                     children: title
                 }), session.bot && _jsx(BotMark, { name: session.bot }), variant === "list" && session.projectName && _jsx("span", {
                     className: "min-w-0 max-w-[35%] truncate text-[0.62rem] text-subtext-0",
@@ -1056,8 +1225,9 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                 }), !lead && badge] })
     }));
     return (_jsxs("div", {
-        className: cn("group/row flex min-w-0 items-stretch rounded-ui", lit ? "bg-surface-1" : "hover:bg-surface-1 focus-within:bg-surface-1"),
+        className: cn("group/row relative flex min-w-0 items-stretch rounded-[6px]", lit ? "bg-surface-1" : selected ? "bg-accent/15" : "hover:bg-surface-1 focus-within:bg-surface-1"),
         "data-sub-session": nested || undefined,
+        "data-selected": selected || undefined,
         ...zone,
         ...press,
         onPointerDown: (event) => {
@@ -1071,7 +1241,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         },
         children: [
             nested && (_jsxs("span", {
-                className: cn("-mt-[2px] flex w-2.5 shrink-0 flex-col", variant === "status" ? "ml-[2.375rem]" : group === "chats" ? "ml-[1.15rem]" : "ml-[2.025rem]"),
+                className: cn("-mt-[2px] flex w-2.5 shrink-0 flex-col", variant === "status" ? "ml-[2.375rem]" : group === "chats" || group === "bots" ? "ml-4" : "ml-[2.025rem]"),
                 "aria-hidden": "true",
                 "data-testid": `session-elbow-${session.id}`,
                 children: [
@@ -1095,25 +1265,29 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                     }), _jsx("div", {
                         role: "presentation",
                         className: "flex flex-1 cursor-pointer items-center justify-end gap-1 px-1 whitespace-nowrap",
-                        onClick: (event) => { event.stopPropagation(); pick(); },
+                        onClick: (event) => { event.stopPropagation(); pick(event); },
                         children: hiddenKey ? _jsx(Rollup, {
                             count: hiddenCount,
                             section: hiddenKey,
-                            testId: `session-rollup-${session.id}`
+                            testId: `session-rollup-${session.id}`,
+                            className: wordClass
                         }) : badge
                     })] }),
-            _jsx("button", {
-                type: "button",
-                className: cn(SESSION_MENU, active && "opacity-100"),
-                "data-testid": `session-menu-button-${session.id}`,
-                title: "More",
-                "aria-label": `More for ${session.title || (variant === "tree" && group !== "chats" ? "session" : "chat")}`,
-                "aria-haspopup": "menu",
-                onClick: (event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    openMenu(rect.left, rect.bottom + 4);
-                },
-                children: _jsx(EllipsisIcon, {})
+            _jsx("span", {
+                className: END_SLOT,
+                children: _jsx("button", {
+                    type: "button",
+                    className: cn(SESSION_MENU, END_MENU, active && "opacity-100"),
+                    "data-testid": `session-menu-button-${session.id}`,
+                    title: "More",
+                    "aria-label": `More for ${session.title || (variant === "tree" && group !== "chats" ? "session" : "chat")}`,
+                    "aria-haspopup": "menu",
+                    onClick: (event) => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openMenu(rect.left, rect.bottom + 4);
+                    },
+                    children: _jsx(EllipsisIcon, {})
+                })
             })
         ]
     }));

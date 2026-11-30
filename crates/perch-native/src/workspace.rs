@@ -54,9 +54,10 @@ use crate::ui::{hint, LaunchFailed, OpenSession, Sidebar, DIM_COLOR, SIDEBAR_BG,
 use crate::zoom::Zoom;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    canvas, div, point, prelude::*, px, relative, rgb, size, AnyElement, App, Bounds, Context,
-    DispatchPhase, Entity, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, Subscription, Task, Window,
+    canvas, div, point, prelude::*, px, relative, rgb, size, Animation, AnimationExt, AnyElement,
+    App, Bounds, Context, DispatchPhase, Entity, Focusable, KeyDownEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, Subscription,
+    Task, Window,
 };
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -211,6 +212,24 @@ pub struct Notice {
     pub timeout: Option<u64>,
 }
 
+/// A peek of the hidden sidebar (⌘B): the pointer rests [`PEEK_REST`] within [`PEEK_EDGE`] of the
+/// window's start edge, and the sidebar slides over the content until the pointer leaves it, Escape
+/// or a choice in it. The rest is timed by the window, never by a script: moving along the edge
+/// draws nothing.
+enum SidebarPeek {
+    Off,
+    /// The pointer is at the edge; the task opens it once the pointer has rested there.
+    Waiting(#[allow(dead_code)] Task<()>),
+    Open,
+    /// Sliding out; the task ends it.
+    Leaving(#[allow(dead_code)] Task<()>),
+}
+
+const PEEK_EDGE: f32 = 6.;
+const PEEK_REST: Duration = Duration::from_millis(80);
+const PEEK_IN: Duration = Duration::from_millis(180);
+const PEEK_OUT: Duration = Duration::from_millis(130);
+
 pub struct Workspace {
     sidebar: Entity<Sidebar>,
     locate: Option<Locate>,
@@ -249,6 +268,8 @@ pub struct Workspace {
     /// The session whose terminal is over the window for a moment (`terminal.peek`), with no tab
     /// of its own unless it is kept.
     peek: Option<String>,
+    /// The hidden sidebar shown over the content while the pointer rests at the window's start edge.
+    sidebar_peek: SidebarPeek,
     /// The peeked tab's terminal was attached before the peek (a warm tab out of sight), so
     /// putting the peek away keeps it.
     peek_was_warm: bool,
@@ -438,6 +459,7 @@ impl Workspace {
             tick: 0,
             viewport_height: 0.0,
             peek: None,
+            sidebar_peek: SidebarPeek::Off,
             peek_was_warm: false,
             leader: None,
             resizing: None,
@@ -2357,7 +2379,7 @@ impl Workspace {
         for (id, key, props) in self.browser_wanted(cx) {
             want(id, key, props);
         }
-        if self.sidebar.read(cx).visible() {
+        if self.sidebar.read(cx).visible() || self.peeking() {
             want("sidebar", "sidebar".into(), json!({}));
         }
         // The strip heads the main card, with a session open or not.
@@ -2472,6 +2494,7 @@ impl Workspace {
 
     /// A session was picked in the sidebar, launched, or a tab was chosen: show it.
     fn on_open(&mut self, event: &OpenSession, cx: &mut Context<Self>) {
+        self.close_peek(cx);
         let id = event.session_id.clone();
         self.put_away.remove(&id);
         self.ended.remove(&id);
@@ -2954,6 +2977,9 @@ impl Workspace {
             }
             return false;
         }
+        if keystroke.key == "escape" && self.close_peek(cx) {
+            return true;
+        }
         // Escape puts a peek away, unless its terminal has the keyboard: then it is the program's.
         if keystroke.key == "escape" && self.peek.is_some() {
             let typing = self
@@ -3242,6 +3268,18 @@ impl Workspace {
             })
         };
         self.sidebar.read(cx).take_refused();
+        // A choice made in a peeked sidebar puts it away.
+        if matches!(
+            name,
+            "session.open"
+                | "workspace.open"
+                | "quickchat.new"
+                | "sessions.new"
+                | "app.palette"
+                | "app.settings"
+        ) {
+            self.close_peek(cx);
+        }
         if let Some(result) = self.browser_command(name, args, window, cx) {
             return result;
         }
@@ -5532,6 +5570,58 @@ impl Workspace {
         ))
     }
 
+    /// Whether the hidden sidebar is drawn over the content now (sliding in, shown or sliding out).
+    fn peeking(&self) -> bool {
+        matches!(
+            self.sidebar_peek,
+            SidebarPeek::Open | SidebarPeek::Leaving(_)
+        )
+    }
+
+    /// The pointer entered (`on`) or left the start edge while the sidebar is hidden: a rest there
+    /// opens the peek. Nothing is drawn until it opens.
+    fn edge_hovered(&mut self, on: bool, cx: &mut Context<Self>) {
+        match (&self.sidebar_peek, on) {
+            (SidebarPeek::Off, true) => {
+                let rest = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PEEK_REST).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if matches!(this.sidebar_peek, SidebarPeek::Waiting(_)) {
+                            this.sidebar_peek = SidebarPeek::Open;
+                            cx.notify();
+                        }
+                    });
+                });
+                self.sidebar_peek = SidebarPeek::Waiting(rest);
+            }
+            (SidebarPeek::Waiting(_), false) => self.sidebar_peek = SidebarPeek::Off,
+            _ => {}
+        }
+    }
+
+    /// Puts the peek away (it slides out); true when one was shown.
+    fn close_peek(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.sidebar_peek {
+            SidebarPeek::Open => {
+                let out = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PEEK_OUT).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.sidebar_peek = SidebarPeek::Off;
+                        cx.notify();
+                    });
+                });
+                self.sidebar_peek = SidebarPeek::Leaving(out);
+                cx.notify();
+                true
+            }
+            SidebarPeek::Waiting(_) => {
+                self.sidebar_peek = SidebarPeek::Off;
+                false
+            }
+            _ => false,
+        }
+    }
+
     /// The sidebar's width while it is shown, for the drawer's room.
     fn shown_sidebar(&self, cx: &App) -> Option<f32> {
         self.sidebar
@@ -5742,7 +5832,12 @@ impl gpui::Render for Workspace {
                 })
             }
         };
-        let sidebar_card = visible.then(|| {
+        // Shown again (⌘B), the sidebar is in its column; a peek has nothing left to do.
+        if visible {
+            self.sidebar_peek = SidebarPeek::Off;
+        }
+        let peeking = self.peeking();
+        let sidebar_card = (visible || peeking).then(|| {
             let body = if let Some(view) = self.screens.inflow("sidebar") {
                 div()
                     .flex_1()
@@ -5780,6 +5875,62 @@ impl gpui::Render for Workspace {
                 ))
                 .child(body)
                 .child(shell::round_corners(tokens.backdrop))
+        });
+        // Hidden, the sidebar peeks over the content instead of taking its column: the content never moves.
+        let (sidebar_card, peek_card) = if visible {
+            (sidebar_card, None)
+        } else {
+            (None, sidebar_card)
+        };
+        let leaving = matches!(self.sidebar_peek, SidebarPeek::Leaving(_));
+        let reduce_motion = cx.reduce_motion();
+        let slide = self.chrome.sidebar() + GUTTER;
+        let peek_card = peek_card.map(|card| {
+            let (id, duration) = if leaving {
+                ("sidebar-peek-out", PEEK_OUT)
+            } else {
+                ("sidebar-peek-in", PEEK_IN)
+            };
+            div()
+                .id("sidebar-peek")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .flex()
+                .p(px(GUTTER))
+                .occlude()
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if !*on {
+                        this.close_peek(cx);
+                    }
+                }))
+                .child(card.shadow_lg())
+                .with_animation(
+                    id,
+                    Animation::new(duration).with_easing(|t| 1. - (1. - t).powi(3)),
+                    move |peek, t| {
+                        let shown = if leaving { 1. - t } else { t };
+                        // Reduce Motion: it fades in place rather than sliding.
+                        if reduce_motion {
+                            peek.opacity(shown)
+                        } else {
+                            peek.left(px(-slide * (1. - shown)))
+                        }
+                    },
+                )
+        });
+        // The strip at the start edge that a resting pointer opens the peek from. Its hover is the
+        // window's: no script runs while the pointer moves along it.
+        let peek_edge = (!visible && !peeking).then(|| {
+            div()
+                .id("sidebar-peek-edge")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(px(PEEK_EDGE))
+                .on_hover(cx.listener(|this, on: &bool, _, cx| this.edge_hovered(*on, cx)))
         });
         let sidebar_handle = visible.then(|| {
             let held = self
@@ -6176,6 +6327,8 @@ impl gpui::Render for Workspace {
             .child(shell::drags_window(
                 div().absolute().top_0().left_0().w_full().h(px(GUTTER)),
             ))
+            .children(peek_edge)
+            .children(peek_card)
             // Over the whole window: it opens where the pointer was, in window coordinates.
             .children(floating)
             .children(run_ask)

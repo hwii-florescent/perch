@@ -530,3 +530,30 @@ test("a node whose title changed is drawn again, and the nodes around it that di
   assert.deepEqual(draw(page("Zoom 120%")), ["Zoom 120%"]);
   assert.ok(state.reused > 0, "the unchanged sibling is kept");
 });
+
+test("a press, a click and a right-click carry the keys held, as a browser's ⌘-, ⇧- and ⌃-click do", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const heard = [];
+  const keys = (type) => (e) => heard.push([type, e.metaKey, e.ctrlKey, e.shiftKey, e.altKey]);
+  const Probe = () => h("button", { type: "button", "data-testid": "b", onPointerDown: keys("pointerdown"), onClick: keys("click"), onContextMenu: keys("contextmenu") }, "Row");
+  const handle = runtime.mount({ isMac: true, render() {}, error: (e) => { throw e; } }, Probe, { container: { width: 200, height: 100 } });
+  try {
+    const { kit, handlers } = recordingKit();
+    runtime.describeToGpui(handle.description, kit, handle, files);
+    const id = [...handlers.keys()].find((key) => key.endsWith(":b:on_click")).slice(0, -":on_click".length);
+    const at = { position: { x: 5, y: 5 }, click_count: 1 };
+    handlers.get(`${id}:on_mouse_down:left`)({ ...at, button: "left", modifiers: { platform: true } }, cx());
+    handlers.get(`${id}:on_click`)({ ...at, modifiers: { shift: true } }, cx());
+    handlers.get(`${id}:on_mouse_down:right`)({ ...at, button: "right", modifiers: { control: true, alt: true } }, cx());
+    handlers.get(`${id}:on_click`)({ ...at }, cx());
+    assert.deepEqual(heard, [
+      ["pointerdown", true, false, false, false],
+      ["click", false, false, true, false],
+      ["contextmenu", false, true, false, true],
+      ["click", false, false, false, false],
+    ]);
+  } finally {
+    handle.unmount();
+  }
+});

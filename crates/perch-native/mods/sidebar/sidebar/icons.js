@@ -37,6 +37,26 @@ export const EllipsisIcon = ({ size = 14, className }) => (_jsxs("svg", {
         })
     ]
 }));
+/** Search: a magnifier. */
+export const SearchIcon = ({ size = 14, className }) => (_jsxs("svg", {
+    className: className,
+    width: size,
+    height: size,
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: "1.5",
+    strokeLinecap: "round",
+    "aria-hidden": "true",
+    children: [
+        _jsx("circle", {
+            cx: "7",
+            cy: "7",
+            r: "4.25"
+        }),
+        _jsx("path", { d: "m10.25 10.25 3.25 3.25" })
+    ]
+}));
 /** Settings: a cog outline, so it draws the same on every platform. */
 export const GearIcon = ({ size = 16, className }) => (_jsxs("svg", {
     className: className,

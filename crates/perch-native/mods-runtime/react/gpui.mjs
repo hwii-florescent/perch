@@ -82,7 +82,12 @@ export function applyStyle(el, style) {
   return el;
 }
 
-const point = (event) => ({ clientX: event?.position?.x ?? 0, clientY: event?.position?.y ?? 0 });
+const point = (event) => ({ clientX: event?.position?.x ?? 0, clientY: event?.position?.y ?? 0, ...held(event) });
+/** The keys held during a press or click, as a browser's `metaKey`/`ctrlKey`/`shiftKey`/`altKey` (⌘-click, ⇧-click). */
+const held = (event) => {
+  const m = event?.modifiers ?? {};
+  return { metaKey: !!m.platform, ctrlKey: !!m.control, shiftKey: !!m.shift, altKey: !!m.alt };
+};
 
 /** Nodes inside one that takes pointer events: a press on one is that node's, as the page's event target. */
 const UNDER_POINTER = new WeakSet();
@@ -449,7 +454,7 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
       cx.notify();
     });
     el = el.on_click((event, cx) => {
-      handle.dispatch(node.id, event.click_count === 2 && events.has("double_click") ? "dblclick" : "click", { detail: event.click_count, button: 0 });
+      handle.dispatch(node.id, event.click_count === 2 && events.has("double_click") ? "dblclick" : "click", { detail: event.click_count, button: 0, ...held(event) });
       cx.notify();
     });
   }

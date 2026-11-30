@@ -26,15 +26,20 @@ export function saveFlag(key: string, value: string) {
 // `workspace-overview__add-form`.
 export const FOCUS = "focus-visible:[outline:1px_solid_var(--overlay-1)] focus-visible:[outline-offset:-1px]";
 export const ROW_BTN = "flex w-full min-w-0 items-center text-left [border:0] [font-family:inherit]";
-export const SESSION = `${ROW_BTN} min-h-8 flex-1 cursor-pointer gap-2 rounded-ui bg-transparent px-[0.65rem] py-1 text-[13px] min-[701px]:text-[12px] ${FOCUS}`;
+/** A row is 28 px on the desktop (32 on a phone) with 8 px sides and gaps and a 6 px radius, as the action rows above it. */
+export const ROW_SHAPE = "min-h-8 rounded-[6px] min-[701px]:min-h-7";
+export const SESSION = `${ROW_BTN} ${ROW_SHAPE} flex-1 cursor-pointer gap-2 bg-transparent px-2 py-1 min-[701px]:py-0 text-[13px] min-[701px]:text-[12px] ${FOCUS}`;
 export const SESSION_TITLE = "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap";
 export const RENAME = "mx-[0.3rem] my-1 w-[calc(100%_-_0.6rem)] rounded-ui bg-surface-0 px-[0.3rem] focus:[outline:1px_solid_var(--accent)] py-[0.2rem] text-[0.76rem] text-fg [font-family:inherit] [font-weight:inherit] [line-height:inherit]";
 export const DOT = "shrink-0 text-[0.58rem] text-subtext-0";
-export const ENTRY_BTN = `workspace-entry__button ${ROW_BTN} min-h-8 cursor-pointer gap-[0.45rem] rounded-ui py-[3px] pr-3 pl-1.5 text-fg ${FOCUS}`;
+export const ENTRY_BTN = `workspace-entry__button ${ROW_BTN} ${ROW_SHAPE} cursor-pointer gap-2 py-[3px] min-[701px]:py-0 pr-3 pl-2 text-fg ${FOCUS}`;
 export const STRONG = "overflow-hidden text-[14px] font-semibold text-ellipsis whitespace-nowrap text-fg min-[701px]:text-[12.5px] min-[701px]:font-medium";
 export const WORKSPACE_TITLE = "min-w-0 flex-1 overflow-hidden text-[13px] font-medium text-ellipsis whitespace-nowrap min-[701px]:text-[12px]";
 export const WORKSPACE_TREE = "workspace-tree flex flex-col gap-[2px]";
 export const SPAN = "overflow-hidden text-[12px] text-ellipsis whitespace-nowrap text-subtext-0";
+/** A title at rest is faint (muted text) and full text colour on its row's hover; the hover is the engine's, so it
+ * sits on the element that holds the text. */
+export const FAINT_TITLE = "text-subtext-0";
 /** A row's branch, trailing its name: the name flexes up to it, so it keeps its width (up to 40% of the row) and the
  * dirty mark after it sits in the same place in a project row and a checkout's row. */
 export const TRAILING_BRANCH = `${SPAN} max-w-[40%] shrink-0`;
@@ -149,7 +154,7 @@ export function SectionHeading({ section, title, count, note, countLabel, testId
 
 /** The state at the end of a chat row, in words (`dot`: as a dot, for a sub-session). Idle says nothing; the harness
  * mark stays plain. `count` is for a folded project. */
-export function StateBadge({ section, count = 1, testId, dot }: { section: StatusSection; count?: number; testId?: string; dot?: boolean }) {
+export function StateBadge({ section, count = 1, testId, dot, className }: { section: StatusSection; count?: number; testId?: string; dot?: boolean; className?: string }) {
   if (section === "idle") return null;
   // A sub-session's state is a dot in the pill's colour (the word is its tooltip and label), so its name keeps the
   // width. Needs you stays a mark of its own: a larger dot with a "!".
@@ -157,24 +162,24 @@ export function StateBadge({ section, count = 1, testId, dot }: { section: Statu
     const words = SECTION_WORDS[section];
     const needs = section === "needs";
     return (
-      <span className={cn("grid shrink-0 place-items-center rounded-full", needs ? "size-3 text-[9px] leading-none font-bold text-panel-bg" : "size-2")} style={{ backgroundColor: sectionColor(section) }} role="img" aria-label={words} title={words} data-state={section} data-testid={testId}>
+      <span className={cn("grid shrink-0 place-items-center rounded-full", needs ? "size-3 text-[9px] leading-none font-bold text-panel-bg" : "size-2", className)} style={{ backgroundColor: sectionColor(section) }} role="img" aria-label={words} title={words} data-state={section} data-testid={testId}>
         {needs ? "!" : null}
       </span>
     );
   }
   const n = count > 1 ? <span className="ml-1 tabular-nums">{count}</span> : null;
   return (
-    <span className="shrink-0 rounded-full px-1.5 py-px text-[11px] leading-4 font-medium text-fg" style={{ backgroundColor: `color-mix(in srgb, ${sectionColor(section)} 22%, transparent)` }} data-state={section} data-testid={testId}>
+    <span className={cn("shrink-0 rounded-full px-1.5 py-px text-[11px] leading-4 font-medium text-fg", className)} style={{ backgroundColor: `color-mix(in srgb, ${sectionColor(section)} 22%, transparent)` }} data-state={section} data-testid={testId}>
       {SECTION_WORDS[section]}{n}
     </span>
   );
 }
 
 /** A folded project's most urgent state, and how many chats are in it. */
-export function Rollup({ count, section, testId }: { count: number; section: StatusSection; testId: string }) {
+export function Rollup({ count, section, testId, className }: { count: number; section: StatusSection; testId: string; className?: string }) {
   if (!count) return null;
   return (
-    <span className="inline-flex shrink-0 items-center" data-testid={testId} data-section={section} title={`${count} ${SECTION_WORDS[section].toLowerCase()}`}>
+    <span className={cn("inline-flex shrink-0 items-center", className)} data-testid={testId} data-section={section} title={`${count} ${SECTION_WORDS[section].toLowerCase()}`}>
       <StateBadge section={section} count={count} />
     </span>
   );
@@ -252,4 +257,31 @@ export function WorktreeJobRows({ jobs }: { jobs: WorktreeJobInfo[] }) {
       })}
     </>
   );
+}
+
+/** Which session rows are selected (several at once, for a bulk close), and the row a ⇧-click runs from. This screen's
+ * own transient state: nothing else reads it. */
+export type Selection = { ids: string[]; anchor: string | null };
+export const NO_SELECTION: Selection = { ids: [], anchor: null };
+export type HeldKeys = { meta?: boolean; ctrl?: boolean; shift?: boolean };
+
+/** `state` without the rows no longer listed (`order`); the same object when nothing left. */
+export function keepListed(state: Selection, order: string[]): Selection {
+  const ids = state.ids.filter((id) => order.includes(id));
+  const anchor = state.anchor && order.includes(state.anchor) ? state.anchor : null;
+  return ids.length === state.ids.length && anchor === state.anchor ? state : { ids, anchor };
+}
+
+/** The selection after a click on row `id` with `keys` held, among the rows as listed (`order`): ⌘ or Ctrl toggles the
+ * row, ⇧ takes the run from the anchor to it (either way; without an anchor it toggles as ⌘), a plain click clears. */
+export function selectRows(state: Selection, id: string, keys: HeldKeys, order: string[]): Selection {
+  const listed = keepListed(state, order);
+  if (keys.shift && listed.anchor && order.includes(id)) {
+    const [a, b] = [order.indexOf(listed.anchor), order.indexOf(id)];
+    return { ids: order.slice(Math.min(a, b), Math.max(a, b) + 1), anchor: listed.anchor };
+  }
+  if (keys.meta || keys.ctrl || keys.shift) {
+    return { ids: listed.ids.includes(id) ? listed.ids.filter((other) => other !== id) : [...listed.ids, id], anchor: id };
+  }
+  return NO_SELECTION;
 }
