@@ -1913,6 +1913,13 @@ mod tests {
         );
         assert!(warned.items[0].warning.is_some());
         drop(lock);
+        // Tests run in parallel and spawn git: a child forked meanwhile keeps a copy of the locked
+        // descriptor until it execs. Wait that out instead of reading it as a build.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while recheck(&found.items[0], &mut probe).is_err() && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         recheck(&found.items[0], &mut probe).unwrap();
     }
 
