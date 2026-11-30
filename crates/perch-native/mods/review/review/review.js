@@ -8,7 +8,8 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! workspace's key (`useResourceState`), so every copy of this screen for one workspace shares it. Only
 //! transient UI (an open confirmation, a busy flag of a request this copy is awaiting) is the copy's own.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { cn, DiffView, FileIcon, GitMarker, newId, runCommand, segmentClass, Select, useResourceState, } from "@perch/sdk";
+import { createPortal } from "react-dom";
+import { anchoredPopoverStyle, cn, DiffView, EllipsisIcon, FileIcon, GitMarker, menuItemClass, menuPanel, newId, runCommand, segmentClass, Select, useDismissOnOutsideClick, useResourceState, } from "@perch/sdk";
 /** The narrow layout applies at or under this width of the review itself. */
 const NARROW_WIDTH = 700;
 /** The width of the changes rail beside the diff, at most 60% of the review and never under `RAIL_MIN`. */
@@ -25,8 +26,6 @@ const HIDE_CONTEXT = 3;
 const SPLIT_WIDTH = 1000;
 /** A two-part control of icon segments. */
 const SEGMENTS = "flex shrink-0 items-center overflow-hidden rounded-ui bg-surface-0";
-/** The diff's column holds the toolbar in one row at or over this width (the pickers, then the tools). */
-const TOOLBAR_ROOM = 660;
 /** A hidden rail: laid out over the diff's area, but neither drawn nor reached by the pointer. */
 const RAIL_HIDDEN = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, visibility: "hidden" };
 /** The Compare picker in the rail's header: a title with a chevron, no box. */
@@ -120,6 +119,61 @@ function ArrowButton({ icon, label, disabled, onClick, testId }) {
             size: 16
         })
     }));
+}
+/** The toolbar's … menu: how many files are viewed, and the diff's view toggles. */
+function MoreMenu({ viewed, total, toggles }) {
+    const [open, setOpen] = useState(false);
+    const [style, setStyle] = useState();
+    const anchor = useRef(null);
+    const popover = useRef(null);
+    useDismissOnOutsideClick(open, setOpen, anchor, popover);
+    return (_jsxs(_Fragment, { children: [_jsx("button", {
+                ref: anchor,
+                type: "button",
+                className: cn(ICON_BTN, ICON_TONE[open ? "on" : "default"]),
+                "aria-label": "View options",
+                title: "View options",
+                "aria-haspopup": "menu",
+                "aria-expanded": open,
+                "data-testid": "git-more",
+                onClick: () => { if (!open && anchor.current)
+                    setStyle(anchoredPopoverStyle(anchor.current, { minWidth: 200, align: "right" })); setOpen(!open); },
+                children: _jsx(EllipsisIcon, { size: 14 })
+            }), open && createPortal(_jsxs("div", {
+                ref: popover,
+                role: "menu",
+                "aria-label": "View options",
+                "data-testid": "git-tools",
+                className: cn(menuPanel, "fixed z-[3100] p-1 text-fg"),
+                style: style,
+                children: [
+                    total > 0 && _jsxs("div", {
+                        className: "px-2 pt-1 pb-1.5 text-[0.68rem] text-subtext-0",
+                        "data-testid": "git-viewed-count",
+                        children: [
+                            viewed,
+                            "/",
+                            total,
+                            " viewed"
+                        ]
+                    }),
+                    toggles.map((toggle) => (_jsxs("button", {
+                        type: "button",
+                        role: "menuitemcheckbox",
+                        "aria-checked": toggle.on,
+                        className: menuItemClass(),
+                        onClick: () => toggle.set(!toggle.on),
+                        children: [
+                            _jsx("span", {
+                                className: "w-4 shrink-0 text-accent",
+                                "aria-hidden": "true",
+                                children: toggle.on ? "✓" : ""
+                            }),
+                            toggle.label
+                        ]
+                    }, toggle.label)))
+                ]
+            }), document.body)] }));
 }
 /** A segmented control of icons: one segment is on. */
 function Segmented({ value, options, onChange, label, testId }) {
@@ -345,7 +399,7 @@ export function railWidthFor(width) {
 }
 /** The changed paths, drawn only around the view (a script render of every row of a long change list ran past the
  * native client's render budget): the chunks in view sit between two spacers that hold the rest's height. */
-function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, act, shown }) {
+function ChangesTree({ rows, active, selected, scroller, onScroll, act, shown }) {
     const listRef = useRef(null);
     // Until measured, a short drawer's worth: each row drawn costs the native client's render budget about half a
     // millisecond, so the first draw must not guess tall.
@@ -416,7 +470,7 @@ function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, a
                         row: row,
                         active: active === row.entry.path,
                         checked: selected.has(row.entry.path),
-                        counts: lineCounts.get(row.entry.path),
+                        selecting: selected.size > 0,
                         act: act
                     }, `file:${row.key}`))
             }, first))),
@@ -451,15 +505,17 @@ const DirRow = memo(function DirRow({ row, act }) {
         ]
     }));
 });
-const FileRow = memo(function FileRow({ row, active, checked, counts, act }) {
+// A row's checkbox shows on hover or focus, and on every row once one is ticked; touch screens always show it.
+const QUIET_CHECK = "opacity-0 group-hover/frow:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
+const FileRow = memo(function FileRow({ row, active, checked, selecting, act }) {
     const path = row.entry.path;
     return (_jsxs("div", {
-        className: "flex min-w-0 items-center gap-[0.3rem]",
+        className: "group/frow flex min-w-0 items-center gap-[0.3rem]",
         role: "treeitem",
         "data-change-row": true,
         children: [
             _jsx("input", {
-                className: "shrink-0",
+                className: cn("shrink-0", !selecting && QUIET_CHECK),
                 type: "checkbox",
                 checked: checked,
                 onChange: () => act.current.selectPath(path),
@@ -478,25 +534,6 @@ const FileRow = memo(function FileRow({ row, active, checked, counts, act }) {
                         "data-overflow-title": row.name,
                         children: row.name
                     }),
-                    counts && (_jsxs("span", {
-                        className: "shrink-0 whitespace-nowrap text-[0.66rem] [font-family:var(--font-mono)]",
-                        children: [
-                            counts.added > 0 && _jsxs("span", {
-                                className: "text-green",
-                                children: [
-                                    "+",
-                                    counts.added
-                                ]
-                            }),
-                            counts.removed > 0 && _jsxs("span", {
-                                className: "ml-[0.3rem] text-red",
-                                children: [
-                                    "\u2212",
-                                    counts.removed
-                                ]
-                            })
-                        ]
-                    })),
                     _jsx(GitMarker, { decoration: { entry: row.entry } })
                 ]
             })
@@ -726,7 +763,6 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     // runtime matches those against the window, and its `ResizeObserver` never fires, so the box is read on a timer.
     const rootRef = useRef(null);
     const [narrow, setNarrow] = useState(false);
-    const [roomy, setRoomy] = useState(true);
     const [railWidth, setRailWidth] = useState(RAIL_WIDTH);
     // The diff column's width: what `auto` lays a change out by.
     const [columnWidth, setColumnWidth] = useState(0);
@@ -741,7 +777,6 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             setNarrow(width <= NARROW_WIDTH);
             setRailWidth(railWidthFor(width));
             setColumnWidth(width - (railOpen && width > NARROW_WIDTH ? railWidthFor(width) : 0));
-            setRoomy(width - (railOpen ? railWidthFor(width) : 0) >= TOOLBAR_ROOM);
         };
         read();
         const timer = setInterval(read, 250);
@@ -1179,8 +1214,15 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             ]
         }, comment.id));
     }
+    function openFile(path) {
+        if (!runCommand("file.open", { workspaceId, path }))
+            setLocalActionError(`${path} could not be opened.`);
+    }
     const stepOrder = selectedFile ? railOrder : fileOrder;
-    const activePath = selectedFile ?? topFile;
+    // Until the reader scrolls or steps, the diff's first file is the one at its top.
+    const activePath = selectedFile ?? topFile ?? stepOrder[0];
+    // Open file for the file the reader is on; a deleted one has nothing left to open.
+    const openablePath = activePath && diffFiles.some((file) => filePath(file) === activePath && file.status !== "deleted") ? activePath : undefined;
     const filePosition = activePath ? stepOrder.indexOf(activePath) + 1 : 0;
     function stepTo(by) {
         const next = stepFile(stepOrder, activePath, by);
@@ -1272,38 +1314,24 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                     totalsLabel
                 ]
             })),
-            _jsxs("div", {
+            narrow && _jsx("div", {
                 className: "flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]",
-                children: [
-                    _jsxs("button", {
-                        type: "button",
-                        className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]",
-                        style: narrow ? undefined : { pointerEvents: "none" },
-                        "aria-expanded": changesOpen,
-                        onClick: () => setChangesOpen(!changesOpen),
-                        children: [
-                            _jsx("span", {
-                                className: "text-[0.6rem] text-subtext-0",
-                                style: narrow ? undefined : { display: "none" },
-                                "aria-hidden": "true",
-                                children: changesOpen ? "▾" : "▸"
-                            }),
-                            _jsx("strong", { children: changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes" })
-                        ]
-                    }),
-                    _jsxs("label", {
-                        className: "inline-flex items-center gap-[0.3rem] text-[0.68rem] whitespace-nowrap text-subtext-0",
-                        children: [
-                            _jsx("input", {
-                                type: "checkbox",
-                                checked: changedFiles.length > 0 && selectedCount === changedFiles.length,
-                                onChange: (event) => selectAllPaths(event.target.checked),
-                                "aria-label": "Select all changed paths"
-                            }),
-                            "All"
-                        ]
-                    })
-                ]
+                children: _jsxs("button", {
+                    type: "button",
+                    className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]",
+                    style: narrow ? undefined : { pointerEvents: "none" },
+                    "aria-expanded": changesOpen,
+                    onClick: () => setChangesOpen(!changesOpen),
+                    children: [
+                        _jsx("span", {
+                            className: "text-[0.6rem] text-subtext-0",
+                            style: narrow ? undefined : { display: "none" },
+                            "aria-hidden": "true",
+                            children: changesOpen ? "▾" : "▸"
+                        }),
+                        _jsx("strong", { children: changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes" })
+                    ]
+                })
             }),
             _jsxs("div", {
                 className: "flex min-h-0 flex-1 flex-col",
@@ -1356,7 +1384,6 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                 rows: treeShown,
                                 active: activeFile ?? reveal?.path,
                                 selected: selectedPaths,
-                                lineCounts: lineCounts,
                                 scroller: treeRef,
                                 onScroll: treeScrolled,
                                 act: treeAct,
@@ -1378,6 +1405,19 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                             _jsxs("div", {
                                 className: "flex items-center gap-[0.2rem]",
                                 children: [
+                                    _jsxs("label", {
+                                        className: "mr-auto inline-flex min-w-0 items-center gap-[0.35rem] overflow-hidden text-[0.68rem] whitespace-nowrap text-subtext-0",
+                                        children: [
+                                            _jsx("input", {
+                                                type: "checkbox",
+                                                className: "shrink-0",
+                                                checked: changedFiles.length > 0 && selectedCount === changedFiles.length,
+                                                onChange: (event) => selectAllPaths(event.target.checked),
+                                                "aria-label": "Select all changed paths"
+                                            }),
+                                            selectedCount > 0 ? `${selectedCount} selected` : changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes"
+                                        ]
+                                    }),
                                     _jsx(IconButton, {
                                         icon: "stage",
                                         label: "Stage selected",
@@ -1397,13 +1437,6 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                         testId: "git-discard-preview",
                                         disabled: selectedCount === 0,
                                         onClick: () => requestDiscard("worktree")
-                                    }),
-                                    selectedCount > 0 && _jsxs("span", {
-                                        className: "ml-auto text-[0.68rem] text-subtext-0",
-                                        children: [
-                                            selectedCount,
-                                            " selected"
-                                        ]
                                     })
                                 ]
                             }),
@@ -1491,7 +1524,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         onClick: () => stepTo(1)
                     })
                 ]
-            }), (!narrow || preset === "lastAgentTurn") && _jsx("label", {
+            }), preset === "lastAgentTurn" && _jsx("label", {
                 className: `${TB_FIELD} shrink-0`,
                 title: "Whose last agent turn the comparison uses",
                 children: _jsx(Select, {
@@ -1507,7 +1540,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         { value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))
                     ]
                 })
-            }), _jsx("label", {
+            }), (narrow || !railOpen) && _jsx("label", {
                 className: `${TB_FIELD} min-w-[8rem] flex-1`,
                 title: "File",
                 children: _jsx(Select, {
@@ -1558,37 +1591,18 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     // view draws at, so near 1000 px or mid-resize the segment can briefly name the other layout. The view reporting the
     // layout it drew would close that.
     const shownLayout = diffLayout === "auto" ? (columnWidth >= SPLIT_WIDTH ? "split" : "unified") : diffLayout;
-    const toolbarTools = (_jsxs(_Fragment, { children: [diffFiles.length > 0 && _jsxs("span", {
-                className: "shrink-0 text-[0.68rem] text-subtext-0",
-                "data-testid": "git-viewed-count",
-                children: [
-                    viewedPaths.length,
-                    "/",
-                    diffFiles.length,
-                    " viewed"
-                ]
-            }), _jsxs("div", {
-                className: "flex shrink-0 items-center gap-[0.15rem]",
-                "data-testid": "git-tools",
-                children: [
-                    _jsx(IconButton, {
-                        icon: "untracked",
-                        label: "Untracked files",
-                        pressed: includeUntracked,
-                        onClick: () => setIncludeUntracked(!includeUntracked)
-                    }),
-                    _jsx(IconButton, {
-                        icon: "wrap",
-                        label: "Wrap lines",
-                        pressed: wrapLines,
-                        onClick: () => setWrapLines(!wrapLines)
-                    }),
-                    _jsx(IconButton, {
-                        icon: "whitespace",
-                        label: "Ignore whitespace",
-                        pressed: ignoreWhitespace,
-                        onClick: () => setIgnoreWhitespace(!ignoreWhitespace)
-                    })
+    const toolbarTools = (_jsxs(_Fragment, { children: [openablePath && _jsx(IconButton, {
+                icon: "openTab",
+                label: "Open file",
+                testId: "git-toolbar-open-file",
+                onClick: () => openFile(openablePath)
+            }), _jsx(MoreMenu, {
+                viewed: viewedPaths.length,
+                total: diffFiles.length,
+                toggles: [
+                    { label: "Untracked files", on: includeUntracked, set: setIncludeUntracked },
+                    { label: "Wrap lines", on: wrapLines, set: setWrapLines },
+                    { label: "Ignore whitespace", on: ignoreWhitespace, set: setIgnoreWhitespace },
                 ]
             }), _jsxs("div", {
                 className: "flex shrink-0 items-center gap-3",
@@ -1621,16 +1635,16 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             toolbarTools
         ]
     })) : (_jsxs("div", {
-        className: cn(HEAD_ROW, `flex shrink-0 gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.55rem] ${roomy ? "items-center" : "flex-col items-stretch"}`),
+        className: cn(HEAD_ROW, "flex shrink-0 flex-wrap items-center gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.55rem] [border-bottom:1px_solid_var(--git-border)]"),
         style: railOpen ? undefined : { paddingLeft: TOGGLE_INSET },
         "data-testid": "git-toolbar",
         children: [
             _jsx("div", {
-                className: `flex min-w-0 items-center gap-x-[0.4rem] gap-y-[0.3rem] ${compareOpen ? "flex-wrap" : ""} ${roomy ? "flex-1" : ""}`,
+                className: `flex min-w-0 flex-1 items-center gap-x-[0.4rem] gap-y-[0.3rem] ${compareOpen ? "flex-wrap" : ""}`,
                 children: toolbarPickers
             }),
             _jsx("div", {
-                className: `flex shrink-0 items-center gap-[0.4rem] `,
+                className: "ml-auto flex shrink-0 items-center gap-[0.4rem]",
                 children: toolbarTools
             })
         ]
@@ -1797,8 +1811,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                             // store would let one gap open alone.
                                             onShowAllLines: showAllLines ? undefined : () => setContextLines(ALL_LINES),
                                             onTopFile: setTopFile,
-                                            onOpenFile: (path) => { if (!runCommand("file.open", { workspaceId, path }))
-                                                setLocalActionError(`${path} could not be opened.`); },
+                                            onOpenFile: openFile,
                                             onEditComment: beginEdit,
                                             onEditBody: setEditingBody,
                                             onSaveEdit: saveEdit,

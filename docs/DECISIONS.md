@@ -34,6 +34,19 @@ differ from the web reference on purpose.
   source's one-file-at-a-time diff are not taken.
 - Kept: Perch's Git letters in the tree, staging and commit, comments and Context Bridge, the project tree, the system
   UI font and 22 px Files rows (2026-10-25).
+- **Second pass the same day: closer to OpenCode's structure.**
+  - **Toolbar.** The toolbar is one row. ← → and the position are at its start. At its end are Open file, a … menu and
+    the two segmented controls. The … menu holds Untracked files, Wrap lines, Ignore whitespace and the viewed count.
+  - **Pickers.** The turn picker shows only for Last agent turn. The file picker shows only with the rail shut, because
+    with the rail open its tree picks the file.
+  - **Rail.** The rail is quiet. Its count and select-all sit in the staging bar, not at its top. Row checkboxes show on
+    hover or once one is ticked. Rows carry no `+N −M`.
+  - **File headers.** File headers are flat: the letter, the icon, the name, the dimmed folder and `+N −M`, then quiet
+    icons for Ask agent, Open file and Viewed. Pressing the name folds the file.
+  - **Gutter.** The number column fits each file's own numbers. The comment ＋ stands in for the number on hover.
+  - **Branch row.** The branch row stays while the owner weighs a comparison with Codex
+    (`plans/reports/xia-261130-1352-codex-changes-view.md`).
+  - Amends 2026-10-25 (staging checkboxes always shown).
 
 ## 2026-11-28 — Program-printed file links, mod-run programs and the iOS spike (owner delegated)
 

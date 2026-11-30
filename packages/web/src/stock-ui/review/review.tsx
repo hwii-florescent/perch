@@ -6,15 +6,21 @@
 //! workspace's key (`useResourceState`), so every copy of this screen for one workspace shares it. Only
 //! transient UI (an open confirmation, a busy flag of a request this copy is awaiting) is the copy's own.
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import {
+  anchoredPopoverStyle,
   cn,
   DiffView,
+  EllipsisIcon,
   FileIcon,
   GitMarker,
+  menuItemClass,
+  menuPanel,
   newId,
   runCommand,
   segmentClass,
   Select,
+  useDismissOnOutsideClick,
   useResourceState,
   type AgentTurnSummary,
   type ContextSource,
@@ -49,8 +55,6 @@ const HIDE_CONTEXT = 3;
 const SPLIT_WIDTH = 1000;
 /** A two-part control of icon segments. */
 const SEGMENTS = "flex shrink-0 items-center overflow-hidden rounded-ui bg-surface-0";
-/** The diff's column holds the toolbar in one row at or over this width (the pickers, then the tools). */
-const TOOLBAR_ROOM = 660;
 /** A hidden rail: laid out over the diff's area, but neither drawn nor reached by the pointer. */
 const RAIL_HIDDEN: CSSProperties = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, visibility: "hidden" };
 /** The Compare picker in the rail's header: a title with a chevron, no box. */
@@ -121,6 +125,35 @@ function ArrowButton({ icon, label, disabled, onClick, testId }: { icon: "previo
     <button type="button" className="inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-ui bg-transparent text-subtext-0 disabled:cursor-not-allowed! disabled:opacity-40 [&:hover:not(:disabled)]:bg-surface-1 [&:hover:not(:disabled)]:text-fg" aria-label={label} title={label} disabled={disabled} onClick={onClick} data-testid={testId}>
       <Glyph icon={icon} size={16} />
     </button>
+  );
+}
+
+/** The toolbar's … menu: how many files are viewed, and the diff's view toggles. */
+function MoreMenu({ viewed, total, toggles }: { viewed: number; total: number; toggles: Array<{ label: string; on: boolean; set: (on: boolean) => void }> }) {
+  const [open, setOpen] = useState(false);
+  const [style, setStyle] = useState<CSSProperties>();
+  const anchor = useRef<HTMLButtonElement | null>(null);
+  const popover = useRef<HTMLDivElement | null>(null);
+  useDismissOnOutsideClick(open, setOpen, anchor, popover);
+  return (
+    <>
+      <button ref={anchor} type="button" className={cn(ICON_BTN, ICON_TONE[open ? "on" : "default"])} aria-label="View options" title="View options" aria-haspopup="menu" aria-expanded={open} data-testid="git-more"
+        onClick={() => { if (!open && anchor.current) setStyle(anchoredPopoverStyle(anchor.current, { minWidth: 200, align: "right" })); setOpen(!open); }}>
+        <EllipsisIcon size={14} />
+      </button>
+      {open && createPortal(
+        <div ref={popover} role="menu" aria-label="View options" data-testid="git-tools" className={cn(menuPanel, "fixed z-[3100] p-1 text-fg")} style={style}>
+          {total > 0 && <div className="px-2 pt-1 pb-1.5 text-[0.68rem] text-subtext-0" data-testid="git-viewed-count">{viewed}/{total} viewed</div>}
+          {toggles.map((toggle) => (
+            <button key={toggle.label} type="button" role="menuitemcheckbox" aria-checked={toggle.on} className={menuItemClass()} onClick={() => toggle.set(!toggle.on)}>
+              <span className="w-4 shrink-0 text-accent" aria-hidden="true">{toggle.on ? "✓" : ""}</span>
+              {toggle.label}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 
@@ -414,11 +447,10 @@ export function railWidthFor(width: number): number {
 
 /** The changed paths, drawn only around the view (a script render of every row of a long change list ran past the
  * native client's render budget): the chunks in view sit between two spacers that hold the rest's height. */
-function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, act, shown }: {
+function ChangesTree({ rows, active, selected, scroller, onScroll, act, shown }: {
   rows: TreeRow[];
   active: string | undefined;
   selected: Set<string>;
-  lineCounts: Map<string, LineCount>;
   scroller: RefObject<HTMLDivElement | null>;
   onScroll: RefObject<(() => void) | null>;
   act: RefObject<TreeAct>;
@@ -478,7 +510,7 @@ function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, a
         <div key={first} className="flex min-w-0 flex-col">
           {rows.slice(first, Math.min(end, first + TREE_CHUNK)).map((row) => row.kind === "dir"
             ? <DirRow key={`dir:${row.key}`} row={row} act={act} />
-            : <FileRow key={`file:${row.key}`} row={row} active={active === row.entry.path} checked={selected.has(row.entry.path)} counts={lineCounts.get(row.entry.path)} act={act} />)}
+            : <FileRow key={`file:${row.key}`} row={row} active={active === row.entry.path} checked={selected.has(row.entry.path)} selecting={selected.size > 0} act={act} />)}
         </div>
       ))}
       <div aria-hidden style={{ height: spacer(end, rows.length) }} />
@@ -504,11 +536,13 @@ const DirRow = memo(function DirRow({ row, act }: { row: Extract<TreeRow, { kind
   );
 });
 
-const FileRow = memo(function FileRow({ row, active, checked, counts, act }: { row: Extract<TreeRow, { kind: "file" }>; active: boolean; checked: boolean; counts: LineCount | undefined; act: RefObject<TreeAct> }) {
+// A row's checkbox shows on hover or focus, and on every row once one is ticked; touch screens always show it.
+const QUIET_CHECK = "opacity-0 group-hover/frow:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
+const FileRow = memo(function FileRow({ row, active, checked, selecting, act }: { row: Extract<TreeRow, { kind: "file" }>; active: boolean; checked: boolean; selecting: boolean; act: RefObject<TreeAct> }) {
   const path = row.entry.path;
   return (
-    <div className="flex min-w-0 items-center gap-[0.3rem]" role="treeitem" data-change-row>
-      <input className="shrink-0" type="checkbox" checked={checked} onChange={() => act.current.selectPath(path)} aria-label={`Select ${path}`} />
+    <div className="group/frow flex min-w-0 items-center gap-[0.3rem]" role="treeitem" data-change-row>
+      <input className={cn("shrink-0", !selecting && QUIET_CHECK)} type="checkbox" checked={checked} onChange={() => act.current.selectPath(path)} aria-label={`Select ${path}`} />
       <button
         type="button"
         className={`${PATH_BUTTON} ${active ? PATH_BUTTON_ACTIVE : PATH_BUTTON_IDLE}`}
@@ -518,12 +552,6 @@ const FileRow = memo(function FileRow({ row, active, checked, counts, act }: { r
       >
         <FileIcon name={row.name} />
         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap" data-overflow-title={row.name}>{row.name}</span>
-        {counts && (
-          <span className="shrink-0 whitespace-nowrap text-[0.66rem] [font-family:var(--font-mono)]">
-            {counts.added > 0 && <span className="text-green">+{counts.added}</span>}
-            {counts.removed > 0 && <span className="ml-[0.3rem] text-red">−{counts.removed}</span>}
-          </span>
-        )}
         <GitMarker decoration={{ entry: row.entry }} />
       </button>
     </div>
@@ -736,7 +764,6 @@ export function WorkspaceGitReview({
   // runtime matches those against the window, and its `ResizeObserver` never fires, so the box is read on a timer.
   const rootRef = useRef<HTMLElement | null>(null);
   const [narrow, setNarrow] = useState(false);
-  const [roomy, setRoomy] = useState(true);
   const [railWidth, setRailWidth] = useState(RAIL_WIDTH);
   // The diff column's width: what `auto` lays a change out by.
   const [columnWidth, setColumnWidth] = useState(0);
@@ -750,7 +777,6 @@ export function WorkspaceGitReview({
       setNarrow(width <= NARROW_WIDTH);
       setRailWidth(railWidthFor(width));
       setColumnWidth(width - (railOpen && width > NARROW_WIDTH ? railWidthFor(width) : 0));
-      setRoomy(width - (railOpen ? railWidthFor(width) : 0) >= TOOLBAR_ROOM);
     };
     read();
     const timer = setInterval(read, 250);
@@ -1148,8 +1174,14 @@ export function WorkspaceGitReview({
     );
   }
 
+  function openFile(path: string) {
+    if (!runCommand("file.open", { workspaceId, path })) setLocalActionError(`${path} could not be opened.`);
+  }
   const stepOrder = selectedFile ? railOrder : fileOrder;
-  const activePath = selectedFile ?? topFile;
+  // Until the reader scrolls or steps, the diff's first file is the one at its top.
+  const activePath = selectedFile ?? topFile ?? stepOrder[0];
+  // Open file for the file the reader is on; a deleted one has nothing left to open.
+  const openablePath = activePath && diffFiles.some((file) => filePath(file) === activePath && file.status !== "deleted") ? activePath : undefined;
   const filePosition = activePath ? stepOrder.indexOf(activePath) + 1 : 0;
   function stepTo(by: 1 | -1) {
     const next = stepFile(stepOrder, activePath, by);
@@ -1199,7 +1231,7 @@ export function WorkspaceGitReview({
           {totalsLabel}
         </div>
       )}
-      <div className="flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]">
+      {narrow && <div className="flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]">
         <button
           type="button"
           className="flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]" style={narrow ? undefined : { pointerEvents: "none" }}
@@ -1209,16 +1241,7 @@ export function WorkspaceGitReview({
           <span className="text-[0.6rem] text-subtext-0" style={narrow ? undefined : { display: "none" }} aria-hidden="true">{changesOpen ? "▾" : "▸"}</span>
           <strong>{changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes"}</strong>
         </button>
-        <label className="inline-flex items-center gap-[0.3rem] text-[0.68rem] whitespace-nowrap text-subtext-0">
-          <input
-            type="checkbox"
-            checked={changedFiles.length > 0 && selectedCount === changedFiles.length}
-            onChange={(event) => selectAllPaths(event.target.checked)}
-            aria-label="Select all changed paths"
-          />
-          All
-        </label>
-      </div>
+      </div>}
 
       <div className="flex min-h-0 flex-1 flex-col" style={narrow && !changesOpen ? { display: "none" } : undefined} data-open={changesOpen}>
         {statusState === "loading" && <div className={STATUS_NOTE} role="status">Reading Git status…</div>}
@@ -1238,7 +1261,6 @@ export function WorkspaceGitReview({
             rows={treeShown}
             active={activeFile ?? reveal?.path}
             selected={selectedPaths}
-            lineCounts={lineCounts}
             scroller={treeRef}
             onScroll={treeScrolled}
             act={treeAct}
@@ -1250,10 +1272,19 @@ export function WorkspaceGitReview({
 
         <div className="flex flex-col gap-[0.35rem] p-[0.5rem] [border-top:1px_solid_var(--git-border)]">
           <div className="flex items-center gap-[0.2rem]">
+            <label className="mr-auto inline-flex min-w-0 items-center gap-[0.35rem] overflow-hidden text-[0.68rem] whitespace-nowrap text-subtext-0">
+              <input
+                type="checkbox"
+                className="shrink-0"
+                checked={changedFiles.length > 0 && selectedCount === changedFiles.length}
+                onChange={(event) => selectAllPaths(event.target.checked)}
+                aria-label="Select all changed paths"
+              />
+              {selectedCount > 0 ? `${selectedCount} selected` : changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes"}
+            </label>
             <IconButton icon="stage" label="Stage selected" disabled={selectedCount === 0} onClick={() => actions.stage([...selectedPaths])} />
             <IconButton icon="unstage" label="Unstage" disabled={selectedCount === 0} onClick={() => actions.unstage([...selectedPaths])} />
             <IconButton icon="discard" label="Discard selected" tone="danger" testId="git-discard-preview" disabled={selectedCount === 0} onClick={() => requestDiscard("worktree")} />
-            {selectedCount > 0 && <span className="ml-auto text-[0.68rem] text-subtext-0">{selectedCount} selected</span>}
           </div>
           <div className="flex items-center gap-[0.3rem]">
             <input className={`${TB_INPUT} min-w-0 flex-1`} aria-label="Commit staged changes" value={commitMessage} onChange={(event) => setCommitMessage(event.target.value)} placeholder="Describe the change" />
@@ -1288,14 +1319,15 @@ export function WorkspaceGitReview({
         <ArrowButton icon="previous" label="Previous file" testId="git-file-previous" disabled={stepOrder.length === 0} onClick={() => stepTo(-1)} />
         <ArrowButton icon="next" label="Next file" testId="git-file-next" disabled={stepOrder.length === 0} onClick={() => stepTo(1)} />
       </div>
-      {(!narrow || preset === "lastAgentTurn") && <label className={`${TB_FIELD} shrink-0`} title="Whose last agent turn the comparison uses">
+      {preset === "lastAgentTurn" && <label className={`${TB_FIELD} shrink-0`} title="Whose last agent turn the comparison uses">
         <Select className={TB_INPUT} testId="git-turn-session" ariaLabel="Turn session" value={agentSessionId ?? ""} onChange={(value) => {
           chooseTarget("workingTree");
           actions.selectAgentSession(value || undefined);
         }}
           options={[{ value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
       </label>}
-      <label className={`${TB_FIELD} min-w-[8rem] flex-1`} title="File">
+      {/* With the rail beside the diff its tree picks the file. */}
+      {(narrow || !railOpen) && <label className={`${TB_FIELD} min-w-[8rem] flex-1`} title="File">
         <Select
           className={`${TB_INPUT} min-w-0 flex-1`}
           ariaLabel="Diff file"
@@ -1304,7 +1336,7 @@ export function WorkspaceGitReview({
           onChange={(value) => { setActiveFile(value || undefined); setSelection(null); }}
           options={[{ value: "", label: allFilesLabel(diffFiles.length, changedFiles.length, target.kind) }, ...diffFiles.map((file) => { const path = filePath(file); return { value: path, label: `${file.status} · ${path}` }; })]}
         />
-      </label>
+      </label>}
       {compareOpen && (
         <>
           <label className={TB_FIELD} title="Base">
@@ -1324,12 +1356,12 @@ export function WorkspaceGitReview({
   const shownLayout: "unified" | "split" = diffLayout === "auto" ? (columnWidth >= SPLIT_WIDTH ? "split" : "unified") : diffLayout;
   const toolbarTools = (
     <>
-      {diffFiles.length > 0 && <span className="shrink-0 text-[0.68rem] text-subtext-0" data-testid="git-viewed-count">{viewedPaths.length}/{diffFiles.length} viewed</span>}
-      <div className="flex shrink-0 items-center gap-[0.15rem]" data-testid="git-tools">
-        <IconButton icon="untracked" label="Untracked files" pressed={includeUntracked} onClick={() => setIncludeUntracked(!includeUntracked)} />
-        <IconButton icon="wrap" label="Wrap lines" pressed={wrapLines} onClick={() => setWrapLines(!wrapLines)} />
-        <IconButton icon="whitespace" label="Ignore whitespace" pressed={ignoreWhitespace} onClick={() => setIgnoreWhitespace(!ignoreWhitespace)} />
-      </div>
+      {openablePath && <IconButton icon="openTab" label="Open file" testId="git-toolbar-open-file" onClick={() => openFile(openablePath)} />}
+      <MoreMenu viewed={viewedPaths.length} total={diffFiles.length} toggles={[
+        { label: "Untracked files", on: includeUntracked, set: setIncludeUntracked },
+        { label: "Wrap lines", on: wrapLines, set: setWrapLines },
+        { label: "Ignore whitespace", on: ignoreWhitespace, set: setIgnoreWhitespace },
+      ]} />
       <div className="flex shrink-0 items-center gap-3">
         <Segmented label="Unchanged lines" testId="git-context-lines" value={showAllLines ? "all" : "changed"} onChange={(value) => setContextLines(value === "all" ? ALL_LINES : HIDE_CONTEXT)}
           options={[{ value: "changed", icon: "changedLines", label: "Hide unchanged lines" }, { value: "all", icon: "allLines", label: "Show all lines" }]} />
@@ -1344,9 +1376,9 @@ export function WorkspaceGitReview({
       {toolbarTools}
     </div>
   ) : (
-    <div className={cn(HEAD_ROW, `flex shrink-0 gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.55rem] ${roomy ? "items-center" : "flex-col items-stretch"}`)} style={railOpen ? undefined : { paddingLeft: TOGGLE_INSET }} data-testid="git-toolbar">
-      <div className={`flex min-w-0 items-center gap-x-[0.4rem] gap-y-[0.3rem] ${compareOpen ? "flex-wrap" : ""} ${roomy ? "flex-1" : ""}`}>{toolbarPickers}</div>
-      <div className={`flex shrink-0 items-center gap-[0.4rem] `}>{toolbarTools}</div>
+    <div className={cn(HEAD_ROW, "flex shrink-0 flex-wrap items-center gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.55rem] [border-bottom:1px_solid_var(--git-border)]")} style={railOpen ? undefined : { paddingLeft: TOGGLE_INSET }} data-testid="git-toolbar">
+      <div className={`flex min-w-0 flex-1 items-center gap-x-[0.4rem] gap-y-[0.3rem] ${compareOpen ? "flex-wrap" : ""}`}>{toolbarPickers}</div>
+      <div className="ml-auto flex shrink-0 items-center gap-[0.4rem]">{toolbarTools}</div>
     </div>
   );
 
@@ -1436,7 +1468,7 @@ export function WorkspaceGitReview({
                   // store would let one gap open alone.
                   onShowAllLines={showAllLines ? undefined : () => setContextLines(ALL_LINES)}
                   onTopFile={setTopFile}
-                  onOpenFile={(path) => { if (!runCommand("file.open", { workspaceId, path })) setLocalActionError(`${path} could not be opened.`); }}
+                  onOpenFile={openFile}
                   onEditComment={beginEdit}
                   onEditBody={setEditingBody}
                   onSaveEdit={saveEdit}

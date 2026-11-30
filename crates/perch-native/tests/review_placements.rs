@@ -75,8 +75,7 @@ fn main() {
                 "git-diff-target",
                 "git-turn-session",
                 "git-diff-file-select",
-                "git-viewed-count",
-                "git-tools",
+                "git-more",
             ];
             for group in [&header[..], &toolbar[..]] {
                 let present: Vec<(&str, Bounds<Pixels>)> = group
@@ -136,24 +135,13 @@ fn main() {
                 }
             }
 
-            // The tools sit beside the pickers when the diff's column is wide enough, under them when it is not. (The
-            // Compare picker sits in the rail's header while the rail is beside the diff: the file picker leads the
-            // toolbar's pickers.)
-            if let (Some(target), Some(tools)) = (at("git-diff-file-select"), at("git-tools")) {
-                let column = width
-                    - if state.starts_with("drawer-") {
-                        0.
-                    } else {
-                        272.
-                    };
-                let beside = (f(tools.top()) - f(target.top())).abs() < 6.;
-                let narrow = width <= 700.;
-                if !narrow {
-                    assert_eq!(
-                        beside,
-                        column >= 660.,
-                        "{label}: the tools are {} the pickers in a column of {column} px",
-                        if beside { "beside" } else { "under" }
+            // Beside the diff, the toolbar is one row: the file arrows at its start, the line and layout controls at
+            // its end.
+            if let (Some(arrows), Some(tools)) = (at("git-file-next"), at("git-context-lines")) {
+                if width > 700. {
+                    assert!(
+                        (f(tools.top()) - f(arrows.top())).abs() < 6.,
+                        "{label}: the toolbar's controls share one row ({arrows:?}, {tools:?})"
                     );
                 }
             }

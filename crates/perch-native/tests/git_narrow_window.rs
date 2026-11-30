@@ -246,10 +246,12 @@ fn scenario(rig: &mut Rig) {
         edge,
         (edge.0 + f32::from(root.size.width) - 300., edge.1),
     );
+    // Narrow, and laid out for it (the review reads its width on a timer): the file picker shows with the rail away.
     h.wait("the narrow screen", |h| {
-        records(h)
-            .iter()
+        let all = records(h);
+        all.iter()
             .any(|r| r.name == "review-root" && r.bounds.size.width < px(320.))
+            && all.iter().any(|r| r.name.ends_with("git-diff-file-select"))
     });
     shot(&mut h, "narrow");
 
@@ -355,7 +357,8 @@ fn scenario(rig: &mut Rig) {
         pixels
     };
     let left = f32::from(long_line.left());
-    let (gutter, code) = ((left, left + 44.), (left + 80., left + 280.));
+    // The number column fits the file's own numbers (about 30 px for two digits): the strip stays inside it.
+    let (gutter, code) = ((left, left + 28.), (left + 80., left + 280.));
     let before = frame(&mut h);
     let over = records(&mut h)
         .into_iter()

@@ -131,75 +131,75 @@
     },
     {
       "state": "review/tab-1400/dark",
-      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/tab-1400/light",
-      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/tab-2000/dark",
-      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/tab-2000/light",
-      "reason": "From 1000 px the native diff draws a change side by side (diff/element.rs SPLIT_WIDTH, the Auto layout) where the web has unified rows only, so the diff body differs (a changed file's second header and its lines sit lower, the tinted rows are paired, one row is merged); the header and toolbar boxes match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/comment-thread/dark",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/comment-thread/light",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/diff/dark",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/diff/light",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/drawer-300/dark",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/drawer-300/light",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/drawer-420/dark",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/drawer-420/light",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/drawer-600/dark",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/drawer-600/light",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/selection/dark",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/selection/light",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/tab-900/dark",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "review/tab-900/light",
-      "reason": "Native app only, 2026-11-30: the native diff's file header also carries the status letter, file icon, +N −M and Open file, so it is 3 px taller, and \"N unmodified lines\" rows (native only) sit before and between hunks, so the hunks and lines below sit lower; the toolbar, rail and pickers match."
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     },
     {
       "state": "sidebar/by-project/dark",
@@ -216,6 +216,14 @@
     {
       "state": "sidebar/needs-you/light",
       "reason": "Native app only, 2026-11-30: with the \"…\" drawn over the row's end, the active lead row's title is 8 px wider natively (one more letter before the ellipsis); every other element matches."
+    },
+    {
+      "state": "review/empty/dark",
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
+    },
+    {
+      "state": "review/empty/light",
+      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The toolbar is one row (the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn and the file picker only with the rail shut). The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     }
   ]
 }
