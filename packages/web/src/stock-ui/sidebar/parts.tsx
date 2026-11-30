@@ -258,3 +258,30 @@ export function WorktreeJobRows({ jobs }: { jobs: WorktreeJobInfo[] }) {
     </>
   );
 }
+
+/** Which session rows are selected (several at once, for a bulk close), and the row a ⇧-click runs from. This screen's
+ * own transient state: nothing else reads it. */
+export type Selection = { ids: string[]; anchor: string | null };
+export const NO_SELECTION: Selection = { ids: [], anchor: null };
+export type HeldKeys = { meta?: boolean; ctrl?: boolean; shift?: boolean };
+
+/** `state` without the rows no longer listed (`order`); the same object when nothing left. */
+export function keepListed(state: Selection, order: string[]): Selection {
+  const ids = state.ids.filter((id) => order.includes(id));
+  const anchor = state.anchor && order.includes(state.anchor) ? state.anchor : null;
+  return ids.length === state.ids.length && anchor === state.anchor ? state : { ids, anchor };
+}
+
+/** The selection after a click on row `id` with `keys` held, among the rows as listed (`order`): ⌘ or Ctrl toggles the
+ * row, ⇧ takes the run from the anchor to it (either way; without an anchor it toggles as ⌘), a plain click clears. */
+export function selectRows(state: Selection, id: string, keys: HeldKeys, order: string[]): Selection {
+  const listed = keepListed(state, order);
+  if (keys.shift && listed.anchor && order.includes(id)) {
+    const [a, b] = [order.indexOf(listed.anchor), order.indexOf(id)];
+    return { ids: order.slice(Math.min(a, b), Math.max(a, b) + 1), anchor: listed.anchor };
+  }
+  if (keys.meta || keys.ctrl || keys.shift) {
+    return { ids: listed.ids.includes(id) ? listed.ids.filter((other) => other !== id) : [...listed.ids, id], anchor: id };
+  }
+  return NO_SELECTION;
+}

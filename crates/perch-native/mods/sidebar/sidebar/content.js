@@ -1,14 +1,14 @@
 // content.tsx of Perch's stock screen "stock:sidebar", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 //! The sidebar's body, part of the stock screen `stock:sidebar`: the host chip (only once there is more than this
-//! machine), New session, then the active host's projects (`WorkspaceOverview`) or, for a host without projects,
+//! machine), New session, Search sessions (the Navigator), then the active host's projects (`WorkspaceOverview`) or, for a host without projects,
 //! its sessions by folder (`FolderList`). The phone's switcher shows this same body (`compact`: no drag, no key
 //! hint; `onNavigate` once something is chosen, so the panel can close).
 import { useState } from "react";
-import { cn, keyLabel, runCommand, useHosts } from "@perch/sdk";
+import { cn, keyLabel, runCommand, shortcutLabel, useHosts } from "@perch/sdk";
 import { FolderList } from "./folders.js";
 import { HostChip, HostSwitcherPopover } from "./hosts.js";
-import { PlusIcon } from "./icons.js";
+import { PlusIcon, SearchIcon } from "./icons.js";
 import { FOCUS } from "./parts.js";
 import { WorkspaceOverview } from "./overview.js";
 /** A top action row (New session): 28 px, faint until hovered, no fill at rest; its key shows only on hover or focus. */
@@ -37,23 +37,39 @@ export function SidebarContent({ compact = false, onNavigate, onManageHosts }) {
                             })
                         ]
                     })),
-                    _jsx("div", {
+                    _jsxs("div", {
                         className: "flex shrink-0 flex-col items-stretch px-[3px]",
-                        children: _jsxs("button", {
-                            type: "button",
-                            className: ACTION_ROW,
-                            "data-testid": `new-session-${hosts.activeId}`,
-                            disabled: !hosts.canCreate,
-                            onClick: () => { runCommand("sessions.new"); onNavigate?.(); },
-                            children: [
-                                _jsx(PlusIcon, { className: "shrink-0 text-subtext-0" }),
-                                "New session",
-                                !compact && _jsx("span", {
-                                    className: KEYCAP,
-                                    children: keyLabel("cmd+shift+t")
-                                })
-                            ]
-                        })
+                        children: [
+                            _jsxs("button", {
+                                type: "button",
+                                className: ACTION_ROW,
+                                "data-testid": `new-session-${hosts.activeId}`,
+                                disabled: !hosts.canCreate,
+                                onClick: () => { runCommand("sessions.new"); onNavigate?.(); },
+                                children: [
+                                    _jsx(PlusIcon, { className: "shrink-0 text-subtext-0" }),
+                                    "New session",
+                                    !compact && _jsx("span", {
+                                        className: KEYCAP,
+                                        children: keyLabel("cmd+shift+t")
+                                    })
+                                ]
+                            }),
+                            _jsxs("button", {
+                                type: "button",
+                                className: ACTION_ROW,
+                                "data-testid": "sidebar-search-sessions",
+                                onClick: () => { runCommand("app.palette"); onNavigate?.(); },
+                                children: [
+                                    _jsx(SearchIcon, { className: "shrink-0 text-subtext-0" }),
+                                    "Search sessions",
+                                    !compact && _jsx("span", {
+                                        className: KEYCAP,
+                                        children: shortcutLabel("global.navigator") ?? ""
+                                    })
+                                ]
+                            })
+                        ]
                     }),
                     hosts.workspaces ? _jsx(WorkspaceOverview, {
                         compact: compact,

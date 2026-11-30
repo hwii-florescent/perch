@@ -14,7 +14,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { beginReorderDrag, buttonClass, cn, ConfirmDialog, Dialog, FolderBrowser, ghostButton, InstructionsDialog, MemoryDialog, nestSessions, NewSessionMenu, pickFolder, rowActionClass, runCommand, segmentClass, Select, SessionDot, SessionMenu, startSession, tip, useAddProject, useAddProjectRequest, useHosts, useNavigation, WorktreeMenu, } from "@perch/sdk";
 import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons.js";
-import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag, SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
+import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag, keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
 // Glyph buttons at the end of a row.
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
 const SESSION_MENU = rowActionClass({ reveal: "session" });
@@ -89,6 +89,27 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     // Folded projects hide their workspaces and sessions (per viewer).
     const [collapsed, setCollapsed] = useState(() => readIds(COLLAPSED_KEY));
     const [foldedSessions, setFoldedSessions] = useState(() => readIds(FOLDED_SESSIONS_KEY));
+    // Rows chosen with ⌘/⇧-click for a bulk close; `listed` is every session row this render draws, in order.
+    const [selection, setSelection] = useState(NO_SELECTION);
+    const [closing, setClosing] = useState(null);
+    const [closeFailures, setCloseFailures] = useState([]);
+    const listed = [];
+    const listedNow = useRef([]);
+    // Rows that left the list leave the selection.
+    const selecting = selection.ids.length > 0;
+    useEffect(() => {
+        listedNow.current = listed;
+        if (selecting)
+            setSelection((current) => keepListed(current, listed));
+    });
+    useEffect(() => {
+        if (!selecting)
+            return;
+        const key = (event) => { if (event.key === "Escape")
+            setSelection(NO_SELECTION); };
+        document.addEventListener("keydown", key);
+        return () => document.removeEventListener("keydown", key);
+    }, [selecting]);
     useEffect(() => {
         const reread = () => {
             setShowTerminals(readFlag(SHOW_TERMINALS_KEY, "1"));
@@ -192,6 +213,11 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         });
     }
     function openSessionMenu(session, x, y, siblings, flip = false) {
+        if (selection.ids.length > 1 && selection.ids.includes(session.id)) {
+            const ids = selection.ids;
+            setMenu({ x, y, label: "Selected sessions", items: [{ label: `Close ${ids.length} sessions`, testId: "workspace-selection-close-menu", danger: true, onSelect: () => setClosing(ids) }] });
+            return;
+        }
         setSessionMenu({ id: session.id, x, y, extraItems: moveItems("session", session.id, siblings, flip) });
     }
     function pickSession(id) {
@@ -205,7 +231,14 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     // What a row's handlers do, read when they run: rows are memoised (`SessionRow`) and keep the props they drew with.
     const rowActions = useRef(null);
     rowActions.current = {
-        pick: pickSession,
+        pick: (id, keys) => {
+            if (keys.meta || keys.ctrl || keys.shift) {
+                setSelection((current) => selectRows(current, id, keys, listedNow.current));
+                return;
+            }
+            setSelection(NO_SELECTION);
+            pickSession(id);
+        },
         menu: openSessionMenu,
         fold: toggleFolded,
         drag: (event, id, group, shown, flip) => dnd("session", id, group, shown, flip).handle.onPointerDown?.(event),
@@ -214,6 +247,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     function sessionRow(session, siblings, group, variant, detail = "", family = {}) {
         const { kids = [], folded = false, nested = false, last = false } = family;
         const active = session.id === sessionId;
+        listed.push(session.id);
         // Folded away, a lead still says what needs you among its sub-sessions.
         const hidden = folded ? Object.keys(SECTION_WORDS).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
         return (_jsx(SessionRow, {
@@ -227,6 +261,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             nested: nested,
             last: last,
             active: active,
+            selected: selection.ids.includes(session.id),
             lit: active || (folded && kids.some((kid) => kid.id === sessionId)),
             hiddenKey: hidden?.key,
             hiddenCount: hidden?.count ?? 0,
@@ -994,6 +1029,88 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                 "data-testid": "project-list",
                 children: organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : _jsxs(_Fragment, { children: [shownProjects.map(renderProject), chatsSection, botsSection] })
             }),
+            (selection.ids.length > 1 || closeFailures.length > 0) && (_jsxs("div", {
+                className: "flex shrink-0 flex-col gap-1 border-t border-overlay-0 px-[11px] py-1.5 text-[12px] text-subtext-0",
+                "data-testid": "workspace-selection-bar",
+                role: "toolbar",
+                "aria-label": "Selected sessions",
+                children: [
+                    selection.ids.length > 1 && (_jsxs("div", {
+                        className: "flex items-center gap-2",
+                        children: [
+                            _jsxs("span", {
+                                className: "min-w-0 flex-1 truncate tabular-nums",
+                                "data-testid": "workspace-selection-count",
+                                children: [
+                                    selection.ids.length,
+                                    " selected"
+                                ]
+                            }),
+                            _jsx("button", {
+                                type: "button",
+                                className: buttonClass({ size: "xs", tone: "danger" }),
+                                "data-testid": "workspace-selection-close",
+                                onClick: () => setClosing(selection.ids),
+                                children: "Close"
+                            }),
+                            _jsx("button", {
+                                type: "button",
+                                className: buttonClass({ size: "xs" }),
+                                "data-testid": "workspace-selection-clear",
+                                onClick: () => setSelection(NO_SELECTION),
+                                children: "Clear"
+                            })
+                        ]
+                    })),
+                    closeFailures.length > 0 && (_jsxs("div", {
+                        className: "flex items-start gap-2 text-red",
+                        role: "alert",
+                        "data-testid": "workspace-selection-failures",
+                        children: [
+                            _jsx("span", {
+                                className: "grid min-w-0 flex-1 gap-0.5",
+                                children: closeFailures.map((line) => _jsx("span", {
+                                    className: "[overflow-wrap:anywhere]",
+                                    children: line
+                                }, line))
+                            }),
+                            _jsx("button", {
+                                type: "button",
+                                className: buttonClass({ size: "xs" }),
+                                onClick: () => setCloseFailures([]),
+                                children: "Dismiss"
+                            })
+                        ]
+                    }))
+                ]
+            })),
+            closing && (() => {
+                const byId = new Map(nav.sessions.map((session) => [session.id, session]));
+                const agents = closing.filter((id) => (byId.get(id)?.provider ?? "terminal") !== "terminal").length;
+                const message = `Close ${closing.length} sessions? ${agents ? `${agents === closing.length ? "All" : agents} of them run${agents === 1 ? "s an agent, which stops" : " agents, which stop"}; transcripts stay on disk.` : "Their shells end."}`;
+                return (_jsx(ConfirmDialog, {
+                    message: message,
+                    confirmLabel: "Close",
+                    onConfirm: () => {
+                        // Each closes on its own: one that fails is named, the others still close.
+                        const failed = [];
+                        for (const id of closing) {
+                            const name = byId.get(id)?.title || "Untitled session";
+                            try {
+                                if (!runCommand("session.close", { id }))
+                                    failed.push(`${name}: not closed`);
+                            }
+                            catch (error) {
+                                failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+                            }
+                        }
+                        setCloseFailures(failed);
+                        setSelection(NO_SELECTION);
+                        setClosing(null);
+                    },
+                    onCancel: () => setClosing(null)
+                }));
+            })(),
             menu && _jsx(RowMenu, {
                 ...menu,
                 onClose: () => setMenu(null)
@@ -1052,7 +1169,7 @@ function FoldedCount({ sessions, reachable, testId }) {
  * the flat list's (its project's name, then the badge). No row is filled at rest, only the
  * active and the hovered one; each sub-session hangs off an elbow connector, and the lead carries the fold chevron. Memoised: a row whose
  * session and place are unchanged is not rendered again when another row changes. */
-const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, lit, hiddenKey, hiddenCount, reachable, draggable, actions }) {
+const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, selected, lit, hiddenKey, hiddenCount, reachable, draggable, actions }) {
     const siblings = siblingIds ? siblingIds.split("\n") : [];
     const flip = group === "chats" || group.startsWith("status:"); // groups shown newest first
     const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
@@ -1063,7 +1180,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         testId: `session-state-${session.id}`,
         className: wordClass
     });
-    const pick = () => actions.current.pick(session.id);
+    const pick = (event) => actions.current.pick(session.id, { meta: event?.metaKey, ctrl: event?.ctrlKey, shift: event?.shiftKey });
     const openMenu = (x, y) => actions.current.menu(session, x, y, siblings, flip);
     const press = longPress(openMenu);
     // A chat row's wrapper props: drag within `group`, and a menu (right-click or hold) with Move up/down.
@@ -1075,7 +1192,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         title: variant === "tree" ? title : session.cwd,
         "data-testid": `workspace-session-${session.id}`,
         "data-session": variant === "status" ? session.id : undefined,
-        onClick: pick,
+        onClick: (event) => pick(event),
         children: variant === "status" ? _jsxs(_Fragment, { children: [_jsx(SessionDot, {
                     plain: true,
                     id: session.id,
@@ -1108,8 +1225,9 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                 }), !lead && badge] })
     }));
     return (_jsxs("div", {
-        className: cn("group/row relative flex min-w-0 items-stretch rounded-[6px]", lit ? "bg-surface-1" : "hover:bg-surface-1 focus-within:bg-surface-1"),
+        className: cn("group/row relative flex min-w-0 items-stretch rounded-[6px]", lit ? "bg-surface-1" : selected ? "bg-accent/15" : "hover:bg-surface-1 focus-within:bg-surface-1"),
         "data-sub-session": nested || undefined,
+        "data-selected": selected || undefined,
         ...zone,
         ...press,
         onPointerDown: (event) => {
@@ -1147,7 +1265,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                     }), _jsx("div", {
                         role: "presentation",
                         className: "flex flex-1 cursor-pointer items-center justify-end gap-1 px-1 whitespace-nowrap",
-                        onClick: (event) => { event.stopPropagation(); pick(); },
+                        onClick: (event) => { event.stopPropagation(); pick(event); },
                         children: hiddenKey ? _jsx(Rollup, {
                             count: hiddenCount,
                             section: hiddenKey,

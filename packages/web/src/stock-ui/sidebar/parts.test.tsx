@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { longPress, RowMenu, StateBadge } from "./parts";
+import { keepListed, longPress, NO_SELECTION, RowMenu, selectRows, StateBadge } from "./parts";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it("a sub-session's state is a dot in the pill's colour with the word as its label, and needs you is a mark of its own", () => {
@@ -83,4 +83,26 @@ it("a row menu opened by a hold stays open when the finger lifts, and a new pres
   act(() => root.unmount());
   host.remove();
   row.remove();
+});
+
+it("selecting rows: ⌘ toggles, ⇧ takes the run from the anchor either way, a plain click clears, unlisted rows drop out", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  let state = selectRows(NO_SELECTION, "b", { meta: true }, order);
+  expect(state).toEqual({ ids: ["b"], anchor: "b" });
+  state = selectRows(state, "d", { ctrl: true }, order);
+  expect(state).toEqual({ ids: ["b", "d"], anchor: "d" });
+  // ⌘ again takes a row out.
+  expect(selectRows(state, "b", { meta: true }, order)).toEqual({ ids: ["d"], anchor: "b" });
+  // ⇧ from the anchor, downwards and upwards.
+  expect(selectRows(state, "e", { shift: true }, order)).toEqual({ ids: ["d", "e"], anchor: "d" });
+  expect(selectRows(state, "a", { shift: true }, order)).toEqual({ ids: ["a", "b", "c", "d"], anchor: "d" });
+  // ⇧ with no anchor starts one.
+  expect(selectRows(NO_SELECTION, "c", { shift: true }, order)).toEqual({ ids: ["c"], anchor: "c" });
+  // A plain click clears.
+  expect(selectRows(state, "c", {}, order)).toBe(NO_SELECTION);
+  // A row that leaves the list leaves the selection, the anchor too; nothing left is the same object.
+  expect(keepListed(state, ["a", "b", "c", "e"])).toEqual({ ids: ["b"], anchor: null });
+  expect(keepListed(state, order)).toBe(state);
+  // ⇧ after the anchor left the list toggles instead of running from a row that is gone.
+  expect(selectRows(state, "a", { shift: true }, ["a", "b", "c"])).toEqual({ ids: ["b", "a"], anchor: "a" });
 });

@@ -17,7 +17,7 @@ import {
 import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons";
 import {
   BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag,
-  SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
+  keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, type HeldKeys, type Selection, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
 } from "./parts";
 
 // Glyph buttons at the end of a row.
@@ -107,6 +107,24 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   // Folded projects hide their workspaces and sessions (per viewer).
   const [collapsed, setCollapsed] = useState<string[]>(() => readIds(COLLAPSED_KEY));
   const [foldedSessions, setFoldedSessions] = useState<string[]>(() => readIds(FOLDED_SESSIONS_KEY));
+  // Rows chosen with ⌘/⇧-click for a bulk close; `listed` is every session row this render draws, in order.
+  const [selection, setSelection] = useState<Selection>(NO_SELECTION);
+  const [closing, setClosing] = useState<string[] | null>(null);
+  const [closeFailures, setCloseFailures] = useState<string[]>([]);
+  const listed: string[] = [];
+  const listedNow = useRef<string[]>([]);
+  // Rows that left the list leave the selection.
+  const selecting = selection.ids.length > 0;
+  useEffect(() => {
+    listedNow.current = listed;
+    if (selecting) setSelection((current) => keepListed(current, listed));
+  });
+  useEffect(() => {
+    if (!selecting) return;
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setSelection(NO_SELECTION); };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [selecting]);
   useEffect(() => {
     const reread = () => {
       setShowTerminals(readFlag(SHOW_TERMINALS_KEY, "1"));
@@ -197,6 +215,11 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
     });
   }
   function openSessionMenu(session: SessionInfo, x: number, y: number, siblings: string[], flip = false) {
+    if (selection.ids.length > 1 && selection.ids.includes(session.id)) {
+      const ids = selection.ids;
+      setMenu({ x, y, label: "Selected sessions", items: [{ label: `Close ${ids.length} sessions`, testId: "workspace-selection-close-menu", danger: true, onSelect: () => setClosing(ids) }] });
+      return;
+    }
     setSessionMenu({ id: session.id, x, y, extraItems: moveItems("session", session.id, siblings, flip) });
   }
   function pickSession(id: string) {
@@ -211,7 +234,14 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   // What a row's handlers do, read when they run: rows are memoised (`SessionRow`) and keep the props they drew with.
   const rowActions = useRef<RowActions>(null!);
   rowActions.current = {
-    pick: pickSession,
+    pick: (id, keys) => {
+      if (keys.meta || keys.ctrl || keys.shift) {
+        setSelection((current) => selectRows(current, id, keys, listedNow.current));
+        return;
+      }
+      setSelection(NO_SELECTION);
+      pickSession(id);
+    },
     menu: openSessionMenu,
     fold: toggleFolded,
     drag: (event, id, group, shown, flip) => dnd("session", id, group, shown, flip).handle.onPointerDown?.(event),
@@ -220,6 +250,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   function sessionRow(session: SessionInfo, siblings: SessionInfo[], group: string, variant: "tree" | "status" | "list", detail = "", family: Family = {}) {
     const { kids = [], folded = false, nested = false, last = false } = family;
     const active = session.id === sessionId;
+    listed.push(session.id);
     // Folded away, a lead still says what needs you among its sub-sessions.
     const hidden = folded ? (Object.keys(SECTION_WORDS) as StatusSection[]).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
     return (
@@ -235,6 +266,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
         nested={nested}
         last={last}
         active={active}
+        selected={selection.ids.includes(session.id)}
         lit={active || (folded && kids.some((kid) => kid.id === sessionId))}
         hiddenKey={hidden?.key}
         hiddenCount={hidden?.count ?? 0}
@@ -853,6 +885,50 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
           {botsSection}
         </>}
       </div>
+      {(selection.ids.length > 1 || closeFailures.length > 0) && (
+        <div className="flex shrink-0 flex-col gap-1 border-t border-overlay-0 px-[11px] py-1.5 text-[12px] text-subtext-0" data-testid="workspace-selection-bar" role="toolbar" aria-label="Selected sessions">
+          {selection.ids.length > 1 && (
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate tabular-nums" data-testid="workspace-selection-count">{selection.ids.length} selected</span>
+              <button type="button" className={buttonClass({ size: "xs", tone: "danger" })} data-testid="workspace-selection-close" onClick={() => setClosing(selection.ids)}>Close</button>
+              <button type="button" className={buttonClass({ size: "xs" })} data-testid="workspace-selection-clear" onClick={() => setSelection(NO_SELECTION)}>Clear</button>
+            </div>
+          )}
+          {closeFailures.length > 0 && (
+            <div className="flex items-start gap-2 text-red" role="alert" data-testid="workspace-selection-failures">
+              <span className="grid min-w-0 flex-1 gap-0.5">{closeFailures.map((line) => <span key={line} className="[overflow-wrap:anywhere]">{line}</span>)}</span>
+              <button type="button" className={buttonClass({ size: "xs" })} onClick={() => setCloseFailures([])}>Dismiss</button>
+            </div>
+          )}
+        </div>
+      )}
+      {closing && (() => {
+        const byId = new Map(nav.sessions.map((session) => [session.id, session]));
+        const agents = closing.filter((id) => (byId.get(id)?.provider ?? "terminal") !== "terminal").length;
+        const message = `Close ${closing.length} sessions? ${agents ? `${agents === closing.length ? "All" : agents} of them run${agents === 1 ? "s an agent, which stops" : " agents, which stop"}; transcripts stay on disk.` : "Their shells end."}`;
+        return (
+          <ConfirmDialog
+            message={message}
+            confirmLabel="Close"
+            onConfirm={() => {
+              // Each closes on its own: one that fails is named, the others still close.
+              const failed: string[] = [];
+              for (const id of closing) {
+                const name = byId.get(id)?.title || "Untitled session";
+                try {
+                  if (!runCommand("session.close", { id })) failed.push(`${name}: not closed`);
+                } catch (error) {
+                  failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+                }
+              }
+              setCloseFailures(failed);
+              setSelection(NO_SELECTION);
+              setClosing(null);
+            }}
+            onCancel={() => setClosing(null)}
+          />
+        );
+      })()}
       {menu && <RowMenu {...menu} onClose={() => setMenu(null)} />}
       {sessionMenu && <SessionMenu key={sessionMenu.id} {...sessionMenu} onClose={() => setSessionMenu(null)} />}
       {newSession && (
@@ -895,7 +971,7 @@ function FoldedCount({ sessions, reachable, testId }: { sessions: SessionInfo[];
 
 /** What a session row asks of the overview, by the time its handler runs (`siblings`: the row's group as listed). */
 type RowActions = {
-  pick: (id: string) => void;
+  pick: (id: string, keys: HeldKeys) => void;
   menu: (session: SessionInfo, x: number, y: number, siblings: string[], flip?: boolean) => void;
   fold: (id: string) => void;
   drag: (event: ReactPointerEvent, id: string, group: string, siblings: string[], flip: boolean) => void;
@@ -913,6 +989,8 @@ type SessionRowProps = {
   nested: boolean;
   last: boolean;
   active: boolean;
+  /** Chosen for a bulk close (⌘/⇧-click). */
+  selected: boolean;
   lit: boolean;
   hiddenKey?: StatusSection;
   hiddenCount: number;
@@ -925,13 +1003,14 @@ type SessionRowProps = {
  * the flat list's (its project's name, then the badge). No row is filled at rest, only the
  * active and the hovered one; each sub-session hangs off an elbow connector, and the lead carries the fold chevron. Memoised: a row whose
  * session and place are unchanged is not rendered again when another row changes. */
-const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, lit, hiddenKey, hiddenCount, reachable, draggable, actions }: SessionRowProps) {
+const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, selected, lit, hiddenKey, hiddenCount, reachable, draggable, actions }: SessionRowProps) {
   const siblings = siblingIds ? siblingIds.split("\n") : [];
   const flip = group === "chats" || group.startsWith("status:"); // groups shown newest first
   const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
   const wordClass = cn(WORD_AT_REST, active && "opacity-0");
   const badge = reachable && session.provider !== "terminal" && variant !== "status" && <StateBadge section={session.section} dot={nested} testId={`session-state-${session.id}`} className={wordClass} />;
-  const pick = () => actions.current.pick(session.id);
+  const pick = (event?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) =>
+    actions.current.pick(session.id, { meta: event?.metaKey, ctrl: event?.ctrlKey, shift: event?.shiftKey });
   const openMenu = (x: number, y: number) => actions.current.menu(session, x, y, siblings, flip);
   const press = longPress(openMenu);
   // A chat row's wrapper props: drag within `group`, and a menu (right-click or hold) with Move up/down.
@@ -944,7 +1023,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
       title={variant === "tree" ? title : session.cwd}
       data-testid={`workspace-session-${session.id}`}
       data-session={variant === "status" ? session.id : undefined}
-      onClick={pick}
+      onClick={(event) => pick(event)}
     >
       {variant === "status" ? <>
         {/* The section says the state, so the row is just the harness and the name. */}
@@ -966,8 +1045,9 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
   );
   return (
     <div
-      className={cn("group/row relative flex min-w-0 items-stretch rounded-[6px]", lit ? "bg-surface-1" : "hover:bg-surface-1 focus-within:bg-surface-1")}
+      className={cn("group/row relative flex min-w-0 items-stretch rounded-[6px]", lit ? "bg-surface-1" : selected ? "bg-accent/15" : "hover:bg-surface-1 focus-within:bg-surface-1")}
       data-sub-session={nested || undefined}
+      data-selected={selected || undefined}
       {...zone}
       {...press}
       onPointerDown={(event: ReactPointerEvent) => {
@@ -1002,7 +1082,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
           <Chevron open={!folded} size={10} />
         </button>
         {/* The rest of the line stays the row's own button, holding the state at its end. */}
-        <div role="presentation" className="flex flex-1 cursor-pointer items-center justify-end gap-1 px-1 whitespace-nowrap" onClick={(event) => { event.stopPropagation(); pick(); }}>
+        <div role="presentation" className="flex flex-1 cursor-pointer items-center justify-end gap-1 px-1 whitespace-nowrap" onClick={(event) => { event.stopPropagation(); pick(event); }}>
           {hiddenKey ? <Rollup count={hiddenCount} section={hiddenKey} testId={`session-rollup-${session.id}`} className={wordClass} /> : badge}
         </div>
       </>}

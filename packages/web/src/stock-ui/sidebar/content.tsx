@@ -1,12 +1,12 @@
 //! The sidebar's body, part of the stock screen `stock:sidebar`: the host chip (only once there is more than this
-//! machine), New session, then the active host's projects (`WorkspaceOverview`) or, for a host without projects,
+//! machine), New session, Search sessions (the Navigator), then the active host's projects (`WorkspaceOverview`) or, for a host without projects,
 //! its sessions by folder (`FolderList`). The phone's switcher shows this same body (`compact`: no drag, no key
 //! hint; `onNavigate` once something is chosen, so the panel can close).
 import { useState } from "react";
-import { cn, keyLabel, runCommand, useHosts } from "@perch/sdk";
+import { cn, keyLabel, runCommand, shortcutLabel, useHosts } from "@perch/sdk";
 import { FolderList } from "./folders";
 import { HostChip, HostSwitcherPopover } from "./hosts";
-import { PlusIcon } from "./icons";
+import { PlusIcon, SearchIcon } from "./icons";
 import { FOCUS } from "./parts";
 import { WorkspaceOverview } from "./overview";
 
@@ -52,6 +52,17 @@ export function SidebarContent({ compact = false, onNavigate, onManageHosts }: {
             <PlusIcon className="shrink-0 text-subtext-0" />
             New session
             {!compact && <span className={KEYCAP}>{keyLabel("cmd+shift+t")}</span>}
+          </button>
+          {/* The Navigator, which finds any session or project. */}
+          <button
+            type="button"
+            className={ACTION_ROW}
+            data-testid="sidebar-search-sessions"
+            onClick={() => { runCommand("app.palette"); onNavigate?.(); }}
+          >
+            <SearchIcon className="shrink-0 text-subtext-0" />
+            Search sessions
+            {!compact && <span className={KEYCAP}>{shortcutLabel("global.navigator") ?? ""}</span>}
           </button>
         </div>
 
