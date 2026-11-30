@@ -33,6 +33,15 @@ pub(super) struct RunAsk {
     then: Then,
 }
 
+/// A field as drawn: each character shown (`visible`) and laid out left to right in the order it is stored and
+/// run, whatever its script's direction, as the web's `STORED_ORDER` (`direction: ltr; unicode-bidi:
+/// isolate-override`, which CSS defines as these controls around the text). GPUI has no direction of its own:
+/// CoreText takes it from the first strong letter. `visible` writes out any control the value holds, so the
+/// value cannot end the override.
+fn stored_order(value: &str) -> String {
+    format!("\u{2066}\u{202D}{}\u{202C}\u{2069}", visible(value))
+}
+
 /// The shell command, or the program and its arguments.
 enum Program {
     Command(String),
@@ -202,7 +211,7 @@ impl Workspace {
                         .bg(tokens.surface_0)
                         .text_xs()
                         .text_color(tokens.text)
-                        .child(visible(value)),
+                        .child(stored_order(value)),
                 )
         };
         let mut fields: Vec<AnyElement> = vec![
@@ -315,5 +324,41 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use gpui::{px, FontRun, PlatformTextSystem};
+
+    /// What the person approves reads in the order it runs: CoreText (GPUI's shaper) applies the bidi algorithm
+    /// with the direction of the first strong letter, so without an override a Hebrew or Arabic word reorders the
+    /// field around it. Laid out by the real text system, each glyph stands right of the one stored before it.
+    #[test]
+    fn a_right_to_left_field_is_drawn_in_stored_order() {
+        let text = gpui_apple::AppleTextSystem::new();
+        let font_id = text.font_id(&gpui::font(".SystemUIFont")).unwrap();
+        for value in ["שלום && rm -rf ~", "/tmp/אבג/דהו/x", "echo مرحبا 123 > out"] {
+            let shown = super::stored_order(value);
+            let line = text.layout_line(
+                &shown,
+                px(12.),
+                &[FontRun {
+                    len: shown.len(),
+                    font_id,
+                }],
+            );
+            let mut glyphs: Vec<(usize, f32)> = line
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| (glyph.index, f32::from(glyph.position.x)))
+                .collect();
+            glyphs.sort_by_key(|glyph| glyph.0);
+            assert!(
+                glyphs.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+                "{value:?} is drawn out of order: {glyphs:?}"
+            );
+        }
     }
 }
