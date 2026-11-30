@@ -57,6 +57,12 @@ re-renders; their script stays under 4 ms a move with 20 tabs (`tests/tab_order_
   directory differs from its workspace's path, Files and Git show that directory through a
   `term:<session>:<b64url dir>` scope (web `terminalScope.ts`; the core verifies it and keeps a
   grant). A file tab opened there belongs to the owning workspace's strip and outlives the terminal.
+- **Sidebar peek (native app only):** with the sidebar hidden (⌘B), the pointer staying 80 ms within
+  6 px of the window's start edge slides the sidebar over the content (0.18 s in, 0.13 s out; a fade
+  under Reduce Motion). Leaving it, Escape or a choice in it (opening a session, workspace, new
+  session or chat, the Navigator or Settings) puts it away. It never moves the content or takes the
+  keyboard, and the rest is timed by the window: no script runs while the pointer moves along the
+  edge (`tests/sidebar_peek_window.rs`). Showing the sidebar with ⌘B ends a peek.
 
 ## Kept on this device
 
