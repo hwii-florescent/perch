@@ -395,6 +395,8 @@ unsent work.
   Optional, native only for now: `onOpenFile(path)` offers Open file on the
   header of each file that still exists, and `onShowAllLines()` makes the
   "N unmodified lines" rows between hunks a press that shows every line.
+  `onTopFile(path)` hears which file a wheel or trackpad scroll brought to the
+  top, once per file (not after a `reveal`).
 - `FileIcon`, `GitMarker`: Perch's file icon and Git state mark. `Select` takes
   `freeText` and `placeholder`.
 - `terminals()` and the hook `useTerminals()`: every session's terminal on

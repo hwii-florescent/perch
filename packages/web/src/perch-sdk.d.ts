@@ -965,6 +965,8 @@ declare module "@perch/sdk" {
     /** A press on an "N unmodified lines" row between hunks: the screen shows every line. The native client's diff
      * draws those rows; without this they only say how many lines are left out. */
     onShowAllLines?(): void;
+    /** The file at the top of the diff changed as the reader scrolled (not after a `reveal`). Native only for now. */
+    onTopFile?(path: string): void;
     onEditComment(comment: ReviewComment): void;
     onEditBody(text: string): void;
     onSaveEdit(comment: ReviewComment): void;

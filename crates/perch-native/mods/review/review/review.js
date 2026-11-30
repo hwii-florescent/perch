@@ -236,6 +236,10 @@ function naturalSort(items, name) {
         .sort((a, b) => compareKeys(a.key, b.key, a.name, b.name))
         .map(({ item }) => item);
 }
+/** The paths of `entries` in the rail's tree order (folders before files, each by name). */
+function treeOrder(entries) {
+    return treeRows(entries, new Set(), "").flatMap((row) => (row.kind === "file" ? [row.entry.path] : []));
+}
 /** The changed paths as a tree, folders before files, each sorted by name (naturally). A folder in `collapsed` hides
  * its contents, unless a filter is typed: then every folder holding a match stays open. */
 export function treeRows(entries, collapsed, query) {
@@ -705,7 +709,10 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     const [viewedFiles, setViewedFiles] = useResourceState(`review:${workspaceId}:viewedFiles`, {});
     // The file the tree last asked this copy's diff to scroll to (each copy scrolls on its own).
     const [reveal, setReveal] = useState(null);
+    // The file the reader is on: the last one revealed, then the one at the diff's top as they scroll (`onTopFile`).
+    const [topFile, setTopFile] = useState();
     function revealFile(path) {
+        setTopFile(path);
         setNarrowView("diff");
         // A one-file diff of another file would not hold it: show every file again, then scroll to it.
         if (activeFile && activeFile !== path)
@@ -911,8 +918,11 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     }
     const treeShown = useMemo(() => treeRows(changedFiles, collapsedDirs, fileFilter), [changedFiles, collapsedDirs, fileFilter]);
     const totals = useMemo(() => diffTotals(lineCounts), [lineCounts]);
-    // The files of the diff in the rail's tree order: what ← → step through.
-    const fileOrder = useMemo(() => treeRows(diffFiles.map((file) => ({ path: filePath(file) })), new Set(), "").flatMap((row) => (row.kind === "file" ? [row.entry.path] : [])), [diffFiles]);
+    // The files of the diff in the rail's tree order: what ← → step through. A one-file diff holds only its file, so
+    // there the arrows step the file picker through the rail's changed files instead.
+    const fileOrder = useMemo(() => treeOrder(diffFiles.map((file) => ({ path: filePath(file) }))), [diffFiles]);
+    const oneFile = activeFile !== undefined;
+    const railOrder = useMemo(() => (oneFile ? treeOrder(changedFiles) : []), [changedFiles, oneFile]);
     const notRepository = statusState === "error" && isNotRepository(statusError);
     const treeRef = useRef(null);
     const treeScrolled = useRef(null);
@@ -1169,11 +1179,18 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             ]
         }, comment.id));
     }
-    const activePath = activeFile ?? reveal?.path;
-    const filePosition = activePath ? fileOrder.indexOf(activePath) + 1 : 0;
+    const stepOrder = selectedFile ? railOrder : fileOrder;
+    const activePath = selectedFile ?? topFile;
+    const filePosition = activePath ? stepOrder.indexOf(activePath) + 1 : 0;
     function stepTo(by) {
-        const next = stepFile(fileOrder, activePath, by);
-        if (next)
+        const next = stepFile(stepOrder, activePath, by);
+        if (!next)
+            return;
+        if (selectedFile) {
+            setActiveFile(next.path);
+            setSelection(null);
+        }
+        else
             revealFile(next.path);
     }
     const showRail = narrow ? narrowView === "files" : railOpen;
@@ -1447,14 +1464,14 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     // width; with less the tools take a row of their own under the pickers; narrow (a drawer) they all wrap in that order.
     // The room is a width the review reads from itself, not what happens to fit, so both clients break at the same place
     // (the native diff offers one more tool, a layout choice).
-    const toolbarPickers = (_jsxs(_Fragment, { children: [!pickerInRail && comparePicker(!narrow), !narrow && !railOpen && totalsLabel, (narrow || !railOpen) && fileOrder.length > 0 && _jsxs("span", {
+    const toolbarPickers = (_jsxs(_Fragment, { children: [!pickerInRail && comparePicker(!narrow), !narrow && !railOpen && totalsLabel, (narrow || !railOpen) && stepOrder.length > 0 && _jsxs("span", {
                 className: "shrink-0 text-[0.68rem] text-subtext-0 [font-variant-numeric:tabular-nums]",
                 "data-testid": "git-file-position",
                 title: "This file's place among the changed files",
                 children: [
                     filePosition > 0 ? filePosition : "–",
                     "/",
-                    fileOrder.length
+                    stepOrder.length
                 ]
             }), _jsxs("div", {
                 className: "flex shrink-0 items-center",
@@ -1463,14 +1480,14 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         icon: "previous",
                         label: "Previous file",
                         testId: "git-file-previous",
-                        disabled: fileOrder.length === 0,
+                        disabled: stepOrder.length === 0,
                         onClick: () => stepTo(-1)
                     }),
                     _jsx(ArrowButton, {
                         icon: "next",
                         label: "Next file",
                         testId: "git-file-next",
-                        disabled: fileOrder.length === 0,
+                        disabled: stepOrder.length === 0,
                         onClick: () => stepTo(1)
                     })
                 ]
@@ -1537,6 +1554,9 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         onClick: () => { setCompareBase(""); setCompareHead(""); setCompareOpen(false); setTarget({ kind: "workingTree" }); }
                     })] }))] }));
     // `auto` (until the person picks one) shows the layout the view's width gives.
+    // ponytail: guessed from the screen's own measure of the diff's column (read every 250 ms), not the width the native
+    // view draws at, so near 1000 px or mid-resize the segment can briefly name the other layout. The view reporting the
+    // layout it drew would close that.
     const shownLayout = diffLayout === "auto" ? (columnWidth >= SPLIT_WIDTH ? "split" : "unified") : diffLayout;
     const toolbarTools = (_jsxs(_Fragment, { children: [diffFiles.length > 0 && _jsxs("span", {
                 className: "shrink-0 text-[0.68rem] text-subtext-0",
@@ -1684,11 +1704,11 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                 className: "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
                 style: narrow ? { flexDirection: "column" } : undefined,
                 children: [
-                    rail,
                     !narrow && _jsx("div", {
                         className: cn(HEAD_ROW, "absolute top-0 left-0 z-[2] flex items-center pl-2"),
                         children: railToggle
                     }),
+                    rail,
                     showDiff && _jsxs("div", {
                         className: "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
                         children: [
@@ -1776,6 +1796,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                             // ponytail: a gap's press shows every line of every file, not that one gap; per-file context in the Git
                                             // store would let one gap open alone.
                                             onShowAllLines: showAllLines ? undefined : () => setContextLines(ALL_LINES),
+                                            onTopFile: setTopFile,
                                             onOpenFile: (path) => { if (!runCommand("file.open", { workspaceId, path }))
                                                 setLocalActionError(`${path} could not be opened.`); },
                                             onEditComment: beginEdit,

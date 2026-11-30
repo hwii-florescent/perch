@@ -142,6 +142,10 @@ pub enum DiffEvent {
     },
     /// An "N unmodified lines" row was pressed.
     ShowAllLines,
+    /// The reader scrolled another file to the top (a wheel or trackpad; not a `reveal`).
+    TopFile {
+        path: String,
+    },
     /// A file's header was pressed: fold or unfold it.
     ToggleCollapsed {
         path: String,
@@ -366,6 +370,11 @@ pub struct DiffView {
     edit: Option<(String, gpui::Entity<TextareaState>)>,
     /// The file whose header was pinned at the last draw.
     pinned: Option<usize>,
+    /// A wheel or trackpad scroll moved the list since the last draw (a `reveal`, the keyboard or the scrollbar do not).
+    reader_scrolled: bool,
+    /// The top file last reported with [`DiffEvent::TopFile`]; none after a reveal or a new diff, so the next scroll
+    /// reports whatever file it reaches.
+    top_reported: Option<usize>,
     /// The axis the wheel gesture under way moves (only that one), and when its last step came.
     latch: Option<(Axis, Instant)>,
     /// The sideways scrollbars at the last paint, one per file on screen that is wider than the view.
@@ -400,9 +409,15 @@ impl Focusable for DiffView {
 
 impl DiffView {
     pub fn new(theme: &Theme, cx: &mut Context<Self>) -> Self {
+        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        // The list calls this for a wheel or trackpad scroll only (not `scroll_to`): the next draw reports the file.
+        let view = cx.weak_entity();
+        list.set_scroll_handler(move |_, _, cx| {
+            view.update(cx, |view, _| view.reader_scrolled = true).ok();
+        });
         Self {
             focus: cx.focus_handle(),
-            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            list,
             diff: None,
             comments: Rc::default(),
             rows: Rc::default(),
@@ -418,6 +433,8 @@ impl DiffView {
             keyed: false,
             edit: None,
             pinned: None,
+            reader_scrolled: false,
+            top_reported: None,
             latch: None,
             hbars: Rc::default(),
             hdrag: None,
@@ -492,6 +509,7 @@ impl DiffView {
         self.diff = diff;
         self.comments = comments;
         if !same_diff {
+            self.top_reported = None;
             self.parse_syntax(cx);
         }
         self.rebuild(anchor.filter(|_| same_comparison), window, cx);
@@ -500,6 +518,8 @@ impl DiffView {
     /// Colours the new diff's lines on a thread of its own (as the editor's highlighter: a headless test's executor
     /// runs "background" tasks inline), installed when done if the diff is still the same.
     fn parse_syntax(&mut self, cx: &mut Context<Self>) {
+        // ponytail: the drawer's review and a review tab of the same diff each parse it on a thread of their own; a
+        // parse cached in `Diffs` by snapshot would serve both.
         self.syntax = None;
         self.syntax_task = None;
         let Some(diff) = self.diff.clone() else {
@@ -628,6 +648,7 @@ impl DiffView {
                 offset_in_item: px(0.),
             });
             self.reveal = None;
+            self.top_reported = None;
         }
     }
 
@@ -1651,6 +1672,7 @@ impl Frame {
 
     /// One side of a line: the change bar, the number and the code, with the kind's tint, the hover `＋` and the
     /// selection. `half` is which side of a split change it is (none: the whole row).
+    #[allow(clippy::too_many_arguments)]
     fn cell(
         &self,
         ix: usize,
@@ -2182,6 +2204,16 @@ impl Render for DiffView {
                 (file, frame.file_header(file, cx), push)
             });
         self.pinned = pinned.as_ref().map(|(file, _, _)| *file);
+        // A wheel or trackpad scroll that brings another file to the top tells the screen (its ← → and position),
+        // once per file crossed and never per frame.
+        if std::mem::take(&mut self.reader_scrolled) && self.pinned != self.top_reported {
+            self.top_reported = self.pinned;
+            if let (Some(file), Some(diff)) = (self.pinned, self.diff.as_deref()) {
+                cx.emit(DiffEvent::TopFile {
+                    path: file_path(&diff.files[file]).to_string(),
+                });
+            }
+        }
         let rows = frame.clone();
         let width = self.width.clone();
         let (bars_list, bars_frame, painted) =

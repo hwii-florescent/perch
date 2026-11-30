@@ -4,7 +4,7 @@
 //! `open(key, {workspaceId})` makes (or keeps) it, `setProps(key, props)` sends the view state (`DiffProps` by the
 //! SDK's names) and `events(key)` drains what the person did (`selectLine`, `addComment`, `askAgent`, `editComment`,
 //! `editBody`, `saveEdit`, `cancelEdit`, `commentBody`, `submitComment`, `cancelComment`, `askLines`,
-//! `toggleCollapsed`, `toggleViewed`, `openFile`, `showAllLines`, `resolve`, `delete`; comments by id). Queuing an event re-renders the mod
+//! `toggleCollapsed`, `toggleViewed`, `openFile`, `showAllLines`, `topFile`, `resolve`, `delete`; comments by id). Queuing an event re-renders the mod
 //! that opened the key, as `perch-editor` does.
 //!
 //! The diff and comments never cross into script: the window's Git store publishes them per workspace
@@ -433,6 +433,7 @@ fn event_value(event: &DiffEvent) -> HostValue {
         DiffEvent::AskAgent { path } => vec![("type", s("askAgent")), ("path", s(path))],
         DiffEvent::OpenFile { path } => vec![("type", s("openFile")), ("path", s(path))],
         DiffEvent::ShowAllLines => vec![("type", s("showAllLines"))],
+        DiffEvent::TopFile { path } => vec![("type", s("topFile")), ("path", s(path))],
         DiffEvent::ToggleCollapsed { path } => {
             vec![("type", s("toggleCollapsed")), ("path", s(path))]
         }

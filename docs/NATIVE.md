@@ -63,6 +63,15 @@ re-renders; their script stays under 4 ms a move with 20 tabs (`tests/tab_order_
   session or chat, the Navigator or Settings) puts it away. It never moves the content or takes the
   keyboard, and the rest is timed by the window: no script runs while the pointer moves along the
   edge (`tests/sidebar_peek_window.rs`). Showing the sidebar with ⌘B ends a peek.
+- **The review's diff (native app only):** the stock review screen draws its diff with the window's
+  `DiffView` (`src/diff/`). Each file header carries the status letter, the file's icon, its folder, `+N −M`
+  and Open file (`onOpenFile`). "N unmodified lines" rows stand before and between hunks; a press shows
+  every line (`onShowAllLines`). A wheel or trackpad scroll that brings another file to the top tells the screen
+  (`onTopFile`, once per file), so the toolbar's ← → and position follow the reader. A paired deletion and addition tint the part that changed. Lines take
+  the editor's syntax colours: each side of a file is parsed in order (a deletion from the old text, an
+  addition from the new) on a thread of its own when a diff arrives, below the UI thread's priority. Lines
+  draw plain until it ends, and a new diff or a closed view stops it. The web's review has none of these
+  rows or colours: the parity gate accepts the review states that differ.
 
 ## Kept on this device
 

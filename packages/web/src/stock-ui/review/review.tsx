@@ -298,6 +298,11 @@ function naturalSort<T>(items: T[], name: (item: T) => string): T[] {
     .map(({ item }) => item);
 }
 
+/** The paths of `entries` in the rail's tree order (folders before files, each by name). */
+function treeOrder(entries: GitStatusEntry[]): string[] {
+  return treeRows(entries, new Set(), "").flatMap((row) => (row.kind === "file" ? [row.entry.path] : []));
+}
+
 /** The changed paths as a tree, folders before files, each sorted by name (naturally). A folder in `collapsed` hides
  * its contents, unless a filter is typed: then every folder holding a match stays open. */
 export function treeRows(entries: GitStatusEntry[], collapsed: Set<string>, query: string): TreeRow[] {
@@ -715,7 +720,10 @@ export function WorkspaceGitReview({
   const [viewedFiles, setViewedFiles] = useResourceState<Record<string, string>>(`review:${workspaceId}:viewedFiles`, {});
   // The file the tree last asked this copy's diff to scroll to (each copy scrolls on its own).
   const [reveal, setReveal] = useState<{ path: string; seq: number } | null>(null);
+  // The file the reader is on: the last one revealed, then the one at the diff's top as they scroll (`onTopFile`).
+  const [topFile, setTopFile] = useState<string>();
   function revealFile(path: string) {
+    setTopFile(path);
     setNarrowView("diff");
     // A one-file diff of another file would not hold it: show every file again, then scroll to it.
     if (activeFile && activeFile !== path) setActiveFile(undefined);
@@ -912,11 +920,11 @@ export function WorkspaceGitReview({
   }
   const treeShown = useMemo(() => treeRows(changedFiles, collapsedDirs, fileFilter), [changedFiles, collapsedDirs, fileFilter]);
   const totals = useMemo(() => diffTotals(lineCounts), [lineCounts]);
-  // The files of the diff in the rail's tree order: what ← → step through.
-  const fileOrder = useMemo(
-    () => treeRows(diffFiles.map((file) => ({ path: filePath(file) }) as GitStatusEntry), new Set(), "").flatMap((row) => (row.kind === "file" ? [row.entry.path] : [])),
-    [diffFiles],
-  );
+  // The files of the diff in the rail's tree order: what ← → step through. A one-file diff holds only its file, so
+  // there the arrows step the file picker through the rail's changed files instead.
+  const fileOrder = useMemo(() => treeOrder(diffFiles.map((file) => ({ path: filePath(file) }) as GitStatusEntry)), [diffFiles]);
+  const oneFile = activeFile !== undefined;
+  const railOrder = useMemo(() => (oneFile ? treeOrder(changedFiles) : []), [changedFiles, oneFile]);
   const notRepository = statusState === "error" && isNotRepository(statusError);
   const treeRef = useRef<HTMLDivElement | null>(null);
   const treeScrolled = useRef<(() => void) | null>(null);
@@ -1140,11 +1148,16 @@ export function WorkspaceGitReview({
     );
   }
 
-  const activePath = activeFile ?? reveal?.path;
-  const filePosition = activePath ? fileOrder.indexOf(activePath) + 1 : 0;
+  const stepOrder = selectedFile ? railOrder : fileOrder;
+  const activePath = selectedFile ?? topFile;
+  const filePosition = activePath ? stepOrder.indexOf(activePath) + 1 : 0;
   function stepTo(by: 1 | -1) {
-    const next = stepFile(fileOrder, activePath, by);
-    if (next) revealFile(next.path);
+    const next = stepFile(stepOrder, activePath, by);
+    if (!next) return;
+    if (selectedFile) {
+      setActiveFile(next.path);
+      setSelection(null);
+    } else revealFile(next.path);
   }
 
   const showRail = narrow ? narrowView === "files" : railOpen;
@@ -1270,10 +1283,10 @@ export function WorkspaceGitReview({
     <>
       {!pickerInRail && comparePicker(!narrow)}
       {!narrow && !railOpen && totalsLabel}
-      {(narrow || !railOpen) && fileOrder.length > 0 && <span className="shrink-0 text-[0.68rem] text-subtext-0 [font-variant-numeric:tabular-nums]" data-testid="git-file-position" title="This file's place among the changed files">{filePosition > 0 ? filePosition : "–"}/{fileOrder.length}</span>}
+      {(narrow || !railOpen) && stepOrder.length > 0 && <span className="shrink-0 text-[0.68rem] text-subtext-0 [font-variant-numeric:tabular-nums]" data-testid="git-file-position" title="This file's place among the changed files">{filePosition > 0 ? filePosition : "–"}/{stepOrder.length}</span>}
       <div className="flex shrink-0 items-center">
-        <ArrowButton icon="previous" label="Previous file" testId="git-file-previous" disabled={fileOrder.length === 0} onClick={() => stepTo(-1)} />
-        <ArrowButton icon="next" label="Next file" testId="git-file-next" disabled={fileOrder.length === 0} onClick={() => stepTo(1)} />
+        <ArrowButton icon="previous" label="Previous file" testId="git-file-previous" disabled={stepOrder.length === 0} onClick={() => stepTo(-1)} />
+        <ArrowButton icon="next" label="Next file" testId="git-file-next" disabled={stepOrder.length === 0} onClick={() => stepTo(1)} />
       </div>
       {(!narrow || preset === "lastAgentTurn") && <label className={`${TB_FIELD} shrink-0`} title="Whose last agent turn the comparison uses">
         <Select className={TB_INPUT} testId="git-turn-session" ariaLabel="Turn session" value={agentSessionId ?? ""} onChange={(value) => {
@@ -1305,6 +1318,9 @@ export function WorkspaceGitReview({
     </>
   );
   // `auto` (until the person picks one) shows the layout the view's width gives.
+  // ponytail: guessed from the screen's own measure of the diff's column (read every 250 ms), not the width the native
+  // view draws at, so near 1000 px or mid-resize the segment can briefly name the other layout. The view reporting the
+  // layout it drew would close that.
   const shownLayout: "unified" | "split" = diffLayout === "auto" ? (columnWidth >= SPLIT_WIDTH ? "split" : "unified") : diffLayout;
   const toolbarTools = (
     <>
@@ -1354,8 +1370,9 @@ export function WorkspaceGitReview({
       </header>
 
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden" style={narrow ? { flexDirection: "column" } : undefined}>
-        {rail}
+        {/* Before the rail: drawn at the top-left, it comes first in the tab order too. */}
         {!narrow && <div className={cn(HEAD_ROW, "absolute top-0 left-0 z-[2] flex items-center pl-2")}>{railToggle}</div>}
+        {rail}
 
         {showDiff && <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {toolbar}
@@ -1418,6 +1435,7 @@ export function WorkspaceGitReview({
                   // ponytail: a gap's press shows every line of every file, not that one gap; per-file context in the Git
                   // store would let one gap open alone.
                   onShowAllLines={showAllLines ? undefined : () => setContextLines(ALL_LINES)}
+                  onTopFile={setTopFile}
                   onOpenFile={(path) => { if (!runCommand("file.open", { workspaceId, path })) setLocalActionError(`${path} could not be opened.`); }}
                   onEditComment={beginEdit}
                   onEditBody={setEditingBody}

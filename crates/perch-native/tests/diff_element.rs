@@ -907,6 +907,17 @@ fn vertical_bar(cx: HeadlessAppContext) -> HeadlessAppContext {
 fn reveals_a_file(cx: HeadlessAppContext) -> HeadlessAppContext {
     let diff = synthetic(1_000);
     let path = diff.files[3].new_path.clone().unwrap();
+    let above = diff.files[2].new_path.clone().unwrap();
+    let tops = |rig: &Rig| -> Vec<String> {
+        rig.events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                DiffEvent::TopFile { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    };
     let (mut rig, _) = Rig::open(cx, diff, vec![], DiffProps::default());
     let header = rig
         .rows()
@@ -918,8 +929,19 @@ fn reveals_a_file(cx: HeadlessAppContext) -> HeadlessAppContext {
         ..DiffProps::default()
     });
     assert_eq!(rig.top().item_ix, header, "the file's header is at the top");
+    rig.draw();
+    assert!(
+        tops(&rig).is_empty(),
+        "a reveal does not report the top file"
+    );
     rig.wheel(point(0., 10.), Modifiers::default());
     assert!(rig.top().item_ix < header, "scrolled away");
+    rig.draw();
+    assert_eq!(
+        tops(&rig),
+        vec![above],
+        "a scroll that brings another file to the top reports it, once"
+    );
     rig.set_props(DiffProps {
         reveal: Some((path, 2)),
         ..DiffProps::default()

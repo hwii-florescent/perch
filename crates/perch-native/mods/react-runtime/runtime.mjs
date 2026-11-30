@@ -17458,6 +17458,9 @@ function zh(n) {
         case "showAllLines":
           p.onShowAllLines?.();
           break;
+        case "topFile":
+          p.onTopFile?.(v.path);
+          break;
         case "editComment": {
           const g = b(v.commentId);
           g && p.onEditComment?.(g);

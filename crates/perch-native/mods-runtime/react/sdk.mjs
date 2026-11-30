@@ -606,6 +606,7 @@ export function DiffView(props) {
         case "toggleViewed": p.onToggleViewed?.(event.path); break;
         case "openFile": p.onOpenFile?.(event.path); break;
         case "showAllLines": p.onShowAllLines?.(); break;
+        case "topFile": p.onTopFile?.(event.path); break;
         case "editComment": { const c = comment(event.commentId); if (c) p.onEditComment?.(c); break; }
         case "editBody": p.onEditBody?.(event.text); break;
         case "saveEdit": { const c = comment(event.commentId); if (c) p.onSaveEdit?.(c); break; }
