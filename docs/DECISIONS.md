@@ -44,8 +44,14 @@ differ from the web reference on purpose.
   - **File headers.** File headers are flat: the letter, the icon, the name, the dimmed folder and `+N −M`, then quiet
     icons for Ask agent, Open file and Viewed. Pressing the name folds the file.
   - **Gutter.** The number column fits each file's own numbers. The comment ＋ stands in for the number on hover.
-  - **Branch row.** The branch row stays while the owner weighs a comparison with Codex
-    (`plans/reports/xia-261130-1352-codex-changes-view.md`).
+  - **Branch row.** After a comparison with Codex (`plans/reports/xia-261130-1352-codex-changes-view.md`), the header
+    is the branch name alone. Its commit, ahead/behind and upstream are in its tooltip. The Dirty and Clean pill is
+    gone, and the pill shows only Updating… or Status unavailable. The "To" session picker moves to the notes bar,
+    beside Preview packet.
+  - **Branch comparison.** Compare offers Branch (`main → current`). It diffs the working tree with where HEAD left
+    the default branch (`origin/HEAD`'s branch, else `main` or `master`). On the default branch itself, it uses
+    where HEAD left its upstream, which shows what is not pushed yet. The core reports that point in Git status
+    (`branchBase`), and the preset follows it as the branch moves.
   - Amends 2026-10-25 (staging checkboxes always shown).
 
 ## 2026-11-28 — Program-printed file links, mod-run programs and the iOS spike (owner delegated)

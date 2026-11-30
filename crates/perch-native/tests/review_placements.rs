@@ -65,7 +65,6 @@ fn main() {
             // Every control is inside the screen; the header's and the toolbar's do not overlap each other.
             let header = [
                 "git-branch",
-                "git-session-picker",
                 "git-status-pill",
                 "git-rail-toggle",
                 "git-open-tab",
@@ -114,9 +113,10 @@ fn main() {
                 f(chip.right()) <= f(picker.right()) + 0.5,
                 "{label}: the chip {chip:?} leaves its label {picker:?}"
             );
-            let next = at("git-status-pill")
-                .filter(|pill| f(pill.left()) > f(chip.right()))
-                .map(|pill| f(pill.left()))
+            // The send target sits in the notes bar, before Preview packet.
+            let next = at("git-review-preview")
+                .filter(|button| f(button.left()) > f(chip.right()))
+                .map(|button| f(button.left()))
                 .unwrap_or(f(root.right()) - 11.);
             let scale = shot.report["size"]["scale"].as_f64().unwrap() as f32;
             let image = image::open(&shot.png).expect("the capture").to_rgba8();

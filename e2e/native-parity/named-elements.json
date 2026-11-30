@@ -3177,7 +3177,7 @@
         {
           "name": "git-status-pill",
           "selector": "[data-testid=\"git-status-pill\"]",
-          "description": "The Dirty or Clean pill.",
+          "description": "Updating… or Status unavailable, while the status is read or cannot be.",
           "textSized": true
         },
         {

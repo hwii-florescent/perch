@@ -235,6 +235,8 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
       ],
     };
     await render({ ...props(actionSet), diff: twoFileDiff });
+    // Beside the rail its tree picks the file: the file picker comes with the rail shut.
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="git-rail-toggle"]')?.click());
 
     const picker = document.querySelector('[data-testid="git-diff-file-select"]');
     expect(picker).not.toBeNull();
@@ -254,18 +256,11 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
     expect(line?.querySelector("code")?.className).not.toContain("overflow-x-auto");
   });
 
-  it("folds the changes list away; a file in the tree scrolls the diff to it and keeps every file", async () => {
+  it("a file in the tree scrolls the diff to it and keeps every file", async () => {
     const scrolled: string[] = [];
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.getAttribute("data-file-path") ?? ""); };
     const actionSet = actions();
     await render(props(actionSet));
-
-    const list = document.querySelector('[data-testid="git-status"] [data-open]');
-    const fold = document.querySelector<HTMLButtonElement>('[data-testid="git-status"] button[aria-expanded]');
-    expect(list?.getAttribute("data-open")).toBe("true");
-    await act(async () => fold?.click());
-    expect(list?.getAttribute("data-open")).toBe("false");
-    expect(fold?.getAttribute("aria-expanded")).toBe("false");
 
     const file = document.querySelector<HTMLButtonElement>('[data-testid="git-status"] [role="treeitem"] button:not([aria-expanded])');
     await act(async () => file?.click());
@@ -292,9 +287,36 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
       await act(async () => file?.click());
       expect(document.querySelector('[data-testid="git-status"]')?.getAttribute("aria-hidden")).toBe("true"); // kept mounted, hidden, so its scroll survives
       expect(document.querySelector('[data-testid="git-diff"]')).not.toBeNull();
+
+      // Narrow, the list folds away under its count.
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="git-rail-toggle"]')?.click());
+      const list = document.querySelector('[data-testid="git-status"] [data-open]');
+      const fold = document.querySelector<HTMLButtonElement>('[data-testid="git-status"] button[aria-expanded]');
+      expect(list?.getAttribute("data-open")).toBe("true");
+      await act(async () => fold?.click());
+      expect(list?.getAttribute("data-open")).toBe("false");
+      expect(fold?.getAttribute("aria-expanded")).toBe("false");
     } finally {
       measure.mockRestore();
     }
+  });
+
+  it("compares the branch with where it left main, and follows that point as the branch moves", async () => {
+    const actionSet = actions();
+    const branched: GitStatusSnapshot = { ...status, branch: "feature", ahead: 2, upstream: "origin/feature", branchBase: { name: "main", commit: "fork-1" } };
+    await render({ ...props(actionSet), status: branched });
+    // The header is the branch alone: its commit and upstream are in its tooltip, and no Dirty or Clean pill.
+    expect(document.querySelector('[data-testid="git-branch"]')?.getAttribute("title")).toBe("head-rev · 2 ahead · tracks origin/feature");
+    expect(document.querySelector('[data-testid="git-status-pill"]')).toBeNull();
+    const picker = document.querySelector('[data-testid="git-diff-target"]')!;
+    await chooseDropdown(picker, "branch");
+    expect(actionSet.loadDiff).toHaveBeenLastCalledWith({ kind: "compare", base: "fork-1" }, undefined, expect.anything());
+    expect(picker.textContent).toContain("Branch (main → feature)");
+    await render({ ...props(actionSet), status: { ...branched, branchBase: { name: "main", commit: "fork-2" } } });
+    expect(actionSet.loadDiff).toHaveBeenLastCalledWith({ kind: "compare", base: "fork-2" }, undefined, expect.anything());
+    // No base any more (the default branch is gone): back to the working tree.
+    await render({ ...props(actionSet), status: { ...branched, branchBase: undefined } });
+    expect(actionSet.loadDiff).toHaveBeenLastCalledWith({ kind: "workingTree" }, undefined, expect.anything());
   });
 
   it("opens the comment composer inside the diff, under the selected line", async () => {
@@ -309,8 +331,8 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, "Rename this");
       body.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    // The session chosen in the header is where the comment goes.
-    expect(document.querySelector('header [data-testid="git-review-session"]')).not.toBeNull();
+    // The session chosen in the notes bar is where the comment goes.
+    expect(document.querySelector('[data-testid="git-review-panel"] [data-testid="git-review-session"]')).not.toBeNull();
     const add = [...composer!.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Add"));
     expect(composer?.querySelector('[data-testid="git-comment-target"]')?.textContent).toBe("→ Target session");
     await act(async () => add?.click());
@@ -323,6 +345,8 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
     await render(props(actionSet));
     const lines = () => document.querySelectorAll('[data-testid="git-diff-line"]').length;
     const count = () => document.querySelector('[data-testid="git-viewed-count"]')?.textContent;
+    // The viewed count is in the view menu.
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="git-more"]')?.click());
     expect(lines()).toBe(1);
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="git-file-fold"]')?.click());
     expect(lines()).toBe(0);
@@ -344,7 +368,9 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
     const line = () => document.querySelector<HTMLElement>('[data-testid="git-diff-line"]');
     expect(line()?.className).toContain("min-w-max");
 
-    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Wrap lines"]')?.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="git-more"]')?.click());
+    const wrap = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="git-tools"] [role="menuitemcheckbox"]')].find((item) => item.textContent?.includes("Wrap lines"));
+    await act(async () => wrap?.click());
     expect(line()?.className).toContain("whitespace-pre-wrap");
     expect(line()?.className).not.toContain("min-w-max");
   });

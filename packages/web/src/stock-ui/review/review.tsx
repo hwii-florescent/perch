@@ -61,7 +61,6 @@ const RAIL_HIDDEN: CSSProperties = { position: "absolute", top: 0, right: 0, bot
 const TITLE_PICKER = "min-w-0 max-w-full bg-transparent p-0 text-[0.8rem] font-semibold text-fg";
 const EYEBROW = "text-accent text-[0.63rem] font-bold tracking-[0.09em] uppercase";
 const CONNECTION = "rounded-[999px] bg-surface-1 px-[0.42rem] py-[0.18rem] text-[0.7rem] whitespace-nowrap";
-const CONNECTION_READY = "text-green";
 const CONNECTION_ERROR = "text-red";
 const CONNECTION_IDLE = "text-subtext-0";
 const BRANCH_DETAIL = "block overflow-hidden text-[0.7rem] text-ellipsis whitespace-nowrap text-subtext-0";
@@ -569,6 +568,16 @@ function PathLabel({ path, className }: { path: string; className?: string }) {
   );
 }
 
+/** The branch's tooltip: its commit, how far it is from its upstream, and which upstream. */
+function branchTitle(status: GitStatusSnapshot): string {
+  return [
+    status.head && shortHash(status.head),
+    status.ahead ? `${status.ahead} ahead` : "",
+    status.behind ? `${status.behind} behind` : "",
+    status.upstream ? `tracks ${status.upstream}` : "no upstream",
+  ].filter(Boolean).join(" · ");
+}
+
 function shortHash(value: string | undefined): string {
   return value ? value.slice(0, 8) : "—";
 }
@@ -723,7 +732,7 @@ export function WorkspaceGitReview({
   const [target, setTarget] = useResourceState<GitDiffTarget>(`review:${workspaceId}:target`, { kind: "workingTree" });
   // Which named preset produced a `compare` target, so the selector can tell
   // "Workspace start" from "Last agent turn" — both are compare targets.
-  const [preset, setPreset] = useResourceState<"workspaceStart" | "lastAgentTurn" | null>(`review:${workspaceId}:preset`, null);
+  const [preset, setPreset] = useResourceState<"workspaceStart" | "lastAgentTurn" | "branch" | null>(`review:${workspaceId}:preset`, null);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareBase, setCompareBase] = useResourceState(`review:${workspaceId}:compareBase`, "");
   const [compareHead, setCompareHead] = useResourceState(`review:${workspaceId}:compareHead`, "");
@@ -875,6 +884,19 @@ export function WorkspaceGitReview({
     ));
   }, [preset, turnBase?.base, turnBase?.head]);
 
+  // Where this branch left the default branch (on it, its upstream): the core's. The Branch preset follows it as the
+  // branch moves (a rebase, a pull), and falls back to the working tree when there is none.
+  const branchBase = status?.branchBase;
+  useEffect(() => {
+    if (preset !== "branch" || !status) return;
+    if (!branchBase) {
+      setPreset(null);
+      setTarget({ kind: "workingTree" });
+      return;
+    }
+    setTarget((previous) => (previous.kind === "compare" && previous.base === branchBase.commit && !previous.head ? previous : { kind: "compare", base: branchBase.commit }));
+  }, [preset, Boolean(status), branchBase?.commit]);
+
   // Two states (owner, 2026-11-30): a saved ±0 or ±8 from before reads as Hide unchanged lines.
   const showAllLines = contextLines >= ALL_LINES;
   const requestedContext = showAllLines ? ALL_LINES : HIDE_CONTEXT;
@@ -1012,6 +1034,11 @@ export function WorkspaceGitReview({
       if (!startSnapshot) return;
       setPreset("workspaceStart");
       setTarget({ kind: "compare", base: startSnapshot });
+    } else if (value === "branch") {
+      if (!branchBase) return;
+      setPreset("branch");
+      // The merge base against the working tree: the branch's commits and what is not committed yet.
+      setTarget({ kind: "compare", base: branchBase.commit });
     } else if (value === "lastAgentTurn") {
       if (!turnBase) return;
       setPreset("lastAgentTurn");
@@ -1205,6 +1232,7 @@ export function WorkspaceGitReview({
           { value: "workingTree", label: "Working tree" },
           { value: "staged", label: "Staged" },
           { value: "head", label: "HEAD" },
+          { value: "branch", label: branchBase ? `Branch (${branchBase.name} → ${status?.branch || "HEAD"})` : "Branch (no base branch)", disabled: !branchBase },
           { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot },
           { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase },
           { value: "compare", label: "Another ref…" },
@@ -1295,11 +1323,10 @@ export function WorkspaceGitReview({
     </aside>
   );
 
-  // Where this review's comments go. Narrow, it takes a row of its own under the header's buttons (DOM order: the native
-  // layout has no `order`).
+  // Where this review's comments go: in the notes bar, beside Preview packet.
   const sessionPicker = sessions.length > 0 && (
     /* The packet is sent to this agent session, only on an explicit Send. */
-    <label className={narrow ? `${TB_FIELD} min-w-[7rem]` : "flex shrink-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0"} style={narrow ? { flex: "1 1 100%" } : undefined} data-testid="git-session-picker" title="Send review comments to this agent session">
+    <label className="flex min-w-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0" data-testid="git-session-picker" title="Send review comments to this agent session">
       <span className="shrink-0">To</span>
       <Select ariaLabel="Send to agent session" testId="git-review-session" className="min-w-0 max-w-[12rem] rounded-ui bg-surface-1 px-[0.4rem] py-[0.3rem] text-fg" title={targetSession ? sessionLabel(targetSession) : "Choose a session"} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
     </label>
@@ -1385,20 +1412,16 @@ export function WorkspaceGitReview({
   return (
     <section ref={rootRef} className="workspace-git" data-testid="workspace-git-review" aria-label="Git and review">
       <header className={`flex shrink-0 items-center gap-x-2 gap-y-[0.3rem] px-[0.7rem] py-[0.4rem] ${narrow ? "flex-wrap" : ""}`} data-testid="git-header" title={headerTitle(workspaceName, sessions.find((session) => session.id === selectedSessionId))}>
-        <div className="flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden" data-testid="git-branch" title={status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined}>
+        {/* The commit and how far it is from its upstream are in the branch's tooltip; the rail already shows what is dirty. */}
+        <div className="flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden" data-testid="git-branch" title={status ? branchTitle(status) : undefined}>
           <strong className="min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap">{status ? status.branch || "Detached HEAD" : workspaceName || "Changes"}</strong>
-          {status && <span className="shrink-0 text-yellow [font-family:var(--font-mono)] text-[0.66rem]">{shortHash(status.head)}</span>}
-          {(status?.ahead ?? 0) > 0 && <span className="shrink-0 text-[0.68rem] text-green" title={`${status?.ahead} ahead`}>↑{status?.ahead}</span>}
-          {(status?.behind ?? 0) > 0 && <span className="shrink-0 text-[0.68rem] text-yellow" title={`${status?.behind} behind`}>↓{status?.behind}</span>}
         </div>
-        {!narrow && sessionPicker}
-        <span className={cn(CONNECTION, statusState === "ready" ? CONNECTION_READY : statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE)} role="status" data-testid="git-status-pill">
-          {statusState === "loading" ? "Updating…" : statusState === "error" ? "Status unavailable" : status?.dirty ? "Dirty" : "Clean"}
-        </span>
+        {(statusState === "loading" || statusState === "error") && <span className={cn(CONNECTION, statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE)} role="status" data-testid="git-status-pill">
+          {statusState === "loading" ? "Updating…" : "Status unavailable"}
+        </span>}
         {narrow && railToggle}
         {onOpenAsTab && <IconButton icon="openTab" label="Open as tab" testId="git-open-tab" onClick={onOpenAsTab} />}
         <IconButton icon="refresh" label="Refresh" testId="git-refresh" onClick={() => { actions.refreshStatus(); actions.listComments(); }} />
-        {narrow && sessionPicker}
       </header>
 
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden" style={narrow ? { flexDirection: "column" } : undefined}>
@@ -1482,7 +1505,7 @@ export function WorkspaceGitReview({
 
           {/* One line until there are notes; with notes it can fold away, so the diff stays the column's one scroller. */}
           <section className={cn("shrink-0 [border-top:1px_solid_var(--git-border)]", notesShown && "max-h-[40%] overflow-y-auto")} data-testid="git-review-panel">
-            <div className="flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]"><button type="button" className="flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none] disabled:cursor-default" aria-expanded={hasNotes ? notesShown : undefined} disabled={!hasNotes} onClick={() => setNotesOpen(!notesOpen)}>{hasNotes && <span className="text-[0.6rem] text-subtext-0" aria-hidden="true">{notesShown ? "▾" : "▸"}</span>}<strong title="Comments stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.">{unresolvedCount ? `${unresolvedCount} unresolved note${unresolvedCount === 1 ? "" : "s"}` : "No unresolved notes"}</strong></button><button type="button" className={BTN_DEFAULT} disabled={!unresolvedCount || batchBusy} onClick={requestBatchPreview} data-testid="git-review-preview">{batchBusy ? "Preparing…" : "Preview packet"}</button></div>
+            <div className="flex flex-wrap items-center justify-between gap-x-[0.6rem] gap-y-[0.3rem] px-[0.7rem] py-[0.35rem]"><button type="button" className="flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none] disabled:cursor-default" aria-expanded={hasNotes ? notesShown : undefined} disabled={!hasNotes} onClick={() => setNotesOpen(!notesOpen)}>{hasNotes && <span className="text-[0.6rem] text-subtext-0" aria-hidden="true">{notesShown ? "▾" : "▸"}</span>}<strong title="Comments stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.">{unresolvedCount ? `${unresolvedCount} unresolved note${unresolvedCount === 1 ? "" : "s"}` : "No unresolved notes"}</strong></button><div className="ml-auto flex min-w-0 items-center gap-[0.6rem]">{sessionPicker}<button type="button" className={BTN_DEFAULT} disabled={!unresolvedCount || batchBusy} onClick={requestBatchPreview} data-testid="git-review-preview">{batchBusy ? "Preparing…" : "Preview packet"}</button></div></div>
             {notesShown && <>
             {unplacedComments.length > 0 && (
               <div className="mx-[0.7rem] mb-[0.55rem] rounded-ui bg-[color-mix(in_srgb,var(--surface-1)_42%,transparent)] p-2" data-testid="git-review-list">

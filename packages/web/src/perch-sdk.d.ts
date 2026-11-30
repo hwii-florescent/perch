@@ -818,6 +818,8 @@ declare module "@perch/sdk" {
     ahead?: number;
     behind?: number;
     entries: GitStatusEntry[];
+    /** Where HEAD left the default branch (on it, its upstream): the branch's name and the merge base. */
+    branchBase?: { name: string; commit: string };
     dirty: boolean;
     conflicted: boolean;
   }

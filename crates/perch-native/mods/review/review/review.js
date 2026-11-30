@@ -32,7 +32,6 @@ const RAIL_HIDDEN = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0
 const TITLE_PICKER = "min-w-0 max-w-full bg-transparent p-0 text-[0.8rem] font-semibold text-fg";
 const EYEBROW = "text-accent text-[0.63rem] font-bold tracking-[0.09em] uppercase";
 const CONNECTION = "rounded-[999px] bg-surface-1 px-[0.42rem] py-[0.18rem] text-[0.7rem] whitespace-nowrap";
-const CONNECTION_READY = "text-green";
 const CONNECTION_ERROR = "text-red";
 const CONNECTION_IDLE = "text-subtext-0";
 const BRANCH_DETAIL = "block overflow-hidden text-[0.7rem] text-ellipsis whitespace-nowrap text-subtext-0";
@@ -557,6 +556,15 @@ function PathLabel({ path, className }) {
         ]
     }));
 }
+/** The branch's tooltip: its commit, how far it is from its upstream, and which upstream. */
+function branchTitle(status) {
+    return [
+        status.head && shortHash(status.head),
+        status.ahead ? `${status.ahead} ahead` : "",
+        status.behind ? `${status.behind} behind` : "",
+        status.upstream ? `tracks ${status.upstream}` : "no upstream",
+    ].filter(Boolean).join(" · ");
+}
 function shortHash(value) {
     return value ? value.slice(0, 8) : "—";
 }
@@ -871,6 +879,19 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             ? previous
             : turnBase));
     }, [preset, turnBase?.base, turnBase?.head]);
+    // Where this branch left the default branch (on it, its upstream): the core's. The Branch preset follows it as the
+    // branch moves (a rebase, a pull), and falls back to the working tree when there is none.
+    const branchBase = status?.branchBase;
+    useEffect(() => {
+        if (preset !== "branch" || !status)
+            return;
+        if (!branchBase) {
+            setPreset(null);
+            setTarget({ kind: "workingTree" });
+            return;
+        }
+        setTarget((previous) => (previous.kind === "compare" && previous.base === branchBase.commit && !previous.head ? previous : { kind: "compare", base: branchBase.commit }));
+    }, [preset, Boolean(status), branchBase?.commit]);
     // Two states (owner, 2026-11-30): a saved ±0 or ±8 from before reads as Hide unchanged lines.
     const showAllLines = contextLines >= ALL_LINES;
     const requestedContext = showAllLines ? ALL_LINES : HIDE_CONTEXT;
@@ -1018,6 +1039,13 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                 return;
             setPreset("workspaceStart");
             setTarget({ kind: "compare", base: startSnapshot });
+        }
+        else if (value === "branch") {
+            if (!branchBase)
+                return;
+            setPreset("branch");
+            // The merge base against the working tree: the branch's commits and what is not committed yet.
+            setTarget({ kind: "compare", base: branchBase.commit });
         }
         else if (value === "lastAgentTurn") {
             if (!turnBase)
@@ -1254,6 +1282,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                 { value: "workingTree", label: "Working tree" },
                 { value: "staged", label: "Staged" },
                 { value: "head", label: "HEAD" },
+                { value: "branch", label: branchBase ? `Branch (${branchBase.name} → ${status?.branch || "HEAD"})` : "Branch (no base branch)", disabled: !branchBase },
                 { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot },
                 { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase },
                 { value: "compare", label: "Another ref…" },
@@ -1465,13 +1494,11 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             })
         ]
     }));
-    // Where this review's comments go. Narrow, it takes a row of its own under the header's buttons (DOM order: the native
-    // layout has no `order`).
+    // Where this review's comments go: in the notes bar, beside Preview packet.
     const sessionPicker = sessions.length > 0 && (
     /* The packet is sent to this agent session, only on an explicit Send. */
     _jsxs("label", {
-        className: narrow ? `${TB_FIELD} min-w-[7rem]` : "flex shrink-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0",
-        style: narrow ? { flex: "1 1 100%" } : undefined,
+        className: "flex min-w-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0",
         "data-testid": "git-session-picker",
         title: "Send review comments to this agent session",
         children: [
@@ -1660,43 +1687,20 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                 "data-testid": "git-header",
                 title: headerTitle(workspaceName, sessions.find((session) => session.id === selectedSessionId)),
                 children: [
-                    _jsxs("div", {
+                    _jsx("div", {
                         className: "flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden",
                         "data-testid": "git-branch",
-                        title: status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined,
-                        children: [
-                            _jsx("strong", {
-                                className: "min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap",
-                                children: status ? status.branch || "Detached HEAD" : workspaceName || "Changes"
-                            }),
-                            status && _jsx("span", {
-                                className: "shrink-0 text-yellow [font-family:var(--font-mono)] text-[0.66rem]",
-                                children: shortHash(status.head)
-                            }),
-                            (status?.ahead ?? 0) > 0 && _jsxs("span", {
-                                className: "shrink-0 text-[0.68rem] text-green",
-                                title: `${status?.ahead} ahead`,
-                                children: [
-                                    "\u2191",
-                                    status?.ahead
-                                ]
-                            }),
-                            (status?.behind ?? 0) > 0 && _jsxs("span", {
-                                className: "shrink-0 text-[0.68rem] text-yellow",
-                                title: `${status?.behind} behind`,
-                                children: [
-                                    "\u2193",
-                                    status?.behind
-                                ]
-                            })
-                        ]
+                        title: status ? branchTitle(status) : undefined,
+                        children: _jsx("strong", {
+                            className: "min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap",
+                            children: status ? status.branch || "Detached HEAD" : workspaceName || "Changes"
+                        })
                     }),
-                    !narrow && sessionPicker,
-                    _jsx("span", {
-                        className: cn(CONNECTION, statusState === "ready" ? CONNECTION_READY : statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE),
+                    (statusState === "loading" || statusState === "error") && _jsx("span", {
+                        className: cn(CONNECTION, statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE),
                         role: "status",
                         "data-testid": "git-status-pill",
-                        children: statusState === "loading" ? "Updating…" : statusState === "error" ? "Status unavailable" : status?.dirty ? "Dirty" : "Clean"
+                        children: statusState === "loading" ? "Updating…" : "Status unavailable"
                     }),
                     narrow && railToggle,
                     onOpenAsTab && _jsx(IconButton, {
@@ -1710,8 +1714,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         label: "Refresh",
                         testId: "git-refresh",
                         onClick: () => { actions.refreshStatus(); actions.listComments(); }
-                    }),
-                    narrow && sessionPicker
+                    })
                 ]
             }),
             _jsxs("div", {
@@ -1825,7 +1828,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                 "data-testid": "git-review-panel",
                                 children: [
                                     _jsxs("div", {
-                                        className: "flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]",
+                                        className: "flex flex-wrap items-center justify-between gap-x-[0.6rem] gap-y-[0.3rem] px-[0.7rem] py-[0.35rem]",
                                         children: [
                                             _jsxs("button", {
                                                 type: "button",
@@ -1845,13 +1848,19 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                                     })
                                                 ]
                                             }),
-                                            _jsx("button", {
-                                                type: "button",
-                                                className: BTN_DEFAULT,
-                                                disabled: !unresolvedCount || batchBusy,
-                                                onClick: requestBatchPreview,
-                                                "data-testid": "git-review-preview",
-                                                children: batchBusy ? "Preparing…" : "Preview packet"
+                                            _jsxs("div", {
+                                                className: "ml-auto flex min-w-0 items-center gap-[0.6rem]",
+                                                children: [
+                                                    sessionPicker,
+                                                    _jsx("button", {
+                                                        type: "button",
+                                                        className: BTN_DEFAULT,
+                                                        disabled: !unresolvedCount || batchBusy,
+                                                        onClick: requestBatchPreview,
+                                                        "data-testid": "git-review-preview",
+                                                        children: batchBusy ? "Preparing…" : "Preview packet"
+                                                    })
+                                                ]
                                             })
                                         ]
                                     }),
