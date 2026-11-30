@@ -136,8 +136,10 @@ fn main() {
                 }
             }
 
-            // The tools sit beside the pickers when the diff's column is wide enough, under them when it is not.
-            if let (Some(target), Some(tools)) = (at("git-diff-target"), at("git-tools")) {
+            // The tools sit beside the pickers when the diff's column is wide enough, under them when it is not. (The
+            // Compare picker sits in the rail's header while the rail is beside the diff: the file picker leads the
+            // toolbar's pickers.)
+            if let (Some(target), Some(tools)) = (at("git-diff-file-select"), at("git-tools")) {
                 let column = width
                     - if state.starts_with("drawer-") {
                         0.

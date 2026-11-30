@@ -4,7 +4,7 @@
 //! `open(key, {workspaceId})` makes (or keeps) it, `setProps(key, props)` sends the view state (`DiffProps` by the
 //! SDK's names) and `events(key)` drains what the person did (`selectLine`, `addComment`, `askAgent`, `editComment`,
 //! `editBody`, `saveEdit`, `cancelEdit`, `commentBody`, `submitComment`, `cancelComment`, `askLines`,
-//! `toggleCollapsed`, `toggleViewed`, `resolve`, `delete`; comments by id). Queuing an event re-renders the mod
+//! `toggleCollapsed`, `toggleViewed`, `openFile`, `showAllLines`, `resolve`, `delete`; comments by id). Queuing an event re-renders the mod
 //! that opened the key, as `perch-editor` does.
 //!
 //! The diff and comments never cross into script: the window's Git store publishes them per workspace
@@ -31,7 +31,7 @@ export function setProps(key: string, props: {
   editingCommentId?: string | null; editingBody?: string;
   reveal?: { path: string; seq: number } | null;
   composer?: { body: string; target?: string | null; canAsk?: boolean } | null;
-  collapsed?: string[]; viewed?: string[] | null;
+  collapsed?: string[]; viewed?: string[] | null; canOpen?: boolean; canExpand?: boolean;
 }): void;
 export function events(key: string): Array<{ type: string; [field: string]: unknown }>;
 export function seq(key: string): number;
@@ -373,6 +373,8 @@ fn props_of(props: &HostValue) -> Result<DiffProps, HostError> {
             body: text("editingBody").unwrap_or("").to_string(),
         }),
         can_ask: flag("canAsk"),
+        can_open: flag("canOpen"),
+        can_expand: flag("canExpand"),
         reveal: match props.get("reveal") {
             Some(r @ HostValue::Object(_)) => {
                 r.get("path").and_then(HostValue::as_str).map(|path| {
@@ -428,6 +430,8 @@ fn event_value(event: &DiffEvent) -> HostValue {
             ("line", n(*line)),
         ],
         DiffEvent::AskAgent { path } => vec![("type", s("askAgent")), ("path", s(path))],
+        DiffEvent::OpenFile { path } => vec![("type", s("openFile")), ("path", s(path))],
+        DiffEvent::ShowAllLines => vec![("type", s("showAllLines"))],
         DiffEvent::ToggleCollapsed { path } => {
             vec![("type", s("toggleCollapsed")), ("path", s(path))]
         }

@@ -392,6 +392,9 @@ unsent work.
   are never props). The screen gives view state (`path`, `wrap`, `selection`,
   the comment being edited) and hears line selection, the `＋`, Ask agent and
   the thread actions through callbacks. The native client draws it natively.
+  Optional, native only for now: `onOpenFile(path)` offers Open file on the
+  header of each file that still exists, and `onShowAllLines()` makes the
+  "N unmodified lines" rows between hunks a press that shows every line.
 - `FileIcon`, `GitMarker`: Perch's file icon and Git state mark. `Select` takes
   `freeText` and `placeholder`.
 - `terminals()` and the hook `useTerminals()`: every session's terminal on

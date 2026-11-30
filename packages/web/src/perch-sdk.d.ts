@@ -959,6 +959,12 @@ declare module "@perch/sdk" {
     onAddComment(path: string, side: ReviewSide, line: number): void;
     /** A file header's Ask agent; the button is shown only when this is given. */
     onAskAgent?(path: string): void;
+    /** A file header's Open file (not offered for a deleted file); the button is shown only when this is given. The
+     * native client's diff offers it; the web's does not yet. */
+    onOpenFile?(path: string): void;
+    /** A press on an "N unmodified lines" row between hunks: the screen shows every line. The native client's diff
+     * draws those rows; without this they only say how many lines are left out. */
+    onShowAllLines?(): void;
     onEditComment(comment: ReviewComment): void;
     onEditBody(text: string): void;
     onSaveEdit(comment: ReviewComment): void;

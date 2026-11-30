@@ -8,7 +8,9 @@
 
 use crate::git::store::DiffSnapshot;
 use perch_core::review::{AnchorConfidence, ReviewComment, ReviewSide, ReviewStatus};
-use perch_core::source_control::{DiffFile, DiffLine, DiffLineKind, DiffTarget};
+use perch_core::source_control::{DiffFile, DiffHunk, DiffLine, DiffLineKind, DiffTarget};
+use std::collections::HashMap;
+use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
@@ -43,6 +45,8 @@ pub enum Row {
     },
     /// File `file` is binary: a note in place of its hunks.
     Binary { file: usize },
+    /// "N unmodified lines": the lines of file `file` the diff leaves out before the hunk that follows.
+    Gap { file: usize, lines: u32 },
 }
 
 impl Row {
@@ -54,7 +58,8 @@ impl Row {
             | Row::Line { file, .. }
             | Row::Pair { file, .. }
             | Row::Thread { file, .. }
-            | Row::Binary { file } => *file,
+            | Row::Binary { file }
+            | Row::Gap { file, .. } => *file,
         }
     }
 }
@@ -68,6 +73,101 @@ pub struct Rows {
     pub max_number: u32,
     /// Built as [`Row::Pair`]s rather than one [`Row::Line`] per line.
     pub split: bool,
+    /// Each shown file's added and removed lines (its header's `+N −M`).
+    pub counts: Vec<(u32, u32)>,
+    /// The changed part of a paired deletion or addition (file, hunk, line), as a byte range of its text.
+    pub emphasis: HashMap<(usize, usize, usize), Range<usize>>,
+}
+
+/// The lines before hunk `h` on one side: its start is the line after which it begins when it has no lines there.
+fn before(start: u32, count: u32) -> u32 {
+    if count == 0 {
+        start
+    } else {
+        start.saturating_sub(1)
+    }
+}
+
+/// How many unchanged lines the diff leaves out before `hunk` (after `previous`, or from the file's start). An added
+/// or deleted file has lines on one side only, so the larger side's count is the gap.
+pub fn gap_before(previous: Option<&DiffHunk>, hunk: &DiffHunk) -> u32 {
+    let side = |start: u32, count: u32, prev: Option<(u32, u32)>| {
+        let end = prev.map_or(0, |(s, c)| before(s, c) + c);
+        before(start, count).saturating_sub(end)
+    };
+    side(
+        hunk.old_start,
+        hunk.old_count,
+        previous.map(|p| (p.old_start, p.old_count)),
+    )
+    .max(side(
+        hunk.new_start,
+        hunk.new_count,
+        previous.map(|p| (p.new_start, p.new_count)),
+    ))
+}
+
+/// The changed middle of `old` against `new`, as a byte range of each: what is left after their common prefix and
+/// suffix. None for identical lines, or lines that share nothing but blanks (rewritten whole: the line's tint says it).
+/// ponytail: one span per line, so several separate edits in a line read as one span; a token diff would tell them
+/// apart.
+pub fn changed_span(old: &str, new: &str) -> Option<(Range<usize>, Range<usize>)> {
+    if old == new {
+        return None;
+    }
+    let common = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| {
+        let mut bytes = 0;
+        let mut words = false;
+        for (x, y) in a.zip(b) {
+            if x != y {
+                break;
+            }
+            bytes += x.len_utf8();
+            words |= !x.is_whitespace();
+        }
+        (bytes, words)
+    };
+    let (prefix, words_before) = common(&mut old.chars(), &mut new.chars());
+    let (suffix, words_after) = common(
+        &mut old[prefix..].chars().rev(),
+        &mut new[prefix..].chars().rev(),
+    );
+    (words_before || words_after).then(|| (prefix..old.len() - suffix, prefix..new.len() - suffix))
+}
+
+/// Pairs each deletion of a run with the addition at the same place in the run after it (`split`: as many as both
+/// runs have; unified: only runs of the same length) and records the changed span of both.
+fn emphasise(lines: &[DiffLine], split: bool, mut put: impl FnMut(usize, Range<usize>)) {
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].kind != DiffLineKind::Deletion {
+            i += 1;
+            continue;
+        }
+        let first = i;
+        while i < lines.len() && lines[i].kind == DiffLineKind::Deletion {
+            i += 1;
+        }
+        let middle = i;
+        while i < lines.len() && lines[i].kind == DiffLineKind::Addition {
+            i += 1;
+        }
+        let (deleted, added) = (middle - first, i - middle);
+        if !split && deleted != added {
+            continue;
+        }
+        for k in 0..deleted.min(added) {
+            let (old, new) = (first + k, middle + k);
+            if let Some((a, b)) = changed_span(&lines[old].content, &lines[new].content) {
+                if !a.is_empty() {
+                    put(old, a);
+                }
+                if !b.is_empty() {
+                    put(new, b);
+                }
+            }
+        }
+    }
 }
 
 /// `review.tsx` `filePath`: the new path, else the old one.
@@ -161,6 +261,7 @@ pub fn build(
     let mut out = Rows {
         split,
         widest: vec![0; diff.files.len()],
+        counts: vec![(0, 0); diff.files.len()],
         ..Rows::default()
     };
     for (fi, file) in diff.files.iter().enumerate() {
@@ -192,9 +293,21 @@ pub fn build(
                 .collect()
         };
         for (hi, hunk) in file.hunks.iter().enumerate() {
+            let lines = gap_before(hi.checked_sub(1).map(|p| &file.hunks[p]), hunk);
+            if lines > 0 {
+                out.rows.push(Row::Gap { file: fi, lines });
+            }
             out.rows.push(Row::Hunk { file: fi, hunk: hi });
+            emphasise(&hunk.lines, split, |line, span| {
+                out.emphasis.insert((fi, hi, line), span);
+            });
             for line in &hunk.lines {
                 out.widest[fi] = out.widest[fi].max(line.content.chars().count());
+                match line.kind {
+                    DiffLineKind::Addition => out.counts[fi].0 += 1,
+                    DiffLineKind::Deletion => out.counts[fi].1 += 1,
+                    DiffLineKind::Context => {}
+                }
                 out.max_number = out
                     .max_number
                     .max(line.old_line.unwrap_or(0))
@@ -458,6 +571,98 @@ mod tests {
             10,
             "an unknown path shows every file"
         );
+    }
+
+    fn hunk(old: (u32, u32), new: (u32, u32), lines: Vec<DiffLine>) -> DiffHunk {
+        DiffHunk {
+            old_start: old.0,
+            old_count: old.1,
+            new_start: new.0,
+            new_count: new.1,
+            header: String::new(),
+            lines,
+        }
+    }
+
+    #[test]
+    fn gaps_count_the_unchanged_lines_between_hunks() {
+        let a = hunk((10, 5), (10, 6), vec![]);
+        let b = hunk((40, 3), (41, 3), vec![]);
+        // Before the first hunk: lines 1 to 9.
+        assert_eq!(gap_before(None, &a), 9);
+        // Between: old 15..39 (25 lines), new 16..40.
+        assert_eq!(gap_before(Some(&a), &b), 25);
+        // Adjacent hunks leave nothing out; a hunk at line 1 has nothing before it.
+        assert_eq!(gap_before(Some(&a), &hunk((15, 2), (16, 2), vec![])), 0);
+        assert_eq!(gap_before(None, &hunk((1, 2), (1, 2), vec![])), 0);
+        // An insertion after line 5 (`-5,0`): five lines before it. An added file has none.
+        assert_eq!(gap_before(None, &hunk((5, 0), (6, 2), vec![])), 5);
+        assert_eq!(gap_before(None, &hunk((0, 0), (1, 2), vec![])), 0);
+    }
+
+    #[test]
+    fn gap_rows_sit_before_their_hunk() {
+        let mut f = file("a.rs", false);
+        f.hunks[0].old_start = 8;
+        f.hunks[0].new_start = 8;
+        let rows = build(&diff(vec![f]), &[], None, false).rows;
+        assert_eq!(rows[1], Row::Gap { file: 0, lines: 7 });
+        assert_eq!(rows[2], Row::Hunk { file: 0, hunk: 0 });
+    }
+
+    #[test]
+    fn changed_span_keeps_the_common_ends_plain() {
+        // One edit inside the line.
+        assert_eq!(
+            changed_span("return all.sort(byName);", "return all.sort(byHot);"),
+            Some((18..22, 18..21))
+        );
+        // Insert only: nothing to mark on the old side.
+        assert_eq!(changed_span("f(a)", "f(a, b)"), Some((3..3, 3..6)));
+        // Delete only.
+        assert_eq!(changed_span("f(a, b)", "f(a)"), Some((3..6, 3..3)));
+        assert_eq!(changed_span("same", "same"), None);
+        // Nothing but blanks in common: the whole line changed.
+        assert_eq!(
+            changed_span("    old();", "    new_thing();"),
+            Some((4..7, 4..13))
+        );
+        assert_eq!(changed_span("  a", "  b"), None);
+        // Multibyte: ranges fall on character boundaries.
+        let (old, new) = changed_span("héllo wörld", "héllo wérld").unwrap();
+        assert_eq!(&"héllo wörld"[old], "ö");
+        assert_eq!(&"héllo wérld"[new], "é");
+    }
+
+    #[test]
+    fn emphasis_pairs_runs_in_split_and_equal_runs_in_unified() {
+        let lines = vec![
+            line(DiffLineKind::Deletion, Some(1), None, "let a = 1;"),
+            line(DiffLineKind::Deletion, Some(2), None, "let b = 2;"),
+            line(DiffLineKind::Addition, None, Some(1), "let a = 10;"),
+        ];
+        let collect = |split: bool| {
+            let mut spans = vec![];
+            emphasise(&lines, split, |line, span| spans.push((line, span)));
+            spans
+        };
+        // "1;" became "10;": only the new side has a changed part, the inserted "0".
+        assert_eq!(collect(true), vec![(2, 9..10)]);
+        assert!(
+            collect(false).is_empty(),
+            "unified pairs only runs of equal length"
+        );
+    }
+
+    #[test]
+    fn counts_each_files_added_and_removed_lines() {
+        let rows = build(
+            &diff(vec![file("a.rs", false), file("b.png", true)]),
+            &[],
+            None,
+            false,
+        );
+        assert_eq!(rows.counts, vec![(1, 1), (0, 0)]);
     }
 
     #[test]

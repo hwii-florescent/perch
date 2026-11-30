@@ -155,7 +155,13 @@ fn text_width(args: &HostArguments) -> HostResult {
 }
 
 /// The markup rasterised, `currentColor` drawn in `color`.
-fn image(markup: &str, color: &str, scale: f32, cx: &App) -> Result<Arc<RenderImage>, String> {
+/// `markup` drawn in `color` at window scale `scale` (cached), as `Icon` draws it; the diff's file icons use it too.
+pub(crate) fn image(
+    markup: &str,
+    color: &str,
+    scale: f32,
+    cx: &App,
+) -> Result<Arc<RenderImage>, String> {
     let bytes = paint(markup, color)?;
     let key = (markup.to_string(), color.to_string(), scale.to_bits());
     if let Some(image) = ICONS.with(|icons| icons.borrow().get(&key).cloned()) {

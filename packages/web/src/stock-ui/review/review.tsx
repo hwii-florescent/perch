@@ -12,6 +12,8 @@ import {
   FileIcon,
   GitMarker,
   newId,
+  runCommand,
+  segmentClass,
   Select,
   useResourceState,
   type AgentTurnSummary,
@@ -40,6 +42,13 @@ const RAIL_MIN = 200;
 const HEAD_ROW = "min-h-12";
 /** Where the toolbar starts while the rail is shut: past the pinned toggle. */
 const TOGGLE_INSET = 46;
+/** Context lines that show a whole file: the core's cap. Fewer (3) hides unchanged lines. */
+const ALL_LINES = 1000;
+const HIDE_CONTEXT = 3;
+/** The native diff lays a change out side by side from this width when its layout is `auto` (`SPLIT_WIDTH`). */
+const SPLIT_WIDTH = 1000;
+/** A two-part control of icon segments. */
+const SEGMENTS = "flex shrink-0 items-center overflow-hidden rounded-ui bg-surface-0";
 /** The diff's column holds the toolbar in one row at or over this width (the pickers, then the tools). */
 const TOOLBAR_ROOM = 660;
 /** A hidden rail: laid out over the diff's area, but neither drawn nor reached by the pointer. */
@@ -72,6 +81,13 @@ const ICONS = {
   clear: "M18 6L6 18|M6 6l12 12",
   openTab: "M15 3h6v6|M10 14L21 3|M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
   search: "M11 18a7 7 0 1 0 0-14a7 7 0 0 0 0 14|M20 20l-4-4",
+  previous: "M15 18l-6-6 6-6",
+  next: "M9 18l6-6-6-6",
+  unified: "M4 5h16|M4 10h16|M4 15h16|M4 20h16",
+  split: "M3 4h18v16H3z|M12 4v16",
+  // Chevrons pulled apart (every line) and pushed together (only the changes).
+  allLines: "M7 9l5-5 5 5|M7 15l5 5 5-5",
+  changedLines: "M7 4l5 5 5-5|M7 20l5-5 5 5",
   // A file with a plus and a minus: the review's empty states.
   review: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z|M14 2v6h6|M12 10v6|M9 13h6|M9 19h6",
 };
@@ -97,6 +113,27 @@ function IconButton({ icon, label, pressed, tone = "default", disabled, onClick,
     <button type="button" className={cn(ICON_BTN, ICON_TONE[pressed ? "on" : tone])} aria-label={label} title={label} aria-pressed={pressed} data-testid={testId} disabled={disabled} onClick={onClick}>
       <Glyph icon={icon} />
     </button>
+  );
+}
+/** The toolbar's ← → (36 × 28, a 16 px arrow), faint and inert without files. */
+function ArrowButton({ icon, label, disabled, onClick, testId }: { icon: "previous" | "next"; label: string; disabled: boolean; onClick: () => void; testId: string }) {
+  return (
+    <button type="button" className="inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-ui bg-transparent text-subtext-0 disabled:cursor-not-allowed! disabled:opacity-40 [&:hover:not(:disabled)]:bg-surface-1 [&:hover:not(:disabled)]:text-fg" aria-label={label} title={label} disabled={disabled} onClick={onClick} data-testid={testId}>
+      <Glyph icon={icon} size={16} />
+    </button>
+  );
+}
+
+/** A segmented control of icons: one segment is on. */
+function Segmented<T extends string>({ value, options, onChange, label, testId }: { value: T; options: Array<{ value: T; icon: keyof typeof ICONS; label: string }>; onChange: (value: T) => void; label: string; testId: string }) {
+  return (
+    <div className={SEGMENTS} role="group" aria-label={label} data-testid={testId}>
+      {options.map((option) => (
+        <button key={option.value} type="button" className={cn(segmentClass({ active: option.value === value }), "h-7 w-8 justify-center")} aria-label={option.label} title={option.label} aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
+          <Glyph icon={option.icon} />
+        </button>
+      ))}
+    </div>
   );
 }
 const TB_GROUP = "flex max-w-full min-w-0 flex-wrap items-center gap-[0.45rem]";
@@ -232,17 +269,33 @@ interface DirNode {
   files: GitStatusEntry[];
 }
 
-/** Names in reading order: a run of digits compares as a number, so `module_2` comes before `module_10`.
- * (`localeCompare`'s numeric option is not honoured by every script runtime the stock screens run on.) */
-export function naturalCompare(a: string, b: string): number {
-  const x = a.match(/\d+|\D+/g) ?? [];
-  const y = b.match(/\d+|\D+/g) ?? [];
+/** A name's runs of digits and non-digits: what `naturalCompare` compares. */
+function naturalKey(name: string): string[] {
+  return name.match(/\d+|\D+/g) ?? [];
+}
+
+function compareKeys(x: string[], y: string[], a: string, b: string): number {
   for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
     const numbers = /^\d/.test(x[i]!) && /^\d/.test(y[i]!);
     const order = numbers ? Number(x[i]) - Number(y[i]) : x[i]!.localeCompare(y[i]!);
     if (order) return order;
   }
   return x.length - y.length || a.localeCompare(b);
+}
+
+/** Names in reading order: a run of digits compares as a number, so `module_2` comes before `module_10`.
+ * (`localeCompare`'s numeric option is not honoured by every script runtime the stock screens run on.) */
+export function naturalCompare(a: string, b: string): number {
+  return compareKeys(naturalKey(a), naturalKey(b), a, b);
+}
+
+/** `items` in reading order of `name`, each name split once rather than on every comparison (a 300-file tree's sort
+ * otherwise ran most of a render's budget). */
+function naturalSort<T>(items: T[], name: (item: T) => string): T[] {
+  return items
+    .map((item) => ({ item, name: name(item), key: naturalKey(name(item)) }))
+    .sort((a, b) => compareKeys(a.key, b.key, a.name, b.name))
+    .map(({ item }) => item);
 }
 
 /** The changed paths as a tree, folders before files, each sorted by name (naturally). A folder in `collapsed` hides
@@ -262,14 +315,14 @@ export function treeRows(entries: GitStatusEntry[], collapsed: Set<string>, quer
   }
   const rows: TreeRow[] = [];
   const walk = (node: DirNode, prefix: string, depth: number) => {
-    for (const [name, child] of [...node.dirs].sort(([a], [b]) => naturalCompare(a, b))) {
+    for (const [name, child] of naturalSort([...node.dirs], ([dir]) => dir)) {
       const key = `${prefix}${name}/`;
       const open = needle !== "" || !collapsed.has(key);
       rows.push({ kind: "dir", key, depth, name, open });
       if (open) walk(child, key, depth + 1);
     }
     const named = node.files.map((entry) => ({ entry, name: entry.path.slice(entry.path.lastIndexOf("/") + 1) }));
-    for (const { entry, name } of named.sort((a, b) => naturalCompare(a.name, b.name))) rows.push({ kind: "file", key: entry.path, depth, name, entry });
+    for (const { entry, name } of naturalSort(named, (file) => file.name)) rows.push({ kind: "file", key: entry.path, depth, name, entry });
   };
   walk(root, "", 0);
   return rows;
@@ -338,6 +391,15 @@ export function diffTotals(counts: Map<string, LineCount>): LineCount {
  * ponytail: matches git's English message; a structured error code from the core would remove the text match. */
 export function isNotRepository(error: string | undefined): boolean {
   return !!error && /not a git repository/i.test(error);
+}
+
+/** The path `by` files after `active` in `order` (the rail's tree order), wrapping at both ends, and its 1-based
+ * position; from no file (or one not in `order`) the first or the last. Nothing without files. */
+export function stepFile(order: string[], active: string | undefined, by: 1 | -1): { path: string; position: number } | undefined {
+  if (order.length === 0) return undefined;
+  const at = active === undefined ? -1 : order.indexOf(active);
+  const next = at < 0 ? (by > 0 ? 0 : order.length - 1) : (at + by + order.length) % order.length;
+  return { path: order[next]!, position: next + 1 };
 }
 
 /** The rail's width in a review this wide: 272 px, at most 60% of the review, never under 200 px. */
@@ -668,6 +730,8 @@ export function WorkspaceGitReview({
   const [narrow, setNarrow] = useState(false);
   const [roomy, setRoomy] = useState(true);
   const [railWidth, setRailWidth] = useState(RAIL_WIDTH);
+  // The diff column's width: what `auto` lays a change out by.
+  const [columnWidth, setColumnWidth] = useState(0);
   // Narrow, the review shows the changes list or the diff, never one scroll box inside another.
   const [narrowView, setNarrowView] = useState<"files" | "diff">("diff");
   const [notesOpen, setNotesOpen] = useResourceState(`review:${workspaceId}:notesOpen`, true);
@@ -677,6 +741,7 @@ export function WorkspaceGitReview({
       if (width <= 0) return;
       setNarrow(width <= NARROW_WIDTH);
       setRailWidth(railWidthFor(width));
+      setColumnWidth(width - (railOpen && width > NARROW_WIDTH ? railWidthFor(width) : 0));
       setRoomy(width - (railOpen ? railWidthFor(width) : 0) >= TOOLBAR_ROOM);
     };
     read();
@@ -776,14 +841,17 @@ export function WorkspaceGitReview({
     ));
   }, [preset, turnBase?.base, turnBase?.head]);
 
+  // Two states (owner, 2026-11-30): a saved ±0 or ±8 from before reads as Hide unchanged lines.
+  const showAllLines = contextLines >= ALL_LINES;
+  const requestedContext = showAllLines ? ALL_LINES : HIDE_CONTEXT;
   function reloadDiff() {
     actions.loadDiff(compareOpen && compareBase.trim() ? compareTarget : target, activeFile, {
       includeUntracked,
       ignoreWhitespace,
-      contextLines,
+      contextLines: requestedContext,
     });
   }
-  useEffect(reloadDiff, [actions, activeFile, compareBase, compareHead, compareOpen, contextLines, ignoreWhitespace, includeUntracked, target, workspaceId, compareTarget]);
+  useEffect(reloadDiff, [actions, activeFile, compareBase, compareHead, compareOpen, requestedContext, ignoreWhitespace, includeUntracked, target, workspaceId, compareTarget]);
   function retry() {
     actions.refreshStatus();
     reloadDiff();
@@ -844,6 +912,11 @@ export function WorkspaceGitReview({
   }
   const treeShown = useMemo(() => treeRows(changedFiles, collapsedDirs, fileFilter), [changedFiles, collapsedDirs, fileFilter]);
   const totals = useMemo(() => diffTotals(lineCounts), [lineCounts]);
+  // The files of the diff in the rail's tree order: what ← → step through.
+  const fileOrder = useMemo(
+    () => treeRows(diffFiles.map((file) => ({ path: filePath(file) }) as GitStatusEntry), new Set(), "").flatMap((row) => (row.kind === "file" ? [row.entry.path] : [])),
+    [diffFiles],
+  );
   const notRepository = statusState === "error" && isNotRepository(statusError);
   const treeRef = useRef<HTMLDivElement | null>(null);
   const treeScrolled = useRef<(() => void) | null>(null);
@@ -1067,6 +1140,13 @@ export function WorkspaceGitReview({
     );
   }
 
+  const activePath = activeFile ?? reveal?.path;
+  const filePosition = activePath ? fileOrder.indexOf(activePath) + 1 : 0;
+  function stepTo(by: 1 | -1) {
+    const next = stepFile(fileOrder, activePath, by);
+    if (next) revealFile(next.path);
+  }
+
   const showRail = narrow ? narrowView === "files" : railOpen;
   const showDiff = !narrow || narrowView === "diff";
   // The rail stays mounted while hidden (a diff shown in a narrow drawer, or closed), out of the flow and unseen, so it
@@ -1190,6 +1270,11 @@ export function WorkspaceGitReview({
     <>
       {!pickerInRail && comparePicker(!narrow)}
       {!narrow && !railOpen && totalsLabel}
+      {(narrow || !railOpen) && fileOrder.length > 0 && <span className="shrink-0 text-[0.68rem] text-subtext-0 [font-variant-numeric:tabular-nums]" data-testid="git-file-position" title="This file's place among the changed files">{filePosition > 0 ? filePosition : "–"}/{fileOrder.length}</span>}
+      <div className="flex shrink-0 items-center">
+        <ArrowButton icon="previous" label="Previous file" testId="git-file-previous" disabled={fileOrder.length === 0} onClick={() => stepTo(-1)} />
+        <ArrowButton icon="next" label="Next file" testId="git-file-next" disabled={fileOrder.length === 0} onClick={() => stepTo(1)} />
+      </div>
       {(!narrow || preset === "lastAgentTurn") && <label className={`${TB_FIELD} shrink-0`} title="Whose last agent turn the comparison uses">
         <Select className={TB_INPUT} testId="git-turn-session" ariaLabel="Turn session" value={agentSessionId ?? ""} onChange={(value) => {
           chooseTarget("workingTree");
@@ -1219,6 +1304,8 @@ export function WorkspaceGitReview({
       )}
     </>
   );
+  // `auto` (until the person picks one) shows the layout the view's width gives.
+  const shownLayout: "unified" | "split" = diffLayout === "auto" ? (columnWidth >= SPLIT_WIDTH ? "split" : "unified") : diffLayout;
   const toolbarTools = (
     <>
       {diffFiles.length > 0 && <span className="shrink-0 text-[0.68rem] text-subtext-0" data-testid="git-viewed-count">{viewedPaths.length}/{diffFiles.length} viewed</span>}
@@ -1226,8 +1313,12 @@ export function WorkspaceGitReview({
         <IconButton icon="untracked" label="Untracked files" pressed={includeUntracked} onClick={() => setIncludeUntracked(!includeUntracked)} />
         <IconButton icon="wrap" label="Wrap lines" pressed={wrapLines} onClick={() => setWrapLines(!wrapLines)} />
         <IconButton icon="whitespace" label="Ignore whitespace" pressed={ignoreWhitespace} onClick={() => setIgnoreWhitespace(!ignoreWhitespace)} />
-        {canChooseLayout && !narrow && <label className={TB_FIELD} title="Diff layout"><Select className={`${TB_INPUT} w-[5.2rem]`} testId="git-diff-layout" ariaLabel="Diff layout" value={diffLayout} onChange={(value) => setDiffLayout(value as "auto" | "unified" | "split")} options={[{ value: "auto", label: "Auto" }, { value: "unified", label: "Unified" }, { value: "split", label: "Split" }]} /></label>}
-        <label className={TB_FIELD} title="Context lines"><Select className={`${TB_INPUT} w-[3.6rem]`} ariaLabel="Context" value={String(contextLines)} onChange={(value) => setContextLines(Number(value))} options={[{ value: "0", label: "±0" }, { value: "3", label: "±3" }, { value: "8", label: "±8" }]} /></label>
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        <Segmented label="Unchanged lines" testId="git-context-lines" value={showAllLines ? "all" : "changed"} onChange={(value) => setContextLines(value === "all" ? ALL_LINES : HIDE_CONTEXT)}
+          options={[{ value: "changed", icon: "changedLines", label: "Hide unchanged lines" }, { value: "all", icon: "allLines", label: "Show all lines" }]} />
+        {canChooseLayout && !narrow && <Segmented label="Diff layout" testId="git-diff-layout" value={shownLayout} onChange={setDiffLayout}
+          options={[{ value: "unified", icon: "unified", label: "Unified" }, { value: "split", icon: "split", label: "Split" }]} />}
       </div>
     </>
   );
@@ -1324,6 +1415,10 @@ export function WorkspaceGitReview({
                   onCancelComment={() => { setSelection(null); setAnchor(null); }}
                   onAskLines={onAskAgent ? () => { if (!selection) return; const file = diffFiles.find((candidate) => filePathForSide(candidate, selection.side) === selection.path); if (file) askAboutDiff(file, selection); } : undefined}
                   onAskAgent={onAskAgent ? (path) => { const file = diffFiles.find((candidate) => filePath(candidate) === path); if (file) askAboutDiff(file); } : undefined}
+                  // ponytail: a gap's press shows every line of every file, not that one gap; per-file context in the Git
+                  // store would let one gap open alone.
+                  onShowAllLines={showAllLines ? undefined : () => setContextLines(ALL_LINES)}
+                  onOpenFile={(path) => { if (!runCommand("file.open", { workspaceId, path })) setLocalActionError(`${path} could not be opened.`); }}
                   onEditComment={beginEdit}
                   onEditBody={setEditingBody}
                   onSaveEdit={saveEdit}

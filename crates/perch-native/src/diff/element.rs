@@ -19,6 +19,7 @@
 //! Keyboard: Up/Down move a row cursor over selectable lines, Enter or Space select (Shift extends), Tab leaves.
 //! (The web makes every row a tab stop; 20,000 natively would be worse.)
 
+use super::file_icon;
 use super::rows::{self, file_path, file_path_for_side, Row, Rows};
 use crate::git::store::DiffSnapshot;
 use crate::mods::theme::Theme;
@@ -33,6 +34,7 @@ use perch_core::review::{ReviewComment, ReviewSide, ReviewStatus};
 use perch_core::source_control::{DiffFile, DiffFileStatus, DiffLine, DiffLineKind};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -76,6 +78,10 @@ pub struct DiffProps {
     pub editing: Option<Editing>,
     /// Whether to offer Ask agent on file headers (the host offers it).
     pub can_ask: bool,
+    /// Whether to offer Open file on the headers of files that still exist (the screen opens Perch's file tab).
+    pub can_open: bool,
+    /// Whether a press on an "N unmodified lines" row asks the screen to show every line.
+    pub can_expand: bool,
     /// Scroll to this file's header; a new number asks again for the same file.
     pub reveal: Option<(String, u64)>,
     /// The new comment's field, drawn under the selection's last line while lines are selected.
@@ -126,6 +132,12 @@ pub enum DiffEvent {
     AskAgent {
         path: String,
     },
+    /// A file header's Open file.
+    OpenFile {
+        path: String,
+    },
+    /// An "N unmodified lines" row was pressed.
+    ShowAllLines,
     /// A file's header was pressed: fold or unfold it.
     ToggleCollapsed {
         path: String,
@@ -171,6 +183,9 @@ struct Colors {
     green: Hsla,
     red: Hsla,
     yellow: Hsla,
+    blue: Hsla,
+    peach: Hsla,
+    mauve: Hsla,
     surface0: Hsla,
     surface1: Hsla,
     file_header: Hsla,
@@ -214,6 +229,9 @@ impl Colors {
             green: c("green"),
             red: c("red"),
             yellow: c("yellow"),
+            blue: c("blue"),
+            peach: c("peach"),
+            mauve: c("mauve"),
             surface0: c("surface-0"),
             surface1: c("surface-1"),
             file_header: mix(&t("surface-1"), 70., &t("panel-bg")),
@@ -227,6 +245,9 @@ impl Colors {
 struct Tints {
     addition: Hsla,
     deletion: Hsla,
+    /// The changed part of a paired line, over its line's tint.
+    addition_span: Hsla,
+    deletion_span: Hsla,
     hover_change: Hsla,
     hover_context: Hsla,
     selected: Hsla,
@@ -240,6 +261,8 @@ impl Tints {
         Self {
             addition: alpha(&t("green"), 9.),
             deletion: alpha(&t("red"), 9.),
+            addition_span: alpha(&t("green"), 25.),
+            deletion_span: alpha(&t("red"), 25.),
             hover_change: alpha(&t("accent"), 15.),
             hover_context: alpha(&t("accent"), 12.),
             selected: alpha(&t("accent"), 12.),
@@ -921,15 +944,16 @@ impl DiffView {
     }
 }
 
-fn status_label(status: &DiffFileStatus) -> &'static str {
+/// A file's Git letter and its colour, as `GitMarker` draws them in the rail.
+fn status_letter(status: &DiffFileStatus, c: &Colors) -> (&'static str, Hsla) {
     match status {
-        DiffFileStatus::Added => "added",
-        DiffFileStatus::Modified => "modified",
-        DiffFileStatus::Deleted => "deleted",
-        DiffFileStatus::Renamed => "renamed",
-        DiffFileStatus::Copied => "copied",
-        DiffFileStatus::TypeChanged => "typeChanged",
-        DiffFileStatus::Binary => "binary",
+        DiffFileStatus::Added => ("A", c.green),
+        DiffFileStatus::Copied => ("C", c.green),
+        DiffFileStatus::Deleted => ("D", c.red),
+        DiffFileStatus::Modified => ("M", c.yellow),
+        DiffFileStatus::Renamed => ("R", c.yellow),
+        DiffFileStatus::TypeChanged => ("T", c.yellow),
+        DiffFileStatus::Binary => ("M", c.yellow),
     }
 }
 
@@ -956,6 +980,8 @@ struct Frame {
     gutters: (f32, f32),
     /// The view's width at the last paint (the web's `100cqi`).
     view_width: f32,
+    /// The window's scale factor, the file icons are rasterised at.
+    scale: f32,
     cursor: Option<usize>,
     focused: bool,
     edit: Option<(String, gpui::Entity<TextareaState>)>,
@@ -970,7 +996,7 @@ fn probe_kind(row: &Row) -> usize {
         Row::Hunk { .. } => 1,
         Row::Line { .. } | Row::Pair { .. } => 2,
         Row::Thread { .. } => 3,
-        Row::Binary { .. } => 4,
+        Row::Binary { .. } | Row::Gap { .. } => 4,
     }
 }
 
@@ -1056,7 +1082,7 @@ impl Frame {
     }
 
     /// Row `ix` as the list draws it, under a wheel handler that scrolls its file sideways.
-    fn named_row(&self, ix: usize) -> AnyElement {
+    fn named_row(&self, ix: usize, cx: &App) -> AnyElement {
         let file = self.rows.rows[ix].file();
         let view = self.view.clone();
         // The file's sideways scrollbar is drawn over the bottom of its last row: that row makes room for it.
@@ -1079,14 +1105,14 @@ impl Frame {
                 view.update(cx, |view, cx| view.on_wheel(file, event, cx))
                     .ok();
             })
-            .child(self.drawn_row(ix))
+            .child(self.drawn_row(ix, cx))
             .into_any_element()
     }
 
     /// Row `ix` as the list draws it. A line carries the comment thread under it (the web draws the thread inside
     /// the line's grid, so the line's box holds both); the thread's own row is then empty. Each is named for the
     /// parity probe by its place among its kind (`git-diff-line@2`).
-    fn drawn_row(&self, ix: usize) -> AnyElement {
+    fn drawn_row(&self, ix: usize, cx: &App) -> AnyElement {
         let rows = &self.rows.rows;
         let name = |base: &str, ix: usize| match self.ordinal.get(ix) {
             Some(0) | None => base.to_string(),
@@ -1099,16 +1125,16 @@ impl Frame {
                 name("git-file-header", ix),
                 Some(c.file_header),
                 c.text,
-                self.row(ix),
+                self.row(ix, cx),
             ),
             Row::Hunk { .. } => probed(
                 name("git-hunk-header", ix),
                 Some(c.hunk_header),
                 c.accent,
-                self.row(ix),
+                self.row(ix, cx),
             ),
             Row::Line { .. } | Row::Pair { .. } => {
-                let line = self.row(ix);
+                let line = self.row(ix, cx);
                 let tint = self.line_tint(ix);
                 let thread = match rows.get(ix + 1) {
                     Some(Row::Thread { comments, .. }) => Some(probed(
@@ -1149,24 +1175,25 @@ impl Frame {
                     None => line,
                 }
             }
-            Row::Binary { .. } => self.row(ix),
+            // Gap rows are the native diff's own (the web reference has none): not named.
+            Row::Binary { .. } | Row::Gap { .. } => self.row(ix, cx),
         }
     }
 
-    fn file_header(&self, file: usize) -> AnyElement {
+    fn file_header(&self, file: usize, cx: &App) -> AnyElement {
         let Some(diff) = self.diff.as_deref() else {
             return div().into_any_element();
         };
         let f = &diff.files[file];
         let path = file_path(f).to_string();
         let cut = path.rfind('/').map_or(0, |i| i + 1);
-        let (dir, name) = (path[..cut].to_string(), path[cut..].to_string());
-        let c = self.colors;
-        let status = format!(
-            "{}{}",
-            capitalized(status_label(&f.status)),
-            if f.is_binary { " · binary" } else { "" }
+        let (dir, name) = (
+            path[..cut].trim_end_matches('/').to_string(),
+            path[cut..].to_string(),
         );
+        let c = self.colors;
+        let (letter, tone) = status_letter(&f.status, &c);
+        let (added, removed) = self.rows.counts.get(file).copied().unwrap_or_default();
         let folded = self.props.collapsed.contains(&path);
         let viewed = self.props.viewed.as_ref().map(|v| v.contains(&path));
         let view = self.view.clone();
@@ -1200,58 +1227,129 @@ impl Frame {
                     .ok();
             }
         };
-        let ask = self.props.can_ask.then(|| {
-            let disabled = f.is_binary;
+        let button = |id: &'static str, label: &'static str, event: DiffEvent, disabled: bool| {
+            let view = view.clone();
             div()
-                .id(("git-ask", file))
+                .id((id, file))
                 .flex_shrink_0()
                 .rounded(px(8.))
                 .px(px(8.))
                 .py(px(0.3 * REM))
+                .text_size(px(0.68 * REM))
                 .text_color(c.text)
                 .when(disabled, |d| d.opacity(0.45))
                 .when(!disabled, |d| {
                     d.hover(|s| s.bg(c.surface1).text_color(c.accent))
                         .on_click(move |_, _, cx| {
-                            let path = path.clone();
-                            view.update(cx, |_, cx| cx.emit(DiffEvent::AskAgent { path }))
-                                .ok();
+                            let event = event.clone();
+                            view.update(cx, |_, cx| cx.emit(event)).ok();
                         })
                 })
-                .child("Ask agent")
+                .child(label)
+        };
+        // A deleted file has nothing left to open.
+        let open = (self.props.can_open && f.status != DiffFileStatus::Deleted).then(|| {
+            button(
+                "git-open-file",
+                "Open file",
+                DiffEvent::OpenFile { path: path.clone() },
+                false,
+            )
         });
+        let ask = self.props.can_ask.then(|| {
+            button(
+                "git-ask",
+                "Ask agent",
+                DiffEvent::AskAgent { path: path.clone() },
+                f.is_binary,
+            )
+        });
+        let (glyph, icon_tone) = file_icon::appearance(&name);
+        let icon_color = match icon_tone {
+            file_icon::Tone::Subtext => c.subtext,
+            file_icon::Tone::Peach => c.peach,
+            file_icon::Tone::Blue => c.blue,
+            file_icon::Tone::Mauve => c.mauve,
+            file_icon::Tone::Yellow => c.yellow,
+            file_icon::Tone::Green => c.green,
+        };
+        let icon = div()
+            .flex_shrink_0()
+            .size(px(14.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(icon_color);
+        let icon = match glyph {
+            file_icon::Glyph::Text(text) => icon
+                .font_family(MONO)
+                .text_size(px(8.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(text),
+            file_icon::Glyph::Markup(markup) => {
+                let rgba = Rgba::from(icon_color);
+                let hex = format!(
+                    "#{:02x}{:02x}{:02x}",
+                    (rgba.r * 255.).round() as u8,
+                    (rgba.g * 255.).round() as u8,
+                    (rgba.b * 255.).round() as u8
+                );
+                match crate::mods::react_host::image(&markup, &hex, self.scale, cx) {
+                    Ok(image) => icon.child(gpui::img(image).size_full()),
+                    Err(_) => icon,
+                }
+            }
+        };
         div()
             .id(("git-file-header", file))
             .w_full()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(0.75 * REM))
+            .gap(px(8.))
             .bg(c.file_header)
             .px(px(0.7 * REM))
             .py(px(0.3 * REM))
             // The web's header is 30.8 px: its Viewed box's checkbox is 21.2 px tall.
             .min_h(px(30.8))
             .child(
-                // The chevron and the path fold the file (the pinned header too).
+                // The chevron, the letter, the icon and the name fold the file (the pinned header too): the status
+                // letter in Git's colours, the name in medium weight, its folder dimmed after it.
                 div()
                     .id(("git-file-fold", file))
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .items_center()
+                    .gap(px(6.))
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .font_family(MONO)
-                    .text_size(px(CODE_SIZE))
+                    .text_size(px(0.78 * REM))
                     .on_click(toggle)
                     .child(
                         div()
                             .flex_shrink_0()
-                            .w(px(0.9 * REM))
+                            .w(px(0.6 * REM))
                             .text_size(px(0.6 * REM))
                             .text_color(c.subtext)
                             .child(if folded { "▸" } else { "▾" }),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(MONO)
+                            .text_size(px(10.5))
+                            .text_color(tone)
+                            .child(letter),
+                    )
+                    .child(icon)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_shrink(0.001)
+                            .text_ellipsis()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(c.text)
+                            .child(name),
                     )
                     .child(
                         div()
@@ -1260,33 +1358,43 @@ impl Frame {
                             .text_color(c.subtext)
                             .child(dir),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_shrink(0.001)
-                            .text_ellipsis()
-                            .child(name),
-                    ),
+                    .when(f.is_binary, |d| {
+                        d.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(0.68 * REM))
+                                .text_color(c.subtext)
+                                .child("binary"),
+                        )
+                    }),
             )
             .child(
                 div()
                     .flex_shrink_0()
+                    .flex()
+                    .gap(px(5.))
+                    .font_family(MONO)
                     .text_size(px(0.68 * REM))
-                    .text_color(c.subtext)
-                    .child(status),
+                    .when(added > 0, |d| {
+                        d.child(div().text_color(c.green).child(format!("+{added}")))
+                    })
+                    .when(removed > 0, |d| {
+                        d.child(div().text_color(c.red).child(format!("−{removed}")))
+                    }),
             )
+            .children(open)
             .children(viewed_box)
             .children(ask)
             .into_any_element()
     }
 
-    fn row(&self, ix: usize) -> AnyElement {
+    fn row(&self, ix: usize, cx: &App) -> AnyElement {
         let Some(diff) = self.diff.as_deref() else {
             return div().into_any_element();
         };
         let c = self.colors;
         match &self.rows.rows[ix] {
-            Row::File { file } => self.file_header(*file),
+            Row::File { file } => self.file_header(*file, cx),
             Row::Hunk { file, hunk } => {
                 let h = &diff.files[*file].hunks[*hunk];
                 let header = if h.header.is_empty() {
@@ -1329,14 +1437,48 @@ impl Frame {
                 ix,
                 &diff.files[*file],
                 &diff.files[*file].hunks[*hunk].lines[*line],
+                self.rows.emphasis.get(&(*file, *hunk, *line)),
             ),
             Row::Pair {
                 file,
                 hunk,
                 left,
                 right,
-            } => self.pair_row(ix, &diff.files[*file], *hunk, *left, *right),
+            } => self.pair_row(ix, *file, &diff.files[*file], *hunk, *left, *right),
             Row::Thread { comments, .. } => self.thread(ix, comments),
+            Row::Gap { lines, .. } => {
+                // A press shows every line (the screen asks for the whole files); without the screen's handler, or
+                // with every line already asked for (a gap past the core's 1,000 context lines stays), it only says
+                // how many lines are left out.
+                let expand = self.props.can_expand.then(|| self.view.clone());
+                let label = if *lines == 1 {
+                    "1 unmodified line".to_string()
+                } else {
+                    format!("{lines} unmodified lines")
+                };
+                div()
+                    .id(("git-gap", ix))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(0.7 * REM))
+                    .py(px(3.))
+                    .bg(c.surface0)
+                    .text_color(c.subtext)
+                    .text_size(px(0.68 * REM))
+                    .child(div().text_size(px(0.75 * REM)).child("↕"))
+                    .child(label)
+                    .when_some(expand, |d, view| {
+                        d.cursor_pointer()
+                            .hover(|s| s.text_color(c.accent))
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |_, cx| cx.emit(DiffEvent::ShowAllLines))
+                                    .ok();
+                            })
+                    })
+                    .into_any_element()
+            }
         }
     }
 
@@ -1368,12 +1510,19 @@ impl Frame {
         }
     }
 
-    fn line_row(&self, ix: usize, file: &DiffFile, line: &DiffLine) -> AnyElement {
+    fn line_row(
+        &self,
+        ix: usize,
+        file: &DiffFile,
+        line: &DiffLine,
+        span: Option<&Range<usize>>,
+    ) -> AnyElement {
         self.cell(
             ix,
             None,
             file,
             line,
+            span,
             self.focused && self.cursor == Some(ix),
         )
     }
@@ -1382,6 +1531,7 @@ impl Frame {
     fn pair_row(
         &self,
         ix: usize,
+        file_ix: usize,
         file: &DiffFile,
         hunk: usize,
         left: Option<usize>,
@@ -1389,7 +1539,14 @@ impl Frame {
     ) -> AnyElement {
         let lines = &file.hunks[hunk].lines;
         let half = |side: bool, line: Option<usize>| match line {
-            Some(line) => self.cell(ix, Some(side), file, &lines[line], false),
+            Some(line) => self.cell(
+                ix,
+                Some(side),
+                file,
+                &lines[line],
+                self.rows.emphasis.get(&(file_ix, hunk, line)),
+                false,
+            ),
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -1432,6 +1589,7 @@ impl Frame {
         half: Option<bool>,
         file: &DiffFile,
         line: &DiffLine,
+        span: Option<&Range<usize>>,
         ring: bool,
     ) -> AnyElement {
         let (c, t) = (self.colors, self.tints);
@@ -1455,6 +1613,20 @@ impl Frame {
         } else {
             line.content.clone().into()
         };
+        // The changed part of a paired line, tinted stronger than its line.
+        let span_tint = match line.kind {
+            DiffLineKind::Addition => t.addition_span,
+            _ => t.deletion_span,
+        };
+        let text = gpui::StyledText::new(text).with_highlights(span.map(|range| {
+            (
+                range.clone(),
+                gpui::HighlightStyle {
+                    background_color: Some(span_tint),
+                    ..Default::default()
+                },
+            )
+        }));
         let wrap = self.props.wrap;
         let file_ix = self.rows.rows[ix].file();
         let offset_x = self.offsets.get(file_path(file)).copied().unwrap_or(0.);
@@ -1894,6 +2066,7 @@ impl Render for DiffView {
             offsets: self.offsets.clone(),
             gutters: self.gutters(),
             view_width: self.width.get(),
+            scale: window.scale_factor(),
             cursor: self.cursor.filter(|_| self.keyed),
             focused: self.focus.is_focused(window),
             edit: self.edit.clone(),
@@ -1924,7 +2097,7 @@ impl Render for DiffView {
                     .and_then(|n| self.list.bounds_for_item(n))
                     .map(|b| (b.origin.y - viewport.origin.y - header_h).min(px(0.)))
                     .unwrap_or(px(0.));
-                (file, frame.file_header(file), push)
+                (file, frame.file_header(file, cx), push)
             });
         self.pinned = pinned.as_ref().map(|(file, _, _)| *file);
         let rows = frame.clone();
@@ -1958,7 +2131,7 @@ impl Render for DiffView {
                 .absolute()
                 .size_full(),
             )
-            .child(list(self.list.clone(), move |ix, _, _| rows.named_row(ix)).size_full())
+            .child(list(self.list.clone(), move |ix, _, cx| rows.named_row(ix, cx)).size_full())
             // Where the reader is in the whole diff, and a thumb to drag there.
             .child(
                 gpui_base::Scrollbar::vertical(&RowBar(self.list.clone()))

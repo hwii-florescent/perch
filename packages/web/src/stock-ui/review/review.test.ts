@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import type { GitDiffFile, GitDiffLine } from "@perch/sdk";
-import { allFilesLabel, diffTotals, fileSignature, firstMatch, focusedFile, headerTitle, isAgentSession, isNotRepository, naturalCompare, railWidthFor, sessionLabel, treeRows, treeWindow } from "./review";
+import { allFilesLabel, diffTotals, fileSignature, firstMatch, stepFile, focusedFile, headerTitle, isAgentSession, isNotRepository, naturalCompare, railWidthFor, sessionLabel, treeRows, treeWindow } from "./review";
 
 /** A 50,000-line file whose lines count every read of their text. */
 function bigFile(): { file: GitDiffFile; reads: () => number } {
@@ -119,4 +119,17 @@ it("keeps the rail between 200 px and 272 px, at most 60% of the review", () => 
   expect(railWidthFor(1400)).toBe(272);
   expect(railWidthFor(400)).toBe(240);
   expect(railWidthFor(250)).toBe(200);
+});
+
+it("steps through the files in the rail's order, wrapping both ways", () => {
+  const order = ["docs/a.md", "src/b.ts", "src/c.ts"];
+  expect(stepFile(order, "src/b.ts", 1)).toEqual({ path: "src/c.ts", position: 3 });
+  expect(stepFile(order, "src/c.ts", 1)).toEqual({ path: "docs/a.md", position: 1 });
+  expect(stepFile(order, "docs/a.md", -1)).toEqual({ path: "src/c.ts", position: 3 });
+  // From no file, or one that left the diff: the first going forward, the last going back.
+  expect(stepFile(order, undefined, 1)).toEqual({ path: "docs/a.md", position: 1 });
+  expect(stepFile(order, "gone.rs", -1)).toEqual({ path: "src/c.ts", position: 3 });
+  // A single file stays put; no files, nothing.
+  expect(stepFile(["only.rs"], "only.rs", 1)).toEqual({ path: "only.rs", position: 1 });
+  expect(stepFile([], undefined, 1)).toBeUndefined();
 });
