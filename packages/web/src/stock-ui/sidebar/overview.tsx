@@ -16,7 +16,7 @@ import {
 } from "@perch/sdk";
 import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons";
 import {
-  BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, RowMenu, saveFlag,
+  BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag,
   SECTION_WORDS, SectionHeading, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
 } from "./parts";
 
@@ -24,6 +24,21 @@ import {
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
 const SESSION_MENU = rowActionClass({ reveal: "session" });
 const FOLD = rowActionClass({ className: "-ml-0.5" });
+/** A session row's end slot: its state word at rest; on hover or focus the "…" takes the word's place, drawn over it
+ * (outside the flow, so the title keeps its width). Both are opacity changes the engine draws without the script. On a
+ * touch screen, where "…" always shows, it sits in the flow after the word. */
+const END_SLOT = "absolute inset-y-0 right-0 flex items-center max-[700px]:static [@media(hover:none)]:static";
+const END_MENU = "bg-surface-1 max-[700px]:bg-transparent [@media(hover:none)]:bg-transparent";
+const WORD_AT_REST = "group-hover/row:opacity-0 group-focus-within/row:opacity-0";
+/** A Whisper header (Quickchat, Bots): a faint sentence-case label on the rows' spine, no box; the disclosure triangle
+ * sits in the gutter before it, shown on hover, on focus or while folded. */
+const WHISPER = "relative flex min-h-8 flex-1 cursor-pointer items-center rounded-[6px] py-1 pr-2 pl-2 text-left text-[13px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:min-h-7 min-[701px]:text-[12px] min-[701px]:font-medium";
+const WHISPER_TRIANGLE = "absolute top-3 -left-px opacity-0 group-hover/ph:opacity-100 group-focus-within/ph:opacity-100 min-[701px]:top-[10px] [@media(hover:none)]:opacity-100";
+/** The header's own buttons (organize, Add) show on hover or keyboard focus; a touch screen always shows them. */
+const HEADER_REVEAL = "opacity-0 group-hover/oh:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
+/** A folded section's most urgent state among `sessions` (none while the host is unreachable: its states are not trusted). */
+const urgentOf = (sessions: SessionInfo[], reachable: boolean) =>
+  reachable ? (["needs", "done", "working"] as const).find((key) => sessions.some((session) => session.section === key)) : undefined;
 
 /** Folded projects, and folded sessions (a lead hiding its sub-sessions), each a list of ids kept per device. */
 const COLLAPSED_KEY = "perch.sidebar.collapsedProjects";
@@ -411,17 +426,18 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
     const chatsCollapsed = collapsed.includes(quickchat.id);
     return (
       <div className="flex flex-col gap-[2px]" data-testid="workspace-chats">
-        <div className="group/ph flex items-stretch rounded-ui hover:bg-surface-1">
+        <div className="group/ph flex items-stretch">
           <button
             type="button"
-            className="flex min-h-8 flex-1 cursor-pointer items-center gap-[0.35rem] rounded-ui py-1 pr-[0.55rem] pl-[0.75rem] text-left text-[14px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:pl-[13px] min-[701px]:text-[0.62rem] min-[701px]:tracking-[0.045em] min-[701px]:uppercase"
+            className={WHISPER}
             data-testid="workspace-chats-collapse"
             aria-expanded={!chatsCollapsed}
             onClick={() => toggleCollapsed(quickchat.id)}
           >
+            <Chevron open={!chatsCollapsed} size={8} className={cn(WHISPER_TRIANGLE, chatsCollapsed && "opacity-100")} />
             Quickchat
-            <Chevron open={!chatsCollapsed} />
           </button>
+          {chatsCollapsed && chats.length > 0 && <FoldedCount sessions={chats} reachable={reachable} testId="workspace-chats-rollup" />}
           {chats.length > 0 && (
             <button
               type="button"
@@ -442,7 +458,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
           )}
           <button
             type="button"
-            className={rowActionClass()}
+            className={PROJECT_ICON}
             data-testid="workspace-chats-new"
             title={tip("New chat", "nests.scratchpad")}
             aria-label="New chat"
@@ -455,7 +471,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
           </button>
         </div>
         {!chatsCollapsed && chats.length > 0 && (
-          <div className="flex flex-col gap-[2px] pt-[2px] pr-[0.3rem] pl-[0.4rem]">
+          <div className="flex flex-col gap-[2px] pt-[2px]">
             {sessionList(shownChats, "chats", "tree")}
           </div>
         )}
@@ -467,20 +483,21 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   const botsKey = `bots:${activeHostId}`;
   const botsSection = bots.length > 0 && (
     <div className="flex flex-col gap-[2px]" data-testid="workspace-bots">
-      <div className="group/ph flex items-stretch rounded-ui hover:bg-surface-1">
+      <div className="group/ph flex items-stretch">
         <button
           type="button"
-          className="flex min-h-8 flex-1 cursor-pointer items-center gap-[0.35rem] rounded-ui py-1 pr-[0.55rem] pl-[0.75rem] text-left text-[14px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:pl-4 min-[701px]:text-[0.62rem] min-[701px]:tracking-[0.045em] min-[701px]:uppercase"
+          className={WHISPER}
           data-testid="workspace-bots-collapse"
           aria-expanded={!collapsed.includes(botsKey)}
           onClick={() => toggleCollapsed(botsKey)}
         >
+          <Chevron open={!collapsed.includes(botsKey)} size={8} className={cn(WHISPER_TRIANGLE, collapsed.includes(botsKey) && "opacity-100")} />
           Bots
-          <Chevron open={!collapsed.includes(botsKey)} />
         </button>
+        {collapsed.includes(botsKey) && <FoldedCount sessions={bots} reachable={reachable} testId="workspace-bots-rollup" />}
       </div>
       {!collapsed.includes(botsKey) && (
-        <div className="flex flex-col gap-[2px] pt-[2px] pr-[0.3rem] pl-[0.4rem]">
+        <div className="flex flex-col gap-[2px] pt-[2px]">
           {sessionList(bots, "bots", "tree")}
         </div>
       )}
@@ -524,7 +541,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               onBlur={() => setRenamingId(null)}
             />
           ) : (
-            <div className={cn("relative flex flex-wrap items-stretch rounded-ui hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1")}>
+            <div className={cn("group/ws relative flex flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1")}>
               <button
                 type="button"
                 className={cn(ENTRY_BTN, "flex-1 bg-transparent pr-12", workspaceActive && "workspace-entry__button--active")}
@@ -535,7 +552,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
                 <CheckoutIcon linked={workspace.linked} />
                 <span className={cn(BODY, "flex items-baseline gap-[0.35rem]")}>
                   <strong
-                    className={cn(WORKSPACE_TITLE, workspaceActive ? "text-fg" : "text-subtext-0")}
+                    className={cn(WORKSPACE_TITLE, workspaceActive ? "text-fg" : "text-subtext-0 group-hover/ws:text-fg")}
                     title="Double-click to rename"
                     onDoubleClick={(event) => {
                       event.stopPropagation();
@@ -590,7 +607,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       <div {...projectDnd.zone} className="workspace-project flex flex-col gap-[2px]" key={project.id} data-testid={`workspace-project-${project.id}`}>
         <div
           {...withDrag(longPress((x, y) => setMenu({ x, y, label: "Project actions", items: projectMenu(project) })), renamingProjectId === project.id ? {} : projectDnd.handle)}
-          className={cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-ui hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1")}
+          className={cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1")}
           data-testid={single ? `workspace-entry-${single.id}` : undefined}
           onClick={(event) => {
             if (renamingProjectId === project.id || (event.target as HTMLElement).closest("button, input, a")) return;
@@ -624,7 +641,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               type="button"
               className={cn(
                 ROW_BTN,
-                "min-h-8 flex-1 cursor-pointer gap-[0.45rem] rounded-ui bg-transparent py-[3px] pr-3 pl-1.5 text-fg",
+                ROW_SHAPE,
+                "flex-1 cursor-pointer gap-2 bg-transparent py-[3px] pr-3 pl-2 text-fg min-[701px]:py-0",
                 single && "workspace-entry__button",
                 single && single.id === activeWorkspaceId && "workspace-entry__button--active",
                 FOCUS,
@@ -637,7 +655,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               {collapsible && <Chevron open={!projectCollapsed} size={10} className="-ml-1 hidden shrink-0 text-subtext-0 min-[701px]:block" />}
               <FolderMark className="h-3 w-3 shrink-0 text-subtext-0" filled={project.favorite} testId="project-folder-icon" />
               <span className="grid min-w-0 flex-1 gap-[0.1rem]">
-                <strong className={STRONG}>{project.name}</strong>
+                <strong className={cn(STRONG, single && single.id === activeWorkspaceId ? "text-fg" : "text-subtext-0 group-hover/ph:text-fg")}>{project.name}</strong>
               </span>
               {single?.branch && single.branch !== project.name && <span className={TRAILING_BRANCH}>{single.branch}</span>}
               {single?.dirty && <span className={DOT} title="Uncommitted changes" aria-label="Uncommitted changes">●</span>}
@@ -692,7 +710,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   const organizeButton = (
     <button
       type="button"
-      className={cn(segmentClass(), "grid w-9 place-items-center p-0 min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:h-[2.75rem] [@media(max-width:700px)]:w-[2.75rem] [@media(max-width:700px)]:min-w-[2.75rem]")}
+      className={cn(segmentClass(), HEADER_REVEAL, "grid w-9 place-items-center p-0 min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:h-[2.75rem] [@media(max-width:700px)]:w-[2.75rem] [@media(max-width:700px)]:min-w-[2.75rem]")}
       title="Organize sidebar"
       aria-label="Organize sidebar"
       aria-haspopup="menu"
@@ -728,9 +746,9 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       data-testid="workspace-overview"
       aria-label="Projects and workspaces"
     >
-      <div className="flex shrink-0 items-stretch justify-between gap-[0.45rem] pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-4">
+      <div className="group/oh flex shrink-0 items-stretch justify-between gap-[0.45rem] pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-[11px]">
         <div className="flex min-w-0 items-center gap-[0.45rem] py-[0.55rem]">
-          <span className="text-[0.72rem] font-bold tracking-[0.08em] text-fg uppercase min-[701px]:text-[0.62rem] min-[701px]:font-semibold min-[701px]:tracking-[0.045em] min-[701px]:text-subtext-0">{organize === "project" ? "Projects" : "Sessions"}</span>
+          <span className="text-[13px] font-semibold text-fg min-[701px]:text-[12px] min-[701px]:font-medium min-[701px]:text-subtext-0">{organize === "project" ? "Projects" : "Sessions"}</span>
           <span className="text-[0.65rem] whitespace-nowrap text-subtext-0 min-[701px]:hidden">
             {organize !== "project"
               ? `${nav.sessions.length} session${nav.sessions.length === 1 ? "" : "s"}`
@@ -753,7 +771,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
           {organizeButton}
           <button
             type="button"
-            className={cn(segmentClass(), "gap-1 px-[0.6rem] text-[0.72rem] font-medium min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:min-h-[2.75rem] [@media(max-width:700px)]:px-[0.65rem]")}
+            className={cn(segmentClass(), HEADER_REVEAL, "gap-1 px-[0.6rem] text-[0.72rem] font-medium min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:min-h-[2.75rem] [@media(max-width:700px)]:px-[0.65rem]")}
             data-testid="workspace-add-project"
             title={tip("Add project", "nests.addBirdhouse")}
             aria-label="Add project"
@@ -864,6 +882,17 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   );
 }
 
+/** A folded Whisper header's end: how many chats it holds and the most urgent state among them, where a row's word sits. */
+function FoldedCount({ sessions, reachable, testId }: { sessions: SessionInfo[]; reachable: boolean; testId: string }) {
+  const urgent = urgentOf(sessions, reachable);
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 self-center pr-1" data-testid={testId}>
+      <span className="text-[11px] text-subtext-0 tabular-nums" aria-label={`${sessions.length} chats`}>{sessions.length}</span>
+      {urgent && <StateBadge section={urgent} />}
+    </span>
+  );
+}
+
 /** What a session row asks of the overview, by the time its handler runs (`siblings`: the row's group as listed). */
 type RowActions = {
   pick: (id: string) => void;
@@ -900,7 +929,8 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
   const siblings = siblingIds ? siblingIds.split("\n") : [];
   const flip = group === "chats" || group.startsWith("status:"); // groups shown newest first
   const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
-  const badge = reachable && session.provider !== "terminal" && variant !== "status" && <StateBadge section={session.section} dot={nested} testId={`session-state-${session.id}`} />;
+  const wordClass = cn(WORD_AT_REST, active && "opacity-0");
+  const badge = reachable && session.provider !== "terminal" && variant !== "status" && <StateBadge section={session.section} dot={nested} testId={`session-state-${session.id}`} className={wordClass} />;
   const pick = () => actions.current.pick(session.id);
   const openMenu = (x: number, y: number) => actions.current.menu(session, x, y, siblings, flip);
   const press = longPress(openMenu);
@@ -909,7 +939,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
   const button = (
     <button
       type="button"
-      className={cn(SESSION, lead && "w-auto min-w-0 flex-initial pr-1", variant === "status" && "min-h-9 py-0 min-[701px]:min-h-6", variant === "status" && !nested && "pl-[1.875rem]", variant === "tree" && group !== "chats" && !nested && "pl-[1.525rem]", nested && "pl-1", active ? "workspace-entry__session--active text-fg" : "text-subtext-0")}
+      className={cn(SESSION, lead && "w-auto min-w-0 flex-initial pr-1", variant === "status" && "min-h-9 py-0", variant === "status" && !nested && "pl-[1.875rem]", variant === "tree" && group !== "chats" && !nested && "pl-[1.525rem]", nested && "pl-1", active ? "workspace-entry__session--active text-fg" : "text-subtext-0")}
       aria-current={active ? "page" : undefined}
       title={variant === "tree" ? title : session.cwd}
       data-testid={`workspace-session-${session.id}`}
@@ -921,13 +951,13 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         <SessionDot plain id={session.id} className="h-4 w-4" />
         {/* One line: the name, then what it adds (the workspace, or why it needs you), muted. */}
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="min-w-0 shrink-[2] truncate">{title}</span>
+          <span className={cn("min-w-0 shrink-[2] truncate", !active && "group-hover/row:text-fg")}>{title}</span>
           {session.bot && <BotMark name={session.bot} />}
           {detail && <span className="min-w-0 flex-1 truncate text-[0.62rem] text-subtext-0" data-testid="status-row-detail">{detail}</span>}
         </span>
       </> : <>
         <SessionDot plain id={session.id} className="h-[18px] w-[18px]" />
-        <span className={cn(SESSION_TITLE, lead && "flex-initial")}>{title}</span>
+        <span className={cn(SESSION_TITLE, lead && "flex-initial", !active && "group-hover/row:text-fg")}>{title}</span>
         {session.bot && <BotMark name={session.bot} />}
         {variant === "list" && session.projectName && <span className="min-w-0 max-w-[35%] truncate text-[0.62rem] text-subtext-0" title={session.projectName}>{session.projectName}</span>}
         {!lead && badge}
@@ -936,7 +966,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
   );
   return (
     <div
-      className={cn("group/row flex min-w-0 items-stretch rounded-ui", lit ? "bg-surface-1" : "hover:bg-surface-1 focus-within:bg-surface-1")}
+      className={cn("group/row relative flex min-w-0 items-stretch rounded-[6px]", lit ? "bg-surface-1" : "hover:bg-surface-1 focus-within:bg-surface-1")}
       data-sub-session={nested || undefined}
       {...zone}
       {...press}
@@ -953,7 +983,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         * down from the lead's icon column (row padding + half the 18px icon) and turns into this row; the rows
         * before the last go on. */}
       {nested && (
-        <span className={cn("-mt-[2px] flex w-2.5 shrink-0 flex-col", variant === "status" ? "ml-[2.375rem]" : group === "chats" ? "ml-[1.15rem]" : "ml-[2.025rem]")} aria-hidden="true" data-testid={`session-elbow-${session.id}`}>
+        <span className={cn("-mt-[2px] flex w-2.5 shrink-0 flex-col", variant === "status" ? "ml-[2.375rem]" : group === "chats" || group === "bots" ? "ml-4" : "ml-[2.025rem]")} aria-hidden="true" data-testid={`session-elbow-${session.id}`}>
           <span className="flex-1 rounded-bl-[6px] border-b border-l border-overlay-1" />
           <span className={cn("flex-1", !last && "border-l border-overlay-1")} />
         </span>
@@ -973,12 +1003,13 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         </button>
         {/* The rest of the line stays the row's own button, holding the state at its end. */}
         <div role="presentation" className="flex flex-1 cursor-pointer items-center justify-end gap-1 px-1 whitespace-nowrap" onClick={(event) => { event.stopPropagation(); pick(); }}>
-          {hiddenKey ? <Rollup count={hiddenCount} section={hiddenKey} testId={`session-rollup-${session.id}`} /> : badge}
+          {hiddenKey ? <Rollup count={hiddenCount} section={hiddenKey} testId={`session-rollup-${session.id}`} className={wordClass} /> : badge}
         </div>
       </>}
+      <span className={END_SLOT}>
       <button
         type="button"
-        className={cn(SESSION_MENU, active && "opacity-100")}
+        className={cn(SESSION_MENU, END_MENU, active && "opacity-100")}
         data-testid={`session-menu-button-${session.id}`}
         title="More"
         aria-label={`More for ${session.title || (variant === "tree" && group !== "chats" ? "session" : "chat")}`}
@@ -990,6 +1021,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
       >
         <EllipsisIcon />
       </button>
+      </span>
     </div>
   );
 });

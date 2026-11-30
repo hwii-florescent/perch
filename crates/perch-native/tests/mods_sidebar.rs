@@ -67,7 +67,15 @@ fn press(
     name: &str,
 ) {
     let target = find(records, name).unwrap_or_else(|| panic!("{name} is drawn"));
-    let at = target.bounds.center();
+    press_at(cx, window, target.bounds.center());
+}
+
+/// A left press and release at `at`, and the work they start.
+fn press_at(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ModView>,
+    at: gpui::Point<gpui::Pixels>,
+) {
     cx.update_window(window.into(), |_, window: &mut Window, cx| {
         let down = MouseDownEvent {
             button: MouseButton::Left,
@@ -289,7 +297,18 @@ fn main() {
 
     // The organize menu switches the view to By status.
     assert!(find(&draw(&mut cx, window), "status-view").is_none());
-    click(&mut cx, window, "organize-button");
+    // The header's buttons show only on hover, so the probe does not count them drawn: press along the header from
+    // its middle (empty, then the organize button, the first button on that side) until the menu opens.
+    let header = find(&draw(&mut cx, window), "overview-header").expect("the header is drawn");
+    let mut at = header.bounds.center();
+    while find(&draw(&mut cx, window), "workspace-organize-status").is_none() {
+        assert!(
+            at.x < header.bounds.right(),
+            "the organize button opens its menu"
+        );
+        press_at(&mut cx, window, at);
+        at.x += px(6.);
+    }
     click(&mut cx, window, "workspace-organize-status");
     assert_eq!(perch.sidebar().organize, "status");
     let records = draw(&mut cx, window);
