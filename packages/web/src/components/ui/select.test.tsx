@@ -109,21 +109,29 @@ it("a click on an option does not reach the select's React ancestors through the
   expect(ancestor).not.toHaveBeenCalled();
 });
 
-it("slides a list wider than its trigger back inside the window", async () => {
+it("places the list at the trigger's left in a row across the window, which slides it back inside", async () => {
   const innerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 400 });
-  const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    // The trigger sits at the right edge; the list is 250px wide wherever it is placed.
-    if (this.getAttribute("role") === "listbox") { const left = parseFloat(this.style.left); return { left, right: left + 250, width: 250, top: 0, bottom: 0, height: 0, x: left, y: 0, toJSON() {} } as DOMRect; }
-    return { left: 330, right: 390, width: 60, top: 100, bottom: 130, height: 30, x: 330, y: 100, toJSON() {} } as DOMRect;
-  });
+  // The trigger sits near the right edge.
+  const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    { left: 330, right: 390, width: 60, top: 100, bottom: 130, height: 30, x: 330, y: 100, toJSON() {} } as DOMRect,
+  );
   try {
     act(() => root.render(<Harness />));
     await openDropdown(host.querySelector('[data-testid="pick"]')!);
     const list = document.querySelector<HTMLElement>('[role="listbox"]')!;
-    expect(list.style.width).toBe("max-content");
-    expect(parseFloat(list.style.left) + 250).toBeLessThanOrEqual(400 - 8);
-    expect(parseFloat(list.style.left)).toBeGreaterThanOrEqual(8);
+    const row = list.parentElement!;
+    // The row spans the window less 8px each side, under the trigger; the list's own width is its content's.
+    expect([row.style.left, row.style.width, row.style.top]).toEqual(["8px", "384px", "134px"]);
+    expect(row.className).toContain("flex");
+    // The space before the list starts it at the trigger's left and gives way first when the list would pass the edge.
+    const space = list.previousElementSibling as HTMLElement;
+    expect(space.style.flexBasis).toBe("322px");
+    expect(space.className).toContain("shrink");
+    expect(space.className).toContain("min-w-0");
+    expect(list.className).toContain("shrink-0");
+    expect(list.className).toContain("max-w-full");
+    expect(list.style.minWidth).toBe(""); // sized by its labels, not stretched to a wide trigger
   } finally {
     rects.mockRestore();
     if (innerWidth) Object.defineProperty(window, "innerWidth", innerWidth);
