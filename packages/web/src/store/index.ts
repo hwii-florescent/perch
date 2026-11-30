@@ -228,8 +228,13 @@ export interface PerchState {
   /** Controls whether the settings panel is open. Stage D renders the modal;
    * Stage C only wires up the open action from the sidebar gear button. */
   settingsOpen: boolean;
-  settingsPage: "main" | "agents";
+  settingsPage: "main" | "agents" | "permissions";
   openAgentCatalog: () => void;
+  /** Opens Settings on Permissions (macOS: Full Disk Access and the rest). */
+  openPermissions: () => void;
+  /** The Storage popup (`StorageDialog`): the app menu and Settings > General open it. */
+  storageOpen: boolean;
+  setStorageOpen: (open: boolean) => void;
   /** Current settings from the server, populated after fetchSettings(). */
   settings: SettingsData | null;
   /** Current SSH hosts from the server, populated after fetchHosts(). */
@@ -869,6 +874,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
   cliError: null,
   settingsOpen: false,
   settingsPage: "main",
+  storageOpen: false,
   settings: null,
   hosts: [],
   hostStates: {},
@@ -1375,6 +1381,8 @@ export const usePerchStore = create<PerchState>((set, get) => ({
     set({ settingsOpen: open, settingsPage: "main" });
   },
   openAgentCatalog: () => set({ settingsOpen: true, settingsPage: "agents" }),
+  openPermissions: () => set({ settingsOpen: true, settingsPage: "permissions" }),
+  setStorageOpen: (open) => set({ storageOpen: open }),
 
   fetchSettings: () => {
     socket.send({ type: "settings.get" });

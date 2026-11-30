@@ -1,0 +1,32 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { GeneralSettingsProps } from "@perch/sdk";
+import GeneralSettings from "./main";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let host: HTMLDivElement, root: Root;
+beforeEach(() => {
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const props = (extra: Partial<GeneralSettingsProps["actions"]>, isMobile = false): GeneralSettingsProps => ({
+  settings: null, isMobile, agentChoices: [], searchEngines: [], paneLabels: false, sendWhileWorking: "steer",
+  actions: { updateSettings: vi.fn(), setPaneLabels: vi.fn(), setSendWhileWorking: vi.fn(), clearBrowsingHistory: vi.fn(), ...extra },
+});
+const row = () => host.querySelector<HTMLButtonElement>('[data-testid="settings-open-storage"]');
+
+it("offers Storage where Perch can open it, and not on a phone", () => {
+  const openStorage = vi.fn();
+  act(() => root.render(<GeneralSettings {...props({ openStorage })} />));
+  expect(host.textContent).toContain("Find build output and caches you can delete.");
+  act(() => row()!.click());
+  expect(openStorage).toHaveBeenCalledTimes(1);
+  act(() => root.render(<GeneralSettings {...props({ openStorage }, true)} />));
+  expect(row()).toBeNull();
+  act(() => root.render(<GeneralSettings {...props({})} />));
+  expect(row()).toBeNull();
+});

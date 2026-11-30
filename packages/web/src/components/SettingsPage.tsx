@@ -180,7 +180,7 @@ export function SettingsPage() {
   useEffect(() => {
     if (settingsOpen) {
       setQuery("");
-      setTab(settingsPage === "agents" ? "agents" : isPhoneDevice() ? null : "general");
+      setTab(settingsPage === "agents" ? "agents" : settingsPage === "permissions" && macPermissionsAvailable ? "permissions" : isPhoneDevice() ? null : "general");
       fetchSettings();
       fetchHosts();
     }

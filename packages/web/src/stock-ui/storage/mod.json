@@ -1,0 +1,6 @@
+{
+  "name": "Storage",
+  "description": "the coding leftovers on this computer that can be rebuilt, with their sizes, and a delete of the ones you choose",
+  "version": "1.0.0",
+  "api": "^1.13"
+}

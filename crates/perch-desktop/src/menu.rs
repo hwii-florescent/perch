@@ -1,10 +1,25 @@
 //! Native app menu, shared with the hidden keyboard probe. Deliberately excludes Close Window:
 //! Close Tab owns its configured key across main and page WKWebViews. The red button still
-//! closes the window, and Cmd+Q quits.
+//! closes the window, and Cmd+Q quits. Storage… opens the web's Storage popup (`StorageDialog.tsx`).
+
+/// The app menu's Storage… item.
+#[cfg(target_os = "macos")]
+pub const STORAGE_ID: &str = "perch-storage";
+
+/// Storage… was chosen: the main page opens its Storage popup.
+#[cfg(target_os = "macos")]
+pub fn on_menu_event(app: &tauri::AppHandle, event: &tauri::menu::MenuEvent) {
+    use tauri::Manager;
+    if event.id().as_ref() == STORAGE_ID {
+        if let Some(main) = app.get_webview("main") {
+            let _ = main.eval("window.dispatchEvent(new CustomEvent('perch:open-storage'))");
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 pub fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{Menu, PredefinedMenuItem as P, Submenu};
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as P, Submenu};
     crate::shortcuts::install(app);
     let sep = || P::separator(app);
     Menu::with_items(
@@ -16,6 +31,7 @@ pub fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
                 true,
                 &[
                     &P::about(app, None, None)?,
+                    &MenuItem::with_id(app, STORAGE_ID, "Storage…", true, None::<&str>)?,
                     &sep()?,
                     &P::services(app, None)?,
                     &sep()?,

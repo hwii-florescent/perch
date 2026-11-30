@@ -1831,6 +1831,38 @@ declare module "@perch/sdk" {
     only?: string;
   }
 
+  /** `stock:storage` (1.13): the coding leftovers on this computer that can be rebuilt, as the core's latest scan found
+   * them (`storage.state`). `path` is for showing only: a clean names items by `id`. `lock`: why it cannot be deleted
+   * now; it has no tick box. */
+  export interface StorageItem { id: string; category: "build" | "apps" | "xcode" | "caches" | "perch"; label: string; path: string; bytes: number; modifiedMs: number; lock?: string; parts: number }
+  export interface StorageState {
+    scanning: boolean;
+    cleaning: boolean;
+    progress?: { root: string; done: number; total?: number };
+    items: StorageItem[];
+    /** Places the scan did not read, and why ("Needs Full Disk Access"). */
+    notScanned: { path: string; reason: string }[];
+    /** What the latest clean freed, and what it did with each item. */
+    freedBytes: number;
+    results: { id: string; ok: boolean; error?: string }[];
+    scannedAt?: number;
+    error?: string;
+  }
+  export interface StorageScreenProps {
+    /** The latest scan; null before the first. */
+    state: StorageState | null;
+    /** This computer's core can scan and clean (and is connected). */
+    available: boolean;
+    onClose(): void;
+    /** Starts a scan; its progress and result arrive in `state`. */
+    scan(): void;
+    cancel(): void;
+    /** Deletes these items of the latest scan, each checked again first. Ask the person before calling it. */
+    clean(ids: string[]): void;
+    /** Opens Settings > Permissions; absent where there is none. */
+    openPermissions?(): void;
+  }
+
   /** `stock:close-guard`: closing an agent's tab stops it for everyone. */
   export interface CloseGuardProps {
     sessionId: string;
@@ -2174,6 +2206,8 @@ declare module "@perch/sdk" {
       setPaneLabels(on: boolean): void;
       setSendWhileWorking(mode: "steer" | "queue"): void;
       clearBrowsingHistory(): void;
+      /** Opens Storage (1.13); absent where there is none (a phone, a browser on another computer). */
+      openStorage?(): void;
     };
   }
 

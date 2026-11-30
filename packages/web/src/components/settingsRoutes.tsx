@@ -9,7 +9,7 @@
  * The phone keeps Perch's own pages for now: each route passes `exact` when the window is phone-width. Settings > Mods
  * (`ModsSection.tsx`) is not routed at all: it is the recovery page.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DeviceSummary, SettingsPatch } from "@perch/shared";
 import type { GeneralSettingsProps, HostsSettingsProps, PerchSettings, SettingsChange, SystemNotificationStatus } from "@perch/sdk";
 import { usePerchStore } from "../store";
@@ -21,6 +21,7 @@ import { socket } from "../ws";
 import { BROWSER_SEARCH_ENGINES, openExternal } from "../links";
 import { getNotificationSettings, hasNativeNotifications, openNotificationSettings, requestNotificationPermission, sendSystemNotification, USAGE_NOTIFICATION_ID } from "../notifications";
 import { clearHistory } from "../browserHistory";
+import { storageAvailable, subscribeStorage } from "../storage";
 import { useAgentChoices } from "./AgentPicker";
 // Imported rather than re-declared so the bounds the UI enforces and the ones
 // `createPerchTerminal` actually clamps to cannot drift apart.
@@ -61,6 +62,8 @@ export function GeneralSettings() {
   const touchPhone = useIsTouchPhone();
   const chatMode = useChatMode();
   const sendWhileWorking = useSendWhileWorking();
+  // Storage is this computer's: a phone never scans or cleans it.
+  const storage = useSyncExternalStore(subscribeStorage, storageAvailable) && !touchPhone;
   const props: GeneralSettingsProps = {
     settings: touchPhone && settings ? { ...settings, chatMode } : settings, isMobile, paneLabels, sendWhileWorking,
     agentChoices: choices.map((choice) => ({ id: choice.id, label: choice.label })),
@@ -73,6 +76,7 @@ export function GeneralSettings() {
         if (Object.keys(rest).length) updateSettings(rest);
       },
       setPaneLabels: setPaneLabelsEnabled, setSendWhileWorking, clearBrowsingHistory: clearHistory,
+      openStorage: storage ? () => { usePerchStore.getState().setSettingsOpen(false); usePerchStore.getState().setStorageOpen(true); } : undefined,
     },
   };
   return <StockRoute name="settings-general" props={props} stock={GeneralPage} exact={isMobile} />;

@@ -1,5 +1,5 @@
 //! General settings, the stock screen `stock:settings-general`: how agent tabs are viewed and what Enter does while an
-//! agent works, tab behaviour, the browser's search and history, and the folder new sessions start in. Settings > General shows it (the
+//! agent works, tab behaviour, the browser's search and history, Storage, and the folder new sessions start in. Settings > General shows it (the
 //! phone keeps Perch's own); or the person's package chosen for it (`perch mod use stock:settings-general <id>`) with
 //! the same props.
 //!
@@ -99,6 +99,17 @@ function Browser({ settings, searchEngines, actions }: Props) {
   );
 }
 
+function Storage({ isMobile, actions }: Props) {
+  if (isMobile || !actions.openStorage) return null;
+  return (
+    <SettingsGroup title="Storage">
+      <SettingRow title="Storage" description="Find build output and caches you can delete.">
+        <button type="button" className={settingsClass.select} data-testid="settings-open-storage" onClick={() => actions.openStorage?.()}>Open…</button>
+      </SettingRow>
+    </SettingsGroup>
+  );
+}
+
 function NewSessions({ settings, actions }: Props) {
   const saved = settings?.defaultCwd ?? "";
   const [cwd, setCwd] = useDraft("settings:general:defaultCwd", saved);
@@ -129,5 +140,5 @@ function NewSessions({ settings, actions }: Props) {
 }
 
 export default function GeneralSettings(props: Props) {
-  return <><Chat {...props} /><Tabs {...props} /><Browser {...props} /><NewSessions {...props} /></>;
+  return <><Chat {...props} /><Tabs {...props} /><Browser {...props} /><Storage {...props} /><NewSessions {...props} /></>;
 }
