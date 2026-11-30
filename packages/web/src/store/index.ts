@@ -1213,7 +1213,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
     writeActiveHostStored(project.hostId);
     writeActiveProjectStored(legacy);
     writeStoredId(ACTIVE_PROJECT_ID_STORAGE_KEY, pinnedId);
-    const workspace = state.workspaces.find((candidate) => candidate.projectId === project.id && candidate.state !== "archived");
+    const workspace = state.workspaces.find((candidate) => candidate.projectId === project.id && candidate.state !== "archived" && !candidate.hidden);
     writeStoredId(ACTIVE_WORKSPACE_ID_STORAGE_KEY, workspace?.id ?? null);
     set({
       activeHostId: project.hostId,
