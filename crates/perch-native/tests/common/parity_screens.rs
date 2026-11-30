@@ -82,6 +82,17 @@ impl ScreenFixture {
         self
     }
 
+    /// Adds state `id`, a copy of state `from` with `fields` set on it (`steps`, `props`, ...).
+    pub fn with(mut self, from: &str, id: &str, fields: Value) -> Self {
+        let mut state = self.state(from).clone();
+        state["id"] = json!(id);
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            state[key.as_str()] = value.clone();
+        }
+        self.raw["states"].as_array_mut().unwrap().push(state);
+        self
+    }
+
     pub fn states(&self) -> Vec<String> {
         self.raw["states"]
             .as_array()
@@ -631,6 +642,7 @@ struct Stage {
 
 impl Render for Stage {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        keep_frame();
         let stage = div().size_full();
         match self.backdrop {
             Some(backdrop) => stage.bg(backdrop),
@@ -726,6 +738,39 @@ fn draw(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
 
 /// Frames drawn for a screen to settle (`draw`).
 const SETTLE_FRAMES: usize = 4;
+
+thread_local! {
+    /// Every frame GPUI draws of the stage, as the probe recorded it, while a test collects them
+    /// (`collect_frames`): what a popup looked like on each frame, not only once settled.
+    static FRAMES: std::cell::RefCell<Option<Vec<std::collections::BTreeMap<gpui::SharedString, ProbeRecord>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Starts keeping each frame's probe records (`take_frames` hands them over).
+pub fn collect_frames() {
+    FRAMES.with(|frames| *frames.borrow_mut() = Some(Vec::new()));
+}
+
+/// The frames kept since `collect_frames`, oldest first; stops keeping them.
+pub fn take_frames() -> Vec<std::collections::BTreeMap<gpui::SharedString, ProbeRecord>> {
+    keep_frame();
+    FRAMES.with(|frames| frames.borrow_mut().take().unwrap_or_default())
+}
+
+/// Keeps what the probe recorded of the frame drawn last and clears it for the next. Called as
+/// each frame starts (`Stage::render`): GPUI draws a test window whenever it is dirty, not only
+/// in `draw`.
+fn keep_frame() {
+    FRAMES.with(|frames| {
+        if let Some(frames) = frames.borrow_mut().as_mut() {
+            let records = probe::records();
+            if !records.is_empty() {
+                frames.push(records);
+            }
+            probe::clear();
+        }
+    });
+}
 
 /// One wheel turn over the middle of the element the probe recorded as `name`, `y` pixels down.
 fn scroll_over(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, name: &str, y: f32) {
@@ -854,6 +899,16 @@ fn run_steps(
             );
         } else if let Some(selector) = step.get("click").and_then(Value::as_str) {
             click(cx, window, &named(screen, selector));
+        } else if let Some(test_id) = step.get("clickTestId").and_then(Value::as_str) {
+            // An element the parity table does not name, by the test id the probe records it under
+            // (`name:test-id` when it is keyed by a name of the table).
+            draw(cx, window);
+            let suffix = format!(":{test_id}");
+            let name = probe::records()
+                .into_keys()
+                .find(|n| n.as_ref() == test_id || n.ends_with(&suffix))
+                .unwrap_or_else(|| panic!("{test_id} is drawn"));
+            click(cx, window, &name);
         } else if let Some(scroll) = step.get("scroll") {
             scroll_over(
                 cx,
