@@ -1078,9 +1078,9 @@ fn folds_and_viewed(cx: HeadlessAppContext) -> HeadlessAppContext {
         "the path folds"
     );
     rig.events.borrow_mut().clear();
-    // The Viewed box sits at the header's right end.
+    // The Viewed icon sits at the header's right end.
     rig.click(
-        point(header.right() - px(40.), header.center().y),
+        point(header.right() - px(19.), header.center().y),
         Modifiers::default(),
     );
     assert_eq!(

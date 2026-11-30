@@ -66,12 +66,12 @@ impl Row {
 }
 
 /// The diff's rows, the widest line of each file in characters (the shared width of that file's unwrapped lines;
-/// each file scrolls sideways on its own) and the largest line number (the number column's width).
+/// each file scrolls sideways on its own) and each file's largest line number (its number column's width).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rows {
     pub rows: Vec<Row>,
     pub widest: Vec<usize>,
-    pub max_number: u32,
+    pub max_number: Vec<u32>,
     /// Built as [`Row::Pair`]s rather than one [`Row::Line`] per line.
     pub split: bool,
     /// Each shown file's added and removed lines (its header's `+N −M`).
@@ -322,6 +322,7 @@ pub fn build(
     let mut out = Rows {
         split,
         widest: vec![0; diff.files.len()],
+        max_number: vec![0; diff.files.len()],
         counts: vec![(0, 0); diff.files.len()],
         ..Rows::default()
     };
@@ -369,8 +370,7 @@ pub fn build(
                     DiffLineKind::Deletion => out.counts[fi].1 += 1,
                     DiffLineKind::Context => {}
                 }
-                out.max_number = out
-                    .max_number
+                out.max_number[fi] = out.max_number[fi]
                     .max(line.old_line.unwrap_or(0))
                     .max(line.new_line.unwrap_or(0));
             }
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn split_pairs_a_deletion_with_the_addition_after_it() {
         let rows = build(&diff(vec![file("a.rs", false)]), &[], None, true);
-        assert_eq!(rows.max_number, 2);
+        assert_eq!(rows.max_number, vec![2]);
         assert_eq!(
             rows.rows[2..],
             [

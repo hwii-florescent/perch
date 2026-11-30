@@ -52,8 +52,6 @@ const MONO: &str = ".AppleSystemUIFontMonospaced";
 const SPLIT_WIDTH: f32 = 1000.;
 /// The change bar on a line's edge.
 const BAR: f32 = 3.;
-/// The room at the left of a line number for the hover `＋` (the add-comment button), so it never covers a number.
-const PLUS_SLOT: f32 = 1.2 * REM;
 /// The `＋` button's own size, centred in that room and the line's height.
 const PLUS_SIZE: f32 = 1. * REM;
 /// A file's sideways scrollbar: its height, and the room left at the right for the vertical one.
@@ -997,12 +995,6 @@ impl DiffView {
         }
     }
 
-    /// The number column's width, for the largest number the diff shows, and the change bar's.
-    fn gutters(&self) -> (f32, f32) {
-        let digits = self.rows.max_number.to_string().len().max(2) as f32;
-        (PLUS_SLOT + digits * CODE_SIZE * 0.6 + 0.9 * REM, BAR)
-    }
-
     /// The width a line's cell shows: the view's, or half of it for each side of a split change.
     fn visible_width(&self) -> f32 {
         if self.rows.split {
@@ -1014,11 +1006,41 @@ impl DiffView {
 
     /// The shared width of `file`'s unwrapped lines: the bar, the number and its widest code.
     fn content_width(&self, file: usize) -> f32 {
-        let (number, bar) = self.gutters();
+        let (number, bar) = gutters(&self.rows, file);
         // ponytail: SF Mono's advance is 0.6 em; a measured advance would replace this if the mono face changes.
         number + bar + self.rows.widest.get(file).copied().unwrap_or(0) as f32 * CODE_SIZE * 0.6
     }
 }
+
+/// `file`'s number column, as wide as its own largest number (a short file's code starts near the edge), and the
+/// change bar's.
+fn gutters(rows: &Rows, file: usize) -> (f32, f32) {
+    let digits = rows
+        .max_number
+        .get(file)
+        .copied()
+        .unwrap_or(0)
+        .to_string()
+        .len()
+        .max(2) as f32;
+    (digits * CODE_SIZE * 0.6 + 0.9 * REM, BAR)
+}
+
+/// `color` as `#rrggbb`, for markup drawn in it.
+fn hex(color: Hsla) -> String {
+    let rgba = Rgba::from(color);
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        (rgba.r * 255.).round() as u8,
+        (rgba.g * 255.).round() as u8,
+        (rgba.b * 255.).round() as u8
+    )
+}
+
+/// A file header's icons (Lucide's external-link, circle-check and message-square), drawn in `currentColor`.
+const OPEN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>"#;
+const VIEWED_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>"#;
+const ASK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/></svg>"#;
 
 /// A file's Git letter and its colour, as `GitMarker` draws them in the rail.
 fn status_letter(status: &DiffFileStatus, c: &Colors) -> (&'static str, Hsla) {
@@ -1053,7 +1075,6 @@ struct Frame {
     colors: Colors,
     tints: Tints,
     offsets: Rc<HashMap<String, f32>>,
-    gutters: (f32, f32),
     /// The view's width at the last paint (the web's `100cqi`).
     view_width: f32,
     /// The window's scale factor, the file icons are rasterised at.
@@ -1153,7 +1174,7 @@ impl Frame {
 
     /// The shared width of `file`'s unwrapped lines: the bar, the number and its widest code.
     fn content_width(&self, file: usize) -> f32 {
-        let (number, bar) = self.gutters;
+        let (number, bar) = gutters(&self.rows, file);
         // ponytail: SF Mono's advance is 0.6 em; a measured advance would replace this if the mono face changes.
         number + bar + self.rows.widest.get(file).copied().unwrap_or(0) as f32 * CODE_SIZE * 0.6
     }
@@ -1226,7 +1247,7 @@ impl Frame {
                     .compose
                     .as_ref()
                     .filter(|(row, _)| *row == ix)
-                    .map(|(_, field)| self.composer(field));
+                    .map(|(_, field)| self.composer(ix, field));
                 let line = match thread {
                     // The line's tint runs behind its thread too, as the web's grid does.
                     Some(thread) => div()
@@ -1271,31 +1292,8 @@ impl Frame {
         let c = self.colors;
         let (letter, tone) = status_letter(&f.status, &c);
         let (added, removed) = self.rows.counts.get(file).copied().unwrap_or_default();
-        let folded = self.props.collapsed.contains(&path);
         let viewed = self.props.viewed.as_ref().map(|v| v.contains(&path));
         let view = self.view.clone();
-        let viewed_box = viewed.map(|on| {
-            let (view, path) = (view.clone(), path.clone());
-            div()
-                .id(("git-file-viewed", file))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(0.3 * REM))
-                .rounded(px(8.))
-                .px(px(6.))
-                .py(px(0.2 * REM))
-                .text_size(px(0.68 * REM))
-                .text_color(if on { c.accent } else { c.subtext })
-                .hover(|s| s.bg(c.surface1))
-                .child(if on { "☑" } else { "☐" })
-                .child("Viewed")
-                .on_click(move |_, _, cx| {
-                    let path = path.clone();
-                    view.update(cx, |_, cx| cx.emit(DiffEvent::ToggleViewed { path }))
-                        .ok();
-                })
-        });
         let toggle = {
             let (view, path) = (view.clone(), path.clone());
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -1304,39 +1302,60 @@ impl Frame {
                     .ok();
             }
         };
-        let button = |id: &'static str, label: &'static str, event: DiffEvent, disabled: bool| {
+        // Ask agent, Open file and Viewed: quiet icons at the header's end, named by their tooltips.
+        let icon_button = |id: &'static str,
+                           label: &'static str,
+                           markup: &'static str,
+                           tone: Hsla,
+                           event: DiffEvent,
+                           disabled: bool| {
             let view = view.clone();
+            let glyph = crate::mods::react_host::image(markup, &hex(tone), self.scale, cx).ok();
             div()
                 .id((id, file))
                 .flex_shrink_0()
-                .rounded(px(8.))
-                .px(px(8.))
-                .py(px(0.3 * REM))
-                .text_size(px(0.68 * REM))
-                .text_color(c.text)
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .tooltip(gpui_shell::text_tooltip(label))
                 .when(disabled, |d| d.opacity(0.45))
                 .when(!disabled, |d| {
-                    d.hover(|s| s.bg(c.surface1).text_color(c.accent))
-                        .on_click(move |_, _, cx| {
-                            let event = event.clone();
-                            view.update(cx, |_, cx| cx.emit(event)).ok();
-                        })
+                    d.hover(|s| s.bg(c.surface1)).on_click(move |_, _, cx| {
+                        let event = event.clone();
+                        view.update(cx, |_, cx| cx.emit(event)).ok();
+                    })
                 })
-                .child(label)
+                .children(glyph.map(|image| gpui::img(image).size(px(14.))))
         };
+        let viewed = viewed.map(|on| {
+            icon_button(
+                "git-file-viewed",
+                if on { "Viewed" } else { "Mark viewed" },
+                VIEWED_ICON,
+                if on { c.accent } else { c.subtext },
+                DiffEvent::ToggleViewed { path: path.clone() },
+                false,
+            )
+        });
         // A deleted file has nothing left to open.
         let open = (self.props.can_open && f.status != DiffFileStatus::Deleted).then(|| {
-            button(
+            icon_button(
                 "git-open-file",
                 "Open file",
+                OPEN_ICON,
+                c.subtext,
                 DiffEvent::OpenFile { path: path.clone() },
                 false,
             )
         });
         let ask = self.props.can_ask.then(|| {
-            button(
+            icon_button(
                 "git-ask",
                 "Ask agent",
+                ASK_ICON,
+                c.subtext,
                 DiffEvent::AskAgent { path: path.clone() },
                 f.is_binary,
             )
@@ -1364,14 +1383,7 @@ impl Frame {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(text),
             file_icon::Glyph::Markup(markup) => {
-                let rgba = Rgba::from(icon_color);
-                let hex = format!(
-                    "#{:02x}{:02x}{:02x}",
-                    (rgba.r * 255.).round() as u8,
-                    (rgba.g * 255.).round() as u8,
-                    (rgba.b * 255.).round() as u8
-                );
-                match crate::mods::react_host::image(&markup, &hex, self.scale, cx) {
+                match crate::mods::react_host::image(&markup, &hex(icon_color), self.scale, cx) {
                     Ok(image) => icon.child(gpui::img(image).size_full()),
                     Err(_) => icon,
                 }
@@ -1389,7 +1401,7 @@ impl Frame {
             // The web's header is 30.8 px: its Viewed box's checkbox is 21.2 px tall.
             .min_h(px(30.8))
             .child(
-                // The chevron, the letter, the icon and the name fold the file (the pinned header too): the status
+                // The letter, the icon and the name fold the file (the pinned header too): the status
                 // letter in Git's colours, the name in medium weight, its folder dimmed after it.
                 div()
                     .id(("git-file-fold", file))
@@ -1402,14 +1414,6 @@ impl Frame {
                     .whitespace_nowrap()
                     .text_size(px(0.78 * REM))
                     .on_click(toggle)
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .w(px(0.6 * REM))
-                            .text_size(px(0.6 * REM))
-                            .text_color(c.subtext)
-                            .child(if folded { "▸" } else { "▾" }),
-                    )
                     .child(
                         div()
                             .flex_shrink_0()
@@ -1459,9 +1463,16 @@ impl Frame {
                         d.child(div().text_color(c.red).child(format!("−{removed}")))
                     }),
             )
-            .children(open)
-            .children(viewed_box)
-            .children(ask)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .children(ask)
+                    .children(open)
+                    .children(viewed),
+            )
             .into_any_element()
     }
 
@@ -1698,7 +1709,7 @@ impl Frame {
             DiffLineKind::Deletion => (Some(t.deletion), t.hover_change, Some(c.red)),
             DiffLineKind::Context => (selected.then_some(t.selected), t.hover_context, None),
         };
-        let (number_w, bar_w) = self.gutters;
+        let (number_w, bar_w) = gutters(&self.rows, self.rows.rows[ix].file());
         let text: SharedString = if line.content.is_empty() {
             " ".into()
         } else {
@@ -1749,14 +1760,15 @@ impl Frame {
         };
         let view = self.view.clone();
         // The `＋` lives in the gutter, which does not scroll sideways: a quiet ghost button (the icon-button tokens:
-        // dim until the row is hovered, then the hover fill) in the room left of the number.
+        // dim until the row is hovered, then the hover fill) at the number column's start; the number hides while the row is
+        // hovered, so the column needs no room of its own for it.
         let plus = number.map(|n| {
             let (view, path) = (self.view.clone(), path.clone());
             div()
                 .id(("git-comment-add", ix * 2 + usize::from(half == Some(true))))
                 .absolute()
                 .top(px((LINE_HEIGHT - PLUS_SIZE) / 2.))
-                .left(px(bar_w + (PLUS_SLOT - PLUS_SIZE) / 2.))
+                .left(px(bar_w + 0.15 * REM))
                 .size(px(PLUS_SIZE))
                 .rounded(px(6.))
                 .flex()
@@ -1808,6 +1820,9 @@ impl Frame {
                     .flex()
                     .justify_end()
                     .text_color(c.overlay)
+                    .when(plus.is_some(), |d| {
+                        d.group_hover("git-line", |s| s.opacity(0.))
+                    })
                     .child(
                         number
                             .map(|n| SharedString::from(n.to_string()))
@@ -1841,22 +1856,16 @@ impl Frame {
             .into_any_element()
     }
 
-    /// Where a comment thread and the composer start: as the web's (`ml-[6.1rem]`, `ml-[5.2rem]` in a view 700 px or
-    /// narrower) for one line per row; a split pair's start at the code of the left half.
-    fn thread_left(&self) -> f32 {
-        if self.rows.split {
-            self.gutters.0 + self.gutters.1
-        } else if self.view_width <= 700. {
-            5.2 * REM
-        } else {
-            6.1 * REM
-        }
+    /// Where a comment thread and the composer start: at the code of row `ix`'s file (a split pair's left half).
+    fn thread_left(&self, ix: usize) -> f32 {
+        let (number, bar) = gutters(&self.rows, self.rows.rows.get(ix).map_or(0, Row::file));
+        number + bar
     }
 
     fn thread(&self, ix: usize, comments: &[usize]) -> AnyElement {
         // Under the code, at the most 42rem wide and never past the view's edge, in the line's mono text at its 1.5
         // line height. A pair's thread spans the row, from the code of the left half.
-        let left = self.thread_left();
+        let left = self.thread_left(ix);
         let widest = (42. * REM).min(self.view_width - left - 0.8 * REM);
         div()
             .id(("git-line-comments", ix))
@@ -1873,7 +1882,7 @@ impl Frame {
     }
 
     /// The new comment's field under the selection's last line: the field, Ask agent about lines, add and cancel.
-    fn composer(&self, field: &gpui::Entity<TextareaState>) -> AnyElement {
+    fn composer(&self, ix: usize, field: &gpui::Entity<TextareaState>) -> AnyElement {
         let c = self.colors;
         let Some(composer) = self.props.composer.as_ref() else {
             return div().into_any_element();
@@ -1905,7 +1914,7 @@ impl Frame {
                 })
                 .child(label)
         };
-        let left = self.thread_left();
+        let left = self.thread_left(ix);
         let widest = (42. * REM).min(self.view_width - left - 0.8 * REM);
         let body = div()
             .id("git-comment-composer")
@@ -2167,7 +2176,6 @@ impl Render for DiffView {
             colors: self.colors,
             tints: self.tints,
             offsets: self.offsets.clone(),
-            gutters: self.gutters(),
             view_width: self.width.get(),
             scale: window.scale_factor(),
             cursor: self.cursor.filter(|_| self.keyed),
