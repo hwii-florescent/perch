@@ -288,6 +288,16 @@ pub const STOCK: &[(&str, &str)] = &[
         "memory/confirm/main.js",
         include_str!("../mods/memory/confirm/main.js"),
     ),
+    ("storage/main.js", include_str!("../mods/storage/main.js")),
+    ("storage/mod.json", include_str!("../mods/storage/mod.json")),
+    (
+        "storage/storage/main.js",
+        include_str!("../mods/storage/storage/main.js"),
+    ),
+    (
+        "storage/confirm/main.js",
+        include_str!("../mods/storage/confirm/main.js"),
+    ),
     ("worktree/main.js", include_str!("../mods/worktree/main.js")),
     (
         "worktree/mod.json",

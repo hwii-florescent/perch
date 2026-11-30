@@ -72,6 +72,8 @@ pub struct Store {
     pub empty_agent: Option<String>,
     /// This computer's background worktree creates (`worktree.jobs`).
     pub worktree_jobs: Vec<WorktreeJob>,
+    /// This computer's storage scan (`storage.state`), null before the core sent one.
+    pub storage: Option<serde_json::Value>,
     /// The agents each computer can start (`agent.manifest.list`), by host id.
     pub providers: HashMap<String, Vec<super::Provider>>,
     /// Per computer, `isDefault` of each agent whose manifest says.

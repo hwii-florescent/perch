@@ -76,6 +76,7 @@ export const SCREENS = [
   "review",
   "context-bridge",
   "project-home", "chat",
+  "storage",
 ];
 /** Screens with no stock source of their own, drawn by hand from other stock screens (`ALSO`): the Settings page's frame
  * is Perch's own component in the web (`SettingsPage.tsx`), not a stock screen, so its folder holds only what is written
@@ -89,6 +90,7 @@ const FOLDERS = [...SCREENS, ...NATIVE_ONLY];
 export const ALSO = {
   sidebar: ["folder-browser", "worktree"],
   memory: ["confirm"],
+  storage: ["confirm"],
   worktree: ["confirm"],
   confirm: ["close-guard"],
   "new-session": ["tabs"],

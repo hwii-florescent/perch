@@ -641,6 +641,8 @@ export function copyFor(cx, screen) {
     // Settings' pages: the core's settings and computers as it last sent them, what the Keyboard page shows and records,
     // and a change sent to the core (`send("settings.update", {patch})`, `hosts.upsert`, `hosts.delete`).
     settings: () => snapshot("settings", () => perch.settings()),
+    /** This computer's storage scan (`storage.state`), null before the first (`stock:storage`). */
+    storageScan: () => snapshot("storageScan", () => perch.storageScan()),
     hostEntries: () => snapshot("hostEntries", () => perch.hostEntries()),
     keyboard: () => snapshot("keyboard", () => perch.keyboard()),
     recordKey: (id, event) => {

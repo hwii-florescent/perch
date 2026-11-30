@@ -1362,7 +1362,13 @@ pub fn send_frame(kind: &str, args: &Value) -> Result<Value, String> {
                 .map_err(|e| format!("hosts.upsert takes a computer: {e}"))?;
             Ok(json!({"type": kind, "host": host}))
         }
-        "browser.history.clear" => Ok(json!({"type": kind})),
+        "browser.history.clear" | "storage.scan" | "storage.cancel" => Ok(json!({"type": kind})),
+        // Items of the latest storage scan, by id: never a path.
+        "storage.clean" => {
+            let ids: Vec<String> = serde_json::from_value(args["ids"].clone())
+                .map_err(|_| "storage.clean needs ids as a list of text.".to_string())?;
+            Ok(json!({"type": kind, "ids": ids}))
+        }
         // A page a browser page showed, and an entry the address bar's list removes.
         "browser.history.record" => {
             let url = args["url"]
@@ -2482,10 +2488,15 @@ mod tests {
             release_frame("s", TERMINAL_PROVIDER, "r"),
             context_frames().0,
             context_frames().1,
+            send_frame("storage.scan", &json!({})).unwrap(),
+            send_frame("storage.cancel", &json!({})).unwrap(),
+            send_frame("storage.clean", &json!({"ids": ["a", "b"]})).unwrap(),
         ] {
             serde_json::from_value::<ClientMessage>(frame.clone())
                 .unwrap_or_else(|e| panic!("{frame}: {e}"));
         }
+        // A clean names ids, and nothing else is accepted for them.
+        assert!(send_frame("storage.clean", &json!({"ids": "/Users/me"})).is_err());
         // Starting an agent names its provider and, on another computer, that computer.
         assert!(matches!(
             serde_json::from_value::<ClientMessage>(open_frame("r", "s", "claude", 80, 24)).unwrap(),

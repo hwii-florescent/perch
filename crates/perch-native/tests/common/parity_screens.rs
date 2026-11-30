@@ -216,6 +216,12 @@ pub fn model_from(data: &Value) -> Model {
     }
     fed["workspaceCapabilities"] = json!(capabilities);
     let mut state = parity::state_from(&fed);
+    // This computer's storage scan, as the core broadcast it.
+    if data["storage"].is_object() {
+        let mut scan = data["storage"].clone();
+        scan["type"] = json!("storage.state");
+        state.apply(&message(scan));
+    }
     if data["status"].is_object() {
         let mut update = data["status"].clone();
         update["type"] = json!("status.update");
@@ -1396,6 +1402,17 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
                     json!({"trees": {}, "documents": {}, "previews": {}, "search": props["search"], "wrap": false}),
                 );
             }
+        }
+        "storage" => {
+            // The window reads the scan from the core's broadcast: the state's `state` is that.
+            perch.hold_clock(FIXTURE_NOW_MS);
+            let mut data = fixture.data(capture.state);
+            data["serverInfo"]["capabilities"] = json!(["storage.v1"]);
+            data["storage"] = fixture
+                .props(capture.state)
+                .map(|p| p["state"].clone())
+                .unwrap_or_default();
+            perch.set_model(model_from(&data));
         }
         "memory" => {
             perch.set_asker(fixture_answers(fixture, capture.state));

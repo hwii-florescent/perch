@@ -380,6 +380,8 @@ pub struct State {
     empty_agent: Option<String>,
     /// This computer's background worktree creates, as the last `worktree.jobs` listed them.
     worktree_jobs: Vec<WorktreeJob>,
+    /// This computer's storage scan, the last `storage.state` whole (camelCase, as the web reads it).
+    storage: Option<Value>,
     /// Counts the changes to the facts, so a [`navigation::Store`] compares cheaply.
     revision: u64,
 }
@@ -702,6 +704,7 @@ impl State {
                 self.worktree_jobs.retain(|job| job.host_id != *host_id);
                 self.worktree_jobs.extend(jobs.iter().cloned());
             }
+            ServerMessage::StorageState { .. } => self.storage = serde_json::to_value(message).ok(),
             ServerMessage::WorkspaceOrder {
                 host_id,
                 projects,
@@ -1005,6 +1008,7 @@ impl State {
             theme: self.theme.clone(),
             empty_agent: self.empty_agent.clone(),
             worktree_jobs: self.worktree_jobs.clone(),
+            storage: self.storage.clone(),
             providers: self.providers.clone(),
             provider_defaults: self.provider_defaults.clone(),
             agent_lists: self.agent_lists.clone(),

@@ -276,6 +276,13 @@ pub const SCREENS: &[Screen] = &[
         width: 0.,
         height: 0.,
     },
+    // Storage: this computer's leftovers, from the app menu and Settings > General.
+    Screen {
+        id: "storage",
+        place: MODAL,
+        width: 0.,
+        height: 0.,
+    },
     // Context Bridge: the terminal selection's Ask agent menu and the dialog over the whole window.
     Screen {
         id: "context-bridge",

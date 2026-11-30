@@ -19,9 +19,12 @@ use std::time::Duration;
 
 mod test_mode;
 
-actions!(perch_app, [OpenSettings, Quit, Hide, HideOthers, ShowAll]);
+actions!(
+    perch_app,
+    [OpenSettings, OpenStorage, Quit, Hide, HideOthers, ShowAll]
+);
 
-/// The system menu bar's app menu (Settings, Services, Hide, Quit). Quit and Hide take their
+/// The system menu bar's app menu (Settings, Storage, Services, Hide, Quit). Quit and Hide take their
 /// system keys here; Settings keeps no key of its own, as the keymap lets a person rebind it.
 fn app_menu(cx: &mut App) {
     cx.bind_keys([
@@ -35,6 +38,7 @@ fn app_menu(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.set_menus([Menu::new("Perch").items([
         MenuItem::action("Settings…", OpenSettings),
+        MenuItem::action("Storage…", OpenStorage),
         MenuItem::separator(),
         MenuItem::os_submenu("Services", SystemMenuType::Services),
         MenuItem::separator(),
@@ -123,6 +127,11 @@ fn main() {
         cx.on_action(move |_: &OpenSettings, cx| {
             let _ = window.update(cx, |workspace, window, cx| {
                 let _ = workspace.run_command("global.settings", None, window, cx);
+            });
+        });
+        cx.on_action(move |_: &OpenStorage, cx| {
+            let _ = window.update(cx, |workspace, window, cx| {
+                let _ = workspace.run_command("global.storage", None, window, cx);
             });
         });
         // Drafts not yet in the core's buffers go before the window or the app does.

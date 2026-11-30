@@ -55,6 +55,7 @@ export function useGeneralProps() {
   const storage = host().storage;
   const [paneLabels, setPaneLabels] = useState(() => storage.getItem(PANE_LABELS) !== "0");
   const [sendWhileWorking, setSend] = useState(() => (storage.getItem(SEND_WHILE_WORKING_KEY) === "queue" ? "queue" : "steer"));
+  const canStorage = useHostSnapshot((perch) => perch.coreCan("storage.v1"));
   return {
     settings, isMobile: false, paneLabels, sendWhileWorking,
     agentChoices: choices.map((choice) => ({ id: choice.id, label: choice.label })),
@@ -65,6 +66,8 @@ export function useGeneralProps() {
       setSendWhileWorking: (mode) => { storage.setItem(SEND_WHILE_WORKING_KEY, mode); setSend(mode); },
       // The history is the core's (the desktop app's address bar reads it), so clearing it here clears it there.
       clearBrowsingHistory: () => { host().send("browser.history.clear", {}); },
+      // Storage is this computer's core's: offered once it can scan (`storage.v1`).
+      openStorage: canStorage ? () => { host().command("global.storage"); } : undefined,
     },
   };
 }
