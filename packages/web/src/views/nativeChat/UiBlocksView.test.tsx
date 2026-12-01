@@ -34,26 +34,35 @@ it("draws its blocks' items up to its element budget, in order, and says how man
   const columns = Array.from({ length: 20 }, (_, c) => `c${c}`);
   const table = parseUi(JSON.stringify({ type: "table", columns, rows: Array.from({ length: 200 }, (_, r) => columns.map((c) => `${r}${c}`)) }))!;
   const wide = render(<PerchUi blocks={table} />);
-  expect(wide.querySelectorAll("[role=row]")).toHaveLength(1 + MAX_UI_ELEMENTS / 20);
-  expect(wide.querySelector("[data-ui-rest]")?.textContent).toBe(`${200 - MAX_UI_ELEMENTS / 20} more rows not shown`);
-  // Tiles cost 4, so 100 of 200 fit; the steps after them get nothing left but their line.
+  // The table's box, header and lines take 25 elements and each row 21: 17 rows fit in 400.
+  expect(MAX_UI_ELEMENTS).toBe(400);
+  expect(wide.querySelectorAll("[role=row]")).toHaveLength(1 + 17);
+  expect(wide.querySelector("[data-ui-rest]")?.textContent).toBe("183 more rows not shown");
+  expect(wide.querySelector("[role=table] [data-ui-rest]")).toBeNull();
+  // A tile is 4 elements and the tiles' box with its line 2, so 99 of 200 fit; the steps after them do not fit at all.
   const items = (f: (i: number) => object) => Array.from({ length: 200 }, (_, i) => f(i));
   const lists = parseUi(JSON.stringify([
     { type: "stats", items: items((i) => ({ label: `l${i}`, value: i })) },
     { type: "steps", items: items((i) => ({ text: `s${i}` })) },
   ]))!;
   const host = render(<PerchUi blocks={lists} />);
-  expect(host.querySelectorAll("[data-ui=stats] > div:not([data-ui-rest])")).toHaveLength(MAX_UI_ELEMENTS / 4);
+  expect(host.querySelectorAll("[data-ui=stats] > div:not([data-ui-rest])")).toHaveLength(99);
   expect(host.querySelectorAll("li[data-state]")).toHaveLength(0);
-  expect([...host.querySelectorAll("[data-ui-rest]")].map((e) => e.textContent)).toEqual([`${200 - MAX_UI_ELEMENTS / 4} more tiles not shown`, "200 more steps not shown"]);
+  expect([...host.querySelectorAll("[data-ui-rest]")].map((e) => e.textContent)).toEqual(["101 more tiles not shown", "1 more block not shown"]);
+  // A block that does not fit in what is left is left out, with the ones after it, and the message says so.
+  const callout = { type: "callout", text: "Saved" };
+  const left = render(<PerchUi blocks={parseUi(JSON.stringify([callout, { type: "table", columns, rows: [] }, callout]))!} budget={10} />);
+  expect(left.querySelectorAll("[data-ui]")).toHaveLength(1);
+  expect(left.querySelector("[data-ui-rest]")?.textContent).toBe("2 more blocks not shown");
   // A row longer than the most columns is drawn that wide, its header too.
   const long = render(<PerchUi blocks={parseUi(JSON.stringify({ type: "table", columns: ["a"], rows: [Array.from({ length: 5000 }, (_, c) => `${c}`)] }))!} />);
   expect(long.querySelectorAll("[role=columnheader]")).toHaveLength(20);
   expect(long.querySelectorAll("[role=cell]")).toHaveLength(20);
+  expect([...long.querySelectorAll("[data-ui-rest]")].map((e) => e.textContent)).toEqual(["4980 more columns not shown"]);
   // A message's blocks share the budget: of two fences of 200 tiles, the second draws none and says so.
   const many = JSON.stringify({ type: "stats", items: items((i) => ({ label: `l${i}`, value: i })) });
   const message = render(<ChatMarkdown text={`\`\`\`perch-ui\n${many}\n\`\`\`\n\n\`\`\`perch-ui\n${many}\n\`\`\``} />);
-  expect([...message.querySelectorAll("[data-ui=stats]")].map((s) => s.querySelectorAll(":scope > div:not([data-ui-rest])").length)).toEqual([MAX_UI_ELEMENTS / 4, 0]);
+  expect([...message.querySelectorAll("[data-ui=stats]")].map((s) => s.querySelectorAll(":scope > div:not([data-ui-rest])").length)).toEqual([99, 0]);
   // A small block draws whole, with no line.
   const small = render(<PerchUi blocks={parseUi('{"type":"steps","items":[{"text":"a"}]}')!} />);
   expect(small.querySelector("[data-ui-rest]")).toBeNull();

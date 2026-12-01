@@ -326,13 +326,14 @@ fn perch_ui_blocks(rig: &mut Rig) {
                 + 2.;
             let b = tile.bounds;
             let device = |v: gpui::Pixels| f32::from(v) * scale;
+            // Within the window's picture, should the tile reach past it.
             let (x0, x1) = (
                 (device(b.origin.x) + inset) as u32,
-                (device(b.right()) - inset) as u32,
+                ((device(b.right()) - inset) as u32).min(image.width()),
             );
             let (y0, y1) = (
                 (device(b.origin.y) + inset) as u32,
-                (device(b.bottom()) - inset) as u32,
+                ((device(b.bottom()) - inset) as u32).min(image.height()),
             );
             let mut rows = std::collections::BTreeSet::new();
             for y in y0..y1 {

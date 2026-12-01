@@ -38,21 +38,22 @@ export function edgeMargins(text) {
 /** A fence line: up to three spaces, then three or more backticks or tildes (CommonMark; a backtick fence's info string
  * has no backtick), its marker and the first word of its info string. */
 const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-/** A link reference definition on one line (`[label]: url`), which a link anywhere in its document may use. */
-const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*\S/;
+/** A link reference definition on one line (`[label]: url` and an optional quoted title), which a link anywhere in its
+ * document may use; `[Note]: some words` is a paragraph. */
+const DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*(?:<[^>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/;
 
 /**
  * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
  * `parseUi` accepts lifted out between them as `{ kind: "ui", blocks }`. Everything else stays Markdown, a block that
  * does not parse included (drawn as the code it is, as on the web). A message with no block is one Markdown segment,
  * its text unchanged. When a block is lifted, each Markdown run, its own document, carries the message's link reference
- * definitions as `refs`, as the web's one parse shares them across its runs.
+ * definitions it does not hold itself as `refs`, as the web's one parse shares them across its runs.
  *
  * A fence is closed by a line of its own marker at least as long; a fence inside another is the outer one's text. While
  * a message streams only a closed fence is lifted; a finished message's last fence runs to its end, as in CommonMark.
  * ponytail: a line scan, not a parse. Only a fence at the start of a line is lifted (the web lifts only top-level code,
  * and an indented fence may be in a list item); one inside a raw HTML block, which the web leaves as HTML, is lifted too.
- * Only a definition on one line is carried.
+ * Only a definition on one line is carried, and a label defined twice resolves to a run's own definition first.
  */
 export function uiSegments(text, streaming = false) {
   const source = String(text ?? "");
@@ -87,6 +88,11 @@ export function uiSegments(text, streaming = false) {
   if (fence?.ui && !streaming) lift(fence.open, lines.length);
   if (!out.length) return [{ kind: "markdown", text: source }];
   markdown(lines.length);
-  if (definitions.length) for (const segment of out) if (segment.kind === "markdown") segment.refs = `\n\n${definitions.join("\n")}`;
+  for (const segment of out) {
+    if (segment.kind !== "markdown") continue;
+    const own = new Set(segment.text.split("\n"));
+    const refs = definitions.filter((line) => !own.has(line));
+    if (refs.length) segment.refs = `\n\n${refs.join("\n")}`;
+  }
   return out;
 }
