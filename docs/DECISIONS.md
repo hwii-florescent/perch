@@ -7,6 +7,23 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-01 — The Git view: large comparisons, menus, notes bar and binary files (owner)
+
+The owner approved these fixes to the review, the same on the web and native.
+
+- **A large comparison never fails whole.** Past the core's output bound, the review lists the changed files (from
+  `--name-status` and `--numstat`) and reads each file's patch as it comes into view. Only a file past the bound on
+  its own shows one line, "Too large to show"; one whose own read fails shows "Could not be read". Git's own error
+  text never reaches the person; a failed comparison says so in plain words.
+- **Checkable menu rows put the check at the right end**, as the Select does, through one shared `MenuCheckItem`:
+  the review's … menu and the sidebar's Organize menu.
+- **Compare explains each choice** in one short line under its name (`SelectOption.description`).
+- **The notes bar shows only with notes.** It reads "Send N notes to [session]", the picker names each session by
+  its agent first (Claude, Codex, …), and Preview still comes before any send (Context Bridge's explicit send).
+- **Pictures show before and after.** PNG, JPEG, GIF, WebP and SVG (SVG only through the sealed path) show both
+  sides side by side, small, with their sizes, read from the core's `git-blob` route with the workspace-file sandbox
+  headers. Other binary files are one line at the end of the list: name, path, "binary" and old → new size.
+
 ## 2026-12-01 — Consent, pictures, diagrams and math, HTML visuals, the phone and everyday browsing (owner)
 
 The owner approved every recommendation in the lead's 2026-12-01 summary.
