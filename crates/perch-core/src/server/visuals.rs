@@ -1,0 +1,568 @@
+//! `POST {base}agent/show` (`perch show`): an agent puts a picture or an SVG into its own conversation, and
+//! `GET {base}visual?id=`: the copy a viewer draws (capability `chat.visuals.v1`). The rules about bytes, caps
+//! and copies are `crate::visuals`; this is who may ask and where the file may come from.
+//!
+//! The source is a regular file in the session's Workspace (symlinks out of it refused, as `perch open` checks) or
+//! in the run's notes folder. The visual is placed after the run block that was live when it was shown
+//! (`native_ui::visual_anchor`), and the session's viewers get its snapshot again so it shows at once. The copy is
+//! served to a person's UI or device token only (an agent token opens no route but `/agent/*`), with the
+//! workspace-file headers (`fs::content_response`: CSP sandbox, nosniff, same-origin, no-store).
+use super::*;
+use axum::response::Response;
+use axum::Json;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+fn refuse(status: StatusCode, error: &str) -> Response {
+    (status, Json(json!({ "error": error }))).into_response()
+}
+
+/// `raw` as a file in `workspace` or in `notes`: its real path, and its path in the Workspace when it is there.
+pub(super) fn source(
+    workspace: &Path,
+    notes: Option<&Path>,
+    raw: &str,
+) -> Result<(PathBuf, Option<String>), String> {
+    let within = |root: &Path| -> Option<(PathBuf, String)> {
+        let (relative, line) = super::agent_open::scope_to_workspace(root, raw).ok()?;
+        if line.is_some() || relative.is_empty() {
+            return None;
+        }
+        Some((root.canonicalize().ok()?.join(&relative), relative))
+    };
+    if let Some((real, relative)) = within(workspace) {
+        return Ok((real, Some(relative)));
+    }
+    if let Some((real, _)) = notes.and_then(within) {
+        return Ok((real, None));
+    }
+    Err(format!(
+        "{} is outside this Workspace and the run's notes folder; save the picture in one of them",
+        raw.trim()
+    ))
+}
+
+/// Body: `{ session, path, title? }`. Answers `{ id, title, kind }`.
+pub(super) async fn show(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let identity = match super::agent::authorize(&state, &peer, &headers, &body) {
+        Ok(identity) => identity,
+        Err((status, error)) => return refuse(status, error),
+    };
+    let Some(raw) = body["path"].as_str().map(str::to_string) else {
+        return refuse(StatusCode::BAD_REQUEST, "name a picture file to show");
+    };
+    let title = body["title"].as_str().map(str::to_string);
+    let workspace = match state.db.get_workspace(&identity.workspace_id) {
+        Ok(Some(workspace)) => workspace,
+        Ok(None) => {
+            return refuse(
+                StatusCode::NOT_FOUND,
+                "this session has no Workspace to show files of",
+            )
+        }
+        Err(_) => {
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Perch could not read the Workspace",
+            )
+        }
+    };
+    if workspace.host_id != "local" && !workspace.host_id.is_empty() {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "this Workspace is on another computer; its files are not shown from here",
+        );
+    }
+    let app = state.clone();
+    let session = identity.session_id.clone();
+    let provider = identity.provider_id.clone();
+    let shown = tokio::task::spawn_blocking(move || {
+        let bad = |why: String| (StatusCode::BAD_REQUEST, why);
+        let notes = app
+            .db
+            .run_of(&session)
+            .ok()
+            .flatten()
+            .and_then(|run| crate::native_ui::notes_dir(&run).ok());
+        let (real, relative) =
+            source(Path::new(&workspace.path), notes.as_deref(), &raw).map_err(bad)?;
+        let bytes = crate::visuals::read_source(&real).map_err(bad)?;
+        let sniffed = crate::visuals::sniff(&bytes).map_err(bad)?;
+        let name = real
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let title = crate::visuals::title(title.as_deref(), &name).map_err(bad)?;
+        let root = app.db.visuals_root().ok_or((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Perch has no data folder to keep a copy in".to_string(),
+        ))?;
+        let row = crate::db::VisualRow {
+            id: Uuid::new_v4().to_string(),
+            session_id: session.clone(),
+            after: super::native_ui::visual_anchor(&app, &session, &provider),
+            kind: sniffed.kind.into(),
+            mime: sniffed.mime.into(),
+            title,
+            width: sniffed.width,
+            height: sniffed.height,
+            source_path: relative,
+            bytes: bytes.len() as u64,
+            sha256: crate::visuals::sha256_hex(&bytes),
+            created_at: now_millis() as i64,
+        };
+        let failed = |error: &dyn std::fmt::Display| {
+            tracing::error!(%error, "a visual could not be kept");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Perch could not keep a copy of the picture".to_string(),
+            )
+        };
+        let copy =
+            crate::visuals::write_copy(&root, &session, &row.id, &bytes).map_err(|e| failed(&e))?;
+        match app.db.add_visual(&row) {
+            Ok(Ok(())) => Ok(row),
+            refused => {
+                let _ = std::fs::remove_file(&copy);
+                Err(match refused {
+                    Ok(Err(why)) => (StatusCode::CONFLICT, why),
+                    Err(error) => failed(&error),
+                    Ok(Ok(())) => unreachable!(),
+                })
+            }
+        }
+    })
+    .await;
+    match shown {
+        Ok(Ok(row)) => {
+            super::native_ui::republish(&state, &identity.session_id, &identity.provider_id);
+            Json(json!({ "id": row.id, "title": row.title, "kind": row.kind })).into_response()
+        }
+        Ok(Err((status, why))) => refuse(status, &why),
+        Err(_) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Perch could not show the picture",
+        ),
+    }
+}
+
+/// `GET {base}visual?id=`: the copy, if it is still exactly what was shown.
+pub(super) async fn serve(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(status) = authorize_request(&state, &peer, &headers, &params) {
+        return (status, "device access denied").into_response();
+    }
+    let Some(id) = params.get("id").cloned() else {
+        return (StatusCode::BAD_REQUEST, "a visual's id is required").into_response();
+    };
+    let missing = || (StatusCode::NOT_FOUND, "no such visual").into_response();
+    let app = state.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let row = app.db.visual(&id).ok()??;
+        let bytes = crate::visuals::read_copy(
+            &app.db.visuals_root()?,
+            &row.session_id,
+            &row.id,
+            &row.sha256,
+        )?;
+        Some((row, bytes))
+    })
+    .await;
+    let Ok(Some((row, bytes))) = found else {
+        return missing();
+    };
+    super::fs::content_response(Some(&row.mime), &row.title, false, None, bytes.len() as u64)
+        .body(axum::body::Body::from(bytes))
+        .unwrap_or_else(|_| missing())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_fleet::AgentKey;
+    use crate::agent_identity::IdentityStore;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x08\x06\0\0\0";
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> (Scratch, PathBuf) {
+        let root = std::env::temp_dir().join(format!("perch-visuals-{name}-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        (Scratch(root.clone()), root)
+    }
+
+    #[test]
+    fn refuses_a_path_outside_the_workspace_and_notes() {
+        let (_scratch, root) = scratch("scope");
+        let (workspace, notes, other) = (root.join("nest"), root.join("notes"), root.join("other"));
+        for dir in [&workspace, &notes, &other] {
+            std::fs::create_dir_all(dir.join("out")).unwrap();
+        }
+        std::fs::write(workspace.join("out/chart.png"), PNG).unwrap();
+        std::fs::write(notes.join("plot.svg"), b"<svg/>").unwrap();
+        std::fs::write(other.join("secret.png"), PNG).unwrap();
+        let name = |path: &Path| path.to_string_lossy().into_owned();
+
+        let (real, relative) = source(
+            &workspace,
+            Some(&notes),
+            &name(&workspace.join("out/chart.png")),
+        )
+        .unwrap();
+        assert_eq!(
+            (real, relative.as_deref()),
+            (workspace.join("out/chart.png"), Some("out/chart.png"))
+        );
+        // Relative to the Workspace, as `perch open` reads one.
+        assert_eq!(
+            source(&workspace, None, "out/chart.png")
+                .unwrap()
+                .1
+                .as_deref(),
+            Some("out/chart.png")
+        );
+        // The run's notes folder: kept with no Workspace path.
+        let (real, relative) =
+            source(&workspace, Some(&notes), &name(&notes.join("plot.svg"))).unwrap();
+        assert_eq!((real, relative), (notes.join("plot.svg"), None));
+
+        for bad in [
+            name(&other.join("secret.png")),
+            name(&workspace.join("../other/secret.png")),
+            "../other/secret.png".to_string(),
+            "/etc/hosts".to_string(),
+            name(&notes.join("plot.svg")).replace("notes", "notes/../other"),
+            format!("{}:3", name(&workspace.join("out/chart.png"))),
+            name(&workspace),
+            String::new(),
+        ] {
+            assert!(
+                source(&workspace, Some(&notes), &bad).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+        // Without a run there is no notes folder to show from.
+        assert!(source(&workspace, None, &name(&notes.join("plot.svg"))).is_err());
+    }
+
+    #[test]
+    fn refuses_a_symlink_that_leaves_the_workspace() {
+        let (_scratch, root) = scratch("link");
+        let (workspace, other) = (root.join("nest"), root.join("other"));
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("secret.png"), PNG).unwrap();
+        std::fs::write(workspace.join("mine.png"), PNG).unwrap();
+        std::os::unix::fs::symlink(&other, workspace.join("away")).unwrap();
+        std::os::unix::fs::symlink(other.join("secret.png"), workspace.join("chart.png")).unwrap();
+        std::os::unix::fs::symlink(workspace.join("mine.png"), workspace.join("alias.png"))
+            .unwrap();
+        for bad in ["away/secret.png", "chart.png"] {
+            assert!(
+                source(&workspace, None, bad).is_err(),
+                "{bad} must be refused"
+            );
+        }
+        // A link that stays inside resolves to the file it names.
+        assert_eq!(
+            source(&workspace, None, "alias.png").unwrap().0,
+            workspace.join("mine.png")
+        );
+    }
+
+    /// One raw request: status, head and body bytes.
+    async fn raw(address: SocketAddr, request: String) -> (u16, String, Vec<u8>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&response[..split]).to_ascii_lowercase();
+        let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, head, response[split + 4..].to_vec())
+    }
+
+    struct Booted {
+        address: SocketAddr,
+        db: Arc<HistoryDb>,
+        person: String,
+        alpha: String,
+        beta: String,
+        nest: PathBuf,
+    }
+
+    async fn booted(root: &Path) -> Booted {
+        let local_ui = crate::local_ui::LocalUi::in_process();
+        let person = local_ui.token().to_string();
+        let (address, db) = super::super::sub_sessions::tests::boot_with(root, local_ui).await;
+        let nest = root.join("nest");
+        std::fs::create_dir_all(&nest).unwrap();
+        let (_, workspace) = db
+            .create_project("local", &nest.to_string_lossy(), Some("nest"), None)
+            .unwrap();
+        let mut tokens = vec![];
+        for session in ["alpha", "beta"] {
+            db.create_session_in_workspace(session, &workspace, &nest.to_string_lossy())
+                .unwrap();
+            db.set_cli_provider(session, "claude").unwrap();
+            let key = AgentKey::new(&workspace.id, session, "claude").unwrap();
+            tokens.push(db.issue(&key).unwrap().token);
+        }
+        let beta = tokens.pop().unwrap();
+        let alpha = tokens.pop().unwrap();
+        Booted {
+            address,
+            db,
+            person,
+            alpha,
+            beta,
+            nest,
+        }
+    }
+
+    impl Booted {
+        async fn show(&self, token: &str, body: Value) -> (u16, Value) {
+            crate::server::agent::tests::request(
+                self.address,
+                "POST",
+                "/agent/show",
+                &[("Authorization", &format!("Bearer {token}"))],
+                &body.to_string(),
+            )
+            .await
+        }
+
+        async fn get(&self, token: &str, id: &str) -> (u16, String, Vec<u8>) {
+            raw(
+                self.address,
+                format!(
+                    "GET /visual?id={id} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\n\r\n",
+                    self.address.port()
+                ),
+            )
+            .await
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn serves_with_the_sandbox_headers() {
+        let (_scratch, root) = scratch("serve");
+        let core = booted(&root).await;
+        std::fs::write(core.nest.join("chart.png"), PNG).unwrap();
+        let file = core.nest.join("chart.png").to_string_lossy().into_owned();
+        let (status, answer) = core
+            .show(
+                &core.alpha,
+                json!({"session": "alpha", "path": file, "title": "Latency by region"}),
+            )
+            .await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            (answer["title"].as_str(), answer["kind"].as_str()),
+            (Some("Latency by region"), Some("picture"))
+        );
+        let id = answer["id"].as_str().unwrap().to_string();
+        // The copy is what was shown, even after the file changes.
+        std::fs::write(core.nest.join("chart.png"), b"changed").unwrap();
+        let (status, head, body) = core.get(&core.person, &id).await;
+        assert_eq!(status, 200, "{head}");
+        assert_eq!(body, PNG);
+        for header in [
+            "content-type: image/png",
+            "content-security-policy: sandbox; default-src 'none'",
+            "x-content-type-options: nosniff",
+            "cross-origin-resource-policy: same-origin",
+            "cache-control: private, no-store",
+        ] {
+            assert!(head.contains(header), "{header} missing from {head}");
+        }
+        let rows = core.db.visuals_of("alpha").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0].width,
+                rows[0].height,
+                rows[0].source_path.as_deref()
+            ),
+            (Some(16), Some(8), Some("chart.png"))
+        );
+        // A copy that no longer matches what was shown is not served.
+        let copy = core.db.visuals_root().unwrap().join("alpha").join(&id);
+        std::fs::write(&copy, b"tampered").unwrap();
+        assert_eq!(core.get(&core.person, &id).await.0, 404);
+        assert_eq!(core.get(&core.person, "no-such-id").await.0, 404);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn another_sessions_token_cannot_show_or_read() {
+        let (_scratch, root) = scratch("tokens");
+        let core = booted(&root).await;
+        std::fs::write(core.nest.join("chart.png"), PNG).unwrap();
+        let file = core.nest.join("chart.png").to_string_lossy().into_owned();
+        // Beta's token naming alpha, and no token at all: nothing is shown.
+        assert_eq!(
+            core.show(&core.beta, json!({"session": "alpha", "path": file}))
+                .await
+                .0,
+            403
+        );
+        assert_eq!(
+            core.show("0123abcd", json!({"session": "alpha", "path": file}))
+                .await
+                .0,
+            401
+        );
+        assert!(core.db.visuals_of("alpha").unwrap().is_empty());
+        let (status, answer) = core
+            .show(&core.alpha, json!({"session": "alpha", "path": file}))
+            .await;
+        assert_eq!(status, 200, "{answer}");
+        let id = answer["id"].as_str().unwrap();
+        // An agent token reads no visual, its own session's included; the person's UI does.
+        for agent in [&core.alpha, &core.beta] {
+            assert_eq!(core.get(agent, id).await.0, 403);
+        }
+        assert_eq!(core.get(&core.person, id).await.0, 200);
+        assert_eq!(core.get("", id).await.0, 401);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refuses_past_the_size_and_session_caps() {
+        let (_scratch, root) = scratch("caps");
+        let core = booted(&root).await;
+        let path = |name: &str| core.nest.join(name).to_string_lossy().into_owned();
+        // A file over the picture cap, and an HTML page named as a picture.
+        let big = std::fs::File::create(core.nest.join("big.png")).unwrap();
+        big.set_len(crate::visuals::MAX_PICTURE_BYTES + 1).unwrap();
+        std::fs::write(
+            core.nest.join("page.png"),
+            b"<html><script>alert(1)</script></html>",
+        )
+        .unwrap();
+        for (name, words) in [
+            ("big.png", "10 MiB"),
+            ("page.png", "PNG, JPEG"),
+            ("missing.png", "cannot be read"),
+        ] {
+            let (status, answer) = core
+                .show(&core.alpha, json!({"session": "alpha", "path": path(name)}))
+                .await;
+            assert_eq!(status, 400, "{answer}");
+            assert!(
+                answer["error"].as_str().unwrap().contains(words),
+                "{answer}"
+            );
+        }
+        std::fs::write(core.nest.join("chart.png"), PNG).unwrap();
+        let long = "x".repeat(crate::visuals::MAX_TITLE_CHARS + 1);
+        let (status, answer) = core
+            .show(
+                &core.alpha,
+                json!({"session": "alpha", "path": path("chart.png"), "title": long}),
+            )
+            .await;
+        assert_eq!(status, 400, "{answer}");
+
+        // The session's caps: a hundred visuals, or 200 MiB.
+        let row = |id: usize, bytes: u64| crate::db::VisualRow {
+            id: format!("v{id}"),
+            session_id: "beta".into(),
+            after: String::new(),
+            kind: "picture".into(),
+            mime: "image/png".into(),
+            title: "t".into(),
+            width: None,
+            height: None,
+            source_path: None,
+            bytes,
+            sha256: String::new(),
+            created_at: id as i64,
+        };
+        assert!(core
+            .db
+            .add_visual(&row(0, crate::visuals::MAX_SESSION_BYTES - 10))
+            .unwrap()
+            .is_ok());
+        let (status, answer) = core
+            .show(
+                &core.beta,
+                json!({"session": "beta", "path": path("chart.png")}),
+            )
+            .await;
+        assert_eq!(status, 409, "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("200 MiB"),
+            "{answer}"
+        );
+        for id in 1..crate::visuals::MAX_PER_SESSION as usize {
+            assert!(core.db.add_visual(&row(id, 0)).unwrap().is_ok());
+        }
+        assert!(core
+            .db
+            .add_visual(&row(1000, 0))
+            .unwrap()
+            .unwrap_err()
+            .contains("100 visuals"));
+        // A refused show leaves no copy behind.
+        let kept = core.db.visuals_root().unwrap().join("beta");
+        assert_eq!(std::fs::read_dir(&kept).map_or(0, |dir| dir.count()), 0);
+        // Another session's caps are its own.
+        assert_eq!(
+            core.show(
+                &core.alpha,
+                json!({"session": "alpha", "path": path("chart.png")})
+            )
+            .await
+            .0,
+            200
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn deleting_the_session_deletes_its_visuals() {
+        let (_scratch, root) = scratch("delete");
+        let core = booted(&root).await;
+        std::fs::write(core.nest.join("chart.png"), PNG).unwrap();
+        let file = core.nest.join("chart.png").to_string_lossy().into_owned();
+        for session in ["alpha", "beta"] {
+            let token = if session == "alpha" {
+                &core.alpha
+            } else {
+                &core.beta
+            };
+            assert_eq!(
+                core.show(token, json!({"session": session, "path": file}))
+                    .await
+                    .0,
+                200
+            );
+        }
+        let kept = core.db.visuals_root().unwrap();
+        let id = core.db.visuals_of("alpha").unwrap()[0].id.clone();
+        assert!(kept.join("alpha").join(&id).is_file());
+        core.db.delete_session("alpha").unwrap();
+        assert!(core.db.visuals_of("alpha").unwrap().is_empty());
+        assert!(core.db.visual(&id).unwrap().is_none());
+        assert!(!kept.join("alpha").exists());
+        assert_eq!(core.get(&core.person, &id).await.0, 404);
+        // Another session's are kept.
+        assert_eq!(core.db.visuals_of("beta").unwrap().len(), 1);
+        assert!(kept.join("beta").is_dir());
+    }
+}

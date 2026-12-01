@@ -36,6 +36,8 @@ mod suggestions;
 pub use suggestions::{Added, SuggestionRow};
 mod workspace_order;
 pub use workspace_order::{ORDER_PROJECTS, ORDER_SESSIONS};
+mod visuals;
+pub use visuals::VisualRow;
 mod prompts;
 pub use prompts::{
     AgentChangeSnapshotFinish, AgentChangeSnapshotRow, AgentChangeSnapshotStart, PromptClaim,
@@ -98,6 +100,7 @@ impl HistoryDb {
         let conn = Connection::open(db_path)?;
         Self::back_up_before_run_identity(&conn, db_path)?;
         Self::back_up_before_bots(&conn, db_path)?;
+        Self::back_up_before_visuals(&conn, db_path)?;
         let db = Self {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
@@ -883,6 +886,7 @@ impl HistoryDb {
         Self::migrate_browser_history(&conn)?;
         Self::migrate_workspace_order(&conn)?;
         Self::migrate_bots(&conn)?;
+        Self::migrate_visuals(&conn)?;
         // Materialize first-class project/workspace metadata for every old
         // session. This is a metadata-only pass: it never creates a runtime,
         // resumes an agent, or changes an existing archived project flag.
