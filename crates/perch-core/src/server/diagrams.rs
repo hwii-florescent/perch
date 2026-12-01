@@ -34,8 +34,17 @@ pub(super) async fn serve(
             "name a lang (mermaid or math), a theme (light or dark) and a source",
         );
     };
-    let drawn =
-        tokio::task::spawn_blocking(move || crate::diagrams::render(lang, theme, &source)).await;
+    // A picture drawn before is served at once. Otherwise the request waits its turn here, holding no blocking thread
+    // while it waits, so a chat full of diagrams queues no threads and a request dropped before its turn (its
+    // connection gone) never converts.
+    static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let drawn = match crate::diagrams::cached(lang, theme, &source) {
+        Some(svg) => Ok(Ok(svg)),
+        None => {
+            let _turn = TURN.acquire().await;
+            tokio::task::spawn_blocking(move || crate::diagrams::render(lang, theme, &source)).await
+        }
+    };
     match drawn {
         Ok(Ok(svg)) => super::fs::content_response(
             Some("image/svg+xml"),

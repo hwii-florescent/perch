@@ -77,6 +77,18 @@ impl Theme {
 }
 
 /// The source as a path-only SVG, or why it cannot be drawn, in words for the person (the client shows the source).
+/// What [`render`] drew for this source before, if it is still cached: no conversion, no wait.
+pub fn cached(lang: Lang, theme: Theme, source: &str) -> Option<Arc<str>> {
+    cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&cache_key(lang, theme, source))
+}
+
+fn cache_key(lang: Lang, theme: Theme, source: &str) -> String {
+    crate::visuals::sha256_hex(format!("{lang:?}\n{theme:?}\n{source}").as_bytes())
+}
+
 pub fn render(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(format!(
@@ -87,7 +99,7 @@ pub fn render(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String
     if source.trim().is_empty() {
         return Err("this block is empty".into());
     }
-    let key = crate::visuals::sha256_hex(format!("{lang:?}\n{theme:?}\n{source}").as_bytes());
+    let key = cache_key(lang, theme, source);
     if let Some(svg) = cache().lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
         return Ok(svg);
     }
