@@ -50,8 +50,13 @@ struct Rig {
 }
 
 impl Rig {
-    fn ws<R>(&mut self, f: impl FnOnce(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) -> R) -> R {
-        self.window.update(&mut self.cx, |ws, window, cx| f(ws, window, cx)).unwrap()
+    fn ws<R>(
+        &mut self,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) -> R,
+    ) -> R {
+        self.window
+            .update(&mut self.cx, |ws, window, cx| f(ws, window, cx))
+            .unwrap()
     }
 
     fn draw(&mut self) -> Vec<ProbeRecord> {
@@ -73,15 +78,28 @@ impl Rig {
     }
 
     fn click(&mut self, name: &str) {
-        let r = self.record(name).unwrap_or_else(|| panic!("{name} is drawn"));
+        let r = self
+            .record(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
         let position = point(
             r.bounds.origin.x + r.bounds.size.width / 2.,
             r.bounds.origin.y + r.bounds.size.height / 2.,
         );
         self.cx
             .update_window(self.window.into(), |_, window: &mut Window, cx| {
-                let down = MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false };
-                let up = MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 };
+                let down = MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                };
+                let up = MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                };
                 window.dispatch_event(PlatformInput::MouseDown(down), cx);
                 window.dispatch_event(PlatformInput::MouseUp(up), cx);
             })
@@ -115,7 +133,8 @@ fn card(id: &str) -> Value {
 }
 
 fn main() {
-    let scratch: PathBuf = std::env::temp_dir().join(format!("perch-consent-window-{}", std::process::id()));
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("perch-consent-window-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(scratch.join("home")).unwrap();
     std::env::set_var("HOME", scratch.join("home"));
@@ -139,48 +158,82 @@ fn main() {
     let mut rig = Rig { cx, window, asked };
     rig.draw();
     rig.sent();
-    assert!(rig.record("consent-allow").is_none(), "no card while nothing waits");
+    assert!(
+        rig.record("consent-allow").is_none(),
+        "no card while nothing waits"
+    );
 
     // A card: drawn in the window, and the keyboard stays where it was.
     let before = rig.ws(|_, window, cx| window.focused(cx));
     rig.hear(card("c1"));
     let allow = rig.record("consent-allow").expect("the card's Allow");
     assert!(rig.record("consent-not-now").is_some());
-    assert!(f32::from(allow.bounds.origin.y) > 350., "the card sits at the foot of the window: {:?}", allow.bounds);
-    assert_eq!(rig.ws(|_, window, cx| window.focused(cx)), before, "a card never takes the keyboard");
+    assert!(
+        f32::from(allow.bounds.origin.y) > 350.,
+        "the card sits at the foot of the window: {:?}",
+        allow.bounds
+    );
+    assert_eq!(
+        rig.ws(|_, window, cx| window.focused(cx)),
+        before,
+        "a card never takes the keyboard"
+    );
     rig.click("consent-allow");
     assert_eq!(
         rig.sent(),
         vec![json!({"type": "agent.consent.answer", "requestId": "c1", "answer": "allow"})]
     );
-    assert_eq!(rig.ws(|_, window, cx| window.focused(cx)), before, "nor does answering it");
+    assert_eq!(
+        rig.ws(|_, window, cx| window.focused(cx)),
+        before,
+        "nor does answering it"
+    );
     rig.hear(json!({"type": "agent.consent.closed", "requestId": "c1", "outcome": "allowed"}));
     assert!(rig.record("consent-allow").is_none(), "a closed card goes");
 
     // From the keyboard: the commands answer the card on screen.
     rig.hear(card("c2"));
-    rig.ws(|ws, window, cx| ws.run_command("agent.consent.notNow", None, window, cx)).unwrap();
+    rig.ws(|ws, window, cx| ws.run_command("agent.consent.notNow", None, window, cx))
+        .unwrap();
     assert_eq!(
         rig.sent(),
         vec![json!({"type": "agent.consent.answer", "requestId": "c2", "answer": "not_now"})]
     );
     rig.hear(json!({"type": "agent.consent.closed", "requestId": "c2", "outcome": "not_now"}));
-    assert!(rig.ws(|ws, window, cx| ws.run_command("agent.consent.allow", None, window, cx)).is_err());
+    assert!(rig
+        .ws(|ws, window, cx| ws.run_command("agent.consent.allow", None, window, cx))
+        .is_err());
 
     // A page this run may use shows the agent bar; Stop ends the run's grants.
     rig.ws(|ws, window, cx| {
-        ws.run_command("browser.open", Some(&json!({"workspaceId": "w", "url": "http://localhost:3000/"})), window, cx)
+        ws.run_command(
+            "browser.open",
+            Some(&json!({"workspaceId": "w", "url": "http://localhost:3000/"})),
+            window,
+            cx,
+        )
     })
     .unwrap();
     rig.draw();
-    assert!(rig.record("agent-bar-stop").is_none(), "no bar before any grant");
-    rig.hear(json!({"type": "agent.consent.grants", "grants": [{"sessionId": "s1", "agent": "claude",
-        "workspaceId": "w", "target": {"kind": "local_pages"}, "since": 1}]}));
+    assert!(
+        rig.record("agent-bar-stop").is_none(),
+        "no bar before any grant"
+    );
+    rig.hear(
+        json!({"type": "agent.consent.grants", "grants": [{"sessionId": "s1", "agent": "claude",
+        "workspaceId": "w", "target": {"kind": "local_pages"}, "since": 1}]}),
+    );
     rig.sent();
     rig.click("agent-bar-stop");
-    assert_eq!(rig.sent(), vec![json!({"type": "agent.consent.revoke", "sessionId": "s1"})]);
+    assert_eq!(
+        rig.sent(),
+        vec![json!({"type": "agent.consent.revoke", "sessionId": "s1"})]
+    );
     rig.hear(json!({"type": "agent.consent.grants", "grants": []}));
-    assert!(rig.record("agent-bar-stop").is_none(), "after Stop there is nothing to stop");
+    assert!(
+        rig.record("agent-bar-stop").is_none(),
+        "after Stop there is nothing to stop"
+    );
     let _ = std::fs::remove_dir_all(&scratch);
     println!("browser_consent_window: ok");
 }

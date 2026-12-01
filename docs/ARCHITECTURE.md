@@ -1056,8 +1056,8 @@ isolated content world `perch-agent`, which the page can neither see nor call; a
 `page_not_shown` and no view is made for it. The script never reads cookies, storage or secret fields' values, and
 the core drops them again. Output is capped (snapshot 256 KiB, text 64 KiB) and refused rather than cut, links are
 redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
-Until consent lands, only loopback pages are read, and a picture that would show a frame the page cannot read
-(another origin) is refused too; both answer `needs_consent`. A picture that would show a typed card,
+Reading a page needs the person's grant for its origin (below); a picture or PDF that would show a frame the page
+cannot read (another origin) is refused with `needs_consent`, since no grant of the page's origin covers it. A picture that would show a typed card,
 one-time-code or shown password field answers `secret_field`. Each command is broadcast to
 viewers as `browser.activity`.
 
@@ -1073,6 +1073,30 @@ read may run the page's getters or a Proxy's traps) and counts what its rate dro
 (PDFKit), whose addresses no read may show unredacted; like a picture it is refused when it would show another site's
 frame or a typed secret field, and is made only of a page on screen. Safari's Web Inspector attaches
 only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
+
+**Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
+viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|
+click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|wait`; capability `agent.consent.v1`, shared
+with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait` needs a grant held by the
+agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` asks every time, naming
+the file and the origin. Without a grant the core holds a card for the run and target and sends it to every
+connection that watches consent (a window, never a phone); the first answer wins and closes it everywhere, an
+unanswered card ends after 2 minutes (`not_answered`), and with no window to ask the verb answers `no_window_to_ask`
+at once. A waiting card counts as the session being blocked in the sidebar's By status view. Grants end when the
+run's token is revoked (a 2 s sweep of the identity table) and at once on the agent bar's Stop
+(`agent.consent.revoke`). The card and the bar are host-owned: the native client draws them itself and neither ever
+takes focus (keyboard reach is the commands `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`).
+Before acting the core asks the page `where` it is and refuses `expected_url_mismatch` (`--expect-url`) or
+`origin_changed` with `mayHaveStarted: false`; `goto` needs a grant for the destination too. The window refuses an
+action within 2 s of the person's own input to that page (`person_is_using_page`) and the core retries for up to
+5 s. Actions run in `perch-agent` as the DOM's own events and say `synthetic: true` (a page that checks `isTrusted`
+may ignore them); only `focus` and Tab focus an element, and when WebKit then hands the page the window's keyboard
+the window takes it back within 3 s unless the person used the page since. After an action the core waits up to 1 s
+for the page to settle and reports what changed (address, title, a download, new console errors, changed snapshot
+lines). `open` adds a browser tab through the shared tabs, split beside the agent's session when that is on screen,
+in a WebKit data store of its own that holds none of the person's logins; a run keeps at most 2 such pages and a
+further `open` reuses the least recently used. `upload` reads the file through FileService inside the agent's
+Workspace (at most 5 MiB).
 
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the

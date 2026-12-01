@@ -189,7 +189,11 @@ impl Workspace {
     }
 
     /// `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop` (every grant of every run).
-    pub(super) fn consent_command(&mut self, name: &str, cx: &mut Context<Self>) -> Option<Result<(), String>> {
+    pub(super) fn consent_command(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<(), String>> {
         let allow = match name {
             "agent.consent.allow" => true,
             "agent.consent.notNow" => false,
@@ -199,7 +203,10 @@ impl Workspace {
             }
             _ => return None,
         };
-        let card = self.consent.shown(now_ms()).map(|card| card.request_id.clone());
+        let card = self
+            .consent
+            .shown(now_ms())
+            .map(|card| card.request_id.clone());
         Some(match card {
             Some(id) => {
                 self.answer_consent(&id, allow, cx);
@@ -210,9 +217,19 @@ impl Workspace {
     }
 
     /// The card at the foot of the main area while an agent waits on the person.
-    pub(super) fn consent_card_view(&self, tokens: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn consent_card_view(
+        &self,
+        tokens: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let card = self.consent.shown(now_ms())?;
-        let more = self.consent.cards.iter().filter(|c| c.expires_at > now_ms()).count() - 1;
+        let more = self
+            .consent
+            .cards
+            .iter()
+            .filter(|c| c.expires_at > now_ms())
+            .count()
+            - 1;
         let id = card.request_id.clone();
         let button = |name: &'static str, label: String, primary: bool| {
             div()
@@ -227,7 +244,9 @@ impl Workspace {
                 .border_1()
                 .border_color(tokens.panel)
                 .when(primary, |b| b.bg(tokens.accent).text_color(tokens.panel))
-                .when(!primary, |b| b.text_color(tokens.text).hover(|b| b.bg(tokens.surface_1)))
+                .when(!primary, |b| {
+                    b.text_color(tokens.text).hover(|b| b.bg(tokens.surface_1))
+                })
                 .child(label)
         };
         let (no, yes) = (id.clone(), id.clone());
@@ -252,8 +271,18 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_sm().text_color(tokens.text).child(card.title.clone()))
-                        .child(div().text_xs().text_color(tokens.subtext).child(card.detail.clone()))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(tokens.text)
+                                .child(card.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(tokens.subtext)
+                                .child(card.detail.clone()),
+                        )
                         .when(more > 0, |d| {
                             d.child(
                                 div()
@@ -267,14 +296,18 @@ impl Workspace {
                     "consent-not-now".into(),
                     Default::default(),
                     button("consent-not-now", "Not now".into(), false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.answer_consent(&no, false, cx)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.answer_consent(&no, false, cx)),
+                        )
                         .into_any_element(),
                 ))
                 .child(gpui_shell::probe_wrap(
                     "consent-allow".into(),
                     Default::default(),
                     button("consent-allow", card.allow_label.clone(), true)
-                        .on_click(cx.listener(move |this, _, _, cx| this.answer_consent(&yes, true, cx)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.answer_consent(&yes, true, cx)),
+                        )
                         .into_any_element(),
                 ))
                 .into_any_element(),
@@ -282,7 +315,13 @@ impl Workspace {
     }
 
     /// The bar above page `key` while an agent may use it or did: who, what it did last, and Stop.
-    pub(super) fn agent_bar_view(&self, key: &str, url: &str, tokens: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn agent_bar_view(
+        &self,
+        key: &str,
+        url: &str,
+        tokens: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (text, session) = self.consent.bar(key, url)?;
         let stop = session.map(|session| {
             gpui_shell::probe_wrap(
@@ -335,7 +374,11 @@ mod tests {
             session_id: "s1".into(),
             agent: "Claude".into(),
             workspace_id: "w1".into(),
-            target: ConsentTarget { kind: "local_pages".into(), origin: None, file: None },
+            target: ConsentTarget {
+                kind: "local_pages".into(),
+                origin: None,
+                file: None,
+            },
             class: "observe".into(),
             title: "Let Claude use browser pages in perch?".into(),
             detail: "d".into(),
@@ -351,8 +394,15 @@ mod tests {
         assert!(consent.apply(&request("b", 300)));
         assert!(!consent.apply(&request("a", 100)), "a card is shown once");
         assert_eq!(consent.shown(50).unwrap().request_id, "a");
-        assert_eq!(consent.shown(150).unwrap().request_id, "b", "an expired card is not shown");
-        consent.apply(&ServerMessage::AgentConsentClosed { request_id: "b".into(), outcome: "allowed".into() });
+        assert_eq!(
+            consent.shown(150).unwrap().request_id,
+            "b",
+            "an expired card is not shown"
+        );
+        consent.apply(&ServerMessage::AgentConsentClosed {
+            request_id: "b".into(),
+            outcome: "allowed".into(),
+        });
         assert!(consent.shown(150).is_none());
 
         let key = "w1\n\0browser\nhttp://localhost:3000/";
@@ -362,14 +412,31 @@ mod tests {
                 session_id: "s1".into(),
                 agent: "claude".into(),
                 workspace_id: "w1".into(),
-                target: ConsentTarget { kind: "local_pages".into(), origin: None, file: None },
+                target: ConsentTarget {
+                    kind: "local_pages".into(),
+                    origin: None,
+                    file: None,
+                },
                 since: 1,
             }],
         });
         let (text, stop) = consent.bar(key, "http://localhost:3000/").unwrap();
-        assert_eq!((text.as_str(), stop.as_deref()), ("Claude may use this page", Some("s1")));
-        assert_eq!(consent.bar(key, "https://bank.test/"), None, "a grant for local pages covers no other site");
-        assert_eq!(consent.bar("w2\n\0browser\nhttp://localhost:3000/", "http://localhost:3000/"), None);
+        assert_eq!(
+            (text.as_str(), stop.as_deref()),
+            ("Claude may use this page", Some("s1"))
+        );
+        assert_eq!(
+            consent.bar(key, "https://bank.test/"),
+            None,
+            "a grant for local pages covers no other site"
+        );
+        assert_eq!(
+            consent.bar(
+                "w2\n\0browser\nhttp://localhost:3000/",
+                "http://localhost:3000/"
+            ),
+            None
+        );
         consent.apply(&ServerMessage::BrowserActivity {
             page_id: perch_core::browser_agent::page_id(key),
             session_id: "s1".into(),
@@ -378,7 +445,10 @@ mod tests {
             summary: "clicked an element".into(),
             at: 2,
         });
-        assert_eq!(consent.bar(key, "http://localhost:3000/").unwrap().0, "Claude may use this page: clicked an element");
+        assert_eq!(
+            consent.bar(key, "http://localhost:3000/").unwrap().0,
+            "Claude may use this page: clicked an element"
+        );
         consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
         assert_eq!(
             consent.bar(key, "http://localhost:3000/"),
@@ -392,6 +462,10 @@ mod tests {
             session_id: "s1".into(),
             url: "https://example.com/".into(),
         });
-        assert!(consent.bar(opened, "https://example.com/").unwrap().0.starts_with("Opened by An agent, without your logins"));
+        assert!(consent
+            .bar(opened, "https://example.com/")
+            .unwrap()
+            .0
+            .starts_with("Opened by An agent, without your logins"));
     }
 }

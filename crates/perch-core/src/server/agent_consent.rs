@@ -64,7 +64,11 @@ pub(super) fn handle_answer(state: &Arc<ConnState>, request_id: String, answer: 
         _ => return,
     };
     let waiting = state.app.consent.table.waiting_sessions();
-    let told = state.app.consent.table.answer(&request_id, allow, now_millis());
+    let told = state
+        .app
+        .consent
+        .table
+        .answer(&request_id, allow, now_millis());
     tell(&state.app.hub.hub_events_tx, told);
     sessions_changed(&state.app, &waiting);
 }
@@ -139,7 +143,13 @@ pub(super) async fn ensure(
         changed(&identity.session_id);
     }
     // However this ends, a card nobody waits on closes.
-    struct Abandon<'a>(&'a Consent, &'a tokio::sync::broadcast::Sender<Arc<ServerMessage>>, String, &'a (dyn Fn(&str) + Sync), String);
+    struct Abandon<'a>(
+        &'a Consent,
+        &'a tokio::sync::broadcast::Sender<Arc<ServerMessage>>,
+        String,
+        &'a (dyn Fn(&str) + Sync),
+        String,
+    );
     impl Drop for Abandon<'_> {
         fn drop(&mut self) {
             let told = self.0.table.abandon(&self.2);
@@ -149,7 +159,13 @@ pub(super) async fn ensure(
             }
         }
     }
-    let _abandon = Abandon(consent, events, asked.request_id.clone(), changed, identity.session_id.clone());
+    let _abandon = Abandon(
+        consent,
+        events,
+        asked.request_id.clone(),
+        changed,
+        identity.session_id.clone(),
+    );
     let outcome = match tokio::time::timeout(rules::CARD_TTL, asked.answer).await {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) => Outcome::NotAnswered,
@@ -192,7 +208,10 @@ pub(super) fn spawn_sweep(app: AppState) {
             let Ok(live) = app.db.active_agent_identities() else {
                 continue;
             };
-            let live: HashSet<String> = live.into_iter().map(|identity| identity.incarnation).collect();
+            let live: HashSet<String> = live
+                .into_iter()
+                .map(|identity| identity.incarnation)
+                .collect();
             let waiting = app.consent.table.waiting_sessions();
             let told = app.consent.table.retain_runs(&live);
             if !told.is_empty() {

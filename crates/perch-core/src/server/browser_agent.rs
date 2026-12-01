@@ -12,8 +12,8 @@
 //! for the page to settle and reports what changed. `open` adds a tab through the shared tabs, beside the agent's
 //! own tab when someone views it.
 
-use super::*;
 use super::agent_consent::Consent;
+use super::*;
 use crate::agent_consent::{self as consent, Class, Field, Question};
 use crate::agent_identity::AgentIdentity;
 use crate::browser_agent::{self as rules, Refusal, Verb};
@@ -529,7 +529,11 @@ pub(super) trait Host: Sync {
     /// (`true`), else at the end of the strip only (`false`).
     fn add_tab(&self, workspace_id: &str, session_id: &str, key: &str) -> Result<bool, Refusal>;
     /// A file inside the workspace (FileService confinement): its name, media type and bytes, at most `UPLOAD_MAX`.
-    fn read_file(&self, workspace_id: &str, path: &str) -> Result<(String, String, Vec<u8>), Refusal>;
+    fn read_file(
+        &self,
+        workspace_id: &str,
+        path: &str,
+    ) -> Result<(String, String, Vec<u8>), Refusal>;
 }
 
 /// Everything one `perch browser` command uses.
@@ -568,7 +572,10 @@ impl Host for AppHost<'_> {
             .is_some_and(|set| !set.is_empty());
         let failed = |error: anyhow::Error| {
             tracing::warn!(%error, "an agent's page could not be added to the shared tabs");
-            Refusal::new("window_gone", "Perch could not add the page to the workspace's tabs")
+            Refusal::new(
+                "window_gone",
+                "Perch could not add the page to the workspace's tabs",
+            )
         };
         let _foundation_guard = self.0.foundation_lock.lock().unwrap();
         let current = crate::shared_tabs::all(&self.0.db)
@@ -594,10 +601,16 @@ impl Host for AppHost<'_> {
         }
     }
 
-    fn read_file(&self, workspace_id: &str, path: &str) -> Result<(String, String, Vec<u8>), Refusal> {
+    fn read_file(
+        &self,
+        workspace_id: &str,
+        path: &str,
+    ) -> Result<(String, String, Vec<u8>), Refusal> {
         use std::io::Read as _;
         let bad = |message: String| Refusal::new("bad_file", message);
-        let unreachable = || bad("this workspace's files are not reachable from here (a remote workspace?)".into());
+        let unreachable = || {
+            bad("this workspace's files are not reachable from here (a remote workspace?)".into())
+        };
         let root = super::session::resolve_tool_workspace(self.0, workspace_id)
             .map_err(|_| unreachable())?
             .path;
@@ -614,7 +627,10 @@ impl Host for AppHost<'_> {
         if metadata.size > rules::UPLOAD_MAX as u64 {
             return Err(Refusal::new(
                 "file_too_large",
-                format!("upload takes files of at most {} MiB", rules::UPLOAD_MAX / (1024 * 1024)),
+                format!(
+                    "upload takes files of at most {} MiB",
+                    rules::UPLOAD_MAX / (1024 * 1024)
+                ),
             ));
         }
         let mut bytes = Vec::new();
@@ -622,7 +638,10 @@ impl Host for AppHost<'_> {
             .read_to_end(&mut bytes)
             .map_err(|_| bad(format!("Perch could not read {path:?}")))?;
         if bytes.len() > rules::UPLOAD_MAX {
-            return Err(Refusal::new("file_too_large", "the file grew past the upload limit"));
+            return Err(Refusal::new(
+                "file_too_large",
+                "the file grew past the upload limit",
+            ));
         }
         let kind = metadata
             .media_type
@@ -653,7 +672,11 @@ fn beside(
     }
     let shown = match sets.iter_mut().find(|set| holds(set, session)) {
         // A split with its own tree, or already four, keeps its shape: the page waits in the strip.
-        Some(set) if set.get("tree").is_some() || set["ids"].as_array().map_or(4, Vec::len) >= 4 => false,
+        Some(set)
+            if set.get("tree").is_some() || set["ids"].as_array().map_or(4, Vec::len) >= 4 =>
+        {
+            false
+        }
         Some(set) => {
             let ids = set["ids"].as_array_mut().expect("held");
             ids.push(json!(key));
@@ -791,7 +814,15 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         .ask(&target, verb.name(), args, script, rules::COMMAND_TIMEOUT)
         .await?;
     let grants = ctx.consent.table.grants(&identity.incarnation);
-    let value = finish(ctx.registry, identity, &grants, &request, verb, &target, &raw)?;
+    let value = finish(
+        ctx.registry,
+        identity,
+        &grants,
+        &request,
+        verb,
+        &target,
+        &raw,
+    )?;
     // Told only once every check passed: the person's windows never show a read the core refused.
     activity(ctx, identity, &target.page, verb);
     Ok(value)
@@ -855,7 +886,10 @@ async fn act(
     }
     if let Some(expected) = request.expect_url.as_deref() {
         if !rules::same_address(expected, &before.url) {
-            return Err(nothing(rules::window_refusal("expected_url_mismatch", None)));
+            return Err(nothing(rules::window_refusal(
+                "expected_url_mismatch",
+                None,
+            )));
         }
     }
     let origin = rules::origin(&before.url).unwrap_or_default();
@@ -878,7 +912,10 @@ async fn act(
             secret_ok,
             file,
         );
-        (json!({ "ref": request.reference.as_deref().or(request.element.as_deref()) }), script)
+        (
+            json!({ "ref": request.reference.as_deref().or(request.element.as_deref()) }),
+            script,
+        )
     };
     // The window refuses an action within `QUIET` of the person's input to the page; it is asked again until they
     // have been quiet, for at most `QUIET_WAIT`.
@@ -886,7 +923,13 @@ async fn act(
     let raw = loop {
         match ctx
             .registry
-            .ask(target, verb.name(), args.clone(), script.clone(), rules::COMMAND_TIMEOUT)
+            .ask(
+                target,
+                verb.name(),
+                args.clone(),
+                script.clone(),
+                rules::COMMAND_TIMEOUT,
+            )
             .await
         {
             Err(refusal)
@@ -981,7 +1024,13 @@ async fn settle(
             let script = rules::script_for(&snapshot, Some(&doc));
             let fresh = ctx
                 .registry
-                .ask(target, "snapshot", json!({}), script, rules::COMMAND_TIMEOUT)
+                .ask(
+                    target,
+                    "snapshot",
+                    json!({}),
+                    script,
+                    rules::COMMAND_TIMEOUT,
+                )
                 .await
                 .ok()
                 .and_then(|raw| rules::check_answer(&raw).ok())
@@ -1025,9 +1074,7 @@ async fn open(
             .open_slot(&identity.incarnation, &identity.workspace_id, now_millis());
     let page = rules::page_id(&key);
     if reused {
-        let target = ctx
-            .registry
-            .target(&identity.workspace_id, Some(&page))?;
+        let target = ctx.registry.target(&identity.workspace_id, Some(&page))?;
         let goto = rules::Request {
             verb: Some(Verb::Goto),
             page: Some(page.clone()),
@@ -1561,9 +1608,18 @@ mod tests {
         /// The person allowed this run the origin of `url`.
         fn grant(&self, url: &str) {
             let target = consent::Target::page(url).unwrap();
-            let who = consent::Who { agent: "Claude", workspace: "perch" };
-            let question = Question { class: Class::Act, target: &target, field: Field::Plain, file: None };
-            let consent::Decision::Ask(card) = consent::decide(question, &Default::default(), who) else {
+            let who = consent::Who {
+                agent: "Claude",
+                workspace: "perch",
+            };
+            let question = Question {
+                class: Class::Act,
+                target: &target,
+                field: Field::Plain,
+                file: None,
+            };
+            let consent::Decision::Ask(card) = consent::decide(question, &Default::default(), who)
+            else {
                 panic!("asks");
             };
             let asked = self.consent.table.ask(&agent(), Class::Act, card, 1);
@@ -1602,10 +1658,16 @@ mod tests {
     async fn a_verb_without_a_grant_asks_the_person_and_their_answer_decides() {
         let (fx, mut heard, sent) = fixture(false);
         let frames = window(fx.registry.clone(), sent, |_, _| {
-            Ok(json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "text": "hi" }))
+            Ok(
+                json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "text": "hi" }),
+            )
         });
         // No window shows cards: nothing is asked and nothing is read.
-        let refused = fx.run(json!({ "verb": "text" })).await.unwrap().unwrap_err();
+        let refused = fx
+            .run(json!({ "verb": "text" }))
+            .await
+            .unwrap()
+            .unwrap_err();
         assert_eq!(refused.code, "no_window_to_ask");
         assert!(frames.lock().unwrap().is_empty());
 
@@ -1613,13 +1675,22 @@ mod tests {
         for (answer, outcome) in [(false, Err("not_allowed")), (true, Ok(()))] {
             let asking = fx.run(json!({ "verb": "text" }));
             let card = loop {
-                if let ServerMessage::AgentConsentRequest { request_id, title, target, .. } = &*heard.recv().await.unwrap() {
+                if let ServerMessage::AgentConsentRequest {
+                    request_id,
+                    title,
+                    target,
+                    ..
+                } = &*heard.recv().await.unwrap()
+                {
                     assert_eq!(title, "Let Claude use browser pages in perch?");
                     assert_eq!(target.kind, "local_pages");
                     break request_id.clone();
                 }
             };
-            assert!(frames.lock().unwrap().is_empty(), "nothing is read before the answer");
+            assert!(
+                frames.lock().unwrap().is_empty(),
+                "nothing is read before the answer"
+            );
             fx.consent.table.answer(&card, answer, 2);
             let got = asking.await.unwrap();
             match outcome {
@@ -1647,9 +1718,20 @@ mod tests {
             .await
             .unwrap()
             .unwrap_err();
-        assert_eq!((refused.code, refused.may_have_started), ("person_is_using_page", Some(false)));
-        let clicks = frames.lock().unwrap().iter().filter(|f| f["verb"] == "click").count();
-        assert!((10..=21).contains(&clicks), "asked again for about 5 seconds: {clicks}");
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("person_is_using_page", Some(false))
+        );
+        let clicks = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["verb"] == "click")
+            .count();
+        assert!(
+            (10..=21).contains(&clicks),
+            "asked again for about 5 seconds: {clicks}"
+        );
 
         // Once the person is quiet, it runs once.
         let (fx, _heard, sent) = fixture(true);
@@ -1663,14 +1745,25 @@ mod tests {
                 if *tries < 3 {
                     Err("person_is_using_page".into())
                 } else {
-                    Ok(json!({ "ok": true, "synthetic": true, "before": place("d1", "http://localhost:3000/", "Dev") }))
+                    Ok(
+                        json!({ "ok": true, "synthetic": true, "before": place("d1", "http://localhost:3000/", "Dev") }),
+                    )
                 }
             }
         });
-        let done = fx.run(json!({ "verb": "click", "ref": "e3" })).await.unwrap().unwrap();
-        assert!(done["text"].as_str().unwrap().contains("Done: click (e3)."), "{done}");
+        let done = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            done["text"].as_str().unwrap().contains("Done: click (e3)."),
+            "{done}"
+        );
         assert_eq!(*tries.lock().unwrap(), 3);
-        assert!(frames.lock().unwrap().iter().any(|f| f["script"].as_str().is_some_and(|s| s.contains("\"action\":\"click\""))));
+        assert!(frames.lock().unwrap().iter().any(|f| f["script"]
+            .as_str()
+            .is_some_and(|s| s.contains("\"action\":\"click\""))));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1685,8 +1778,16 @@ mod tests {
             .await
             .unwrap()
             .unwrap_err();
-        assert_eq!((refused.code, refused.may_have_started), ("expected_url_mismatch", Some(false)));
-        let verbs: Vec<Value> = frames.lock().unwrap().iter().map(|f| f["verb"].clone()).collect();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("expected_url_mismatch", Some(false))
+        );
+        let verbs: Vec<Value> = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|f| f["verb"].clone())
+            .collect();
         assert_eq!(verbs, vec![json!("where")], "the click was never sent");
         assert!(heard.try_recv().is_err(), "nothing is announced");
         // The address it saw (redacted, a fragment of no matter) is what it expects.
@@ -1695,8 +1796,17 @@ mod tests {
             .await
             .unwrap();
         assert!(done.is_ok(), "{done:?}");
-        let click = frames.lock().unwrap().iter().find(|f| f["verb"] == "click").cloned().unwrap();
-        assert!(click["script"].as_str().unwrap().contains("\"expectHref\":\"http://localhost:3000/settings\""));
+        let click = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|f| f["verb"] == "click")
+            .cloned()
+            .unwrap();
+        assert!(click["script"]
+            .as_str()
+            .unwrap()
+            .contains("\"expectHref\":\"http://localhost:3000/settings\""));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1711,14 +1821,26 @@ mod tests {
             "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
             _ => {
                 after.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(json!({ "ok": true, "synthetic": true, "before": place("d1", "http://localhost:3000/", "Form") }))
+                Ok(
+                    json!({ "ok": true, "synthetic": true, "before": place("d1", "http://localhost:3000/", "Form") }),
+                )
             }
         });
-        let text = fx.run(json!({ "verb": "click", "ref": "e3" })).await.unwrap().unwrap()["text"]
+        let text = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap()["text"]
             .as_str()
             .unwrap()
             .to_string();
-        for says in ["The address changed", "A new document loaded", "1 download started", "1 new console error", "synthetic"] {
+        for says in [
+            "The address changed",
+            "A new document loaded",
+            "1 download started",
+            "1 new console error",
+            "synthetic",
+        ] {
             assert!(text.contains(says), "{says}: {text}");
         }
         let ServerMessage::BrowserActivity { verb, .. } = &*heard.recv().await.unwrap() else {
@@ -1737,26 +1859,53 @@ mod tests {
         });
         let mut pages = Vec::new();
         for _ in 0..2 {
-            let opened = fx.run(json!({ "verb": "open", "url": "http://localhost:3000/a" })).await.unwrap().unwrap();
+            let opened = fx
+                .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+                .await
+                .unwrap()
+                .unwrap();
             pages.push(opened["page"].as_str().unwrap().to_string());
         }
         let added = fx.host.added.lock().unwrap().clone();
         assert_eq!(added.len(), 2);
-        assert!(added.iter().all(|key| key.starts_with("w1\n\0browser\nblank:agent-")), "{added:?}");
+        assert!(
+            added
+                .iter()
+                .all(|key| key.starts_with("w1\n\0browser\nblank:agent-")),
+            "{added:?}"
+        );
         let announced: Vec<String> = std::iter::from_fn(|| heard.try_recv().ok())
             .filter_map(|m| match &*m {
                 ServerMessage::BrowserAgentOpen { key, url, .. } => Some(format!("{key} {url}")),
                 _ => None,
             })
             .collect();
-        assert_eq!(announced.len(), 2, "the window hears of each new page before its tab");
+        assert_eq!(
+            announced.len(),
+            2,
+            "the window hears of each new page before its tab"
+        );
         // The second page was used last: a third open goes to the first, by navigating it.
         fx.run(json!({ "verb": "text", "page": pages[1] }));
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        let third = fx.run(json!({ "verb": "open", "url": "http://localhost:3000/b" })).await.unwrap().unwrap();
+        let third = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/b" }))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(fx.host.added.lock().unwrap().len(), 2, "no third page");
-        assert!(third["text"].as_str().unwrap().contains("Done: open") || third["text"].as_str().unwrap().contains("Done: goto"), "{third}");
-        let goto = frames.lock().unwrap().iter().find(|f| f["verb"] == "goto").cloned().unwrap();
+        assert!(
+            third["text"].as_str().unwrap().contains("Done: open")
+                || third["text"].as_str().unwrap().contains("Done: goto"),
+            "{third}"
+        );
+        let goto = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|f| f["verb"] == "goto")
+            .cloned()
+            .unwrap();
         assert_eq!(goto["key"], added[0]);
         assert_eq!(goto["args"]["url"], "http://localhost:3000/b");
     }
@@ -1842,7 +1991,12 @@ mod tests {
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
         for (url, foreign, secrets, code) in [
             // The page left the granted origin while the command ran: refused before anything else is looked at.
-            ("https://bank.example/", json!(0), json!(0), "origin_changed"),
+            (
+                "https://bank.example/",
+                json!(0),
+                json!(0),
+                "origin_changed",
+            ),
             (
                 "http://localhost:3000/",
                 json!(1),

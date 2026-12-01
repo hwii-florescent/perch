@@ -79,6 +79,7 @@ mod worktree_jobs;
 #[cfg(test)]
 use workspace::effective_focus;
 mod agent;
+mod agent_consent;
 mod agent_history;
 mod agent_mail;
 mod agent_open;
@@ -86,7 +87,6 @@ mod agents;
 mod attention;
 mod bot_engine;
 mod bots;
-mod agent_consent;
 mod browser_agent;
 mod browser_history;
 mod browser_suggest;

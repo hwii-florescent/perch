@@ -1150,44 +1150,82 @@ mod tests {
             Err("person_is_using_page")
         );
         assert_eq!(
-            b.agent_command(key, "r2", "goto", None, &serde_json::json!({ "url": "https://a.test/" })),
+            b.agent_command(
+                key,
+                "r2",
+                "goto",
+                None,
+                &serde_json::json!({ "url": "https://a.test/" })
+            ),
             Err("person_is_using_page")
         );
         // Reading never waits.
-        assert_eq!(b.agent_command(key, "r3", "where", Some("s"), &none), Ok(None));
+        assert_eq!(
+            b.agent_command(key, "r3", "where", Some("s"), &none),
+            Ok(None)
+        );
         calls.borrow_mut().input_at =
             Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
-        assert_eq!(b.agent_command(key, "r4", "click", Some("s"), &none), Ok(None));
+        assert_eq!(
+            b.agent_command(key, "r4", "click", Some("s"), &none),
+            Ok(None)
+        );
         let at = |url: &str| serde_json::json!({ "url": url, "expectHref": "http://localhost:3000/#x", "origin": "http://localhost:3000" });
         assert_eq!(
             b.agent_command(key, "r5", "goto", None, &at("https://a.test/")),
             Ok(Some(serde_json::json!({ "ok": true })))
         );
         for url in ["file:///etc/passwd", "javascript:alert(1)", "about:blank"] {
-            assert_eq!(b.agent_command(key, "r6", "goto", None, &at(url)), Err("bad_request"));
+            assert_eq!(
+                b.agent_command(key, "r6", "goto", None, &at(url)),
+                Err("bad_request")
+            );
         }
         assert_eq!(
-            b.agent_command(key, "r7", "back", None, &serde_json::json!({ "expectHref": "http://localhost:3000/other" })),
+            b.agent_command(
+                key,
+                "r7",
+                "back",
+                None,
+                &serde_json::json!({ "expectHref": "http://localhost:3000/other" })
+            ),
             Err("expected_url_mismatch")
         );
         assert_eq!(
-            b.agent_command(key, "r8", "reload", None, &serde_json::json!({ "origin": "https://bank.test" })),
+            b.agent_command(
+                key,
+                "r8",
+                "reload",
+                None,
+                &serde_json::json!({ "origin": "https://bank.test" })
+            ),
             Err("origin_changed")
         );
         let page = |what: &str| format!("{key} {what}");
         assert_eq!(
             take(&calls),
-            [page("evaluate r3"), page("evaluate r4"), page("go https://a.test/")]
+            [
+                page("evaluate r3"),
+                page("evaluate r4"),
+                page("go https://a.test/")
+            ]
         );
         // The page took the keyboard during an agent's action: it is given back, unless the person used the page.
         calls.borrow_mut().focused = Some(key.into());
         b.keep_keyboard_out();
         assert_eq!(take(&calls), [page("release")]);
-        assert_eq!(b.agent_command(key, "r9", "focus", Some("s"), &none), Ok(None));
+        assert_eq!(
+            b.agent_command(key, "r9", "focus", Some("s"), &none),
+            Ok(None)
+        );
         calls.borrow_mut().focused = Some(key.into());
         calls.borrow_mut().input_at = Some(std::time::Instant::now());
         b.keep_keyboard_out();
-        assert!(b.page_has_keyboard() || calls.borrow().focused.is_some(), "the person's own click keeps it");
+        assert_eq!(
+            take(&calls),
+            [page("evaluate r9")],
+            "the person's own input since keeps it with the page"
+        );
     }
 
     #[test]

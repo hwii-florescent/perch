@@ -108,7 +108,10 @@ impl PageFactory for WryFactory {
         let navigate_to: Rc<RefCell<Weak<wry::WebView>>> = Default::default();
         let opener = navigate_to.clone();
         // A page an agent opened keeps nothing of the person's: a non-persistent WebKit data store, no logins.
-        let agent_page = key.contains(&format!("\n\0browser\n{}", perch_core::browser_agent::AGENT_TAB));
+        let agent_page = key.contains(&format!(
+            "\n\0browser\n{}",
+            perch_core::browser_agent::AGENT_TAB
+        ));
         let started = Rc::new(std::cell::Cell::new(0u64));
         let counted = started.clone();
         // No URL yet: the recorder goes in before the first load (`capture.rs`).

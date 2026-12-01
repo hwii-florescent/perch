@@ -289,8 +289,32 @@ pub fn is_page_id(text: &str) -> bool {
 
 /// The keys `press` takes besides one character, after any of `Shift+`, `Control+`, `Alt+` and `Meta+`.
 pub const KEYS: [&str; 26] = [
-    "Enter", "Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-    "Home", "End", "PageUp", "PageDown", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Enter",
+    "Tab",
+    "Escape",
+    "Backspace",
+    "Delete",
+    "Space",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
 ];
 
 /// Whether `key` is one `press` takes: modifiers, then a name from [`KEYS`] or one printable character.
@@ -327,7 +351,9 @@ pub fn same_address(expected: &str, actual: &str) -> bool {
     let shown = |url: &str| {
         let url = redact_url(url);
         match split_url(&url) {
-            Some((scheme, authority, "")) => format!("{scheme}://{}/", authority.to_ascii_lowercase()),
+            Some((scheme, authority, "")) => {
+                format!("{scheme}://{}/", authority.to_ascii_lowercase())
+            }
             Some((scheme, authority, rest)) => {
                 format!("{scheme}://{}{rest}", authority.to_ascii_lowercase())
             }
@@ -472,7 +498,13 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     }
     let needs_ref = matches!(
         verb,
-        Verb::Click | Verb::Hover | Verb::Focus | Verb::Check | Verb::Uncheck | Verb::Fill | Verb::Select
+        Verb::Click
+            | Verb::Hover
+            | Verb::Focus
+            | Verb::Check
+            | Verb::Uncheck
+            | Verb::Fill
+            | Verb::Select
     );
     if needs_ref && request.reference.is_none() {
         return Err(bad(format!(
@@ -578,8 +610,14 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     }
     request.expect_url = match &body["expectUrl"] {
         Value::Null => None,
-        Value::String(url) if !url.trim().is_empty() && url.len() <= 8192 => Some(url.trim().into()),
-        _ => return Err(bad("--expect-url takes the address perch browser showed you")),
+        Value::String(url) if !url.trim().is_empty() && url.len() <= 8192 => {
+            Some(url.trim().into())
+        }
+        _ => {
+            return Err(bad(
+                "--expect-url takes the address perch browser showed you",
+            ))
+        }
     };
     request.file = match &body["file"] {
         Value::Null => None,
@@ -1479,7 +1517,8 @@ impl Effects {
         Effects {
             address: (before.url.split('#').next() != after.url.split('#').next())
                 .then(|| (before.url.clone(), after.url.clone())),
-            title: (before.title != after.title).then(|| (before.title.clone(), after.title.clone())),
+            title: (before.title != after.title)
+                .then(|| (before.title.clone(), after.title.clone())),
             new_document: !before.doc.is_empty() && before.doc != after.doc,
             downloads: more(before.downloads, after.downloads),
             console_errors: more(before.errors, after.errors),
@@ -2050,8 +2089,14 @@ mod tests {
         assert_eq!(Verb::Click.class(), Some(Class::Act));
         assert_eq!(Verb::Goto.class(), Some(Class::Act));
         assert_eq!(Verb::Upload.class(), Some(Class::Upload));
-        assert!(Verb::ALL.iter().all(|verb| Verb::parse(verb.name()) == Some(*verb)));
-        let ok = |body: Value| parse_request(&body).map(|_| ()).map_err(|refusal| refusal.message);
+        assert!(Verb::ALL
+            .iter()
+            .all(|verb| Verb::parse(verb.name()) == Some(*verb)));
+        let ok = |body: Value| {
+            parse_request(&body)
+                .map(|_| ())
+                .map_err(|refusal| refusal.message)
+        };
         for body in [
             json!({ "verb": "click", "ref": "e3", "expectUrl": "http://localhost:3000/" }),
             json!({ "verb": "fill", "ref": "e3", "text": "" }),
@@ -2072,23 +2117,53 @@ mod tests {
         for (body, says) in [
             (json!({ "verb": "click" }), "which element"),
             (json!({ "verb": "click", "ref": "button.go" }), "a ref"),
-            (json!({ "verb": "click", "ref": "e1", "text": "x" }), "does not take a text"),
+            (
+                json!({ "verb": "click", "ref": "e1", "text": "x" }),
+                "does not take a text",
+            ),
             (json!({ "verb": "fill", "ref": "e1" }), "what to fill"),
             (json!({ "verb": "type", "text": "" }), "what to type"),
-            (json!({ "verb": "type", "text": "x".repeat(TYPE_MAX + 1) }), "use fill"),
+            (
+                json!({ "verb": "type", "text": "x".repeat(TYPE_MAX + 1) }),
+                "use fill",
+            ),
             (json!({ "verb": "press", "key": "Hyper+A" }), "which key"),
-            (json!({ "verb": "press", "key": "Shift+Shift+A" }), "which key"),
+            (
+                json!({ "verb": "press", "key": "Shift+Shift+A" }),
+                "which key",
+            ),
             (json!({ "verb": "select", "ref": "e1" }), "which option"),
             (json!({ "verb": "scroll" }), "say where"),
-            (json!({ "verb": "scroll", "ref": "e1", "pixels": 3 }), "--pixels goes with"),
-            (json!({ "verb": "goto", "url": "file:///etc/passwd" }), "web page"),
-            (json!({ "verb": "goto", "url": "javascript:alert(1)" }), "web page"),
-            (json!({ "verb": "open", "url": "http://localhost/", "page": "p00000001" }), "--page"),
-            (json!({ "verb": "upload", "file": "a.txt" }), "which file field"),
+            (
+                json!({ "verb": "scroll", "ref": "e1", "pixels": 3 }),
+                "--pixels goes with",
+            ),
+            (
+                json!({ "verb": "goto", "url": "file:///etc/passwd" }),
+                "web page",
+            ),
+            (
+                json!({ "verb": "goto", "url": "javascript:alert(1)" }),
+                "web page",
+            ),
+            (
+                json!({ "verb": "open", "url": "http://localhost/", "page": "p00000001" }),
+                "--page",
+            ),
+            (
+                json!({ "verb": "upload", "file": "a.txt" }),
+                "which file field",
+            ),
             (json!({ "verb": "upload", "element": "e1" }), "which file"),
             (json!({ "verb": "wait" }), "--shown"),
-            (json!({ "verb": "wait", "shown": true, "timeout": 500000 }), "--timeout"),
-            (json!({ "verb": "text", "expectUrl": "http://localhost/" }), "expect-url"),
+            (
+                json!({ "verb": "wait", "shown": true, "timeout": 500000 }),
+                "--timeout",
+            ),
+            (
+                json!({ "verb": "text", "expectUrl": "http://localhost/" }),
+                "expect-url",
+            ),
         ] {
             let said = ok(body.clone()).unwrap_err();
             assert!(said.contains(says), "{body}: {said}");
@@ -2097,13 +2172,22 @@ mod tests {
 
     #[test]
     fn an_expected_address_matches_as_the_agent_saw_it() {
-        assert!(same_address("http://localhost:3000", "http://localhost:3000/#top"));
+        assert!(same_address(
+            "http://localhost:3000",
+            "http://localhost:3000/#top"
+        ));
         assert!(same_address(
             "https://example.com/a?token=REDACTED",
             "https://example.com/a?token=abc"
         ));
-        assert!(same_address("https://EXAMPLE.com/a", "https://example.com/a"));
-        assert!(!same_address("https://example.com/a", "https://example.com/b"));
+        assert!(same_address(
+            "https://EXAMPLE.com/a",
+            "https://example.com/a"
+        ));
+        assert!(!same_address(
+            "https://example.com/a",
+            "https://example.com/b"
+        ));
         assert!(!same_address("", "https://example.com/"));
     }
 
@@ -2128,18 +2212,40 @@ mod tests {
         let effects = Effects::between(&before, &after);
         assert!(effects.new_document && effects.address.is_some() && effects.title.is_some());
         assert_eq!((effects.downloads, effects.console_errors), (1, 2));
-        assert_eq!(Effects::between(&before, &before).lines_text().len(), 1, "nothing changed");
-        let reply = Reply { page: "p1", window: "w", url: &after.url, title: &after.title };
-        let acted = check_acted(&json!({ "ok": true, "before": { "doc": "d1", "url": before.url } })).unwrap();
+        assert_eq!(
+            Effects::between(&before, &before).lines_text().len(),
+            1,
+            "nothing changed"
+        );
+        let reply = Reply {
+            page: "p1",
+            window: "w",
+            url: &after.url,
+            title: &after.title,
+        };
+        let acted =
+            check_acted(&json!({ "ok": true, "before": { "doc": "d1", "url": before.url } }))
+                .unwrap();
         assert!(acted.synthetic, "a window that does not say is synthetic");
         let text = reply.acted(Verb::Click, Some("e3"), Some(&acted), &effects, false)["text"]
             .as_str()
             .unwrap()
             .to_string();
-        for says in ["Done: click (e3).", "synthetic", "untrusted", "-> http://localhost:3000/done?token=REDACTED", "1 download", "2 new console errors"] {
+        for says in [
+            "Done: click (e3).",
+            "synthetic",
+            "untrusted",
+            "-> http://localhost:3000/done?token=REDACTED",
+            "1 download",
+            "2 new console errors",
+        ] {
             assert!(text.contains(says), "{says}: {text}");
         }
-        let refused = check_acted(&json!({ "ok": false, "error": "expected_url_mismatch" })).unwrap_err();
-        assert_eq!((refused.code, refused.may_have_started), ("expected_url_mismatch", Some(false)));
+        let refused =
+            check_acted(&json!({ "ok": false, "error": "expected_url_mismatch" })).unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("expected_url_mismatch", Some(false))
+        );
     }
 }

@@ -227,7 +227,7 @@ does T3 Code (`apps/desktop/src/preview/AnnotationStroke.ts`).
 4. D3: may Codex, Pi and OMP get direct send of browser notes (and other Context Bridge packets) through agent mail's
    transports?
 5. D4: may a phone see still pictures of desktop browser pages and answer browser consent cards?
-6. D5: should the consent card and the agent bar be host-owned rather than cloneable?
+6. D5: should the consent card and the agent bar be host-owned rather than cloneable? Settled 2026-11-30: host-owned, following from the owner's computer use answers (one shared consent system; its D2), DECISIONS 2026-11-30.
 7. Phase 7B: build the remote dev-server tunnel (macOS 14 and later only), or keep manual `ssh -L` forwarding?
 8. D6: keep local HTML preview refused, or plan a core-served, sandboxed preview later?
 9. Should notes survive a core restart (SQLite, proposed), or live in the core's memory only?

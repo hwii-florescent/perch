@@ -430,7 +430,9 @@ impl Consents {
     pub fn retain_runs(&self, live: &HashSet<String>) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
         let before = inner.runs.len();
-        inner.runs.retain(|incarnation, _| live.contains(incarnation));
+        inner
+            .runs
+            .retain(|incarnation, _| live.contains(incarnation));
         let ended: Vec<String> = inner
             .cards
             .iter()
@@ -565,8 +567,11 @@ mod tests {
         let other = page("https://example.com", false);
         let none = BTreeSet::new();
         let local_only: BTreeSet<Grant> = [Grant::LocalPages].into();
-        let both: BTreeSet<Grant> =
-            [Grant::LocalPages, Grant::Origin("https://example.com".into())].into();
+        let both: BTreeSet<Grant> = [
+            Grant::LocalPages,
+            Grant::Origin("https://example.com".into()),
+        ]
+        .into();
         let ask = |class, target: &Target, field, grants: &BTreeSet<Grant>| {
             decide(
                 Question {
@@ -586,17 +591,28 @@ mod tests {
         };
         // The first verb of the run asks, on a local page and elsewhere, for reads and for actions.
         for class in [Class::Observe, Class::Act] {
-            assert_eq!(grant_of(ask(class, &local, Field::Plain, &none)), Some(Grant::LocalPages));
+            assert_eq!(
+                grant_of(ask(class, &local, Field::Plain, &none)),
+                Some(Grant::LocalPages)
+            );
             assert_eq!(
                 grant_of(ask(class, &other, Field::Plain, &none)),
                 Some(Grant::Origin("https://example.com".into()))
             );
             // After that grant every local page is allowed; another origin still asks, once per origin.
             assert_eq!(ask(class, &local, Field::Plain, &local_only), Allow);
-            assert!(matches!(ask(class, &other, Field::Plain, &local_only), Ask(_)));
+            assert!(matches!(
+                ask(class, &other, Field::Plain, &local_only),
+                Ask(_)
+            ));
             assert_eq!(ask(class, &other, Field::Plain, &both), Allow);
             assert!(matches!(
-                ask(class, &page("https://other.example", false), Field::Plain, &both),
+                ask(
+                    class,
+                    &page("https://other.example", false),
+                    Field::Plain,
+                    &both
+                ),
                 Ask(_)
             ));
         }
@@ -607,7 +623,11 @@ mod tests {
             };
             assert_eq!(card.grant, None);
             assert!(card.title.contains("cv.pdf"), "{}", card.title);
-            assert!(card.title.contains(&target_origin(target)), "{}", card.title);
+            assert!(
+                card.title.contains(&target_origin(target)),
+                "{}",
+                card.title
+            );
         }
         // A secret field: typed into on a local page once allowed, refused everywhere else whatever was granted.
         assert_eq!(ask(Class::Act, &local, Field::Secret, &local_only), Allow);
@@ -664,18 +684,36 @@ mod tests {
         let first = consents.ask(&me, Class::Observe, card(Some(Grant::LocalPages)), 0);
         assert!(first.card.is_some(), "a new card is shown");
         let second = consents.ask(&me, Class::Act, card(Some(Grant::LocalPages)), 1);
-        assert!(second.card.is_none(), "the same question joins the card already shown");
+        assert!(
+            second.card.is_none(),
+            "the same question joins the card already shown"
+        );
         assert_eq!(first.request_id, second.request_id);
         let told = consents.answer(&first.request_id, true, 5);
-        assert!(matches!(&told[0], ServerMessage::AgentConsentClosed { outcome, .. } if outcome == "allowed"));
-        assert!(matches!(&told[1], ServerMessage::AgentConsentGrants { grants } if grants.len() == 1));
+        assert!(
+            matches!(&told[0], ServerMessage::AgentConsentClosed { outcome, .. } if outcome == "allowed")
+        );
+        assert!(
+            matches!(&told[1], ServerMessage::AgentConsentGrants { grants } if grants.len() == 1)
+        );
         assert_eq!(first.answer.await.unwrap(), Outcome::Allowed);
         assert_eq!(second.answer.await.unwrap(), Outcome::Allowed);
-        assert!(consents.answer(&first.request_id, false, 6).is_empty(), "a later answer does nothing");
+        assert!(
+            consents.answer(&first.request_id, false, 6).is_empty(),
+            "a later answer does nothing"
+        );
         assert_eq!(consents.grants("run1"), [Grant::LocalPages].into());
-        assert!(consents.grants("run2").is_empty(), "another run has nothing");
+        assert!(
+            consents.grants("run2").is_empty(),
+            "another run has nothing"
+        );
         // Not now grants nothing.
-        let asked = consents.ask(&me, Class::Act, card(Some(Grant::Origin("https://a.test".into()))), 7);
+        let asked = consents.ask(
+            &me,
+            Class::Act,
+            card(Some(Grant::Origin("https://a.test".into()))),
+            7,
+        );
         assert_eq!(consents.answer(&asked.request_id, false, 8).len(), 1);
         assert_eq!(asked.answer.await.unwrap(), Outcome::NotNow);
         assert_eq!(consents.grants("run1").len(), 1);
@@ -688,7 +726,11 @@ mod tests {
         let a = consents.ask(&me, Class::Upload, card(None), 0);
         let b = consents.ask(&me, Class::Upload, card(None), 0);
         assert_ne!(a.request_id, b.request_id);
-        assert_eq!(consents.answer(&a.request_id, true, 1).len(), 1, "no grants change");
+        assert_eq!(
+            consents.answer(&a.request_id, true, 1).len(),
+            1,
+            "no grants change"
+        );
         assert_eq!(a.answer.await.unwrap(), Outcome::Allowed);
         assert!(consents.grants("run1").is_empty());
     }
@@ -696,16 +738,27 @@ mod tests {
     #[tokio::test]
     async fn an_expired_card_closes_and_says_not_answered() {
         let consents = Consents::default();
-        let asked = consents.ask(&identity("s1", "run1"), Class::Observe, card(Some(Grant::LocalPages)), 0);
-        let ServerMessage::AgentConsentRequest { expires_at, .. } = asked.card.clone().unwrap() else {
+        let asked = consents.ask(
+            &identity("s1", "run1"),
+            Class::Observe,
+            card(Some(Grant::LocalPages)),
+            0,
+        );
+        let ServerMessage::AgentConsentRequest { expires_at, .. } = asked.card.clone().unwrap()
+        else {
             panic!("a request");
         };
         assert_eq!(expires_at, 120_000, "two minutes");
         assert_eq!(consents.waiting_sessions(), ["s1".to_string()].into());
         let told = consents.expire(&asked.request_id);
-        assert!(matches!(&told[0], ServerMessage::AgentConsentClosed { outcome, .. } if outcome == "not_answered"));
+        assert!(
+            matches!(&told[0], ServerMessage::AgentConsentClosed { outcome, .. } if outcome == "not_answered")
+        );
         assert_eq!(asked.answer.await.unwrap(), Outcome::NotAnswered);
-        assert!(consents.answer(&asked.request_id, true, 1).is_empty(), "too late");
+        assert!(
+            consents.answer(&asked.request_id, true, 1).is_empty(),
+            "too late"
+        );
         assert!(consents.grants("run1").is_empty());
         assert!(consents.waiting_sessions().is_empty());
     }
@@ -727,7 +780,12 @@ mod tests {
     async fn stop_and_the_end_of_a_run_take_every_grant_and_card() {
         let consents = Consents::default();
         for (session, run) in [("s1", "run1"), ("s2", "run2")] {
-            let asked = consents.ask(&identity(session, run), Class::Act, card(Some(Grant::LocalPages)), 0);
+            let asked = consents.ask(
+                &identity(session, run),
+                Class::Act,
+                card(Some(Grant::LocalPages)),
+                0,
+            );
             consents.answer(&asked.request_id, true, 0);
         }
         let waiting = consents.ask(
@@ -738,23 +796,39 @@ mod tests {
         );
         let told = consents.stop(Some("s1"));
         assert!(told.iter().any(|m| matches!(m, ServerMessage::AgentConsentClosed { outcome, .. } if outcome == "stopped")));
-        assert!(told.iter().any(|m| matches!(m, ServerMessage::AgentConsentGrants { grants } if grants.len() == 1)));
+        assert!(told.iter().any(
+            |m| matches!(m, ServerMessage::AgentConsentGrants { grants } if grants.len() == 1)
+        ));
         assert_eq!(waiting.answer.await.unwrap(), Outcome::Stopped);
         assert!(consents.grants("run1").is_empty(), "Stop ends them at once");
-        assert_eq!(consents.grants("run2").len(), 1, "another session keeps its own");
+        assert_eq!(
+            consents.grants("run2").len(),
+            1,
+            "another session keeps its own"
+        );
         // The run ended (its token was revoked): its grants go.
         assert_eq!(consents.retain_runs(&HashSet::new()).len(), 1);
         assert!(consents.grants("run2").is_empty());
         assert!(consents.is_empty());
-        assert!(consents.retain_runs(&HashSet::new()).is_empty(), "nothing changed, nothing told");
+        assert!(
+            consents.retain_runs(&HashSet::new()).is_empty(),
+            "nothing changed, nothing told"
+        );
     }
 
     #[test]
     fn a_new_viewer_gets_the_waiting_cards_then_the_grants() {
         let consents = Consents::default();
-        let _asked = consents.ask(&identity("s1", "run1"), Class::Observe, card(Some(Grant::LocalPages)), 0);
+        let _asked = consents.ask(
+            &identity("s1", "run1"),
+            Class::Observe,
+            card(Some(Grant::LocalPages)),
+            0,
+        );
         let now = consents.current();
         assert!(matches!(now[0], ServerMessage::AgentConsentRequest { .. }));
-        assert!(matches!(&now[1], ServerMessage::AgentConsentGrants { grants } if grants.is_empty()));
+        assert!(
+            matches!(&now[1], ServerMessage::AgentConsentGrants { grants } if grants.is_empty())
+        );
     }
 }

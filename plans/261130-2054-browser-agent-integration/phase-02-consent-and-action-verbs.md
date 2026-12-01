@@ -77,6 +77,27 @@ reports what it changed.
 - `cargo test -p perch-native --lib frames_match_the_core_protocol`.
 - Live, once each: `claude-haiku-4-5` and `gpt-5.6-luna` sessions open the fixture, get the card, and submit the form.
 
+
+## Implementation notes
+
+- **One consent family, `agent.consent.*`** (capability `agent.consent.v1`), not `browser.consent.*`: the owner chose
+  one consent system shared with computer use, whose phase 3 reuses it. Messages: `agent.consent.watch`, `answer`,
+  `revoke` from a window; `agent.consent.request`, `closed`, `grants` from the core. The phone neither watches nor
+  answers.
+- **D5 is host-owned**, following from the owner's computer use answers (DECISIONS 2026-11-30).
+- **No card** for `tabs` (it lists titles only of pages the run may read) or `wait`. `goto` asks for the destination's
+  origin, and for the current one unless the page is blank. Effects of an action that moved to an origin the run may
+  not read name the origin only.
+- **Trusted input: not done.** The spike was not run; actions use DOM events and answer `synthetic: true`. The
+  WebKit probe measured that a script's `focus()` makes the page the window's first responder, so no action but
+  `focus` and Tab focuses an element, and the native window gives the keyboard back after an agent's action
+  (`Browsers::keep_keyboard_out`, within 3 s, unless the person used the page since).
+- **Keyboard reach** of the card and bar is the commands `agent.consent.allow`, `agent.consent.notNow` and
+  `agent.consent.stop`; the card is an alert and never takes focus.
+- **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; mounting them and watching consent from the
+  web and the Tauri app is phase 5.
+- **Deferred:** a `viewport` verb; the live haiku and luna runs need a shown window, so they go back to the owner.
+
 ## Risks
 
 - Synthetic events fail on pages that check `isTrusted`; results say so instead of claiming success.

@@ -2037,9 +2037,9 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     }
     let verb = words.remove(0);
     const VERBS: [&str; 24] = [
-        "tabs", "snapshot", "text", "shot", "console", "network", "pdf", "wait", "open", "goto", "back",
-        "forward", "reload", "click", "fill", "type", "press", "select", "check", "uncheck", "hover",
-        "scroll", "focus", "upload",
+        "tabs", "snapshot", "text", "shot", "console", "network", "pdf", "wait", "open", "goto",
+        "back", "forward", "reload", "click", "fill", "type", "press", "select", "check",
+        "uncheck", "hover", "scroll", "focus", "upload",
     ];
     if !VERBS.contains(&verb) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
@@ -2056,7 +2056,11 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                     .next()
                     .filter(|value| !value.starts_with("--"))
                     .ok_or(format!("{word} needs a value"))?;
-                let key = if word == "--expect-url" { "expectUrl" } else { &word[2..] };
+                let key = if word == "--expect-url" {
+                    "expectUrl"
+                } else {
+                    &word[2..]
+                };
                 body[key] = if matches!(word, "--depth" | "--pixels" | "--timeout") {
                     json!(value
                         .parse::<u64>()
@@ -2080,11 +2084,22 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     };
     let mut file = None;
     match (verb, said.as_slice()) {
-        (_, []) if !matches!(
-            verb,
-            "open" | "goto" | "click" | "hover" | "focus" | "check" | "uncheck" | "fill" | "type"
-                | "press" | "select" | "upload"
-        ) => {}
+        (_, [])
+            if !matches!(
+                verb,
+                "open"
+                    | "goto"
+                    | "click"
+                    | "hover"
+                    | "focus"
+                    | "check"
+                    | "uncheck"
+                    | "fill"
+                    | "type"
+                    | "press"
+                    | "select"
+                    | "upload"
+            ) => {}
         ("shot" | "pdf", [path]) => file = Some(path.to_string()),
         ("open" | "goto", [url]) => body["url"] = json!(url),
         ("click" | "hover" | "focus" | "check" | "uncheck" | "scroll", [element]) => {
@@ -2117,7 +2132,9 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                 crate::agent_cli::verb_help("browser")
                     .and_then(|help| help
                         .lines()
-                        .find(|line| line.trim_start().starts_with(&format!("perch browser {verb}")))
+                        .find(|line| line
+                            .trim_start()
+                            .starts_with(&format!("perch browser {verb}")))
                         .map(|line| line.trim().to_string()))
                     .unwrap_or_else(|| USAGE.to_string())
             ))
@@ -3371,28 +3388,62 @@ mod tests {
             ok(&["fill", "e3", "hello world", "--page", "p0a1b2c3d"]),
             json!({ "verb": "fill", "ref": "e3", "text": "hello world", "page": "p0a1b2c3d" })
         );
-        assert_eq!(ok(&["fill", "e3", ""]), json!({ "verb": "fill", "ref": "e3", "text": "" }));
+        assert_eq!(
+            ok(&["fill", "e3", ""]),
+            json!({ "verb": "fill", "ref": "e3", "text": "" })
+        );
         assert_eq!(ok(&["type", "hi"]), json!({ "verb": "type", "text": "hi" }));
-        assert_eq!(ok(&["type", "e2", "hi"]), json!({ "verb": "type", "ref": "e2", "text": "hi" }));
-        assert_eq!(ok(&["type", "--", "--not-a-flag"]), json!({ "verb": "type", "text": "--not-a-flag" }));
-        assert_eq!(ok(&["press", "Enter"]), json!({ "verb": "press", "key": "Enter" }));
-        assert_eq!(ok(&["press", "e2", "Shift+Tab"]), json!({ "verb": "press", "ref": "e2", "key": "Shift+Tab" }));
-        assert_eq!(ok(&["select", "e4", "a", "Bee"]), json!({ "verb": "select", "ref": "e4", "values": ["a", "Bee"] }));
+        assert_eq!(
+            ok(&["type", "e2", "hi"]),
+            json!({ "verb": "type", "ref": "e2", "text": "hi" })
+        );
+        assert_eq!(
+            ok(&["type", "--", "--not-a-flag"]),
+            json!({ "verb": "type", "text": "--not-a-flag" })
+        );
+        assert_eq!(
+            ok(&["press", "Enter"]),
+            json!({ "verb": "press", "key": "Enter" })
+        );
+        assert_eq!(
+            ok(&["press", "e2", "Shift+Tab"]),
+            json!({ "verb": "press", "ref": "e2", "key": "Shift+Tab" })
+        );
+        assert_eq!(
+            ok(&["select", "e4", "a", "Bee"]),
+            json!({ "verb": "select", "ref": "e4", "values": ["a", "Bee"] })
+        );
         assert_eq!(
             ok(&["scroll", "--direction", "down", "--pixels", "300"]),
             json!({ "verb": "scroll", "direction": "down", "pixels": 300 })
         );
-        assert_eq!(ok(&["goto", "https://example.com/"]), json!({ "verb": "goto", "url": "https://example.com/" }));
-        assert_eq!(ok(&["open", "http://localhost:3000/"]), json!({ "verb": "open", "url": "http://localhost:3000/" }));
+        assert_eq!(
+            ok(&["goto", "https://example.com/"]),
+            json!({ "verb": "goto", "url": "https://example.com/" })
+        );
+        assert_eq!(
+            ok(&["open", "http://localhost:3000/"]),
+            json!({ "verb": "open", "url": "http://localhost:3000/" })
+        );
         assert_eq!(ok(&["back"]), json!({ "verb": "back" }));
         assert_eq!(
-            ok(&["wait", "--shown", "--timeout", "5000", "--page", "p0a1b2c3d"]),
+            ok(&[
+                "wait",
+                "--shown",
+                "--timeout",
+                "5000",
+                "--page",
+                "p0a1b2c3d"
+            ]),
             json!({ "verb": "wait", "shown": true, "timeout": 5000, "page": "p0a1b2c3d" })
         );
         let upload = ok(&["upload", "--element", "e5", "fixtures/a.txt"]);
         assert_eq!(upload["element"], "e5");
         let file = upload["file"].as_str().unwrap();
-        assert!(file.starts_with('/') && file.ends_with("/fixtures/a.txt"), "{file}");
+        assert!(
+            file.starts_with('/') && file.ends_with("/fixtures/a.txt"),
+            "{file}"
+        );
         for bad in [
             &["click"][..],
             &["click", "e1", "e2"],
@@ -3406,8 +3457,12 @@ mod tests {
         ] {
             assert!(parse_browser(&args(bad)).is_err(), "{bad:?}");
         }
-        assert!(parse_browser(&args(&["goto"])).unwrap_err().contains("perch browser goto <url>"));
-        for verb in ["open", "goto", "click", "fill", "type", "press", "select", "upload", "wait"] {
+        assert!(parse_browser(&args(&["goto"]))
+            .unwrap_err()
+            .contains("perch browser goto <url>"));
+        for verb in [
+            "open", "goto", "click", "fill", "type", "press", "select", "upload", "wait",
+        ] {
             assert!(
                 crate::guide::all_commands().contains(&format!("perch browser {verb}")),
                 "{verb}"

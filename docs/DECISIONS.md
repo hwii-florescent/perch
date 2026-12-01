@@ -82,6 +82,12 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   - Keys and clicks use public APIs only: an app comes to the front only after the person's consent, then the person's app is restored. Orca's private SkyLight calls for background input are revisited only with measured need.
   - System Settings is refused entirely, along with Perch, its helper, password stores, security prompts, the login window and lock screen, and secure fields.
   - Plan: `plans/261130-2136-computer-use/`.
+- **Browser D5 follows from those answers (lead's reading, 2026-11-30; the owner may overrule).** The browser and
+  computer use share one consent system and one card, and computer use's card and bar are host-owned, so the
+  browser's consent card and the page's agent bar with Stop are host-owned too: drawn by the host itself (native
+  `workspace/browser_consent.rs`, web `BrowserConsent.tsx` and `BrowserAgentBar.tsx`), never a cloneable stock
+  screen, so no copy of a screen can approve for the person. The one message family is `agent.consent.*`
+  (capability `agent.consent.v1`), not `browser.consent.*`, and computer use's phase 3 reuses it.
 - **Unchanged.** Sends stay explicit (CONTEXT-BRIDGE). Page content reaching an agent is labelled untrusted. Anything
   that takes focus on the person's computer or acts in another app needs the person's consent first (AGENTS).
 

@@ -247,8 +247,14 @@ impl Workspace {
         // A refusal, or a navigation the page started, is answered at once; the rest when the page answers.
         match now {
             Ok(None) => {}
-            Ok(Some(value)) => self.send_to_core(crate::client::browser_result_frame(request_id, Ok(value)), cx),
-            Err(code) => self.send_to_core(crate::client::browser_result_frame(request_id, Err(code)), cx),
+            Ok(Some(value)) => self.send_to_core(
+                crate::client::browser_result_frame(request_id, Ok(value)),
+                cx,
+            ),
+            Err(code) => self.send_to_core(
+                crate::client::browser_result_frame(request_id, Err(code)),
+                cx,
+            ),
         }
     }
 
