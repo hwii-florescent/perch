@@ -52,13 +52,14 @@ fn a_scratch_repository_leaves_the_inherited_one_alone() {
     let before = state(&outer);
 
     // Each alone, so leaving any one of them in fails: a bisect step sees GIT_DIR, a pre-commit hook
-    // GIT_INDEX_FILE too, and a hook in a linked worktree GIT_WORK_TREE. GIT_COMMON_DIR is dropped as well but not
-    // tried here: git reads it only beside GIT_DIR, and kept alone it leaves the scratch repository its own.
+    // GIT_INDEX_FILE too, and a hook in a linked worktree GIT_WORK_TREE and GIT_COMMON_DIR (one that is gone
+    // here, which git then cannot find the repository through).
     let git_dir = outer.join(".git");
     for (name, value) in [
         ("GIT_DIR", git_dir.clone()),
         ("GIT_WORK_TREE", outer.clone()),
         ("GIT_INDEX_FILE", git_dir.join("index")),
+        ("GIT_COMMON_DIR", root.join("gone")),
     ] {
         let scratch = root.join(name);
         std::fs::create_dir_all(&scratch).unwrap();
