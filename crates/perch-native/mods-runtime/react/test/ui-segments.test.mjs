@@ -163,6 +163,16 @@ test("lifts exactly the top-level perch-ui code blocks the web's marked finds", 
     // The line after a raw HTML block's closing line starts a block.
     `<pre>\nx\n</pre>\n2. a\n   \`\`\`text\n   foo\n${block}`,
     `<!-- c -->\n2. a\n   \`\`\`text\n   foo\n${block}`,
+    // Only a lowercase tag ends a paragraph; a tab after a marker; a list after indented code or a declaration.
+    `text\n<Div>\n${block}`,
+    `text\n</DIV>\n${block}`,
+    `-\ttab\n</div>\n${block}`,
+    `    foo\n2. b\n</div>\n${block}`,
+    `    foo\n2. b\n   \`\`\`text\n   x\n${block}`,
+    `<!DOCTYPE html>\n10. ten\n</div>\n${block}`,
+    // Processing instructions, declarations and CDATA run to their ends.
+    `<?php\n- a\n   \`\`\`text\n${block}`,
+    `<![CDATA[\n<summary>x</summary>\n]]>\n${block}`,
   ];
   for (const text of messages) {
     const web = marked.lexer(text).filter((t) => t.type === "code" && t.lang === "perch-ui").length;
@@ -177,7 +187,8 @@ test("on random messages of tricky lines, lifts the blocks marked finds, but for
   const pool = ["", "", "text", "- a", "1. a", "2. b", "-", "  \`\`\`text", "   \`\`\`text", "\`\`\`", "  \`\`\`", "\`\`\`js", block, block,
     "<div>", "</div>", "<b>x</b> y", "<!-- c -->", "<pre>", "</pre>", "# H", "#x", "---", "   foo", "  - b", "<= 5", "[d]: https://x",
     "    code", "> q", "~~~", "   ~~~", "<span>", "</span>", "<!--", "-->", "<p>", "<preview>", "* * *", "1) x", "+ y", " 1. d",
-    "Title", "1.", "- ", "  <div>", " <!-- x", "===", "> \`\`\`text", "<summary>x</summary>", "</script>"];
+    "Title", "1.", "- ", "  <div>", " <!-- x", "===", "> \`\`\`text", "<summary>x</summary>", "</script>",
+    "<Div>", "</DIV>", "<P>", "-\ttab", "10. ten", "<!DOCTYPE html>", "<?php", "?>", "<![CDATA[", "]]>"];
   let seed = 2463534242;
   const random = (n) => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; };
   let checked = 0;

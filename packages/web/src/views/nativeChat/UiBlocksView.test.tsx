@@ -81,6 +81,7 @@ it("keeps a wide table readable: each column has a least width and the block scr
   expect(block.className).toContain("overflow-x-auto");
   expect(block.className).not.toContain("overflow-hidden");
   expect(block.tabIndex, "a keyboard can reach and scroll it").toBe(0);
+  expect([block.getAttribute("role"), block.getAttribute("aria-label")]).toEqual(["region", "Table"]);
   // "Column 0" and "id": a share of 8 characters, so 4.8em of text; "Column 12" and "cell 12" are capped at 8 too.
   const cells = [...host.querySelectorAll<HTMLElement>("[role=columnheader], [role=cell]")];
   expect(cells).toHaveLength(40);
