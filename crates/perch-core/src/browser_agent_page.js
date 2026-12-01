@@ -394,7 +394,8 @@
     "for", "rel", "target", "lang", "dir", "tabindex", "width", "height", "colspan", "rowspan", "disabled", "checked",
     "selected", "readonly", "required", "autocomplete", "data-testid", "data-test", "data-cy",
     "data-inspector-relative-path", "data-inspector-line", "data-inspector-column", "data-v-inspector"]);
-  const SECRET_NAME = /token|secret|passw|auth|session|csrf|xsrf|nonce|api.?key|signature|credential|cookie/;
+  // A first pass only: the core's `secret_name` (browser_notes.rs) is the authority, with a longer word list.
+  const SECRET_NAME = /token|secret|passw|auth|session|csrf|xsrf|nonce|api.?key|signature|credential/;
 
   function noteAttributes(el) {
     const out = {};
