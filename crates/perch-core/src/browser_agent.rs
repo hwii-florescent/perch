@@ -345,7 +345,9 @@ pub fn web_address(url: &str) -> Option<String> {
         && !url
             .chars()
             .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-        && split_url(url).is_some_and(|(_, authority, _)| !authority.contains(['@', '%'])))
+        && split_url(url).is_some_and(|(_, authority, _)| {
+            authority.is_ascii() && !authority.contains(['@', '%'])
+        }))
     .then_some(())
     .and_then(|_| origin(url))
     .map(|_| url.to_string())
@@ -604,7 +606,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     request.url = match &body["url"] {
         Value::Null => None,
         Value::String(url) => Some(web_address(url).ok_or_else(|| {
-            bad("the address must be a web page: http:// or https:// with a host")
+            bad("the address must be a web page: http:// or https:// with a host (an international name in its xn-- form)")
         })?),
         _ => return Err(bad("the address is a string")),
     };
@@ -703,13 +705,41 @@ pub fn origin(url: &str) -> Option<String> {
     if scheme != "http" && scheme != "https" {
         return None;
     }
-    let host_port = host_port(authority);
-    let host = host_of(host_port);
-    if host.is_empty() {
+    let host_port = host_port(authority).to_ascii_lowercase();
+    if host_of(&host_port).is_empty() {
         return None;
     }
-    Some(format!("{scheme}://{}", host_port.to_ascii_lowercase()))
-        .filter(|origin| !origin.chars().any(|c| c.is_control() || c.is_whitespace()))
+    // Written as a URL parser writes it (WebKit's `origin`): no default or empty port, no leading zeros.
+    let (name, port) = match host_port.find(']') {
+        Some(end) if host_port.starts_with('[') => {
+            let rest = &host_port[end + 1..];
+            let port = if rest.is_empty() {
+                None
+            } else {
+                Some(rest.strip_prefix(':')?)
+            };
+            (&host_port[..=end], port)
+        }
+        _ => match host_port.split_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (host_port.as_str(), None),
+        },
+    };
+    let port = match port.filter(|port| !port.is_empty()) {
+        None => None,
+        Some(port) => {
+            let number: u16 = port
+                .parse()
+                .ok()
+                .filter(|_| port.bytes().all(|b| b.is_ascii_digit()))?;
+            (number != if scheme == "https" { 443 } else { 80 }).then_some(number)
+        }
+    };
+    let origin = match port {
+        Some(port) => format!("{scheme}://{name}:{port}"),
+        None => format!("{scheme}://{name}"),
+    };
+    Some(origin).filter(|origin| !origin.chars().any(|c| c.is_control() || c.is_whitespace()))
 }
 
 /// Whether `url` is a loopback page: `localhost`, `*.localhost`, `127.0.0.0/8` or `::1`, over http(s).
@@ -2201,8 +2231,28 @@ mod tests {
             "http://%6cocalhost/",
             "javascript:alert(1)",
             "http:///a",
+            "https://bücher.de/",
         ] {
             assert_eq!(web_address(url), None, "{url}");
+        }
+        // The origin asked about is the one WebKit's parser gives the page.
+        for (url, said) in [
+            ("https://Example.com:443/a", "https://example.com"),
+            ("http://example.com:80", "http://example.com"),
+            ("http://example.com:/", "http://example.com"),
+            ("http://localhost:03000/", "http://localhost:3000"),
+            ("https://example.com:80/", "https://example.com:80"),
+            ("http://[::1]:8080/", "http://[::1]:8080"),
+            ("http://[::1]/", "http://[::1]"),
+        ] {
+            assert_eq!(origin(url).as_deref(), Some(said), "{url}");
+        }
+        for url in [
+            "http://example.com:99999/",
+            "http://example.com:+1/",
+            "http://[::1]x/",
+        ] {
+            assert_eq!(origin(url), None, "{url}");
         }
     }
 

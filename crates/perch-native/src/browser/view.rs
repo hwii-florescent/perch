@@ -512,6 +512,7 @@ unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: CgRect, counts: Val
                     "url": url.unwrap_or_default(),
                     "foreign": counts["foreign"],
                     "secrets": counts["secrets"],
+                    "closed": counts["closed"],
                 })),
                 None => Err("no_picture".into()),
             });

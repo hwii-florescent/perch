@@ -424,7 +424,6 @@ impl Consents {
         for incarnation in ended {
             *inner.stops.entry(incarnation).or_default() += 1;
         }
-        let before = inner.runs.len();
         inner.runs.retain(|_, run| !hit(&run.session_id));
         let stopped: Vec<String> = inner
             .cards
@@ -441,9 +440,8 @@ impl Consents {
                 out.push(closed(&id, Outcome::Stopped));
             }
         }
-        if inner.runs.len() != before {
-            out.push(grants_message(&inner));
-        }
+        // Always, changed or not: a window takes the grants after its Stop as the core's answer to it.
+        out.push(grants_message(&inner));
         out
     }
 
@@ -451,20 +449,10 @@ impl Consents {
     /// exited or was relaunched loses everything it was given. What to broadcast.
     pub fn retain_runs(&self, live: &HashSet<String>) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
-        // A run that ended counts as stopped; its count may go (a count that changes, even to 0, stops its actions).
-        let ended: Vec<String> = inner
-            .runs
-            .keys()
-            .chain(inner.cards.values().map(|waiting| &waiting.incarnation))
-            .filter(|incarnation| !live.contains(*incarnation))
-            .cloned()
-            .collect();
-        for incarnation in ended {
-            *inner.stops.entry(incarnation).or_default() += 1;
-        }
+        // An ended run's count goes: nothing of it is sent again, as each send also checks that its token still works.
         inner
             .stops
-            .retain(|incarnation, count| live.contains(incarnation) || *count > 0);
+            .retain(|incarnation, _| live.contains(incarnation));
         let before = inner.runs.len();
         inner
             .runs
@@ -875,6 +863,17 @@ mod tests {
         assert!(
             consents.retain_runs(&HashSet::new()).is_empty(),
             "nothing changed, nothing told"
+        );
+        assert!(
+            consents.0.lock().unwrap().stops.is_empty(),
+            "ended runs' Stops are not kept"
+        );
+        assert!(
+            consents
+                .stop(Some("nobody"))
+                .iter()
+                .any(|m| matches!(m, ServerMessage::AgentConsentGrants { .. })),
+            "a Stop is always answered with the grants, which the window takes as the core's answer"
         );
     }
 

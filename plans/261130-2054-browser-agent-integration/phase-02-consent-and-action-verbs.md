@@ -116,6 +116,10 @@ reports what it changed.
 - **`back` and `forward`** ask about the history entry they go to, which the window reads from WebKit (`no_history`).
 - **Closed shadow roots:** a picture or PDF of a page that is not local that may show one is refused (`hidden_content`).
 - **Agent pages are not saved** in the window's state file, which an older client restores.
+- **A window's Stop holds commands** of those sessions only until the core's grants answer it: the core always answers
+  a Stop with the grants, behind every command it sent before, so a session allowed again runs its first command.
+- **Origins are written as WebKit writes them** (no default port); an international host is given in its `xn--` form.
+- **A key to a secret field** through the agent's focus is refused on a page that is not local, except Tab.
 - **Consent answers are reachable from disk (open):** `core.json` holds the local UI token, so an agent of the same
   user can answer its own card. A Keychain secret for the signed app or a code-signature check of the peer would
   close it; both need the owner (ARCHITECTURE, Who may answer a card).

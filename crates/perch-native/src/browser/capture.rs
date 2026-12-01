@@ -305,6 +305,7 @@ pub unsafe fn make_pdf(web: Retained<wry::WryWebView>, counts: Value, done: Done
                     "url": url,
                     "foreign": counts["foreign"],
                     "secrets": counts["secrets"],
+                    "closed": counts["closed"],
                 })),
                 Err(code) => Err(code.into()),
             });

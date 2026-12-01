@@ -1087,8 +1087,9 @@ sidebar's By status view. Grants end when the run's token is revoked (a 2 s swee
 on the agent bar's Stop (`agent.consent.revoke`, for every run that may use that page, whichever the bar names). The
 core checks the run's token, its Stops and its grants again right before each send (ahead of the sweep), so an action
 that waited for the person's quiet or for a card, an upload's included, is never sent after a Stop, and an approval
-given before a Stop never counts after it; `open` checks them again after its card. A window that saw a session
-stopped (its own Stop, or the session's grants gone) runs no command of that session still on its way (`stopped`).
+given before a Stop never counts after it; `open` checks them again after its card. A window that pressed Stop
+runs no command of those sessions still on its way (`stopped`) until the grants that answer it arrive: the core
+answers every Stop with the grants, behind each command it sent before, and checks every later one itself.
 An answer after a card's time is up grants nothing.
 The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. From the
 keyboard they are the shortcuts `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`, which the
@@ -1098,14 +1099,16 @@ older window only reads, and an action for its page answers `window_too_old`. Be
 `goto`, `back` and `forward` need a grant for the destination too (for `back` and `forward`, the entry in the
 window's own history, which `where` tells the core only; `no_history` when there is none, and the page must still be
 where it was asked about), and an agent's address is one every parser reads alike (no user name,
-backslash or escaped host; the page script also checks it goes to the origin consent was asked for). A ref names an
+backslash or escaped host, and an international host in its `xn--` form; its origin is written as WebKit's parser
+writes it, without a default port; the page script also checks it goes to the origin consent was asked for). A ref names an
 element listed in the run's own last snapshot of that document (`stale_ref`, `navigated`). A failure the window reports
 after it was handed the script says `mayHaveStarted: true`. The window refuses an action within 2 s of the person's own input to that page
 (`person_is_using_page`) and the core retries for up to 5 s. Actions, navigations included, run in `perch-agent`, which
 checks the address and origin in the same step; actions use the DOM's own events and say `synthetic: true` (a page that
 checks `isTrusted` may ignore them). Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
 (measured): `focus` and Tab move an agent focus kept in `perch-agent` with the events a real move fires, and `type` and
-`press` without a ref go to it. If a page's own script focuses something, at once or later, WebKit gives it the keyboard;
+`press` without a ref go to it; on a page that is not local, a secret field the agent's focus is on hears no key but
+Tab (`secret_field`). If a page's own script focuses something, at once or later, WebKit gives it the keyboard;
 a page an agent acted on keeps it only when the person gave it the keyboard since it last went without (a press in it,
 picking it, Enter in its bar; a scroll is use and gives nothing). Otherwise the key monitor hands a key meant for it to
 the window before AppKit delivers it, and the window takes the keyboard back on its next page event or frame.

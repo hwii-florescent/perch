@@ -38,7 +38,7 @@ pub(super) struct Consent {
     pub opened: HashMap<String, (String, String)>,
     /// Pages whose agent bar shows its earlier actions too.
     expanded: HashSet<String>,
-    /// Sessions this window saw stopped (its own Stop, or their grants gone): a command for one runs nothing.
+    /// Sessions this window stopped whose Stop the core has not answered yet: a command for one runs nothing.
     pub stopped: HashSet<String>,
 }
 
@@ -76,15 +76,10 @@ impl Consent {
                 before != self.cards.len()
             }
             ServerMessage::AgentConsentGrants { grants } => {
+                // The core answers every Stop with the grants, behind each command it sent before; a session they lack
+                // was stopped there, and a command for it from now on was checked against its grants.
                 let now: HashSet<&String> = grants.iter().map(|grant| &grant.session_id).collect();
-                for gone in self
-                    .grants
-                    .iter()
-                    .filter(|grant| !now.contains(&grant.session_id))
-                {
-                    self.stopped.insert(gone.session_id.clone());
-                }
-                self.stopped.retain(|session| !now.contains(session));
+                self.stopped.retain(|session| now.contains(session));
                 let changed = &self.grants != grants;
                 self.grants = grants.clone();
                 changed
@@ -119,6 +114,8 @@ impl Consent {
                 let had = !self.cards.is_empty() || !self.grants.is_empty();
                 self.cards.clear();
                 self.grants.clear();
+                // A new connection carries no command sent before.
+                self.stopped.clear();
                 had
             }
             _ => false,
@@ -635,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_whose_grants_went_is_stopped_here_until_granted_again() {
+    fn a_stop_holds_commands_here_until_the_core_answers_it_and_no_longer() {
         let mut consent = Consent::default();
         let grant = |session: &str| ConsentGrant {
             session_id: session.into(),
@@ -651,14 +648,26 @@ mod tests {
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![grant("s1"), grant("s2")],
         });
-        assert!(consent.stopped.is_empty(), "a grant is no sign of a Stop");
+        // Another window's Stop, or a run that ended: the core checks each send, nothing is held here.
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![grant("s2")],
         });
-        assert_eq!(consent.stopped, HashSet::from(["s1".to_string()]));
+        assert!(consent.stopped.is_empty());
+        // This window's Stop: held until the core's grants lack the session.
+        consent.stopped.insert("s2".into());
         consent.apply(&ServerMessage::AgentConsentGrants {
-            grants: vec![grant("s1"), grant("s2")],
+            grants: vec![grant("s2")],
         });
-        assert!(consent.stopped.is_empty(), "granted again");
+        assert!(
+            consent.stopped.contains("s2"),
+            "grants told before the core saw the Stop"
+        );
+        consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
+        assert!(consent.stopped.is_empty(), "the core's answer to the Stop");
+        // Allowed again: its first command may come before the new grants, and runs.
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![grant("s2")],
+        });
+        assert!(consent.stopped.is_empty());
     }
 }

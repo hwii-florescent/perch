@@ -1176,9 +1176,10 @@ async fn settle(
     let grants = ctx.consent.table.grants(&identity.incarnation);
     if !consent::covers(&grants, &now.url) {
         let origin = rules::origin(&now.url).unwrap_or_else(|| "a page with no address".into());
+        // Only what happened: a Stop while the page settled moved nothing.
         let effects = rules::Effects {
-            address: Some((before.url.clone(), origin)),
-            new_document: true,
+            address: (now.url != before.url).then(|| (before.url.clone(), origin)),
+            new_document: now.doc != before.doc,
             ..rules::Effects::default()
         };
         return (Some(now), effects);
@@ -2227,6 +2228,33 @@ mod tests {
             .filter(|f| f["verb"] == "click")
             .count();
         assert_eq!(clicks, 1, "nothing was sent after Stop");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_while_the_page_settles_reports_no_move_that_did_not_happen() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let fxs = fx.clone();
+        window(fx.registry.clone(), sent, move |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+            _ => {
+                fxs.consent.table.stop(Some("s1"));
+                Ok(
+                    json!({ "ok": true, "synthetic": true, "before": place("d1", "http://localhost:3000/", "Form") }),
+                )
+            }
+        });
+        let text = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for wrong in ["The address changed", "A new document loaded"] {
+            assert!(!text.contains(wrong), "{wrong}: {text}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

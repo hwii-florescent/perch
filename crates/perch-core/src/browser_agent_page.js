@@ -397,8 +397,15 @@
         const custom = el.localName.includes("-");
         const view = el.ownerDocument.defaultView;
         const shown = Array.from(el.children).filter((c) => view.getComputedStyle(c).display !== "none");
-        const emptied = HOSTS.includes(el.localName) && shown.length > 0 &&
-          shown.every((c) => c.getClientRects().length === 0);
+        // A `display: contents` child draws no box of its own, but what it holds does.
+        const draws = (c) => {
+          if (c.getClientRects().length > 0) return true;
+          if (view.getComputedStyle(c).display !== "contents") return false;
+          const range = c.ownerDocument.createRange();
+          range.selectNodeContents(c);
+          return range.getClientRects().length > 0;
+        };
+        const emptied = HOSTS.includes(el.localName) && shown.length > 0 && !shown.some(draws);
         if (!custom && !emptied) continue;
         const b = el.getBoundingClientRect();
         if (b.width < 1 || b.height < 1 || view.getComputedStyle(el).visibility !== "visible") continue;
@@ -569,22 +576,25 @@
         const mods = { shiftKey: parts.includes("Shift"), ctrlKey: parts.includes("Control"), altKey: parts.includes("Alt"),
           metaKey: parts.includes("Meta") };
         const node = target || document.body;
+        const plain = !mods.ctrlKey && !mods.metaKey && !mods.altKey;
+        // On a page that is not local, a secret field hears no key but Tab, which only moves on.
+        if (secret(node) && !request.secretOk && !(plain && name === "Tab")) return refuse("secret_field");
         let emulated;
         if (key(node, "keydown", name, mods)) {
-          const plain = !mods.ctrlKey && !mods.metaKey && !mods.altKey;
           if (plain && name === "Enter" && node.localName === "input" && node.form) {
             node.form.requestSubmit(); emulated = "submit";
           } else if (plain && (name === "Enter" || name === " ") && ["button", "a", "summary"].includes(node.localName)) {
             node.click(); emulated = "click";
           } else if (plain && name === "Tab") {
             const all = focusable();
-            const next = all[(all.indexOf(node) + (mods.shiftKey ? all.length - 1 : 1)) % all.length];
+            const at = all.indexOf(node);
+            const next = at < 0 ? all[mods.shiftKey ? all.length - 1 : 0]
+              : all[(at + (mods.shiftKey ? all.length - 1 : 1)) % all.length];
             if (next) { moveFocus(next); emulated = "focus"; }
-          } else if (plain && name === "Backspace" && editable(node) && !node.isContentEditable && node.value &&
-              !(secret(node) && !request.secretOk)) {
+          } else if (plain && name === "Backspace" && editable(node) && !node.isContentEditable && node.value) {
             setValue(node, node.value.slice(0, -1)); fire(node, "input", { inputType: "deleteContentBackward" });
             emulated = "delete";
-          } else if (plain && [...name].length === 1 && editable(node) && !(secret(node) && !request.secretOk)) {
+          } else if (plain && [...name].length === 1 && editable(node)) {
             insert(node, name); emulated = "insert";
           }
         }

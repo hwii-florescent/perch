@@ -459,8 +459,8 @@ Browser pages
     that would show a frame from another site (needs_consent), or a card, one-time-code or shown
     password field (secret_field), is refused: picture an element outside it. On a site that is not local, a picture
     or pdf that may show what Perch cannot look into (a closed shadow root) is refused (hidden_content).
-    You may type into a
-    password or one-time-code field only on a local page.
+    You may type or press a key
+    (but Tab) in a password or one-time-code field only on a local page.
   - Actions use the page's own DOM events (synthetic: a page that checks isTrusted may ignore
     them) and never take the person's keyboard. Within 2 seconds of the person's own input to the
     page an action waits, then answers person_is_using_page. Pass --expect-url with the address you
@@ -469,9 +469,10 @@ Browser pages
     Perch waits up to a second and says what changed: address, title, a new document, downloads,
     new console errors, and the lines of your last snapshot that changed. A click on a file field
     is refused (file_chooser): use upload. Pages you open keep none of the person's logins.
-    focus and Tab move your own focus in the page (type and press without --element go to it), not
+    focus and Tab move your own focus in the page (type and press without a ref go to it), not
     the page's. An older Perch window cannot act (window_too_old); open needs a window (no_window).
-    An address is plain http(s): no user name, backslash or escaped host. back and forward ask about
+    An address is plain http(s): no user name, backslash or escaped host, and an
+    international host in its xn-- form. back and forward ask about
     the site they would go to, as goto does (no_history when there is none).
   - A ref (e12) names one element of one document, from your own last snapshot of the page. It
     stays the same while the element exists; one that is gone (or with no snapshot of yours yet)

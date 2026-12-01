@@ -2,7 +2,7 @@
 
 pi failed: "Codex error: The usage limit has been reached". The fallback reviewer was Claude's `code-review` skill at high effort on main...HEAD (common.md step 4).
 
-Verdict: REQUEST_CHANGES (3 important, 5 nits). Not fixed: the usage limit cut the session short.
+Verdict: REQUEST_CHANGES (3 important, 5 nits). All 8 were fixed after the review, each with a test, in the commit after this report. Finding 3 was narrower than stated: a ref to a secret field is already refused when the ref is looked up, so the gap was a key sent to the agent's focus once it sat on a secret field. The WebKit probe written for finding 5 also found that shot and PDF replies dropped the `closed` count, so the core would have refused every picture and PDF of a page that is not local; that is fixed too.
 
 ## Important
 
