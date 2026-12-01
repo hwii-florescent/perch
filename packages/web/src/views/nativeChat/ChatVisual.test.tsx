@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { NativeUiVisual } from "@perch/shared";
 import { VisualRow, visualBox } from "../../stock-ui/chat/Attachments";
-import { ChatVisual } from "./ChatVisual";
+import { ChatVisual, RETRY_MS } from "./ChatVisual";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -27,6 +27,20 @@ it("draws one lazy <img> of the core's copy, with the title as its text and no s
   expect(image.getAttribute("loading")).toBe("lazy");
   expect(image.hasAttribute("srcset")).toBe(false);
   expect(host.querySelector("by")).toBeNull();
+});
+
+it("says a picture that failed to load is unavailable, then asks for it again", () => {
+  vi.useFakeTimers();
+  try {
+    act(() => root.render(<ChatVisual visual={chart} />));
+    act(() => { host.querySelector("img")!.dispatchEvent(new Event("error")); });
+    expect(host.querySelector("[data-testid=chat-visual-missing]")).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(RETRY_MS); });
+    expect(host.querySelector("[data-testid=chat-visual-missing]")).toBeNull();
+    expect(host.querySelector("img")?.getAttribute("src")).toBe(`${window.location.origin}/visual?id=v%201&attempt=1`);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("bounds the row, opens the picture full size on a press, and Escape closes it", () => {
