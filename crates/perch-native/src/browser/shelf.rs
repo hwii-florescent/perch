@@ -1,9 +1,24 @@
 //! The downloads shelf (`everyday.rs`): what each download a page started says, kept with the workspace of that page,
 //! newest first, at most [`RECENT`] (the oldest finished go first). The Tauri app shares this file with `webkit.rs`
-//! (`perch-desktop/src/browser.rs` includes both by path): it needs only std and serde.
+//! (`perch-desktop/src/everyday.rs` includes both by path): it needs only std and serde.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+
+/// The folder downloads go to: the person's Downloads.
+pub fn downloads() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Downloads"))
+}
+
+/// Whether a download may be written to `dest`: a plain file name directly in `folder` (wry joins the site's
+/// suggested name, which could carry `..`).
+pub fn download_allowed(dest: &Path, folder: &Path) -> bool {
+    dest.parent() == Some(folder)
+        && dest
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| !n.is_empty() && n != ".." && !n.starts_with('.'))
+}
 
 /// Downloads a shelf keeps.
 pub const RECENT: usize = 20;
@@ -121,8 +136,11 @@ impl Shelf {
             DownloadNews::Done { quarantined, .. } => {
                 download.state = DownloadState::Done;
                 download.quarantined = quarantined;
-                if download.total >= 0 {
-                    download.received = download.total;
+                // What was written: a small file can finish before any progress is heard.
+                download.received = std::fs::metadata(&download.path)
+                    .map_or(download.total.max(download.received), |m| m.len() as i64);
+                if download.total < 0 {
+                    download.total = download.received;
                 }
             }
             DownloadNews::Failed { reason, .. } => {
@@ -180,5 +198,20 @@ impl Shelf {
 
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downloads_stay_directly_in_the_folder() {
+        let folder = Path::new("/Users/x/Downloads");
+        assert!(download_allowed(&folder.join("report (1).pdf"), folder));
+        assert!(!download_allowed(&folder.join("../evil.sh"), folder));
+        assert!(!download_allowed(&folder.join("sub/file"), folder));
+        assert!(!download_allowed(&folder.join(".zshrc"), folder));
+        assert!(!download_allowed(Path::new("/tmp/file"), folder));
     }
 }

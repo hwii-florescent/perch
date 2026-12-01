@@ -12,6 +12,7 @@
 //! runs on the main thread (GPUI's), where wry and AppKit require it.
 
 use super::everyday::POPUP_DEPTH;
+use super::shelf::{download_allowed, downloads};
 use super::{navigable, Action, Frame, PageEvent, PageFactory, PageView};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
@@ -24,7 +25,7 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -103,21 +104,6 @@ fn rect(frame: Frame) -> wry::Rect {
         position: LogicalPosition::new(frame.x as f64, frame.y as f64).into(),
         size: LogicalSize::new(frame.width as f64, frame.height as f64).into(),
     }
-}
-
-/// The folder downloads go to: the person's Downloads.
-fn downloads() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Downloads"))
-}
-
-/// Whether a download may be written to `dest`: a plain file name directly in `folder` (wry joins the site's
-/// suggested name, which could carry `..`).
-pub(super) fn download_allowed(dest: &Path, folder: &Path) -> bool {
-    dest.parent() == Some(folder)
-        && dest
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| !n.is_empty() && n != ".." && !n.starts_with('.'))
 }
 
 /// Which navigations a page (or a frame in it) may make: the web and a blank or inline frame. A local file
@@ -1042,16 +1028,6 @@ mod tests {
             counted_alike(made, Err("engine_error".into())).unwrap_err(),
             "engine_error"
         );
-    }
-
-    #[test]
-    fn downloads_stay_directly_in_the_folder() {
-        let folder = Path::new("/Users/x/Downloads");
-        assert!(download_allowed(&folder.join("report (1).pdf"), folder));
-        assert!(!download_allowed(&folder.join("../evil.sh"), folder));
-        assert!(!download_allowed(&folder.join("sub/file"), folder));
-        assert!(!download_allowed(&folder.join(".zshrc"), folder));
-        assert!(!download_allowed(Path::new("/tmp/file"), folder));
     }
 
     #[test]

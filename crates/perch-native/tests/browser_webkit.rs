@@ -6,7 +6,9 @@
 //! picks the element under a press with its details and picture, a press beside the page takes the keyboard back, and
 //! closing the last page ends its WebContent process. The fixture's console, requests and PDF are read as agents read
 //! them (its error, its 404 with the token redacted and no headers, the main document's status and a failed load).
-//! Prints the helpers' pids and footprints.
+//! Everyday browsing: a popup becomes a tab of its opener's workspace, keeps `window.opener` and may close itself; a
+//! refused load is shown as a failure and the next load clears it; a download lands in Downloads (under a `HOME` of
+//! the probe's own) with the quarantine attribute. Prints the helpers' pids and footprints.
 //!
 //! Starts WebKit, so it runs only with `PERCH_WEBKIT_PROBE=1` (macOS); otherwise it says so and passes. Events are
 //! built in this process and given to the app (`-[NSApplication sendEvent:]`); nothing is posted to the screen.
@@ -129,6 +131,15 @@ mod probe {
                     .nth(1)
                     .unwrap_or("/")
                     .to_string();
+                if path.starts_with("/file.bin") {
+                    let body = "perch probe download";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"probe.bin\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    continue;
+                }
                 let (status, body) = if path.starts_with("/form") {
                     ("200 OK", FORM.replace("PORT", &port.to_string()))
                 } else if path.starts_with("/frame") {
@@ -137,6 +148,10 @@ mod probe {
                     ("404 Not Found", "<title>Missing</title>missing".to_string())
                 } else if path.starts_with("/flood") {
                     ("200 OK", FLOOD.to_string())
+                } else if path.starts_with("/opener") {
+                    ("200 OK", OPENER.to_string())
+                } else if path.starts_with("/popup") {
+                    ("200 OK", POPUP.to_string())
                 } else {
                     ("200 OK", PROBE.to_string())
                 };
@@ -153,6 +168,15 @@ mod probe {
     const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key);\
         for (const t of ['mousemove', 'mousedown', 'mouseup', 'click', 'pointermove', 'pointerdown', 'pointerup', 'mouseover'])\
         addEventListener(t, () => document.title = 'mouse ' + t, true)</script>";
+
+    /// A page that opens a popup as it loads and says what the popup told it.
+    const OPENER: &str = "<title>Opener</title><script>addEventListener('message', e => document.title = 'Opener heard ' + e.data);\
+        onload = () => window.open('/popup', '_blank')</script>";
+
+    /// The popup: it answers its opener through `window.opener`, then closes itself.
+    const POPUP: &str =
+        "<title>Popup</title><script>if (window.opener) window.opener.postMessage('popup', '*');\
+        setTimeout(() => window.close(), 300)</script>";
 
     /// A page that floods its console: one message with a Proxy of an Error whose handler counts every trap looked up
     /// (the title says how many were, and whether this WebKit has `Error.isError`), a real Error and a DOMException,
@@ -246,6 +270,10 @@ mod probe {
     }
 
     pub fn run() {
+        // Downloads go to $HOME/Downloads: this probe's own, never the person's.
+        let home = std::env::temp_dir().join(format!("perch-webkit-probe-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("Downloads")).unwrap();
+        std::env::set_var("HOME", &home);
         let port = serve();
         let url = format!("http://127.0.0.1:{port}/");
         let form = format!("http://127.0.0.1:{port}/form");
@@ -727,6 +755,122 @@ mod probe {
                             "closing the fixture leaves no view",
                             pages.borrow().live_views() == 0,
                         );
+                        handle
+                            .update(cx, |host, _, _| host.key = "page".into())
+                            .unwrap();
+                    }
+
+                    // Everyday browsing on a page of workspace w2.
+                    {
+                        println!("browser_webkit: everyday browsing");
+                        let opener = format!("http://127.0.0.1:{port}/opener");
+                        let key = format!("w2\n\0browser\n{opener}");
+                        pages.borrow_mut().ensure(&key, &opener);
+                        handle
+                            .update(cx, |host, _, _| host.key = key.clone())
+                            .unwrap();
+                        redraw(cx, false);
+                        // As the window does (`browser_everyday.rs`): a popup is adopted, and closes when it asks.
+                        let (mut popup, mut closed) = (None::<String>, false);
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !(closed && pages.borrow().meta(&key).title == "Opener heard popup")
+                            && Instant::now() < deadline
+                        {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                match event {
+                                    PageEvent::Popup { key: made, url } => {
+                                        popup = pages.borrow_mut().adopt_popup(&k, &made, &url);
+                                    }
+                                    PageEvent::Closed => closed |= popup.as_deref() == Some(k.as_str()),
+                                    other => pages.borrow_mut().on_event(&k, other),
+                                }
+                            }
+                            pause(50).await;
+                        }
+                        let popup = popup.unwrap_or_default();
+                        check(
+                            "a popup becomes a tab of its opener's workspace",
+                            popup.starts_with("w2\n\0browser\nblank:popup-")
+                                && pages.borrow().is_popup(&popup),
+                        );
+                        check(
+                            "the popup keeps window.opener (its opener heard it)",
+                            pages.borrow().meta(&key).title == "Opener heard popup",
+                        );
+                        check("the popup's window.close() is heard as its tab's", closed);
+                        pages.borrow_mut().close(&popup);
+
+                        // A port nothing listens on (WebKit refuses to try port 1 itself).
+                        let closed_port = std::net::TcpListener::bind("127.0.0.1:0")
+                            .and_then(|l| l.local_addr())
+                            .unwrap()
+                            .port();
+                        let refused = format!("http://127.0.0.1:{closed_port}/refused");
+                        let refused = refused.as_str();
+                        pages.borrow_mut().go(&key, refused);
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while pages.borrow().failure(&key).is_none() && Instant::now() < deadline {
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(50).await;
+                        }
+                        let failure = pages.borrow().failure(&key).cloned();
+                        println!("browser_webkit: refused load: {failure:?}");
+                        check(
+                            "a refused load is a failure with its address and a reason",
+                            failure.is_some_and(|f| f.url == refused && !f.reason.is_empty()),
+                        );
+
+                        // A download is a load that starts (clearing the failure) and is no failure itself.
+                        pages
+                            .borrow_mut()
+                            .go(&key, &format!("http://127.0.0.1:{port}/file.bin"));
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        let done = |pages: &Shared| {
+                            pages.borrow().downloads(Some("w2")).first().is_some_and(|d| {
+                                d.state != perch_native::browser::everyday::DownloadState::Active
+                            })
+                        };
+                        while !done(&pages) && Instant::now() < deadline {
+                            pages.borrow_mut().poll_downloads();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(50).await;
+                        }
+                        pause(300).await;
+                        while let Ok((k, event)) = rx.try_recv() {
+                            pages.borrow_mut().on_event(&k, event);
+                        }
+                        let shelf: Vec<_> = pages.borrow().downloads(Some("w2")).into_iter().cloned().collect();
+                        println!("browser_webkit: shelf {shelf:?}");
+                        let file = home.join("Downloads/probe.bin");
+                        let quarantine = std::process::Command::new("xattr")
+                            .args(["-p", "com.apple.quarantine"])
+                            .arg(&file)
+                            .output()
+                            .is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
+                        check(
+                            "a download lands in Downloads under its name, done",
+                            shelf.len() == 1
+                                && shelf[0].path == file
+                                && shelf[0].state == perch_native::browser::everyday::DownloadState::Done
+                                && shelf[0].received == 20
+                                && std::fs::read_to_string(&file).is_ok_and(|s| s == "perch probe download"),
+                        );
+                        check(
+                            "it carries the quarantine attribute",
+                            quarantine && shelf[0].quarantined,
+                        );
+                        check(
+                            "the download cleared the failure and is none itself",
+                            pages.borrow().failure(&key).is_none(),
+                        );
+                        pages.borrow_mut().close(&key);
+                        check("closing the opener leaves no view", pages.borrow().live_views() == 0);
+                        let _ = std::fs::remove_dir_all(&home);
                         handle
                             .update(cx, |host, _, _| host.key = "page".into())
                             .unwrap();

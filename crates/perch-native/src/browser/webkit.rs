@@ -639,23 +639,32 @@ pub unsafe fn one_of_each_script(web: *mut AnyObject) {
         let Some(controller) = controller else { return };
         let scripts: Option<Retained<AnyObject>> = msg_send![&*controller, userScripts];
         let Some(scripts) = scripts else { return };
-        let scripts: Retained<AnyObject> = msg_send![&*scripts, copy];
+        // The scripts themselves, held: `userScripts` (and its copy) is the controller's own list, which
+        // removeAllUserScripts empties.
         let count: usize = msg_send![&*scripts, count];
-        let sources: Vec<String> = (0..count)
-            .map(|i| {
-                let script: *mut AnyObject = msg_send![&*scripts, objectAtIndex: i];
-                text(msg_send![script, source]).unwrap_or_default()
+        let all: Vec<(Retained<AnyObject>, String)> = (0..count)
+            .filter_map(|i| {
+                let script: Option<Retained<AnyObject>> = msg_send![&*scripts, objectAtIndex: i];
+                script.map(|s| {
+                    let source = text(msg_send![&*s, source]).unwrap_or_default();
+                    (s, source)
+                })
             })
             .collect();
-        if sources.iter().collect::<HashSet<_>>().len() == count {
+        if all
+            .iter()
+            .map(|(_, source)| source)
+            .collect::<HashSet<_>>()
+            .len()
+            == all.len()
+        {
             return;
         }
         let _: () = msg_send![&*controller, removeAllUserScripts];
         let mut seen = HashSet::new();
-        for (i, source) in sources.iter().enumerate() {
+        for (script, source) in &all {
             if seen.insert(source) {
-                let script: *mut AnyObject = msg_send![&*scripts, objectAtIndex: i];
-                let _: () = msg_send![&*controller, addUserScript: script];
+                let _: () = msg_send![&*controller, addUserScript: &**script];
             }
         }
     }
