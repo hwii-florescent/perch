@@ -145,7 +145,7 @@ fn spawn_git_diff(
     include_untracked: bool,
     ignore_whitespace: bool,
     context_lines: Option<u32>,
-    path: Option<String>,
+    (path, old_path): (Option<String>, Option<String>),
 ) {
     let app = state.app.clone();
     let out_tx = state.out_tx.clone();
@@ -161,11 +161,13 @@ fn spawn_git_diff(
             ignore_whitespace,
             context_lines: context_lines.unwrap_or(3),
             path,
+            old_path,
         };
         match app.git.diff(&workspace_target, options).await {
             Ok(diff) => {
                 let mut source_revisions = BTreeMap::new();
-                for file in &diff.files {
+                // A file listed without its patch has its revisions read when its patch is.
+                for file in diff.files.iter().filter(|file| !file.deferred && !file.too_large) {
                     if let Some(path) = file.old_path.as_deref() {
                         if let Ok(source) = app
                             .git
@@ -186,8 +188,14 @@ fn spawn_git_diff(
                     }
                 }
                 let source_revisions = (!source_revisions.is_empty()).then_some(source_revisions);
-                let source_revision = source_revisions.as_ref().map(|revisions| {
-                    let encoded = serde_json::to_vec(revisions).unwrap_or_default();
+                // A comparison listed without patches still has a revision: its list's.
+                let listed = diff.files.iter().any(|file| file.deferred);
+                let source_revision = match (&source_revisions, listed) {
+                    (Some(revisions), _) => serde_json::to_vec(revisions).ok(),
+                    (None, true) => serde_json::to_vec(&diff.files).ok(),
+                    (None, false) => None,
+                }
+                .map(|encoded| {
                     let digest = Sha256::digest(encoded);
                     digest.iter().map(|byte| format!("{byte:02x}")).collect()
                 });
@@ -611,7 +619,7 @@ pub(super) fn handle_git_diff(
     include_untracked: bool,
     ignore_whitespace: bool,
     context_lines: Option<u32>,
-    path: Option<String>,
+    (path, old_path): (Option<String>, Option<String>),
 ) {
     if route_git_review_request(state, host_id.as_deref(), &request_id, raw_text) {
         return;
@@ -624,7 +632,7 @@ pub(super) fn handle_git_diff(
         include_untracked,
         ignore_whitespace,
         context_lines,
-        path,
+        (path, old_path),
     );
 }
 
@@ -715,4 +723,67 @@ pub(super) fn handle_git_commit(
         return;
     }
     spawn_git_commit(state, request_id, workspace_id, preview_id, message);
+}
+
+
+/// Largest picture side the review reads (`GET git-blob`): past it the picture is not shown.
+const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+
+/// `GET {base}git-blob?workspaceId=&target=&path=&side=`: one side (`old` or `new`) of a changed picture in a
+/// comparison (`target`, the `DiffTarget` as JSON), read where the review reads that side's text. Only PNG, JPEG,
+/// GIF, WebP and SVG are served, with the workspace-file headers (`fs::content_response`: CSP sandbox, nosniff,
+/// same-origin), so an SVG never runs as the app. A remote workspace's pictures are not read (501).
+// ponytail: local workspaces only; a remote one needs the hub to relay this read as it relays `workspace-file`.
+pub(super) async fn blob_content(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> axum::response::Response {
+    if let Err(status) = super::authorize_request(&app, &peer, &headers, &params) {
+        return (status, "device access denied").into_response();
+    }
+    let (Some(workspace_id), Some(path), Some(side), Some(target)) = (
+        params.get("workspaceId"),
+        params.get("path"),
+        params.get("side"),
+        params.get("target"),
+    ) else {
+        return (StatusCode::BAD_REQUEST, "workspaceId, target, path and side are required")
+            .into_response();
+    };
+    let Some(media_type) = source_control::image_type(path) else {
+        return (StatusCode::UNSUPPORTED_MEDIA_TYPE, "not a picture the review shows").into_response();
+    };
+    if !matches!(side.as_str(), "old" | "new") {
+        return (StatusCode::BAD_REQUEST, "side is old or new").into_response();
+    }
+    let Ok(diff_target) = serde_json::from_str::<source_control::DiffTarget>(target) else {
+        return (StatusCode::BAD_REQUEST, "target is not a comparison").into_response();
+    };
+    if !matches!(crate::hub::workspace::split(workspace_id), Ok(None)) {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            "Pictures of a remote workspace's changes are not shown yet",
+        )
+            .into_response();
+    }
+    let workspace = match git_workspace_target(&app, workspace_id) {
+        Ok(workspace) => workspace,
+        Err(_) => return (StatusCode::NOT_FOUND, "no such local workspace").into_response(),
+    };
+    match app
+        .git
+        .side_bytes(&workspace, &diff_target, path, side, MAX_BLOB_BYTES)
+        .await
+    {
+        Ok(bytes) => {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            super::fs::content_response(Some(media_type), name, false, None, bytes.len() as u64)
+                .body(axum::body::Body::from(bytes))
+                .unwrap()
+        }
+        Err(GitError::OutputLimit) => (StatusCode::PAYLOAD_TOO_LARGE, "too large to show").into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "this side of the file could not be read").into_response(),
+    }
 }

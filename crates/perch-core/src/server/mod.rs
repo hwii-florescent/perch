@@ -1105,6 +1105,7 @@ pub async fn run(
             post(mods::data).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
         .route(&format!("{base_path}workspace-file"), get(fs::file_content))
+        .route(&format!("{base_path}git-blob"), get(git::blob_content))
         .with_state(state);
 
     if options.web_dist_dir.is_dir() {

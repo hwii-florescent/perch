@@ -588,37 +588,60 @@ impl GitService {
         if options.ignore_whitespace {
             args.push(OsString::from("--ignore-all-space"));
         }
+        // What is compared, shared by the patch and the file list.
+        let mut compared = Vec::new();
         match &options.target {
             DiffTarget::WorkingTree => {}
-            DiffTarget::Staged => args.push(OsString::from("--cached")),
-            DiffTarget::Head => args.push(OsString::from("HEAD")),
+            DiffTarget::Staged => compared.push(OsString::from("--cached")),
+            DiffTarget::Head => compared.push(OsString::from("HEAD")),
             DiffTarget::Compare { base, head } => {
                 validate_ref(base)?;
-                args.push(OsString::from(base));
+                compared.push(OsString::from(base));
                 if let Some(head) = head {
                     validate_ref(head)?;
-                    args.push(OsString::from(head));
+                    compared.push(OsString::from(head));
                 }
             }
         }
-        args.push(OsString::from("--"));
         let path_filter = if let Some(path) = options.path.as_deref() {
             Some(target.authorize_path(path)?)
         } else {
             None
         };
-        if let Some(path) = &path_filter {
-            args.push(path.as_os_str().to_os_string());
-        }
+        // A rename asked for alone names both of its paths, so Git still pairs them.
+        let old_filter = match (&path_filter, options.old_path.as_deref()) {
+            (Some(_), Some(old)) => Some(target.authorize_path(old)?),
+            _ => None,
+        };
+        let pathspec: Vec<OsString> = path_filter
+            .iter()
+            .chain(old_filter.iter())
+            .map(|path| path.as_os_str().to_os_string())
+            .collect();
+        args.extend(compared.iter().cloned());
+        args.push(OsString::from("--"));
+        args.extend(pathspec.iter().cloned());
 
         let output = self.run(target.root(), &args, None).await?;
-        if output.truncated {
-            return Err(GitError::OutputLimit);
-        }
-        if output.code != Some(0) {
+        // Past the bound a comparison never fails whole: its file list (small) is read instead. Each file's patch is
+        // then asked for alone as it comes into view; one still past the bound alone is listed as too large.
+        let listed_only = output.truncated;
+        if !listed_only && output.code != Some(0) {
             return Err(command_failed(&args, &output));
         }
-        let mut files = parse_unified_diff(&output.stdout)?;
+        let mut files = if listed_only {
+            let mut files = self.list_changes(target, &compared, &pathspec).await?;
+            for file in files.iter_mut().filter(|file| !file.is_binary) {
+                if path_filter.is_some() {
+                    file.too_large = true;
+                } else {
+                    file.deferred = true;
+                }
+            }
+            files
+        } else {
+            parse_unified_diff(&output.stdout)?
+        };
         // Untracked files are a *working-tree* fact. Synthesizing them into a
         // comparison that names both of its endpoints (`Staged`, or a compare
         // with an explicit head) would attribute whatever is lying around the
@@ -645,12 +668,21 @@ impl GitService {
                 {
                     continue;
                 }
-                if let Some(file) = synthetic_untracked_diff(
-                    target,
-                    &entry.path,
-                    self.config.max_file_bytes,
-                    options.context_lines,
-                )? {
+                // A comparison too large to read whole reads no untracked file either: each is read when shown.
+                let synthesized = if listed_only && path_filter.is_none() {
+                    let mut file =
+                        DiffFile::listed(None, Some(entry.path.clone()), DiffFileStatus::Added);
+                    file.deferred = true;
+                    Some(file)
+                } else {
+                    synthetic_untracked_diff(
+                        target,
+                        &entry.path,
+                        self.config.max_file_bytes,
+                        options.context_lines,
+                    )?
+                };
+                if let Some(file) = synthesized {
                     // A base that is a content commit already carries this
                     // path, and because it is untracked *now* Git reports it
                     // as deleted — a file sitting on disk, claimed removed,
@@ -683,6 +715,7 @@ impl GitService {
                         .unwrap_or_default(),
                 )
         });
+        self.fill_sizes(target, &options.target, &mut files).await;
         let hunk_count = files.iter().map(|file| file.hunks.len()).sum();
         Ok(GitDiff {
             workspace_id: target.workspace_id.clone(),
@@ -691,6 +724,136 @@ impl GitService {
             hunk_count,
             truncated: false,
         })
+    }
+
+    /// The files `compared` changes (`git diff`'s arguments that name the sides), limited to `pathspec`, without
+    /// their patches: `--name-status` for what happened to each, `--numstat` for which are binary. Both stay small
+    /// however large the patch is.
+    async fn list_changes(
+        &self,
+        target: &WorkspaceTarget,
+        compared: &[OsString],
+        pathspec: &[OsString],
+    ) -> Result<Vec<DiffFile>, GitError> {
+        let read = |format: &'static str| {
+            let mut args: Vec<OsString> = [
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--find-renames",
+                format,
+                "-z",
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+            args.extend(compared.iter().cloned());
+            args.push(OsString::from("--"));
+            args.extend(pathspec.iter().cloned());
+            async move {
+                let output = self.run(target.root(), &args, None).await?;
+                if output.truncated {
+                    return Err(GitError::OutputLimit);
+                }
+                if output.code != Some(0) {
+                    return Err(command_failed(&args, &output));
+                }
+                Ok(output.stdout)
+            }
+        };
+        let mut files = parse_name_status_z(&read("--name-status").await?)?;
+        let binary = parse_numstat_binary_z(&read("--numstat").await?)?;
+        for file in &mut files {
+            if binary.contains(file.path()) {
+                file.is_binary = true;
+                file.status = DiffFileStatus::Binary;
+            }
+        }
+        Ok(files)
+    }
+
+    /// Fills in the size of each side of every binary or image file in `files`.
+    // ponytail: one `git cat-file -s` per side; a `--batch-check` over all of them would be one process.
+    async fn fill_sizes(&self, target: &WorkspaceTarget, diff_target: &DiffTarget, files: &mut [DiffFile]) {
+        for file in files
+            .iter_mut()
+            .filter(|file| file.is_binary || image_type(file.path()).is_some())
+        {
+            if let Some(path) = file.old_path.clone() {
+                file.old_size = self.side_size(target, diff_target, &path, "old").await;
+            }
+            if let Some(path) = file.new_path.clone() {
+                file.new_size = self.side_size(target, diff_target, &path, "new").await;
+            }
+        }
+    }
+
+    /// The size in bytes of `path` on `side` (`old` or `new`) of `diff_target`, read where `review_source` reads it.
+    async fn side_size(
+        &self,
+        target: &WorkspaceTarget,
+        diff_target: &DiffTarget,
+        path: &str,
+        side: &str,
+    ) -> Option<u64> {
+        let relative = target.authorize_path(path).ok()?;
+        let object = match source_location(diff_target, side)? {
+            ReviewSourceLocation::Worktree => {
+                let metadata = fs::symlink_metadata(target.root.join(&relative)).ok()?;
+                return (!metadata.is_dir()).then_some(metadata.len());
+            }
+            ReviewSourceLocation::Index => format!(":{}", relative.display()),
+            ReviewSourceLocation::Reference(reference) => {
+                validate_ref(reference).ok()?;
+                format!("{reference}:{}", relative.display())
+            }
+        };
+        self.optional_text(target, &["cat-file", "-s", &object])
+            .await?
+            .parse()
+            .ok()
+    }
+
+    /// The bytes of `path` on `side` (`old` or `new`) of `diff_target`, at most `limit` (else `OutputLimit`): what
+    /// the review shows of a picture's two sides.
+    pub async fn side_bytes(
+        &self,
+        target: &WorkspaceTarget,
+        diff_target: &DiffTarget,
+        path: &str,
+        side: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>, GitError> {
+        let relative = target.authorize_path(path)?;
+        let location = source_location(diff_target, side)
+            .ok_or_else(|| GitError::InvalidPath("invalid review side".to_string()))?;
+        let object = match location {
+            ReviewSourceLocation::Worktree => {
+                let full = target.root.join(&relative);
+                let bounded =
+                    tokio::task::spawn_blocking(move || read_bounded_file(&full, limit))
+                        .await
+                        .map_err(|error| GitError::Io(error.to_string()))??;
+                if bounded.truncated {
+                    return Err(GitError::OutputLimit);
+                }
+                return Ok(bounded.data);
+            }
+            ReviewSourceLocation::Index => format!(":{}", relative.display()),
+            ReviewSourceLocation::Reference(reference) => {
+                validate_ref(reference)?;
+                format!("{reference}:{}", relative.display())
+            }
+        };
+        let args = [OsString::from("show"), OsString::from(object)];
+        let output = self.run(target.root(), &args, None).await?;
+        if output.truncated || output.stdout.len() > limit {
+            return Err(GitError::OutputLimit);
+        }
+        if output.code != Some(0) {
+            return Err(command_failed(&args, &output));
+        }
+        Ok(output.stdout)
     }
 
     /// Read the bounded source represented by one diff target and issue a
@@ -710,31 +873,8 @@ impl GitService {
         }
         let path = target.authorize_path(path)?;
         let path_string = path.to_string_lossy().to_string();
-        // Keep this matrix in lockstep with `git diff`'s two-sided targets.
-        // The index is the visible new side of a staged diff and the visible
-        // old side of a working-tree diff. For an explicit comparison the
-        // requested head is authoritative; falling back to the worktree when
-        // it is omitted preserves the usual "branch versus my edits" view.
-        let source = match (diff_target, side) {
-            (DiffTarget::WorkingTree, "old") => ReviewSourceLocation::Index,
-            (DiffTarget::WorkingTree, "new" | "file") => ReviewSourceLocation::Worktree,
-            (DiffTarget::Staged, "old") => ReviewSourceLocation::Reference("HEAD"),
-            (DiffTarget::Staged, "new" | "file") => ReviewSourceLocation::Index,
-            (DiffTarget::Head, "old") => ReviewSourceLocation::Reference("HEAD"),
-            (DiffTarget::Head, "new" | "file") => ReviewSourceLocation::Worktree,
-            (DiffTarget::Compare { base, .. }, "old") => {
-                ReviewSourceLocation::Reference(base.as_str())
-            }
-            (
-                DiffTarget::Compare {
-                    head: Some(head), ..
-                },
-                "new",
-            ) => ReviewSourceLocation::Reference(head.as_str()),
-            (DiffTarget::Compare { head: None, .. }, "new") => ReviewSourceLocation::Worktree,
-            (DiffTarget::Compare { .. }, "file") => ReviewSourceLocation::Worktree,
-            _ => unreachable!("review side was validated above"),
-        };
+        let source =
+            source_location(diff_target, side).expect("review side was validated above");
         let (source_label, bytes) = match source {
             ReviewSourceLocation::Worktree => {
                 let full = target.root.join(&path);
@@ -1565,6 +1705,9 @@ pub struct DiffOptions {
     pub ignore_whitespace: bool,
     pub context_lines: u32,
     pub path: Option<String>,
+    /// With `path`: the file's old path, so a rename reads as one file (the pair is the pathspec).
+    #[serde(default)]
+    pub old_path: Option<String>,
 }
 
 impl Default for DiffOptions {
@@ -1575,6 +1718,7 @@ impl Default for DiffOptions {
             ignore_whitespace: false,
             context_lines: 3,
             path: None,
+            old_path: None,
         }
     }
 }
@@ -1592,6 +1736,93 @@ enum ReviewSourceLocation<'a> {
     Worktree,
     Index,
     Reference(&'a str),
+}
+
+/// Where `side` (`old`, `new` or `file`) of `diff_target` is read; none for another word.
+// Keep this matrix in lockstep with `git diff`'s two-sided targets. The index is the visible new side of a staged diff
+// and the visible old side of a working-tree diff. For an explicit comparison the requested head is authoritative;
+// falling back to the worktree when it is omitted preserves the usual "branch versus my edits" view.
+fn source_location<'a>(diff_target: &'a DiffTarget, side: &str) -> Option<ReviewSourceLocation<'a>> {
+    Some(match (diff_target, side) {
+        (DiffTarget::WorkingTree, "old") => ReviewSourceLocation::Index,
+        (DiffTarget::WorkingTree, "new" | "file") => ReviewSourceLocation::Worktree,
+        (DiffTarget::Staged, "old") => ReviewSourceLocation::Reference("HEAD"),
+        (DiffTarget::Staged, "new" | "file") => ReviewSourceLocation::Index,
+        (DiffTarget::Head, "old") => ReviewSourceLocation::Reference("HEAD"),
+        (DiffTarget::Head, "new" | "file") => ReviewSourceLocation::Worktree,
+        (DiffTarget::Compare { base, .. }, "old") => ReviewSourceLocation::Reference(base.as_str()),
+        (DiffTarget::Compare { head: Some(head), .. }, "new") => {
+            ReviewSourceLocation::Reference(head.as_str())
+        }
+        (DiffTarget::Compare { .. }, "new" | "file") => ReviewSourceLocation::Worktree,
+        _ => return None,
+    })
+}
+
+/// `git diff --name-status -z`: a status (`R` and `C` with a score, then two paths) and its path, NUL-separated.
+fn parse_name_status_z(raw: &[u8]) -> Result<Vec<DiffFile>, GitError> {
+    let text = bounded_utf8(raw)?;
+    let mut fields = text.split('\0').filter(|field| !field.is_empty());
+    let mut files = Vec::new();
+    while let Some(code) = fields.next() {
+        let mut path = || {
+            fields
+                .next()
+                .map(str::to_string)
+                .ok_or_else(|| GitError::Parse(format!("name-status {code} has no path")))
+        };
+        let file = match code.chars().next() {
+            Some('R') | Some('C') => {
+                let (old, new) = (path()?, path()?);
+                let status = if code.starts_with('R') {
+                    DiffFileStatus::Renamed
+                } else {
+                    DiffFileStatus::Copied
+                };
+                DiffFile::listed(Some(old), Some(new), status)
+            }
+            Some('A') => DiffFile::listed(None, Some(path()?), DiffFileStatus::Added),
+            Some('D') => {
+                let path = path()?;
+                DiffFile::listed(Some(path), None, DiffFileStatus::Deleted)
+            }
+            Some('T') => {
+                let path = path()?;
+                DiffFile::listed(Some(path.clone()), Some(path), DiffFileStatus::TypeChanged)
+            }
+            _ => {
+                let path = path()?;
+                DiffFile::listed(Some(path.clone()), Some(path), DiffFileStatus::Modified)
+            }
+        };
+        files.push(file);
+    }
+    Ok(files)
+}
+
+/// The paths `git diff --numstat -z` counts as binary (`-` lines added and removed); a rename's new path.
+fn parse_numstat_binary_z(raw: &[u8]) -> Result<BTreeSet<String>, GitError> {
+    let text = bounded_utf8(raw)?;
+    let mut fields = text.split('\0');
+    let mut binary = BTreeSet::new();
+    while let Some(record) = fields.next() {
+        let mut columns = record.splitn(3, '\t');
+        let (Some(added), Some(_), Some(path)) = (columns.next(), columns.next(), columns.next())
+        else {
+            continue;
+        };
+        // A rename's record ends at its counts; its old and new path follow as fields of their own.
+        let path = if path.is_empty() {
+            let _old = fields.next();
+            fields.next().unwrap_or_default().to_string()
+        } else {
+            path.to_string()
+        };
+        if added == "-" {
+            binary.insert(path);
+        }
+    }
+    Ok(binary)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1618,6 +1849,59 @@ pub struct DiffFile {
     pub status: DiffFileStatus,
     pub hunks: Vec<DiffHunk>,
     pub is_binary: bool,
+    /// The whole comparison was past the output bound, so only its file list was read: this file's patch is not
+    /// here. A client asks `diff` for it (its `path`, and `old_path` for a rename) when the file comes into view.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deferred: bool,
+    /// This one file's patch is past the output bound: it is listed, never shown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub too_large: bool,
+    /// Bytes of each side of a binary or image file (none where that side does not exist or could not be read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_size: Option<u64>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl DiffFile {
+    /// A file with no patch read: `status` between `old_path` and `new_path`.
+    fn listed(old_path: Option<String>, new_path: Option<String>, status: DiffFileStatus) -> Self {
+        Self {
+            old_path,
+            new_path,
+            status,
+            hunks: Vec::new(),
+            is_binary: false,
+            deferred: false,
+            too_large: false,
+            old_size: None,
+            new_size: None,
+        }
+    }
+
+    fn path(&self) -> &str {
+        self.new_path
+            .as_deref()
+            .or(self.old_path.as_deref())
+            .unwrap_or_default()
+    }
+}
+
+/// Whether `path` names a picture the review shows before and after (by its extension): PNG, JPEG, GIF, WebP, SVG.
+pub fn image_type(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1978,13 +2262,11 @@ pub fn parse_unified_diff(raw: &[u8]) -> Result<Vec<DiffFile>, GitError> {
         if line.starts_with("diff --git ") {
             finish_file(&mut files, &mut current, &mut current_hunk);
             let (old_path, new_path) = parse_diff_git_header(line)?;
-            current = Some(DiffFile {
+            current = Some(DiffFile::listed(
                 old_path,
                 new_path,
-                status: DiffFileStatus::Modified,
-                hunks: Vec::new(),
-                is_binary: false,
-            });
+                DiffFileStatus::Modified,
+            ));
             continue;
         }
         if current.is_none() {
@@ -2206,23 +2488,22 @@ fn synthetic_untracked_diff(
     let relative = target.authorize_path(path)?;
     let full = target.root.join(&relative);
     let bytes = read_bounded_file(&full, max_file_bytes)?;
-    if bytes.truncated {
-        return Ok(Some(DiffFile {
-            old_path: None,
-            new_path: Some(path.to_string()),
-            status: DiffFileStatus::Binary,
-            hunks: Vec::new(),
-            is_binary: true,
-        }));
-    }
-    if bytes.data.contains(&0) || std::str::from_utf8(&bytes.data).is_err() {
-        return Ok(Some(DiffFile {
-            old_path: None,
-            new_path: Some(path.to_string()),
-            status: DiffFileStatus::Binary,
-            hunks: Vec::new(),
-            is_binary: true,
-        }));
+    // Git's own test: a NUL in the first 8000 bytes makes a file binary. Past the bound, text is too large to show.
+    let binary = bytes.data[..bytes.data.len().min(8000)].contains(&0)
+        || (!bytes.truncated && std::str::from_utf8(&bytes.data).is_err());
+    if binary || bytes.truncated {
+        let mut file = DiffFile::listed(
+            None,
+            Some(path.to_string()),
+            if binary {
+                DiffFileStatus::Binary
+            } else {
+                DiffFileStatus::Added
+            },
+        );
+        file.is_binary = binary;
+        file.too_large = !binary;
+        return Ok(Some(file));
     }
     let text = String::from_utf8(bytes.data).map_err(|error| GitError::Io(error.to_string()))?;
     let mut lines = Vec::new();
@@ -2253,13 +2534,9 @@ fn synthetic_untracked_diff(
                 .collect(),
         }]
     };
-    Ok(Some(DiffFile {
-        old_path: None,
-        new_path: Some(path.to_string()),
-        status: DiffFileStatus::Added,
-        hunks: hunk,
-        is_binary: false,
-    }))
+    let mut file = DiffFile::listed(None, Some(path.to_string()), DiffFileStatus::Added);
+    file.hunks = hunk;
+    Ok(Some(file))
 }
 
 struct BoundedFile {
@@ -2605,6 +2882,104 @@ mod tests {
 
     fn target(root: &Path) -> WorkspaceTarget {
         WorkspaceTarget::new("workspace-test", root).expect("target")
+    }
+
+
+    #[tokio::test]
+    async fn a_comparison_past_the_bound_lists_its_files_and_reads_each_alone() {
+        let root = temp_repo("listed-comparison");
+        fs::write(root.join("renamed-from.txt"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+        fs::write(root.join("picture.png"), b"\x89PNG\r\n\x1a\n\0\0old").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "base"]);
+        let base = git(&root, &["rev-parse", "HEAD"]);
+        for i in 0..40 {
+            fs::write(root.join(format!("file-{i}.txt")), format!("{}\n", "line ".repeat(40))).unwrap();
+        }
+        fs::write(root.join("huge.txt"), (0..40).map(|n| format!("{n} {}\n", "y".repeat(120))).collect::<String>()).unwrap();
+        git(&root, &["mv", "renamed-from.txt", "renamed-to.txt"]);
+        fs::write(root.join("picture.png"), b"\x89PNG\r\n\x1a\n\0\0newer").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "many"]);
+        fs::write(root.join("untracked.txt"), "loose\n").unwrap();
+        let service = GitService::new(GitConfig {
+            max_output_bytes: 4096,
+            ..GitConfig::default()
+        });
+        let target = target(&root);
+        let compare = DiffTarget::Compare { base: base.clone(), head: None };
+        let listed = service
+            .diff(&target, DiffOptions { target: compare.clone(), ..DiffOptions::default() })
+            .await
+            .expect("a comparison past the bound is listed, not refused");
+        let find = |files: &[DiffFile], path: &str| files.iter().find(|f| f.path() == path).cloned();
+        assert_eq!(listed.files.len(), 44, "{:?}", listed.files.iter().map(DiffFile::path).collect::<Vec<_>>());
+        let text = find(&listed.files, "file-3.txt").unwrap();
+        assert!(text.deferred && text.hunks.is_empty() && !text.too_large);
+        let rename = find(&listed.files, "renamed-to.txt").unwrap();
+        assert_eq!(rename.status, DiffFileStatus::Renamed);
+        assert_eq!(rename.old_path.as_deref(), Some("renamed-from.txt"));
+        let picture = find(&listed.files, "picture.png").unwrap();
+        assert!(picture.is_binary && !picture.deferred);
+        assert_eq!((picture.old_size, picture.new_size), (Some(13), Some(15)));
+        assert!(find(&listed.files, "untracked.txt").unwrap().deferred, "untracked files are read when shown");
+
+        // Each file asked for alone: a small one reads whole, a rename stays one file, one past the bound alone is
+        // listed as too large to show.
+        let alone = |path: &str, old: Option<&str>| DiffOptions {
+            target: compare.clone(),
+            path: Some(path.into()),
+            old_path: old.map(str::to_string),
+            ..DiffOptions::default()
+        };
+        let small = service.diff(&target, alone("file-3.txt", None)).await.unwrap();
+        assert_eq!(small.files.len(), 1);
+        assert!(!small.files[0].deferred && !small.files[0].hunks.is_empty());
+        let renamed = service
+            .diff(&target, alone("renamed-to.txt", Some("renamed-from.txt")))
+            .await
+            .unwrap();
+        assert_eq!(renamed.files.len(), 1);
+        assert_eq!(renamed.files[0].status, DiffFileStatus::Renamed);
+        let huge = service.diff(&target, alone("huge.txt", None)).await.unwrap();
+        assert_eq!(huge.files.len(), 1);
+        assert!(huge.files[0].too_large && huge.files[0].hunks.is_empty() && !huge.files[0].deferred);
+        let loose = service.diff(&target, alone("untracked.txt", None)).await.unwrap();
+        assert_eq!(loose.files.len(), 1);
+        assert_eq!(loose.files[0].hunks[0].lines[0].content, "loose");
+
+        // A picture's sides are read where the review reads them, within a bound.
+        let old = service.side_bytes(&target, &compare, "picture.png", "old", 1024).await.unwrap();
+        assert!(old.ends_with(b"old"));
+        let new = service.side_bytes(&target, &compare, "picture.png", "new", 1024).await.unwrap();
+        assert!(new.ends_with(b"newer"));
+        assert_eq!(
+            service.side_bytes(&target, &compare, "picture.png", "new", 4).await,
+            Err(GitError::OutputLimit)
+        );
+        assert_eq!(image_type("a/B.JPG"), Some("image/jpeg"));
+        assert_eq!(image_type("logo.svg"), Some("image/svg+xml"));
+        assert_eq!(image_type("notes.txt"), None);
+    }
+
+    #[test]
+    fn name_status_and_numstat_listings_parse_renames_and_binaries() {
+        let files = parse_name_status_z(b"M\0a.txt\0R087\0old name.txt\0new name.txt\0A\0b.png\0D\0gone.txt\0").unwrap();
+        let summary: Vec<_> = files
+            .iter()
+            .map(|f| (f.old_path.as_deref(), f.new_path.as_deref(), f.status.clone()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (Some("a.txt"), Some("a.txt"), DiffFileStatus::Modified),
+                (Some("old name.txt"), Some("new name.txt"), DiffFileStatus::Renamed),
+                (None, Some("b.png"), DiffFileStatus::Added),
+                (Some("gone.txt"), None, DiffFileStatus::Deleted),
+            ]
+        );
+        let binary = parse_numstat_binary_z(b"1\t2\ta.txt\0-\t-\t\0old.bin\0new.bin\0-\t-\tb.png\0").unwrap();
+        assert_eq!(binary.into_iter().collect::<Vec<_>>(), vec!["b.png", "new.bin"]);
     }
 
     #[test]

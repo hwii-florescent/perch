@@ -2938,6 +2938,9 @@ pub enum ClientMessage {
         context_lines: Option<u32>,
         #[serde(default)]
         path: Option<String>,
+        /// With `path`: a renamed file's old path, so it reads as one rename.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_path: Option<String>,
     },
 
     /// Stage exact authorized paths or one validated patch. Exactly one of
