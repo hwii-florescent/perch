@@ -193,7 +193,9 @@ pub(super) fn local_sessions_snapshot(app: &AppState) -> Vec<SessionSummary> {
     let rows = app.db.list_sessions().unwrap_or_default();
     let running = app.running_sessions.lock().unwrap();
     let unseen = app.unseen_sessions.lock().unwrap();
-    let blocked = app.blocked_sessions.lock().unwrap();
+    // An agent waiting on a consent card waits on the person too (By status).
+    let mut blocked = app.blocked_sessions.lock().unwrap().clone();
+    blocked.extend(app.consent.table.waiting_sessions());
     let stale = app.stale_sessions.lock().unwrap();
     let run_states = app.run_states.lock().unwrap();
     rows.into_iter()

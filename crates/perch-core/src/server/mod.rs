@@ -2742,6 +2742,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     let event_running = app.running_sessions.clone();
     let event_unseen = app.unseen_sessions.clone();
     let event_blocked = app.blocked_sessions.clone();
+    let event_consent = app.consent.clone();
     let event_stale = app.stale_sessions.clone();
     let event_run_states = app.run_states.clone();
     let event_runtime = app.agent_runtime.clone();
@@ -2761,7 +2762,9 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                     };
                     let running = event_running.lock().unwrap();
                     let unseen = event_unseen.lock().unwrap();
-                    let blocked = event_blocked.lock().unwrap();
+                    // An agent waiting on a consent card waits on the person too (By status).
+                    let mut blocked = event_blocked.lock().unwrap().clone();
+                    blocked.extend(event_consent.table.waiting_sessions());
                     let stale = event_stale.lock().unwrap();
                     let run_states = event_run_states.lock().unwrap();
                     let summary = build_session_summary(

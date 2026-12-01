@@ -3205,6 +3205,9 @@ export type ClientMessage =
   | ModsSnapshotMessage
   | BrowserPagesMessage
   | BrowserResultMessage
+  | AgentConsentWatchMessage
+  | AgentConsentAnswerMessage
+  | AgentConsentRevokeMessage
   | MemoryListMessage
   | MemoryGetMessage
   | CrewGetMessage
@@ -3749,6 +3752,82 @@ export interface BrowserActivityMessage {
   verb: string;
   summary: string;
   at: number;
+}
+
+/** What a consent card asks about (`agent.consent.v1`): `local_pages` (every loopback page of the workspace),
+ * `origin` (one site), or `upload` (one file to one site, asked every time). */
+export interface ConsentTarget {
+  kind: string;
+  origin?: string;
+  file?: string;
+}
+
+/** One grant a run holds until it ends or the person presses Stop. */
+export interface ConsentGrant {
+  sessionId: string;
+  agent: string;
+  workspaceId: string;
+  target: ConsentTarget;
+  since: number;
+}
+
+/** This connection shows consent cards and agent bars: it is sent the waiting cards and the grants, then every change.
+ * A phone is not (capability `agent.consent.v1`). */
+export interface AgentConsentWatchMessage {
+  type: "agent.consent.watch";
+}
+
+/** The person answered a card: `allow` or `not_now`. The first answer from any window wins. */
+export interface AgentConsentAnswerMessage {
+  type: "agent.consent.answer";
+  requestId: string;
+  answer: string;
+}
+
+/** Stop on an agent bar: the session's grants (every session's, without one) end at once. */
+export interface AgentConsentRevokeMessage {
+  type: "agent.consent.revoke";
+  sessionId?: string | null;
+}
+
+/** A card waits on the person: the host draws it (never a page or a stock screen) and it never takes focus. */
+export interface AgentConsentRequestMessage {
+  type: "agent.consent.request";
+  requestId: string;
+  sessionId: string;
+  agent: string;
+  workspaceId: string;
+  target: ConsentTarget;
+  /** `observe`, `act` or `upload`. */
+  class: string;
+  title: string;
+  detail: string;
+  allowLabel: string;
+  /** When the card stops waiting (`not_answered`), in milliseconds since the epoch. */
+  expiresAt: number;
+}
+
+/** A card ended: `allowed`, `not_now`, `not_answered` or `stopped`. */
+export interface AgentConsentClosedMessage {
+  type: "agent.consent.closed";
+  requestId: string;
+  outcome: string;
+}
+
+/** Every grant held now, whole on every change. */
+export interface AgentConsentGrantsMessage {
+  type: "agent.consent.grants";
+  grants?: ConsentGrant[];
+}
+
+/** An agent opened a page (`perch browser open`): the window makes the page with `key` at `url`, in a data store of
+ * its own, when the shared tabs add it. For windows that sent `browser.pages`. */
+export interface BrowserAgentOpenMessage {
+  type: "browser.agent.open";
+  key: string;
+  workspaceId: string;
+  sessionId: string;
+  url: string;
 }
 
 /** Broadcast when an agent's `perch open` asks the window to show a file of its Workspace (`path`, at
@@ -4433,6 +4512,10 @@ export type ServerMessage =
   | ModsSnapshotRequestMessage
   | BrowserCommandMessage
   | BrowserActivityMessage
+  | BrowserAgentOpenMessage
+  | AgentConsentRequestMessage
+  | AgentConsentClosedMessage
+  | AgentConsentGrantsMessage
   | MemoryFileMessage
   | CrewStateMessage
   | ProjectOverviewMessage
