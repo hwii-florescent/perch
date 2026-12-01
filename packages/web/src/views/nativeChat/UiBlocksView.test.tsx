@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { CodeBlock } from "./CodeBlock";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { MAX_UI_ELEMENTS, PerchUi } from "./UiBlocksView";
 import { parseUi } from "./uiBlocks";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -45,6 +46,14 @@ it("draws its blocks' items up to its element budget, in order, and says how man
   expect(host.querySelectorAll("[data-ui=stats] > div:not([data-ui-rest])")).toHaveLength(MAX_UI_ELEMENTS / 4);
   expect(host.querySelectorAll("li[data-state]")).toHaveLength(0);
   expect([...host.querySelectorAll("[data-ui-rest]")].map((e) => e.textContent)).toEqual([`${200 - MAX_UI_ELEMENTS / 4} more tiles not shown`, "200 more steps not shown"]);
+  // A row longer than the most columns is drawn that wide, its header too.
+  const long = render(<PerchUi blocks={parseUi(JSON.stringify({ type: "table", columns: ["a"], rows: [Array.from({ length: 5000 }, (_, c) => `${c}`)] }))!} />);
+  expect(long.querySelectorAll("[role=columnheader]")).toHaveLength(20);
+  expect(long.querySelectorAll("[role=cell]")).toHaveLength(20);
+  // A message's blocks share the budget: of two fences of 200 tiles, the second draws none and says so.
+  const many = JSON.stringify({ type: "stats", items: items((i) => ({ label: `l${i}`, value: i })) });
+  const message = render(<ChatMarkdown text={`\`\`\`perch-ui\n${many}\n\`\`\`\n\n\`\`\`perch-ui\n${many}\n\`\`\``} />);
+  expect([...message.querySelectorAll("[data-ui=stats]")].map((s) => s.querySelectorAll(":scope > div:not([data-ui-rest])").length)).toEqual([MAX_UI_ELEMENTS / 4, 0]);
   // A small block draws whole, with no line.
   const small = render(<PerchUi blocks={parseUi('{"type":"steps","items":[{"text":"a"}]}')!} />);
   expect(small.querySelector("[data-ui-rest]")).toBeNull();

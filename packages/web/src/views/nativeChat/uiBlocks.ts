@@ -11,6 +11,8 @@ export type UiBlock =
   | { type: "bars"; title?: string; items: { label: string; value: number }[] };
 
 export const MAX_UI_ITEMS = 200;
+/** A table's most columns; its rows may be longer, and are drawn this wide. */
+export const MAX_UI_COLUMNS = 20;
 const TONES = ["info", "success", "warning", "error"];
 const STATES = ["todo", "doing", "done", "failed"];
 
@@ -33,7 +35,7 @@ function block(raw: unknown): UiBlock | null {
       return { type: "stats", items: items.map((i) => ({ label: str(i.label) ?? "", value: str(i.value) ?? "", ...(str(i.hint) ? { hint: str(i.hint) } : {}), ...(tone(i.tone) ? { tone: tone(i.tone) } : {}) })) };
     }
     case "table": {
-      if (!Array.isArray(o.columns) || !Array.isArray(o.rows) || o.columns.length > 20 || o.rows.length > MAX_UI_ITEMS) return null;
+      if (!Array.isArray(o.columns) || !Array.isArray(o.rows) || o.columns.length > MAX_UI_COLUMNS || o.rows.length > MAX_UI_ITEMS) return null;
       if (!o.rows.every(Array.isArray)) return null;
       return { type: "table", columns: o.columns.map((c) => str(c) ?? ""), rows: (o.rows as unknown[][]).map((row) => row.map((cell) => str(cell) ?? "")), ...(str(o.caption) ? { caption: str(o.caption) } : {}) };
     }

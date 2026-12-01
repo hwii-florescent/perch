@@ -1,23 +1,38 @@
 import { cn } from "../../lib/cn";
-import type { Tone, UiBlock } from "./uiBlocks";
+import { MAX_UI_COLUMNS, type Tone, type UiBlock } from "./uiBlocks";
 
 const TONE_TEXT: Record<Tone, string> = { info: "text-accent", success: "text-green", warning: "text-yellow", error: "text-red" };
 const TONE_EDGE: Record<Tone, string> = { info: "border-l-accent", success: "border-l-green", warning: "border-l-yellow", error: "border-l-red" };
 const STEP_MARK = { todo: "○", doing: "◐", done: "✓", failed: "✕" } as const;
 const STEP_TEXT = { todo: "text-subtext-0", doing: "text-accent", done: "text-green", failed: "text-red" } as const;
-const CELL = "min-w-0 basis-0 px-3 py-[0.35em]";
-/** The most a `PerchUi` draws, in elements (a table cell 1, a step 3, a tile 4, a bar 5), spent block by block in
- * order: a block past it draws its first items and says how many it leaves out. The native client describes every
- * element in script, and a table of 200 rows of 20 columns, or 200 tiles, steps and bars, took that past its 50 ms
- * render budget. ponytail: per block list; a message with several large blocks in separate fences can still pass it. */
+/** A cell's text wraps anywhere, so a long word stays in its column. */
+const CELL = "min-w-0 basis-0 px-3 py-[0.35em] [overflow-wrap:anywhere]";
+/** The most a message's `perch-ui` blocks draw, in elements (a table cell 1, a step 3, a tile 4, a bar 5), spent block
+ * by block in order across the message (`uiShown`): a block past it draws its first items and says how many it leaves
+ * out. The native client describes every element in script, and a table of 200 rows of 20 columns, or 200 tiles, steps
+ * and bars, took that past its 50 ms render budget. */
 export const MAX_UI_ELEMENTS = 400;
 
 /** How a table's columns share its width: by the length of each column's longest text, from 4 to 30 characters'
  * worth. Every row is a flex row with the same shares, so its cells line up without a table layout, which the native
  * runtime does not have; a column is as wide on both clients. */
 function columnShares(columns: string[], rows: string[][]): number[] {
-  const count = Math.max(columns.length, ...rows.map((row) => row.length));
+  const count = Math.min(MAX_UI_COLUMNS, Math.max(columns.length, ...rows.map((row) => row.length)));
   return Array.from({ length: count }, (_, c) => Math.min(30, Math.max(4, (columns[c] ?? "").length, ...rows.map((row) => (row[c] ?? "").length))));
+}
+
+/** How many of each block's items fit in `budget` elements, spent block by block in order, and what is left for the
+ * blocks after them: a message's parts pass what one leaves to the next, so the message draws at most
+ * `MAX_UI_ELEMENTS` in all. */
+export function uiShown(blocks: UiBlock[], budget = MAX_UI_ELEMENTS): { shown: number[]; left: number } {
+  const shown = blocks.map((b) => {
+    const [count, cost] = b.type === "table" ? [b.rows.length, Math.max(1, columnShares(b.columns, b.rows).length)]
+      : b.type === "stats" ? [b.items.length, 4] : b.type === "steps" ? [b.items.length, 3] : b.type === "bars" ? [b.items.length, 5] : [0, 1];
+    const fit = Math.min(count, Math.floor(Math.max(0, budget) / cost));
+    budget -= fit * cost;
+    return fit;
+  });
+  return { shown, left: budget };
 }
 
 /** The line under a block that does not draw all of its items. */
@@ -28,14 +43,8 @@ const Rest = ({ count, noun, className }: { count: number; noun: string; classNa
  * `Markdown` lifts them with `uiSegments`). Text only. Each block's box says its type (`data-ui`). Flex rows only:
  * the native runtime draws a grid as one column and has no table layout. Its top margin is the one `chat.css` gives a
  * part after another (`* + *`, which the native cascade does not read), so it sits the same on both clients. */
-export function PerchUi({ blocks }: { blocks: UiBlock[] }) {
-  let budget = MAX_UI_ELEMENTS;
-  /** The first of `items` that fit in what is left, each costing `cost` elements. */
-  const take = <T,>(items: T[], cost: number): T[] => {
-    const shown = items.slice(0, Math.floor(budget / cost));
-    budget -= shown.length * cost;
-    return shown;
-  };
+export function PerchUi({ blocks, budget = MAX_UI_ELEMENTS }: { blocks: UiBlock[]; budget?: number }) {
+  const { shown } = uiShown(blocks, budget);
   return <div className="mt-[0.5em] mb-2 flex flex-col gap-2 text-[0.9em]" data-testid="native-cli-perch-ui">
     {blocks.map((b, index) => {
       switch (b.type) {
@@ -45,7 +54,7 @@ export function PerchUi({ blocks }: { blocks: UiBlock[] }) {
             <span className="whitespace-pre-wrap">{b.text}</span>
           </div>;
         case "stats": {
-          const items = take(b.items, 4);
+          const items = b.items.slice(0, shown[index]);
           return <div key={index} data-ui="stats" className="flex flex-wrap gap-2">
             {items.map((item, i) => <div key={i} className="min-w-0 flex-[1_1_8rem] rounded-soft bg-surface-0 px-3 py-2">
               <div className="text-[0.8em] text-subtext-0">{item.label}</div>
@@ -57,7 +66,7 @@ export function PerchUi({ blocks }: { blocks: UiBlock[] }) {
         }
         case "table": {
           const shares = columnShares(b.columns, b.rows);
-          const rows = take(b.rows, Math.max(1, shares.length));
+          const rows = b.rows.slice(0, shown[index]);
           const cells = (texts: string[], role: string) => shares.map((share, c) => <div key={c} role={role} className={CELL} style={{ flexGrow: share }}>{texts[c] ?? ""}</div>);
           return <div key={index} data-ui="table" role="table" aria-label={b.caption} className="overflow-hidden rounded-soft bg-surface-0 text-[0.92em]">
             {b.caption && <div aria-hidden className="px-3 py-[0.4em] text-subtext-0">{b.caption}</div>}
@@ -67,7 +76,7 @@ export function PerchUi({ blocks }: { blocks: UiBlock[] }) {
           </div>;
         }
         case "steps": {
-          const items = take(b.items, 3);
+          const items = b.items.slice(0, shown[index]);
           return <ul key={index} data-ui="steps" className="m-0 flex list-none flex-col gap-1 rounded-soft bg-surface-0 px-3 py-2">
             {items.map((item, i) => <li key={i} className="flex gap-2" data-state={item.state}>
               <span aria-label={item.state} className={cn("w-4 shrink-0 text-center", STEP_TEXT[item.state])}>{STEP_MARK[item.state]}</span>
@@ -77,7 +86,7 @@ export function PerchUi({ blocks }: { blocks: UiBlock[] }) {
           </ul>;
         }
         case "bars": {
-          const items = take(b.items, 5);
+          const items = b.items.slice(0, shown[index]);
           const max = Math.max(...b.items.map((i) => i.value), 0) || 1;
           return <div key={index} data-ui="bars" className="rounded-soft bg-surface-0 px-3 py-2">
             {b.title && <strong className="mb-1 block font-semibold">{b.title}</strong>}

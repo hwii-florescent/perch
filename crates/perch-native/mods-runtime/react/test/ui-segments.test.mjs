@@ -68,6 +68,15 @@ test("a block that does not parse stays Markdown, drawn as the code it is", () =
   assert.equal(segments[1].text, "\`\`\`perch-ui\n{\n\`\`\`\nafter");
 });
 
+test("each run carries the message's link definitions, so a link before a block finds its definition after it", () => {
+  const text = `See [the docs][d].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\n\`\`\`md\n[x]: inside-code\n\`\`\`\n\n[d]: https://example.com`;
+  const segments = uiSegments(text);
+  assert.deepEqual(kinds(segments), ["markdown", "ui", "markdown"]);
+  assert.equal(segments[0].text, "See [the docs][d].\n");
+  for (const s of [segments[0], segments[2]]) assert.equal(s.refs, "\n\n[d]: https://example.com", "not the one in code");
+  assert.equal(uiSegments(`A.\n\n\`\`\`perch-ui\n${callout}\n\`\`\``)[0].refs, undefined, "no definitions, no refs");
+});
+
 test("while a message streams, an open fence stays Markdown until it closes", () => {
   const open = `Working.\n\`\`\`perch-ui\n${callout}`;
   assert.deepEqual(uiSegments(open, true), [{ kind: "markdown", text: open }]);
@@ -128,6 +137,16 @@ test("the native Markdown draws a block with the web's PerchUi between engine sl
     assert.deepEqual(rows.map((r) => [r.node.style.display, r.node.style.flex_direction ?? "row", querySelectorAll(r, '[role="cell"], [role="columnheader"]').map((c) => c.text())]),
       [["flex", "row", ["File", "Lines"]], ["flex", "row", ["a.rs", "12"]], ["flex", "row", ["b.rs", "7"]]]);
     assert.equal(querySelectorAll(drawn, "code, pre").length, 0, "no code card for the block");
+    // The blocks share one element budget: of two fences of 200 tiles, the second draws none and says so. Each run
+    // carries the message's link definitions.
+    const many = JSON.stringify({ type: "stats", items: Array.from({ length: 200 }, (_, i) => ({ label: `l${i}`, value: i })) });
+    set({ text: `See [docs][d].\n\n\`\`\`perch-ui\n${many}\n\`\`\`\n\n\`\`\`perch-ui\n${many}\n\`\`\`\n\n[d]: https://example.com`, streaming: false });
+    await new Promise((r) => setTimeout(r, 20));
+    const uis = [...doc.querySelectorAll('[data-testid="native-cli-perch-ui"]')];
+    assert.deepEqual(uis.map((u) => u.querySelectorAll('[data-ui="stats"] > div:not([data-ui-rest])').length), [100, 0]);
+    assert.deepEqual(uis.map((u) => u.querySelector("[data-ui-rest]")?.textContent), ["100 more tiles not shown", "200 more tiles not shown"]);
+    const runs = [...doc.querySelectorAll('[data-perch-engine="chat-markdown"]')].map((s) => shown.get(s.getAttribute("data-perch-key")));
+    assert.deepEqual(runs, ["See [docs][d].\n\n\n[d]: https://example.com", "\n[d]: https://example.com\n\n[d]: https://example.com"]);
     // An invalid block is the code it is: the whole message in one slot.
     const invalid = "Before.\n\`\`\`perch-ui\n{\"type\":\n\`\`\`";
     set({ text: invalid, streaming: false });

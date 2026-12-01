@@ -3613,7 +3613,7 @@
         },
         {
           "name": "chat-ui-stat",
-          "selector": "[data-ui=\"stats\"] > div",
+          "selector": "[data-ui=\"stats\"] > div:not([data-ui-rest])",
           "description": "One tile of a stats block: label, value and hint, side by side with the others.",
           "text": true
         },
@@ -3630,13 +3630,13 @@
         },
         {
           "name": "chat-ui-step",
-          "selector": "[data-ui=\"steps\"] > li",
+          "selector": "[data-ui=\"steps\"] > li[data-state]",
           "description": "One step of a steps block: its mark and text.",
           "text": true
         },
         {
           "name": "chat-ui-bar",
-          "selector": "[data-ui=\"bars\"] > div",
+          "selector": "[data-ui=\"bars\"] > div:not([data-ui-rest])",
           "description": "One row of a bars block: label, bar and value."
         },
         {

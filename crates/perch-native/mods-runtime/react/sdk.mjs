@@ -19,7 +19,7 @@ import { HostStateDot } from "../../../../packages/web/src/components/HostStateD
 import StockDialog from "../../../../packages/web/src/stock-ui/dialog/main.tsx";
 import StockDecisions from "../../../../packages/web/src/stock-ui/terminal-decisions/main.tsx";
 import { FILE_PREVIEW_MAX_CHARS, previewSource, edgeMargins, uiSegments } from "./markdown.mjs";
-import { PerchUi } from "../../../../packages/web/src/views/nativeChat/UiBlocksView.tsx";
+import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "../../../../packages/web/src/views/nativeChat/UiBlocksView.tsx";
 import { host } from "./bound.mjs";
 import StockSelect from "../../../../packages/web/src/stock-ui/select/main.tsx";
 import StockEditorMenu from "../../../../packages/web/src/stock-ui/editor-menu/main.tsx";
@@ -446,11 +446,12 @@ let chatMarkdownKeys = 0;
 /** Markdown of an assistant message, drawn by the window's Markdown engine (`chat-markdown`: `perch-markdown`'s, as
  * tall as its text), which wraps inline code, links and emphasis the runtime's elements cannot, and parses off the
  * script. `outer`: the slot is the message's whole Markdown box; otherwise it is one run of it, after another part
- * when `after` (`chat.css` sets such a part 0.5em below the one before, which its own top margin may exceed). */
-function MarkdownSlot({ text, outer, after }) {
+ * when `after` (`chat.css` sets such a part 0.5em below the one before, which its own top margin may exceed). The
+ * engine draws `text` with the message's link definitions after it (`refs`), which draw nothing. */
+function MarkdownSlot({ text, refs = "", outer, after }) {
   const markdown = host().markdown;
   const key = useMemo(() => `chat-markdown-${++chatMarkdownKeys}`, []);
-  useLayoutEffect(() => { markdown?.show(key, text ?? ""); }, [key, text]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { markdown?.show(key, (text ?? "") + refs); }, [key, text, refs]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => markdown?.release(key), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   let { top, bottom } = edgeMargins(text);
   if (after) top = Math.max(top, 0.5);
@@ -459,14 +460,18 @@ function MarkdownSlot({ text, outer, after }) {
 /** An assistant message, as the web's `ChatMarkdown` draws it: its Markdown in the window's Markdown engine, and each
  * `perch-ui` block (`uiSegments`) drawn between the runs by the web's own `PerchUi`, as text. A message with no block
  * is one engine slot. While it streams, a block is drawn once its fence closes. Each run is its own slot (keys by
- * position), so a text selection does not cross a block. */
+ * position), so a text selection does not cross a block. The blocks share one element budget, as on the web. */
 export function Markdown({ text, streaming = false }) {
   const segments = useMemo(() => uiSegments(text, streaming), [text, streaming]);
   if (segments.length === 1 && segments[0].kind === "markdown") return createElement(MarkdownSlot, { text: segments[0].text, outer: true });
+  let budget = MAX_UI_ELEMENTS;
   return createElement("div", { className: "message__markdown min-w-0", "data-testid": "chat-markdown" },
-    segments.map((segment, index) => (segment.kind === "ui"
-      ? createElement(PerchUi, { key: `ui-${index}`, blocks: segment.blocks })
-      : createElement(MarkdownSlot, { key: `markdown-${index}`, text: segment.text, after: index > 0 }))));
+    segments.map((segment, index) => {
+      if (segment.kind !== "ui") return createElement(MarkdownSlot, { key: `markdown-${index}`, text: segment.text, refs: segment.refs, after: index > 0 });
+      const start = budget;
+      budget = uiShown(segment.blocks, start).left;
+      return createElement(PerchUi, { key: `ui-${index}`, blocks: segment.blocks, budget: start });
+    }));
 }
 let markdownKeys = 0;
 /** The rendered preview of the live draft, in the web's box: the window's Markdown engine (`perch-markdown`, the

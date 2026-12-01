@@ -8,7 +8,7 @@ import { cn } from "../../lib/cn";
 import "../../chatFont"; // applies the saved --chat-font-scale as soon as a chat can show
 import { CodeBlock } from "./CodeBlock";
 import { SafeHtml } from "./SafeHtml";
-import { PerchUi } from "./UiBlocksView";
+import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "./UiBlocksView";
 import { parseUi } from "./uiBlocks";
 import { anchorTarget, couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
 import { openFileLink } from "./openFileLink";
@@ -77,12 +77,17 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
   };
   // A middle click or other auxiliary press on a link opens nothing either.
   const aux = (event: MouseEvent<HTMLDivElement>) => { if ((event.target as Element).closest?.("a")) event.preventDefault(); };
+  // The message's perch-ui blocks share one element budget, each part passing what it leaves to the next.
+  let budget = MAX_UI_ELEMENTS;
   return <>
     <div ref={body} onClick={open} onAuxClick={aux} onKeyDown={clickLinkOnKey} className="message__markdown whitespace-normal" data-testid="chat-markdown">
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
         const ui = segment.lang === "perch-ui" ? parseUi(segment.text) : null;
-        return ui ? <PerchUi key={index} blocks={ui} /> : <CodeBlock key={index} lang={segment.lang} text={segment.text} />;
+        if (!ui) return <CodeBlock key={index} lang={segment.lang} text={segment.text} />;
+        const start = budget;
+        budget = uiShown(ui, start).left;
+        return <PerchUi key={index} blocks={ui} budget={start} />;
       })}
     </div>
     {linkError && <div className={cn("message__error", "mt-[0.35rem] text-red")} role="alert">{linkError}</div>}

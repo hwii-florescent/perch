@@ -38,17 +38,21 @@ export function edgeMargins(text) {
 /** A fence line: up to three spaces, then three or more backticks or tildes (CommonMark; a backtick fence's info string
  * has no backtick), its marker and the first word of its info string. */
 const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+/** A link reference definition on one line (`[label]: url`), which a link anywhere in its document may use. */
+const DEFINITION = /^ {0,3}\[[^\]]+\]:\s*\S/;
 
 /**
  * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
  * `parseUi` accepts lifted out between them as `{ kind: "ui", blocks }`. Everything else stays Markdown, a block that
  * does not parse included (drawn as the code it is, as on the web). A message with no block is one Markdown segment,
- * its text unchanged.
+ * its text unchanged. When a block is lifted, each Markdown run, its own document, carries the message's link reference
+ * definitions as `refs`, as the web's one parse shares them across its runs.
  *
  * A fence is closed by a line of its own marker at least as long; a fence inside another is the outer one's text. While
  * a message streams only a closed fence is lifted; a finished message's last fence runs to its end, as in CommonMark.
  * ponytail: a line scan, not a parse. Only a fence at the start of a line is lifted (the web lifts only top-level code,
  * and an indented fence may be in a list item); one inside a raw HTML block, which the web leaves as HTML, is lifted too.
+ * Only a definition on one line is carried.
  */
 export function uiSegments(text, streaming = false) {
   const source = String(text ?? "");
@@ -67,10 +71,12 @@ export function uiSegments(text, streaming = false) {
     out.push({ kind: "ui", blocks });
     start = close + 1;
   };
+  const definitions = [];
   let fence = null;
   for (let i = 0; i < lines.length; i++) {
     const m = FENCE.exec(lines[i]);
     if (!fence) {
+      if (DEFINITION.test(lines[i])) definitions.push(lines[i]);
       if (!m || (m[2][0] === "`" && m[3].includes("`"))) continue;
       fence = { marker: m[2], open: i, ui: m[1] === "" && m[3].trim().split(/\s+/)[0] === "perch-ui" };
     } else if (m && m[2][0] === fence.marker[0] && m[2].length >= fence.marker.length && !m[3].trim()) {
@@ -81,5 +87,6 @@ export function uiSegments(text, streaming = false) {
   if (fence?.ui && !streaming) lift(fence.open, lines.length);
   if (!out.length) return [{ kind: "markdown", text: source }];
   markdown(lines.length);
+  if (definitions.length) for (const segment of out) if (segment.kind === "markdown") segment.refs = `\n\n${definitions.join("\n")}`;
   return out;
 }
