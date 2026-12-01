@@ -189,7 +189,19 @@ pub(super) async fn serve_at(
     Query(mut params): Query<HashMap<String, String>>,
 ) -> Response {
     params.insert("id".into(), id);
-    serve(peer, state, headers, Query(params)).await
+    let served = serve(peer, state, headers, Query(params)).await;
+    if served.status() != StatusCode::NOT_FOUND {
+        return served;
+    }
+    // Only a page's frame asks here: it shows a note in the page's place, not the bare status.
+    axum::http::Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header("content-type", "text/html; charset=utf-8")
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", crate::visuals::HTML_CSP)
+        .body(axum::body::Body::from(crate::visuals::MISSING_PAGE))
+        .unwrap_or(served)
 }
 
 /// `GET {base}visual?id=`: the copy, if it is still exactly what was shown.
@@ -215,6 +227,12 @@ pub(super) async fn serve(
             &row.id,
             &row.sha256,
         )?;
+        // A page is made here too: it may inflate a library of megabytes.
+        let bytes = if row.kind == "html" {
+            crate::visuals::served_page(&bytes)
+        } else {
+            bytes
+        };
         Some((row, bytes))
     })
     .await;
@@ -222,7 +240,7 @@ pub(super) async fn serve(
         return missing();
     };
     if row.kind == "html" {
-        let page = crate::visuals::served_page(&bytes);
+        let page = bytes;
         // Not `content_response`: a page is shown, never saved (no attachment), under its own single policy.
         return axum::http::Response::builder()
             .header("content-type", "text/html; charset=utf-8")
@@ -530,6 +548,16 @@ mod tests {
             core.get(&core.alpha, &format!("/{id}")).await.0,
             403,
             "never an agent's token"
+        );
+        // A page that is gone: its frame shows a note, under a page's policy.
+        let (status, gone_head, gone) = core.get(&core.person, "/no-such-id").await;
+        assert_eq!(
+            (status, gone),
+            (404, crate::visuals::MISSING_PAGE.as_bytes().to_vec())
+        );
+        assert!(
+            gone_head.contains("content-security-policy: sandbox allow-scripts;"),
+            "{gone_head}"
         );
         // What was shown is what was kept: the agent's bytes, not the served page.
         let copy = core.db.visuals_root().unwrap().join("alpha").join(id);

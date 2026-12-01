@@ -189,6 +189,7 @@ setTimeout(() => { document.getElementById("result").textContent = "done " + mas
 </script></body></html>`;
 
 const LIBRARIES_PAGE = `<!doctype html><html><body><canvas id="c" width="200" height="100"></canvas><div id="k"></div><div id="m"></div><p id="result">running</p>
+<a id="top" href="#" onclick="document.title = 'sorted'">Sort</a> <a id="near" href="other.html">near</a> <a id="away" href="https://example.invalid/away">away</a>
 <script src="perch:chart.js"></script>
 <script src="perch:mermaid.js"></script>
 <script src="perch:katex.js"></script>
@@ -305,6 +306,21 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     await expect(libraries.locator("#result")).toHaveText(/^drawn 7 /, { timeout: 30_000 });
     await expect(libraries.locator("#k .katex")).toHaveCount(1);
     await expect(libraries.locator("#m svg")).toHaveCount(1);
+    // Pressing a link to the page itself (`#`, a script's button) or a relative one opens nothing, and the page stays.
+    const browserTabs = page.getByTestId("browser-tab");
+    await libraries.locator("#top").click();
+    await libraries.locator("#near").click();
+    await page.waitForTimeout(1000);
+    await expect(browserTabs, "no tab was opened for the page's own links").toHaveCount(0);
+    expect(pages).toEqual([]);
+    await expect(libraries.locator("#result")).toHaveText(/^drawn 7 /);
+    // A pressed web link opens in a browser tab beside it (the press is seen through both frames).
+    await libraries.locator("#away").click();
+    await expect(browserTabs).toHaveCount(1, { timeout: 5_000 });
+    await expect(browserTabs).toHaveAttribute("title", "https://example.invalid/away");
+    await page.getByTestId("browser-tab-close").click();
+    await expect(browserTabs).toHaveCount(0);
+    await expect(libraries.locator("#result")).toHaveText(/^drawn 7 /);
     // And going off the computer itself: refused before any request, and retired.
     const second = page.frames().filter((frame) => frame.url().includes("/visual/")).at(-1);
     await second!.evaluate((to) => { location.href = to; }, `${at}/nav`).catch(() => {});

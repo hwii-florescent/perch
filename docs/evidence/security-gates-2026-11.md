@@ -301,7 +301,7 @@ Agent scripts run, so the defence is where they run, not what they contain.
   so a copy that travels without headers (the relay's `blob:`) keeps it. Each library is inlined once however often
   a page names it (a tag in an HTML comment is not the page's), so a page is served at most its own 512 KiB and the
   libraries' 6.5 MB. The bootstrap takes every link click (`a`, `area`) in the capture phase, so a page's own handler
-  cannot let the frame navigate instead.
+  cannot let the frame navigate instead; a link to the page itself (`#`) or to its own host opens nothing.
 - Web and phone (`VisualFrame.tsx`): the chat shows a card; Open shows the page in a document with no script whose
   own policy lets it frame only the page's own address, `visual/<id>` (a policy matches a path, not a query, so the
   route of every page is not in it), or, through the relay (which carries `visual?id=`), the `blob:` copy it made, in

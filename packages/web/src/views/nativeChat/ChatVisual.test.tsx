@@ -196,17 +196,28 @@ it("opens a page's link only after a press in its frame, with the pointer on it,
 it("opens a page over the whole phone screen, not as a tab, with its title and Close, and Escape closes it", () => {
   phone.value = true;
   try {
+    // The chat's Open, which had focus (outside React's root, which clears its own).
+    const open = document.createElement("button");
+    document.body.append(open);
+    open.focus();
     act(() => root.render(<VisualSheet />));
     const tabs = useFileTabs.getState().tabs.length;
     act(() => openVisual({ workspaceId: "w1", id: "p 1", title: "Report <b>", sessionId: "s1" }));
     const sheet = document.body.querySelector("[data-testid=chat-visual-sheet]")!;
     expect(sheet.getAttribute("role")).toBe("dialog");
+    // A modal: focus is on Close, and the app behind is out of reach.
+    expect(document.activeElement?.textContent).toBe("Close");
+    expect(host.hasAttribute("inert")).toBe(true);
+    expect(sheet.hasAttribute("inert")).toBe(false);
     expect(sheet.getAttribute("aria-label")).toBe("Report <b>");
     expect(sheet.querySelector("[data-testid=chat-visual-frame]")?.getAttribute("srcdoc"))
       .toBe(frameDocument(`${window.location.origin}/visual/p%201`, "Report <b>", "dark"));
     expect(useFileTabs.getState().tabs).toHaveLength(tabs);
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(document.body.querySelector("[data-testid=chat-visual-sheet]")).toBeNull();
+    expect(host.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(open);
+    open.remove();
   } finally {
     phone.value = false;
   }

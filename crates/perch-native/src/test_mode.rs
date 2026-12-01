@@ -458,7 +458,7 @@ async fn open_review(workspace: &str, window: WindowHandle<Workspace>, cx: &mut 
     drawn
 }
 
-/// `browser <url>`: a browser pane shows the page.
+/// `visual <workspace> <id>`: a page an agent showed opens in its tab, and its view is made.
 async fn open_visual(
     workspace: &str,
     id: &str,
@@ -489,6 +489,7 @@ async fn open_visual(
         .await
 }
 
+/// `browser <url>`: a browser pane shows the page.
 async fn open_browser(url: &str, window: WindowHandle<Workspace>, cx: &mut AsyncApp) -> bool {
     // A workspace must be known (the core's lists) before a tab can be opened in it.
     let args = serde_json::json!({ "url": url });

@@ -38,6 +38,11 @@ pub const MAX_PIXELS: u64 = 4096 * 4096;
 /// libraries, which the page names, are not counted.
 pub const MAX_HTML_BYTES: u64 = 512 * 1024;
 
+/// What a client shows in a page's place when the page is gone (its session deleted, say).
+pub const MISSING_PAGE: &str =
+    "<!doctype html><p style=\"font:13px -apple-system,system-ui,sans-serif;color:#888;\
+text-align:center\">This page is no longer available.</p>";
+
 /// What an HTML page may do, as the core sends it with the page: its own inline scripts and styles in an opaque-origin
 /// sandbox (scripts only: no forms, popups, top navigation or same-origin access), pictures and fonts only from
 /// `data:` or `blob:`, and no network at all. Framed only by Perch's own page.
@@ -76,8 +81,9 @@ addEventListener(\"load\",size);\
 addEventListener(\"click\",(e)=>{if(e.button!==0)return;\
 const a=e.target instanceof Element?e.target.closest(\"a[href],area[href]\"):null;if(!a)return;let u;\
 try{u=new URL(a.getAttribute(\"href\"),document.baseURI)}catch(x){return}\
-if(u.hash&&u.href.split(\"#\")[0]===location.href.split(\"#\")[0])return;e.preventDefault();\
-if(u.protocol===\"http:\"||u.protocol===\"https:\")post({perch:\"link\",href:u.href})},true)})();</script>",
+const here=u.href.split(\"#\")[0]===location.href.split(\"#\")[0];if(here&&u.hash)return;e.preventDefault();\
+if(!here&&u.host!==location.host&&(u.protocol===\"http:\"||u.protocol===\"https:\"))\
+post({perch:\"link\",href:u.href})},true)})();</script>",
 );
 
 /// Perch's libraries a page may name, `<script src="perch:<name>"></script>`, each put in its place when the page is
@@ -207,25 +213,29 @@ fn html(bytes: &[u8]) -> Option<Result<Sniffed, String>> {
     }))
 }
 
+/// What is not markup, as a browser reads it: an HTML comment, or the text of an inline script, a style, a textarea
+/// or a title (a tag written there, `"<!--"` in a script, is not the page's).
+const NOT_MARKUP: &str = r#"(<!--(?:-?>|.*?--!?>)|<script\b[^>]*>.*?</script[\s/>]|<style\b[^>]*>.*?</style[\s/>]|<textarea\b[^>]*>.*?</textarea[\s/>]|<title\b[^>]*>.*?</title[\s/>])"#;
+
 /// `<script src=...>`, with the address and whether the tag is a whole `<script src="..."></script>` with nothing
-/// else in it (the one form Perch replaces); or an HTML comment (group 5), whose tags are not the page's.
+/// else in it (the one form Perch replaces); or what is [not markup](NOT_MARKUP) (group 5).
 fn script_sources() -> &'static regex::Regex {
     static SOURCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SOURCES.get_or_init(|| {
-        regex::Regex::new(
-            r#"(?is)<script\b[^>]*?[\s/]src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(\s*</script\s*>)?|(<!--(?:-?>|.*?--!?>))"#,
-        )
+        regex::Regex::new(&format!(
+            r#"(?is)<script\b[^>]*?[\s/]src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(\s*</script\s*>)?|{NOT_MARKUP}"#
+        ))
         .expect("a valid pattern")
     })
 }
 
-/// `<link ... href=...>` of a stylesheet, with its address; or an HTML comment (group 4).
+/// `<link ... href=...>` of a stylesheet, with its address; or what is [not markup](NOT_MARKUP) (group 4).
 fn stylesheets() -> &'static regex::Regex {
     static SHEETS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SHEETS.get_or_init(|| {
-        regex::Regex::new(
-            r#"(?is)<link\b[^>]*?[\s/]href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>|(<!--(?:-?>|.*?--!?>))"#,
-        )
+        regex::Regex::new(&format!(
+            r#"(?is)<link\b[^>]*?[\s/]href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>|{NOT_MARKUP}"#
+        ))
         .expect("a valid pattern")
     })
 }
@@ -244,7 +254,7 @@ fn loads_nothing(text: &str) -> Result<(), String> {
 Perch's libraries, <script src=\"perch:chart.js\"></script> (or perch:mermaid.js, perch:katex.js)";
     for found in script_sources().captures_iter(text) {
         if found.get(5).is_some() {
-            continue; // a comment
+            continue; // not markup
         }
         let src = address(&found);
         let shown: String = src.chars().take(80).collect();
@@ -266,7 +276,7 @@ Perch's libraries, <script src=\"perch:chart.js\"></script> (or perch:mermaid.js
     }
     for found in stylesheets().captures_iter(text) {
         if found.get(4).is_some() {
-            continue; // a comment
+            continue; // not markup
         }
         let tag = found.get(0).map_or("", |m| m.as_str()).to_ascii_lowercase();
         if tag.contains("stylesheet") && !address(&found).to_ascii_lowercase().starts_with("data:")
@@ -322,7 +332,8 @@ pub fn served_page(page: &[u8]) -> Vec<u8> {
     let mut inlined = std::collections::HashSet::new();
     let markup = script_sources().replace_all(&text, |found: &regex::Captures| {
         let whole = found.get(0).map_or("", |m| m.as_str()).to_string();
-        // A comment stays as it is: a tag in it is not the page's, and its library goes where the page names it.
+        // A comment or a script's text stays as it is: a tag in it is not the page's, and its library goes where the
+        // page names it.
         let Some(name) = address(found)
             .strip_prefix("perch:")
             .filter(|_| found.get(5).is_none())
@@ -943,6 +954,9 @@ mod tests {
             // Links of any kind, before a handler of the page's can stop the click and let the frame navigate.
             "a[href],area[href]",
             "},true)",
+            // A link to this page (`#`, `""`) or another of its host's is never asked for; only another host's is.
+            "if(here&&u.hash)return",
+            "if(!here&&u.host!==location.host&&",
         ] {
             assert!(BOOTSTRAP.contains(word), "{word}");
         }
@@ -973,6 +987,17 @@ mod tests {
         assert!(sniff(slash.as_bytes())
             .unwrap_err()
             .contains("loads the script"));
+        // An inline script's text is not markup: `"<!--"` in it starts no comment, and a tag written in a string is
+        // neither refused nor given a library.
+        let scripted = "<!doctype html><script>const open = \"<!--\";</script><script src=\"perch:chart.js\"></script>\
+<script>const s = '<script src=\"https://cdn.example/x.js\">'; const l = '<link rel=stylesheet href=x.css>'; const shut = \"-->\";</script>";
+        assert_eq!(sniff(scripted.as_bytes()).unwrap().kind, "html");
+        let out = String::from_utf8(served_page(scripted.as_bytes())).unwrap();
+        assert!(out.contains(&format!(
+            "const open = \"<!--\";</script><script>{}</script>",
+            library("chart.js").unwrap()
+        )));
+        assert!(out.ends_with("const shut = \"-->\";</script>"));
         let banner = format!(
             "<!-- {} -->\n<!doctype html><p>x</p>",
             "licence ".repeat(1000)

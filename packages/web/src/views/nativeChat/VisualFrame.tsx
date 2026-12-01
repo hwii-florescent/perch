@@ -119,20 +119,32 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
 export function VisualSheet() {
   const visual = useVisualSheet((state) => state.visual);
   const close = useCallback(() => useVisualSheet.setState({ visual: null }), []);
+  const sheet = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!visual) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); close(); } };
     document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
+    // A modal: what is behind it is out of reach (focus, a screen reader) while it is open, focus starts on Close,
+    // and goes back where it was. Escape is not heard inside the page's frame; Close is always there.
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const behind = [...document.body.children].filter((el) => el !== sheet.current && !el.hasAttribute("inert"));
+    behind.forEach((el) => el.setAttribute("inert", ""));
+    closeButton.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      behind.forEach((el) => el.removeAttribute("inert"));
+      before?.focus();
+    };
   }, [visual, close]);
   if (!visual) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[2100] flex flex-col bg-panel-bg pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" role="dialog" aria-modal="true" aria-label={visual.title} data-testid="chat-visual-sheet">
+    <div ref={sheet} className="fixed inset-0 z-[2100] flex flex-col bg-panel-bg pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" role="dialog" aria-modal="true" aria-label={visual.title} data-testid="chat-visual-sheet">
       <div className="flex h-11 shrink-0 items-center gap-2 px-3">
         <span className="min-w-0 flex-1 truncate text-[14px] text-fg">{visual.title}</span>
-        <button type="button" className="h-8 cursor-pointer rounded-ui bg-surface-1 px-3 text-[13px] text-fg [border:0]" onClick={close}>Close</button>
+        <button ref={closeButton} type="button" className="h-8 cursor-pointer rounded-ui bg-surface-1 px-3 text-[13px] text-fg [border:0]" onClick={close}>Close</button>
       </div>
-      <div className="min-h-0 flex-1"><VisualFrame visual={visual} /></div>
+      <div className="min-h-0 flex-1"><VisualFrame key={visual.id} visual={visual} /></div>
     </div>,
     document.body,
   );

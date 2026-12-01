@@ -177,18 +177,18 @@ pub fn answer(own: &str, url: &str, fetched: impl FnOnce() -> anyhow::Result<Vec
             body: Vec::new(),
         };
     }
-    match fetched() {
-        Ok(body) => Answer {
-            status: 200,
-            headers: headers("text/html; charset=utf-8"),
-            body,
-        },
-        Err(_) => Answer {
-            status: 200,
-            headers: headers("text/html; charset=utf-8"),
-            body: b"<!doctype html><p style=\"font:13px -apple-system,sans-serif;color:#888;text-align:center\">\
-This page is no longer available.</p>"
-                .to_vec(),
+    // Only a page the core served (its policy and Perch's bootstrap first) is run: any other visual (an SVG, say) is
+    // not a page.
+    let page = |body: &[u8]| {
+        body.strip_prefix(b"<!DOCTYPE html>".as_slice())
+            .is_some_and(|rest| rest.starts_with(perch_core::visuals::BOOTSTRAP.as_bytes()))
+    };
+    Answer {
+        status: 200,
+        headers: headers("text/html; charset=utf-8"),
+        body: match fetched() {
+            Ok(body) if page(&body) => body,
+            _ => perch_core::visuals::MISSING_PAGE.as_bytes().to_vec(),
         },
     }
 }
@@ -713,9 +713,10 @@ mod tests {
             .contains(&("content-security-policy", FRAME_POLICY.into())));
         assert!(text.contains(FRAME_POLICY));
         let page = format!("{own}/page");
-        let served = answer(&own, &page, || Ok(b"<!doctype html><p>hi".to_vec()));
+        let hi = perch_core::visuals::served_page(b"<!doctype html><p>hi");
+        let served = answer(&own, &page, || Ok(hi.clone()));
         assert_eq!(served.status, 200);
-        assert_eq!(served.body, b"<!doctype html><p>hi");
+        assert_eq!(served.body, hi);
         let header = |answer: &Answer, name: &str| {
             answer
                 .headers
@@ -745,8 +746,16 @@ mod tests {
         }
         // The core has no page: a note, still under the policy.
         let gone = answer(&own, &page, || anyhow::bail!("no such visual"));
-        assert!(String::from_utf8_lossy(&gone.body).contains("no longer available"));
+        assert_eq!(gone.body, perch_core::visuals::MISSING_PAGE.as_bytes());
         assert!(header(&gone, "content-security-policy").is_some());
+        // Another kind of visual opened as a page (its scripts would run here): not a page, so not run.
+        let svg = answer(&own, &page, || {
+            Ok(
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"
+                    .to_vec(),
+            )
+        });
+        assert_eq!(svg.body, perch_core::visuals::MISSING_PAGE.as_bytes());
     }
 
     #[test]

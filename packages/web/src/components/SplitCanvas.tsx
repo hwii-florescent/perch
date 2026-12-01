@@ -299,7 +299,7 @@ export function SplitCanvas() {
           ) : tab.kind === "browser" ? (
             <WorkspaceBrowser tabId={id} initialUrl={isBlankBrowser(tab) ? "" : tab.path} active={id === activeId} />
           ) : tab.kind === "visual" ? (
-            <VisualFrame visual={{ id: tab.path, title: tab.title || "Page" }} />
+            <VisualFrame key={tab.path} visual={{ id: tab.path, title: tab.title || "Page" }} />
           ) : (
             <StockView name="files" props={{ layout: "editor", workspaceId: tab.scope ?? tab.workspaceId, initialPath: tab.path }} instance={`files-pane:${id}`} placeholder={<div className="terminal__notice" role="status">Loading file…</div>} />
           )}
