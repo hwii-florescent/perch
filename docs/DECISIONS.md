@@ -25,7 +25,8 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   visual; an agent's token shows one only into its own session.
 - **Defaults for the plan's open questions.**
   - Placement: after the block that was live when the picture was shown (the running Run, else the last block). The
-    core waits up to 1.5 s for the observer to see the step that ran `perch show`.
+    core waits up to 1.5 s for the observer to see the step that ran `perch show`. One shown with no chat open is
+    placed at the chat's first snapshot, after the run that showed it, and stays there.
   - Retention: 100 visuals or 200 MiB per session, whichever comes first. Past that, `perch show` is refused. Deleting
     the session deletes its visuals; nothing else expires them.
   - Surfaces: chat only. The terminal view and remote Workspaces get nothing (`perch show` refuses a remote

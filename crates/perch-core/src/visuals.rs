@@ -61,31 +61,25 @@ pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
         return picture(
             "image/png",
             png_size(bytes),
-            bytes.ends_with(b"IEND\xAE\x42\x60\x82"),
+            bytes.windows(8).any(|w| w == b"IEND\xAE\x42\x60\x82"),
         );
     }
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        let end = bytes.iter().rposition(|b| *b != 0).map_or(0, |at| at + 1);
-        return picture(
-            "image/jpeg",
-            jpeg_size(bytes),
-            bytes[..end].ends_with(&[0xFF, 0xD9]),
-        );
+        // The image data ends with EOI; an encoder may append more after it. FF DA (the scan) never occurs inside
+        // the coded data, so the last one starts the main image's.
+        let scan = bytes.windows(2).rposition(|w| w == [0xFF, 0xDA]);
+        let whole = scan.is_some_and(|at| bytes[at..].windows(2).any(|w| w == [0xFF, 0xD9]));
+        return picture("image/jpeg", jpeg_size(bytes), whole);
     }
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return picture("image/gif", gif_size(bytes), bytes.ends_with(b";"));
+        let end = bytes.iter().rposition(|b| *b != 0).map_or(0, |at| at + 1);
+        return picture("image/gif", gif_size(bytes), bytes[..end].ends_with(b";"));
     }
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         let riff = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or_default()) as usize;
         return picture("image/webp", webp_size(bytes), riff + 8 <= bytes.len());
     }
     let size = svg(bytes)?;
-    if bytes.len() as u64 > MAX_SVG_BYTES {
-        return Err(format!(
-            "an SVG is limited to {} MiB",
-            MAX_SVG_BYTES / 1024 / 1024
-        ));
-    }
     Ok(Sniffed {
         kind: "svg",
         mime: "image/svg+xml",
@@ -125,6 +119,13 @@ fn svg(bytes: &[u8]) -> Result<Option<(u32, u32)>, String> {
     let root = rest.strip_prefix("<svg").ok_or(NOT_SHOWN)?;
     if !root.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') {
         return Err(NOT_SHOWN.into());
+    }
+    // Before the parse: a larger document is not read through only to be refused.
+    if bytes.len() as u64 > MAX_SVG_BYTES {
+        return Err(format!(
+            "an SVG is limited to {} MiB",
+            MAX_SVG_BYTES / 1024 / 1024
+        ));
     }
     // The whole document, as the clients will read it: a truncated or malformed file is refused here rather than
     // shown as a blank box.
@@ -335,8 +336,11 @@ pub fn write_copy(root: &Path, session: &str, id: &str, bytes: &[u8]) -> io::Res
         .create_new(true)
         .mode(0o600)
         .open(&path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    // A copy that could not be written whole is not left behind with no row naming it.
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = std::fs::remove_file(&path);
+        return Err(error);
+    }
     Ok(path)
 }
 
@@ -370,7 +374,8 @@ mod tests {
         );
         assert_eq!(sniff(b"GIF89a\x10\0\x20\0;").unwrap().width, Some(16));
         let jpeg = [
-            0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 30, 0, 40, 3, 0xFF, 0xD9,
+            0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 30, 0, 40, 3, 0xFF, 0xDA,
+            0, 2, 0x12, 0xFF, 0xD9,
         ];
         let jpeg_bytes = jpeg;
         let jpeg = sniff(&jpeg_bytes).unwrap();
@@ -382,6 +387,14 @@ mod tests {
         webp.extend([99, 0, 0, 49, 0, 0]);
         assert_eq!(sniff(&webp).unwrap().width, Some(100));
         assert_eq!(sniff(&webp).unwrap().height, Some(50));
+        // Bytes an encoder appended after the end marker are no harm.
+        for bytes in [
+            [PNG, b"trailer"].concat(),
+            [&jpeg_bytes[..], &[0xFF, 0, 7]].concat(),
+            b"GIF89a\x10\0\x20\0;\0\0".to_vec(),
+        ] {
+            assert!(sniff(&bytes).is_ok(), "{bytes:?}");
+        }
         // A picture cut short (still being written) or whose size cannot be read is refused.
         for bytes in [
             &PNG[..PNG.len() - 12],

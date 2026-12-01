@@ -299,10 +299,17 @@ fn with_transcript(
     let mut transcript = crate::native_ui::transcript::project(&snapshot);
     // What the session's agents showed (`perch show`), each after the block it was shown at.
     match app.db.visuals_of(session_id) {
-        Ok(rows) if !rows.is_empty() => crate::native_ui::transcript::place_visuals(
-            &mut transcript,
-            rows.iter().map(crate::db::VisualRow::wire).collect(),
-        ),
+        Ok(rows) if !rows.is_empty() => {
+            let pinned = crate::native_ui::transcript::place_visuals(
+                &mut transcript,
+                rows.iter().map(crate::db::VisualRow::wire).collect(),
+            );
+            for (id, after) in pinned {
+                if let Err(error) = app.db.pin_visual(&id, &after) {
+                    tracing::warn!(%error, "could not keep where a visual is drawn");
+                }
+            }
+        }
         Ok(_) => {}
         Err(error) => tracing::warn!(%error, "could not read a session's visuals"),
     }

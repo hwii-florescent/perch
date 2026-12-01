@@ -924,6 +924,38 @@ pub fn visual_anchor(transcript: &NativeUiTranscript) -> String {
         .unwrap_or_default()
 }
 
+/// The latest run whose call ran `perch show` naming `visual`'s file or title.
+fn run_that_showed(
+    transcript: &NativeUiTranscript,
+    visual: &crate::protocol::NativeUiVisual,
+) -> Option<String> {
+    let file = visual
+        .path
+        .as_deref()
+        .and_then(|path| path.rsplit('/').next());
+    let names: Vec<&str> = file
+        .into_iter()
+        .chain([visual.title.as_str()])
+        .filter(|name| !name.is_empty())
+        .collect();
+    transcript
+        .blocks
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            NativeUiBlock::Run { id, steps, .. }
+                if steps.iter().any(|step| {
+                    step.kind == StepKind::Tool
+                        && step.body.contains("perch show")
+                        && names.iter().any(|name| step.body.contains(name))
+                }) =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        })
+}
+
 /// The run block that is live, if one is.
 pub fn live_run(transcript: &NativeUiTranscript) -> Option<String> {
     transcript
@@ -940,13 +972,25 @@ fn block_id(block: &NativeUiBlock) -> String {
     }
 }
 
-/// Keeps the visuals this transcript can place: those after one of its blocks, and those shown before the conversation
-/// had any (after nothing: drawn at the end). One after a block this snapshot does not hold (older history not loaded,
-/// or another conversation of the session) is left out.
+/// Keeps the visuals this transcript can place: those after one of its blocks, and those shown before the chat had a
+/// snapshot (after nothing). One after a block this snapshot does not hold (older history not loaded, or another
+/// conversation of the session) is left out. One after nothing is placed in its own turn, after the run whose call ran
+/// `perch show` naming it, else where the chat is now ([`visual_anchor`]), once the chat has blocks, so later turns
+/// draw below it; those are returned, `(id, after)`, for the core to keep.
+// ponytail: the run is found by its command naming the file or title; a show whose run is older than the loaded
+// history lands where the chat is now. A turn recorded at show time (a hook signal) would make it exact.
 pub fn place_visuals(
     transcript: &mut NativeUiTranscript,
-    visuals: Vec<crate::protocol::NativeUiVisual>,
-) {
+    mut visuals: Vec<crate::protocol::NativeUiVisual>,
+) -> Vec<(String, String)> {
+    let mut pinned = vec![];
+    if !transcript.blocks.is_empty() {
+        for visual in visuals.iter_mut().filter(|visual| visual.after.is_empty()) {
+            visual.after =
+                run_that_showed(transcript, visual).unwrap_or_else(|| visual_anchor(transcript));
+            pinned.push((visual.id.clone(), visual.after.clone()));
+        }
+    }
     let ids: std::collections::HashSet<&str> = transcript
         .blocks
         .iter()
@@ -959,6 +1003,7 @@ pub fn place_visuals(
         .filter(|visual| visual.after.is_empty() || ids.contains(visual.after.as_str()))
         .collect();
     transcript.visuals = kept;
+    pinned
 }
 
 /// Place each child's roster after the block that holds its spawn call.
@@ -1672,7 +1717,7 @@ mod tests {
             assert_eq!(visual_anchor(&project(&snapshot(vec![], false))), "");
 
             // Each is kept after its block; one after a block this snapshot does not hold is left out, and one shown
-            // before the conversation had blocks is drawn at the end.
+            // before the chat had a snapshot is placed where the chat is now, to be kept there.
             let mut later = project(&snapshot(
                 vec![
                     ask,
@@ -1683,7 +1728,7 @@ mod tests {
                 ],
                 false,
             ));
-            place_visuals(
+            let pinned = place_visuals(
                 &mut later,
                 vec![
                     visual("v1", "a2:tool:0"),
@@ -1691,12 +1736,56 @@ mod tests {
                     visual("v3", ""),
                 ],
             );
+            // v3 has no run of its own here: where the chat is now.
+            assert_eq!(pinned, [("v3".to_string(), "a3".to_string())]);
             let kept: Vec<(&str, &str)> = later
                 .visuals
                 .iter()
                 .map(|v| (v.id.as_str(), v.after.as_str()))
                 .collect();
-            assert_eq!(kept, [("v1", "a2:tool:0"), ("v3", "")]);
+            assert_eq!(kept, [("v1", "a2:tool:0"), ("v3", "a3")]);
+            // One shown while no one watched the chat lands in its own turn, after the run that showed it, not at the
+            // end below later turns.
+            let mut ask2 = message("u2", "user");
+            ask2.text = "and another".into();
+            let mut done = message("a5", "assistant");
+            done.text = "Done.".into();
+            let mut history = project(&snapshot(
+                vec![
+                    message("u1", "user"),
+                    assistant(
+                        "a2",
+                        vec![call(
+                            "Bash",
+                            "perch show out/chart.png --title Latency",
+                            Some("1"),
+                        )],
+                    ),
+                    result("r1", Some("1"), "Shown", false),
+                    message("a3", "assistant"),
+                    ask2,
+                    assistant("a4", vec![call("Bash", "ls", Some("2"))]),
+                    result("r2", Some("2"), "x", false),
+                    done,
+                ],
+                false,
+            ));
+            let shown = crate::protocol::NativeUiVisual {
+                path: Some("out/chart.png".into()),
+                ..visual("v5", "")
+            };
+            let titled = visual("Latency", "");
+            assert_eq!(
+                place_visuals(&mut history, vec![shown, titled]),
+                [
+                    ("v5".to_string(), "a2:tool:0".to_string()),
+                    ("Latency".to_string(), "a2:tool:0".to_string())
+                ]
+            );
+            // With no blocks yet there is nowhere to keep it: it is drawn at the end until there is.
+            let mut empty = project(&snapshot(vec![], false));
+            assert!(place_visuals(&mut empty, vec![visual("v4", "")]).is_empty());
+            assert_eq!(empty.visuals[0].after, "");
             let json = serde_json::to_value(&later).unwrap();
             assert_eq!(json["visuals"][0]["after"], "a2:tool:0");
             assert!(json["visuals"][0].get("width").is_none());

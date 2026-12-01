@@ -68,6 +68,10 @@ pub struct HistoryDb {
     /// The folder bots' homes are in (`<data dir>/bots`), set by the core at boot: a new bot's home name is
     /// never one a folder there already has, so a deleted bot's home is never inherited (`db::bots`).
     bots_root: Mutex<Option<std::path::PathBuf>>,
+    /// The sessions with a `chat_visuals` row, read at open and added to as visuals are kept: every snapshot sent to a
+    /// viewer asks for its session's visuals, and most sessions have none (`db::visuals`). A deleted session may stay
+    /// listed; its query then finds nothing.
+    visual_sessions: Mutex<std::collections::HashSet<String>>,
 }
 
 /// Borrow the application's existing SQLite connection for bounded auxiliary
@@ -105,8 +109,10 @@ impl HistoryDb {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
             bots_root: Mutex::new(None),
+            visual_sessions: Mutex::default(),
         };
         db.migrate()?;
+        *db.visual_sessions.lock().unwrap() = db.sessions_with_visuals()?;
         Ok(db)
     }
 

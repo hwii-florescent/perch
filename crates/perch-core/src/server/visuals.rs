@@ -80,11 +80,10 @@ pub(super) async fn show(
             "this Workspace is on another computer; its files are not shown from here",
         );
     }
-    let after =
-        super::native_ui::visual_anchor(&state, &identity.session_id, &identity.provider_id).await;
+    // The file is checked while the anchor is awaited: a refused show answers at once.
     let app = state.clone();
     let session = identity.session_id.clone();
-    let shown = tokio::task::spawn_blocking(move || {
+    let checked = tokio::task::spawn_blocking(move || {
         let bad = |why: String| (StatusCode::BAD_REQUEST, why);
         let notes = app
             .db
@@ -100,6 +99,29 @@ pub(super) async fn show(
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let title = crate::visuals::title(title.as_deref(), &name).map_err(bad)?;
+        Ok((bytes, sniffed, title, in_workspace.then_some(relative)))
+    });
+    let checked = async {
+        checked.await.unwrap_or_else(|_| {
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Perch could not show the picture".to_string(),
+            ))
+        })
+    };
+    let anchor = async {
+        Ok(
+            super::native_ui::visual_anchor(&state, &identity.session_id, &identity.provider_id)
+                .await,
+        )
+    };
+    let ((bytes, sniffed, title, source_path), after) = match tokio::try_join!(checked, anchor) {
+        Ok(both) => both,
+        Err((status, why)) => return refuse(status, &why),
+    };
+    let app = state.clone();
+    let session = identity.session_id.clone();
+    let shown = tokio::task::spawn_blocking(move || {
         let root = app.db.visuals_root().ok_or((
             StatusCode::INTERNAL_SERVER_ERROR,
             "Perch has no data folder to keep a copy in".to_string(),
@@ -113,7 +135,7 @@ pub(super) async fn show(
             title,
             width: sniffed.width,
             height: sniffed.height,
-            source_path: in_workspace.then_some(relative),
+            source_path,
             bytes: bytes.len() as u64,
             sha256: crate::visuals::sha256_hex(&bytes),
             created_at: now_millis() as i64,
@@ -575,5 +597,13 @@ mod tests {
         // Another session's are kept.
         assert_eq!(core.db.visuals_of("beta").unwrap().len(), 1);
         assert!(kept.join("beta").is_dir());
+        // Shown with no chat open (after nothing), it is kept where it is first placed, once; a database opened
+        // again still knows the session has visuals.
+        let beta = core.db.visuals_of("beta").unwrap()[0].clone();
+        assert_eq!(beta.after, "");
+        core.db.pin_visual(&beta.id, "a2:tool:0").unwrap();
+        core.db.pin_visual(&beta.id, "later").unwrap();
+        let reopened = crate::db::HistoryDb::open(root.join("history.sqlite")).unwrap();
+        assert_eq!(reopened.visuals_of("beta").unwrap()[0].after, "a2:tool:0");
     }
 }

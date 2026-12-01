@@ -159,11 +159,40 @@ impl HistoryDb {
             ],
         )?;
         tx.commit()?;
+        self.visual_sessions
+            .lock()
+            .unwrap()
+            .insert(row.session_id.clone());
         Ok(Ok(()))
+    }
+
+    /// Draws visual `id`, shown before its chat had a snapshot (after nothing), after `after` from now on.
+    pub fn pin_visual(&self, id: &str, after: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE chat_visuals SET after_block = ?2 WHERE id = ?1 AND after_block = ''",
+            params![id, after],
+        )?;
+        Ok(())
+    }
+
+    /// The sessions that have visuals.
+    pub(super) fn sessions_with_visuals(
+        &self,
+    ) -> anyhow::Result<std::collections::HashSet<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT DISTINCT session_id FROM chat_visuals")?;
+        let sessions = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(sessions)
     }
 
     /// A session's visuals, oldest first.
     pub fn visuals_of(&self, session_id: &str) -> anyhow::Result<Vec<VisualRow>> {
+        // Most sessions never showed one: no query, and no wait on the database lock.
+        if !self.visual_sessions.lock().unwrap().contains(session_id) {
+            return Ok(vec![]);
+        }
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM chat_visuals WHERE session_id = ?1 ORDER BY created_at, rowid"
