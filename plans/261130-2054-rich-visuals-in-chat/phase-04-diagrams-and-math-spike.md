@@ -55,7 +55,9 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
     (`visuals::MAX_SVG_BYTES`) is refused; conversions run one at a time off the async runtime.
   - Theme: `light` uses Mermaid's `default` theme and dark glyphs for math; `dark` uses Mermaid's `dark` theme and
     light glyphs. Answers, refusals included, are cached by a hash of language, theme and source (at most 64 entries or
-    8 MiB), so a block that failed, even by running out of time, is not converted again while it is cached.
+    8 MiB), so a block that failed is not converted again while it is cached; one refused for running out of time is kept
+    10 minutes only (`TIMED_OUT_FOR`). A label with a character Inter lacks (CJK, emoji) is refused, so the block stays
+    code rather than drawing boxes (no fallback font yet).
 - **Which blocks:** a closed fence whose info word is `mermaid` or `math`, at the start of a line or, outside a list
   item, indented up to three spaces (its lines de-indented, as `marked` reads it), and a display math block: a line
   starting `$$` at column 0 outside a fence (one opened on a list item's line included, which ends with its item), through the next line ending `$$`, with no blank line between (`$$x$$`
@@ -73,9 +75,12 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
     nothing is handed over before a draw. The engine fetches the route for the window theme's light or dark side
     and decodes through `files::media::sealed_svg` (`chat_visuals::decode`), one at a time, at display size; it
     frees the picture when the slot is released. A refused source (any final 4xx), or one longer than the core draws, which no client asks for (`diagramFits`,
-    16 KiB in UTF-8), draws as the message's code card.
+    16 KiB in UTF-8), draws as the message's code card. One that could not be fetched (a queue past the reply
+    timeout included) shows its code and asks again by itself after `RETRY_AFTER` (10 s).
   - Web and phone: `ChatMarkdown` draws a `mermaid` or `math` code segment as `ChatDiagram`: an `<img>` of the
-    route (an object URL through the relay), so no script runs and nothing it names loads; on error, `CodeBlock`.
+    route (an object URL through the relay), so no script runs and nothing it names loads; on error, `CodeBlock`,
+    tried once more after 10 s. It is drawn for the side of the theme its own element sits in (a layout node's
+    look included), followed as that look changes.
 
 ### Files
 
