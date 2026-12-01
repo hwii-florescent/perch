@@ -142,7 +142,7 @@ view, and add HTML only with a sandbox the owner approves.
 
 | # | Phase | Web view? | Needs owner | File |
 | --- | --- | --- | --- | --- |
-| 1 | `perch-ui` blocks drawn natively | no | no | [phase-01-perch-ui-on-native.md](phase-01-perch-ui-on-native.md) |
+| 1 | `perch-ui` blocks drawn natively | no | no | [phase-01-perch-ui-on-native.md](phase-01-perch-ui-on-native.md) (done 2026-12-01) |
 | 2 | `perch show` for pictures and SVG | no | DECISIONS entry for the new command and stored copies | [phase-02-perch-show-pictures.md](phase-02-perch-show-pictures.md) (done 2026-12-01, round-4 fixes read by the lead) |
 | 3 | HTML visuals: a card in the chat on every client; Open shows the page beside it | web and phone: a sandboxed iframe while open; native: a WebKit view while open | yes: running agent scripts | [phase-03-html-visuals.md](phase-03-html-visuals.md) |
 | 4 | Diagrams and math: spike, then build if native can draw them | to be decided by the spike | yes, after the spike | [phase-04-diagrams-and-math-spike.md](phase-04-diagrams-and-math-spike.md) |

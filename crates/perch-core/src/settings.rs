@@ -124,6 +124,10 @@ pub struct Settings {
     /// default: what is typed leaves the machine (Vivaldi and Brave also default off).
     #[serde(default)]
     pub browser_search_suggestions: bool,
+    /// Lets Safari's Web Inspector attach to browser pages (macOS 13.3 and later). Off by default; only a person turns
+    /// it on, no agent verb does.
+    #[serde(default)]
+    pub browser_web_inspector: bool,
     /// Notify when a plan usage window reaches this percent (`usage/alerts.rs`);
     /// 0 = off.
     #[serde(default = "default_usage_limit_alert")]
@@ -190,6 +194,7 @@ impl Default for Settings {
             permissions_setup_dismissed: false,
             browser_search_engine: default_browser_search_engine(),
             browser_search_suggestions: false,
+            browser_web_inspector: false,
             usage_limit_alert: default_usage_limit_alert(),
             usage_daily_budget_usd: 0.0,
             reporter_enabled: true,
@@ -325,6 +330,7 @@ pub struct SettingsPatch {
     pub permissions_setup_dismissed: Option<bool>,
     pub browser_search_engine: Option<String>,
     pub browser_search_suggestions: Option<bool>,
+    pub browser_web_inspector: Option<bool>,
     pub usage_limit_alert: Option<u8>,
     pub usage_daily_budget_usd: Option<f64>,
     pub reporter_enabled: Option<bool>,
@@ -586,6 +592,9 @@ impl SettingsStore {
         if let Some(suggestions) = patch.browser_search_suggestions {
             guard.browser_search_suggestions = suggestions;
         }
+        if let Some(inspector) = patch.browser_web_inspector {
+            guard.browser_web_inspector = inspector;
+        }
         if let Some(percent) = patch.usage_limit_alert {
             guard.usage_limit_alert = percent;
         }
@@ -750,6 +759,22 @@ mod keybinding_tests {
             serde_json::from_value(serde_json::json!({"browserSearchSuggestions": true})).unwrap();
         store.update(on).unwrap();
         assert!(SettingsStore::load(&path).get().browser_search_suggestions);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_web_inspector_is_off_until_the_person_turns_it_on() {
+        let dir =
+            std::env::temp_dir().join(format!("perch-inspector-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"theme":"light"}"#).unwrap();
+        let store = SettingsStore::load(&path);
+        assert!(!store.get().browser_web_inspector);
+        let on: SettingsPatch =
+            serde_json::from_value(serde_json::json!({"browserWebInspector": true})).unwrap();
+        store.update(on).unwrap();
+        assert!(SettingsStore::load(&path).get().browser_web_inspector);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

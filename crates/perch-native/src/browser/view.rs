@@ -4,11 +4,12 @@
 //! the title and icon script, the snapshot, local files), without Tauri. What the window needs from AppKit that
 //! wry does not offer is here, and nowhere else: first responder, `_close`, the snapshot, the rounded layer.
 //!
-//! A page gets no IPC handler, no initialization script and no custom protocol: it is any site on the web and
-//! must reach nothing of Perch's. The one exception (DECISIONS 2026-11-30) is the core's page script for agents
-//! (`perch_core::browser_agent`), which runs only when an agent's command asks, in the isolated content world
-//! `perch-agent` that the page can neither see nor call, with no message handler. Every call runs on the main thread
-//! (GPUI's), where wry and AppKit require it.
+//! A page gets no IPC handler, no script message handler and no custom protocol: it is any site on the web and
+//! must reach nothing of Perch's. The exceptions (DECISIONS 2026-11-30) are the core's scripts for agents
+//! (`perch_core::browser_agent`): the page script, which runs only when an agent's command asks, in the isolated
+//! content world `perch-agent` that the page can neither see nor call, and the console and request recorder with its
+//! page-world console hook (`capture.rs`), which run from document start and only keep text in the page. Every call
+//! runs on the main thread (GPUI's), where wry and AppKit require it.
 
 use super::{navigable, Action, Frame, PageEvent, PageFactory, PageView};
 use futures::channel::mpsc::UnboundedSender;
@@ -106,8 +107,8 @@ impl PageFactory for WryFactory {
         // target=_blank and window.open stay in this page instead of vanishing.
         let navigate_to: Rc<RefCell<Weak<wry::WebView>>> = Default::default();
         let opener = navigate_to.clone();
+        // No URL yet: the recorder goes in before the first load (`capture.rs`).
         let builder = WebViewBuilder::new()
-            .with_url(url)
             .with_bounds(rect(frame))
             .with_focused(false)
             .with_navigation_handler(|url| frame_navigation_allowed(&url))
@@ -134,19 +135,30 @@ impl PageFactory for WryFactory {
         };
         *navigate_to.borrow_mut() = Rc::downgrade(&view);
         let web = view.webview();
+        // SAFETY: main thread; the class is looked up, not assumed.
+        let world = unsafe { content_world() };
+        // SAFETY: main thread, the live WKWebView, before its first load.
+        let capture = unsafe {
+            super::capture::Capture::install(
+                Retained::as_ptr(&web) as *mut AnyObject,
+                world.as_deref(),
+            )
+        };
         let mut page = WryPage {
             key: key.into(),
             view,
             web,
             parent: self.parent,
             events: self.events.clone(),
-            world: None,
+            world,
+            capture,
             highlight: None,
         };
         // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
         page.release_focus();
         page.round_bottom();
         let _ = page.view.zoom(zoom);
+        let _ = page.view.load_url(url);
         Box::new(page)
     }
 }
@@ -199,11 +211,13 @@ pub struct WryPage {
     web: Retained<wry::WryWebView>,
     parent: Parent,
     events: Events,
-    /// The page's `perch-agent` content world, made on an agent's first command and held while the page lives:
-    /// WebKit forgets a world's script state (the page script's refs) once nothing holds it.
+    /// The page's `perch-agent` content world, made with the page and held while it lives: WebKit forgets a world's
+    /// script state (the page script's refs, the recorder's rings) once nothing holds it.
     world: Option<Retained<AnyObject>>,
     /// Design mode's highlight, a plain view over the page's (`PageView::highlight`).
     highlight: Option<Retained<AnyObject>>,
+    /// The console and request recorder; `None` before macOS 11.
+    capture: Option<super::capture::Capture>,
 }
 
 /// A `CGColorRef`'s target, for its encoding.
@@ -243,7 +257,7 @@ pub(super) unsafe fn responder_in(view: *mut AnyObject) -> bool {
 ///
 /// # Safety
 /// `text` is nil or a live NSString; main thread.
-unsafe fn nsstring(text: *mut AnyObject) -> Option<String> {
+pub(super) unsafe fn nsstring(text: *mut AnyObject) -> Option<String> {
     if text.is_null() {
         return None;
     }
@@ -296,7 +310,7 @@ unsafe fn ns(text: &str) -> Option<*mut AnyObject> {
 }
 
 /// What an agent's command answers with: the page script's JSON, a picture, or a refusal code.
-type Done = Box<dyn FnOnce(Result<Value, String>)>;
+pub(super) type Done = Box<dyn FnOnce(Result<Value, String>)>;
 
 /// The content world [`perch_core::browser_agent::WORLD`]; `None` before macOS 11, which has none.
 ///
@@ -708,6 +722,44 @@ impl PageView for WryPage {
             }
             let _: () = msg_send![self.web(), addSubview: &*view];
             self.highlight = Some(view);
+        }
+    }
+
+    fn network(&mut self, request: &str, script: &str) {
+        let (mut done, world) = (self.answer(request), self.world());
+        if let Some(capture) = &self.capture {
+            done = capture.with_navigation(done);
+        }
+        // SAFETY: main thread, live WKWebView.
+        unsafe { evaluate_in_world(self.web(), world, script, done) }
+    }
+
+    fn pdf(&mut self, request: &str, script: &str) {
+        let (done, world) = (self.answer(request), self.world());
+        let web = self.web.clone();
+        let counted: Done = Box::new(move |answer| match answer {
+            Ok(answer) if answer["ok"] == json!(true) => {
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"] });
+                // SAFETY: WebKit answers the script on the main thread.
+                unsafe { super::capture::make_pdf(web, counts, done) }
+            }
+            Ok(answer) => done(Err(answer["error"]
+                .as_str()
+                .unwrap_or("engine_error")
+                .to_string())),
+            Err(code) => done(Err(code)),
+        });
+        // SAFETY: main thread, live WKWebView.
+        unsafe { evaluate_in_world(self.web(), world, script, counted) }
+    }
+
+    fn set_inspectable(&mut self, on: bool) {
+        // SAFETY: main thread, live WKWebView; `isInspectable` exists from macOS 13.3, and is looked up first.
+        unsafe {
+            let responds: Bool = msg_send![self.web(), respondsToSelector: sel!(setInspectable:)];
+            if responds.as_bool() {
+                let _: () = msg_send![self.web(), setInspectable: on];
+            }
         }
     }
 

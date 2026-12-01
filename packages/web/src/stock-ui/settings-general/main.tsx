@@ -92,6 +92,9 @@ function Browser({ settings, searchEngines, actions }: Props) {
       <SettingRow title="Search suggestions" description="Ask the search engine to complete what you type in the address bar. Off by default: everything you type, even if you never search, is sent to the engine. Addresses are never sent.">
         <Switch label="Search suggestions" testId="settings-browser-search-suggestions" checked={settings?.browserSearchSuggestions === true} onChange={(on) => actions.updateSettings({ browserSearchSuggestions: on })} />
       </SettingRow>
+      <SettingRow title="Safari Web Inspector" description="Lets Safari's Develop menu inspect pages in browser tabs and the drawer, for you only: no agent can turn it on. Off by default. Needs macOS 13.3 or later.">
+        <Switch label="Allow Safari Web Inspector on browser pages" testId="settings-browser-web-inspector" checked={settings?.browserWebInspector === true} onChange={(on) => actions.updateSettings({ browserWebInspector: on })} />
+      </SettingRow>
       <SettingRow title="Browsing history" description={cleared ? "Cleared." : "Pages suggested in the address bar. Kept on this device only."}>
         <button type="button" className={settingsClass.secondary} data-testid="settings-browser-clear-history" onClick={() => { actions.clearBrowsingHistory(); setCleared(true); }}>Clear history</button>
       </SettingRow>

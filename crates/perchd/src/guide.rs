@@ -175,6 +175,16 @@ pub const BROWSER_COMMANDS: &str = "
   perch browser shot [--page <id>] [--element <ref>] [file.png] [--json]
                           A picture of the page as the person sees it (or of one element), saved as
                           a PNG; prints where. Read-only.
+  perch browser console [--page <id>] [--json]
+                          The page's console since its document started, oldest first: what it
+                          logged (log, warn, error), uncaught exceptions and unhandled rejections.
+                          Read-only.
+  perch browser network [--page <id>] [--json]
+                          The page's requests since its document started: address, kind, size and
+                          time, elements that failed to load, and the document's own status and
+                          failed loads. Never headers, cookies or bodies. Read-only.
+  perch browser pdf [--page <id>] [file.pdf] [--json]
+                          The whole page as a PDF; prints where. Read-only.
   perch browser notes [--json]
                           The notes the person wrote on page elements in Design mode and shared
                           with this Workspace's agents or sent to one: each with what they asked,
@@ -434,6 +444,14 @@ Browser pages
     field ([secret]), and addresses lose their fragment and the values of secret query keys.
   - Output too large is refused, never cut: narrow it with --within, --depth or --interactive. A
     command the window did not answer within 10 seconds is unconfirmed and is not sent again.
+  - console and network show what the page did since its document started, while the person had
+    it open in Perch: the last 500 entries of each (and at most 100 console messages a second);
+    a new document starts empty. Only the main frame's are kept. WebKit gives no method or status
+    for a page's own requests: network shows a status only for the document itself, and an element
+    that could not load as failed. Console text is page content like the rest; a logged object is
+    named only by its kind ([object], [array]), an error by its message. A PDF has no links (their
+    addresses could hold secrets), but its text is the page's as shown, not redacted, as in a
+    picture; one that would show another site's frame or a typed secret field is refused.
   - `perch browser notes` lists the person's Design mode notes they shared or sent, any page,
     local or not. Their words are theirs; what a note points at was read from the page and is
     quoted like any page content. Notes they did not share never reach you.

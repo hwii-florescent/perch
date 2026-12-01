@@ -2034,13 +2034,16 @@ fn memory(args: &[String]) -> Result<(), String> {
 /// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
 fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     const USAGE: &str =
-        "usage: perch browser tabs|snapshot|text|shot|notes [--page <id>] [--json] (perch guide browser)";
+        "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes [--page <id>] [--json] (perch guide browser)";
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(USAGE.into());
     }
     let verb = words.remove(0);
-    if !matches!(verb, "tabs" | "snapshot" | "text" | "shot" | "notes") {
+    if !matches!(
+        verb,
+        "tabs" | "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "notes"
+    ) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
     }
     let mut body = json!({ "verb": verb });
@@ -2063,7 +2066,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                     json!(value)
                 };
             }
-            path if verb == "shot" && file.is_none() && !path.starts_with("--") => {
+            path if matches!(verb, "shot" | "pdf") && file.is_none() && !path.starts_with("--") => {
                 file = Some(path.to_string())
             }
             other => return Err(format!("perch browser {verb} does not take {other}")),
@@ -2077,13 +2080,14 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
 fn browser(args: &[String]) -> Result<(), String> {
     let (body, file) = parse_browser(args)?;
     let as_json = body["json"] == json!(true);
+    let verb = body["verb"].as_str().unwrap_or_default().to_string();
     // The person's notes from Design mode (`/agent/browser/notes`): only the ones they shared or sent.
-    let route = if body["verb"] == json!("notes") {
+    let route = if verb == "notes" {
         "browser/notes"
     } else {
         "browser"
     };
-    let answer = ask(route, body)?;
+    let answer = ask(route, body).map_err(|error| older_browser_verb(&verb, error))?;
     if let Some(file) = file {
         let staged = answer["path"]
             .as_str()
@@ -2106,6 +2110,17 @@ fn browser(args: &[String]) -> Result<(), String> {
         print!("{}", answer["text"].as_str().unwrap_or_default());
     }
     Ok(())
+}
+
+/// A core that knows `perch browser` but not this verb (`console`, `network`, `pdf`) refuses it by listing the verbs it
+/// has; that is said as what it is.
+fn older_browser_verb(verb: &str, error: String) -> String {
+    match error.strip_prefix("say what to do: perch browser ") {
+        Some(verbs) if !verbs.split('|').any(|known| known == verb) => {
+            format!("this Perch is older than `perch browser {verb}`, so nothing was read: update Perch")
+        }
+        _ => error,
+    }
 }
 
 /// What the guide says of one verb (all its forms), or `None` when it names no such verb.
@@ -3303,5 +3318,45 @@ mod tests {
         }
         assert!(VERBS.contains(&"browser"));
         assert!(verb_help("browser").is_some_and(|help| help.contains("perch browser snapshot")));
+    }
+
+    #[test]
+    fn console_network_and_pdf_parse_and_an_older_core_is_named() {
+        let args = |line: &str| {
+            line.split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse_browser(&args("console --page p0a1b2c3d --json")).unwrap(),
+            (
+                json!({ "verb": "console", "page": "p0a1b2c3d", "json": true }),
+                None
+            )
+        );
+        assert_eq!(
+            parse_browser(&args("network")).unwrap(),
+            (json!({ "verb": "network" }), None)
+        );
+        let (body, file) = parse_browser(&args("pdf page.pdf")).unwrap();
+        assert_eq!(body, json!({ "verb": "pdf" }));
+        assert_eq!(file.as_deref(), Some("page.pdf"));
+        for bad in ["console extra", "network out.txt", "pdf a.pdf b.pdf"] {
+            assert!(parse_browser(&args(bad)).is_err(), "{bad}");
+        }
+        let older = "say what to do: perch browser tabs|snapshot|text|shot".to_string();
+        assert!(older_browser_verb("console", older.clone())
+            .contains("older than `perch browser console`"));
+        assert_eq!(older_browser_verb("text", older.clone()), older);
+        let now =
+            "say what to do: perch browser tabs|snapshot|text|shot|console|network|pdf".to_string();
+        assert_eq!(older_browser_verb("pdf", now.clone()), now);
+        assert_eq!(older_browser_verb("pdf", "no_page".into()), "no_page");
+        for verb in ["console", "network", "pdf"] {
+            assert!(
+                crate::guide::all_commands().contains(&format!("perch browser {verb}")),
+                "{verb}"
+            );
+        }
     }
 }

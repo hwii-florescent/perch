@@ -3013,6 +3013,8 @@ fn foundation_capabilities() -> Vec<String> {
         "browser.suggest.v1",
         // `/agent/browser`, `browser.pages`, `browser.command`, `browser.result` and `browser.activity`.
         crate::browser_agent::CAPABILITY,
+        // `perch browser console`, `network` and `pdf`, riding `browser.command`.
+        crate::browser_agent::capture::CAPABILITY,
         crate::browser_notes::CAPABILITY,
         crate::browser_notes::BRIDGE_CAPABILITY,
         "instructions.v1",

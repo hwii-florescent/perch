@@ -143,6 +143,16 @@ function Browser({ settings, searchEngines, actions }) {
                 })
             }),
             _jsx(SettingRow, {
+                title: "Safari Web Inspector",
+                description: "Lets Safari's Develop menu inspect pages in browser tabs and the drawer, for you only: no agent can turn it on. Off by default. Needs macOS 13.3 or later.",
+                children: _jsx(Switch, {
+                    label: "Allow Safari Web Inspector on browser pages",
+                    testId: "settings-browser-web-inspector",
+                    checked: settings?.browserWebInspector === true,
+                    onChange: (on) => actions.updateSettings({ browserWebInspector: on })
+                })
+            }),
+            _jsx(SettingRow, {
                 title: "Browsing history",
                 description: cleared ? "Cleared." : "Pages suggested in the address bar. Kept on this device only.",
                 children: _jsx("button", {
