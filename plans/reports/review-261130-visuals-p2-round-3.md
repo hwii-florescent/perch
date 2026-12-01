@@ -19,6 +19,27 @@ VERDICT: REQUEST_CHANGES
 
 ## Response
 
-The review gate allows three rounds, and the session ran out of usage after this one, so none of these are fixed. Each
-is listed as a concern in the report. Finding 2 is the most worth fixing next: check that the end marker is present
-rather than that it comes last.
+The session ran out of usage after this round. Once usage reset, the lead asked for the open findings to be fixed and for
+a fourth round, so everything below is fixed in 248b4afc unless marked otherwise.
+
+1. **Fixed.** A visual anchored to "" gets an anchor at the chat's first snapshot: the run whose `perch show` command
+   names its file or title, otherwise the last block. The core saves that anchor (`pin_visual`, which updates only an
+   empty anchor), so later turns draw below it. Tested in
+   `transcript::tests::visuals::places_a_visual_after_the_live_run_block` and in `deleting_the_session_deletes_its_visuals`
+   (the saved anchor survives reopening the database). The run is found by its command text, so a show whose run is
+   older than the loaded history lands at the last block. This is marked with `ponytail:`. Round 4 narrowed this: a
+   visual is pinned only to the run that showed it, and with no such run it stays at the end.
+2. **Fixed.** A PNG is whole if it contains the IEND chunk anywhere. A JPEG is whole if an EOI follows its last SOS
+   marker. A GIF is whole if it ends with `;` once trailing zero bytes are ignored. Tests cover a PNG, a JPEG and a GIF
+   with bytes after the end marker. Truncated files are still refused.
+3. **Not changed.** GPUI's renderer lives in `vendor/gpui-pre`, and the lead said the patch waits for the owner.
+4. **Nits, all fixed:**
+   - A refused show now checks the file while the anchor is still being awaited (`try_join!`), so a refusal returns at once.
+   - A native visual that fails shows the web's text, "This picture is no longer available.", and is fetched again on a
+     draw 10 s later.
+   - The decode lock has a `ponytail:` note.
+   - The SVG size cap is checked before parsing.
+   - The native view draws a picture no larger than its own size, which also covers the enlarged view.
+   - `write_copy` deletes a file it could not write in full.
+   - `visuals_of` skips the query for sessions with no visuals. The set of those sessions is loaded at open and updated
+     by `add_visual`.
