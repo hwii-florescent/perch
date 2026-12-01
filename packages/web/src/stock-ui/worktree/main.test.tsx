@@ -34,7 +34,7 @@ async function render(overrides: Record<string, unknown> = {}, given?: ReturnTyp
     request: { projectKey: "local:/repo", nonce: 1, create: true }, setupSupported: true, setup: { command: "pnpm i", forAgents: false },
     ...overrides,
   };
-  await act(async () => root.render(<WorktreeMenu {...(props as never)} />));
+  await act(async () => root.render(<WorktreeMenu {...(props as unknown as Parameters<typeof WorktreeMenu>[0])} />));
   return actions;
 }
 
@@ -64,8 +64,8 @@ it("create sends the shown setup command while ticked, reports its terminal, and
   await act(async () => { type(get<HTMLInputElement>("worktree-branch-input")!, "feat/x"); });
   expect(get("worktree-setup-folder")!.textContent).toBe("on this computer, in /wt/feat-x");
   await click("worktree-create-submit");
-  expect(actions.create.mock.calls[0][0].runSetup).toBe("pnpm i");
-  expect(get("worktree-setup-result")!.textContent).toContain("Setup is running in a new terminal.");
+  expect(actions.create.mock.calls[0]![0].runSetup).toBe("pnpm i");
+  expect(get("worktree-setup-result")!.textContent).toContain("Setup started in a new terminal.");
   await click("worktree-setup-open");
   expect(actions.openSession).toHaveBeenCalledWith("run-1");
 
@@ -75,8 +75,18 @@ it("create sends the shown setup command while ticked, reports its terminal, and
   await act(async () => { get<HTMLInputElement>("worktree-run-setup")!.click(); });
   actions.create.mockResolvedValueOnce({ setup: undefined } as never);
   await create("feat/y");
-  expect(actions.create.mock.calls[1][0]).not.toHaveProperty("runSetup");
+  expect(actions.create.mock.calls[1]![0]).not.toHaveProperty("runSetup");
   expect(get("worktree-setup-result")).toBeNull();
+});
+
+it("an open form keeps the command it showed: one saved meanwhile is not what Create sends", async () => {
+  const actions = await render();
+  expect(get("worktree-setup-command")!.textContent).toBe("pnpm i");
+  // Another window saves a different command while this form is open.
+  await render({ setup: { command: "make bootstrap", forAgents: false } }, actions);
+  expect(get("worktree-setup-command")!.textContent).toBe("pnpm i");
+  await create("b");
+  expect(actions.create.mock.calls[0]![0].runSetup).toBe("pnpm i");
 });
 
 it("a skipped setup says why, and the Setup command view saves the trimmed command and the agents switch", async () => {
@@ -106,7 +116,7 @@ it("without the core's support there is no setup checkbox, no Setup command item
   const actions = await render({ setupSupported: false });
   expect(get("worktree-run-setup")).toBeNull();
   await create("b");
-  expect(actions.create.mock.calls[0][0]).not.toHaveProperty("runSetup");
+  expect(actions.create.mock.calls[0]![0]).not.toHaveProperty("runSetup");
   expect(get("worktree-setup-edit")).toBeNull();
   // A project with no command has nothing to tick.
   await render({ setup: null, request: { projectKey: "local:/repo", nonce: 3, create: true } });

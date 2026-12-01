@@ -234,7 +234,7 @@ export function WorktreeJobRows({ jobs }: { jobs: WorktreeJobInfo[] }) {
               <span className={BODY}>
                 <strong className={STRONG}>{job.branch}</strong>
                 <span className={cn(SPAN, failed && "text-red", done && !setupStarted && "text-yellow")} data-testid={`worktree-job-phase-${job.branch}`}>
-                  {failed ? "Create failed" : done ? (setupStarted ? "Created; setup is running" : job.setup?.state === "unknown" ? "Created; setup may not have started" : "Created; setup did not run") : `${job.phase}…`}
+                  {failed ? "Create failed" : done ? (setupStarted ? "Created; setup started" : job.setup?.state === "unknown" ? "Created; setup may not have started" : "Created; setup did not run") : `${job.phase}…`}
                 </span>
               </span>
               {job.status === "running" && (

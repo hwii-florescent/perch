@@ -119,7 +119,7 @@ it("a made worktree whose setup ran names its terminal until dismissed; one whos
     job("skip", { state: "skipped", reason: "The setup command changed after the form opened. Nothing ran." }),
   ] as never} />));
   const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-  expect(q("worktree-job-phase-ran")!.textContent).toBe("Created; setup is running");
+  expect(q("worktree-job-phase-ran")!.textContent).toBe("Created; setup started");
   expect(q("worktree-job-error-ran")).toBeNull();
   expect(q("worktree-job-retry-ran")).toBeNull();
   q("worktree-job-open-ran")!.click();

@@ -97,7 +97,7 @@ test.describe("Worktree setup command", () => {
     const on = await create(popover, "setup-on", true);
     await expect.poll(() => ran(on), { timeout: 30000 }).toBe("ran\n");
     const phase = page.getByTestId("worktree-job-phase-setup-on");
-    await expect(phase).toHaveText("Created; setup is running");
+    await expect(phase).toHaveText("Created; setup started");
     await page.getByTestId("worktree-job-open-setup-on").click();
     await expect(page.locator(".status-item--cwd")).toHaveAttribute("title", on, { timeout: 15000 });
     await expect(page.getByText(`Run: ${COMMAND}`).first()).toBeVisible();

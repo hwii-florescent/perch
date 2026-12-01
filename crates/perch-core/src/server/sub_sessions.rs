@@ -450,11 +450,16 @@ pub(super) async fn start_with(
             }
             let mut message = launch_error.message;
             // Setup started before the launch: it keeps running in the checkout, so the caller hears of it.
-            if let Some((outcome, _)) = setup.filter(|(outcome, _)| outcome.state == "started") {
-                message.push_str(&format!(
+            match setup.map(|(outcome, _)| outcome) {
+                Some(outcome) if outcome.state == "started" => message.push_str(&format!(
                     " The Project's setup command is already running in its own terminal of the checkout ({}).",
                     outcome.session_id.unwrap_or_default()
-                ));
+                )),
+                Some(outcome) if outcome.state == "unknown" => message.push_str(&format!(
+                    " The Project's setup command may be running in its own terminal of the checkout ({}).",
+                    outcome.session_id.unwrap_or_default()
+                )),
+                _ => {}
             }
             Err(fail(StatusCode::BAD_GATEWAY, message))
         }

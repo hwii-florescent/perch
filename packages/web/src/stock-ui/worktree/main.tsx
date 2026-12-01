@@ -71,7 +71,7 @@ function basename(p: string): string {
 
 /** What a create's setup came to, in words. */
 function setupWords(setup: WorktreeSetupOutcome): string {
-  if (setup.state === "started") return "Setup is running in a new terminal.";
+  if (setup.state === "started") return "Setup started in a new terminal.";
   return `${setup.state === "unknown" ? "Setup may not have started" : "Setup did not run"}: ${setup.reason ?? ""}`;
 }
 
@@ -94,8 +94,10 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
   const [newBranch, setNewBranch] = useState(true);
   const [customPath, setCustomPath] = useState("");
   const [pathTouched, setPathTouched] = useState(false);
-  // The project's setup command: ticked in each new create form; the "Setup command…" view edits it.
+  // The project's setup command: each new create form takes it as it is when the form opens (`shownSetup`), ticked,
+  // and sends that text; one saved meanwhile is not run (the core runs only the command the form showed).
   const setupCommand = setupSupported ? setup?.command ?? "" : "";
+  const [shownSetup, setShownSetup] = useState("");
   const [runSetup, setRunSetup] = useState(true);
   const [setupForm, setSetupForm] = useState<{ command: string; forAgents: boolean } | null>(null);
   const [savingSetup, setSavingSetup] = useState(false);
@@ -178,8 +180,12 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
 
   useEffect(() => {
     if (showCreateForm) (startFromSupported ? nameInputRef : branchInputRef).current?.focus();
-    if (showCreateForm) setRunSetup(true);
   }, [showCreateForm, startFromSupported]);
+  useEffect(() => {
+    if (!showCreateForm) return;
+    setShownSetup(setupCommand);
+    setRunSetup(true);
+  }, [showCreateForm]); // eslint-disable-line react-hooks/exhaustive-deps -- taken once per opened form
 
   /** The branch the server will use: the override, else the task-name slug. */
   const effectiveBranch = branch.trim() || (startFromSupported ? slugifyTaskName(taskName) : "");
@@ -224,8 +230,8 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
     // A path the user never touched is left to the server, which knows the
     // final (possibly suffixed) branch name.
     const path = pathTouched ? customPath.trim() || undefined : undefined;
-    const shownSetup = setupCommand && runSetup ? setupCommand : undefined;
-    const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined, ...(shownSetup ? { runSetup: shownSetup } : {}) });
+    const ranSetup = shownSetup && runSetup ? shownSetup : undefined;
+    const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined, ...(ranSetup ? { runSetup: ranSetup } : {}) });
     setCreating(false);
     if (reply.error) {
       setError(reply.error);
@@ -516,7 +522,7 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                 onChange={setAgentPick}
                 options={[{ value: "", label: "no starting pane" }, ...agentChoices.map((choice) => ({ value: choice.id, label: `start with ${choice.label}` }))]}
               />
-              {setupCommand && (
+              {shownSetup && (
                 <label className="flex cursor-pointer items-start gap-[0.35rem] text-[0.74rem] text-subtext-0">
                   <input
                     type="checkbox"
@@ -527,7 +533,7 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                   />
                   <span className="min-w-0">
                     Run setup in the new worktree
-                    <span className="block overflow-hidden font-mono text-ellipsis whitespace-nowrap text-fg" data-testid="worktree-setup-command" title={setupCommand}>{setupCommand}</span>
+                    <span className="block overflow-hidden font-mono text-ellipsis whitespace-nowrap text-fg" data-testid="worktree-setup-command" title={shownSetup}>{shownSetup}</span>
                     <span className="block overflow-hidden text-ellipsis whitespace-nowrap" data-testid="worktree-setup-folder" title={customPath.trim() || undefined}>
                       {`on this computer, in ${customPath.trim() || (defaultRoot ? `${defaultRoot}/<branch>` : "the new worktree")}`}
                     </span>
