@@ -334,7 +334,7 @@ work() {
 }
 # Between flags it waits on a FIFO of its own with bash's read timeout (whole seconds in macOS's bash
 # 3.2) rather than \`sleep\`, so an idle shell starts no process, as a person's idle shell does not.
-mkfifo "\$FLAGS/idle-\$n" && exec 3<> "\$FLAGS/idle-\$n"
+rm -f "\$FLAGS/idle-\$n"; mkfifo "\$FLAGS/idle-\$n" && exec 3<> "\$FLAGS/idle-\$n" || exit 1 # never spin on a closed fd
 touch "\$FLAGS/started-\$n"
 while :; do
   if [ -f "\$FLAGS/busy-\$n" ]; then
@@ -480,7 +480,7 @@ sample_groups() { # label app state name=pid,pid... -> median MB of the first gr
     name=${g%%=*}
     rec=$app; [ "$g" = "$1" ] || rec="$app-$name"
     read -r cpu wk <<< "$(echo "$(usage "${g#*=}") $(cat "$SCRATCH/cpu0.$name") $elapsed" \
-      | awk '$1 == "nan" || $3 == "nan" { print "nan nan"; next } { printf "%.2f %.1f", $1 - $3, ($2 - $4) / $5 }')"
+      | awk '$1 == "nan" || $3 == "nan" || $5 <= 0 { print "nan nan"; next } { printf "%.2f %.1f", $1 - $3, ($2 - $4) / $5 }')"
     log "  $label $name samples: $(tr '\n' ' ' < "$SCRATCH/mb.$name")MB; CPU $cpu s over $elapsed s, $wk wakeups/s"
     # shellcheck disable=SC2046
     [ "$g" = "$1" ] || record "$rec" "$state" "$(median $(cat "$SCRATCH/mb.$name"))"

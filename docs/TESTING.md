@@ -535,7 +535,8 @@ three failures for the same reason.
   `ps`), and interrupt wakeups a second. The measured shells wait without starting processes, as a person's idle
   shell does. A reading that failed, or a shown window that was not on screen with the display awake before and
   after sampling (a full-screen app on the visible Space puts it on another), is unmeasured and fails the check
-  too. The offscreen harness wakes every 16 ms by design, so `--offscreen` reports idle cost but is not judged.
+  too. Idle cost is judged only in a run that sampled 60 s or more: memory runs sample a few seconds and are judged
+  on memory. The offscreen harness wakes every 16 ms by design, so `--offscreen` reports idle cost but is not judged.
 - `scripts/bench-peers.sh` measures the Electron peers installed in `/Applications` (Orca, T3 Code, Paradev,
   Emdash) in the same states, workload and timing, each on a scratch profile, and `--perch` runs
   `measure-native-memory.sh` with `WORKLOAD=peers` beside them. It launches the real apps with `open -g`, and

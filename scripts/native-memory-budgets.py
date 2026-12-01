@@ -7,7 +7,8 @@ only the growth over its own idle is.
 
 Idle cost: in state a, with the window hidden or shown, the CPU (`cpu-<app>[-core] a`, seconds over
 `span-<app> a`, the children each process reaped included, so the core's `ps` counts) and interrupt
-wakeups a second (`wk-<app>[-core] a`) of the client and of the core. A reading that is missing,
+wakeups a second (`wk-<app>[-core] a`) of the client and of the core, in a run that sampled at least
+IDLE_SPAN_S (the idle check; memory runs sample a few seconds and are judged on memory only). A reading that is missing,
 negative or NaN (a process that could not be read), or a shown run whose window was not on screen with
 the display awake (`shown-native-hidden0 a` not 1), is unmeasured, which fails. The offscreen harness
 wakes every 16 ms by design, so it is not judged.
@@ -31,6 +32,7 @@ CLOSED_PANE_MB = 40  # client plus the GPU and Networking helpers WebKit keeps f
 # included) and 15 to 16/s, where a heap check every 250 ms had the client at 0.7 to 1.6 s/min and a `ps` a second
 # the core at 2.5 s/min. The core's wakeups are its periodic tasks (every 1, 2, 5 and 15 s), not judged closer.
 IDLE_CPU_S_PER_MIN = {"client": 0.2, "core": 0.5}
+IDLE_SPAN_S = 60  # idle cost is judged only in a run that sampled this long (the idle check): memory runs sample 4 s
 IDLE_WAKEUPS_PER_S = {"client": 2, "core": 25}
 
 
@@ -70,8 +72,8 @@ def judge(rows):
         return None if value is None or math.isnan(value) or value < 0 else value
 
     for mode, shown in (("native-hidden1", "hidden"), ("native-hidden0", "shown")):
-        if idle is None or app != "native-hidden1":
-            break  # idle cost is judged in state a with a window: hidden, and shown
+        if idle is None or app != "native-hidden1" or (reading("span-native-hidden1") or 0) < IDLE_SPAN_S:
+            break  # idle cost is judged in state a with a window, hidden and shown, in an idle run
         if mode == "native-hidden0" and rows.get(("shown-native-hidden0", "a")) != 1:
             check("a idle shown: window", "not on screen", "on screen, awake", False)
             continue
@@ -114,15 +116,18 @@ def self_test():
     except ValueError:
         pass
     a = lambda **over: {**idle(**over), ("native-hidden1", "a"): 85.0}
+    memory_run = a(span_native_hidden1=4.0, span_native_hidden0=4.0, cpu_native_hidden1=0.5, shown_native_hidden0=0)
+    assert judge(memory_run)[1], "a memory run (4 s sampled) is judged on memory only"
     assert judge(a(cpu_native_hidden1=0.2, wk_native_hidden1=2, cpu_native_hidden0_core=0.5,
                    wk_native_hidden0_core=25))[1], "idle at its budgets"
     assert not judge(a(cpu_native_hidden0=0.21))[1], "a shown window's client CPU over budget"
     assert not judge(a(wk_native_hidden1=2.1))[1], "client wakeups over budget"
     assert not judge(a(cpu_native_hidden1_core=0.51))[1], "core CPU (its ps included) over budget"
     assert not judge(a(wk_native_hidden1_core=25.1))[1], "core wakeups over budget"
-    assert not judge(a(cpu_native_hidden1=0.15, span_native_hidden1=30.0))[1], "CPU is per minute"
-    assert judge(a(cpu_native_hidden1=0.15, span_native_hidden1=60.0))[1]
-    for key in ("cpu-native-hidden1", "wk-native-hidden0-core", "span-native-hidden1", "shown-native-hidden0"):
+    assert judge(a(cpu_native_hidden1=0.25, span_native_hidden1=75.0))[1], "CPU is per minute: 0.25 s over 75 s"
+    assert not judge(a(cpu_native_hidden1=0.25))[1], "0.25 s over 60 s is over"
+    assert not judge(a(span_native_hidden0=float("nan")))[1], "the shown run's span not read is unmeasured"
+    for key in ("cpu-native-hidden1", "wk-native-hidden0-core", "span-native-hidden0", "shown-native-hidden0"):
         rows_missing = a()
         del rows_missing[(key, "a")]
         assert not judge(rows_missing)[1], f"{key} missing is unmeasured, not passed"
