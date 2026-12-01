@@ -487,6 +487,9 @@ impl Browsers {
                 view.close();
             }
         }
+        for popup in self.waiting_popups_of(key) {
+            self.close(&popup);
+        }
         self.save();
     }
 

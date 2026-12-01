@@ -260,6 +260,16 @@ impl Browsers {
         true
     }
 
+    /// The popups page `opener` opened that still wait for their first document: with no tab to close them by, they
+    /// go with it.
+    pub(super) fn waiting_popups_of(&self, opener: &str) -> Vec<String> {
+        self.pages
+            .iter()
+            .filter(|(_, p)| p.everyday.waiting && p.everyday.opener.as_deref() == Some(opener))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
     /// The page that opened popup `key`.
     pub fn popup_opener(&self, key: &str) -> Option<String> {
         self.pages.get(key)?.everyday.opener.clone()
@@ -610,6 +620,18 @@ mod tests {
             !b.is_waiting(&quiet),
             "a blank one, its opener fills, is a tab at once"
         );
+        // One still waiting (a sign-in page that never answers) has no tab: it goes with its opener.
+        calls.borrow_mut().popups.push("popup\n4".into());
+        let stalled = b
+            .adopt_popup(TAB, "popup\n4", "https://stall.test/")
+            .unwrap();
+        let views = b.live_views() - usize::from(b.pages[TAB].view.is_some());
+        b.close(TAB);
+        assert!(
+            !b.is_popup(&stalled) && b.is_popup(&quiet),
+            "only the waiting one goes"
+        );
+        assert_eq!(b.live_views(), views - 1, "its view ends with it");
         take(&calls);
         shown(&mut b, &quiet, 1.0);
         let log = take(&calls);
@@ -678,6 +700,15 @@ mod tests {
             }),
         );
         assert_eq!(b.downloads(Some("w2"))[0].state, DownloadState::Cancelled);
+        // Had it finished before WebKit heard the cancel, it says so: the file is there, so the shelf shows it done.
+        b.on_event(
+            TAB,
+            PageEvent::Download(DownloadNews::Done {
+                id: 2,
+                quarantined: true,
+            }),
+        );
+        assert_eq!(b.downloads(Some("w2"))[0].state, DownloadState::Done);
         b.poll_downloads();
         assert!(take(&calls).is_empty(), "nothing active");
         b.clear_downloads(Some("w1"));

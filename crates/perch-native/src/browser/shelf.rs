@@ -118,12 +118,12 @@ impl Shelf {
             | DownloadNews::Done { id, .. }
             | DownloadNews::Failed { id, .. } => *id,
         };
-        // A cancelled one has its outcome already.
-        let Some(download) = self
-            .list
-            .iter_mut()
-            .find(|d| d.id == id && d.state == DownloadState::Active)
-        else {
+        // A cancelled one has its outcome already, unless it finished before WebKit heard the cancel: its file is there.
+        let done = matches!(news, DownloadNews::Done { .. });
+        let Some(download) = self.list.iter_mut().find(|d| {
+            d.id == id
+                && (d.state == DownloadState::Active || done && d.state == DownloadState::Cancelled)
+        }) else {
             return;
         };
         match news {
