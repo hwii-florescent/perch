@@ -7,6 +7,31 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-30 — `perch show`: an agent puts a picture into the chat (owner)
+
+- **What.** `perch show <path> [--title <text>]` puts a PNG, JPEG, GIF, WebP or SVG an agent made into its own
+  session's conversation. The file must be in the session's Workspace or its run's notes folder. Perch keeps a copy, so
+  changing the file later changes nothing shown. The Chat view draws it bounded with its title beneath, and a press
+  opens it full size. The plan is `plans/261130-2054-rich-visuals-in-chat/`; ARCHITECTURE "Chat visuals" holds the
+  contract.
+- **Safety.** The core reads the type from the bytes, not the name, so renamed HTML is refused. An SVG may name only
+  `#`, `data:` or http(s), because the native renderer would read a local file it names; neither client fetches what
+  it names. The web draws the copy as an `<img>` behind the workspace-file sandbox headers. The native client decodes
+  it with usvg and the image crate, off the UI thread, at display size. Only a person's token reads a visual; an
+  agent's token shows one only into its own session.
+- **Defaults for the plan's open questions.**
+  - Placement: after the block that was live when the picture was shown (the running Run, else the last block).
+  - Retention: 100 visuals or 200 MiB per session, whichever comes first. Past that, `perch show` is refused. Deleting
+    the session deletes its visuals; nothing else expires them.
+  - Surfaces: chat only. The terminal view and remote Workspaces get nothing (`perch show` refuses a remote
+    Workspace), and remote sessions are follow-on work.
+  - Remote images: the web did load a reply's remote images, so they are now text placeholders, as the file preview
+    and the native chat already made them. Styles that fetch (`url(`, `@import`) are dropped.
+- **Deviation.** The plan sends `visuals` only to clients that advertise `chat.visuals.v1`. Clients do not advertise
+  capabilities to the core, so it goes to every viewer as an optional field; older clients ignore it. The core
+  advertises the capability, and a client draws only the kinds it knows: any other kind is a quiet "This app cannot
+  show this visual." row, so a later kind needs no second capability.
+
 ## 2026-11-30 — Agents use the browser and the desktop: browser verbs, Design mode and computer use are goals (owner)
 
 - **Goals now, at least on par with Orca.** Agents act on the browser tab the person sees (`perch browser` verbs),

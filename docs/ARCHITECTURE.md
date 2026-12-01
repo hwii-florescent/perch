@@ -251,6 +251,23 @@ Terminal-specific contracts:
   WebP or BMP up to 10 MiB, never SVG; 404 for anything else): it is a sent message's thumbnail in the
   Chat (`NativeUiMessage.attachments`, which the core fills only when Claude's own `[Image: source:]`
   row names a file there for every image of the prompt).
+- **Chat visuals** (`perch show`, capability `chat.visuals.v1`; `visuals.rs`, `db/visuals.rs`,
+  `server/visuals.rs`). `POST agent/show` takes an agent token for its own session, a local
+  Workspace only, and a path inside that Workspace or the run's notes folder after symlinks and `..`
+  resolve. The core reads the file once (no symlink followed, a regular file, at most 10 MiB),
+  sniffs its type from the bytes (PNG, JPEG, GIF, WebP, or an SVG of at most 2 MiB whose every
+  `href` is `#`, `data:` or http(s), with no internal DOCTYPE subset: the native renderer would
+  otherwise read a local file it names), and keeps a 0600 copy beside the database
+  (`<db dir>/visuals/<session>/<id>`, its SHA-256 in table `chat_visuals`); a later change to the
+  source changes nothing shown. A title is plain text, at most 120 characters, control and
+  bidirectional characters written out. A session keeps at most 100 visuals and 200 MiB; past
+  that `perch show` is refused. Each visual is anchored to the block that was live when it was
+  shown (the running Run, else the last block) and listed in `NativeUiTranscript.visuals`; an
+  anchor no longer in a truncated snapshot is left out. `GET visual?id=` (a person's token, never an
+  agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
+  CSP, `nosniff`, same-origin CORP, `no-store`). Deleting the session deletes its rows and copies;
+  nothing else expires them. `visuals` goes to every viewer as an optional field: clients do not
+  advertise capabilities to the core, and an older one ignores it.
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support
@@ -468,7 +485,7 @@ a non-loopback Host are remote even from a loopback socket. Real Tailscale Serve
 has not been verified. See `server/phone_access.rs`.
 
 **Nobody is tokenless, loopback included** (`local_ui.rs`, `server::authorize_request`; slice 3a).
-Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`) needs a paired device's
+Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`) needs a paired device's
 token or the core's own **local UI token**, accepted only from this machine (loopback peer,
 loopback Host, no proxy header, no foreign `Origin`); `/agent/*` needs an agent token and nothing
 else. `/pair` stays open by design, and the static app shell stays public so a phone can load the
@@ -500,7 +517,7 @@ is a third way in. The core dials out to a user-deployed Worker and serves each
 phone as an end-to-end sealed session (key in the link fragment, AES-256-GCM,
 nonces and counters bound into every frame). Tunnelled requests reach the same
 router and `/ws` marked `x-perch-relay`, so they are remote and need a paired
-token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`,
+token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`,
 `mods/package` and `mods/data` are carried (exact match, `ROUTES` in
 `relay/host.rs` and `relay/transport.ts`). The relay's address is the `relayUrl` setting, changed only from
 the computer itself. `relay.json` beside `devices.json` holds its identity.
