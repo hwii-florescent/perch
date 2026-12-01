@@ -1,9 +1,14 @@
-"""Memory budgets of the native client (docs/TESTING.md), checked against the results file of
+"""Memory and idle budgets of the native client (docs/TESTING.md), checked against the results file of
 scripts/measure-native-memory.sh: one `app state value` line per measurement, MB medians of the
 hidden window under `native-hidden1` (or, from an --offscreen run, `native-offscreen`), and
 `native-hidden1-webcontent-gone h 1|0` for the closed pane. An offscreen run presents every frame into
 GPU targets a hidden window does not hold, so its idle footprint is not judged against the idle budget:
 only the growth over its own idle is.
+
+Idle cost: in state a, with the window hidden or shown, the CPU (`cpu-<app>[-core] a`, seconds over
+`span-<app> a`, the children each process reaped included, so the core's `ps` counts) and interrupt
+wakeups a second (`wk-<app>[-core] a`) of the client and of the core. The offscreen harness wakes every
+16 ms by design, so it is not judged.
 
     python3 -I scripts/native-memory-budgets.py <results.tsv>   prints the table, exits 1 when over
     python3 -I scripts/native-memory-budgets.py --self-test
@@ -19,6 +24,11 @@ OVER_IDLE_MB = {"t": ("files, 5,000 entries", 60), "e": ("10,000-line file open"
 PER_VIEW_JS_MB = 15
 VIEWS_ADDED = {"e": 1}
 CLOSED_PANE_MB = 40  # client plus the GPU and Networking helpers WebKit keeps for the app's life
+# Measured on an M4 Pro, display awake: client 0.00 s/min and 0.3 wakeups/s, core 0.23 to 0.34 s/min (its `ps`
+# included) and 15 to 16/s, where a heap check every 250 ms had the client at 0.7 to 1.6 s/min and a `ps` a second
+# the core at 2.5 s/min. The core's wakeups are its periodic tasks (every 1, 2, 5 and 15 s), not judged closer.
+IDLE_CPU_S_PER_MIN = {"client": 0.2, "core": 0.5}
+IDLE_WAKEUPS_PER_S = {"client": 2, "core": 25}
 
 
 def judge(rows):
@@ -52,6 +62,16 @@ def judge(rows):
         check("h pane closed: WebContent gone", "yes" if gone else "no", "within 5 s", gone)
         check("h pane closed: memory", f"+{get('h') - idle:.1f} MB", f"+{CLOSED_PANE_MB} MB",
               get("h") - idle <= CLOSED_PANE_MB)
+    for mode, shown in (("native-hidden1", "hidden"), ("native-hidden0", "shown")):
+        span = rows.get((f"span-{mode}", "a"))
+        for part, suffix in (("client", ""), ("core", "-core")):
+            cpu, wakeups = rows.get((f"cpu-{mode}{suffix}", "a")), rows.get((f"wk-{mode}{suffix}", "a"))
+            if span and cpu is not None:
+                per_min, limit = cpu / span * 60, IDLE_CPU_S_PER_MIN[part]
+                check(f"a idle {shown}: {part} CPU", f"{per_min:.2f} s/min", f"{limit} s/min", per_min <= limit)
+            if wakeups is not None:
+                limit = IDLE_WAKEUPS_PER_S[part]
+                check(f"a idle {shown}: {part} wakeups", f"{wakeups:.1f}/s", f"{limit}/s", wakeups <= limit)
     return lines, ok_all
 
 
@@ -73,6 +93,16 @@ def self_test():
         raise AssertionError("a budget over idle needs idle")
     except ValueError:
         pass
+    idle = lambda mode, cpu, wk, core_cpu=0.1, core_wk=1: {
+        (f"span-{mode}", "a"): 60.0, (f"cpu-{mode}", "a"): cpu, (f"wk-{mode}", "a"): wk,
+        (f"cpu-{mode}-core", "a"): core_cpu, (f"wk-{mode}-core", "a"): core_wk}
+    assert judge(idle("native-hidden1", 0.2, 2, core_cpu=0.5, core_wk=25))[1], "idle at its budgets"
+    assert not judge(idle("native-hidden0", 0.21, 1))[1], "a shown window's client CPU over budget"
+    assert not judge(idle("native-hidden1", 0.1, 2.1))[1], "client wakeups over budget"
+    assert not judge(idle("native-hidden1", 0.1, 1, core_cpu=0.51))[1], "core CPU (its ps included) over budget"
+    assert not judge(idle("native-hidden1", 0.1, 1, core_wk=25.1))[1], "core wakeups over budget"
+    assert not judge({**idle("native-hidden1", 0.15, 1), ("span-native-hidden1", "a"): 30.0})[1], "CPU is per minute"
+    assert judge(idle("native-offscreen", 9, 60))[1], "the offscreen harness is not judged"
     print("native-memory-budgets self-test: ok")
 
 
@@ -93,7 +123,7 @@ def main(argv):
         print(error, file=sys.stderr)
         return 1
     if lines:
-        print("\nBudgets, native client, window hidden (median MB over state a of this run)")
+        print("\nBudgets, native client, window hidden (median MB over state a of this run); idle CPU and wakeups")
         print(f"{'state':30}{'measured':>16}{'budget':>22}")
         print("\n".join(lines))
     return 0 if ok else 1

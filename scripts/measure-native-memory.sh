@@ -21,7 +21,9 @@
 # Budgets (native client, window hidden): a at most 120 MB; t +60, e +35 plus +15 for its tab's mod view JS, f +80, g +100 (client
 # plus the WebKit helpers the pane started) over a of the same run; h: the page's WebContent gone
 # within 5 s of the close, and at most +40 MB left over a (client plus the GPU and Networking
-# helpers, which WebKit keeps for the app's life). A state over its
+# helpers, which WebKit keeps for the app's life). Idle, in a with the window hidden and shown: the client at
+# most 0.2 CPU seconds a minute and 2 wakeups a second, the core 0.5 s/min (the `ps` it runs included) and
+# 25/s; perchd and the offscreen harness are reported, not judged. A state over its
 # budget makes the script exit 1, after the tables. Physical footprint (`footprint`), summed over the app's own processes: the one
 # process of the native client; the Tauri host plus the WebKit helpers that appeared after it was
 # launched. Each state runs in a fresh process, settles SETTLE seconds, then takes SAMPLES samples
@@ -325,12 +327,15 @@ work() {
     while [ -f "\$FLAGS/busy-\$n" ]; do date; ls -la /usr/bin | head -40; sleep 0.2; done
   fi
 }
+# Between flags it waits on a FIFO of its own with bash's read timeout (whole seconds in macOS's bash
+# 3.2) rather than \`sleep\`, so an idle shell starts no process, as a person's idle shell does not.
+mkfifo "\$FLAGS/idle-\$n" && exec 3<> "\$FLAGS/idle-\$n"
 touch "\$FLAGS/started-\$n"
 while :; do
   if [ -f "\$FLAGS/busy-\$n" ]; then
     if [ "\$WORKLOAD" = peers ]; then work; else rm -f "\$FLAGS/busy-\$n"; busy; fi
   fi
-  sleep 0.2
+  read -t 1 -u 3 _ || :
 done
 DRIVER
 }
@@ -422,20 +427,38 @@ sample_state() { # label dir app_pid helpers... -> median MB; prints samples to 
   median $list
 }
 
-cpu_s() { # pids (comma or space separated) -> their CPU time, user plus system, in seconds
-  ps -o time= -p "$(echo $* | tr ' ' ',')" 2> /dev/null \
-    | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; t += s } END { printf "%.2f\n", t }'
+usage() { # pids (comma or space separated) -> "cpu wakeups" summed over them: CPU seconds, user plus
+  # system, with the children each has reaped (the core's `ps` and `git` runs), and interrupt wakeups
+  python3 -I - $(echo "$*" | tr ',' ' ') <<'PY'
+import ctypes, sys
+lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+U = ctypes.c_uint64
+class RU(ctypes.Structure): # rusage_info_v4, up to the fields read here
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(f, U) for f in (
+        "user", "system", "pkg_idle_wkups", "interrupt_wkups", "pageins", "wired", "resident", "footprint",
+        "start", "exit", "child_user", "child_system", "rest")] + [("more", U * 32)]
+class TB(ctypes.Structure):
+    _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+tb = TB(); lib.mach_timebase_info(ctypes.byref(tb))
+cpu = wakeups = 0
+for pid in sys.argv[1:]:
+    r = RU()
+    if lib.proc_pid_rusage(int(pid), 4, ctypes.byref(r)) == 0:
+        cpu += r.user + r.system + r.child_user + r.child_system
+        wakeups += r.interrupt_wkups
+print(f"{cpu * tb.numer / tb.denom / 1e9:.3f} {wakeups}")
+PY
 }
 
 sample_groups() { # label app state name=pid,pid... -> median MB of the first group
   # Settles, then samples every group at the same moments. Records each later group's median as
-  # "app-name state", and every group's CPU seconds over CPU_SECONDS from the first sample as
-  # "cpu-app[-name] state".
-  local label=$1 app=$2 state=$3 g i t0 elapsed name rec cpu
+  # "app-name state", and every group's CPU seconds and wakeups per second over CPU_SECONDS from the
+  # first sample as "cpu-app[-name] state" and "wk-app[-name] state".
+  local label=$1 app=$2 state=$3 g i t0 elapsed name rec cpu wk
   shift 3
   sleep "$SETTLE"
   t0=$(date +%s)
-  for g in "$@"; do cpu_s "${g#*=}" > "$SCRATCH/cpu0.${g%%=*}"; : > "$SCRATCH/mb.${g%%=*}"; done
+  for g in "$@"; do usage "${g#*=}" > "$SCRATCH/cpu0.${g%%=*}"; : > "$SCRATCH/mb.${g%%=*}"; done
   for i in $(seq 1 "$SAMPLES"); do
     for g in "$@"; do
       # shellcheck disable=SC2046
@@ -449,12 +472,15 @@ sample_groups() { # label app state name=pid,pid... -> median MB of the first gr
   for g in "$@"; do
     name=${g%%=*}
     rec=$app; [ "$g" = "$1" ] || rec="$app-$name"
-    cpu=$(awk -v a="$(cpu_s "${g#*=}")" -v b="$(cat "$SCRATCH/cpu0.$name")" 'BEGIN { printf "%.2f", a - b }')
-    log "  $label $name samples: $(tr '\n' ' ' < "$SCRATCH/mb.$name")MB; CPU $cpu s over $elapsed s"
+    read -r cpu wk <<< "$(echo "$(usage "${g#*=}") $(cat "$SCRATCH/cpu0.$name") $elapsed" \
+      | awk '{ printf "%.2f %.1f", $1 - $3, ($2 - $4) / $5 }')"
+    log "  $label $name samples: $(tr '\n' ' ' < "$SCRATCH/mb.$name")MB; CPU $cpu s over $elapsed s, $wk wakeups/s"
     # shellcheck disable=SC2046
     [ "$g" = "$1" ] || record "$rec" "$state" "$(median $(cat "$SCRATCH/mb.$name"))"
     record "cpu-$rec" "$state" "$cpu"
+    record "wk-$rec" "$state" "$wk"
   done
+  record "span-$app" "$state" "$elapsed"
   # shellcheck disable=SC2046
   breakdown $(echo "${1#*=}" | tr ',' ' ')
   # shellcheck disable=SC2046
@@ -750,12 +776,15 @@ for label, app in (("window shown", "native-hidden0"), ("window hidden", "native
         continue
     print()
     print(f"Native client, core and perchd per state ({label}): footprint MB (median), CPU seconds over {sys.argv[2]} s")
-    print(f"{'state':22}{'client':>9}{'core':>9}{'perchd':>9}{'sum':>9}{'cpu cli':>9}{'cpu core':>9}{'cpu d':>9}{'cpu sum':>9}")
+    print("(with the children each reaped), wakeups per second")
+    print(f"{'state':22}{'client':>9}{'core':>9}{'perchd':>9}{'sum':>9}{'cpu cli':>9}{'cpu core':>9}{'cpu d':>9}{'cpu sum':>9}"
+          f"{'wk cli':>9}{'wk core':>9}{'wk d':>9}")
     for s in states:
         mb = [rows[(a, s)] for a in (app, app + "-core", app + "-daemon")]
         cpu = [rows[("cpu-" + a, s)] for a in (app, app + "-core", app + "-daemon")]
-        cells = mb + [sum(mb)] + cpu + [sum(cpu)]
-        print(f"{names.get(s, s):22}" + "".join(f"{v:9.1f}" if i < 4 else f"{v:9.2f}" for i, v in enumerate(cells)))
+        wk = [rows.get(("wk-" + a, s), 0.0) for a in (app, app + "-core", app + "-daemon")]
+        cells = [f"{v:9.1f}" for v in mb + [sum(mb)]] + [f"{v:9.2f}" for v in cpu + [sum(cpu)]] + [f"{v:9.1f}" for v in wk]
+        print(f"{names.get(s, s):22}" + "".join(cells))
 PY
 echo
 echo "frontmost app log:"; sed 's/^/  /' "$FRONT_LOG"
@@ -763,4 +792,4 @@ if [ -e "$SCRATCH/front-stolen" ]; then die "a tracked app took the frontmost ap
 
 # ---- budgets (native client, hidden window) --------------------------------------------------
 
-python3 -I "$ROOT/scripts/native-memory-budgets.py" "$RESULTS" || die "a memory budget is exceeded"
+python3 -I "$ROOT/scripts/native-memory-budgets.py" "$RESULTS" || die "a memory or idle budget is exceeded"
