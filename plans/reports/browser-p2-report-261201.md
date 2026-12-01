@@ -127,3 +127,14 @@ the gate allows 3 rounds:
   mouse choice, not a key) still goes to the page, until the window's next page event or frame takes the keyboard
   back.
 - **`type` stopping on a moved page** is covered by its logic only. The WebKit probe does not exercise it.
+
+
+## Rounds 4 to 6 (2026-12-01)
+
+The lead's round 4 findings 2 to 11 are fixed (cb21ba24). Rounds 5 and 6 used the code-review fallback because pi was out of usage ("Codex error: The usage limit has been reached"). Their confirmed findings are fixed in 51d6e6d9 and 3334e155, each with a test. The WebKit probe also found that shot and PDF replies dropped the closed shadow root count, which would have refused every picture of a non-local page; that is fixed too.
+
+Open for decisions:
+
+- Who may answer a card. The local UI token in `core.json` lets a same-user agent answer its own card. The options are (A) a consent secret in the login Keychain readable only by the signed app, or (B) the core checking the code signature of the peer process (ARCHITECTURE, "Who may answer a card").
+- The closed shadow root rule fails closed, so pictures and PDFs of most non-local sites that use light-DOM custom elements are refused (round 6, finding 2).
+- Two nits are deferred: a stale card after a watch race, and `target()` choosing an older window.
