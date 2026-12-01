@@ -1,0 +1,200 @@
+[
+  {
+    "bundle": "pele",
+    "bundle_bytes": 720385,
+    "first_call_ms": 2.347834,
+    "heap_after_load_bytes": 4097040,
+    "heap_with_ten_kept_bytes": 4165056,
+    "load_ms": 52.356584,
+    "rows": [
+      {
+        "id": "01-flowchart",
+        "median_ms": 1.857958,
+        "ok": true,
+        "svg_bytes": 7701
+      },
+      {
+        "id": "02-sequence",
+        "median_ms": 0.606625,
+        "ok": true,
+        "svg_bytes": 7057
+      },
+      {
+        "id": "03-class",
+        "median_ms": 0.82025,
+        "ok": true,
+        "svg_bytes": 6097
+      },
+      {
+        "id": "04-state",
+        "median_ms": 1.245875,
+        "ok": true,
+        "svg_bytes": 5460
+      },
+      {
+        "id": "05-er",
+        "median_ms": 0.7643329999999999,
+        "ok": true,
+        "svg_bytes": 7205
+      },
+      {
+        "id": "06-gantt",
+        "median_ms": 0.3565,
+        "ok": true,
+        "svg_bytes": 3670
+      },
+      {
+        "id": "07-pie",
+        "median_ms": 0.167792,
+        "ok": true,
+        "svg_bytes": 2607
+      },
+      {
+        "id": "08-mindmap",
+        "median_ms": 0.307542,
+        "ok": true,
+        "svg_bytes": 5404
+      },
+      {
+        "id": "09-gitgraph",
+        "median_ms": 0.398416,
+        "ok": true,
+        "svg_bytes": 5422
+      },
+      {
+        "id": "10-flowchart-large",
+        "median_ms": 3.257625,
+        "ok": true,
+        "svg_bytes": 9723
+      },
+      {
+        "id": "hostile-init",
+        "median_ms": 0.396875,
+        "ok": true,
+        "svg_bytes": 1524
+      },
+      {
+        "error": "Parse error on line 3:\n    B --> C[<a href='javascript:alert(3)'>link</a>]\n-------------------------------------^\nExpecting 'SQE', 'UNICODE_TEXT', 'TEXT', 'TAGS",
+        "id": "hostile-labels",
+        "ok": false
+      },
+      {
+        "id": "hostile-quoted",
+        "median_ms": 0.893958,
+        "ok": true,
+        "svg_bytes": 3542
+      },
+      {
+        "error": "Parse error on line 3:\n    style A fill:url(https://example.com/x.svg#p)\n--------------------^\nExpecting 'SEMI', 'NEWLINE', 'EOF', got 'PS'",
+        "id": "hostile-style",
+        "ok": false
+      }
+    ]
+  },
+  {
+    "bundle": "mathjax",
+    "bundle_bytes": 1662360,
+    "first_call_ms": 3.121375,
+    "heap_after_load_bytes": 5498672,
+    "heap_with_ten_kept_bytes": 5668208,
+    "load_ms": 54.010458,
+    "rows": [
+      {
+        "id": "math-01",
+        "median_ms": 3.074042,
+        "ok": true,
+        "svg_bytes": 6099
+      },
+      {
+        "id": "math-02",
+        "median_ms": 4.306292,
+        "ok": true,
+        "svg_bytes": 7282
+      },
+      {
+        "id": "math-03",
+        "median_ms": 3.8868750000000003,
+        "ok": true,
+        "svg_bytes": 7438
+      },
+      {
+        "id": "math-04",
+        "median_ms": 6.3208329999999995,
+        "ok": true,
+        "svg_bytes": 7378
+      },
+      {
+        "id": "math-05",
+        "median_ms": 4.512708,
+        "ok": true,
+        "svg_bytes": 6061
+      },
+      {
+        "id": "math-06",
+        "median_ms": 3.9095839999999997,
+        "ok": true,
+        "svg_bytes": 10015
+      },
+      {
+        "id": "math-07",
+        "median_ms": 4.361708,
+        "ok": true,
+        "svg_bytes": 9057
+      },
+      {
+        "id": "math-08",
+        "median_ms": 6.125458,
+        "ok": true,
+        "svg_bytes": 9426
+      },
+      {
+        "id": "math-09",
+        "median_ms": 4.348625,
+        "ok": true,
+        "svg_bytes": 9337
+      },
+      {
+        "id": "math-10",
+        "median_ms": 3.9539579999999996,
+        "ok": true,
+        "svg_bytes": 5780
+      },
+      {
+        "id": "hostile-math-01",
+        "median_ms": 4.489333,
+        "ok": true,
+        "svg_bytes": 13727
+      },
+      {
+        "id": "hostile-math-02",
+        "median_ms": 4.183541,
+        "ok": true,
+        "svg_bytes": 11709
+      },
+      {
+        "id": "hostile-math-03",
+        "median_ms": 4.7910829999999995,
+        "ok": true,
+        "svg_bytes": 17714
+      },
+      {
+        "id": "hostile-math-04",
+        "median_ms": 4.720167,
+        "ok": true,
+        "svg_bytes": 20009
+      },
+      {
+        "id": "hostile-math-05",
+        "median_ms": 22.971833,
+        "ok": true,
+        "svg_bytes": 770
+      },
+      {
+        "id": "hostile-math-06",
+        "median_ms": 0.457417,
+        "ok": true,
+        "svg_bytes": 487
+      }
+    ]
+  }
+]

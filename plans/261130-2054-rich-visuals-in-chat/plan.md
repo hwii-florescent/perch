@@ -147,7 +147,8 @@ view, and add HTML only with a sandbox the owner approves.
 | 3 | HTML visuals: a card in the chat on every client; Open shows the page beside it | web and phone: a sandboxed iframe while open; native: a WebKit view while open | yes: running agent scripts | [phase-03-html-visuals.md](phase-03-html-visuals.md) |
 | 4 | Diagrams and math: spike, then build if native can draw them | to be decided by the spike | yes, after the spike | [phase-04-diagrams-and-math-spike.md](phase-04-diagrams-and-math-spike.md) |
 
-Phases 1 and 2 are independent. Phase 3 builds on 2. Phase 4 is independent and may end with "do not build".
+Phases 1 and 2 are independent. Phase 3 builds on 2. Phase 4 is independent and may end with "do not build". Its
+spike (2026-11-30) says build, in perch-core, pending the owner's yes: [findings](phase-04-spike-findings.md).
 
 **Where a web view is unavoidable.** Scripted HTML cannot run in GPUI. Every client draws an HTML visual as a card,
 as Claude.ai draws an artifact, and runs the page only when the person opens it. On the web and phone that is an

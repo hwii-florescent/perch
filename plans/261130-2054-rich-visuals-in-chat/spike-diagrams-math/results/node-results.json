@@ -1,0 +1,269 @@
+{
+  "pele": {
+    "load_ms": 13.746583000000001,
+    "first_call_ms": 7.731959,
+    "rows": [
+      {
+        "id": "01-flowchart",
+        "ok": true,
+        "median_ms": 0.6719580000000036,
+        "svg_bytes": 7701
+      },
+      {
+        "id": "02-sequence",
+        "ok": true,
+        "median_ms": 0.15158399999999972,
+        "svg_bytes": 7057
+      },
+      {
+        "id": "03-class",
+        "ok": true,
+        "median_ms": 0.24341700000000088,
+        "svg_bytes": 6097
+      },
+      {
+        "id": "04-state",
+        "ok": true,
+        "median_ms": 0.4312919999999991,
+        "svg_bytes": 5460
+      },
+      {
+        "id": "05-er",
+        "ok": true,
+        "median_ms": 0.25141599999999187,
+        "svg_bytes": 7205
+      },
+      {
+        "id": "06-gantt",
+        "ok": true,
+        "median_ms": 0.17666599999999733,
+        "svg_bytes": 3670
+      },
+      {
+        "id": "07-pie",
+        "ok": true,
+        "median_ms": 0.057124999999999204,
+        "svg_bytes": 2607
+      },
+      {
+        "id": "08-mindmap",
+        "ok": true,
+        "median_ms": 0.10695800000000588,
+        "svg_bytes": 5404
+      },
+      {
+        "id": "09-gitgraph",
+        "ok": true,
+        "median_ms": 0.09999999999999432,
+        "svg_bytes": 5422
+      },
+      {
+        "id": "10-flowchart-large",
+        "ok": true,
+        "median_ms": 1.068957999999995,
+        "svg_bytes": 9723
+      },
+      {
+        "id": "hostile-init",
+        "ok": true,
+        "median_ms": 0.07670799999999645,
+        "svg_bytes": 1524
+      },
+      {
+        "id": "hostile-labels",
+        "ok": false,
+        "error": "Parse error on line 3:\n    B --> C[<a href='javascript:alert(3)'>link</a>]\n-------------------------------------^\nExpecting 'SQE', 'UNICODE_TEXT', 'TEXT', 'TAGS"
+      },
+      {
+        "id": "hostile-quoted",
+        "ok": true,
+        "median_ms": 0.16545899999999847,
+        "svg_bytes": 3542
+      },
+      {
+        "id": "hostile-style",
+        "ok": false,
+        "error": "Parse error on line 3:\n    style A fill:url(https://example.com/x.svg#p)\n--------------------^\nExpecting 'SEMI', 'NEWLINE', 'EOF', got 'PS'"
+      }
+    ]
+  },
+  "beautiful-mermaid": {
+    "load_ms": 64.968584,
+    "first_call_ms": 1.3075839999999914,
+    "rows": [
+      {
+        "id": "01-flowchart",
+        "ok": false,
+        "error": "Cannot set properties of undefined (setting 'stackTraceLimit')"
+      },
+      {
+        "id": "02-sequence",
+        "ok": true,
+        "median_ms": 0.08758399999999256,
+        "svg_bytes": 8456
+      },
+      {
+        "id": "03-class",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "04-state",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "05-er",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "06-gantt",
+        "ok": false,
+        "error": "Invalid mermaid header: \"gantt\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "07-pie",
+        "ok": false,
+        "error": "Invalid mermaid header: \"pie title Where the time goes\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "08-mindmap",
+        "ok": false,
+        "error": "Invalid mermaid header: \"mindmap\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "09-gitgraph",
+        "ok": false,
+        "error": "Invalid mermaid header: \"gitGraph\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "10-flowchart-large",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-init",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-labels",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-quoted",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-style",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      }
+    ]
+  },
+  "mathjax": {
+    "load_ms": 39.79991699999999,
+    "first_call_ms": 6.763709000000006,
+    "rows": [
+      {
+        "id": "math-01",
+        "ok": true,
+        "median_ms": 1.3004159999999843,
+        "svg_bytes": 6099
+      },
+      {
+        "id": "math-02",
+        "ok": true,
+        "median_ms": 1.4055000000000177,
+        "svg_bytes": 7313
+      },
+      {
+        "id": "math-03",
+        "ok": true,
+        "median_ms": 1.240916000000027,
+        "svg_bytes": 7438
+      },
+      {
+        "id": "math-04",
+        "ok": true,
+        "median_ms": 2.001000000000033,
+        "svg_bytes": 7378
+      },
+      {
+        "id": "math-05",
+        "ok": true,
+        "median_ms": 1.1995830000000183,
+        "svg_bytes": 6061
+      },
+      {
+        "id": "math-06",
+        "ok": true,
+        "median_ms": 1.0958749999999782,
+        "svg_bytes": 10015
+      },
+      {
+        "id": "math-07",
+        "ok": true,
+        "median_ms": 1.236500000000035,
+        "svg_bytes": 9057
+      },
+      {
+        "id": "math-08",
+        "ok": true,
+        "median_ms": 1.44745800000004,
+        "svg_bytes": 9426
+      },
+      {
+        "id": "math-09",
+        "ok": true,
+        "median_ms": 1.1848749999999768,
+        "svg_bytes": 9337
+      },
+      {
+        "id": "math-10",
+        "ok": true,
+        "median_ms": 1.1581670000000486,
+        "svg_bytes": 5808
+      },
+      {
+        "id": "hostile-math-01",
+        "ok": true,
+        "median_ms": 0.8327079999999683,
+        "svg_bytes": 13777
+      },
+      {
+        "id": "hostile-math-02",
+        "ok": true,
+        "median_ms": 0.8394170000000258,
+        "svg_bytes": 11752
+      },
+      {
+        "id": "hostile-math-03",
+        "ok": true,
+        "median_ms": 0.93912499999999,
+        "svg_bytes": 17780
+      },
+      {
+        "id": "hostile-math-04",
+        "ok": true,
+        "median_ms": 0.9783330000000205,
+        "svg_bytes": 20080
+      },
+      {
+        "id": "hostile-math-05",
+        "ok": true,
+        "median_ms": 2.537333999999987,
+        "svg_bytes": 770
+      },
+      {
+        "id": "hostile-math-06",
+        "ok": true,
+        "median_ms": 0.11200000000002319,
+        "svg_bytes": 487
+      }
+    ]
+  }
+}

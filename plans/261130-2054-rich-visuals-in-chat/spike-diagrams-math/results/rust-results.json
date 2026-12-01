@@ -1,0 +1,1006 @@
+{
+  "mermaid": [
+    {
+      "kind": "mermaid",
+      "renderer": "merman",
+      "first_call_ms": 11.863666,
+      "first_ok": true,
+      "ten_peak_bytes": 1078116,
+      "ten_retained_bytes": 514955,
+      "ten_svg_bytes": 514635,
+      "rows": [
+        {
+          "id": "01-flowchart",
+          "ok": true,
+          "median_ms": 5.057625,
+          "svg_bytes": 70048,
+          "scan": [
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 7.1827499999999995
+        },
+        {
+          "id": "02-sequence",
+          "ok": true,
+          "median_ms": 1.0269579999999998,
+          "svg_bytes": 28064,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 3.7884580000000003
+        },
+        {
+          "id": "03-class",
+          "ok": true,
+          "median_ms": 4.5195,
+          "svg_bytes": 67172,
+          "scan": [
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 8.245791
+        },
+        {
+          "id": "04-state",
+          "ok": true,
+          "median_ms": 3.640666,
+          "svg_bytes": 59601,
+          "scan": [
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.2245420000000005
+        },
+        {
+          "id": "05-er",
+          "ok": true,
+          "median_ms": 4.750417,
+          "svg_bytes": 87385,
+          "scan": [
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 5.162959
+        },
+        {
+          "id": "06-gantt",
+          "ok": true,
+          "median_ms": 0.55225,
+          "svg_bytes": 11343,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 3.9562089999999994
+        },
+        {
+          "id": "07-pie",
+          "ok": true,
+          "median_ms": 0.233958,
+          "svg_bytes": 4396,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 2.0306249999999997
+        },
+        {
+          "id": "08-mindmap",
+          "ok": true,
+          "median_ms": 3.8484589999999996,
+          "svg_bytes": 59572,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 4.936292
+        },
+        {
+          "id": "09-gitgraph",
+          "ok": true,
+          "median_ms": 0.571667,
+          "svg_bytes": 10933,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 2.6739580000000003
+        },
+        {
+          "id": "10-flowchart-large",
+          "ok": true,
+          "median_ms": 6.5329999999999995,
+          "svg_bytes": 116121,
+          "scan": [
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 7.282208
+        },
+        {
+          "id": "hostile-init",
+          "ok": true,
+          "median_ms": 2.340209,
+          "svg_bytes": 30420,
+          "scan": [
+            "link",
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 2.945542
+        },
+        {
+          "id": "hostile-labels",
+          "ok": false,
+          "error": "Diagram parse error (flowchart-v2): Invalid text label: contains structural characters; quote it to use them"
+        },
+        {
+          "id": "hostile-quoted",
+          "ok": true,
+          "median_ms": 2.97475,
+          "svg_bytes": 36237,
+          "scan": [
+            "link",
+            "href",
+            "http-url",
+            "https-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.203042
+        },
+        {
+          "id": "hostile-style",
+          "ok": true,
+          "median_ms": 2.658583,
+          "svg_bytes": 32123,
+          "scan": [
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 3.570583
+        }
+      ]
+    },
+    {
+      "kind": "mermaid",
+      "renderer": "mermaid-rs-renderer",
+      "first_call_ms": 74.139916,
+      "first_ok": true,
+      "ten_peak_bytes": 869698,
+      "ten_retained_bytes": 182874,
+      "ten_svg_bytes": 118911,
+      "rows": [
+        {
+          "id": "01-flowchart",
+          "ok": true,
+          "median_ms": 68.250167,
+          "svg_bytes": 15362,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 3.131041
+        },
+        {
+          "id": "02-sequence",
+          "ok": true,
+          "median_ms": 0.404417,
+          "svg_bytes": 13688,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 3.615625
+        },
+        {
+          "id": "03-class",
+          "ok": true,
+          "median_ms": 0.8589169999999999,
+          "svg_bytes": 11264,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.113083
+        },
+        {
+          "id": "04-state",
+          "ok": true,
+          "median_ms": 1.889667,
+          "svg_bytes": 9403,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 2.463625
+        },
+        {
+          "id": "05-er",
+          "ok": true,
+          "median_ms": 2.378,
+          "svg_bytes": 15551,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 4.1002089999999995
+        },
+        {
+          "id": "06-gantt",
+          "ok": true,
+          "median_ms": 0.06625,
+          "svg_bytes": 7823,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 3.099583
+        },
+        {
+          "id": "07-pie",
+          "ok": true,
+          "median_ms": 0.032959,
+          "svg_bytes": 4609,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 2.302375
+        },
+        {
+          "id": "08-mindmap",
+          "ok": true,
+          "median_ms": 0.102709,
+          "svg_bytes": 15980,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 2.671458
+        },
+        {
+          "id": "09-gitgraph",
+          "ok": true,
+          "median_ms": 0.048083,
+          "svg_bytes": 7119,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 1.98225
+        },
+        {
+          "id": "10-flowchart-large",
+          "ok": true,
+          "median_ms": 130.981708,
+          "svg_bytes": 18112,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 3.279625
+        },
+        {
+          "id": "hostile-init",
+          "ok": true,
+          "median_ms": 0.06958400000000001,
+          "svg_bytes": 2108,
+          "scan": [
+            "javascript-url",
+            "link",
+            "href",
+            "http-url",
+            "event-handler"
+          ],
+          "usvg_parse_ms": 1.4705
+        },
+        {
+          "id": "hostile-labels",
+          "ok": true,
+          "median_ms": 7.581958,
+          "svg_bytes": 5746,
+          "scan": [
+            "javascript-url",
+            "link",
+            "href",
+            "http-url",
+            "https-url",
+            "css-url",
+            "event-handler"
+          ],
+          "usvg_parse_ms": 2.683958
+        },
+        {
+          "id": "hostile-quoted",
+          "ok": true,
+          "median_ms": 10.703000000000001,
+          "svg_bytes": 6696,
+          "scan": [
+            "javascript-url",
+            "link",
+            "href",
+            "http-url",
+            "https-url",
+            "event-handler"
+          ],
+          "usvg_parse_ms": 2.7716659999999997
+        },
+        {
+          "id": "hostile-style",
+          "ok": true,
+          "median_ms": 0.05325,
+          "svg_bytes": 2005,
+          "scan": [
+            "http-url",
+            "https-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 0.4285
+        }
+      ]
+    },
+    {
+      "kind": "mermaid",
+      "renderer": "mermaid-svg",
+      "first_call_ms": 0.511375,
+      "first_ok": true,
+      "ten_peak_bytes": 78872,
+      "ten_retained_bytes": 53443,
+      "ten_svg_bytes": 51843,
+      "rows": [
+        {
+          "id": "01-flowchart",
+          "ok": true,
+          "median_ms": 0.078125,
+          "svg_bytes": 6736,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 2.808084
+        },
+        {
+          "id": "02-sequence",
+          "ok": true,
+          "median_ms": 0.027708,
+          "svg_bytes": 5333,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 3.256291
+        },
+        {
+          "id": "03-class",
+          "ok": true,
+          "median_ms": 0.031875,
+          "svg_bytes": 5128,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 3.944792
+        },
+        {
+          "id": "04-state",
+          "ok": true,
+          "median_ms": 0.029416,
+          "svg_bytes": 3933,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 1.7049999999999998
+        },
+        {
+          "id": "05-er",
+          "ok": true,
+          "median_ms": 0.041458,
+          "svg_bytes": 8111,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 3.405875
+        },
+        {
+          "id": "06-gantt",
+          "ok": true,
+          "median_ms": 0.017667,
+          "svg_bytes": 3345,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 3.555042
+        },
+        {
+          "id": "07-pie",
+          "ok": true,
+          "median_ms": 0.008,
+          "svg_bytes": 1663,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 1.7085
+        },
+        {
+          "id": "08-mindmap",
+          "ok": true,
+          "median_ms": 0.028,
+          "svg_bytes": 5344,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 2.226333
+        },
+        {
+          "id": "09-gitgraph",
+          "ok": true,
+          "median_ms": 0.014292,
+          "svg_bytes": 3619,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 2.237375
+        },
+        {
+          "id": "10-flowchart-large",
+          "ok": true,
+          "median_ms": 0.118625,
+          "svg_bytes": 8631,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 3.020875
+        },
+        {
+          "id": "hostile-init",
+          "ok": true,
+          "median_ms": 0.00675,
+          "svg_bytes": 1312,
+          "scan": [
+            "javascript-url",
+            "link",
+            "href",
+            "http-url",
+            "https-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 1.324875
+        },
+        {
+          "id": "hostile-labels",
+          "ok": true,
+          "median_ms": 0.019458,
+          "svg_bytes": 2419,
+          "scan": [
+            "javascript-url",
+            "link",
+            "href",
+            "http-url",
+            "https-url",
+            "css-url",
+            "event-handler"
+          ],
+          "usvg_parse_ms": 1.062667
+        },
+        {
+          "id": "hostile-quoted",
+          "ok": true,
+          "median_ms": 0.024125,
+          "svg_bytes": 2799,
+          "scan": [
+            "javascript-url",
+            "link",
+            "href",
+            "http-url",
+            "https-url",
+            "css-url",
+            "event-handler"
+          ],
+          "usvg_parse_ms": 1.533541
+        },
+        {
+          "id": "hostile-style",
+          "ok": true,
+          "median_ms": 0.007042,
+          "svg_bytes": 1261,
+          "scan": [
+            "http-url",
+            "https-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 0.380583
+        }
+      ]
+    },
+    {
+      "kind": "mermaid",
+      "renderer": "ferrigura",
+      "first_call_ms": 4.476416,
+      "first_ok": true,
+      "ten_peak_bytes": 789350,
+      "ten_retained_bytes": 519058,
+      "ten_svg_bytes": 373131,
+      "rows": [
+        {
+          "id": "01-flowchart",
+          "ok": true,
+          "median_ms": 0.38579199999999997,
+          "svg_bytes": 38842,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.643166
+        },
+        {
+          "id": "02-sequence",
+          "ok": true,
+          "median_ms": 0.159541,
+          "svg_bytes": 50466,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 7.138917
+        },
+        {
+          "id": "03-class",
+          "ok": true,
+          "median_ms": 0.24904199999999999,
+          "svg_bytes": 47467,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 7.2482500000000005
+        },
+        {
+          "id": "04-state",
+          "ok": true,
+          "median_ms": 0.3545,
+          "svg_bytes": 46510,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 3.699791
+        },
+        {
+          "id": "05-er",
+          "ok": true,
+          "median_ms": 0.18395799999999998,
+          "svg_bytes": 34657,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.79
+        },
+        {
+          "id": "06-gantt",
+          "ok": true,
+          "median_ms": 0.069375,
+          "svg_bytes": 23158,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.330958
+        },
+        {
+          "id": "07-pie",
+          "ok": true,
+          "median_ms": 0.022583,
+          "svg_bytes": 10941,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 2.3221249999999998
+        },
+        {
+          "id": "08-mindmap",
+          "ok": true,
+          "median_ms": 0.16775,
+          "svg_bytes": 39013,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.0765
+        },
+        {
+          "id": "09-gitgraph",
+          "ok": false,
+          "error": "ferrigura does not draw Git graph diagrams; it draws flowchart, state, class, ER, mindmap, sequence, gantt, XY chart, pie and quadrant chart diagrams"
+        },
+        {
+          "id": "10-flowchart-large",
+          "ok": true,
+          "median_ms": 0.7772089999999999,
+          "svg_bytes": 82077,
+          "scan": [
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 4.380833
+        },
+        {
+          "id": "hostile-init",
+          "ok": true,
+          "median_ms": 0.059750000000000004,
+          "svg_bytes": 15884,
+          "scan": [
+            "link",
+            "href",
+            "http-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 1.489458
+        },
+        {
+          "id": "hostile-labels",
+          "ok": false,
+          "error": "line 3, column 38: expected ']'"
+        },
+        {
+          "id": "hostile-quoted",
+          "ok": true,
+          "median_ms": 0.1445,
+          "svg_bytes": 21812,
+          "scan": [
+            "link",
+            "href",
+            "http-url",
+            "https-url",
+            "css-url"
+          ],
+          "usvg_parse_ms": 2.280917
+        },
+        {
+          "id": "hostile-style",
+          "ok": false,
+          "error": "line 3, column 21: expected the end of the statement"
+        }
+      ]
+    }
+  ],
+  "math": [
+    {
+      "kind": "math",
+      "renderer": "latex-rust",
+      "first_call_ms": 0.57975,
+      "first_ok": true,
+      "ten_peak_bytes": 233589,
+      "ten_retained_bytes": 197320,
+      "ten_svg_bytes": 98620,
+      "rows": [
+        {
+          "id": "math-01",
+          "ok": true,
+          "median_ms": 0.041041,
+          "svg_bytes": 6840,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.07041599999999999
+        },
+        {
+          "id": "math-02",
+          "ok": true,
+          "median_ms": 0.047875,
+          "svg_bytes": 9773,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.084041
+        },
+        {
+          "id": "math-03",
+          "ok": true,
+          "median_ms": 0.043458000000000004,
+          "svg_bytes": 7608,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.059917000000000005
+        },
+        {
+          "id": "math-04",
+          "ok": true,
+          "median_ms": 0.07341600000000001,
+          "svg_bytes": 10940,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.077417
+        },
+        {
+          "id": "math-05",
+          "ok": true,
+          "median_ms": 0.059542,
+          "svg_bytes": 8753,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.062333
+        },
+        {
+          "id": "math-06",
+          "ok": true,
+          "median_ms": 0.051041,
+          "svg_bytes": 11556,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.075416
+        },
+        {
+          "id": "math-07",
+          "ok": true,
+          "median_ms": 0.051458000000000004,
+          "svg_bytes": 12461,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.080166
+        },
+        {
+          "id": "math-08",
+          "ok": true,
+          "median_ms": 0.071542,
+          "svg_bytes": 11401,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.11558299999999999
+        },
+        {
+          "id": "math-09",
+          "ok": true,
+          "median_ms": 0.052791000000000005,
+          "svg_bytes": 10401,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.07075
+        },
+        {
+          "id": "math-10",
+          "ok": true,
+          "median_ms": 0.053167,
+          "svg_bytes": 8887,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.059292
+        },
+        {
+          "id": "hostile-math-01",
+          "ok": false,
+          "error": "unknown command: \\href"
+        },
+        {
+          "id": "hostile-math-02",
+          "ok": false,
+          "error": "unknown command: \\url"
+        },
+        {
+          "id": "hostile-math-03",
+          "ok": false,
+          "error": "unknown command: \\htmlClass"
+        },
+        {
+          "id": "hostile-math-04",
+          "ok": false,
+          "error": "unknown command: \\includegraphics"
+        },
+        {
+          "id": "hostile-math-05",
+          "ok": false,
+          "error": "unknown command: \\def"
+        },
+        {
+          "id": "hostile-math-06",
+          "ok": true,
+          "median_ms": 0.0037500000000000003,
+          "svg_bytes": 174,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_error": "SVG has an invalid size"
+        }
+      ]
+    },
+    {
+      "kind": "math",
+      "renderer": "mathra",
+      "first_call_ms": 1.421834,
+      "first_ok": true,
+      "ten_peak_bytes": 125684,
+      "ten_retained_bytes": 113680,
+      "ten_svg_bytes": 79875,
+      "rows": [
+        {
+          "id": "math-01",
+          "ok": true,
+          "median_ms": 0.049125,
+          "svg_bytes": 6393,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 1.447125
+        },
+        {
+          "id": "math-02",
+          "ok": true,
+          "median_ms": 0.067125,
+          "svg_bytes": 8754,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.917459
+        },
+        {
+          "id": "math-03",
+          "ok": true,
+          "median_ms": 0.0635,
+          "svg_bytes": 8062,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 1.1325
+        },
+        {
+          "id": "math-04",
+          "ok": true,
+          "median_ms": 0.065708,
+          "svg_bytes": 7594,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.905708
+        },
+        {
+          "id": "math-05",
+          "ok": true,
+          "median_ms": 0.051125000000000004,
+          "svg_bytes": 6694,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.684042
+        },
+        {
+          "id": "math-06",
+          "ok": true,
+          "median_ms": 0.07291700000000001,
+          "svg_bytes": 8372,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 1.252667
+        },
+        {
+          "id": "math-07",
+          "ok": true,
+          "median_ms": 0.069916,
+          "svg_bytes": 9375,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 1.170542
+        },
+        {
+          "id": "math-08",
+          "ok": true,
+          "median_ms": 0.078291,
+          "svg_bytes": 9782,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 9.768916
+        },
+        {
+          "id": "math-09",
+          "ok": true,
+          "median_ms": 0.06787499999999999,
+          "svg_bytes": 8708,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 1.3355419999999998
+        },
+        {
+          "id": "math-10",
+          "ok": true,
+          "median_ms": 0.044375,
+          "svg_bytes": 6141,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 2.874916
+        },
+        {
+          "id": "hostile-math-01",
+          "ok": true,
+          "median_ms": 0.020625,
+          "svg_bytes": 2892,
+          "scan": [
+            "javascript-url",
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.326792
+        },
+        {
+          "id": "hostile-math-02",
+          "ok": true,
+          "median_ms": 0.07975,
+          "svg_bytes": 8783,
+          "scan": [
+            "href",
+            "http-url",
+            "https-url"
+          ],
+          "usvg_parse_ms": 0.894792
+        },
+        {
+          "id": "hostile-math-03",
+          "ok": true,
+          "median_ms": 0.014666,
+          "svg_bytes": 2374,
+          "scan": [
+            "href",
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.304667
+        },
+        {
+          "id": "hostile-math-04",
+          "ok": true,
+          "median_ms": 0.140958,
+          "svg_bytes": 16961,
+          "scan": [
+            "href",
+            "http-url",
+            "https-url"
+          ],
+          "usvg_parse_ms": 1.68075
+        },
+        {
+          "id": "hostile-math-05",
+          "ok": true,
+          "median_ms": 0.368625,
+          "svg_bytes": 919,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_error": "SVG has an invalid size"
+        },
+        {
+          "id": "hostile-math-06",
+          "ok": true,
+          "median_ms": 0.0027089999999999996,
+          "svg_bytes": 992,
+          "scan": [
+            "http-url"
+          ],
+          "usvg_parse_ms": 0.022333000000000002
+        }
+      ]
+    }
+  ]
+}
