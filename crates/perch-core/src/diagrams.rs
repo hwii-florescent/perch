@@ -13,8 +13,9 @@
 //!   [`offence`] checks the output again before it leaves; a picture that fails it is refused, never served.
 //!
 //! Limits: a source of at most [`MAX_SOURCE_BYTES`]; merman's own deadline ([`DEADLINE`]); a side over [`MAX_SIDE`] or an
-//! output over [`crate::visuals::MAX_SVG_BYTES`] is refused. One conversion runs at a time, and results are kept in a
-//! small cache by a hash of language, theme and source ([`CACHE_ENTRIES`], [`CACHE_BYTES`]).
+//! output over [`crate::visuals::MAX_SVG_BYTES`] is refused. One conversion runs at a time, and its answer, a refusal
+//! included, is kept in a small cache by a hash of language, theme and source ([`CACHE_ENTRIES`], [`CACHE_BYTES`]), so a
+//! block that could not be drawn, even one that ran out of time, is not converted again while it is cached.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -38,7 +39,7 @@ pub const MAX_SOURCE_BYTES: usize = 16 * 1024;
 pub const DEADLINE: Duration = Duration::from_secs(2);
 /// The longest side a picture may have: what the native client decodes (`files/media.rs` `MAX_SIDE`).
 pub const MAX_SIDE: f32 = 16_384.;
-/// Pictures kept, and their bytes.
+/// Answers kept (pictures and refusals), and their bytes.
 pub const CACHE_ENTRIES: usize = 64;
 pub const CACHE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -76,9 +77,9 @@ impl Theme {
     }
 }
 
-/// The source as a path-only SVG, or why it cannot be drawn, in words for the person (the client shows the source).
-/// What [`render`] drew for this source before, if it is still cached: no conversion, no wait.
-pub fn cached(lang: Lang, theme: Theme, source: &str) -> Option<Arc<str>> {
+/// What [`render`] answered for this source before, a picture or a refusal, if it is still cached: no conversion, no
+/// wait.
+pub fn cached(lang: Lang, theme: Theme, source: &str) -> Option<Result<Arc<str>, String>> {
     cache()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -89,6 +90,9 @@ fn cache_key(lang: Lang, theme: Theme, source: &str) -> String {
     crate::visuals::sha256_hex(format!("{lang:?}\n{theme:?}\n{source}").as_bytes())
 }
 
+/// The source as a path-only SVG, or why it cannot be drawn, in words for the person (the client shows the source).
+/// Either answer is cached, so a source that failed, even by running out of [`DEADLINE`], is not converted again while
+/// it is: a chat of slow blocks opened again does not hold the converter again.
 pub fn render(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(format!(
@@ -100,9 +104,21 @@ pub fn render(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String
         return Err("this block is empty".into());
     }
     let key = cache_key(lang, theme, source);
-    if let Some(svg) = cache().lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
-        return Ok(svg);
+    if let Some(answer) = cache().lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+        return answer;
     }
+    let answer = convert(lang, theme, source);
+    cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .put(key, answer.clone());
+    answer
+}
+
+/// One conversion: merman or latex-rust, the rewrite, then [`offence`].
+fn convert(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String> {
+    #[cfg(test)]
+    tests::CONVERSIONS.with(|n| n.set(n.get() + 1));
     // ponytail: one lock for every caller, so conversions run one after another and a slow diagram (up to DEADLINE)
     // holds up the next. A small pool of converters would lift it.
     let svg: Arc<str> = {
@@ -117,10 +133,6 @@ pub fn render(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String
         tracing::error!(%found, "a diagram came out with something a picture must not carry");
         return Err("this block could not be drawn safely".into());
     }
-    cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .put(key, svg.clone());
     Ok(svg)
 }
 
@@ -176,35 +188,44 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(Mutex::default)
 }
 
-/// The most recent pictures, oldest first, within [`CACHE_ENTRIES`] and [`CACHE_BYTES`].
+/// The most recent answers (pictures and refusals), oldest first, within [`CACHE_ENTRIES`] and [`CACHE_BYTES`].
 #[derive(Default)]
 struct Cache {
     order: VecDeque<String>,
-    pictures: HashMap<String, Arc<str>>,
+    answers: HashMap<String, Result<Arc<str>, String>>,
     bytes: usize,
 }
 
+/// What an answer weighs in the cache.
+fn weight(answer: &Result<Arc<str>, String>) -> usize {
+    match answer {
+        Ok(svg) => svg.len(),
+        Err(why) => why.len(),
+    }
+}
+
 impl Cache {
-    fn get(&mut self, key: &str) -> Option<Arc<str>> {
-        let svg = self.pictures.get(key)?.clone();
+    fn get(&mut self, key: &str) -> Option<Result<Arc<str>, String>> {
+        let answer = self.answers.get(key)?.clone();
         self.order.retain(|k| k != key);
         self.order.push_back(key.to_string());
-        Some(svg)
+        Some(answer)
     }
 
-    fn put(&mut self, key: String, svg: Arc<str>) {
-        if svg.len() > CACHE_BYTES || self.pictures.contains_key(&key) {
+    fn put(&mut self, key: String, answer: Result<Arc<str>, String>) {
+        let size = weight(&answer);
+        if size > CACHE_BYTES || self.answers.contains_key(&key) {
             return;
         }
-        self.bytes += svg.len();
-        self.pictures.insert(key.clone(), svg);
+        self.bytes += size;
+        self.answers.insert(key.clone(), answer);
         self.order.push_back(key);
         while self.order.len() > CACHE_ENTRIES || self.bytes > CACHE_BYTES {
             let Some(old) = self.order.pop_front() else {
                 break;
             };
-            if let Some(gone) = self.pictures.remove(&old) {
-                self.bytes -= gone.len();
+            if let Some(gone) = self.answers.remove(&old) {
+                self.bytes -= weight(&gone);
             }
         }
     }
@@ -365,6 +386,30 @@ fn first_line(error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Conversions run on this thread (`render` converts on its caller's).
+        pub(super) static CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_refused_source_is_remembered_and_not_converted_again() {
+        let source = "this is prose, asked for twice";
+        let before = CONVERSIONS.with(std::cell::Cell::get);
+        let first = render(Lang::Mermaid, Theme::Dark, source).unwrap_err();
+        let converted = CONVERSIONS.with(std::cell::Cell::get);
+        assert_eq!(converted, before + 1);
+        assert_eq!(
+            render(Lang::Mermaid, Theme::Dark, source),
+            Err(first.clone())
+        );
+        assert_eq!(cached(Lang::Mermaid, Theme::Dark, source), Some(Err(first)));
+        assert_eq!(
+            CONVERSIONS.with(std::cell::Cell::get),
+            converted,
+            "the refusal came from the cache"
+        );
+    }
 
     const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/diagrams");
     /// Pixels darker than light grey on white: an empty picture has none.
@@ -556,6 +601,15 @@ mod tests {
         assert!(render(Lang::Mermaid, Theme::Light, &long)
             .unwrap_err()
             .contains("16 KiB"));
+        // The clients ask for nothing longer (`displayMath.ts`).
+        assert!(
+            include_str!("../../../packages/web/src/views/nativeChat/displayMath.ts").contains(
+                &format!(
+                    "MAX_DIAGRAM_SOURCE_BYTES = {} * 1024;",
+                    MAX_SOURCE_BYTES / 1024
+                )
+            )
+        );
         assert!(render(Lang::Math, Theme::Light, "  \n").is_err());
         assert!(render(Lang::Mermaid, Theme::Light, "this is prose, not a diagram").is_err());
         // A diagram type left out of the build is refused, and its source shown by the client.
@@ -596,22 +650,22 @@ mod tests {
     fn the_cache_keeps_the_most_recent_within_its_bounds() {
         let mut cache = Cache::default();
         for i in 0..CACHE_ENTRIES + 10 {
-            cache.put(format!("k{i}"), Arc::from("x".repeat(100)));
+            cache.put(format!("k{i}"), Ok(Arc::from("x".repeat(100))));
         }
-        assert_eq!(cache.pictures.len(), CACHE_ENTRIES);
+        assert_eq!(cache.answers.len(), CACHE_ENTRIES);
         assert!(cache.get("k0").is_none(), "the oldest went first");
         assert!(cache.get(&format!("k{}", CACHE_ENTRIES + 9)).is_some());
         let big = "y".repeat(CACHE_BYTES / 3);
         for i in 0..5 {
-            cache.put(format!("big{i}"), Arc::from(big.as_str()));
+            cache.put(format!("big{i}"), Ok(Arc::from(big.as_str())));
         }
         assert!(cache.bytes <= CACHE_BYTES);
         assert_eq!(
             cache.bytes,
-            cache.pictures.values().map(|s| s.len()).sum::<usize>()
+            cache.answers.values().map(weight).sum::<usize>()
         );
         // A picture larger than the whole cache is not kept.
-        cache.put("huge".into(), Arc::from("z".repeat(CACHE_BYTES + 1)));
+        cache.put("huge".into(), Ok(Arc::from("z".repeat(CACHE_BYTES + 1))));
         assert!(cache.get("huge").is_none());
     }
     /// `PERCH_DIAGRAM_SHOTS=<dir>` saves each corpus picture, both themes, drawn with no fonts on the theme's

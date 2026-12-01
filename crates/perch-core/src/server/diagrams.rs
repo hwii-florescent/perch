@@ -34,15 +34,21 @@ pub(super) async fn serve(
             "name a lang (mermaid or math), a theme (light or dark) and a source",
         );
     };
-    // A picture drawn before is served at once. Otherwise the request waits its turn here, holding no blocking thread
-    // while it waits, so a chat full of diagrams queues no threads and a request dropped before its turn (its
-    // connection gone) never converts.
+    // An answer given before (a picture or a refusal) is served at once. Otherwise the request waits its turn here,
+    // holding no blocking thread while it waits, so a chat full of diagrams queues no threads and a request dropped
+    // before its turn (its connection gone) never converts. The turn (a 'static permit of the static semaphore, as
+    // `acquire_owned` gives of an `Arc`) goes with the conversion into its blocking thread and ends with it, not with the
+    // request, so the next waiter starts only when the converter is free.
     static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let drawn = match crate::diagrams::cached(lang, theme, &source) {
-        Some(svg) => Ok(Ok(svg)),
+        Some(answer) => Ok(answer),
         None => {
-            let _turn = TURN.acquire().await;
-            tokio::task::spawn_blocking(move || crate::diagrams::render(lang, theme, &source)).await
+            let turn = TURN.acquire().await;
+            tokio::task::spawn_blocking(move || {
+                let _turn = turn;
+                crate::diagrams::render(lang, theme, &source)
+            })
+            .await
         }
     };
     match drawn {
