@@ -1,5 +1,7 @@
 # Phase 1: `perch-ui` blocks drawn natively
 
+Status: done, reviewed by Claude code-review at high effort (REQUEST_CHANGES, round 3; its two important findings and one nit fixed after it), 2026-12-01
+
 The web draws `perch-ui` blocks; the native chat shows them as code, because its `Markdown` hands the whole message
 to the `chat-markdown` engine. This phase draws them natively from the same source as the web, so the native app
 matches the web and what `perch guide showing` already promises. No protocol change, no web view.
