@@ -9,12 +9,12 @@
 //! What is this view's own (the caret, recall, find, the scroll position, the full-access confirmation) starts
 //! over when it is remounted.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, SlashPopover, useNativeChat, type NativeUiMessage, type NativeUiSubagentGroup, type NativeUiTurnDiff } from "@perch/sdk";
+import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, openFileTab, SlashPopover, useNativeChat, type NativeUiMessage, type NativeUiSubagentGroup, type NativeUiTurnDiff, type NativeUiVisual } from "@perch/sdk";
 import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look";
 import { sentPrompts, stepRecall, type RecallPosition } from "./recall";
 import { sendState } from "./sendState";
 import { AddMenu, type AddMenuEntry } from "./AddMenu";
-import { Attachments, MessagePictures } from "./Attachments";
+import { Attachments, MessagePictures, VisualRow } from "./Attachments";
 import { ChangedFiles } from "./ChangedFiles";
 import { FIND_MARK, RunRow, type FindMark } from "./RunRow";
 import { FindBar, MessageRail } from "./FindBar";
@@ -133,6 +133,14 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     for (const group of snapshot?.transcript?.subagents ?? []) after.set(group.after, [...(after.get(group.after) ?? []), group]);
     return after;
   }, [snapshot]);
+  // A picture an agent showed is drawn after the block that was live when it showed it; none yet: at the end.
+  const visuals = useMemo(() => {
+    const after = new Map<string, NativeUiVisual[]>();
+    for (const visual of snapshot?.transcript?.visuals ?? []) after.set(visual.after, [...(after.get(visual.after) ?? []), visual]);
+    return after;
+  }, [snapshot]);
+  const workspaceId = chat.fileLinks?.workspaceId;
+  const openSource = useMemo(() => (workspaceId ? (path: string) => openFileTab(workspaceId, path) : undefined), [workspaceId]);
   const hits = chat.findHits;
   const current = hits.length ? hits[((findIndex % hits.length) + hits.length) % hits.length] : undefined;
   const mark = (id: string): FindMark | undefined => (id === current ? "current" : hits.includes(id) ? "hit" : undefined);
@@ -226,10 +234,12 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
           const diffs = rollups.after.get(block.id)?.filter((diff) => !(lastTurn && diff.turn === blocks[blocks.length - 1]?.turn));
           const groups = rosters.get(block.id);
           const posted = placed.after.get(block.id);
-          return diffs?.length || groups?.length || posted?.length ? <Fragment key={block.id}>{row}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}{posted?.map(postRow)}</Fragment> : row;
+          const shown = visuals.get(block.id);
+          return diffs?.length || groups?.length || posted?.length || shown?.length ? <Fragment key={block.id}>{row}{shown?.map((visual) => <VisualRow key={visual.id} visual={visual} openSource={openSource} />)}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}{posted?.map(postRow)}</Fragment> : row;
         })}
         {!atEnd && <div className="flex min-h-6 items-center justify-center text-[12px] text-subtext-0"><button type="button" onClick={() => moveWindow(slid(blocks, { from, to }, { nearTop: false, nearEnd: true, upper: false }) ?? null)} data-testid="native-cli-later" className="cursor-pointer rounded-ui bg-transparent px-2 py-0.5 text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg">Show later messages</button></div>}
         {atEnd && lastTurn && chat.workspaceId && <ChangedFiles turn={lastTurn} load={chat.loadTurnDiff} />}
+        {atEnd && visuals.get("")?.map((visual) => <VisualRow key={visual.id} visual={visual} openSource={openSource} />)}
         {atEnd && placed.end.map(postRow)}
         <Receipts items={receipts} />
         {chat.ranCommand && !error && <div className={ROW} role="status" data-testid="native-cli-command-ran"><span className="min-w-0 truncate">Ran <code>{chat.ranCommand}</code> in the CLI. Its output is in Terminal.</span>

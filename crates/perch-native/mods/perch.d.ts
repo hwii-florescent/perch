@@ -570,11 +570,12 @@ declare module "perch" {
    * `device.pair.cancel` (the paired devices, or the pairing code), `device.revoke` (`{deviceId}`), `phone.access.get`,
    * `machine.hosts`, `machine.probe` and `machine.install` (`{sshHost}`), `agent.models.list`, `agent.manifest.list`
    * and `agent.provider.configure` (`{hostId?, providerId, enabled?, isDefault?}`). The fields are the core's
-   * messages' own.
+   * messages' own. Only the worktree menu's copies (`worktree`, `sidebar`) ask `project.setup` or a create with
+   * `runSetup`: a project's setup command is a program to run, so another mod is refused.
    */
   export function ask(kind: string, args: Record<string, unknown>): Promise<unknown>;
   /** Whether computer `hostId`'s core (default this one) has `capability` (its `server.info`), e.g.
-   * `"memory.off.v1"`. */
+   * `"memory.off.v1"`. `"project.setup.v1"` is false for any copy but the worktree menu's, which alone may run it. */
   export function coreCan(capability: string, hostId?: string): boolean;
   /** Context Bridge: whether Ask agent is offered for a workspace (this computer's core can, the workspace is local). */
   export function contextBridgeAvailable(workspaceId: string): boolean;
@@ -599,6 +600,9 @@ declare module "perch" {
   /** Settings' "Empty workspace opens": the pane a new workspace starts with (`""` for none), null until the core
    * has sent its settings. */
   export function emptyWorkspaceAgent(): string | null;
+  /** The worktree setup command of the project whose repository is `path` on `hostId`: `{command, forAgents}`, null
+   * when it has none. */
+  export function worktreeSetup(hostId: string, path: string): { command: string; forAgents: boolean } | null;
   /** The window's last request for a project's worktree menu (leader W, New workspace, `worktree.remove`), null once
    * taken: the menu of `projectKey` (`host:repoPath`) opens, on its create form with `create`, or asks before removing
    * `remove`. */

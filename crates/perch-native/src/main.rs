@@ -225,6 +225,12 @@ fn main() {
                     workspace.update(cx, |workspace, cx| workspace.on_bots_changed(cx));
                     continue;
                 }
+                if let Update::Browser(message) = update {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.on_browser_command(&message, cx)
+                    });
+                    continue;
+                }
                 if let Update::Files(message) = update {
                     workspace.update(cx, |workspace, cx| workspace.on_files_message(&message, cx));
                     continue;

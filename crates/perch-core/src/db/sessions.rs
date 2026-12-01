@@ -445,8 +445,19 @@ impl HistoryDb {
     /// Permanently remove a session and all of its persisted messages. Callers
     /// are responsible for tearing down any in-memory runtime/PTY state first.
     pub fn delete_session(&self, id: &str) -> anyhow::Result<()> {
+        // The copies of what its agents showed go with it (`crate::visuals`), once the rows are gone.
+        let visuals = self.visuals_root();
+        self.delete_session_rows(id)?;
+        if let Some(root) = visuals {
+            crate::visuals::remove_session(&root, id);
+        }
+        Ok(())
+    }
+
+    fn delete_session_rows(&self, id: &str) -> anyhow::Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let conn = conn.transaction()?;
+        Self::delete_visuals_locked(&conn, id)?;
         conn.execute("DELETE FROM messages WHERE session_id = ?1", params![id])?;
         Self::delete_session_instructions_locked(&conn, id)?;
         Self::delete_agent_identities_locked(&conn, id)?;

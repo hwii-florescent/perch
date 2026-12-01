@@ -2902,6 +2902,55 @@
           "textSized": true
         },
         {
+          "name": "worktree-setup-edit",
+          "selector": "[data-testid=\"worktree-setup-edit\"]",
+          "description": "'Setup command...': a menu row under '+ New worktree...' where the core can run a setup command.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "worktree-run-setup",
+          "selector": "[data-testid=\"worktree-run-setup\"]",
+          "description": "The create form's 'Run setup in the new worktree' box (ticked by default)."
+        },
+        {
+          "name": "worktree-setup-command",
+          "selector": "[data-testid=\"worktree-setup-command\"]",
+          "description": "The setup command under the box, in monospace, cut with an ellipsis.",
+          "text": true
+        },
+        {
+          "name": "worktree-setup-folder",
+          "selector": "[data-testid=\"worktree-setup-folder\"]",
+          "description": "'on this computer, in <the checkout path>' under the command.",
+          "text": true
+        },
+        {
+          "name": "worktree-setup-input",
+          "selector": "[data-testid=\"worktree-setup-input\"]",
+          "description": "The Setup command view's one-line command field.",
+          "text": true
+        },
+        {
+          "name": "worktree-setup-agents",
+          "selector": "[data-testid=\"worktree-setup-agents\"]",
+          "description": "The 'Also for worktrees agents create' switch (off by default)."
+        },
+        {
+          "name": "worktree-setup-cancel",
+          "selector": "[data-testid=\"worktree-setup-cancel\"]",
+          "description": "The Setup command view's Cancel.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "worktree-setup-save",
+          "selector": "[data-testid=\"worktree-setup-save\"]",
+          "description": "The Setup command view's Save (primary).",
+          "text": true,
+          "textSized": true
+        },
+        {
           "name": "worktree-confirm",
           "selector": "[data-testid=\"confirm-dialog\"]",
           "description": "A question over the page (a removal, the force question or the kept-branch review): the stock confirmation panel."

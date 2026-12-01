@@ -1,0 +1,39 @@
+# Spike only: measures Mermaid and TeX renderers that need no DOM, outside Perch's workspace.
+# Run from this folder: cargo run --release --bin bench -- ../corpus ../out
+[package]
+name = "spike-diagrams-math"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Its own workspace, so the root workspace neither builds it nor complains about it.
+[workspace]
+
+[dependencies]
+# The feature set proposed for perch-core, the same as ../size-probe, so the checks run the build
+# being recommended: the common diagram types, the cytoscape layout (mindmap), no ELK.
+merman = { version = "=0.11.0", default-features = false, features = [
+    "svg",
+    "layout-cytoscape",
+    "diagram-flowchart",
+    "diagram-sequence",
+    "diagram-class",
+    "diagram-state",
+    "diagram-er",
+    "diagram-gantt",
+    "diagram-pie",
+    "diagram-mindmap",
+    "diagram-git-graph",
+    "diagram-journey",
+    "diagram-timeline",
+] }
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+mermaid-svg = "=0.7.0"
+ferrigura = "=0.11.0"
+latex-rust = "=2.1.1"
+mathra = { version = "=1.12.0", default-features = false }
+# The SVG engine and font database the native client draws with (perch's Cargo.lock).
+usvg = "=0.46.0"
+resvg = "=0.46.0"
+serde_json = "1"
+rustybuzz = "0.20.1"

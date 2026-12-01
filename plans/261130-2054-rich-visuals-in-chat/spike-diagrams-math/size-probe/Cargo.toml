@@ -1,0 +1,39 @@
+# Spike only: what the proposed converter adds to a release binary.
+# Build twice from this folder and compare the two sizes:
+#   cargo build --release && cp target/release/size-probe /tmp/without
+#   cargo build --release --features converter && ls -l /tmp/without target/release/size-probe
+[package]
+name = "size-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+converter = ["dep:merman", "dep:latex-rust", "dep:usvg", "dep:rustybuzz"]
+
+[dependencies]
+serde_json = "1"
+# The proposed build: the common diagram types, the cytoscape layout (mindmap), no ELK.
+merman = { version = "=0.11.0", default-features = false, features = [
+    "svg",
+    "layout-cytoscape",
+    "diagram-flowchart",
+    "diagram-sequence",
+    "diagram-class",
+    "diagram-state",
+    "diagram-er",
+    "diagram-gantt",
+    "diagram-pie",
+    "diagram-mindmap",
+    "diagram-git-graph",
+    "diagram-journey",
+    "diagram-timeline",
+], optional = true }
+latex-rust = { version = "=2.1.1", optional = true }
+usvg = { version = "=0.46.0", optional = true }
+rustybuzz = { version = "0.20.1", optional = true }
+
+[profile.release]
+strip = true
