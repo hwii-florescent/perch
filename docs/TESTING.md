@@ -144,6 +144,12 @@ Useful existing coverage (not a claim of a fresh passing run):
   Strip `perch-native-*.shell/bin` from `PATH` and unset `PERCH_SHELL`, `TERM_PROGRAM` and
   `PERCH_SKIP_RELAY` first. A cold OMP or Codex bridge also fails to connect now and then; rerun
   that provider alone.
+- `chat-visuals.spec.ts` (same config; `cargo build -p perch-core -p perchd` first): `perch show` of pictures (one
+  haiku turn) and of HTML pages (no paid turn: the agent's own shell through Claude Code's `!`). A hostile page tries
+  every way out of its frame and a test server must receive nothing; `-g 'no paid turn'` runs only that, and
+  `PERCH_E2E_WEBKIT=1 ... --project=webkit` runs it in WebKit, the phone's engine. Its native
+  twin is `PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test visual_view` (a hidden window, never focused; the
+  same tries against the WebKit view, its scheme and its store).
 - `stock-ui-chat.spec.ts` (same config, Claude haiku only, one real turn after the model is checked): the native
   chat as `stock:chat` and as an untouched clone chosen with `use` (same draft, a deep edit only in the clone, a
   send carried through a swap dispatched once, the phone's own chat). The clone lives in the fixture's `mods/`.
@@ -534,15 +540,16 @@ three failures for the same reason.
 - `scripts/measure-native-memory.sh` measures the footprint of the native client and the Tauri app in
   four states with scratch state. It opens real windows, so it uses `PERCH_NATIVE_TEST=1` (the window is
   ordered in without the keyboard and the app is never activated; `test_mode.rs`) and
-  `PERCH_DESKTOP_TEST=1`. Read its header before running it. `--apps native --states a,t,e,f,g,h` adds the
-  native client's Files tree, open file, review, browser pane and closed pane (fixtures and a loopback page made
-  in the scratch directory) and exits 1 when a state is over its budget; the budgets are in
+  `PERCH_DESKTOP_TEST=1`. Read its header before running it. `--apps native --states a,t,e,f,g,h,v,w` adds the
+  native client's Files tree, open file, review, browser pane, closed pane, a page an agent showed and that page closed
+  (fixtures, a loopback page and a Chart.js page kept as `perch show` keeps one, made in the scratch directory);
+  `SHOWN=0` measures the hidden window only and exits 1 when a state is over its budget; the budgets are in
   `scripts/native-memory-budgets.py` (`python3 -I scripts/native-memory-budgets.py --self-test` checks them).
   A test-mode step whose feature is not built fails the run rather than skipping the state.
   A window gets no frames while the display sleeps or the console is locked, so its screens never draw; then
   add `--offscreen`, which measures `examples/measure_offscreen` (the same workspace, mods, core connection and
   script, presented every 16 ms by GPUI's headless Metal renderer). Its idle footprint holds GPU targets a
-  hidden window does not, so only its growth over idle is judged; browser panes (`g`, `h`), the shown window
+  hidden window does not, so only its growth over idle is judged; browser panes and pages (`g`, `h`, `v`, `w`), the shown window
   and the Tauri app still need the display awake. Each native state also records the core's and perchd's
   footprint and the CPU seconds of all three; `WORKLOAD=peers` gives the shells the peers benchmark's workload.
 - Idle CPU and wakeups: `SETTLE=60 CPU_SECONDS=60 scripts/measure-native-memory.sh --apps native --states a`
