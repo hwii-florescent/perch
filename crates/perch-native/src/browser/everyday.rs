@@ -85,6 +85,8 @@ pub(super) struct PageState {
     zoom: Option<usize>,
     /// It is a popup, which may close itself.
     popup: bool,
+    /// What WebKit called it before it was adopted (`popup\n{n}`), as it may still for a moment.
+    made: Option<String>,
 }
 
 impl PageState {
@@ -221,6 +223,7 @@ impl Browsers {
         });
         page.view = Some(view);
         page.everyday.popup = true;
+        page.everyday.made = Some(made.to_string());
         page.focus_pending = true;
         self.pages.insert(id.clone(), page);
         self.save();
@@ -232,8 +235,21 @@ impl Browsers {
         self.pages.get(key).is_some_and(|p| p.everyday.popup)
     }
 
+    /// The popup tab `key` names: itself, or the tab a popup WebKit still calls by its name from before it was adopted
+    /// became.
+    pub fn popup_tab(&self, key: &str) -> Option<String> {
+        if self.is_popup(key) {
+            return Some(key.to_string());
+        }
+        self.pages
+            .iter()
+            .find(|(_, p)| p.everyday.made.as_deref() == Some(key))
+            .map(|(id, _)| id.clone())
+    }
+
     fn download_news(&mut self, key: &str, news: DownloadNews) {
-        let workspace = self.workspace_of(key);
+        let key = self.popup_tab(key).unwrap_or_else(|| key.to_string());
+        let workspace = self.workspace_of(&key);
         self.downloads.news(workspace, news);
     }
 
@@ -506,6 +522,23 @@ mod tests {
             "its view was made by WebKit, for the popup"
         );
         assert_eq!(take(&calls), [format!("popup\n1 rename {id}")]);
+        // WebKit may still speak for it by its old name: its close and its downloads are the tab's.
+        assert_eq!(b.popup_tab("popup\n1").as_deref(), Some(id.as_str()));
+        assert_eq!(b.popup_tab(&id).as_deref(), Some(id.as_str()));
+        assert_eq!(b.popup_tab(TAB), None);
+        b.on_event(
+            "popup\n1",
+            PageEvent::Download(DownloadNews::Started {
+                id: 7,
+                path: PathBuf::from("/Users/x/Downloads/report.pdf"),
+            }),
+        );
+        assert_eq!(
+            b.downloads(Some("w2")).len(),
+            0,
+            "the opener's workspace's, w1's"
+        );
+        assert_eq!(b.downloads(Some("w1")).len(), 1);
         shown(&mut b, &id, 1.0);
         let log = take(&calls);
         assert!(

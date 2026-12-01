@@ -14,6 +14,7 @@ vi.mock("../browserNative", () => ({
   onPassthrough: () => () => {},
   passthroughActive: () => false,
   browserPageKeys: new Map(),
+  browserPageZooms: new Map(),
   PAGE_ZOOM: { levels: [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3], normal: 5 },
 }));
 vi.mock("../browserHistory", () => ({ searchHistory: vi.fn().mockResolvedValue([]), searchSuggestions: vi.fn().mockResolvedValue([]), recordPage: vi.fn(), removePage: vi.fn() }));
@@ -331,4 +332,17 @@ it("the desktop page's failed load offers Retry, its own zoom multiplies the app
   }
   await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(q("browser-find")).toBeNull();
+});
+
+it("a drawer page's downloads join its workspace's shelf, and its zoom goes when it closes", async () => {
+  const { useDrawerBrowsers } = await import("../drawerBrowsers");
+  const { browserPageZooms } = await import("../browserNative");
+  useDrawerBrowsers.setState({ pages: [{ id: "d1", workspaceId: "w9", url: "https://a.test/" }] } as never);
+  vi.mocked(browserCall).mockImplementation(async (command) => (command === "status" ? { failure: null, downloads: [] } : null) as never);
+  await act(async () => root.render(<WorkspaceBrowser tabId={"drawer\nd1"} initialUrl="https://a.test/" active />));
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(vi.mocked(browserCall)).toHaveBeenCalledWith("status", { id: "drawer\nd1", workspace: "w9" });
+  browserPageZooms.set("drawer\nd1", 7);
+  act(() => useDrawerBrowsers.getState().close("d1"));
+  expect(browserPageZooms.has("drawer\nd1")).toBe(false);
 });

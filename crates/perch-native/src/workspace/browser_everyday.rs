@@ -31,8 +31,9 @@ impl Workspace {
                 }
             }
             PageEvent::Closed => {
-                if pages.borrow().is_popup(key) {
-                    self.close_browser_tab(key, cx);
+                let tab = pages.borrow().popup_tab(key);
+                if let Some(tab) = tab {
+                    self.close_browser_tab(&tab, cx);
                 }
             }
             _ => return false,

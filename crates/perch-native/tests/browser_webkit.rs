@@ -131,11 +131,14 @@ mod probe {
                     .nth(1)
                     .unwrap_or("/")
                     .to_string();
-                if path.starts_with("/file.bin") {
+                if let Some(name) = ["probe.bin", "report.bin"]
+                    .into_iter()
+                    .find(|name| path == format!("/{name}"))
+                {
                     let body = "perch probe download";
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"probe.bin\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     continue;
@@ -148,6 +151,8 @@ mod probe {
                     ("404 Not Found", "<title>Missing</title>missing".to_string())
                 } else if path.starts_with("/flood") {
                     ("200 OK", FLOOD.to_string())
+                } else if path.starts_with("/opener-file") {
+                    ("200 OK", OPENER_FILE.to_string())
                 } else if path.starts_with("/opener") {
                     ("200 OK", OPENER.to_string())
                 } else if path.starts_with("/popup") {
@@ -172,6 +177,10 @@ mod probe {
     /// A page that opens a popup as it loads and says what the popup told it.
     const OPENER: &str = "<title>Opener</title><script>addEventListener('message', e => document.title = 'Opener heard ' + e.data);\
         onload = () => window.open('/popup', '_blank')</script>";
+
+    /// A page whose popup goes straight to a file.
+    const OPENER_FILE: &str =
+        "<title>Opener file</title><script>onload = () => window.open('/report.bin', '_blank')</script>";
 
     /// The popup: it answers its opener through `window.opener`, then closes itself.
     const POPUP: &str =
@@ -826,7 +835,7 @@ mod probe {
                         // A download is a load that starts (clearing the failure) and is no failure itself.
                         pages
                             .borrow_mut()
-                            .go(&key, &format!("http://127.0.0.1:{port}/file.bin"));
+                            .go(&key, &format!("http://127.0.0.1:{port}/probe.bin"));
                         let deadline = Instant::now() + Duration::from_secs(10);
                         let done = |pages: &Shared| {
                             pages.borrow().downloads(Some("w2")).first().is_some_and(|d| {
@@ -867,6 +876,57 @@ mod probe {
                         check(
                             "the download cleared the failure and is none itself",
                             pages.borrow().failure(&key).is_none(),
+                        );
+
+                        // A popup sent straight to a file: the file downloads onto the opener's workspace's shelf,
+                        // and the popup, which never showed a page, closes (as the window does, by its tab).
+                        pages
+                            .borrow_mut()
+                            .go(&key, &format!("http://127.0.0.1:{port}/opener-file"));
+                        let report = home.join("Downloads/report.bin");
+                        let (mut popup, mut closed) = (None::<String>, false);
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !(closed && report.exists()) && Instant::now() < deadline {
+                            pages.borrow_mut().poll_downloads();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                match event {
+                                    PageEvent::Popup { key: made, url } => {
+                                        popup = pages.borrow_mut().adopt_popup(&k, &made, &url);
+                                    }
+                                    PageEvent::Closed => {
+                                        let tab = pages.borrow().popup_tab(&k);
+                                        if let Some(tab) = tab {
+                                            closed = true;
+                                            pages.borrow_mut().close(&tab);
+                                        }
+                                    }
+                                    other => pages.borrow_mut().on_event(&k, other),
+                                }
+                            }
+                            pause(50).await;
+                        }
+                        pause(300).await;
+                        while let Ok((k, event)) = rx.try_recv() {
+                            pages.borrow_mut().on_event(&k, event);
+                        }
+                        check(
+                            "a popup sent straight to a file closes its tab",
+                            popup.is_some()
+                                && closed
+                                && !pages.borrow().is_popup(popup.as_deref().unwrap_or_default()),
+                        );
+                        let reported = pages
+                            .borrow()
+                            .downloads(Some("w2"))
+                            .iter()
+                            .any(|d| {
+                                d.name == "report.bin"
+                                    && d.workspace.as_deref() == Some("w2")
+                                    && d.state == perch_native::browser::everyday::DownloadState::Done
+                            });
+                        check(
+                            "and its file still downloads, on its opener's workspace's shelf",
+                            reported && report.exists(),
                         );
                         pages.borrow_mut().close(&key);
                         check("closing the opener leaves no view", pages.borrow().live_views() == 0);

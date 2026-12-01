@@ -7,7 +7,9 @@
 //! more, no deeper. Tauri gives a popup a window, not a webview in this one, so it is not a tab as in the native client.
 //! Downloads go to Downloads under a name new there, keep or get the quarantine attribute and are never opened.
 
-use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse};
+#[cfg(target_os = "macos")]
+use tauri::webview::DownloadEvent;
+use tauri::webview::{NewWindowFeatures, NewWindowResponse};
 use tauri::{AppHandle, Manager, Url, WebviewUrl};
 
 #[cfg(target_os = "macos")]
@@ -24,19 +26,18 @@ const POPUP_DEPTH: u8 = 2;
 
 /// Whether a download may be written to `event`'s destination: directly in Downloads, under a plain name (WebKit has
 /// already made it new there).
+#[cfg(target_os = "macos")]
 fn download_allowed(event: DownloadEvent<'_>) -> bool {
     match event {
-        #[cfg(target_os = "macos")]
         DownloadEvent::Requested { destination, .. } => {
             shelf::downloads().is_some_and(|folder| shelf::download_allowed(destination, &folder))
         }
-        #[cfg(not(target_os = "macos"))]
-        DownloadEvent::Requested { .. } => false,
         _ => true,
     }
 }
 
-/// Where a page and its popups may download.
+/// Where a page and its popups may download (macOS: elsewhere the engine keeps its own downloads, with no shelf).
+#[cfg(target_os = "macos")]
 pub fn on_download<R: tauri::Runtime>(_: tauri::Webview<R>, event: DownloadEvent<'_>) -> bool {
     download_allowed(event)
 }
@@ -58,11 +59,12 @@ pub fn popup(
     }
     let label = format!("popup-{}", MADE.fetch_add(1, Ordering::Relaxed) + 1);
     let (handle, own) = (app.clone(), label.clone());
-    let window = tauri::WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.clone()))
+    // Made blank: WebKit loads the popup's own request (a form's POST, a one-time link) into it, once.
+    let blank = WebviewUrl::External("about:blank".parse().ok()?);
+    let builder = tauri::WebviewWindowBuilder::new(app, &label, blank)
         .window_features(features)
         .title(url.host_str().unwrap_or("Popup"))
         .on_navigation(crate::browser::page_may_open)
-        .on_download(on_download)
         .on_new_window(move |url, features| {
             if let Some(window) = popup(&handle, &own, url.clone(), features, depth + 1) {
                 return NewWindowResponse::Create { window };
@@ -74,9 +76,10 @@ pub fn popup(
                 }
             }
             NewWindowResponse::Deny
-        })
-        .build()
-        .ok()?;
+        });
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_download(on_download);
+    let window = builder.build().ok()?;
     #[cfg(target_os = "macos")]
     {
         let _ = APP.set(app.clone());
@@ -171,6 +174,9 @@ mod heard {
                 }
                 webkit::Heard::Closed => {}
                 webkit::Heard::Download(news) => {
+                    // ponytail: a tab's workspace is known from its first `browser_status` poll (within a second of
+                    // showing); a download it starts before then shows on every shelf. Passing the workspace to
+                    // `browser_show` would lift it.
                     let workspace = heard.workspaces.get(label).cloned();
                     heard.shelf.news(workspace, news);
                 }

@@ -389,8 +389,10 @@ pub async fn browser_show(
             }
             NewWindowResponse::Deny
         })
-        .on_navigation(move |url| may_navigate(&nav_label, url))
-        .on_download(crate::everyday::on_download);
+        .on_navigation(move |url| may_navigate(&nav_label, url));
+    // The shelf is macOS's; elsewhere the engine keeps its own downloads.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_download(crate::everyday::on_download);
     let view = window
         .add_child(builder, position, size)
         .map_err(|e| e.to_string())?;

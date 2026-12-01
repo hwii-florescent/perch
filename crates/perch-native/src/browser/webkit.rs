@@ -140,6 +140,8 @@ pub struct Watching {
     inner: Retained<AnyObject>,
     said: Said,
     downloads: Rc<Downloads>,
+    /// The page has shown a document of its own (not `about:`).
+    shown: Cell<bool>,
 }
 
 define_class!(
@@ -202,6 +204,19 @@ define_class!(
             }
         }
 
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn committed(&self, web: &AnyObject, navigation: *mut AnyObject) {
+            // SAFETY: the WKWebView WebKit passed, main thread.
+            let url = unsafe { absolute(msg_send![web, URL]) };
+            if !url.is_empty() && !url.starts_with("about:") {
+                self.ivars().shown.set(true);
+            }
+            if self.inner_responds(sel!(webView:didCommitNavigation:)) {
+                // SAFETY: passed on as WebKit gave it, main thread.
+                let _: () = unsafe { msg_send![&*self.ivars().inner, webView: web, didCommitNavigation: navigation] };
+            }
+        }
+
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn action_download(&self, web: &AnyObject, action: &AnyObject, download: &AnyObject) {
             if self.inner_responds(sel!(webView:navigationAction:didBecomeDownload:)) {
@@ -237,9 +252,13 @@ impl PageWatch {
     }
 
     fn downloaded(&self, download: &AnyObject) {
-        let name = self.ivars().said.name.borrow().clone();
+        let carried = self.ivars();
         // SAFETY: the WKDownload WebKit passed, main thread.
-        unsafe { self.ivars().downloads.watch(download, name) };
+        unsafe {
+            carried
+                .downloads
+                .watch(download, carried.said.name.clone(), !carried.shown.get())
+        };
     }
 }
 
@@ -247,8 +266,11 @@ pub struct Carried {
     /// The download's delegate before this one (wry's, which picks its file): every call reaches it.
     inner: Retained<AnyObject>,
     id: u64,
-    /// The page that started it, as it was called then.
-    page: String,
+    /// The page that started it, renamed with it (a popup may start one before it is adopted).
+    page: Name,
+    /// The page showed no document of its own: it closes once the file is chosen (`Heard::Closed`), as a popup sent
+    /// straight to a file does in Safari; only a popup acts on it.
+    close: bool,
     sink: Sink,
     /// Where it came from, for the quarantine record.
     source: String,
@@ -334,7 +356,8 @@ impl DownloadWatch {
 
     fn say(&self, heard: Heard) {
         let carried = self.ivars();
-        (carried.sink)(&carried.page, heard);
+        let page = carried.page.borrow().clone();
+        (carried.sink)(&page, heard);
     }
 
     /// The file WebKit was told to write (nil: refused, and WebKit cancels it).
@@ -343,15 +366,19 @@ impl DownloadWatch {
         let path = (!file.is_null())
             .then(|| unsafe { text(msg_send![file, path]) })
             .flatten();
-        let Some(path) = path.map(PathBuf::from) else {
-            self.ivars().over.set(true);
-            return;
-        };
-        *self.ivars().path.borrow_mut() = Some(path.clone());
-        self.say(Heard::Download(DownloadNews::Started {
-            id: self.ivars().id,
-            path,
-        }));
+        match path.map(PathBuf::from) {
+            Some(path) => {
+                *self.ivars().path.borrow_mut() = Some(path.clone());
+                self.say(Heard::Download(DownloadNews::Started {
+                    id: self.ivars().id,
+                    path,
+                }));
+            }
+            None => self.ivars().over.set(true),
+        }
+        if self.ivars().close {
+            self.say(Heard::Closed);
+        }
     }
 }
 
@@ -375,7 +402,7 @@ impl Downloads {
     ///
     /// # Safety
     /// `download` is a live WKDownload; main thread.
-    unsafe fn watch(&self, download: &AnyObject, page: String) {
+    unsafe fn watch(&self, download: &AnyObject, page: Name, close: bool) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -395,6 +422,7 @@ impl Downloads {
                 inner,
                 id: self.next.get(),
                 page,
+                close,
                 sink: self.sink.clone(),
                 source,
                 path: RefCell::new(None),
@@ -517,6 +545,7 @@ pub unsafe fn watch(
             inner: inner?,
             said: said(),
             downloads: downloads.clone(),
+            shown: Cell::new(false),
         });
         let page: Retained<PageWatch> = msg_send![super(page), init];
         let _: () = msg_send![web, setNavigationDelegate: &*page];

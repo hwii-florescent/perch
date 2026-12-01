@@ -6,7 +6,8 @@ import { StockRoute } from "./mod-root";
 import BrowserToolbar from "../stock-ui/browser-toolbar/main";
 import BrowserNotes from "../stock-ui/browser-notes/main";
 import { deleteNotes, listNotes, loadPictures, notesWorkspace, saveNote, sendNotes, shareNotes, useBrowserNotes } from "../browserNotes";
-import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, browserPageKeys, nativeBrowser, noteBrowserFocus, onPassthrough, PAGE_ZOOM, passthroughActive } from "../browserNative";
+import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, browserPageKeys, browserPageZooms, nativeBrowser, noteBrowserFocus, onPassthrough, PAGE_ZOOM, passthroughActive } from "../browserNative";
+import { drawerPageKey, useDrawerBrowsers } from "../drawerBrowsers";
 import { browserAddress, openExternal, parseUrl, webUrl } from "../links";
 
 /** A page this browser shows: the web only. A local file opens in a file tab (DECISIONS 2026-11-28) and nothing asks a
@@ -18,9 +19,6 @@ import { recordPage, removePage, searchHistory, searchSuggestions, type HistoryE
 import { addressRows, type AddressRow } from "../addressSuggestions";
 import { usePerchStore } from "../store";
 import { useZoom } from "../zoom";
-
-/** Each page's own zoom level (`PAGE_ZOOM`), by browser id. */
-const pageZooms = new Map<string, number>();
 
 /** perch's lightweight browser. In the desktop app the page is a native child webview laid
  * over `.host` (`browser.rs`): a real browser, so GitHub and every other site works. Without
@@ -72,8 +70,12 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   // `asked` counts the Find key: pressed again while Find is open, the field takes the keyboard back.
   const [find, setFind] = useState<{ query: string; found: boolean | null; asked: number } | null>(null);
   // The page's zoom outlives this view (a drawer page swapped out and back), as its webview does.
-  const [pageZoom, setPageZoom] = useState<number>(() => pageZooms.get(id) ?? PAGE_ZOOM.normal);
-  useEffect(() => { pageZooms.set(id, pageZoom); }, [id, pageZoom]);
+  const [pageZoom, setPageZoom] = useState<number>(() => browserPageZooms.get(id) ?? PAGE_ZOOM.normal);
+  useEffect(() => { browserPageZooms.set(id, pageZoom); }, [id, pageZoom]);
+  // The workspace whose shelf this page's downloads join: a tab's, or a drawer page's.
+  const drawerWorkspace = useDrawerBrowsers((s) => s.pages.find((p) => drawerPageKey(p.id) === tabId)?.workspaceId ?? null);
+  const shelfWorkspace = useRef<string | null>(null);
+  shelfWorkspace.current = notesWorkspace(tabId) ?? drawerWorkspace;
   const [downloads, setDownloads] = useState<BrowserDownload[]>([]);
   const level = PAGE_ZOOM.levels[pageZoom] ?? 1;
   const zoom = useZoom() * level;
@@ -186,7 +188,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     const poll = setInterval(() => {
       void (async () => {
         // First: a load that failed before any page came has no address.
-        const status = await browserCall<{ failure: { url: string; reason: string } | null; downloads: BrowserDownload[] }>("status", { id, workspace: notesWorkspace(tabId) });
+        const status = await browserCall<{ failure: { url: string; reason: string } | null; downloads: BrowserDownload[] }>("status", { id, workspace: shelfWorkspace.current });
         if (live && status) { setFailure(status.failure); setDownloads(status.downloads); }
         const current = await browserCall<string>("url", { id });
         if (!current || !live) return;
@@ -262,7 +264,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
       setFind((now) => (now && now.query === query ? { ...now, found: found === true } : now));
     });
   };
-  const download = (action: "cancel" | "reveal" | "clear", id = 0) => void browserCall("download", { download: id, action, workspace: notesWorkspace(tabId) });
+  const download = (action: "cancel" | "reveal" | "clear", id = 0) => void browserCall("download", { download: id, action, workspace: shelfWorkspace.current });
 
   return (
     <div className="@container flex min-w-0 flex-1 flex-col [--radius:var(--radius-pane)]" data-testid="workspace-browser" data-browser-id={id}>
