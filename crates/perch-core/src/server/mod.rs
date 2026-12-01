@@ -88,6 +88,7 @@ mod bot_engine;
 mod bots;
 mod browser_agent;
 mod browser_history;
+mod browser_notes;
 mod browser_suggest;
 mod context_bridge;
 mod crew;
@@ -1081,6 +1082,10 @@ pub async fn run(
         .route(
             &format!("{base_path}agent/browser"),
             post(agent::browser).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/browser/notes"),
+            post(agent::browser_notes).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             &format!("{base_path}agent/terminal/read"),
@@ -2997,6 +3002,8 @@ fn foundation_capabilities() -> Vec<String> {
         "browser.suggest.v1",
         // `/agent/browser`, `browser.pages`, `browser.command`, `browser.result` and `browser.activity`.
         crate::browser_agent::CAPABILITY,
+        crate::browser_notes::CAPABILITY,
+        crate::browser_notes::BRIDGE_CAPABILITY,
         "instructions.v1",
         "memory.v1",
         "memory.off.v1",

@@ -1666,6 +1666,8 @@ impl HubManager {
             | ServerMessage::AttentionSnapshot { .. }
             | ServerMessage::BrowserHistoryResult { .. }
             | ServerMessage::BrowserSuggestResult { .. }
+            | ServerMessage::BrowserNotesResult { .. }
+            | ServerMessage::BrowserNotesPictureResult { .. }
             | ServerMessage::InstructionsState { .. }
             | ServerMessage::MemoryState { .. }
             | ServerMessage::ModsState { .. }

@@ -1,6 +1,10 @@
 //! Context Bridge adapter. Only durable local workspace ids are accepted.
 //! Preparing/copying never takes a lease, saves a draft or starts a process.
 //! Sending is an explicit, idempotent native prompt, never arbitrary PTY input.
+//! Claude gets the verified paste into its empty prompt. Codex, Pi and OMP (DECISIONS 2026-11-30, D3)
+//! get the prompt through their native bridge the way agent mail delivers it (`agent_mail::deliver_native`):
+//! under the authority lock, after two quiet seconds on the PTY, with nothing typed, no dialog and no
+//! overlay on the input line, and nothing written to the terminal. Others stay Copy only.
 use super::*;
 use crate::context_bridge::{self as bridge, ContextAgent, ContextPacket, ContextSource};
 use std::time::Duration;
@@ -23,18 +27,23 @@ async fn prepare(
             .ok_or_else(|| anyhow::anyhow!("The source terminal was closed"))?;
         check_scope(row.workspace_id.as_deref(), &row.host_id, workspace_id)?;
     }
-    let disk = if let ContextSource::File { path } = source {
-        bridge::validate_path(path)?;
-        let service = workspace_file_service(app, workspace_id)
-            .map_err(|err| anyhow::anyhow!(err.to_string()))?;
-        let path = path.clone();
-        Some(
-            tokio::task::spawn_blocking(move || service.read_file(path))
-                .await??
-                .content,
-        )
-    } else {
-        None
+    let disk = match source {
+        ContextSource::File { path } => {
+            bridge::validate_path(path)?;
+            let service = workspace_file_service(app, workspace_id)
+                .map_err(|err| anyhow::anyhow!(err.to_string()))?;
+            let path = path.clone();
+            Some(
+                tokio::task::spawn_blocking(move || service.read_file(path))
+                    .await??
+                    .content,
+            )
+        }
+        // The notes as the core keeps them now: a client names them, never supplies them.
+        ContextSource::Browser { page_id, note_ids } => Some(super::browser_notes::bridge_text(
+            &super::browser_notes::notes_for_bridge(app, workspace_id, page_id, note_ids)?,
+        )),
+        _ => None,
     };
     bridge::prepare(
         workspace_id,
@@ -53,12 +62,16 @@ fn check_scope(actual: Option<&str>, host: &str, workspace: &str) -> anyhow::Res
     Ok(())
 }
 
+/// The agents Context Bridge sends to directly. Each has a fail-closed empty-input check: Claude its
+/// input box (`claude::prepare_input`), the others `typed::input_ready` (nothing typed, no dialog, no
+/// overlay). Each was added only after a probe showed a half-typed draft survives a refused send
+/// (`e2e/context-bridge.spec.ts`). OpenCode and shells stay Copy only.
+const DIRECT_SEND: [&str; 4] = ["claude", "codex", "pi", "omp"];
+
 fn send_policy(provider: &str, state: AgentState) -> anyhow::Result<()> {
-    // Only Claude currently has a fail-closed empty-input check. Other native
-    // transports can submit while their TUI has a draft; keep them Copy-only.
     anyhow::ensure!(
-        provider == "claude",
-        "Copy context for this agent; safe direct sending currently supports Claude only"
+        DIRECT_SEND.contains(&provider),
+        "Copy context for this agent; direct sending supports Claude, Codex, Pi and OMP"
     );
     anyhow::ensure!(
         matches!(state, AgentState::Idle | AgentState::Done),
@@ -90,6 +103,9 @@ fn agents(app: &AppState, workspace: &str) -> anyhow::Result<Vec<ContextAgent>> 
                     );
                     let snapshot = app.agent_runtime.snapshot(&key)?;
                     send_policy(&provider, snapshot.state)?;
+                    if provider != "claude" {
+                        return crate::native_ui::typed::input_ready(&on_screen(app, &key)?);
+                    }
                     // The sidebar's ps/name heuristic misses versioned native
                     // executables. Authorization uses Claude's real PID and
                     // empty-prompt check instead; this only reads the screen.
@@ -161,12 +177,21 @@ pub(super) fn send(
         let prepared = async {
             anyhow::ensure!(!operation_id.is_empty() && operation_id.len() <= 128, "Invalid send identity");
             let packet = prepare(&state.app, &workspace_id, &source, &instruction).await?;
-            anyhow::ensure!(packet.digest == digest, "The file changed since preview. Preview it again before sending");
+            anyhow::ensure!(
+                packet.digest == digest,
+                if matches!(source, ContextSource::Browser { .. }) {
+                    "The notes changed since preview. Preview them again before sending"
+                } else {
+                    "The file changed since preview. Preview it again before sending"
+                }
+            );
             let row = state.app.db.get_session(&target_session_id)?.ok_or_else(|| anyhow::anyhow!("This agent was closed"))?;
             check_scope(row.workspace_id.as_deref(), &row.host_id, &workspace_id)?;
             let provider = row.cli_provider_id.as_deref().unwrap_or_default();
             let key = AgentKey::new(&workspace_id, &target_session_id, provider)?;
-            let native = state.app.native_ui.get(&key).ok_or_else(|| anyhow::anyhow!("Open the agent's CLI first"))?;
+            // The agent on screen: a tab started as one CLI can run another now.
+            let agent = if provider == "claude" { key.clone() } else { on_screen(&state.app, &key)? };
+            let native = state.app.native_ui.get(&agent).ok_or_else(|| anyhow::anyhow!("Open the agent's CLI first"))?;
             let live = native.snapshot().await?;
             anyhow::ensure!(!live.running && !live.blocked, "This agent is busy or waiting for you; finish that first");
             let _operation = state.app.agent_operation_lock.lock().unwrap();
@@ -177,6 +202,9 @@ pub(super) fn send(
             check_scope(row.workspace_id.as_deref(), &row.host_id, &workspace_id)?;
             anyhow::ensure!(row.cli_provider_id.as_deref() == Some(provider) && state.app.agent_runtime.runtime_alive(&key), "Agent identity changed; preview again");
             let client = connection_client_identity(&state).map_err(anyhow::Error::msg)?;
+            if provider != "claude" {
+                return through_bridge(&state.app, (&key, &agent, &native), &client, &packet.markdown, (&operation_id, &target_session_id, &workspace_id));
+            }
             let before = state.app.agent_runtime.snapshot(&key)?;
             let lease = state.app.agent_runtime.acquire_control_if_unowned(&key, ControlChannel::Input, client.clone(), now_millis())?
                 .ok_or_else(|| anyhow::anyhow!("Another view owns input. Use Copy context, or explicitly take control in the CLI first"))?;
@@ -221,6 +249,9 @@ pub(super) fn send(
         };
         match outcome {
             Ok(()) => {
+                if let ContextSource::Browser { note_ids, .. } = &source {
+                    super::browser_notes::mark_sent(&state.app, &workspace_id, note_ids);
+                }
                 notify_session_updated(&state.app, &target_session_id);
                 let _ = state.out_tx.send(ServerMessage::AgentUiResult {
                     request_id,
@@ -238,6 +269,56 @@ pub(super) fn send(
             ),
         }
     });
+}
+
+/// The agent running in the tab `key` names, when it is the CLI the tab was started as.
+fn on_screen(app: &AppState, key: &AgentKey) -> anyhow::Result<AgentKey> {
+    app.agent_runtime
+        .bridge_key(key)
+        .filter(|agent| agent.agent_id == key.agent_id)
+        .ok_or_else(|| {
+            anyhow::anyhow!("Another CLI runs in this tab now. Preview again, or copy the context")
+        })
+}
+
+type Reply = tokio::sync::oneshot::Receiver<Result<bool, String>>;
+
+/// Codex, Pi and OMP: the prompt goes through the agent's native bridge, which starts the turn itself,
+/// and nothing is written to the terminal. Checked and claimed under the authority lock every PTY
+/// write takes, after [`super::agent_mail::QUIET`] without input from anyone, while the agent is idle,
+/// still the one on screen, and its input line holds nothing typed, no dialog and no overlay: a
+/// half-typed draft is never submitted or lost, and the send is refused instead. Whatever input lease
+/// is current is used and left as it was.
+fn through_bridge(
+    app: &AppState,
+    target: (&AgentKey, &AgentKey, &Arc<crate::native_ui::NativeBridge>),
+    client: &ClientIdentity,
+    text: &str,
+    ids: (&str, &str, &str),
+) -> anyhow::Result<Option<Reply>> {
+    let (key, agent, native) = target;
+    let (operation_id, session_id, workspace_id) = ids;
+    let outcome = app.agent_runtime.dispatch_under_current_lease(key, client, super::agent_mail::QUIET, |_write| {
+        send_policy(&key.agent_id, app.agent_runtime.snapshot(key)?.state)?;
+        anyhow::ensure!(
+            app.agent_runtime.bridge_key(key).as_ref() == Some(agent),
+            "Another CLI runs in this tab now. Preview again, or copy the context"
+        );
+        crate::native_ui::typed::input_ready(agent)?;
+        let payload = format!("{:x}", Sha256::digest(format!("{}\0{text}", key.agent_id).as_bytes()));
+        let (existing, _) = app.db.reserve_prompt_operation(operation_id, session_id, Some(workspace_id), &payload, text, Some(&key.agent_id), None)?;
+        if existing.state == "delivered" {
+            return Ok(None);
+        }
+        let claim = app.db.claim_prompt_operation(operation_id)?.ok_or_else(|| anyhow::anyhow!("Missing send operation"))?;
+        anyhow::ensure!(claim.won_claim, "Delivery is already in progress or unconfirmed. Inspect the CLI; this context will not be sent twice");
+        app.db.set_prompt_operation_state(operation_id, "unconfirmed")?;
+        app.agent_runtime.record_turn_boundary(key, true)?;
+        Ok(Some(native.enqueue(operation_id, Some(text))?))
+    })?;
+    outcome.ok_or_else(|| {
+        anyhow::anyhow!("Someone typed in this agent in the last two seconds, so nothing was sent. Send again when its input is quiet")
+    })
 }
 
 #[cfg(test)]
@@ -264,6 +345,12 @@ mod tests {
         ] {
             assert!(send_policy("claude", state).is_err());
         }
-        assert!(send_policy("pi", AgentState::Idle).is_err());
+        for provider in ["codex", "pi", "omp"] {
+            assert!(send_policy(provider, AgentState::Idle).is_ok());
+            assert!(send_policy(provider, AgentState::Working).is_err());
+        }
+        for provider in ["opencode", "terminal", ""] {
+            assert!(send_policy(provider, AgentState::Idle).is_err());
+        }
     }
 }

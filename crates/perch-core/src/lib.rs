@@ -8,6 +8,7 @@ pub mod agent_title;
 pub mod boot;
 pub mod bots;
 pub mod browser_agent;
+pub mod browser_notes;
 pub mod child_read;
 pub mod cli_title;
 pub mod clipboard_image;

@@ -25,6 +25,7 @@ mod browser_history;
 pub use browser_history::BrowserHistoryRow;
 mod agent_mail;
 mod bots;
+mod browser_notes;
 mod instructions;
 pub use agent_mail::{Cancelled, Enqueued, MailRow, NewMail};
 pub use bots::{BotEventRow, BotPostRow, BotRow, EventQueued, NewBotPost, OpenBotEvent};
@@ -98,6 +99,7 @@ impl HistoryDb {
         let conn = Connection::open(db_path)?;
         Self::back_up_before_run_identity(&conn, db_path)?;
         Self::back_up_before_bots(&conn, db_path)?;
+        Self::back_up_before_browser_notes(&conn, db_path)?;
         let db = Self {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
@@ -881,6 +883,7 @@ impl HistoryDb {
 
         Self::migrate_attention(&conn)?;
         Self::migrate_browser_history(&conn)?;
+        Self::migrate_browser_notes(&conn)?;
         Self::migrate_workspace_order(&conn)?;
         Self::migrate_bots(&conn)?;
         // Materialize first-class project/workspace metadata for every old

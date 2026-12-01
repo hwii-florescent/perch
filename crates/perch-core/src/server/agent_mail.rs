@@ -680,7 +680,7 @@ impl World for AppWorld<'_> {
 }
 
 /// How long a PTY must have heard no input from any client before mail is written into it.
-const QUIET: Duration = Duration::from_secs(2);
+pub(super) const QUIET: Duration = Duration::from_secs(2);
 
 /// Deliver one prompt, everything checked and written inside one critical section under the authority
 /// lock that every PTY write and lease change also takes (`dispatch_under_current_lease`): no input
