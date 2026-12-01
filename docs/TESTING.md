@@ -297,7 +297,8 @@ Useful existing coverage (not a claim of a fresh passing run):
 - `worktree-setup.spec.ts` (main config, no agent turns) saves a project's setup command from the worktree menu,
   checks that a ticked create runs it once in the new checkout's own Run terminal (the sidebar row opens it) and
   that an unticked create runs nothing. The core's rules (a changed command, agents' checkouts, a remote workspace,
-  the one-shot admission) are `cargo test -p perch-core worktree_setup` and `spawn_worktree_runs`; the native mod
+  the one-shot admission) are `cargo test -p perch-core worktree_setup`, `spawn_worktree_runs` and
+  `a_remote_is_never_asked_to_run_a_setup_command`; the native mod
   gate is `cargo test -p perch-native --lib only_the_worktree_menu`; the screen is `npm test`
   (`stock-ui/worktree/main.test.tsx`) and the parity states `worktree/create-setup` and `worktree/setup-command`.
   `cargo test -p perch-core launch_keeps_user_and_repo_hooks` pins that Perch's launches leave the person's and the
