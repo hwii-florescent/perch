@@ -5736,6 +5736,8 @@ impl gpui::Render for Workspace {
                 window,
                 move |this, window, cx| {
                     send(window.is_window_active(), &this.sidebar, cx);
+                    // A consent card waits its second again once the person can see it.
+                    this.consent.unsettle();
                     // The browser pages' report says when the person last came back to them (`browser.pages`).
                     if window.is_window_active() {
                         cx.notify();

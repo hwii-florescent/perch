@@ -704,6 +704,17 @@ mod probe {
                         };
                         let (field, send) = (find("textbox"), find("button"));
                         let origin = rules::origin(&act).unwrap();
+                        // A read the window pinned to another site (the page moved on before the window saw it)
+                        // reads nothing; pinned to the page's own, it reads.
+                        for (id, at, refused) in [("o1", "https://elsewhere.test", true), ("o2", origin.as_str(), false)] {
+                            let call = rules::page_script(&json!({ "verb": "text", "at": at }));
+                            pages.borrow_mut().command(&key, id, "text", Some(&call)).unwrap();
+                            let read = answer(&mut rx, &pages, &exec, id).await.expect("answered");
+                            check(
+                                "a read pinned to another site than the page's is refused (origin_changed)",
+                                (read["error"] == json!("origin_changed")) == refused,
+                            );
+                        }
                         let acting = |body: serde_json::Value| {
                             rules::action_script(&rules::parse_request(&body).unwrap(), Some(&doc), &origin, None, true, None)
                         };

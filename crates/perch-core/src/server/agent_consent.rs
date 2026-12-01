@@ -26,23 +26,24 @@ pub(super) struct Consent {
     pub(super) table: rules::Consents,
     viewers: AtomicUsize,
     /// The requirement read from the bundle once (`crate::peer_signature::bundle_requirement`).
-    requirement: Mutex<Option<String>>,
+    requirement: std::sync::OnceLock<Option<String>>,
     /// When the core last logged a refused connection (milliseconds since the epoch), so a loop of them is one line.
     refused_logged: std::sync::atomic::AtomicU64,
 }
 
 impl Consent {
-    /// The requirement a consent viewer's process must meet (`crate::peer_signature`), read once from the app bundle
-    /// this core runs from and kept. A read that fails is tried again next time and passes nobody meanwhile. A new
-    /// build installed while the core runs is let in once the core restarts from it, as the install scripts do.
+    /// The requirement a consent viewer's process must meet (`crate::peer_signature`), read once, as the core starts
+    /// listening, from the app bundle it runs from, and kept. A read that fails passes nobody until the core restarts:
+    /// nothing read later, whatever the bundle holds by then, becomes the anchor. A new build installed while the core
+    /// runs is let in once the core restarts from it, as the install scripts do.
     pub(super) fn requirement(&self) -> Option<String> {
-        let mut kept = self.requirement.lock().unwrap();
-        if kept.is_none() {
-            *kept = std::env::current_exe()
-                .ok()
-                .and_then(|exe| crate::peer_signature::bundle_requirement(&exe));
-        }
-        kept.clone()
+        self.requirement
+            .get_or_init(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| crate::peer_signature::bundle_requirement(&exe))
+            })
+            .clone()
     }
 
     /// Whether any viewer can show a card now.
@@ -78,6 +79,12 @@ pub(super) fn listen(app: AppState, dir: &std::path::Path) -> Option<SocketFile>
         }
     };
     let file = SocketFile::of(path);
+    // Read once, now; nothing later replaces it.
+    if app.consent.requirement().is_none() {
+        eprintln!(
+            "perch-core: this core's app bundle could not be read as signed, so no window can answer an agent's consent card until the core restarts from one"
+        );
+    }
     tokio::spawn(async move {
         loop {
             match listener.accept().await {

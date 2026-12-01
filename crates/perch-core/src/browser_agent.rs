@@ -1077,7 +1077,7 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
         "stopped" => crate::agent_consent::Outcome::Stopped.refusal(),
         "no_window_grant" => Refusal::new(
             "no_window_grant",
-            "the window showing the page has no Allow from the person for that in this run: a window acts, and reads or pictures a site that is not local, only on an Allow given in that window",
+            "the window showing the page has no Allow from the person for that in this run (it reconnected, or the Allow was given in another window): a window acts, and reads or pictures a site that is not local, only on an Allow given in that window. Ask again: the person is asked on a card",
         ),
         "no_history" => Refusal::new("no_history", "there is no page to go to in that direction"),
         "stale_ref" => Refusal::new(

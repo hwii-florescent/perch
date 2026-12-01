@@ -78,6 +78,11 @@ impl Rig {
     }
 
     fn click(&mut self, name: &str) {
+        self.click_with(name, false);
+    }
+
+    /// A click on `name`; `first_mouse`: the click that brought the window to the front.
+    fn click_with(&mut self, name: &str, first_mouse: bool) {
         let r = self
             .record(name)
             .unwrap_or_else(|| panic!("{name} is drawn"));
@@ -92,7 +97,7 @@ impl Rig {
                     position,
                     modifiers: Modifiers::default(),
                     click_count: 1,
-                    first_mouse: false,
+                    first_mouse,
                 };
                 let up = MouseUpEvent {
                     button: MouseButton::Left,
@@ -193,6 +198,11 @@ fn main() {
         "a click as the card appears is ignored"
     );
     rig.settle();
+    rig.click_with("consent-allow", true);
+    assert!(
+        rig.sent().is_empty(),
+        "the click that brings Perch to the front answers nothing"
+    );
     rig.click("consent-allow");
     assert_eq!(
         rig.sent(),

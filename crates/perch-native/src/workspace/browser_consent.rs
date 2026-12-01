@@ -12,7 +12,8 @@
 //! at a core of its own: it keeps the grants the person gave here by Allow ([`Consent::give`]) and refuses an agent's
 //! command on its pages without one ([`Consent::permits`]), whatever a core says it granted. Stop clears them first.
 //! While the consent link to the checked core (`client::listener_is_core`) is down, nothing acts on its pages and the
-//! agent bar says Stop can't reach the core.
+//! agent bar says Stop can't reach the core. Cards and grants come only over that link; a page an agent opens loads
+//! only on an Allow given here, and a new connection, which may be another core, clears them.
 
 use super::*;
 use perch_core::agent_consent::{covers, Grant};
@@ -212,6 +213,7 @@ impl Consent {
             }
             // A blank page has no site: going somewhere from it needs only the destination's.
             Verb::Goto => (covered || site.is_none()) && destination.is_some() && goes,
+            Verb::Open => destination.is_some() && goes,
             verb if verb.acts() && verb != Verb::Open => covered && goes,
             _ => false,
         };
@@ -220,6 +222,11 @@ impl Consent {
         } else {
             Err("no_window_grant")
         }
+    }
+
+    /// The window became active or stopped being so: the shown card waits its second again from the next frame.
+    pub(super) fn unsettle(&self) {
+        self.placed.borrow_mut().take();
     }
 
     /// An upload ran on `session`'s page at `url`: its Allow is spent.
@@ -313,12 +320,19 @@ impl Consent {
                 }
                 true
             }
+            // A page an agent opened loads only where the person allowed that run in this window.
             ServerMessage::BrowserAgentOpen {
                 key,
                 session_id,
                 url,
                 ..
             } => {
+                if self
+                    .permits(Some(session_id), "open", "", Some(url))
+                    .is_err()
+                {
+                    return false;
+                }
                 self.opened
                     .insert(key.clone(), (session_id.clone(), url.clone()));
                 true
@@ -329,8 +343,10 @@ impl Consent {
                 let had = !self.cards.is_empty() || !self.grants.is_empty();
                 self.cards.clear();
                 self.grants.clear();
-                // A new connection carries no command sent before.
+                // A new connection carries no command sent before, and no Allow given to the core before: it may not be
+                // the same core.
                 self.stopped.clear();
+                self.given.clear();
                 // Its consent link opens anew and is checked again.
                 self.linked = false;
                 had
@@ -465,6 +481,11 @@ impl Workspace {
 
     /// The person's answer to card `request_id`; the core takes the first answer from any window. A click before the
     /// card stood still for [`SETTLE`] answers nothing.
+    /// A click the person aimed at a card they could see: not the one that brought Perch to the front.
+    fn seen_click(event: &gpui::ClickEvent, window: &Window) -> bool {
+        !event.first_focus() && window.is_window_active()
+    }
+
     fn answer_consent(&mut self, request_id: &str, allow: bool, cx: &mut Context<Self>) {
         if !Placed::settled(
             self.consent.placed.borrow().as_ref(),
@@ -634,7 +655,11 @@ impl Workspace {
                     Default::default(),
                     button("consent-not-now", "Not now".into(), false)
                         .on_click(
-                            cx.listener(move |this, _, _, cx| this.answer_consent(&no, false, cx)),
+                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                if Self::seen_click(event, window) {
+                                    this.answer_consent(&no, false, cx)
+                                }
+                            }),
                         )
                         .into_any_element(),
                 ))
@@ -643,7 +668,11 @@ impl Workspace {
                     Default::default(),
                     button("consent-allow", card.allow_label.clone(), true)
                         .on_click(
-                            cx.listener(move |this, _, _, cx| this.answer_consent(&yes, true, cx)),
+                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                if Self::seen_click(event, window) {
+                                    this.answer_consent(&yes, true, cx)
+                                }
+                            }),
                         )
                         .into_any_element(),
                 ))
@@ -875,6 +904,14 @@ mod tests {
             "after Stop the bar says what happened, with nothing left to stop"
         );
         let opened = "w1\n\0browser\nblank:agent-1a2b3c4d";
+        // The person allowed the run that site in this window.
+        consent.given.push(Given {
+            request_id: "c9".into(),
+            session_id: "s1".into(),
+            grant: Some(Grant::Origin("https://example.com".into())),
+            upload: None,
+            confirmed: false,
+        });
         consent.apply(&ServerMessage::BrowserAgentOpen {
             key: opened.into(),
             workspace_id: "w1".into(),
@@ -1112,6 +1149,26 @@ mod tests {
         });
         consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
         assert!(!may(&consent, "click", bank, None), "listed, then not");
+        // A page an agent opens loads only where the person allowed that run in this window.
+        let open = |url: &str| ServerMessage::BrowserAgentOpen {
+            key: "k".into(),
+            workspace_id: "w1".into(),
+            session_id: "s1".into(),
+            url: url.into(),
+        };
+        assert!(!consent.apply(&open("https://evil.test/")));
+        assert!(consent.opened.is_empty());
+        consent.apply(&card("c5", "origin", Some("https://bank.test")));
+        consent.give("c5");
+        assert!(consent.apply(&open("https://bank.test/a")));
+        // A new connection may be another core: no Allow given before counts.
+        consent.apply(
+            &serde_json::from_value(serde_json::json!({
+                "type": "server.info", "hostname": "h", "isSsh": false, "platform": "macOS"
+            }))
+            .unwrap(),
+        );
+        assert!(!may(&consent, "click", bank, None));
         // The link goes: nothing acts.
         consent.apply(&card("c4", "origin", Some("https://bank.test")));
         consent.give("c4");

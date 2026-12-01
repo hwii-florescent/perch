@@ -2059,12 +2059,10 @@ async fn live(
                 }
                 if matches!(
                     message,
+                    // Consent cards and grants come only over the checked consent link, never the WebSocket.
                     ServerMessage::BrowserCommand { .. }
                         | ServerMessage::BrowserActivity { .. }
                         | ServerMessage::BrowserAgentOpen { .. }
-                        | ServerMessage::AgentConsentRequest { .. }
-                        | ServerMessage::AgentConsentClosed { .. }
-                        | ServerMessage::AgentConsentGrants { .. }
                         | ServerMessage::BrowserStopped { .. }
                         | ServerMessage::ServerInfo { .. }
                 ) && updates.unbounded_send(Update::Browser(Box::new(message.clone()))).is_err()

@@ -407,6 +407,26 @@ impl Consents {
         out
     }
 
+    /// Forgets what of `incarnation`'s grants reaches the page at `url`: its site, local pages, pictures of its site. A
+    /// window answered that the person gave no Allow in it for that (`no_window_grant`), so the agent's next try asks
+    /// the person again. What to broadcast: the grants, when one went.
+    pub fn forget(&self, incarnation: &str, url: &str) -> Vec<ServerMessage> {
+        let mut inner = self.0.lock().unwrap();
+        let site = crate::browser_agent::origin(url);
+        let Some(run) = inner.runs.get_mut(incarnation) else {
+            return Vec::new();
+        };
+        let before = run.grants.len();
+        run.grants.retain(|grant, _| {
+            let pictures = matches!(grant, Grant::Pictures(of) if Some(of) == site.as_ref());
+            !(pictures || covers(&BTreeSet::from([grant.clone()]), url))
+        });
+        if run.grants.len() == before {
+            return Vec::new();
+        }
+        vec![grants_message(&inner)]
+    }
+
     /// Card `request_id`'s time is up: it closes, and whoever still waits on it hears `not_answered`.
     pub fn expire(&self, request_id: &str) -> Vec<ServerMessage> {
         self.end(request_id, Outcome::NotAnswered)
@@ -627,6 +647,47 @@ mod tests {
             provider_id: "claude".into(),
             incarnation: incarnation.into(),
         }
+    }
+
+    #[test]
+    fn a_window_without_the_allow_makes_the_run_ask_again_for_that_page_only() {
+        let table = Consents::default();
+        let run = identity("s1", "i1");
+        let allow = |class, target: &Target, grants: &BTreeSet<Grant>| {
+            let Decision::Ask(card) = decide(
+                Question {
+                    class,
+                    target,
+                    field: Field::Plain,
+                    file: None,
+                },
+                grants,
+                WHO,
+            ) else {
+                panic!("not asked");
+            };
+            let asked = table.ask(&run, class, card, 0);
+            table.answer(&asked.request_id, true, 1);
+        };
+        let bank = page("https://bank.test", false);
+        allow(
+            Class::Act,
+            &page("http://localhost:3000", true),
+            &BTreeSet::new(),
+        );
+        allow(Class::Act, &bank, &table.grants("i1"));
+        allow(Class::Pictures, &bank, &table.grants("i1"));
+        assert_eq!(table.grants("i1").len(), 3);
+        assert_eq!(table.forget("i1", "https://bank.test/account").len(), 1);
+        assert_eq!(table.grants("i1"), [Grant::LocalPages].into());
+        assert!(
+            table.forget("i1", "https://bank.test/").is_empty(),
+            "nothing left to forget"
+        );
+        assert!(
+            table.forget("i2", "https://bank.test/").is_empty(),
+            "another run"
+        );
     }
 
     /// Each row of the plan's table: what is asked, with which grants, and the answer.

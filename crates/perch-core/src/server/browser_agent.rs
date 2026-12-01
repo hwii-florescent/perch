@@ -907,6 +907,18 @@ pub(super) async fn agent_browser(
 }
 
 /// The person's consent for `identity` to do `class` on the page at `url` (asked on a card when its run has none).
+/// The window answered that the person gave no Allow in it for this (`no_window_grant`): it reconnected since, or they
+/// allowed it in another window. The run's grants for this page are forgotten, so the agent's next try asks the person
+/// again on a card rather than meeting the same refusal for the rest of the run.
+fn window_lacks(ctx: &Ctx<'_>, identity: &AgentIdentity, url: &str, refusal: Refusal) -> Refusal {
+    if refusal.code == "no_window_grant" {
+        for message in ctx.consent.table.forget(&identity.incarnation, url) {
+            let _ = ctx.events.send(Arc::new(message));
+        }
+    }
+    refusal
+}
+
 async fn consent_for(
     ctx: &Ctx<'_>,
     identity: &AgentIdentity,
@@ -1029,7 +1041,8 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
                     && ctx.consent.table.stops(&identity.incarnation) == stops
             },
         )
-        .await?;
+        .await
+        .map_err(|refusal| window_lacks(ctx, identity, &target.url, refusal))?;
     // A run that ended (its token revoked, ahead of the 2 s sweep) or was stopped meanwhile is given nothing, and
     // nothing is kept: an approval given before a Stop never counts after it, nor one given after it for this read.
     let ended = || {
@@ -1242,7 +1255,7 @@ async fn act(
                         | "no_window_grant"
                 ) =>
             {
-                return Err(nothing(refusal))
+                return Err(nothing(window_lacks(ctx, identity, &target.url, refusal)))
             }
             Err(refusal) => return Err(refusal.started(true)),
             Ok(raw) => break raw,
@@ -3061,6 +3074,41 @@ mod tests {
         )
         .await;
         assert_eq!(asking.await.unwrap().unwrap_err().code, "origin_changed");
+    }
+
+    #[tokio::test]
+    async fn a_window_with_no_allow_of_its_own_makes_the_next_try_ask_the_person() {
+        // The core holds the run's grant, but the window showing the page has no Allow given in it (it reconnected,
+        // or the person allowed it in another window).
+        let (fx, _activity, sent) = fixture(true);
+        // Where the page is, the window always says.
+        let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => Err("no_window_grant".into()),
+        });
+        fx.saw("d1");
+        for (verb, body) in [
+            ("text", json!({ "verb": "text" })),
+            ("click", json!({ "verb": "click", "ref": "e3" })),
+        ] {
+            let refused = fx.run(body).await.unwrap().unwrap_err();
+            assert_eq!(refused.code, "no_window_grant", "{verb}");
+            assert!(
+                fx.consent.table.grants("run").is_empty(),
+                "the run's grant for that page is forgotten, so its next try asks"
+            );
+            fx.grant("http://localhost:3000/");
+        }
+        let verbs: Vec<Value> = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|f| f["verb"].clone())
+            .collect();
+        assert!(
+            verbs.contains(&json!("text")) && verbs.contains(&json!("click")),
+            "{verbs:?}"
+        );
     }
 
     #[tokio::test]

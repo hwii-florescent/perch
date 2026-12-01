@@ -629,6 +629,10 @@
   }
   if (request.verb === "act") return act();
 
+  // A read the window pinned to the site it showed (`at`; "null" for none): a page that went elsewhere since, a
+  // redirect the window has not seen yet, is not read.
+  if (typeof request.at === "string" && location.origin !== request.at) return fail("origin_changed");
+
   // What the capture script (`browser_agent/capture.js`) kept in this same world since the document started; a window
   // that runs none (an older Perch) has nothing.
   if (request.verb === "console" || request.verb === "network") {

@@ -140,7 +140,12 @@ pub trait PageView {
 fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static str> {
     use perch_core::browser_agent::{self as rules, Verb};
     let mut call = call.as_object().cloned().ok_or("bad_request")?;
-    let said = call.get("verb").and_then(Value::as_str).unwrap_or_default();
+    let said = call
+        .get("verb")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let said = said.as_str();
     let fits = match verb {
         "where" | "snapshot" | "text" | "console" | "network" => said == verb,
         "shot" | "pdf" => said == "box",
@@ -152,6 +157,12 @@ fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static st
     };
     if !fits {
         return Err("bad_request");
+    }
+    if !matches!(said, "act" | "where") {
+        call.insert(
+            "at".into(),
+            serde_json::json!(rules::origin(url).unwrap_or_else(|| "null".into())),
+        );
     }
     if said == "act" {
         let destination = call
@@ -1302,6 +1313,13 @@ mod tests {
         let local = own_script("type", &call, "http://localhost:3000/login").unwrap();
         let built = perch_core::browser_agent::call_of(&local).unwrap();
         assert_eq!(built["secretOk"], true);
+        // A read is pinned to the site the window shows: a page that moved on before the window saw it is not read.
+        let read = |url| {
+            let script = own_script("text", &serde_json::json!({ "verb": "text" }), url).unwrap();
+            perch_core::browser_agent::call_of(&script).unwrap()["at"].clone()
+        };
+        assert_eq!(read("http://localhost:3000/"), "http://localhost:3000");
+        assert_eq!(read("about:blank"), "null");
     }
 
     #[test]
