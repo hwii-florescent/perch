@@ -195,7 +195,8 @@ mod tests {
     use crate::agent_fleet::AgentKey;
     use crate::agent_identity::IdentityStore;
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x08\x06\0\0\0";
+    const PNG: &[u8] =
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x08\x06\0\0\0\0\0\0\0IEND\xAE\x42\x60\x82";
 
     struct Scratch(PathBuf);
     impl Drop for Scratch {

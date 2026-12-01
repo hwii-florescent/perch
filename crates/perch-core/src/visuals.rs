@@ -38,8 +38,14 @@ pub struct Sniffed {
 
 /// What `bytes` are, or why they cannot be shown, in words an agent can act on.
 pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
-    let picture = |mime, size: Option<(u32, u32)>| {
-        if let Some((w, h)) = size.filter(|(w, h)| *w as u64 * *h as u64 > MAX_PIXELS) {
+    let picture = |mime, size: Option<(u32, u32)>, whole: bool| {
+        // A file still being written (or damaged) would be kept and drawn as a broken picture: refused instead.
+        let Some((w, h)) = size.filter(|_| whole) else {
+            return Err(
+                "this picture is cut short or damaged; show it once it is written in full".into(),
+            );
+        };
+        if w as u64 * h as u64 > MAX_PIXELS {
             return Err(format!(
                 "a {w} × {h} picture is too large; a picture is limited to 16 megapixels (4096 × 4096), so scale it down"
             ));
@@ -52,16 +58,26 @@ pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
         })
     };
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return picture("image/png", png_size(bytes));
+        return picture(
+            "image/png",
+            png_size(bytes),
+            bytes.ends_with(b"IEND\xAE\x42\x60\x82"),
+        );
     }
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return picture("image/jpeg", jpeg_size(bytes));
+        let end = bytes.iter().rposition(|b| *b != 0).map_or(0, |at| at + 1);
+        return picture(
+            "image/jpeg",
+            jpeg_size(bytes),
+            bytes[..end].ends_with(&[0xFF, 0xD9]),
+        );
     }
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return picture("image/gif", gif_size(bytes));
+        return picture("image/gif", gif_size(bytes), bytes.ends_with(b";"));
     }
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return picture("image/webp", webp_size(bytes));
+        let riff = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or_default()) as usize;
+        return picture("image/webp", webp_size(bytes), riff + 8 <= bytes.len());
     }
     let size = svg(bytes)?;
     if bytes.len() as u64 > MAX_SVG_BYTES {
@@ -242,15 +258,15 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// The title as it is kept: the agent's, trimmed, else the file's name; at most [`MAX_TITLE_CHARS`], any control or
 /// formatting character written out (`crate::visible_text`).
 pub fn title(given: Option<&str>, file_name: &str) -> Result<String, String> {
-    let given = given.map(str::trim).filter(|t| !t.is_empty());
-    let text: String = match given {
-        Some(title) if title.chars().count() > MAX_TITLE_CHARS => {
-            return Err(format!("a title is at most {MAX_TITLE_CHARS} characters"))
-        }
-        Some(title) => title.to_string(),
-        None => file_name.chars().take(MAX_TITLE_CHARS).collect(),
-    };
-    Ok(crate::visible_text::visible(&text))
+    use crate::visible_text::visible;
+    match given.map(str::trim).filter(|t| !t.is_empty()) {
+        // Counted as kept: a control character counts as its written-out form.
+        Some(title) if visible(title).chars().count() > MAX_TITLE_CHARS => Err(format!(
+            "a title is at most {MAX_TITLE_CHARS} characters, a control character counting as its written-out form"
+        )),
+        Some(title) => Ok(visible(title)),
+        None => Ok(visible(file_name).chars().take(MAX_TITLE_CHARS).collect()),
+    }
 }
 
 /// The bytes of the regular file `relative` under `root`, at most [`MAX_PICTURE_BYTES`]. It is opened by walking
@@ -343,7 +359,7 @@ pub fn remove_session(root: &Path, session: &str) {
 mod tests {
     use super::*;
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02\x80\0\0\x01\xe0\x08\x06\0\0\0";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02\x80\0\0\x01\xe0\x08\x06\0\0\0\0\0\0\0IEND\xAE\x42\x60\x82";
 
     #[test]
     fn sniffs_the_type_and_refuses_renamed_html() {
@@ -352,11 +368,12 @@ mod tests {
             (png.kind, png.mime, png.width, png.height),
             ("picture", "image/png", Some(640), Some(480))
         );
-        assert_eq!(sniff(b"GIF89a\x10\0\x20\0").unwrap().width, Some(16));
+        assert_eq!(sniff(b"GIF89a\x10\0\x20\0;").unwrap().width, Some(16));
         let jpeg = [
-            0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 30, 0, 40, 3,
+            0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 30, 0, 40, 3, 0xFF, 0xD9,
         ];
-        let jpeg = sniff(&jpeg).unwrap();
+        let jpeg_bytes = jpeg;
+        let jpeg = sniff(&jpeg_bytes).unwrap();
         assert_eq!(
             (jpeg.mime, jpeg.width, jpeg.height),
             ("image/jpeg", Some(40), Some(30))
@@ -365,6 +382,17 @@ mod tests {
         webp.extend([99, 0, 0, 49, 0, 0]);
         assert_eq!(sniff(&webp).unwrap().width, Some(100));
         assert_eq!(sniff(&webp).unwrap().height, Some(50));
+        // A picture cut short (still being written) or whose size cannot be read is refused.
+        for bytes in [
+            &PNG[..PNG.len() - 12],
+            &PNG[..8],
+            &jpeg_bytes[..jpeg_bytes.len() - 2],
+            b"GIF89a\x10\0\x20\0",
+            b"RIFF\xE8\x03\0\0WEBPVP8X\0\0\0\0\0\0\0\0c\0\x001\0\0",
+        ] {
+            let error = sniff(bytes).unwrap_err();
+            assert!(error.contains("cut short"), "{error}");
+        }
 
         let svg = sniff(
             b"\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- made by hand -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 300 150\"><script>alert(1)</script><image href=\"http://example.com/x.png\"/><use xlink:href=\"#a\"/><image href=\"data:image/png;base64,AA==\"/></svg>",
@@ -493,6 +521,14 @@ mod tests {
         );
         assert!(title(Some(&"é".repeat(MAX_TITLE_CHARS)), "x").is_ok());
         assert!(title(Some(&"é".repeat(MAX_TITLE_CHARS + 1)), "x").is_err());
+        assert!(title(Some(&"\u{202E}".repeat(MAX_TITLE_CHARS)), "x").is_err());
+        assert_eq!(
+            title(None, &"\u{202E}".repeat(MAX_TITLE_CHARS))
+                .unwrap()
+                .chars()
+                .count(),
+            MAX_TITLE_CHARS
+        );
         assert_eq!(
             title(None, &"n".repeat(200)).unwrap().chars().count(),
             MAX_TITLE_CHARS
