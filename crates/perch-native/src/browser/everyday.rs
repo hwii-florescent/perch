@@ -206,9 +206,15 @@ impl Browsers {
     }
 
     /// A popup page `opener` opened ([`PageEvent::Popup`]): its view, waiting in the factory as `made`, becomes a page
-    /// of the opener's workspace, to show as a new tab there, which takes the keyboard once shown; the tab's id. None
-    /// (and the view ends) when the opener's workspace is not known.
-    pub fn adopt_popup(&mut self, opener: &str, made: &str, url: &str) -> Option<String> {
+    /// of the opener's workspace, to show as a new tab there, which takes the keyboard once shown when it comes
+    /// `forward`; the tab's id. None (and the view ends) when the opener's workspace is not known.
+    pub fn adopt_popup(
+        &mut self,
+        opener: &str,
+        made: &str,
+        url: &str,
+        forward: bool,
+    ) -> Option<String> {
         let mut view = self.factory.adopt(made)?;
         let Some(workspace) = self.workspace_of(opener) else {
             view.close();
@@ -224,7 +230,7 @@ impl Browsers {
         page.view = Some(view);
         page.everyday.popup = true;
         page.everyday.made = Some(made.to_string());
-        page.focus_pending = true;
+        page.focus_pending = forward;
         self.pages.insert(id.clone(), page);
         self.save();
         Some(id)
@@ -504,13 +510,13 @@ mod tests {
         let (mut b, calls) = browsers();
         b.ensure(TAB, "https://a.test/");
         assert_eq!(
-            b.adopt_popup(TAB, "popup\n9", "https://login.test/"),
+            b.adopt_popup(TAB, "popup\n9", "https://login.test/", true),
             None,
             "nothing waits"
         );
         calls.borrow_mut().popups.push("popup\n1".into());
         let id = b
-            .adopt_popup(TAB, "popup\n1", "https://login.test/")
+            .adopt_popup(TAB, "popup\n1", "https://login.test/", true)
             .unwrap();
         assert!(id.starts_with("w1\n\0browser\nblank:popup-"), "{id:?}");
         assert_eq!(b.workspace_of(&id).as_deref(), Some("w1"));
@@ -548,10 +554,22 @@ mod tests {
         // An opener with no workspace: the view ends.
         calls.borrow_mut().popups.push("popup\n2".into());
         assert_eq!(
-            b.adopt_popup("elsewhere", "popup\n2", "https://x.test/"),
+            b.adopt_popup("elsewhere", "popup\n2", "https://x.test/", true),
             None
         );
         assert_eq!(take(&calls), ["popup\n2 close"]);
+        // One its opener did not open with the keyboard on screen (an agent's script, a page behind) waits without it.
+        calls.borrow_mut().popups.push("popup\n3".into());
+        let quiet = b
+            .adopt_popup(TAB, "popup\n3", "https://y.test/", false)
+            .unwrap();
+        take(&calls);
+        shown(&mut b, &quiet, 1.0);
+        let log = take(&calls);
+        assert!(
+            log.contains(&format!("{quiet} show")) && !log.contains(&format!("{quiet} focus")),
+            "{log:?}"
+        );
     }
 
     #[test]

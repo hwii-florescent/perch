@@ -6,7 +6,8 @@
 //! picks the element under a press with its details and picture, a press beside the page takes the keyboard back, and
 //! closing the last page ends its WebContent process. The fixture's console, requests and PDF are read as agents read
 //! them (its error, its 404 with the token redacted and no headers, the main document's status and a failed load).
-//! Everyday browsing: a popup becomes a tab of its opener's workspace, keeps `window.opener` and may close itself; a
+//! Everyday browsing: a page opens no popup without a click; a popup becomes a tab of its opener's workspace, keeps
+//! `window.opener` and may close itself, or closes when sent straight to a file (through a redirect too); a
 //! refused load is shown as a failure and the next load clears it; a download lands in Downloads (under a `HOME` of
 //! the probe's own) with the quarantine attribute. Prints the helpers' pids and footprints.
 //!
@@ -131,7 +132,14 @@ mod probe {
                     .nth(1)
                     .unwrap_or("/")
                     .to_string();
-                if let Some(name) = ["probe.bin", "report.bin"]
+                if path == "/redirect.bin" {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: /moved.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    continue;
+                }
+                if let Some(name) = ["probe.bin", "report.bin", "moved.bin"]
                     .into_iter()
                     .find(|name| path == format!("/{name}"))
                 {
@@ -178,9 +186,8 @@ mod probe {
     const OPENER: &str = "<title>Opener</title><script>addEventListener('message', e => document.title = 'Opener heard ' + e.data);\
         onload = () => window.open('/popup', '_blank')</script>";
 
-    /// A page whose popup goes straight to a file.
-    const OPENER_FILE: &str =
-        "<title>Opener file</title><script>onload = () => window.open('/report.bin', '_blank')</script>";
+    /// A page whose popups (the probe's clicks) go straight to a file.
+    const OPENER_FILE: &str = "<title>Opener file</title>";
 
     /// The popup: it answers its opener through `window.opener`, then closes itself.
     const POPUP: &str =
@@ -779,6 +786,26 @@ mod probe {
                             .update(cx, |host, _, _| host.key = key.clone())
                             .unwrap();
                         redraw(cx, false);
+                        // The opener calls window.open as it loads, with no click: WebKit opens nothing.
+                        let mut opened = false;
+                        let deadline = Instant::now() + Duration::from_millis(1500);
+                        while Instant::now() < deadline {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                match event {
+                                    PageEvent::Popup { .. } => opened = true,
+                                    other => pages.borrow_mut().on_event(&k, other),
+                                }
+                            }
+                            pause(50).await;
+                        }
+                        check("a page's window.open with no click opens nothing", !opened);
+                        // A click's stand-in: an agent's script runs as a user gesture.
+                        let click = |pages: &Shared, link: &str| {
+                            let script = format!("window.open('{link}', '_blank'); true");
+                            let _ = pages.borrow_mut().command(&key, "click", "eval", Some(&script));
+                        };
+                        click(&pages, "/popup");
                         // As the window does (`browser_everyday.rs`): a popup is adopted, and closes when it asks.
                         let (mut popup, mut closed) = (None::<String>, false);
                         let deadline = Instant::now() + Duration::from_secs(10);
@@ -789,7 +816,7 @@ mod probe {
                             while let Ok((k, event)) = rx.try_recv() {
                                 match event {
                                     PageEvent::Popup { key: made, url } => {
-                                        popup = pages.borrow_mut().adopt_popup(&k, &made, &url);
+                                        popup = pages.borrow_mut().adopt_popup(&k, &made, &url, false);
                                     }
                                     PageEvent::Closed => closed |= popup.as_deref() == Some(k.as_str()),
                                     other => pages.borrow_mut().on_event(&k, other),
@@ -878,56 +905,63 @@ mod probe {
                             pages.borrow().failure(&key).is_none(),
                         );
 
-                        // A popup sent straight to a file: the file downloads onto the opener's workspace's shelf,
-                        // and the popup, which never showed a page, closes (as the window does, by its tab).
+                        // A popup sent straight to a file, directly or through a redirect: the file downloads onto the
+                        // opener's workspace's shelf, and the popup, which never showed a page, closes (as the window
+                        // does, by its tab).
                         pages
                             .borrow_mut()
                             .go(&key, &format!("http://127.0.0.1:{port}/opener-file"));
-                        let report = home.join("Downloads/report.bin");
-                        let (mut popup, mut closed) = (None::<String>, false);
-                        let deadline = Instant::now() + Duration::from_secs(10);
-                        while !(closed && report.exists()) && Instant::now() < deadline {
-                            pages.borrow_mut().poll_downloads();
+                        let deadline = Instant::now() + Duration::from_secs(1);
+                        while Instant::now() < deadline {
                             while let Ok((k, event)) = rx.try_recv() {
-                                match event {
-                                    PageEvent::Popup { key: made, url } => {
-                                        popup = pages.borrow_mut().adopt_popup(&k, &made, &url);
-                                    }
-                                    PageEvent::Closed => {
-                                        let tab = pages.borrow().popup_tab(&k);
-                                        if let Some(tab) = tab {
-                                            closed = true;
-                                            pages.borrow_mut().close(&tab);
-                                        }
-                                    }
-                                    other => pages.borrow_mut().on_event(&k, other),
-                                }
+                                pages.borrow_mut().on_event(&k, event);
                             }
                             pause(50).await;
                         }
-                        pause(300).await;
-                        while let Ok((k, event)) = rx.try_recv() {
-                            pages.borrow_mut().on_event(&k, event);
-                        }
-                        check(
-                            "a popup sent straight to a file closes its tab",
-                            popup.is_some()
-                                && closed
-                                && !pages.borrow().is_popup(popup.as_deref().unwrap_or_default()),
-                        );
-                        let reported = pages
-                            .borrow()
-                            .downloads(Some("w2"))
-                            .iter()
-                            .any(|d| {
-                                d.name == "report.bin"
+                        for (link, name) in [("/report.bin", "report.bin"), ("/redirect.bin", "moved.bin")] {
+                            click(&pages, link);
+                            let file = home.join("Downloads").join(name);
+                            let (mut popup, mut closed) = (None::<String>, false);
+                            let deadline = Instant::now() + Duration::from_secs(10);
+                            while !(closed && file.exists()) && Instant::now() < deadline {
+                                pages.borrow_mut().poll_downloads();
+                                while let Ok((k, event)) = rx.try_recv() {
+                                    match event {
+                                        PageEvent::Popup { key: made, url } => {
+                                            popup = pages.borrow_mut().adopt_popup(&k, &made, &url, false);
+                                        }
+                                        PageEvent::Closed => {
+                                            let tab = pages.borrow().popup_tab(&k);
+                                            if let Some(tab) = tab {
+                                                closed = true;
+                                                pages.borrow_mut().close(&tab);
+                                            }
+                                        }
+                                        other => pages.borrow_mut().on_event(&k, other),
+                                    }
+                                }
+                                pause(50).await;
+                            }
+                            pause(300).await;
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            check(
+                                &format!("a popup sent to a file by {link} closes its tab"),
+                                popup.is_some()
+                                    && closed
+                                    && !pages.borrow().is_popup(popup.as_deref().unwrap_or_default()),
+                            );
+                            let reported = pages.borrow().downloads(Some("w2")).iter().any(|d| {
+                                d.name == name
                                     && d.workspace.as_deref() == Some("w2")
                                     && d.state == perch_native::browser::everyday::DownloadState::Done
                             });
-                        check(
-                            "and its file still downloads, on its opener's workspace's shelf",
-                            reported && report.exists(),
-                        );
+                            check(
+                                "and its file still downloads, on its opener's workspace's shelf",
+                                reported && file.exists(),
+                            );
+                        }
                         pages.borrow_mut().close(&key);
                         check("closing the opener leaves no view", pages.borrow().live_views() == 0);
                         let _ = std::fs::remove_dir_all(&home);

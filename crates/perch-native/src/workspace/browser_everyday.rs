@@ -7,7 +7,9 @@ use crate::browser::everyday::{PageKey, Zoom};
 use crate::browser::PageEvent;
 
 impl Workspace {
-    /// A page's popup, or a popup's own close: the tab opens (shown, in the opener's workspace) or closes. False for any
+    /// A page's popup, or a popup's own close: the tab opens or closes. A popup comes forward (shown, with the keyboard)
+    /// only from the page that has the keyboard on screen; any other (an agent's script, a page in another workspace)
+    /// waits as a tab of its opener's workspace, the workspace and the keyboard staying where they are. False for any
     /// other event.
     pub(super) fn popup_event(
         &mut self,
@@ -20,13 +22,24 @@ impl Workspace {
         };
         match event {
             PageEvent::Popup { key: made, url } => {
-                let adopted = pages.borrow_mut().adopt_popup(key, made, url);
+                let forward = pages.borrow().keyboard_page().as_deref() == Some(key);
+                let adopted = pages.borrow_mut().adopt_popup(key, made, url, forward);
                 if let Some((workspace, id)) = adopted
                     .as_ref()
                     .and_then(|id| Some((id.split_once('\n')?.0, id)))
                 {
-                    self.enter_workspace(workspace, cx);
-                    self.tabs.open(id);
+                    if forward {
+                        self.enter_workspace(workspace, cx);
+                        self.tabs.open(id);
+                    } else if self.tabs_of == workspace {
+                        self.tabs.append(id);
+                    } else {
+                        self.parked
+                            .entry(workspace.to_string())
+                            .or_default()
+                            .0
+                            .append(id);
+                    }
                     self.after_change(cx);
                 }
             }
