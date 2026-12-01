@@ -387,7 +387,9 @@
   if (request.verb === "where") return reply(Object.assign({ ok: true }, where()));
 
   // One action by ref, with the DOM's own events (`synthetic`: a page that checks `isTrusted` may ignore them).
-  // Focus moves only inside the page: the window's first responder, and the person's keyboard, stay where they are.
+  // Only `focus` and Tab move the page's focus: WebKit hands the page the window's keyboard when a script focuses an
+  // element (measured), so the window takes it back at once (`Browsers::keep_keyboard_out`), and no other action
+  // focuses anything: fields are filled and typed into where they are.
   function act() {
     const before = where();
     const refuse = (error) => reply({ ok: false, error, mayHaveStarted: false });
@@ -424,14 +426,18 @@
         !["checkbox", "radio", "file", "button", "submit", "reset", "image", "range", "color", "hidden"]
           .includes((node.type || "").toLowerCase());
     };
-    const focusIn = (node) => { if (document.activeElement !== node) node.focus({ preventScroll: true }); };
     const setValue = (node, value) => {
       const proto = node.localName === "textarea" ? view.HTMLTextAreaElement.prototype : view.HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, "value").set.call(node, value);
     };
     // Text into a field at its caret, as typing would put it.
     const insert = (node, text) => {
-      if (node.isContentEditable) { document.execCommand("insertText", false, text); return; }
+      if (node.isContentEditable) {
+        // No caret without focus: the text goes at the end, as an input event says.
+        node.append(text);
+        fire(node, "input", { inputType: "insertText", data: text });
+        return;
+      }
       fire(node, "beforeinput", { inputType: "insertText", data: text });
       let start = node.value.length, end = start;
       try { start = node.selectionStart ?? start; end = node.selectionEnd ?? end; } catch (e) { /* no caret (email) */ }
@@ -450,9 +456,9 @@
       case "click": {
         if (disabled(el)) return refuse("disabled");
         if (fileInput(el) || (el.localName === "label" && fileInput(el.control))) return refuse("file_chooser");
-        for (const type of ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown"]) mouse(el, type);
-        if (el.tabIndex >= 0 || editable(el)) focusIn(el);
-        for (const type of ["pointerup", "mouseup"]) mouse(el, type);
+        for (const type of ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup"]) {
+          mouse(el, type);
+        }
         el.click();
         return done();
       }
@@ -465,7 +471,6 @@
       case "fill": {
         if (!editable(el)) return refuse("not_editable");
         if (secret(el) && !request.secretOk) return refuse("secret_field");
-        focusIn(el);
         if (el.isContentEditable) {
           el.textContent = String(request.text);
           fire(el, "input", { inputType: "insertReplacementText", data: String(request.text) });
@@ -480,7 +485,6 @@
         if (!target || target === document.body || target === document.documentElement) return refuse("nothing_focused");
         if (!editable(target)) return refuse("not_editable");
         if (secret(target) && !request.secretOk) return refuse("secret_field");
-        focusIn(target);
         let emulated;
         for (const ch of String(request.text)) {
           const name = ch === "\n" ? "Enter" : ch;
@@ -505,7 +509,6 @@
         const mods = { shiftKey: parts.includes("Shift"), ctrlKey: parts.includes("Control"), altKey: parts.includes("Alt"),
           metaKey: parts.includes("Meta") };
         const node = target || document.body;
-        if (el) focusIn(el);
         let emulated;
         if (key(node, "keydown", name, mods)) {
           const plain = !mods.ctrlKey && !mods.metaKey && !mods.altKey;
@@ -535,7 +538,6 @@
         const options = Array.from(el.options);
         const chosen = values.map((v) => options.find((o) => o.value === v) || options.find((o) => o.label.trim() === v.trim()));
         if (chosen.some((o) => !o || o.disabled)) return refuse("no_option");
-        focusIn(el);
         for (const option of options) option.selected = chosen.includes(option);
         fire(el, "input"); fire(el, "change");
         return done();

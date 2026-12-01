@@ -100,6 +100,11 @@ path = "tests/navigator_run_window.rs"
 harness = false
 
 [[test]]
+name = "browser_consent_window"
+path = "tests/browser_consent_window.rs"
+harness = false
+
+[[test]]
 name = "files_window"
 path = "tests/files_window.rs"
 harness = false

@@ -140,6 +140,9 @@ impl Workspace {
     /// history once per change, a new address counting as a visit (the web's `recordPage`).
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
         if let PageEvent::Answer { request, result } = event {
+            if let Some(pages) = &self.browsing.pages {
+                pages.borrow_mut().keep_keyboard_out();
+            }
             let frame = crate::client::browser_result_frame(&request, result);
             self.send_to_core(frame, cx);
             return;
@@ -184,6 +187,7 @@ impl Workspace {
         for (key, (_, url)) in &self.consent.opened {
             pages.borrow_mut().ensure(key, url);
         }
+        pages.borrow_mut().keep_keyboard_out();
         pages.borrow_mut().begin_frame();
         pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
         pages.borrow_mut().window_active(window.is_window_active());

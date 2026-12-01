@@ -276,7 +276,12 @@ pub struct Browsers {
     new_id: Box<dyn FnMut() -> String>,
     /// The window is active ([`Browsers::window_active`]).
     window_is_active: bool,
+    /// Pages an agent acted on lately without the keyboard, from when ([`Browsers::keep_keyboard_out`]).
+    keep_out: HashMap<String, std::time::Instant>,
 }
+
+/// How long after an agent's action a page that took the window's keyboard gives it back.
+const KEEP_OUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Milliseconds since the epoch.
 fn now_ms() -> Option<u64> {
@@ -297,6 +302,7 @@ impl Browsers {
             prefs: Prefs::default(),
             new_id,
             window_is_active: false,
+            keep_out: HashMap::new(),
         }
     }
 
@@ -532,6 +538,7 @@ impl Browsers {
 
     /// A view's later answer.
     pub fn on_event(&mut self, key: &str, event: PageEvent) {
+        self.keep_keyboard_out();
         let Some(page) = self.pages.get_mut(key) else {
             return;
         };
@@ -694,6 +701,10 @@ impl Browsers {
             {
                 return Err("person_is_using_page");
             }
+            if !view.has_focus() {
+                self.keep_out
+                    .insert(key.to_string(), std::time::Instant::now());
+            }
         }
         let action = match verb {
             "back" => Some(Action::Back),
@@ -729,6 +740,23 @@ impl Browsers {
             }
         }
         Ok(Some(serde_json::json!({ "ok": true })))
+    }
+
+    /// An agent's action may hand its page the window's keyboard (WebKit does when a script focuses an element, as
+    /// `focus` and Tab do): for `KEEP_OUT` after it, a page that has the keyboard with no input of the person's since
+    /// gives it back. Called on every page event and frame.
+    pub fn keep_keyboard_out(&mut self) {
+        let now = std::time::Instant::now();
+        self.keep_out
+            .retain(|_, since| now.duration_since(*since) < KEEP_OUT);
+        for (key, since) in &self.keep_out {
+            let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) else {
+                continue;
+            };
+            if view.has_focus() && view.person_input_at().is_none_or(|at| at < *since) {
+                view.release_focus();
+            }
+        }
     }
 
     /// Ask every shown page where it is now (the web polls each second while shown).
@@ -1151,6 +1179,15 @@ mod tests {
             take(&calls),
             [page("evaluate r3"), page("evaluate r4"), page("go https://a.test/")]
         );
+        // The page took the keyboard during an agent's action: it is given back, unless the person used the page.
+        calls.borrow_mut().focused = Some(key.into());
+        b.keep_keyboard_out();
+        assert_eq!(take(&calls), [page("release")]);
+        assert_eq!(b.agent_command(key, "r9", "focus", Some("s"), &none), Ok(None));
+        calls.borrow_mut().focused = Some(key.into());
+        calls.borrow_mut().input_at = Some(std::time::Instant::now());
+        b.keep_keyboard_out();
+        assert!(b.page_has_keyboard() || calls.borrow().focused.is_some(), "the person's own click keeps it");
     }
 
     #[test]

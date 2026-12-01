@@ -3,7 +3,8 @@
 //! pictures of the page and of one element, no view for an unshown page), a loopback page loads, its address and
 //! title come back, a cover's still picture arrives, the key monitor takes a window shortcut from
 //! the page and leaves typing to it, a press beside the page takes the keyboard back, and closing the last page
-//! ends its WebContent process. The fixture's console, requests and PDF are read as agents read them (its error, its
+//! ends its WebContent process. An agent's `fill` and `click` send a form without moving the window's first responder,
+//! and a page an agent opened keeps none of the person's cookies. The fixture's console, requests and PDF are read as agents read them (its error, its
 //! 404 with the token redacted and no headers, the main document's status and a failed load). Prints the helpers'
 //! pids and footprints.
 //!
@@ -129,6 +130,10 @@ mod probe {
                     .to_string();
                 let (status, body) = if path.starts_with("/form") {
                     ("200 OK", FORM.replace("PORT", &port.to_string()))
+                } else if path.starts_with("/act") {
+                    ("200 OK", ACT.to_string())
+                } else if path.starts_with("/done") {
+                    ("200 OK", "<title>Done</title>sent".to_string())
                 } else if path.starts_with("/frame") {
                     ("200 OK", "<p>another origin's frame</p>".to_string())
                 } else if path.starts_with("/missing") {
@@ -147,6 +152,9 @@ mod probe {
         });
         port
     }
+
+    /// A form an agent fills in and sends.
+    const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>";
 
     const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key)</script>";
 
@@ -624,6 +632,143 @@ mod probe {
                             "and the whole page's other-site frame and typed secret fields are counted",
                             pdf["foreign"] == json!(1) && pdf["secrets"] == json!(4) && pdf["url"] == json!(form),
                         );
+                        // Actions: `fill` and `click` send a form with the page's own DOM events, and the window's first
+                        // responder (the person's keyboard) never moves.
+                        let responder = |cx: &mut gpui::AsyncApp| {
+                            handle
+                                .update(cx, |_, window, _| {
+                                    let RawWindowHandle::AppKit(h) =
+                                        HasWindowHandle::window_handle(&*window).unwrap().as_raw()
+                                    else {
+                                        unreachable!()
+                                    };
+                                    let view = h.ns_view.as_ptr() as *mut AnyObject;
+                                    unsafe {
+                                        let w: *mut AnyObject = msg_send![view, window];
+                                        let r: *mut AnyObject = msg_send![w, firstResponder];
+                                        r as usize
+                                    }
+                                })
+                                .unwrap()
+                        };
+                        let act = form.replace("/form", "/act");
+                        let until = |title: &'static str| {
+                            let pages = pages.clone();
+                            move |key: &str| pages.borrow().meta(key).title == title
+                        };
+                        pages.borrow_mut().go(&key, &act);
+                        let loaded = until("Act");
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !loaded(&key) && Instant::now() < deadline {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(100).await;
+                        }
+                        let before = responder(cx);
+                        pages
+                            .borrow_mut()
+                            .command(&key, "x1", "snapshot", script(json!({ "verb": "snapshot", "interactive": true }), None).as_deref())
+                            .unwrap();
+                        let seen = answer(&mut rx, &pages, &exec, "x1").await.expect("a snapshot");
+                        let doc = seen["doc"].as_str().unwrap_or_default().to_string();
+                        let find = |role: &str| {
+                            seen["nodes"].as_array().into_iter().flatten()
+                                .find(|n| n["role"] == role)
+                                .and_then(|n| n["ref"].as_str())
+                                .unwrap_or_default()
+                                .to_string()
+                        };
+                        let (field, send) = (find("textbox"), find("button"));
+                        let origin = rules::origin(&act).unwrap();
+                        let acting = |body: serde_json::Value| {
+                            rules::action_script(&rules::parse_request(&body).unwrap(), Some(&doc), &origin, None, true, None)
+                        };
+                        let none = json!({});
+                        pages
+                            .borrow_mut()
+                            .agent_command(&key, "x2", "fill", acting(json!({ "verb": "fill", "ref": field, "text": "agent" })).as_deref(), &none)
+                            .unwrap();
+                        let filled = answer(&mut rx, &pages, &exec, "x2").await.expect("filled");
+                        let after_fill = responder(cx);
+                        check(
+                            "fill answers ok and says its events were synthetic",
+                            filled["ok"] == json!(true) && filled["synthetic"] == json!(true) && filled["before"]["url"] == json!(act),
+                        );
+                        // `focus` focuses inside the page, which hands the page the window's keyboard: the window takes it
+                        // back (`keep_keyboard_out`, run on every page event and frame).
+                        pages
+                            .borrow_mut()
+                            .agent_command(&key, "x4", "focus", acting(json!({ "verb": "focus", "ref": field })).as_deref(), &none)
+                            .unwrap();
+                        let focused = answer(&mut rx, &pages, &exec, "x4").await.expect("focused");
+                        for _ in 0..10 {
+                            pages.borrow_mut().keep_keyboard_out();
+                            pause(50).await;
+                        }
+                        let after_focus = responder(cx);
+                        check(
+                            "focus answers ok and the window gets its keyboard back",
+                            focused["ok"] == json!(true) && after_focus == before,
+                        );
+                        pages
+                            .borrow_mut()
+                            .agent_command(&key, "x3", "click", acting(json!({ "verb": "click", "ref": send })).as_deref(), &none)
+                            .unwrap();
+                        let clicked = answer(&mut rx, &pages, &exec, "x3").await.expect("clicked");
+                        let after_click = responder(cx);
+                        check("click answers ok", clicked["ok"] == json!(true));
+                        let done = until("Done");
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !done(&key) && Instant::now() < deadline {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(100).await;
+                        }
+                        check(
+                            "the form was sent with what fill typed",
+                            done(&key) && pages.borrow().meta(&key).url.contains("q=agent"),
+                        );
+                        let after_load = responder(cx);
+                        println!("browser_webkit: first responder {before:#x} fill {after_fill:#x} click {after_click:#x} load {after_load:#x}");
+                        check("the window's first responder never moved", after_load == before && after_fill == before && after_click == before);
+                        // A cookie the person's page keeps is not in a page an agent opened (a store of its own).
+                        let cookie = |key: &str, request: &str, set: bool| {
+                            let script = if set {
+                                "JSON.stringify((document.cookie = 'person=yes; path=/', { ok: true, cookie: document.cookie }))"
+                            } else {
+                                "JSON.stringify({ ok: true, cookie: document.cookie })"
+                            };
+                            pages.borrow_mut().command(key, request, "text", Some(script)).unwrap();
+                        };
+                        cookie(&key, "k1", true);
+                        let person = answer(&mut rx, &pages, &exec, "k1").await.expect("cookies");
+                        let opened = format!("w1\n\0browser\n{}probe1", rules::AGENT_TAB);
+                        pages.borrow_mut().ensure(&opened, &form.replace("/form", "/done"));
+                        handle.update(cx, |host, _, _| host.key = opened.clone()).unwrap();
+                        redraw(cx, false);
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !done(&opened) && Instant::now() < deadline {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(100).await;
+                        }
+                        cookie(&opened, "k2", false);
+                        let agent = answer(&mut rx, &pages, &exec, "k2").await.expect("cookies");
+                        println!("browser_webkit: cookies {} / {}", person["cookie"], agent["cookie"]);
+                        check(
+                            "a page an agent opened holds none of the person's cookies",
+                            person["cookie"].as_str().is_some_and(|c| c.contains("person=yes"))
+                                && agent["cookie"].as_str().is_some_and(|c| !c.contains("person=yes")),
+                        );
+                        pages.borrow_mut().close(&opened);
+                        handle.update(cx, |host, _, _| host.key = key.clone()).unwrap();
+                        redraw(cx, false);
                         // A 404 document, then a load that never comes: both reach `network`.
                         let missing = form.replace("/form", "/missing?token=abc");
                         pages.borrow_mut().go(&key, &missing);
