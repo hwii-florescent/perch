@@ -56,6 +56,14 @@ impl HistoryDb {
         let count = |sql: &str, values: &[&dyn rusqlite::ToSql]| -> rusqlite::Result<i64> {
             tx.query_row(sql, values, |row| row.get(0))
         };
+        // Its project was removed while the note was being made (the source search runs outside any lock).
+        if count(
+            "SELECT COUNT(*) FROM workspaces WHERE id = ?1",
+            &[&note.workspace_id],
+        )? == 0
+        {
+            return Ok(Err("This workspace was removed".into()));
+        }
         let on_page = count(
             "SELECT COUNT(*) FROM browser_notes WHERE workspace_id = ?1 AND page_id = ?2",
             &[&note.workspace_id, &note.page_id],
@@ -194,8 +202,19 @@ mod tests {
     use super::*;
     use crate::protocol::BrowserNoteElement;
 
+    /// A database with workspace `w`, which the notes below belong to.
     fn db_at(dir: &Path) -> HistoryDb {
-        HistoryDb::open(dir.join("history.sqlite")).unwrap()
+        let db = HistoryDb::open(dir.join("history.sqlite")).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR IGNORE INTO workspaces (id, project_id, host_id, path, name, created_at, updated_at) \
+                 VALUES ('w', 'p', 'local', '/w', 'w', 0, 0)",
+                [],
+            )
+            .unwrap();
+        db
     }
 
     fn note(id: &str, page: &str, at: i64) -> BrowserNote {

@@ -26,6 +26,10 @@ const STROKES_MAX = 100;
 const POINTS_MAX = 1000;
 /** Picks already opened: a tray shown again (another tab and back) does not reopen its last pick. */
 const opened = new Set();
+/** Writing given to save but not yet seen in a note, by note id: a refused or lost save leaves it here, so the note
+ * reopens with it rather than without it. */
+const drafts = new Map();
+const holds = (note, draft) => draft.comment === note.comment && draft.intent === note.intent && JSON.stringify(draft.strokes) === JSON.stringify(note.strokes);
 const label = (note) => {
     const { role, name, tag } = note.element;
     return name ? `${role || tag} “${name}”` : role || `<${tag}>`;
@@ -39,6 +43,12 @@ export default function BrowserNotes({ notes, picking, picked, pictures, error, 
         opened.add(picked);
         setOpen(picked);
     } }, [picked]);
+    // A save the core kept: its note now holds the writing.
+    useEffect(() => { for (const each of notes) {
+        const draft = drafts.get(each.id);
+        if (draft && holds(each, draft))
+            drafts.delete(each.id);
+    } }, [notes]);
     const ids = new Set(notes.map((note) => note.id));
     const live = chosen.filter((id) => ids.has(id));
     const note = notes.find((candidate) => candidate.id === open);
@@ -178,9 +188,10 @@ export default function BrowserNotes({ notes, picking, picked, pictures, error, 
     }));
 }
 function Editor({ note, pictures, actions, onDone, button }) {
-    const [comment, setComment] = useState(note.comment);
-    const [intent, setIntent] = useState(note.intent);
-    const [strokes, setStrokes] = useState(note.strokes);
+    const start = drafts.get(note.id) ?? note;
+    const [comment, setComment] = useState(start.comment);
+    const [intent, setIntent] = useState(start.intent);
+    const [strokes, setStrokes] = useState(start.strokes);
     const [tool, setTool] = useState("box");
     const changed = comment !== note.comment || intent !== note.intent || JSON.stringify(strokes) !== JSON.stringify(note.strokes);
     const load = actions.loadPictures;
@@ -196,6 +207,7 @@ function Editor({ note, pictures, actions, onDone, button }) {
         if (kept.current || !now.changed)
             return;
         kept.current = true;
+        drafts.set(note.id, { comment: now.comment, intent: now.intent, strokes: now.strokes });
         now.actions.save({ id: note.id, comment: now.comment, intent: now.intent, strokes: now.strokes });
     }, [note.id]);
     useEffect(() => keep, [keep]);
@@ -294,7 +306,7 @@ function Editor({ note, pictures, actions, onDone, button }) {
                     _jsx("button", {
                         type: "button",
                         className: button,
-                        onClick: () => { kept.current = true; actions.delete([note.id]); onDone(); },
+                        onClick: () => { kept.current = true; drafts.delete(note.id); actions.delete([note.id]); onDone(); },
                         children: "Delete"
                     }),
                     _jsx("button", {
@@ -330,8 +342,8 @@ function Picture({ src, box, strokes, tool, onStroke }) {
             event.preventDefault();
             drawing.current = [at(event)];
         } },
-        onPointerMove: (event) => { if (tool === "pen" && drawing.current && drawing.current.length < POINTS_MAX - 1)
-            drawing.current.push(at(event)); },
+        onPointerMove: tool === "pen" ? (event) => { if (drawing.current && drawing.current.length < POINTS_MAX - 1)
+            drawing.current.push(at(event)); } : undefined,
         onPointerUp: (event) => {
             const points = drawing.current;
             drawing.current = null;

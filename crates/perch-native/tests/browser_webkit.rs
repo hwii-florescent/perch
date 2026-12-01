@@ -726,6 +726,23 @@ mod probe {
                         "the pick has its picture",
                         picked.as_ref().and_then(|p| p.picture.as_ref()).is_some_and(|png| png.len() > 100),
                     );
+                    // Cropped to the element's box (at most the window's scale and zoom), not the whole page.
+                    let size = picked.as_ref().and_then(|p| p.picture.as_ref()).and_then(|png| {
+                        use base64::Engine as _;
+                        let bytes = base64::engine::general_purpose::STANDARD.decode(png).ok()?;
+                        let at = |i: usize| Some(u32::from_be_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
+                        Some((at(16)?, at(20)?))
+                    });
+                    let bounds = picked
+                        .as_ref()
+                        .and_then(|p| Some((p.element["box"][2].as_f64()?, p.element["box"][3].as_f64()?)));
+                    println!("browser_webkit: the pick's picture {size:?} for its box {bounds:?}");
+                    check(
+                        "the pick's picture is the element, not the page",
+                        size.zip(bounds).is_some_and(|((w, h), (bw, bh))| {
+                            f64::from(w) <= bw * 3.0 + 2.0 && f64::from(h) <= bh * 3.0 + 2.0
+                        }),
+                    );
                     check("picking ends with the pick", !pages.borrow().design_picking("page"));
                     pages.borrow_mut().poll();
                     pause(500).await;

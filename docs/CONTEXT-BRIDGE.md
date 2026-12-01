@@ -44,8 +44,9 @@ remain open.
   guessed from paths and never fall back to a local workspace.
 - Direct send supports **Claude, Codex, Pi and OMP** ([DECISIONS](DECISIONS.md)
   2026-11-30). Each refuses, fail-closed, unless its prompt is empty: Claude's
-  input box check, and for the others nothing typed, no dialog and no overlay
-  on screen. Input in the last two seconds also refuses. Each was enabled only
+  input box check, and for Codex, Pi and OMP nothing typed, no dialog, no
+  overlay on screen and no input in the last two seconds (Claude's send has no
+  such quiet window). Each was enabled only
   after a probe showed a half-typed draft survives a refused send
   (`e2e/context-bridge.spec.ts`). OpenCode and shells have Copy context. No
   arbitrary shell/terminal receives pasted input.
@@ -96,18 +97,26 @@ remain open.
   ends with the pick.
 - A secret field (password, one-time code, card) is never pictured, and its
   name, text and markup are not kept. A picture that would show another
-  origin's frame or a typed secret field is not kept either, nor one over
-  4 MiB (the note is kept without it). Attribute values
-  pass an allowlist and a secret check; URLs lose tokens and fragments.
+  origin's frame or a secret field as typed (a password field the page
+  unmasked) is not kept either, nor one over 4 MiB (the note is kept without
+  it). Attribute values pass an allowlist and a secret check, read as the page
+  holds them (not their escaped HTML); URLs, also those in text and titles, lose
+  tokens and fragments.
 - In the packet, the person's words are under "Your notes". Everything the page
   gave (text, HTML, styles, URL, title) is inside an untrusted block named by
-  the note's origin (one block per origin). Pictures
-  are listed as paths, and the dialog shows them before Send. "Likely source (a
+  the note's origin (one block per origin). Each note's picture the dialog shows
+  (its drawing, else the element's) is listed as a path, marked as the page's
+  pixels; Send waits until the pictures have loaded. The digest covers the
+  notes' revisions, so a drawing saved after the preview needs a new one, and a
+  note edited while its send awaits the agent is not marked sent. "Likely source (a
   guess)" lists up to three files from a bounded `git grep` of the workspace,
   or from a dev build's `data-inspector-*` attributes. It is never used to edit.
 - Notes reach an agent only through this dialog's Send, or after **Share with
   agents in this workspace**: `perch browser notes` lists only shared or sent
   notes of the agent's own workspace. Remote workspaces have no notes in v1.
+  This holds for Perch's routes. The database and the pictures folder are the
+  person's files: an agent running unsandboxed as the same user can read them,
+  as it can read any of their files.
 
 Claude's installed prompt-layout check is deliberately conservative. A new CLI
 layout may become Copy-only until the check is updated. Native snapshot and

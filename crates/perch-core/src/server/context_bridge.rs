@@ -27,6 +27,7 @@ async fn prepare(
             .ok_or_else(|| anyhow::anyhow!("The source terminal was closed"))?;
         check_scope(row.workspace_id.as_deref(), &row.host_id, workspace_id)?;
     }
+    let mut revisions = String::new();
     let disk = match source {
         ContextSource::File { path } => {
             bridge::validate_path(path)?;
@@ -40,19 +41,32 @@ async fn prepare(
             )
         }
         // The notes as the core keeps them now: a client names them, never supplies them.
-        ContextSource::Browser { page_id, note_ids } => Some(super::browser_notes::bridge_text(
-            app,
-            &super::browser_notes::notes_for_bridge(app, workspace_id, page_id, note_ids)?,
-        )),
+        ContextSource::Browser { page_id, note_ids } => {
+            let notes =
+                super::browser_notes::notes_for_bridge(app, workspace_id, page_id, note_ids)?;
+            // The packet names the notes' picture files, which its text does not hold: their revisions are part of
+            // what the person reviewed, so a drawing saved since the preview needs a new one.
+            for note in &notes {
+                revisions += &format!("{}:{}\n", note.id, note.updated_at);
+            }
+            Some(super::browser_notes::bridge_text(app, &notes))
+        }
         _ => None,
     };
-    bridge::prepare(
+    let mut packet = bridge::prepare(
         workspace_id,
         &workspace.path,
         source,
         disk.as_deref(),
         instruction,
-    )
+    )?;
+    if !revisions.is_empty() {
+        packet.digest = format!(
+            "{:x}",
+            Sha256::digest(format!("{}\n{revisions}", packet.digest).as_bytes())
+        );
+    }
+    Ok(packet)
 }
 
 fn check_scope(actual: Option<&str>, host: &str, workspace: &str) -> anyhow::Result<()> {
@@ -174,6 +188,8 @@ pub(super) fn send(
     operation_id: String,
 ) {
     let state = state.clone();
+    // Notes edited after this are not the ones this send carries.
+    let started = now_millis() as i64;
     tokio::spawn(async move {
         let prepared = async {
             anyhow::ensure!(!operation_id.is_empty() && operation_id.len() <= 128, "Invalid send identity");
@@ -251,7 +267,7 @@ pub(super) fn send(
         match outcome {
             Ok(()) => {
                 if let ContextSource::Browser { note_ids, .. } = &source {
-                    super::browser_notes::mark_sent(&state.app, &workspace_id, note_ids);
+                    super::browser_notes::mark_sent(&state.app, &workspace_id, note_ids, started);
                 }
                 notify_session_updated(&state.app, &target_session_id);
                 let _ = state.out_tx.send(ServerMessage::AgentUiResult {
@@ -439,6 +455,18 @@ mod tests {
                 .digest,
             "the same notes, the same packet"
         );
+        let mut again = save("ignore me", vec![]);
+        again.id = Some(second.clone());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        save_note(&app, &pictures, &workspace.id, again)
+            .await
+            .unwrap();
+        let resaved = prepare(&app, &workspace.id, &source, "").await.unwrap();
+        assert_eq!(resaved.markdown, packet.markdown);
+        assert_ne!(
+            resaved.digest, packet.digest,
+            "a note saved since the preview (a new drawing on its picture) needs a new preview"
+        );
         let elsewhere = ContextSource::Browser {
             page_id: "p00000000".into(),
             note_ids: vec![first.clone()],
@@ -469,7 +497,23 @@ mod tests {
             0,
             "unshared notes never reach an agent"
         );
-        super::super::browser_notes::mark_sent(&app, &workspace.id, std::slice::from_ref(&first));
+        super::super::browser_notes::mark_sent(
+            &app,
+            &workspace.id,
+            std::slice::from_ref(&first),
+            0,
+        );
+        assert_eq!(
+            listed(&app, &identity).await,
+            0,
+            "a note edited after its send began is not marked sent"
+        );
+        super::super::browser_notes::mark_sent(
+            &app,
+            &workspace.id,
+            std::slice::from_ref(&first),
+            i64::MAX,
+        );
         assert_eq!(listed(&app, &identity).await, 1, "a sent note is listed");
         let mut later = save("still cut off", vec![]);
         later.id = Some(first.clone());
@@ -510,6 +554,18 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(!pictures.join(format!("{second}.png")).exists());
+        // A save whose project went while it searched the sources keeps nothing.
+        let stale = crate::protocol::BrowserNote {
+            id: uuid::Uuid::new_v4().to_string(),
+            workspace_id: workspace.id.clone(),
+            ..serde_json::from_value(serde_json::json!({
+                "id": "", "workspaceId": "", "pageId": "p1234abcd", "url": "", "title": "", "origin": "",
+                "element": { "tag": "button", "box": [0, 0, 1, 1] }, "comment": "", "intent": "fix",
+                "createdAt": 0, "updatedAt": 0
+            }))
+            .unwrap()
+        };
+        assert!(app.db.insert_browser_note(&stale).unwrap().is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

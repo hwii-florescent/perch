@@ -125,7 +125,7 @@ function ContextDialog({ capture, connected, sendState, pictures, actions }: Omi
       </label>
       {source.kind === "browser" && (pictures?.length ? <div className="grid gap-1 text-[0.78rem] text-fg">Pictures the agent can open
         <div className="flex gap-2 overflow-x-auto" aria-label="Pictures of the notes">{pictures.map((src, i) => <img key={i} src={src} alt={`Note picture ${i + 1}`} className="h-20 shrink-0 rounded-ui object-contain" />)}</div>
-      </div> : <p className="m-0 text-[0.75rem] text-subtext-0">The notes have no pictures, or they are still loading.</p>)}
+      </div> : <p className="m-0 text-[0.75rem] text-subtext-0" role="status">{pictures ? "The notes have no pictures." : "Loading the notes' pictures. Send waits until you can see them."}</p>)}
       <label className="grid gap-1 text-[0.78rem] text-fg">Agent in this workspace
         <Select className={CONTROL} ariaLabel="Agent in this workspace" value={targetId} disabled={attempted || !ready} onChange={setTargetId}
           options={[{ value: "", label: "Choose an agent…" }, ...(preview?.agents.map((agent) => ({ value: agent.sessionId, label: `${agent.title} · ${agent.providerId}${agent.canSend ? "" : " · copy only"}` })) ?? [])]} />
@@ -139,7 +139,7 @@ function ContextDialog({ capture, connected, sendState, pictures, actions }: Omi
         {!attempted && <button type="button" className={BUTTON} onClick={() => setRefresh((value) => value + 1)} disabled={sending}>Refresh preview</button>}
         <button type="button" className={BUTTON} disabled={!current || sending} onClick={() => void copy()}>Copy context</button>
         {delivered && target ? <button type="button" className={BUTTON} onClick={() => { if (actions.openAgent(target.sessionId)) close(); else setError("This agent was closed. Your prepared context is still available to copy."); }}>Open agent</button>
-          : <button type="button" className={`${BUTTON} bg-surface-1 text-fg`} disabled={!ready || !target?.canSend || attempted} onClick={() => void send()}>{sending ? "Sending…" : "Send to agent"}</button>}
+          : <button type="button" className={`${BUTTON} bg-surface-1 text-fg`} disabled={!ready || !target?.canSend || attempted || (source.kind === "browser" && !pictures)} onClick={() => void send()}>{sending ? "Sending…" : "Send to agent"}</button>}
       </div>
     </div>
   </Dialog>;

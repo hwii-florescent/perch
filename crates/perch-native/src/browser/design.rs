@@ -29,7 +29,7 @@ pub(super) struct Design {
     awaiting: Option<u64>,
     /// Design mode was turned off while the last pick's picture was being taken: it ends once that picture comes.
     ending: bool,
-    /// Counts requests, so an answer to an older one is known.
+    /// The latest request's number (from [`Browsers::requests`]), so an answer to an older one is known.
     count: u64,
 }
 
@@ -106,12 +106,16 @@ impl Browsers {
         }
     }
 
-    /// The pages picking now and where they were last drawn, for the key monitor.
+    /// The pages picking now and where they are drawn, for the key monitor. A page hidden (another tab shown in its
+    /// place) keeps picking but takes no keys: they are the shown page's.
     pub fn picking_frames(&self) -> Vec<(String, Frame)> {
         self.designs
             .iter()
             .filter(|(_, design)| design.picking)
-            .filter_map(|(key, _)| Some((key.clone(), self.pages.get(key)?.frame?)))
+            .filter_map(|(key, _)| {
+                let page = self.pages.get(key).filter(|page| page.visible)?;
+                Some((key.clone(), page.frame?))
+            })
             .collect()
     }
 
@@ -140,7 +144,8 @@ impl Browsers {
             Pointer::Move(x, y) => {
                 let (x, y) = at(x, y);
                 design.asking = true;
-                design.count += 1;
+                self.requests += 1;
+                design.count = self.requests;
                 let request = format!("{REQUEST}point\n{}", design.count);
                 view.evaluate(
                     &request,
@@ -149,7 +154,8 @@ impl Browsers {
             }
             Pointer::Press(x, y) => {
                 let (x, y) = at(x, y);
-                design.count += 1;
+                self.requests += 1;
+                design.count = self.requests;
                 let request = format!("{REQUEST}press\n{}", design.count);
                 view.evaluate(
                     &request,
@@ -175,7 +181,8 @@ impl Browsers {
                 let Some(view) = page.view.as_mut() else {
                     return true;
                 };
-                design.count += 1;
+                self.requests += 1;
+                design.count = self.requests;
                 let request = format!("{REQUEST}walk\n{}", design.count);
                 let from = design.hover.as_ref().map(|(element, _)| element.clone());
                 let call =
@@ -205,7 +212,8 @@ impl Browsers {
             return;
         }
         if let Some(view) = page.view.as_mut() {
-            design.count += 1;
+            self.requests += 1;
+            design.count = self.requests;
             design.awaiting = Some(design.count);
             let request = format!("{REQUEST}details\n{}", design.count);
             view.evaluate(
@@ -291,7 +299,8 @@ impl Browsers {
                     let (page, design) = (self.pages.get_mut(key)?, self.designs.get_mut(key)?);
                     let view = page.view.as_mut()?;
                     design.asking = true;
-                    design.count += 1;
+                    self.requests += 1;
+                    design.count = self.requests;
                     let request = format!("{REQUEST}point\n{}", design.count);
                     view.evaluate(
                         &request,
@@ -324,7 +333,8 @@ impl Browsers {
                     });
                 }
                 let design = self.designs.get_mut(key)?;
-                design.count += 1;
+                self.requests += 1;
+                design.count = self.requests;
                 design.awaiting = Some(design.count);
                 let request = format!("{REQUEST}picture\n{}", design.count);
                 let script = picker_script(&json!({ "verb": "box", "element": element["ref"] }));
@@ -408,6 +418,39 @@ mod tests {
 
     fn details(secret: bool) -> Value {
         json!({ "ref": "e1", "tag": "button", "name": "Save", "box": [1, 2, 3, 4], "secret": secret })
+    }
+
+    #[test]
+    fn an_old_answer_never_counts_and_a_hidden_page_takes_no_keys() {
+        let (mut b, calls) = picking(1.0);
+        let asked = press(&mut b, &calls, (20., 30.)).unwrap();
+        // Design mode off and on again before the details came: the old answer is not the new pick's.
+        b.design_off("a");
+        assert!(b.design_toggle("a"));
+        take(&calls);
+        let fresh = press(&mut b, &calls, (20., 30.)).unwrap();
+        assert_ne!(asked, fresh);
+        b.design_answer(
+            "a",
+            &asked,
+            Ok(json!({ "ok": true, "element": details(false) })),
+        );
+        assert!(
+            take(&calls).iter().all(|l| !l.contains("picture")),
+            "the old answer is ignored"
+        );
+        b.design_answer(
+            "a",
+            &fresh,
+            Ok(json!({ "ok": true, "element": details(false) })),
+        );
+        shot(&calls);
+        // Another tab shown in the page's place: it keeps picking but the keys are the shown page's.
+        b.design_pick("a", true);
+        assert_eq!(b.picking_frames().len(), 1);
+        b.begin_frame();
+        b.end_frame(false, 1.0);
+        assert!(b.design_picking("a") && b.picking_frames().is_empty());
     }
 
     #[test]

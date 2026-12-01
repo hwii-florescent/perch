@@ -259,6 +259,9 @@ pub struct Browsers {
     window_is_active: bool,
     /// Pages in Design mode (`design.rs`).
     designs: HashMap<String, design::Design>,
+    /// Design mode's latest request number, for every page of the window: an answer meant for an earlier Design mode
+    /// on a page (turned off and on again) never matches a new request.
+    requests: u64,
 }
 
 /// Milliseconds since the epoch.
@@ -281,6 +284,7 @@ impl Browsers {
             new_id,
             window_is_active: false,
             designs: HashMap::new(),
+            requests: 0,
         }
     }
 

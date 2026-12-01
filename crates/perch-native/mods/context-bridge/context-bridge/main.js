@@ -215,7 +215,8 @@ function ContextDialog({ capture, connected, sendState, pictures, actions }) {
                     ]
                 }) : _jsx("p", {
                     className: "m-0 text-[0.75rem] text-subtext-0",
-                    children: "The notes have no pictures, or they are still loading."
+                    role: "status",
+                    children: pictures ? "The notes have no pictures." : "Loading the notes' pictures. Send waits until you can see them."
                 })),
                 _jsxs("label", {
                     className: "grid gap-1 text-[0.78rem] text-fg",
@@ -288,7 +289,7 @@ function ContextDialog({ capture, connected, sendState, pictures, actions }) {
                             : _jsx("button", {
                                 type: "button",
                                 className: `${BUTTON} bg-surface-1 text-fg`,
-                                disabled: !ready || !target?.canSend || attempted,
+                                disabled: !ready || !target?.canSend || attempted || (source.kind === "browser" && !pictures),
                                 onClick: () => void send(),
                                 children: sending ? "Sending…" : "Send to agent"
                             })

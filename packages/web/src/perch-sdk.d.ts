@@ -2147,8 +2147,8 @@ declare module "@perch/sdk" {
     /** This capture's send, as Perch has it: `sent` holds what was sent (a copy shown later shows it). */
     sendState: { attempted: boolean; sending: boolean; delivered: boolean; error?: string; sent?: { instruction: string; preview: ContextPreview; targetSessionId: string } };
     /** A browser source's pictures (each note's drawing, else its picture) as `<img>` sources, shown before Send: the
-     * packet names their files, which the agent can open (1.18). */
-    pictures?: string[];
+     * packet names their files, which the agent can open (1.18). `null` while they load: Send waits for them. */
+    pictures?: string[] | null;
     actions: {
       /** From the menu: open the dialog on the selection. */
       ask(): void;

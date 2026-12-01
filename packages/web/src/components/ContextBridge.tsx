@@ -35,7 +35,8 @@ export function ContextBridge() {
   const notes = capture?.source.kind === "browser" ? capture.source.noteIds : null;
   const known = useBrowserNotes((state) => state.pictures);
   useEffect(() => { if (capture && notes) for (const id of notes) loadPictures(capture.workspaceId, id); }, [capture, notes]);
-  const pictures = notes?.flatMap((id) => { const src = known[id]?.drawing ?? known[id]?.picture; return src ? [src] : []; });
+  // null until every note's pictures came: Send waits for them.
+  const pictures = notes ? (notes.every((id) => known[id]) ? notes.flatMap((id) => { const src = known[id]?.drawing ?? known[id]?.picture; return src ? [src] : []; }) : null) : undefined;
   const update = useCallback((owner: unknown, next: Partial<SendState>) => setSend((now) => (now.capture === owner ? { ...now, state: { ...now.state, ...next } } : now)), []);
   const actions = useMemo(() => ({
     ask: () => { const open = useContextBridge.getState().menu; if (open) askAgent(open.workspaceId, open.source); },

@@ -357,10 +357,12 @@
       for (const el of root.querySelectorAll("*")) {
         if (el.shadowRoot) visit(el.shadowRoot);
         const frame = ["iframe", "frame", "object"].includes(el.localName);
-        if (!frame && (!secret(el) || (el.localName === "input" && ["password", "hidden"].includes(el.type)))) continue;
+        if (!frame && !secret(el)) continue;
         const b = el.getBoundingClientRect();
         const style = el.ownerDocument.defaultView.getComputedStyle(el);
         if (b.width < 1 || b.height < 1 || style.visibility !== "visible") continue;
+        // A password field shows dots, unless the page unmasked it.
+        if (!frame && el.localName === "input" && el.type === "password" && (style.webkitTextSecurity || "disc") !== "none") continue;
         if (area && !overlaps(b, area)) continue;
         if (!frame) { count += 1; continue; }
         let inner = null;
@@ -513,7 +515,8 @@
     const style = getComputedStyle(el);
     const styles = {};
     for (const name of NOTE_STYLES) styles[name] = style.getPropertyValue(name).slice(0, 200);
-    return reply({ ok: true, element: { tag: el.localName, role, secret: hidden,
+    // `ref`: the element the picker pictures next (`box`).
+    return reply({ ok: true, element: { ref: String(request.element), tag: el.localName, role, secret: hidden,
       name: hidden ? "" : clip(nameOf(el, role) || ""),
       text: hidden ? "" : clip(shownText(el), 500),
       selector: selectorOf(el), html: hidden ? "" : noteHtml(el), styles,

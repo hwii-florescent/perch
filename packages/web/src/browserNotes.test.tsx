@@ -180,6 +180,25 @@ it("a drawing stays within what the core keeps: 100 strokes, 1000 points in a pe
   expect(strokes[99].points).toHaveLength(1000);
 });
 
+it("writing whose save did not land reopens with its note", async () => {
+  const act5 = actions();
+  await show({ actions: act5, notes: [note("g")], picked: "g" });
+  const editor = host.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "unsaved words");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => button("Save").click());
+  expect(act5.save).toHaveBeenCalledTimes(1);
+  // The core refused it (or the connection dropped): the note is as it was, and opening it shows the words still.
+  await act(async () => (host.querySelector('ul[aria-label="Notes"] button') as HTMLButtonElement).click());
+  expect((host.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement).value).toBe("unsaved words");
+  // Once the note holds them they are its own: nothing more to save.
+  await show({ actions: act5, notes: [note("g", undefined, { comment: "unsaved words" })] });
+  await act(async () => button("Done").click());
+  expect(act5.save).toHaveBeenCalledTimes(1);
+});
+
 it("leaving a note any way keeps its writing, a pick opens once, and Stop picking stops", async () => {
   const act4 = { ...actions(), pick: vi.fn() };
   const notes = [note("d"), note("e")];

@@ -285,13 +285,19 @@ impl Workspace {
         Some(
             note_ids
                 .iter()
-                .filter_map(|id| {
-                    let found = self.notes.pictures.get(id)?;
-                    found["drawing"]
-                        .as_str()
-                        .or(found["picture"].as_str())
-                        .map(str::to_string)
+                .map(|id| {
+                    // Not here yet (or still being fetched): the dialog's Send waits.
+                    let found = self.notes.pictures.get(id).filter(|p| !p.is_null())?;
+                    Some(
+                        found["drawing"]
+                            .as_str()
+                            .or(found["picture"].as_str())
+                            .map(str::to_string),
+                    )
                 })
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .flatten()
                 .collect(),
         )
     }

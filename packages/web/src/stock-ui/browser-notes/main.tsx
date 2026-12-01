@@ -25,6 +25,11 @@ const STROKES_MAX = 100;
 const POINTS_MAX = 1000;
 /** Picks already opened: a tray shown again (another tab and back) does not reopen its last pick. */
 const opened = new Set<string>();
+/** Writing given to save but not yet seen in a note, by note id: a refused or lost save leaves it here, so the note
+ * reopens with it rather than without it. */
+const drafts = new Map<string, { comment: string; intent: BrowserNote["intent"]; strokes: BrowserNoteStroke[] }>();
+const holds = (note: BrowserNote, draft: { comment: string; intent: string; strokes: BrowserNoteStroke[] }) =>
+  draft.comment === note.comment && draft.intent === note.intent && JSON.stringify(draft.strokes) === JSON.stringify(note.strokes);
 
 const label = (note: BrowserNote) => {
   const { role, name, tag } = note.element;
@@ -37,6 +42,8 @@ export default function BrowserNotes({ notes, picking, picked, pictures, error, 
   const BUTTON = cn(ghostButton, BUTTON_LOOK);
   // A pick made a note: open it for its comment.
   useEffect(() => { if (picked && !opened.has(picked)) { opened.add(picked); setOpen(picked); } }, [picked]);
+  // A save the core kept: its note now holds the writing.
+  useEffect(() => { for (const each of notes) { const draft = drafts.get(each.id); if (draft && holds(each, draft)) drafts.delete(each.id); } }, [notes]);
   const ids = new Set(notes.map((note) => note.id));
   const live = chosen.filter((id) => ids.has(id));
   const note = notes.find((candidate) => candidate.id === open);
@@ -83,9 +90,10 @@ export default function BrowserNotes({ notes, picking, picked, pictures, error, 
 }
 
 function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote; pictures: BrowserNotesProps["pictures"][string] | undefined; actions: BrowserNotesProps["actions"]; onDone(): void; button: string }) {
-  const [comment, setComment] = useState(note.comment);
-  const [intent, setIntent] = useState(note.intent);
-  const [strokes, setStrokes] = useState(note.strokes);
+  const start = drafts.get(note.id) ?? note;
+  const [comment, setComment] = useState(start.comment);
+  const [intent, setIntent] = useState(start.intent);
+  const [strokes, setStrokes] = useState(start.strokes);
   const [tool, setTool] = useState<BrowserNoteStroke["tool"]>("box");
   const changed = comment !== note.comment || intent !== note.intent || JSON.stringify(strokes) !== JSON.stringify(note.strokes);
   const load = actions.loadPictures;
@@ -99,6 +107,7 @@ function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote
     const now = draft.current;
     if (kept.current || !now.changed) return;
     kept.current = true;
+    drafts.set(note.id, { comment: now.comment, intent: now.intent, strokes: now.strokes });
     now.actions.save({ id: note.id, comment: now.comment, intent: now.intent, strokes: now.strokes });
   }, [note.id]);
   useEffect(() => keep, [keep]);
@@ -129,7 +138,7 @@ function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote
       <textarea className="min-h-20 resize-y rounded-ui bg-[var(--bg)] p-2 text-[11px] text-fg [border:0] [font-family:inherit] focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg" aria-label="Note" placeholder="What should change here?" maxLength={4096} value={comment} onChange={(event) => setComment(event.target.value)} />
       {note.hints.length > 0 && <p className="m-0 break-words text-subtext-0">Likely source (a guess): {note.hints.map((hint) => `${hint.path}:${hint.line}`).join(", ")}</p>}
       <div className="flex flex-wrap justify-end gap-1">
-        <button type="button" className={button} onClick={() => { kept.current = true; actions.delete([note.id]); onDone(); }}>Delete</button>
+        <button type="button" className={button} onClick={() => { kept.current = true; drafts.delete(note.id); actions.delete([note.id]); onDone(); }}>Delete</button>
         <button type="button" className={cn(button, "bg-surface-1")} onClick={done}>{changed ? "Save" : "Done"}</button>
       </div>
     </div>
@@ -153,7 +162,7 @@ function Picture({ src, box, strokes, tool, onStroke }: { src: string | null | u
   return (
     <div ref={area} className="relative w-full cursor-crosshair select-none overflow-hidden rounded-ui bg-[var(--bg)]" style={{ aspectRatio: `${width} / ${height}` }}
       onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); drawing.current = [at(event)]; } }}
-      onPointerMove={(event) => { if (tool === "pen" && drawing.current && drawing.current.length < POINTS_MAX - 1) drawing.current.push(at(event)); }}
+      onPointerMove={tool === "pen" ? (event) => { if (drawing.current && drawing.current.length < POINTS_MAX - 1) drawing.current.push(at(event)); } : undefined}
       onPointerUp={(event) => {
         const points = drawing.current;
         drawing.current = null;

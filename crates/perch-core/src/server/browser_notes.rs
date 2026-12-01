@@ -170,7 +170,9 @@ pub(super) async fn save_note(
     let workspace = app
         .db
         .resolve_workspace(workspace_id)
-        .map_err(|_| "Browser notes are kept for this computer's workspaces only".to_string())?;
+        .ok()
+        .filter(|workspace| workspace.host_id.is_empty() || workspace.host_id == "local")
+        .ok_or("Browser notes are kept for this computer's workspaces only")?;
     let page_id = page_of(&save.page_key)?;
     let comment = rules::check_comment(&save.comment).map_err(|r| r.message)?;
     let intent = rules::check_intent(if save.intent.is_empty() {
@@ -216,27 +218,36 @@ pub(super) async fn save_note(
     let raw = save.element.ok_or("Pick an element for the note")?;
     let element = rules::check_element(&raw).map_err(|r| r.message)?;
     let origin = crate::browser_agent::origin(&save.url).ok_or("Notes are for web pages only")?;
-    // A picture that fails its check (over 4 MiB, not a PNG) leaves the note without one; the pick still counts.
+    // A picture that fails its check (over 4 MiB, not a PNG) leaves the note without one; the pick still counts. A
+    // secret field is never pictured, whatever the client sent.
     let picture = save
         .picture
         .as_deref()
+        .filter(|_| !element.secret)
         .and_then(|png| rules::check_picture(png).ok());
-    let hints = if workspace.host_id == "local" {
-        likely_sources(Path::new(&workspace.path), &rules::source_needles(&element)).await
-    } else {
-        Vec::new()
-    };
+    let root = Path::new(&workspace.path);
+    let mut hints = likely_sources(root, &rules::source_needles(&element)).await;
+    // A dev build's own record of where the element is written comes first, when that file is in the workspace.
+    if let Some(hint) =
+        rules::inspector_hint(&element).filter(|hint| root.join(&hint.path).is_file())
+    {
+        hints.retain(|other| other.path != hint.path);
+        hints.insert(0, hint);
+        hints.truncate(rules::HINTS_MAX);
+    }
     let note = BrowserNote {
         id: uuid::Uuid::new_v4().to_string(),
         workspace_id: workspace_id.to_string(),
         page_id,
         url: crate::browser_agent::redact_url(&save.url),
-        title: save
-            .title
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(300)
-            .collect(),
+        title: crate::browser_agent::redact_urls_in(
+            &save
+                .title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(300)
+                .collect::<String>(),
+        ),
         origin,
         element,
         comment,
@@ -451,9 +462,17 @@ pub(super) fn bridge_text(app: &AppState, notes: &[BrowserNote]) -> String {
     rules::packet_text(notes, &|note| pictures_in(&dir, note))
 }
 
-/// The notes went to an agent: `perch browser notes` lists them from now on.
-pub(super) fn mark_sent(app: &AppState, workspace_id: &str, note_ids: &[String]) {
-    if let Err(error) = mark(app, workspace_id, note_ids, |note| note.sent = true) {
+/// The notes went to an agent: `perch browser notes` lists them from now on. Only as they were sent: a note edited
+/// since `before` (while the send awaited the agent's answer) keeps its edit unsent.
+pub(super) fn mark_sent(app: &AppState, workspace_id: &str, note_ids: &[String], before: i64) {
+    let now = now_millis() as i64;
+    let marked = app.db.change_browser_notes(workspace_id, note_ids, |note| {
+        if note.updated_at < before {
+            note.sent = true;
+            note.updated_at = now;
+        }
+    });
+    if let Err(error) = marked {
         tracing::warn!(%error, "sent browser notes could not be marked");
     }
 }

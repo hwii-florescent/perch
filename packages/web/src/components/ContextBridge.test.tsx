@@ -106,13 +106,17 @@ it("shows a browser source's notes and pictures before Send, and sends that sour
   await act(async () => { askAgent("w", { kind: "browser", pageId: "p1234abcd", noteIds: ["n1"] }); });
   const ask = transport.send.mock.calls.map(([request]) => request).find((request) => request.type === "browser.notes.picture");
   expect(ask).toMatchObject({ workspaceId: "w", noteId: "n1" });
-  await act(async () => { for (const handler of transport.messages) handler({ type: "browser.notes.picture.result", requestId: ask.requestId, noteId: "n1", picture: "AAAA", drawing: "BBBB" }); });
   await respond();
+  await chooseDropdown(document.querySelector('[role="combobox"]')!, agent.sessionId);
+  // Until the person can see the pictures the packet names, Send waits.
+  const sendButton = () => [...document.querySelectorAll("button")].find((item) => item.textContent === "Send to agent") as HTMLButtonElement;
+  expect(document.body.textContent).toContain("Loading the notes' pictures");
+  expect(sendButton().disabled).toBe(true);
+  await act(async () => { for (const handler of transport.messages) handler({ type: "browser.notes.picture.result", requestId: ask.requestId, noteId: "n1", picture: "AAAA", drawing: "BBBB" }); });
+  expect(sendButton().disabled).toBe(false);
   expect(document.body.textContent).toContain("Notes on a browser page (1)");
   // The drawing (the picture with the person's marks) is what is shown.
   expect([...document.querySelectorAll('[aria-label="Pictures of the notes"] img')].map((img) => img.getAttribute("src"))).toEqual(["data:image/png;base64,BBBB"]);
-  expect(document.body.textContent).toContain("Claude, Codex, Pi or OMP");
-  await chooseDropdown(document.querySelector('[role="combobox"]')!, agent.sessionId);
   await click("Send to agent");
   const sends = transport.send.mock.calls.map(([request]) => request).filter((request) => request.type === "context.send") as ContextSendMessage[];
   expect(sends).toHaveLength(1);
