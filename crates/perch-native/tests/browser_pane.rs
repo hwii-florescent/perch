@@ -136,9 +136,10 @@ fn views_follow_where_slots_paint() {
             "a create https://a.test/ zoom 1",
             "a frame 200,0,400,400",
             "a zoom 1",
-            "a show"
+            "a show",
+            "a inspectable false"
         ],
-        "made on its first show, at the slot's painted bounds"
+        "made on its first show, at the slot's painted bounds, not inspectable by default"
     );
     rig.draw();
     assert!(
