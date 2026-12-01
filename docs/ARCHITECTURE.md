@@ -1140,7 +1140,8 @@ When the core accepts a connection on the socket it reads the audit token of the
 (`LOCAL_PEERTOKEN`) and asks the system whether that process image meets the designated requirement of the app bundle
 the core runs from, signed by the core's own signer (its leaf certificate; an ad hoc core has none, so only the cdhash
 binds) and pinned to the cdhash of that bundle's main executable, all read once when the core starts; otherwise it
-closes the connection. Nothing missing loosens the requirement: a read that fails passes nobody and is tried again. The token names the process as it connected, so handing the socket to another
+closes the connection. Nothing missing loosens the requirement: a read that fails passes nobody until the core
+restarts. The token names the process as it connected, so handing the socket to another
 process or exec-ing another program later carries no pass over, and a binary signed again with the same identity and
 identifier has another cdhash. The bundled `perch` CLI and `perch-core` have identifiers of their own, the clone app's
 main executable is its launcher (so its window answers nothing), and a development build has no bundle. A viewer is a
@@ -1153,16 +1154,21 @@ which both install scripts do. It never removes a socket another core still list
 removes its own when it stops, and logs a refused connection at most once a minute. A release build ignores every test-mode variable (`PERCH_NATIVE_TEST`), so the signed app
 cannot be started hidden and scripted; measurement builds opt in with the `test-mode` feature. The card's buttons
 ignore clicks for a second after it appears, moves or was covered where the pointer is (a menu over it), counted
-from when its window is the active one, so the click that brings Perch to the front answers nothing, as browsers'
-permission prompts do.
+from when its window last became the active one, and the click that brings Perch to the front (AppKit's first mouse)
+answers nothing, as browsers' permission prompts do.
 
 The window checks its side too (`client::listener_is_core`, `workspace/browser_consent.rs`), since `core.json`,
 `~/.perch` and the app bundle belong to the user and an agent can point the window at a core of its own. Before it
 watches, it reads the listener's audit token: it must be the process `core.json` names, running the bundle's own
-`perch-core` signed by the window's signer with the cdhash the window found at launch. It keeps the grants the person
+`perch-core` signed by the window's signer with the cdhash the window found at launch. It takes cards and grants
+only from that link, never from its WebSocket. It keeps the grants the person
 gave in it by Allow (per run and site, as the card's target says; an upload's is one upload) until the core no
 longer lists one it listed, the card closes otherwise, Stop, or the link goes, and refuses `no_window_grant` any
-action, any read or picture of a site that is not local, and any upload without one. It sets an action's site, its
+action, any read or picture of a site that is not local, and any upload without one; a page an agent opens loads only
+on one for its site. A new WebSocket connection, which may be another core, clears them. When a window refuses
+`no_window_grant`, the core forgets the run's grants for that page, so the agent's next try asks the person again on
+a card. A read is pinned to the site the window shows (`at`), so a page that moved on before the window saw it is
+not read. It sets an action's site, its
 destination and whether a secret field may take keys (local pages only) from the page it shows, and checks where
 Back and Forward go in WebKit's history. Stop clears these grants before the core hears it. While the link to a
 checked core is down, the agent bar says Stop can't reach the core and nothing acts on the window's pages. So a core

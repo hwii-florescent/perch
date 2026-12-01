@@ -99,13 +99,15 @@ the gate allows 3 rounds:
 ## Deferred or left to the owner
 
 - **Live agent runs** (`claude-haiku-4-5` and `gpt-5.6-luna`) were not done, because they need a shown window.
-  This command is for the owner to run. It takes focus. Check the model banner before prompting.
+  This command is for the owner to run once this branch is installed. It takes focus. Check the model banner before
+  prompting. Only the signed app bundle answers a card, so it runs the installed app's executable; a development
+  build (`cargo run`) shows no card by design.
 
   ```sh
   cd /Users/hwiii/.perch/worktrees/perch/browser-phase-2-consent-and-actions
   T=$(mktemp -d) && mkdir -p $T/site && printf "<title>Act</title><form action=/done><label>Query <input name=q></label><button>Send</button></form>" > $T/site/index.html
   (cd $T/site && python3 -m http.server 3000 --bind 127.0.0.1) &
-  PERCH_DB=$T/perch.db PERCH_HOSTS=$T/hosts.json PERCHD_DIR=$T/perchd PERCH_SETTINGS=$T/settings.json ZIG=/opt/homebrew/opt/zig@0.16/bin/zig cargo run -p perch-native
+  PERCH_DB=$T/perch.db PERCH_HOSTS=$T/hosts.json PERCHD_DIR=$T/perchd PERCH_SETTINGS=$T/settings.json /Applications/perch.app/Contents/MacOS/perch-native
   ```
 
   Steps:
@@ -204,3 +206,50 @@ Checks after round 10:
 - The release check `cargo test -p perch-native --release --bin perch-native test_mode` passed after round 9's fixes.
 - clippy reported no new warnings, and fmt was clean.
 - `npm run build` passed, and `npm test` showed only the 4 known `chromeViews` failures.
+
+## Rounds 11 and 12 (2026-12-01)
+
+Round 11 (the [lead's review](review-261201-browser-p2-round-11-lead.md), REQUEST_CHANGES) showed that a core that is
+not the real one could act in the person's pages: `core.json`, `~/.perch` and the bundle belong to the user, and the
+window ran any script a core sent. Fixed in d80b3e66 and 2ab27348:
+
+- The core's requirement is its own signer (leaf certificate; an ad hoc core binds only the cdhash), the app's
+  identifier and the main executable's cdhash, read once at start. Nothing missing loosens it, and the runtime re-pin
+  is gone, since both install scripts restart the core. `consent_signature` now signs with a throwaway identity in a
+  keychain of its own, and an ad hoc binary swapped into the bundle with `CodeResources` removed is refused before and
+  after a core restart. That also closes the round's nit about older builds kept in `~/.perch/replaced-apps`.
+- The window runs only the page scripts it ships (`browser.own-scripts.v1`): the core sends the call, never code, and
+  the window sets the action's site, destination and secret-field rule from the page it shows. It keeps the grants
+  the person gave in it by Allow and refuses `no_window_grant` without one. Stop clears them first.
+  `browser_consent_window` sends an action and code from a fake core for a run with no Allow there: nothing runs.
+- The window checks the consent socket's listener: the pid in `core.json`, the bundle's `perch-core`, the same
+  signer and the cdhash found at launch. Until the checked link is up, the bar says Stop can't reach the core and
+  nothing acts on the window's pages.
+- A card's wait counts only while its window is active.
+
+Round 12 ([record](review-261201-browser-p2-round-12.md)) was pi (`gpt-6.2-sol`, high): REQUEST_CHANGES, 3 blockers
+and 5 important findings. Fixed in 0c68f942:
+
+- An agent-opened page loads only on an Allow given in that window, and a new WebSocket connection clears the
+  window's Allows.
+- Cards and grants come only over the checked link, never the WebSocket.
+- A read is pinned to the site the window shows, so a redirect the window has not seen yet answers
+  `origin_changed`. The WebKit probe checks this.
+- On `no_window_grant` the core forgets the run's grants for that page, so the next try asks the person again,
+  instead of leaving the run stuck when the Allow was given in another window or before a reconnect.
+- The requirement is read once as the core starts listening; a failed read passes nobody until it restarts. An ad
+  hoc core still binds only the cdhash, as the lead specified.
+- The click that activates the window answers no card, and any activation change starts the wait again. A mutation
+  check confirmed the window test catches it.
+- The live-run instructions now use the installed app's executable, because `cargo run` answers no card by design.
+  The live runs, the memory budget and the trusted-input spike stay with the owner.
+
+Checks after round 12:
+
+- perch-core: 1387 passed. perch-native lib: 386 passed.
+- The consent, tabs, terminal and signature window tests passed. The WebKit probe passed in 4 of its last 6 runs. The
+  2 failures were its console-flood check ("the hook reads nothing of a logged object"), which waits up to 10 s for a
+  page title; that code was not touched.
+- clippy reported no warnings in touched files, and fmt was clean.
+- `npm run build` passed, and `npm test` showed only the 4 known `chromeViews` failures.
+

@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 2: Consent and action verbs
 
-Status: done. Reviewed in round 10 by Claude code-review at high effort, the fallback after pi hit its usage limit. Its 2 important findings and 5 nits are fixed, each with a test, and were not re-reviewed. Round 9 was the lead's review (REQUEST_CHANGES), fixed in 8952fa9d..731c3b47. 2026-12-01
+Status: done. Round 11 was the lead's review (REQUEST_CHANGES), fixed in d80b3e66 and 2ab27348. Round 12 was pi at high effort (REQUEST_CHANGES: 3 blockers, 5 important), fixed in 0c68f942 and not re-reviewed. 2026-12-01
 
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.
@@ -78,6 +78,7 @@ reports what it changed.
 - `npm test -- BrowserConsent BrowserAgentBar`; a native window test `crates/perch-native/tests/browser_consent_window.rs`.
 - `cargo test -p perch-native --lib frames_match_the_core_protocol`.
 - Live, once each: `claude-haiku-4-5` and `gpt-5.6-luna` sessions open the fixture, get the card, and submit the form.
+  Only the signed app bundle answers a card, so this runs the installed app's executable, never `cargo run`.
 
 
 ## Implementation notes
@@ -137,7 +138,10 @@ reports what it changed.
   consent socket's listener is the bundle's own core (pid from `core.json`, same signer, cdhash at launch), runs only
   the page scripts it ships (`browser.own-scripts.v1`: the core sends the call, never code), and refuses
   `no_window_grant` any action, non-local read or picture, or upload without an Allow given in that window. Stop clears
-  those first; with the link down the bar says Stop can't reach the core. `browser_consent_window` sends an action and
+  those first; with the link down the bar says Stop can't reach the core. Cards and grants come only over the checked
+  link; an agent-opened page loads only on such an Allow; a new WebSocket connection clears them; a read is pinned to
+  the site the window shows. On `no_window_grant` the core forgets the run's grants for that page, so the next try
+  asks again. `browser_consent_window` sends an action and
   code from a fake core for a run with no Allow there: nothing runs.
 - **Only this build of the signed Perch app answers a card**, over the consent socket (`peer_signature.rs`,
   `agent_consent::listen`): as it accepts, the core checks the audit token of the process that connected against its
