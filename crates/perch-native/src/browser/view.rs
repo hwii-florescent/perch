@@ -5,16 +5,20 @@
 //! wry does not offer is here, and nowhere else: first responder, `_close`, the snapshot, the rounded layer.
 //!
 //! A page gets no IPC handler, no initialization script and no custom protocol: it is any site on the web and
-//! must reach nothing of Perch's. Every call runs on the main thread (GPUI's), where wry and AppKit require it.
+//! must reach nothing of Perch's. The one exception (DECISIONS 2026-11-30) is the core's page script for agents
+//! (`perch_core::browser_agent`), which runs only when an agent's command asks, in the isolated content world
+//! `perch-agent` that the page can neither see nor call, with no message handler. Every call runs on the main thread
+//! (GPUI's), where wry and AppKit require it.
 
 use super::{navigable, Action, Frame, PageEvent, PageFactory, PageView};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool};
-use objc2::{class, msg_send, sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2::{class, msg_send, sel, Encode, Encoding};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
+use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -122,7 +126,10 @@ impl PageFactory for WryFactory {
             Ok(view) => Rc::new(view),
             Err(error) => {
                 eprintln!("perch-native: a browser page could not be made: {error}");
-                return Box::new(Gone);
+                return Box::new(Gone {
+                    key: key.into(),
+                    events: self.events.clone(),
+                });
             }
         };
         *navigate_to.borrow_mut() = Rc::downgrade(&view);
@@ -133,6 +140,7 @@ impl PageFactory for WryFactory {
             web,
             parent: self.parent,
             events: self.events.clone(),
+            world: None,
         };
         // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
         page.release_focus();
@@ -142,10 +150,29 @@ impl PageFactory for WryFactory {
     }
 }
 
-/// A view that could not be made: every call is nothing.
-struct Gone;
+/// A view that could not be made: every call is nothing, and an agent's command is told so.
+struct Gone {
+    key: String,
+    events: Events,
+}
+
+impl Gone {
+    fn refuse(&self, request: &str) {
+        let answer = PageEvent::Answer {
+            request: request.into(),
+            result: Err("engine_unavailable".into()),
+        };
+        let _ = self.events.unbounded_send((self.key.clone(), answer));
+    }
+}
 
 impl PageView for Gone {
+    fn evaluate(&mut self, request: &str, _: &str) {
+        self.refuse(request);
+    }
+    fn picture(&mut self, request: &str, _: Option<&str>, _: f64) {
+        self.refuse(request);
+    }
     fn set_frame(&mut self, _: Frame) {}
     fn set_visible(&mut self, _: bool) {}
     fn set_zoom(&mut self, _: f64) {}
@@ -170,6 +197,9 @@ pub struct WryPage {
     web: Retained<wry::WryWebView>,
     parent: Parent,
     events: Events,
+    /// The page's `perch-agent` content world, made on an agent's first command and held while the page lives:
+    /// WebKit forgets a world's script state (the page script's refs) once nothing holds it.
+    world: Option<Retained<AnyObject>>,
 }
 
 /// Whether the window's first responder is `view` or inside it.
@@ -212,6 +242,213 @@ unsafe fn nsstring(text: *mut AnyObject) -> Option<String> {
     }
 }
 
+/// `image`'s bytes as PNG; `None` for nil or what does not convert.
+///
+/// # Safety
+/// `image` is nil or a live NSImage; main thread.
+unsafe fn png_of(image: *mut AnyObject) -> Option<Vec<u8>> {
+    if image.is_null() {
+        return None;
+    }
+    unsafe {
+        let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
+        let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
+        if rep.is_null() {
+            return None;
+        }
+        let empty: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+        // NSBitmapImageFileTypePNG = 4
+        let data: *mut AnyObject =
+            msg_send![rep, representationUsingType: 4usize, properties: empty];
+        if data.is_null() {
+            return None;
+        }
+        let length: usize = msg_send![data, length];
+        let bytes: *const u8 = msg_send![data, bytes];
+        Some(std::slice::from_raw_parts(bytes, length).to_vec())
+    }
+}
+
+/// An `NSString` of `text`; `None` when it holds a NUL.
+///
+/// # Safety
+/// Main thread.
+unsafe fn ns(text: &str) -> Option<*mut AnyObject> {
+    let text = std::ffi::CString::new(text).ok()?;
+    let made: *mut AnyObject =
+        unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] };
+    (!made.is_null()).then_some(made)
+}
+
+/// What an agent's command answers with: the page script's JSON, a picture, or a refusal code.
+type Done = Box<dyn FnOnce(Result<Value, String>)>;
+
+/// The content world [`perch_core::browser_agent::WORLD`]; `None` before macOS 11, which has none.
+///
+/// # Safety
+/// Main thread.
+unsafe fn content_world() -> Option<Retained<AnyObject>> {
+    let worlds = AnyClass::get(c"WKContentWorld")?;
+    unsafe {
+        let name = ns(perch_core::browser_agent::WORLD)?;
+        msg_send![worlds, worldWithName: name]
+    }
+}
+
+/// Runs `script` in `world` (an isolated content world) and hands `done` the JSON its string result holds.
+/// WebKit's own error, or a result that is not a string, is `engine_error`; an older WebKit without content worlds
+/// is `engine_unavailable`.
+///
+/// # Safety
+/// `web` is a live WKWebView; main thread.
+unsafe fn evaluate_in_world(
+    web: *mut AnyObject,
+    world: Option<Retained<AnyObject>>,
+    script: &str,
+    done: Done,
+) {
+    unsafe {
+        let responds: Bool = msg_send![web, respondsToSelector: sel!(evaluateJavaScript:inFrame:inContentWorld:completionHandler:)];
+        let (Some(world), true) = (world, responds.as_bool()) else {
+            return done(Err("engine_unavailable".into()));
+        };
+        let Some(script) = ns(script) else {
+            return done(Err("engine_error".into()));
+        };
+        let done = std::cell::Cell::new(Some(done));
+        let block = block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
+            let Some(done) = done.take() else { return };
+            // SAFETY: WebKit calls this once on the main thread; the result is nil-checked and its class checked
+            // before it is read as a string.
+            let text = (error.is_null() && !result.is_null())
+                .then(|| {
+                    let string: Bool = msg_send![result, isKindOfClass: class!(NSString)];
+                    if string.as_bool() {
+                        nsstring(result)
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
+            done(
+                text.and_then(|text| serde_json::from_str(&text).ok())
+                    .ok_or_else(|| "engine_error".to_string()),
+            );
+        });
+        let main_frame: *mut AnyObject = std::ptr::null_mut();
+        let _: () = msg_send![web, evaluateJavaScript: script, inFrame: main_frame, inContentWorld: &*world, completionHandler: &*block];
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CgPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CgSize {
+    width: f64,
+    height: f64,
+}
+
+/// A `CGRect` in the view's points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CgRect {
+    origin: CgPoint,
+    size: CgSize,
+}
+
+// SAFETY: the layouts match CoreGraphics' structs field for field.
+unsafe impl Encode for CgPoint {
+    const ENCODING: Encoding = Encoding::Struct("CGPoint", &[Encoding::Double, Encoding::Double]);
+}
+unsafe impl Encode for CgSize {
+    const ENCODING: Encoding = Encoding::Struct("CGSize", &[Encoding::Double, Encoding::Double]);
+}
+unsafe impl Encode for CgRect {
+    const ENCODING: Encoding = Encoding::Struct("CGRect", &[CgPoint::ENCODING, CgSize::ENCODING]);
+}
+
+/// The view's rectangle for the element box the page script answered (CSS pixels of the viewport), clipped to the
+/// viewport and scaled by the page's `zoom`; the script's refusal code, or `not_in_view`, otherwise.
+fn element_rect(answer: &Value, zoom: f64) -> Result<CgRect, String> {
+    if answer["ok"] != json!(true) {
+        return Err(answer["error"]
+            .as_str()
+            .unwrap_or("engine_error")
+            .to_string());
+    }
+    let number = |value: &Value, at: usize| value[at].as_f64().unwrap_or(0.);
+    let (bounds, viewport) = (&answer["box"], &answer["viewport"]);
+    let left = number(bounds, 0).max(0.);
+    let top = number(bounds, 1).max(0.);
+    let right = (number(bounds, 0) + number(bounds, 2)).min(number(viewport, 0));
+    let bottom = (number(bounds, 1) + number(bounds, 3)).min(number(viewport, 1));
+    if right - left < 1. || bottom - top < 1. {
+        return Err("not_in_view".into());
+    }
+    Ok(CgRect {
+        origin: CgPoint {
+            x: left * zoom,
+            y: top * zoom,
+        },
+        size: CgSize {
+            width: (right - left) * zoom,
+            height: (bottom - top) * zoom,
+        },
+    })
+}
+
+/// WebKit's picture of `web` (of `rect` only, when given) as `{png, url}`, the URL read when the picture is taken.
+///
+/// # Safety
+/// Main thread.
+unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: Option<CgRect>, done: Done) {
+    use base64::Engine as _;
+    unsafe {
+        let config: Option<Retained<AnyObject>> = rect.and_then(|rect| {
+            let config: Option<Retained<AnyObject>> =
+                msg_send![class!(WKSnapshotConfiguration), new];
+            if let Some(config) = &config {
+                let _: () = msg_send![&**config, setRect: rect];
+            }
+            config
+        });
+        let config_ptr: *mut AnyObject = config.as_deref().map_or(std::ptr::null_mut(), |c| {
+            c as *const AnyObject as *mut AnyObject
+        });
+        let page = web.clone();
+        let done = std::cell::Cell::new(Some(done));
+        let block = block2::RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
+            let Some(done) = done.take() else { return };
+            // SAFETY: WebKit calls this once on the main thread with an NSImage or nil; the view is retained.
+            let (png, url) = {
+                let web = Retained::as_ptr(&page) as *mut AnyObject;
+                let url: *mut AnyObject = msg_send![web, URL];
+                let url = if url.is_null() {
+                    None
+                } else {
+                    nsstring(msg_send![url, absoluteString])
+                };
+                (png_of(image), url)
+            };
+            done(match png {
+                Some(png) => Ok(json!({
+                    "png": base64::engine::general_purpose::STANDARD.encode(png),
+                    "url": url.unwrap_or_default(),
+                })),
+                None => Err("no_picture".into()),
+            });
+        });
+        let target = Retained::as_ptr(&web) as *mut AnyObject;
+        let _: () = msg_send![target, takeSnapshotWithConfiguration: config_ptr, completionHandler: &*block];
+    }
+}
+
 /// The page's declared icon, else the site's /favicon.ico; "" for a page with no origin (the desktop's).
 const ICON_SCRIPT: &std::ffi::CStr = c"(() => { if (!location.origin.startsWith('http')) return ''; const link = document.querySelector('link[rel~=\"icon\"]') || document.querySelector('link[rel=\"apple-touch-icon\"]'); return link && link.href ? link.href : location.origin + '/favicon.ico'; })()";
 
@@ -228,6 +465,23 @@ impl WryPage {
     }
 
     /// The page sits under its toolbar: square at the top, rounded at the bottom like the panes beside it.
+    /// The page's agent world, made on first use (`world`).
+    fn world(&mut self) -> Option<Retained<AnyObject>> {
+        if self.world.is_none() {
+            // SAFETY: main thread; the class is looked up, not assumed.
+            self.world = unsafe { content_world() };
+        }
+        self.world.clone()
+    }
+
+    /// What hands an agent command's outcome back to the window, tagged with this page and the request.
+    fn answer(&self, request: &str) -> Done {
+        let (events, key, request) = (self.events.clone(), self.key.clone(), request.to_string());
+        Box::new(move |result| {
+            let _ = events.unbounded_send((key, PageEvent::Answer { request, result }));
+        })
+    }
+
     fn round_bottom(&self) {
         // SAFETY: `web` is the live WKWebView; main thread; the layer is nil-checked.
         unsafe {
@@ -310,26 +564,8 @@ impl PageView for WryPage {
         let (events, key) = (self.events.clone(), self.key.clone());
         let done = block2::RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
             // SAFETY: WebKit calls this once on the main thread with an NSImage or nil; every result is nil-checked.
-            let png = unsafe {
-                if image.is_null() {
-                    return;
-                }
-                let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
-                let rep: *mut AnyObject =
-                    msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
-                if rep.is_null() {
-                    return;
-                }
-                let empty: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
-                // NSBitmapImageFileTypePNG = 4
-                let data: *mut AnyObject =
-                    msg_send![rep, representationUsingType: 4usize, properties: empty];
-                if data.is_null() {
-                    return;
-                }
-                let length: usize = msg_send![data, length];
-                let bytes: *const u8 = msg_send![data, bytes];
-                std::slice::from_raw_parts(bytes, length).to_vec()
+            let Some(png) = (unsafe { png_of(image) }) else {
+                return;
             };
             let _ = events.unbounded_send((key.clone(), PageEvent::Snapshot(Arc::new(png))));
         });
@@ -383,6 +619,32 @@ impl PageView for WryPage {
         }
     }
 
+    fn evaluate(&mut self, request: &str, script: &str) {
+        let (done, world) = (self.answer(request), self.world());
+        // SAFETY: main thread, live WKWebView.
+        unsafe { evaluate_in_world(self.web(), world, script, done) }
+    }
+
+    fn picture(&mut self, request: &str, script: Option<&str>, zoom: f64) {
+        let (done, world) = (self.answer(request), self.world());
+        let web = self.web.clone();
+        match script {
+            // SAFETY: main thread.
+            None => unsafe { take_picture(web, None, done) },
+            Some(script) => {
+                let found: Done = Box::new(move |answer| {
+                    match answer.and_then(|answer| element_rect(&answer, zoom)) {
+                        // SAFETY: WebKit answers the script on the main thread.
+                        Ok(rect) => unsafe { take_picture(web, Some(rect), done) },
+                        Err(code) => done(Err(code)),
+                    }
+                });
+                // SAFETY: main thread, live WKWebView.
+                unsafe { evaluate_in_world(self.web(), world, script, found) }
+            }
+        }
+    }
+
     fn close(mut self: Box<Self>) {
         self.release_focus();
         // A released WKWebView leaves its WebContent process (tens of MB) running for the life of the app; the
@@ -400,6 +662,18 @@ impl PageView for WryPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_element_picture_is_clipped_to_the_viewport_and_zoomed() {
+        let answer = json!({ "ok": true, "box": [-10, 20, 110, 30], "viewport": [80, 600] });
+        let rect = element_rect(&answer, 2.).unwrap();
+        assert_eq!((rect.origin.x, rect.origin.y), (0., 40.));
+        assert_eq!((rect.size.width, rect.size.height), (160., 60.));
+        let off = json!({ "ok": true, "box": [0, 900, 10, 10], "viewport": [80, 600] });
+        assert_eq!(element_rect(&off, 1.).unwrap_err(), "not_in_view");
+        let stale = json!({ "ok": false, "error": "stale_ref" });
+        assert_eq!(element_rect(&stale, 1.).unwrap_err(), "stale_ref");
+    }
 
     #[test]
     fn downloads_stay_directly_in_the_folder() {

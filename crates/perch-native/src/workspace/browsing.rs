@@ -32,6 +32,8 @@ pub(super) struct Browsing {
     asked: HashMap<String, String>,
     recorded: HashMap<String, (String, String)>,
     blanks: u64,
+    /// The pages last told to the core (`browser.pages`), so an unchanged set is not sent again.
+    reported: Option<Vec<perch_core::protocol::BrowserPageReport>>,
 }
 
 /// What follows a browser tab id's workspace (`fileTabKey`'s kind marker).
@@ -137,6 +139,11 @@ impl Workspace {
     /// A page's answer: where it is now, or its still picture. A web page's address and title go into the core's
     /// history once per change, a new address counting as a visit (the web's `recordPage`).
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
+        if let PageEvent::Answer { request, result } = event {
+            let frame = crate::client::browser_result_frame(&request, result);
+            self.send_to_core(frame, cx);
+            return;
+        }
         let Some(pages) = self.browsing.pages.clone() else {
             return;
         };
@@ -175,6 +182,7 @@ impl Workspace {
             return;
         };
         pages.borrow_mut().begin_frame();
+        self.report_pages(&pages, cx);
         *self.browsing.keys.borrow_mut() = Some((
             self.keymap(cx),
             self.leader.is_some(),
@@ -182,6 +190,48 @@ impl Workspace {
         ));
         #[cfg(target_os = "macos")]
         self.follow_monitor(pages.borrow().live_views() > 0, window, cx);
+    }
+
+    /// Tells the core the window's pages when they changed (`browser.pages`): which an agent may read, and which are
+    /// on screen. What the last frame drew decides, so a change is told one frame late.
+    fn report_pages(&mut self, pages: &Shared, cx: &mut Context<Self>) {
+        let report = pages.borrow().report();
+        if self.browsing.reported.as_ref() == Some(&report) {
+            return;
+        }
+        let frame = crate::client::browser_pages_frame(&report);
+        self.browsing.reported = Some(report);
+        self.sidebar.read(cx).send(Command::BrowserPages(frame));
+    }
+
+    /// An agent's command for one of this window's pages (`browser.command`): run on the page's live view, never
+    /// making one; a refusal is answered at once, a result when the page gives it ([`Self::page_event`]).
+    pub fn on_browser_command(
+        &mut self,
+        message: &perch_core::protocol::ServerMessage,
+        cx: &mut Context<Self>,
+    ) {
+        let perch_core::protocol::ServerMessage::BrowserCommand {
+            request_id,
+            key,
+            verb,
+            script,
+            ..
+        } = message
+        else {
+            return;
+        };
+        let refused = match &self.browsing.pages {
+            Some(pages) => pages
+                .borrow_mut()
+                .command(key, request_id, verb, script.as_deref())
+                .err(),
+            None => Some("no_page"),
+        };
+        if let Some(code) = refused {
+            let frame = crate::client::browser_result_frame(request_id, Err(code.into()));
+            self.send_to_core(frame, cx);
+        }
     }
 
     /// While a page is alive, a key monitor takes the window's own shortcuts from it (AppKit gives a page every
