@@ -952,6 +952,14 @@ pub async fn discard_create(plan: &CreatePlan) {
         }
     }
     if !plan.target_existed && target.exists() {
+        // A cancel inside git's own setup leaves this create's entry locked "initializing" with no `.git` in the
+        // checkout yet: `remove` above refuses it and `prune` below skips a locked entry. Unlocked while its
+        // folder still names it, it is pruned with the rest. Not locked: git refuses, which is fine.
+        let _ = run_git(
+            &["-C", &plan.primary, "worktree", "unlock", &plan.target],
+            GIT_QUICK_TIMEOUT,
+        )
+        .await;
         if let Err(err) = tokio::fs::remove_dir_all(target).await {
             tracing::warn!(target = %plan.target, %err, "discard: could not delete checkout");
         }
