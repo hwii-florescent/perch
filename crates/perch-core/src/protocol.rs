@@ -518,6 +518,29 @@ pub struct SuggestionItem {
     pub project_name: Option<String>,
 }
 
+/// One browser page a window holds (`browser.pages`, capability `browser.agent.v1`). Only pages with an address
+/// are reported; whether one has a live view is the window's to say when a command comes (`page_not_shown`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserPageReport {
+    /// The window's key for the page: a browser tab's id (`<workspace>\n\0browser\n<url>`) or a drawer page's
+    /// `drawer\n<id>`. Agents never see it; the core derives the page id they use from it.
+    pub key: String,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub on_screen: bool,
+    /// When the page last came on screen in this window, in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_at: Option<u64>,
+    /// The engine that runs the page script (`webkit`); absent where none can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+}
+
 /// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
 /// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1063,7 +1086,9 @@ pub struct WorktreePreservedBranch {
 /// One background worktree create (`worktree.job.start`), as broadcast in
 /// `worktree.jobs`. A job leaves the list when it succeeds (its workspace
 /// arrives as `workspace.updated`) or once a cancel has cleaned up; a failed
-/// job stays, with `error`, until it is retried or dismissed.
+/// job stays, with `error`, until it is retried or dismissed. A job started
+/// with `runSetup` (`project.setup.v1`) stays once it succeeded, as `done`
+/// with its `setup`, until it is dismissed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeJob {
@@ -1072,7 +1097,7 @@ pub struct WorktreeJob {
     pub branch: String,
     /// Where the checkout is being created.
     pub path: String,
-    /// `"running"` | `"cancelling"` | `"failed"`.
+    /// `"running"` | `"cancelling"` | `"failed"` | `"done"`.
     pub status: String,
     /// Human-readable step, e.g. `"Checking out"`.
     pub phase: String,
@@ -1082,6 +1107,23 @@ pub struct WorktreeJob {
     /// Set by a hub on a job relayed from that host (`jobId` is then qualified).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_id: Option<String>,
+    /// A `done` job's setup command: what came of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<WorktreeSetupOutcome>,
+}
+
+/// What came of a new checkout's setup command (`project.setup.v1`): `started` in a new Run terminal
+/// (`sessionId`), `skipped` with nothing run (`reason`), or `unknown`: admitted, and its start not
+/// confirmed (`reason`, and the kept `sessionId`). An unknown start is never retried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeSetupOutcome {
+    /// `"started"` | `"skipped"` | `"unknown"`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// One leftover a storage scan found (`storage.state`, capability `storage.v1`). `path` is for
@@ -1445,6 +1487,28 @@ pub struct NativeUiSnapshot {
     pub subagents: Vec<NativeUiSubagent>,
 }
 
+/// A picture or SVG an agent put into its conversation with `perch show` (`crate::visuals`, capability
+/// `chat.visuals.v1`), drawn after the block named in `after`; empty: after the last block. A client fetches the
+/// copy the core kept from `GET visual?id=`, draws only the kinds it knows and shows any other as a quiet row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUiVisual {
+    pub id: String,
+    pub after: String,
+    /// `picture` (PNG, JPEG, GIF or WebP) or `svg`.
+    pub kind: String,
+    /// Plain text; any control or formatting character is written out.
+    pub title: String,
+    /// The natural size in pixels, when the bytes say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// The file it was copied from, relative to the session's Workspace; absent for one from the run's notes folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 /// One subagent a lead session started.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1786,6 +1850,29 @@ pub enum ClientMessage {
         instance: Option<String>,
         #[serde(default)]
         phase: Option<String>,
+    },
+
+    /// The window's browser pages, whole on every change (capability `browser.agent.v1`: a client sends it only
+    /// to a core that advertises it). The core files them under this connection and forgets them when it closes;
+    /// sending it also subscribes the connection to `browser.activity`.
+    #[serde(rename = "browser.pages", rename_all = "camelCase")]
+    BrowserPages {
+        #[serde(default)]
+        pages: Vec<BrowserPageReport>,
+    },
+
+    /// The window's answer to `browser.command`: the page script's answer (`value`), or a refusal code
+    /// (`error`: `page_not_shown`, `no_page`, `not_on_screen`, `engine_unavailable`, ...). Taken only from the
+    /// connection the command went to.
+    #[serde(rename = "browser.result", rename_all = "camelCase")]
+    BrowserResult {
+        request_id: String,
+        #[serde(default)]
+        ok: bool,
+        #[serde(default)]
+        value: Option<serde_json::Value>,
+        #[serde(default)]
+        error: Option<String>,
     },
 
     /// The index of a Project's memory files on this core (capability `memory.v1`). Answered
@@ -2903,6 +2990,14 @@ pub enum ClientMessage {
         /// Nest the new workspace under this one (capability `workspace.nest`).
         #[serde(default)]
         parent_workspace_id: Option<String>,
+        /// Run the project's setup command in the new checkout (`project.setup.v1`): the command
+        /// exactly as the form showed it. A saved command that differs runs nothing.
+        #[serde(default)]
+        run_setup: Option<String>,
+        /// With `runSetup`: the folder the form showed it running in. A checkout made anywhere else runs
+        /// nothing.
+        #[serde(default)]
+        setup_folder: Option<String>,
     },
 
     /// Remove the worktree checked out at `path`. Refused with
@@ -2960,6 +3055,12 @@ pub enum ClientMessage {
         /// A remote host's job: routed there by the hub, never run here.
         #[serde(default)]
         host_id: Option<String>,
+        /// As `worktree.create`'s: the setup command the form showed (`project.setup.v1`).
+        #[serde(default)]
+        run_setup: Option<String>,
+        /// As `worktree.create`'s: the folder the form showed setup running in.
+        #[serde(default)]
+        setup_folder: Option<String>,
     },
 
     /// Cancel a running job: git is killed and anything the job created (the
@@ -3017,6 +3118,20 @@ pub enum ClientMessage {
         request_id: String,
         project_id: String,
         commands: Vec<String>,
+    },
+
+    /// Set the project's worktree setup command (`project.setup.v1`), kept in its settings as
+    /// `worktreeSetup` (`{command, forAgents}`); no `command` clears it. Saving runs nothing. A new
+    /// checkout runs it when its create form showed it, and, with `forAgents`, for `perch spawn
+    /// --worktree`. Replies with `project.updated`.
+    #[serde(rename = "project.setup", rename_all = "camelCase")]
+    ProjectSetup {
+        request_id: String,
+        project_id: String,
+        #[serde(default)]
+        command: Option<String>,
+        #[serde(default)]
+        for_agents: bool,
     },
 
     #[serde(rename = "project.rename", rename_all = "camelCase")]
@@ -3442,6 +3557,34 @@ pub enum ServerMessage {
     /// `bots.list` (an older client is sent nothing new); it asks again.
     #[serde(rename = "bots.changed")]
     BotsChanged {},
+
+    /// One agent command for one page, sent only to the connection that reported it (capability
+    /// `browser.agent.v1`). The window runs `script` in the page's isolated content world `perch-agent` (for
+    /// `shot`, to find the element's box, then takes WebKit's picture of the page alone) and answers
+    /// `browser.result`. It never makes a view for it: a page without one answers `page_not_shown`.
+    #[serde(rename = "browser.command", rename_all = "camelCase")]
+    BrowserCommand {
+        request_id: String,
+        page_id: String,
+        /// The window's own key for the page, as its `browser.pages` named it.
+        key: String,
+        verb: String,
+        #[serde(default)]
+        args: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<String>,
+    },
+
+    /// What an agent did in a page, for the person's windows: only connections that sent `browser.pages` get it.
+    #[serde(rename = "browser.activity", rename_all = "camelCase")]
+    BrowserActivity {
+        page_id: String,
+        session_id: String,
+        agent: String,
+        verb: String,
+        summary: String,
+        at: u64,
+    },
 
     /// Reply to `browser.history.search`, best match first.
     #[serde(rename = "browser.history.result", rename_all = "camelCase")]
@@ -4231,6 +4374,9 @@ pub enum ServerMessage {
         /// Remove with `deleteBranch`: the branch git would not delete.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preserved_branch: Option<WorktreePreservedBranch>,
+        /// A create sent with `runSetup`: what came of the setup command.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup: Option<WorktreeSetupOutcome>,
     },
 
     /// Failure reply to any `worktree.*` request. `dirty` is true only when

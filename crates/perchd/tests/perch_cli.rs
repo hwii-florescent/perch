@@ -149,6 +149,81 @@ fn a_job_naming_a_project_is_never_sent_where_the_project_would_be_ignored() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// `perch show`: the path goes to the core made absolute from where the agent runs, the title as given, and
+/// the answer is the title the chat shows; a refusal is the core's own reason. The token is never printed.
+#[test]
+fn perch_show_sends_an_absolute_path_and_says_the_title_or_the_refusal() {
+    let dir = temp("show");
+    let me = std::process::id();
+    for (status, body, expected) in [
+        (
+            "200 OK",
+            r#"{"id":"v1","title":"Latency by region","kind":"picture"}"#,
+            "Shown in the chat as \"Latency by region\"",
+        ),
+        (
+            "400 Bad Request",
+            r#"{"error":"only PNG, JPEG, GIF, WebP and SVG pictures can be shown; make the chart as one of those"}"#,
+            "perch: only PNG, JPEG, GIF, WebP and SVG pictures can be shown",
+        ),
+    ] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut seen = vec![0u8; 8192];
+            let n = stream.read(&mut seen).unwrap();
+            write!(stream, "HTTP/1.0 {status}\r\n\r\n{body}").unwrap();
+            String::from_utf8_lossy(&seen[..n]).into_owned()
+        });
+        write_core_file(
+            &dir,
+            &CoreAddress {
+                pid: me,
+                port,
+                base_path: "/".into(),
+                local_token: None,
+            },
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_perch"))
+            .args(["show", "out/chart.png", "--title", "Latency by region"])
+            .current_dir(&dir)
+            .env("PERCHD_DIR", &dir)
+            .env("PERCH_SESSION", "s1")
+            .env("PERCH_TOKEN", TOKEN)
+            .output()
+            .unwrap();
+        let shown = text(&output);
+        assert!(shown.contains(expected), "{shown}");
+        assert_eq!(
+            output.status.success(),
+            status.starts_with("200"),
+            "{shown}"
+        );
+        assert!(!shown.contains(TOKEN), "the token is never printed");
+        let request = seen.join().unwrap();
+        assert!(
+            request.starts_with("POST /agent/show HTTP/1.0\r\n"),
+            "{request}"
+        );
+        let sent: serde_json::Value =
+            serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let cwd = std::fs::canonicalize(&dir).unwrap();
+        let path = sent["path"].as_str().unwrap();
+        assert!(
+            path == cwd.join("out/chart.png").to_str().unwrap()
+                || path == dir.join("out/chart.png").to_str().unwrap(),
+            "{path}"
+        );
+        assert_eq!(
+            (sent["session"].as_str(), sent["title"].as_str()),
+            (Some("s1"), Some("Latency by region"))
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn whoami_finds_the_core_through_the_file_on_every_call() {
     let dir = temp("discovery");

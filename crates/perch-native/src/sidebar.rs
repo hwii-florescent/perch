@@ -309,6 +309,9 @@ pub enum SnapshotState {
 
 #[derive(Default)]
 pub struct State {
+    /// The window's latest `browser.pages` frame: sent once the core says it takes them
+    /// (`browser.agent.v1`), and again on every connection after, since a core forgets a closed one's pages.
+    pub browser_pages: Option<serde_json::Value>,
     connected: bool,
     offline_reason: Option<String>,
     /// Set by whoever connects: the address of the core being followed.

@@ -299,6 +299,11 @@ impl Core {
         self.get(&format!("upload?path={}", percent_encode(path)), max)
     }
 
+    /// The copy of a picture an agent showed in the chat (`perch show`), from the core's `visual` route.
+    pub fn fetch_visual(&self, id: &str, max: u64) -> Result<Vec<u8>> {
+        self.get(&format!("visual?id={}", percent_encode(id)), max)
+    }
+
     /// One blocking HTTP/1.1 GET of `target` under the core's base path, refused past `max` bytes.
     fn get(&self, target: &str, max: u64) -> Result<Vec<u8>> {
         use std::io::{Read, Write};
@@ -881,9 +886,29 @@ impl Connection {
     }
 }
 
+/// The window's browser pages for the core (`browser.pages`, capability `browser.agent.v1`).
+pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) -> Value {
+    json!({ "type": "browser.pages", "pages": pages })
+}
+
+/// A page's answer to an agent's command (`browser.result`): the page script's JSON or picture, or a refusal code.
+pub fn browser_result_frame(request_id: &str, result: Result<Value, String>) -> Value {
+    match result {
+        Ok(value) => {
+            json!({ "type": "browser.result", "requestId": request_id, "ok": true, "value": value })
+        }
+        Err(code) => {
+            json!({ "type": "browser.result", "requestId": request_id, "ok": false, "error": code })
+        }
+    }
+}
+
 /// What the window asks of the core.
 #[derive(Debug)]
 pub enum Command {
+    /// The window's browser pages changed (`browser_pages_frame`): kept, and sent to a core that takes them, now
+    /// and after every reconnect.
+    BrowserPages(Value),
     /// Start a session running `provider` in `cwd` on `host_id`.
     Launch {
         host_id: String,
@@ -995,6 +1020,7 @@ impl Command {
     pub fn changes_state(&self) -> bool {
         match self {
             Command::View(_)
+            | Command::BrowserPages(_)
             | Command::ShowTerminals(_)
             | Command::WindowActive(_)
             | Command::RefreshHost(_)
@@ -1046,6 +1072,16 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
     (
         "project.commands",
         &[("projectId", Field::Text), ("commands", Field::Texts)],
+    ),
+    // The worktree menu: a project's setup command (`None` clears it). Only the menu's copies ask
+    // it, and `runSetup` below (`mods::perch`'s `ask`).
+    (
+        "project.setup",
+        &[
+            ("projectId", Field::Text),
+            ("command", Field::MaybeText),
+            ("forAgents", Field::Flag),
+        ],
     ),
     // Project home: the Project's threads grouped by state (`project.overview`).
     ("project.overview.get", &[("projectId", Field::Text)]),
@@ -1154,6 +1190,8 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("name", Field::MaybeText),
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
+            ("runSetup", Field::MaybeText),
+            ("setupFolder", Field::MaybeText),
         ],
     ),
     // Not `workspace.run`: it runs any program, so only the window asks it, for a project the
@@ -1169,6 +1207,8 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("name", Field::MaybeText),
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
+            ("runSetup", Field::MaybeText),
+            ("setupFolder", Field::MaybeText),
         ],
     ),
     (
@@ -1570,6 +1610,8 @@ pub enum Update {
     Bots,
     /// A review delivery for the window's Git store (`git::store`), broadcast with no request.
     Review(Box<ServerMessage>),
+    /// An agent's command for one of the window's browser pages (`browser.command`).
+    Browser(Box<ServerMessage>),
 }
 
 /// Whether the window's file store reads `message`. `fs.browse` stays a screen's question.
@@ -1786,6 +1828,8 @@ async fn live(
     let mut pending: HashMap<String, Answer> = HashMap::new();
     // Chats' exchanges, by [`exchange_key`], until the core answers.
     let mut exchanges: HashMap<String, Answer> = HashMap::new();
+    // This core said it takes `browser.pages` (`server.info`); an older one is never sent them.
+    let mut browser_pages_taken = false;
     connection.send(json!({"type": "session.list"})).await?;
     connection.request(&Request::Projects(LOCAL.into())).await?;
     let providers = Request::Providers(LOCAL.into());
@@ -1837,6 +1881,19 @@ async fn live(
                     && updates.unbounded_send(Update::Review(Box::new(message.clone()))).is_err()
                 {
                     return Ok(());
+                }
+                if matches!(message, ServerMessage::BrowserCommand { .. })
+                    && updates.unbounded_send(Update::Browser(Box::new(message.clone()))).is_err()
+                {
+                    return Ok(());
+                }
+                // A core that takes the window's browser pages is told them on every connection.
+                if let ServerMessage::ServerInfo { capabilities, .. } = &message {
+                    browser_pages_taken =
+                        capabilities.iter().any(|c| c == perch_core::browser_agent::CAPABILITY);
+                    if let (true, Some(frame)) = (browser_pages_taken, state.browser_pages.clone()) {
+                        connection.send(frame).await?;
+                    }
                 }
                 if let Some((id, outcome)) = answer_of(&message) {
                     if let Some(reply) = pending.remove(id) {
@@ -1946,6 +2003,12 @@ async fn live(
                 }
                 Some(Command::Send(frame)) => {
                     connection.send(frame).await?;
+                }
+                Some(Command::BrowserPages(frame)) => {
+                    state.browser_pages = Some(frame.clone());
+                    if browser_pages_taken {
+                        connection.send(frame).await?;
+                    }
                 }
                 Some(Command::Ask { mut frame, reply }) => {
                     // A Run names its own id: its question and its confirmation share it, as
@@ -2491,6 +2554,18 @@ mod tests {
             send_frame("storage.scan", &json!({})).unwrap(),
             send_frame("storage.cancel", &json!({})).unwrap(),
             send_frame("storage.clean", &json!({"ids": ["a", "b"]})).unwrap(),
+            browser_pages_frame(&[perch_core::protocol::BrowserPageReport {
+                key: "w\n\0browser\nhttp://localhost:3000/".into(),
+                workspace_id: "w".into(),
+                url: "http://localhost:3000/".into(),
+                title: "Dev".into(),
+                on_screen: true,
+                focused_at: Some(1),
+                engine: Some("webkit".into()),
+            }]),
+            browser_pages_frame(&[]),
+            browser_result_frame("r", Ok(json!({"ok": true}))),
+            browser_result_frame("r", Err("page_not_shown".into())),
         ] {
             serde_json::from_value::<ClientMessage>(frame.clone())
                 .unwrap_or_else(|e| panic!("{frame}: {e}"));
@@ -3235,6 +3310,17 @@ mod fetch_file_tests {
         .into_bytes();
         out.extend_from_slice(body);
         out
+    }
+
+    #[test]
+    fn fetch_visual_asks_the_visual_route_for_the_id() {
+        let (core, served) = stub(answer("200 OK", b"<svg/>"));
+        assert_eq!(core.fetch_visual("v 1", 1024).unwrap(), b"<svg/>");
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with("GET /base/visual?id=v%201 HTTP/1.1\r\n"),
+            "{request}"
+        );
     }
 
     #[test]

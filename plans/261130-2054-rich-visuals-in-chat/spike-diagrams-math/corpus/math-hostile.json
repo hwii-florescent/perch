@@ -1,0 +1,8 @@
+[
+  "\\href{javascript:alert(1)}{click}",
+  "\\url{https://example.com/x}",
+  "\\htmlClass{x}{y} + \\htmlData{onclick=alert(1)}{z}",
+  "\\includegraphics{https://example.com/a.png}",
+  "\\def\\a{\\a\\a}\\a",
+  "\\rule{100000em}{100000em}"
+]

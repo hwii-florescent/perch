@@ -378,6 +378,13 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             error,
             instance,
         } => super::mods::handle_snapshot(state, request_id, instance, (html, text, error)),
+        ClientMessage::BrowserPages { pages } => super::browser_agent::handle_pages(state, pages),
+        ClientMessage::BrowserResult {
+            request_id,
+            ok,
+            value,
+            error,
+        } => super::browser_agent::handle_result(state, request_id, ok, value, error),
         ClientMessage::ModsSet {
             request_id,
             id,
@@ -1136,6 +1143,8 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             name,
             start_from,
             parent_workspace_id,
+            run_setup,
+            setup_folder,
         } => workspace::handle_worktree_create(
             state,
             raw_text,
@@ -1150,6 +1159,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 start_from,
             },
             parent_workspace_id,
+            workspace::ShownSetup::of(run_setup, setup_folder),
         ),
         ClientMessage::WorktreeRemove {
             request_id,
@@ -1194,6 +1204,8 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             parent_workspace_id,
             // A non-local host never reaches here: the hub relays or refuses it.
             host_id: _,
+            run_setup,
+            setup_folder,
         } => worktree_jobs::handle_start(
             state,
             request_id,
@@ -1206,6 +1218,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 start_from,
             },
             parent_workspace_id,
+            workspace::ShownSetup::of(run_setup, setup_folder),
         ),
         ClientMessage::WorktreeJobCancel { job_id } => {
             worktree_jobs::handle_cancel(&state.app, &job_id)
@@ -1247,6 +1260,12 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             project_id,
             commands,
         } => workspace::handle_project_commands(state, request_id, project_id, commands),
+        ClientMessage::ProjectSetup {
+            request_id,
+            project_id,
+            command,
+            for_agents,
+        } => workspace::handle_project_setup(state, request_id, project_id, command, for_agents),
         ClientMessage::ProjectRename {
             request_id,
             project_id,

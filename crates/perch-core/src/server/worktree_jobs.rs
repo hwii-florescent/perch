@@ -10,6 +10,9 @@
 //! same task then runs `worktree::discard_create`, so nothing a cancelled or
 //! failed job created is left behind. Registration of the finished checkout
 //! is not cancellable: once `git worktree add` succeeded the job completes.
+//! A job whose form showed the project's setup command (`runSetup`) then
+//! runs it once in the new checkout (`terminal::start_worktree_setup_with`) and
+//! stays as `done` with what came of it, until dismissed.
 //!
 //! A hub relays a remote host's jobs (`hub/workspace.rs`): `jobId`s are then
 //! host-qualified and each host's list is kept apart.
@@ -25,6 +28,8 @@ pub(super) struct JobEntry {
     params: CreateRequest,
     /// Nest the finished workspace under this one.
     parent: Option<String>,
+    /// The setup command and folder the create form showed, to run once the checkout is registered.
+    run_setup: Option<workspace::ShownSetup>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -48,7 +53,11 @@ pub(super) fn jobs_message(app: &AppState) -> ServerMessage {
 /// Checkouts running jobs are creating; worktree discovery leaves them alone.
 pub(super) fn busy_paths(app: &AppState) -> HashSet<String> {
     let jobs = app.worktree_jobs.lock().unwrap();
-    jobs.values().map(|entry| entry.job.path.clone()).collect()
+    // A `done` row only reports its setup: its checkout is made, not being made.
+    jobs.values()
+        .filter(|entry| entry.job.status != "done")
+        .map(|entry| entry.job.path.clone())
+        .collect()
 }
 
 fn publish(app: &AppState) {
@@ -73,6 +82,7 @@ pub(super) fn handle_start(
     request_id: String,
     mut params: CreateRequest,
     parent: Option<String>,
+    run_setup: Option<workspace::ShownSetup>,
 ) {
     let app = state.app.clone();
     let out_tx = state.out_tx.clone();
@@ -109,9 +119,12 @@ pub(super) fn handle_start(
             error: None,
             started_at: now_ms(),
             host_id: None,
+            setup: None,
         };
         {
             let mut jobs = app.worktree_jobs.lock().unwrap();
+            // A finished create's row at the same path gives way to the new one.
+            jobs.retain(|_, entry| !(entry.job.status == "done" && entry.job.path == plan.target));
             if jobs.values().any(|entry| entry.job.path == plan.target) {
                 drop(jobs);
                 let _ = out_tx.send(ServerMessage::WorktreeError {
@@ -128,6 +141,7 @@ pub(super) fn handle_start(
                     job: job.clone(),
                     params,
                     parent,
+                    run_setup,
                     cancel: None,
                 },
             );
@@ -172,10 +186,10 @@ pub(super) fn handle_retry(app: &AppState, job_id: &str) {
 pub(super) fn handle_dismiss(app: &AppState, job_id: &str) {
     let removed = {
         let mut jobs = app.worktree_jobs.lock().unwrap();
-        let failed = jobs
+        let ended = jobs
             .get(job_id)
-            .is_some_and(|entry| entry.job.status == "failed");
-        failed && jobs.remove(job_id).is_some()
+            .is_some_and(|entry| matches!(entry.job.status.as_str(), "failed" | "done"));
+        ended && jobs.remove(job_id).is_some()
     };
     if removed {
         publish(app);
@@ -192,13 +206,17 @@ async fn prepare(params: &CreateRequest) -> Result<CreatePlan, String> {
 /// the failed attempt, so it is prepared again.
 fn spawn_run(app: AppState, job_id: String, plan: Option<CreatePlan>) {
     let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
-    let (params, parent) = {
+    let (params, parent, run_setup) = {
         let mut jobs = app.worktree_jobs.lock().unwrap();
         let Some(entry) = jobs.get_mut(&job_id) else {
             return;
         };
         entry.cancel = Some(cancel_tx);
-        (entry.params.clone(), entry.parent.clone())
+        (
+            entry.params.clone(),
+            entry.parent.clone(),
+            entry.run_setup.clone(),
+        )
     };
     tokio::spawn(async move {
         let fail = |message: String| {
@@ -271,7 +289,22 @@ fn spawn_run(app: AppState, job_id: String, plan: Option<CreatePlan>) {
         match workspace::register_created(&app, &plan.primary, &plan.target, parent.as_deref())
             .await
         {
-            Ok(_) => remove(&app, &job_id),
+            Ok(workspace) => {
+                if run_setup.is_some() {
+                    update(&app, &job_id, |entry| {
+                        entry.job.phase = "Starting setup".to_string();
+                    });
+                }
+                match workspace::person_setup(&app, &workspace, run_setup).await {
+                    // Done, not retried: the row says what came of the setup until it is dismissed.
+                    Some(setup) => update(&app, &job_id, |entry| {
+                        entry.job.status = "done".to_string();
+                        entry.job.phase = "Created".to_string();
+                        entry.job.setup = Some(setup);
+                    }),
+                    None => remove(&app, &job_id),
+                }
+            }
             // The checkout is kept: a retry reuses it (`CreatePlan::reuse`).
             Err(error) => fail(error.to_string()),
         }

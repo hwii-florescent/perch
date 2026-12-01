@@ -33,6 +33,7 @@
 
 pub mod chat_feed;
 pub mod chat_files;
+pub mod chat_visuals;
 pub mod engines;
 pub mod perch;
 pub mod react_host;

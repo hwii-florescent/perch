@@ -275,6 +275,7 @@ fn main() {
     attachments(&mut rig, &scratch);
     picker(&mut rig, &scratch);
     message_pictures(&mut rig);
+    chat_visuals(&mut rig);
     composer_grows(&mut rig);
     wide_picture_chip(&mut rig);
     add_menu_one_active_row(&mut rig);
@@ -822,6 +823,97 @@ fn message_pictures(rig: &mut Rig) {
         "both messages are still drawn"
     );
     println!("chat message pictures: ok");
+}
+
+/// Reads a visual's bytes as the core would serve them, and remembers every read: of a visual, by id, and of any file.
+struct Visuals {
+    svg: Vec<u8>,
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl perch_native::files::media::Fetch for Visuals {
+    fn fetch(&self, _: &str, path: &str, _: u64) -> anyhow::Result<Vec<u8>> {
+        self.seen.lock().unwrap().push(format!("file {path}"));
+        anyhow::bail!("not a visual")
+    }
+    fn fetch_visual(&self, id: &str, _: u64) -> anyhow::Result<Vec<u8>> {
+        self.seen.lock().unwrap().push(format!("visual {id}"));
+        Ok(self.svg.clone())
+    }
+}
+
+/// A picture an agent showed (`perch show`) is drawn after the block it names, from the core's copy (`visual?id=`) and
+/// nothing else: an SVG's script does not run and the web picture it names is never asked for. A kind the chat does
+/// not know is a quiet row. The decoded picture is let go when the chat is.
+fn chat_visuals(rig: &mut Rig) {
+    // Where the SVG's own picture would be fetched from, if anything fetched it.
+    let watch = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    watch.set_nonblocking(true).unwrap();
+    // And a picture on this computer drawn over the chart, if the renderer read the files an SVG names.
+    let red = std::env::temp_dir().join(format!("perch-chat-visual-{}.png", std::process::id()));
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+        .save(&red)
+        .unwrap();
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150"><script>document.title="ran"</script><image href="http://127.0.0.1:{}/x.png" width="300" height="150"/><rect width="300" height="150" fill="rgb(20,160,40)"/><image href="{}" width="300" height="150"/></svg>"#,
+        watch.local_addr().unwrap().port(),
+        red.display()
+    );
+    let visuals = Arc::new(Visuals {
+        svg: svg.into_bytes(),
+        seen: Default::default(),
+    });
+    rig.cx
+        .update(|cx| cx.global::<WindowMods>().perch.set_fetch(visuals.clone()));
+    let mut snapshot = transcript("");
+    snapshot["transcript"]["visuals"] = json!([
+        {"id": "v1", "after": "r0", "kind": "svg", "title": "Latency by region", "width": 300, "height": 150},
+        {"id": "v2", "after": "a0", "kind": "html", "title": "A later kind"}]);
+    rig.feed(snapshot);
+    assert_eq!(
+        rig.error(),
+        None,
+        "a visual draws within the chat's budgets"
+    );
+    assert_eq!(rig.count("chat-visual-open"), 1, "the known kind is drawn");
+    assert_eq!(
+        rig.count("chat-visual-unknown"),
+        1,
+        "the unknown kind is a quiet row"
+    );
+    assert!(
+        perch_native::mods::chat_visuals::is_ready("v1"),
+        "the picture was fetched and decoded"
+    );
+    let picture = rig.find("chat-visual-open").unwrap().bounds;
+    assert_eq!(
+        rig.pixel(picture.center()),
+        [20, 160, 40],
+        "the SVG is drawn in its box, with no file it names read"
+    );
+    let _ = std::fs::remove_file(&red);
+    rig.shot("after-chat-visual");
+    assert_eq!(
+        visuals.seen.lock().unwrap().clone(),
+        ["visual v1"],
+        "only the core's copy was read, once"
+    );
+    assert!(
+        matches!(watch.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "the SVG's web picture was never fetched"
+    );
+
+    // The chat goes (Terminal): the decoded picture goes with it.
+    rig.show(state("cli"));
+    assert_eq!(rig.count("chat-visual-open"), 0);
+    assert_eq!(
+        perch_native::mods::chat_visuals::ready_count(),
+        0,
+        "unmounting let the picture go"
+    );
+    rig.show(state("ui"));
+    rig.feed(transcript(""));
+    println!("chat visuals: ok");
 }
 
 /// An asker that stages uploads and accepts prompts, for the composer tests below; every prompt it sees is returned.

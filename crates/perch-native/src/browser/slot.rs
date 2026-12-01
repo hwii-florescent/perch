@@ -188,13 +188,19 @@ pub fn page_slot(pages: &Shared, key: &str, cover: bool, look: Look) -> AnyEleme
     slot.into_any_element()
 }
 
-/// Painted after every slot of the window: the views follow what was drawn, once GPUI's paint is over.
+/// Painted after every slot of the window: the views follow what was drawn, once GPUI's paint is over. A page shown
+/// or hidden draws the window once more, so what it reports to the core (`browser.pages`, read as a frame starts)
+/// catches up.
 pub fn reconcile(pages: &Shared, cover: bool, zoom: f64) -> AnyElement {
     let pages = pages.clone();
     canvas(
         |_, _, _| (),
         move |_, _, _: &mut Window, cx: &mut App| {
-            cx.defer(move |_| pages.borrow_mut().end_frame(cover, zoom));
+            cx.defer(move |cx| {
+                if pages.borrow_mut().end_frame(cover, zoom) {
+                    cx.refresh_windows();
+                }
+            });
         },
     )
     .absolute()

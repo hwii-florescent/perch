@@ -26,3 +26,6 @@ e2e/artifacts-native-ui/
 e2e/artifacts-native-review/
 e2e/artifacts-native-composer/
 e2e/artifacts-native-parity/
+
+# gpui-kit is its own Cargo workspace; building inside it writes a lock the root workspace does not use.
+vendor/gpui-kit/Cargo.lock

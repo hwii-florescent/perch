@@ -86,6 +86,7 @@ mod agents;
 mod attention;
 mod bot_engine;
 mod bots;
+mod browser_agent;
 mod browser_history;
 mod browser_suggest;
 mod context_bridge;
@@ -105,6 +106,7 @@ mod surfaces;
 mod terminal;
 mod terminal_read;
 mod uploads;
+mod visuals;
 #[cfg(test)]
 use terminal::claude_conversation_exists_in;
 mod inbound;
@@ -312,6 +314,9 @@ struct AppState {
     /// What the person's pages said about loading mods, per viewer and copy, and their answers to
     /// `perch mod do/dom` (`mods::ModDiagnostics`).
     mod_diagnostics: Arc<Mutex<mods::ModDiagnostics>>,
+    /// The browser pages each window reports and the agent commands waiting on a window
+    /// (`browser_agent::Registry`, capability `browser.agent.v1`).
+    browser_agent: Arc<browser_agent::Registry>,
     /// Local session ids that finished a turn while unviewed (herdr's `done`
     /// state). Cleared the moment any connection views the session again.
     unseen_sessions: Arc<Mutex<HashSet<String>>>,
@@ -647,6 +652,7 @@ pub async fn run(
         running_sessions,
         session_viewers: Arc::new(Mutex::new(HashMap::new())),
         mod_diagnostics: Arc::new(Mutex::new(mods::ModDiagnostics::default())),
+        browser_agent: Arc::new(browser_agent::Registry::default()),
         unseen_sessions: Arc::new(Mutex::new(HashSet::new())),
         blocked_sessions: Arc::new(Mutex::new(HashSet::new())),
         stale_sessions: Arc::new(Mutex::new(HashSet::new())),
@@ -1044,6 +1050,11 @@ pub async fn run(
             post(agent_open::open).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
+            &format!("{base_path}agent/show"),
+            post(visuals::show).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(&format!("{base_path}visual"), get(visuals::serve))
+        .route(
             &format!("{base_path}agent/mod/do"),
             post(agent::mod_do).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
@@ -1072,6 +1083,10 @@ pub async fn run(
         .route(
             &format!("{base_path}terminal/read"),
             post(terminal_read::person_read).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/browser"),
+            post(agent::browser).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             &format!("{base_path}agent/terminal/read"),
@@ -2418,6 +2433,9 @@ struct ConnState {
     /// This connection asked for bots (`bots.list`), so it is sent `bots.changed`; an older client
     /// that never did is sent no message it does not know (capability `bots.v1`).
     bots_subscribed: Arc<std::sync::atomic::AtomicBool>,
+    /// This connection reported its browser pages (`browser.pages`), so it is sent `browser.activity`;
+    /// an older client never did and is sent nothing new (capability `browser.agent.v1`).
+    browser_subscribed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2429,6 +2447,16 @@ struct ConnCountGuard(Arc<std::sync::atomic::AtomicUsize>);
 impl Drop for ConnCountGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Broadcasts only some connections asked for: `bots.changed` to one that subscribed to bots, `browser.activity` to a
+/// window that reports browser pages (`browser.pages`).
+fn held_back(msg: &ServerMessage, bots_subscribed: bool, browser_subscribed: bool) -> bool {
+    match msg {
+        ServerMessage::BotsChanged {} => !bots_subscribed,
+        ServerMessage::BrowserActivity { .. } => !browser_subscribed,
+        _ => false,
     }
 }
 
@@ -2599,6 +2627,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         mod_formats: Mutex::new(Vec::new()),
         run_asks: Mutex::new(Default::default()),
         bots_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        browser_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     // Subscribed before the snapshots below are read: a change made between the
@@ -2760,6 +2789,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     // session.list / session.updated, relayed chat frames, …) to this connection.
     let hub_out_tx = state.out_tx.clone();
     let hub_bots = state.bots_subscribed.clone();
+    let hub_browser = state.browser_subscribed.clone();
     let hub_app = app.clone();
     let hub_conn_id = conn_id.clone();
     let hub_task = tokio::spawn(async move {
@@ -2784,8 +2814,11 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                         })
                     };
                     if !forward
-                        || (matches!(&*msg, ServerMessage::BotsChanged {})
-                            && !hub_bots.load(std::sync::atomic::Ordering::Relaxed))
+                        || held_back(
+                            &msg,
+                            hub_bots.load(std::sync::atomic::Ordering::Relaxed),
+                            hub_browser.load(std::sync::atomic::Ordering::Relaxed),
+                        )
                     {
                         continue;
                     }
@@ -2867,6 +2900,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         .lock()
         .unwrap()
         .drop_viewer(&state.conn_id);
+    browser_agent::forget(&state.app, &state.conn_id);
     state
         .app
         .workspace_terminals
@@ -2956,6 +2990,9 @@ fn foundation_capabilities() -> Vec<String> {
         // A cancelled Run question is dropped (`workspace.run.cancel`).
         "workspace.run.cancel.v2",
         "project.commands.v1",
+        // A project's worktree setup command (`project.setup`), run in a new checkout's own Run
+        // terminal when its create form showed it (`runSetup`), or for `perch spawn --worktree`.
+        "project.setup.v1",
         "terminal.sharedInput",
         "upload.scp.v1",
         "usage.alert.v1",
@@ -2968,6 +3005,8 @@ fn foundation_capabilities() -> Vec<String> {
         "attention.v1",
         "browser.history.v1",
         "browser.suggest.v1",
+        // `/agent/browser`, `browser.pages`, `browser.command`, `browser.result` and `browser.activity`.
+        crate::browser_agent::CAPABILITY,
         "instructions.v1",
         "memory.v1",
         "memory.off.v1",
@@ -2986,6 +3025,8 @@ fn foundation_capabilities() -> Vec<String> {
         "bots.v1",
         "bots.home.v1",
         "storage.v1",
+        // `perch show`: transcripts list `visuals`, served by `GET visual?id=`.
+        "chat.visuals.v1",
         "fs.tree",
         "fs.search",
         "fs.search.recent.v1",

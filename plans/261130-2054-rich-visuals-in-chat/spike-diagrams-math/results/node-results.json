@@ -1,0 +1,298 @@
+{
+  "pele": {
+    "load_ms": 14.351083999999998,
+    "first_call_ms": 7.365416,
+    "rows": [
+      {
+        "id": "01-flowchart",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.7503339999999952,
+        "svg_bytes": 7701
+      },
+      {
+        "id": "02-sequence",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.16249999999999432,
+        "svg_bytes": 7057
+      },
+      {
+        "id": "03-class",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.25941600000000165,
+        "svg_bytes": 6097
+      },
+      {
+        "id": "04-state",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.4636250000000004,
+        "svg_bytes": 5460
+      },
+      {
+        "id": "05-er",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.2890829999999909,
+        "svg_bytes": 7205
+      },
+      {
+        "id": "06-gantt",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.12108299999999872,
+        "svg_bytes": 3670
+      },
+      {
+        "id": "07-pie",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.0589170000000081,
+        "svg_bytes": 2607
+      },
+      {
+        "id": "08-mindmap",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.11087500000000716,
+        "svg_bytes": 5404
+      },
+      {
+        "id": "09-gitgraph",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.1064580000000035,
+        "svg_bytes": 5422
+      },
+      {
+        "id": "10-flowchart-large",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.2242909999999938,
+        "svg_bytes": 9723
+      },
+      {
+        "id": "hostile-init",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.08912500000000989,
+        "svg_bytes": 1524
+      },
+      {
+        "id": "hostile-labels",
+        "ok": false,
+        "error": "Parse error on line 3:\n    B --> C[<a href='javascript:alert(3)'>link</a>]\n-------------------------------------^\nExpecting 'SQE', 'UNICODE_TEXT', 'TEXT', 'TAGS"
+      },
+      {
+        "id": "hostile-quoted",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.1906670000000048,
+        "svg_bytes": 3542
+      },
+      {
+        "id": "hostile-style",
+        "ok": false,
+        "error": "Parse error on line 3:\n    style A fill:url(https://example.com/x.svg#p)\n--------------------^\nExpecting 'SEMI', 'NEWLINE', 'EOF', got 'PS'"
+      }
+    ]
+  },
+  "beautiful-mermaid": {
+    "load_ms": 65.184458,
+    "first_call_ms": 1.3213330000000099,
+    "rows": [
+      {
+        "id": "01-flowchart",
+        "ok": false,
+        "error": "Cannot set properties of undefined (setting 'stackTraceLimit')"
+      },
+      {
+        "id": "02-sequence",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.10370799999998326,
+        "svg_bytes": 8456
+      },
+      {
+        "id": "03-class",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "04-state",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "05-er",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "06-gantt",
+        "ok": false,
+        "error": "Invalid mermaid header: \"gantt\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "07-pie",
+        "ok": false,
+        "error": "Invalid mermaid header: \"pie title Where the time goes\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "08-mindmap",
+        "ok": false,
+        "error": "Invalid mermaid header: \"mindmap\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "09-gitgraph",
+        "ok": false,
+        "error": "Invalid mermaid header: \"gitGraph\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc."
+      },
+      {
+        "id": "10-flowchart-large",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-init",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-labels",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-quoted",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      },
+      {
+        "id": "hostile-style",
+        "ok": false,
+        "error": "Cc is not a constructor"
+      }
+    ]
+  },
+  "mathjax": {
+    "load_ms": 41.344041000000004,
+    "first_call_ms": 9.202416,
+    "rows": [
+      {
+        "id": "math-01",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.5220830000000092,
+        "svg_bytes": 6099
+      },
+      {
+        "id": "math-02",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.4784999999999968,
+        "svg_bytes": 7313
+      },
+      {
+        "id": "math-03",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.3186249999999973,
+        "svg_bytes": 7438
+      },
+      {
+        "id": "math-04",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 2.155375000000049,
+        "svg_bytes": 7378
+      },
+      {
+        "id": "math-05",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.659167000000025,
+        "svg_bytes": 6061
+      },
+      {
+        "id": "math-06",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.4848340000000348,
+        "svg_bytes": 10015
+      },
+      {
+        "id": "math-07",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.4652079999999614,
+        "svg_bytes": 9057
+      },
+      {
+        "id": "math-08",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.694833000000017,
+        "svg_bytes": 9426
+      },
+      {
+        "id": "math-09",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.261041999999975,
+        "svg_bytes": 9337
+      },
+      {
+        "id": "math-10",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.1663749999999595,
+        "svg_bytes": 5808
+      },
+      {
+        "id": "hostile-math-01",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.074292000000014,
+        "svg_bytes": 13777
+      },
+      {
+        "id": "hostile-math-02",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.1499999999999773,
+        "svg_bytes": 11752
+      },
+      {
+        "id": "hostile-math-03",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.2286250000000223,
+        "svg_bytes": 17780
+      },
+      {
+        "id": "hostile-math-04",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 1.211917000000028,
+        "svg_bytes": 20080
+      },
+      {
+        "id": "hostile-math-05",
+        "ok": false,
+        "error_picture": true,
+        "median_ms": 3.032541999999978,
+        "svg_bytes": 770
+      },
+      {
+        "id": "hostile-math-06",
+        "ok": true,
+        "error_picture": false,
+        "median_ms": 0.2546669999999267,
+        "svg_bytes": 487
+      }
+    ]
+  }
+}

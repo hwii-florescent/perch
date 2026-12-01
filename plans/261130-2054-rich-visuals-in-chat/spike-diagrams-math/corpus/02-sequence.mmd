@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant P as Person
+    participant N as Native client
+    participant C as perch-core
+    participant A as Agent CLI
+    P->>N: Sends a prompt
+    N->>C: agent.ui.send
+    C->>A: Writes to the PTY
+    A-->>C: Transcript lines
+    alt reply has a diagram
+        C->>C: Converts the fence to SVG
+        C-->>N: Message with an SVG part
+    else plain reply
+        C-->>N: Message
+    end
+    N-->>P: Draws the reply
+    Note over N,C: No script runs on either side

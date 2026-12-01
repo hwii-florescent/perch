@@ -251,6 +251,30 @@ Terminal-specific contracts:
   WebP or BMP up to 10 MiB, never SVG; 404 for anything else): it is a sent message's thumbnail in the
   Chat (`NativeUiMessage.attachments`, which the core fills only when Claude's own `[Image: source:]`
   row names a file there for every image of the prompt).
+- **Chat visuals** (`perch show`, capability `chat.visuals.v1`; `visuals.rs`, `db/visuals.rs`,
+  `server/visuals.rs`). `POST agent/show` takes an agent token for its own session, a local
+  Workspace only, and a path inside that Workspace or the run's notes folder after symlinks and `..`
+  resolve. The core reads the file once (walking down from that folder with no symlink followed at any
+  step, so a folder swapped for a link after the check reads nothing; a regular file, at most
+  10 MiB), sniffs its type from the bytes (a whole PNG, JPEG, GIF or WebP of at most 16 megapixels, or a
+  well-formed SVG document of at most 2 MiB in the SVG namespace whose every `href` is `#`,
+  `data:` or http(s), with no internal DOCTYPE subset), and keeps a 0600 copy beside the database
+  (`<db dir>/visuals/<session>/<id>`, its SHA-256 in table `chat_visuals`); a later change to the
+  source changes nothing shown. A title is plain text, at most 120 characters, control and
+  bidirectional characters written out. A session keeps at most 100 visuals and 200 MiB; past
+  that `perch show` is refused. Each visual is anchored to the block of its agent's own conversation that was live when it
+  was shown (the running Run, waiting up to 1.5 s for the observer to see it, else the last block), refused
+  if the session was deleted meanwhile, and listed in `NativeUiTranscript.visuals`; an
+  anchor no longer in a truncated snapshot is left out. One shown while the chat had no snapshot is anchored, and
+  kept, at its first snapshot that holds the run whose `perch show` names its file or title (only the conversation
+  that ran it does); until then it is drawn at the end. `GET visual?id=` (a person's token, never an
+  agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
+  CSP, `nosniff`, same-origin CORP, `no-store`). Deleting the session deletes its rows and copies;
+  nothing else expires them. `visuals` goes to every viewer as an optional field: clients do not
+  advertise capabilities to the core, and an older one ignores it. The hub leaves a remote core's
+  `visuals` out of the snapshots it passes on: their copies are served only by that core. The native client draws an SVG
+  (a visual, or a file in the Files viewer) through `files::media::sealed_svg`: usvg reading no
+  file or URL the SVG names, only inline raster `data:` pictures.
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support
@@ -261,6 +285,26 @@ Terminal-specific contracts:
 - Preserve xterm's native input (including kitty keyboard); do not guess or
   re-encode keystrokes. Shortcuts belong in `keybinds.ts::SHORTCUTS`, not
   scattered handlers; plain Ctrl letters must still reach the PTY.
+- **Run, and a project's worktree setup command.** Run (`workspace.run.v2`, `server/terminal.rs`
+  `handle_workspace_run`) starts a NEW owned terminal `run-<requestId>` whose program is one argument of a wrapper
+  shell that re-checks the folder's device and inode (`agent_runtime::run_launch`); the request id is a durable
+  one-shot admission (`workspace_runs`), and an unknown outcome is reported, never retried. `start_owned_run` is
+  that path, shared by Run and setup. A project's setup command is the person's: saved only by `project.setup` into
+  `settings.worktreeSetup {command, forAgents}` (`project.setup.v1`, local projects only), never read from the
+  repository. After `workspace::register_created` (`worktree.create`, `worktree.job.start` and
+  `perch spawn --worktree` all pass there), `start_worktree_setup_with` runs it once per checkout: its admission is
+  named by the workspace and the checkout folder's device and inode, so a retried create or spawn finds it and runs
+  nothing, and the setting is read, checked and claimed in one hold of the foundation lock. For a person's create it
+  runs only when the form sent `runSetup` equal to the saved command and `setupFolder` naming the checkout's folder
+  (the form showed it ticked, with the computer and the folder; a checkout the server put elsewhere, as a taken name
+  gets `-2`, runs none and the answer says where it went); for an agent's checkout only when `forAgents` is on
+  (off by default); never on a remote workspace. Its outcome (`started`, `skipped` or `unknown`, with the terminal or the reason) is
+  `worktree.done.setup`, a `done` background job's `setup` and the spawn answer's `setup`. A sub-session starts at
+  once: its setup is admitted first (its first message names the command), the child is launched, and only then does
+  the setup terminal open. As in every Run tab, the wrapper hands the terminal to a login shell in the folder once
+  the command ends, so the tab stays running until the person closes it.
+  On the native client only the worktree menu's own copies may ask `project.setup` or a create with `runSetup`
+  (`mods/perch.rs` `runs_setup`), as no mod asks `workspace.run`.
 
 ## Resources, drafts and lifecycle
 
@@ -468,7 +512,7 @@ a non-loopback Host are remote even from a loopback socket. Real Tailscale Serve
 has not been verified. See `server/phone_access.rs`.
 
 **Nobody is tokenless, loopback included** (`local_ui.rs`, `server::authorize_request`; slice 3a).
-Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`) needs a paired device's
+Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`) needs a paired device's
 token or the core's own **local UI token**, accepted only from this machine (loopback peer,
 loopback Host, no proxy header, no foreign `Origin`); `/agent/*` needs an agent token and nothing
 else. `/pair` stays open by design, and the static app shell stays public so a phone can load the
@@ -500,7 +544,7 @@ is a third way in. The core dials out to a user-deployed Worker and serves each
 phone as an end-to-end sealed session (key in the link fragment, AES-256-GCM,
 nonces and counters bound into every frame). Tunnelled requests reach the same
 router and `/ws` marked `x-perch-relay`, so they are remote and need a paired
-token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`,
+token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`,
 `mods/package` and `mods/data` are carried (exact match, `ROUTES` in
 `relay/host.rs` and `relay/transport.ts`). The relay's address is the `relayUrl` setting, changed only from
 the computer itself. `relay.json` beside `devices.json` holds its identity.
@@ -1000,6 +1044,22 @@ another session or a non-existent one is `not one of your sub-sessions`, a sub-s
 child whose bridge Perch cannot reach (not connected, or after a core restart) says so instead of guessing. It
 changes nothing and is not counted against any limit. The text is the child's own account of its work: the CLI
 says so and that it is not checked.
+
+**Reading browser pages** (`browser_agent.rs` rules, `browser_agent_page.js` page script, `server/browser_agent.rs`
+registry and route `/agent/browser`, `perch browser tabs|snapshot|text|shot`; capability `browser.agent.v1`;
+[DECISIONS](DECISIONS.md) 2026-11-30). A native window reports its live pages (`browser.pages`, whole on every
+change and again on reconnect, only to a core that advertises the capability); the core names each page by a short
+id derived from its key and lists and targets only the calling agent's Workspace. A command goes to one connection
+(`browser.command`: the view on screen, else the latest focused), is answered through a oneshot channel
+(`browser.result`), and after 10 s is `unconfirmed` and never resent. The window runs the core's script in the
+isolated content world `perch-agent`, which the page can neither see nor call; a page with no live view answers
+`page_not_shown` and no view is made for it. The script never reads cookies, storage or secret fields' values, and
+the core drops them again. Output is capped (snapshot 256 KiB, text 64 KiB) and refused rather than cut, links are
+redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
+Until consent lands, only loopback pages are read, and a picture that would show a frame the page cannot read
+(another origin) is refused too; both answer `needs_consent`. A picture that would show a typed card,
+one-time-code or shown password field answers `secret_field`. Each command is broadcast to
+viewers as `browser.activity`.
 
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the

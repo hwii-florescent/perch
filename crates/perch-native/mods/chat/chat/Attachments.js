@@ -2,7 +2,7 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { CloseIcon, useAttachmentPreview } from "@perch/sdk";
+import { ChatVisual, CloseIcon, useAttachmentPreview } from "@perch/sdk";
 /** An object URL that lives exactly as long as the component using it (created and revoked in one effect, so a
  * remount or a double effect run never leaves a revoked URL behind). */
 function useObjectUrl(file) {
@@ -14,8 +14,8 @@ function useObjectUrl(file) {
     }, [file]);
     return url;
 }
-/** The picture full size over the page. Escape, a click anywhere or Close dismisses it. */
-function Lightbox({ url, name, onClose }) {
+/** The picture full size over the page (`url`, or `children` drawing it). Escape, a click anywhere or Close dismisses it. */
+function Lightbox({ url, name, onClose, children }) {
     useEffect(() => {
         const onKey = (event) => { if (event.key === "Escape") {
             event.stopPropagation();
@@ -32,11 +32,11 @@ function Lightbox({ url, name, onClose }) {
         "data-testid": "native-cli-image-preview",
         onClick: onClose,
         children: [
-            url && _jsx("img", {
+            children ?? (url && _jsx("img", {
                 src: url,
                 alt: name,
                 className: "max-h-full max-w-full rounded-ui object-contain shadow-[0_8px_32px_rgba(0,0,0,0.5)]"
-            }),
+            })),
             _jsx("button", {
                 type: "button",
                 className: "absolute top-4 right-4 flex size-8 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-fg [border:0] hover:bg-surface-0",
@@ -163,5 +163,74 @@ export function Attachments({ items, onRemove }) {
                     })
                 ]
             }, item.id))
+    });
+}
+/** The kinds this chat draws; any other is a quiet row, so a later kind needs no new capability. */
+const VISUAL_KINDS = new Set(["picture", "svg"]);
+/** The largest box a visual takes in the transcript, in CSS pixels. */
+const VISUAL_BOX = { width: 480, height: 360 };
+/** `visual`'s box in the transcript: its own size scaled down (never up) to fit `VISUAL_BOX`, or 4:3 without one. */
+export function visualBox({ width, height }) {
+    if (!width || !height)
+        return { width: 320, height: 240 };
+    const scale = Math.min(1, VISUAL_BOX.width / width, VISUAL_BOX.height / height);
+    return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+/** A picture an agent showed (`perch show`), after the step that showed it: bounded, its title beneath, and a press opens
+ * it full size; `openSource` opens the Workspace file it was shown from, when it was one. A kind this chat does not
+ * know is a quiet row. */
+export function VisualRow({ visual, openSource }) {
+    const [open, setOpen] = useState(false);
+    if (!VISUAL_KINDS.has(visual.kind)) {
+        return _jsx("div", {
+            className: "flex min-h-6 items-center px-1 text-[12px] text-subtext-0",
+            role: "note",
+            title: visual.title,
+            "data-testid": "chat-visual-unknown",
+            children: "This app cannot show this visual."
+        });
+    }
+    const box = visualBox(visual);
+    return _jsxs("div", {
+        className: "flex max-w-full flex-col items-start gap-1 py-1",
+        "data-testid": "chat-visual",
+        children: [
+            _jsx("button", {
+                type: "button",
+                className: "flex max-w-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]",
+                style: { width: box.width, height: box.height },
+                title: `${visual.title}, click to enlarge`,
+                "aria-label": `Enlarge ${visual.title}`,
+                "data-testid": "chat-visual-open",
+                onClick: () => setOpen(true),
+                children: _jsx(ChatVisual, { visual: visual })
+            }),
+            _jsxs("div", {
+                className: "flex max-w-full items-center gap-2 px-1 text-[12px] text-subtext-0",
+                children: [
+                    _jsx("span", {
+                        className: "min-w-0 truncate",
+                        title: visual.path ?? visual.title,
+                        children: visual.title
+                    }),
+                    visual.path && openSource && _jsx("button", {
+                        type: "button",
+                        className: "shrink-0 cursor-pointer bg-transparent p-0 text-subtext-0 underline-offset-2 [border:0] hover:text-text hover:underline",
+                        title: `Open ${visual.path}`,
+                        "data-testid": "chat-visual-source",
+                        onClick: () => openSource(visual.path),
+                        children: "Open file"
+                    })
+                ]
+            }),
+            open && _jsx(Lightbox, {
+                name: visual.title,
+                onClose: () => setOpen(false),
+                children: _jsx(ChatVisual, {
+                    visual: visual,
+                    full: true
+                })
+            })
+        ]
     });
 }

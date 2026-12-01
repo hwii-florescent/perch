@@ -2,7 +2,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { keepListed, longPress, NO_SELECTION, RowMenu, selectRows, StateBadge } from "./parts";
+const ran = vi.hoisted(() => [] as [string, unknown][]);
+vi.mock("@perch/sdk", async (original) => ({ ...(await original<object>()), runCommand: (id: string, args: unknown) => { ran.push([id, args]); return true; } }));
+const { keepListed, longPress, NO_SELECTION, RowMenu, selectRows, StateBadge, WorktreeJobRows } = await import("./parts");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it("a sub-session's state is a dot in the pill's colour with the word as its label, and needs you is a mark of its own", () => {
@@ -105,4 +107,27 @@ it("selecting rows: ⌘ toggles, ⇧ takes the run from the anchor either way, a
   expect(keepListed(state, order)).toBe(state);
   // ⇧ after the anchor left the list toggles instead of running from a row that is gone.
   expect(selectRows(state, "a", { shift: true }, ["a", "b", "c"])).toEqual({ ids: ["b", "a"], anchor: "a" });
+});
+
+it("a made worktree whose setup ran names its terminal until dismissed; one whose setup did not run says why", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const job = (branch: string, setup: object) => ({ id: `j-${branch}`, branch, path: `/wt/${branch}`, status: "done" as const, phase: "Created", setup });
+  act(() => root.render(<WorktreeJobRows jobs={[
+    job("ran", { state: "started", sessionId: "run-1" }),
+    job("skip", { state: "skipped", reason: "The setup command changed after the form opened. Nothing ran." }),
+  ] as never} />));
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  expect(q("worktree-job-phase-ran")!.textContent).toBe("Created; setup started");
+  expect(q("worktree-job-error-ran")).toBeNull();
+  expect(q("worktree-job-retry-ran")).toBeNull();
+  q("worktree-job-open-ran")!.click();
+  q("worktree-job-dismiss-ran")!.click();
+  expect(ran).toEqual([["session.open", { id: "run-1" }], ["worktree.dismiss", { id: "j-ran" }]]);
+  expect(q("worktree-job-phase-skip")!.textContent).toBe("Created; setup did not run");
+  expect(q("worktree-job-error-skip")!.textContent).toBe("The setup command changed after the form opened. Nothing ran.");
+  expect(q("worktree-job-open-skip")).toBeNull();
+  act(() => root.unmount());
+  host.remove();
 });
