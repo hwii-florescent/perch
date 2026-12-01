@@ -382,15 +382,8 @@ pub fn redact_url(url: &str) -> String {
     };
     let mut out = format!("{scheme}://{}{path}", host_port(authority));
     if let Some(query) = query {
-        let pairs: Vec<String> = query
-            .split('&')
-            .map(|pair| match pair.split_once('=') {
-                Some((key, _)) if secret_key(key) => format!("{key}=REDACTED"),
-                _ => pair.to_string(),
-            })
-            .collect();
         out.push('?');
-        out += &pairs.join("&");
+        out += &redact_pairs(query);
     }
     if out.chars().count() > URL_MAX {
         out = out.chars().take(URL_MAX - 1).collect::<String>() + "…";
@@ -398,9 +391,56 @@ pub fn redact_url(url: &str) -> String {
     out.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// `text` with every http(s) address in it redacted as [`redact_url`] does: a page may show an address as words
-/// (a link's label, a callback printed for debugging), and a secret in it is still a secret.
+/// `key=value` pairs joined by `&` with the value of every secret key replaced by `REDACTED`.
+fn redact_pairs(pairs: &str) -> String {
+    pairs
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((key, _)) if secret_key(key) => format!("{key}=REDACTED"),
+            _ => pair.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Where an address in text ends.
+fn ends_address(c: char) -> bool {
+    c.is_whitespace() || "\"'<>`".contains(c)
+}
+
+/// One word of text that is no absolute address: a path or a query alone (`/cb?code=…#…`, `?sid=…`) loses its
+/// fragment and its secret query values, as an address does in [`redact_url`]; any other word only the values of
+/// secret keys after its first `?` or `#` (`callback?code=…`, `#access_token=…`).
+fn redact_relative(word: &str) -> String {
+    let Some(at) = word.find(['?', '#']) else {
+        return word.to_string();
+    };
+    let (head, rest) = word.split_at(at);
+    let bare = head.trim_start_matches(['(', '[', '{']);
+    if (bare.is_empty() && rest.starts_with('?'))
+        || ["/", "./", "../"].iter().any(|p| bare.starts_with(p))
+    {
+        let query = rest.split('#').next().unwrap_or_default();
+        return match query.strip_prefix('?') {
+            Some(query) => format!("{head}?{}", redact_pairs(query)),
+            None => head.to_string(),
+        };
+    }
+    format!("{head}{}{}", &rest[..1], redact_pairs(&rest[1..]))
+}
+
+/// `text` with every address in it redacted as [`redact_url`] does: a page may show an address as words (a link's
+/// label, a callback or a request target printed for debugging, `GET /cb?code=…`), and a secret in it is still a
+/// secret. A relative one is redacted as [`redact_relative`] says.
 pub fn redact_urls_in(text: &str) -> String {
+    let relative = |text: &str| -> String {
+        text.split_inclusive(ends_address)
+            .map(|piece| {
+                let word = piece.trim_end_matches(ends_address);
+                redact_relative(word) + &piece[word.len()..]
+            })
+            .collect()
+    };
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -411,13 +451,13 @@ pub fn redact_urls_in(text: &str) -> String {
     {
         let start = at + found;
         let end = text[start..]
-            .find(|c: char| c.is_whitespace() || "\"'<>`".contains(c))
+            .find(ends_address)
             .map_or(text.len(), |length| start + length);
-        out += &text[at..start];
+        out += &relative(&text[at..start]);
         out += &redact_url(&text[start..end]);
         at = end;
     }
-    out + &text[at..]
+    out + &relative(&text[at..])
 }
 
 /// Whether a field's value is never shown: password and hidden inputs, card fields, one-time codes and password
@@ -466,6 +506,10 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
             "the page has no view: it is read only once the person has shown it (Perch never opens a hidden one)",
         ),
         "no_page" => Refusal::new("no_page", "that window no longer has the page"),
+        "page_changed" => Refusal::new(
+            "page_changed",
+            "the page changed while WebKit made the picture or PDF (another site's frame or a secret field came or went), so nothing was saved: try again",
+        ),
         "not_on_screen" => Refusal::new(
             "not_on_screen",
             "the page is not on screen: a picture or PDF is made only of a page the person can see",
@@ -989,6 +1033,36 @@ pub fn tabs(pages: &[Listed], as_json: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_addresses_in_text_lose_fragments_and_secret_values() {
+        let table = [
+            (
+                "GET /callback?code=example&page=2#fragment 302",
+                "GET /callback?code=REDACTED&page=2 302",
+            ),
+            (
+                r#"{"url":"/api?token=abc"} ./x?sid=1#f ../y#f ?state=s //cdn.test/f?sig=1"#,
+                r#"{"url":"/api?token=REDACTED"} ./x?sid=REDACTED ../y ?state=REDACTED //cdn.test/f?sig=REDACTED"#,
+            ),
+            (
+                "back to callback?code=abc, hash #access_token=t0k&expires_in=60",
+                "back to callback?code=REDACTED hash #access_token=REDACTED&expires_in=60",
+            ),
+            (
+                "at http://localhost:3000/a?token=x then /b?token=y",
+                "at http://localhost:3000/a?token=REDACTED then /b?token=REDACTED",
+            ),
+            // Words that only look like one keep their text.
+            (
+                "C# issue #123, what? /docs?page=2 and a=b",
+                "C# issue #123, what? /docs?page=2 and a=b",
+            ),
+        ];
+        for (text, redacted) in table {
+            assert_eq!(redact_urls_in(text), redacted, "{text}");
+        }
+    }
 
     #[test]
     fn urls_lose_fragments_user_info_and_secret_values() {

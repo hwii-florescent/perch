@@ -3715,6 +3715,9 @@ export interface BrowserPageReport {
 export interface BrowserPagesMessage {
   type: "browser.pages";
   pages?: BrowserPageReport[];
+  /** What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and makes
+   * PDFs). An older window says none and is sent no `console`, `network` or `pdf`. */
+  capabilities?: string[];
 }
 
 /** The window's answer to `browser.command`: the page script's answer (`value`) or a refusal code (`error`). */

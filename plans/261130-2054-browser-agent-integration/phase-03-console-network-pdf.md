@@ -78,7 +78,13 @@ person can open Safari's Web Inspector on a page.
 - **Deferred.**
   - The Tauri client ignores the Web Inspector setting until phase 5.
   - With Web Inspector on, logged messages show the hook as their source.
-  - Relative addresses in console text (`/api?token=…`) are not redacted.
-  - Frames in closed shadow roots are not counted (phase 1).
+  - Frames and secret fields in closed shadow roots are not counted (phase 1); browser phase 2 refuses pictures
+    and PDFs over them.
+- **Fixes after pi's post-merge review** (`plans/reports/review-261201-browser-p3-pi-retro.md`, 2026-12-01). A
+  picture or PDF counts other sites' frames and secret fields again once WebKit made it and answers `page_changed`
+  when either changed. Relative addresses in text (`GET /cb?code=…#…`, `#access_token=…`) are redacted. `console`,
+  `network` and `pdf` go only to a window whose `browser.pages` names `browser.capture.v1`. The rings count UTF-8
+  bytes. The hook tells an Error by `Error.isError` and reads only its own name and message, so logging a Proxy
+  runs none of its traps (a WebKit without `Error.isError` names an Error `[object]`). The probe checks each.
   - The memory probe was not run on this branch (`scripts/measure-native-memory.sh --build --apps native --states
     a,g,h`): it opens real windows.

@@ -437,7 +437,8 @@ Browser pages
     new snapshot. Names come from labels and text as a screen reader would read them, as Perch
     approximates it; trust refs, roles and states first.
   - Nothing reads cookies, storage, the clipboard or the value of a password, card or one-time-code
-    field ([secret]), and addresses lose their fragment and the values of secret query keys.
+    field ([secret]), and addresses, relative ones in text too, lose their fragment and the values
+    of secret query keys.
   - Output too large is refused, never cut: narrow it with --within, --depth or --interactive. A
     command the window did not answer within 10 seconds is unconfirmed and is not sent again.
   - console and network show what the page did since its document started, while the person had
@@ -447,7 +448,8 @@ Browser pages
     that could not load as failed. Console text is page content like the rest; a logged object is
     named only by its kind ([object], [array]), an error by its message. A PDF has no links (their
     addresses could hold secrets), but its text is the page's as shown, not redacted, as in a
-    picture; one that would show another site's frame or a typed secret field is refused.
+    picture; one that would show another site's frame or a typed secret field is refused, and a
+    picture or PDF whose page gained or lost one while it was made answers page_changed: try again.
 ";
 
 /// Showing results (topic `showing`).

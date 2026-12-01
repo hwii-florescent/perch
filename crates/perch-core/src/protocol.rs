@@ -1864,6 +1864,10 @@ pub enum ClientMessage {
     BrowserPages {
         #[serde(default)]
         pages: Vec<BrowserPageReport>,
+        /// What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and
+        /// makes PDFs). An older window says none and is sent no `console`, `network` or `pdf`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
     },
 
     /// The window's answer to `browser.command`: the page script's answer (`value`), or a refusal code

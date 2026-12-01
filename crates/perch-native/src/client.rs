@@ -886,9 +886,14 @@ impl Connection {
     }
 }
 
-/// The window's browser pages for the core (`browser.pages`, capability `browser.agent.v1`).
+/// The window's browser pages for the core (`browser.pages`, capability `browser.agent.v1`), and that it records them
+/// (`browser.capture.v1`).
 pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) -> Value {
-    json!({ "type": "browser.pages", "pages": pages })
+    json!({
+        "type": "browser.pages",
+        "pages": pages,
+        "capabilities": [perch_core::browser_agent::capture::CAPABILITY],
+    })
 }
 
 /// A page's answer to an agent's command (`browser.result`): the page script's JSON or picture, or a refusal code.
