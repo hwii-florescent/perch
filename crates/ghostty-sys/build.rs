@@ -160,6 +160,9 @@ fn main() {
     // Command Line Tools installed.
     let status = Command::new(&zig)
         .current_dir(&source)
+        // The patched copy sits under Perch's target/, so Ghostty's version check would read
+        // Perch's git (a Perch release tag fails it). Git stops above the copy: a dev version.
+        .env("GIT_CEILING_DIRECTORIES", source.parent().unwrap_or(&out))
         .args([
             "build",
             "-Demit-lib-vt",
