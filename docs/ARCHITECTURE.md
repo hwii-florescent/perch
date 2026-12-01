@@ -1080,7 +1080,7 @@ click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|wait`; capa
 with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait` needs a grant held by the
 agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` needs that grant and asks
 every time too, naming the file and the origin, and the file goes only to that origin. Without a grant the core holds
-a card for the run and target and sends it to every connection that watches consent (a window, never a phone); the
+a card for the run and target and sends it to every connection that watches consent (the signed app's window, below); the
 first answer wins and closes it everywhere, an unanswered card ends after 2 minutes (`not_answered`), and with no
 window to ask the verb answers `no_window_to_ask` at once. A waiting card counts as the session being blocked in the
 sidebar's By status view. Grants end when the run's token is revoked (a 2 s sweep of the identity table) and at once
@@ -1091,10 +1091,10 @@ given before a Stop never counts after it; `open` checks them again after its ca
 runs no command of those sessions still on its way (`stopped`) until the grants that answer it arrive: the core
 answers every Stop with the grants, behind each command it sent before, and checks every later one itself.
 An answer after a card's time is up grants nothing.
-The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. From the
-keyboard they are the shortcuts `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`, which the
-person binds; only their own key or the card's buttons answer (`run_key`): a mod's `run`, its screens' results and
-its notifications' actions reach `run_command`, which refuses them. An agent's `open` counts every page it opened
+The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. Only the card's
+own buttons answer a card; Stop is also the person's own key, `agent.consent.stop` (`run_key`, no default key), which
+a mod's `run`, its screens' results and its notifications' actions cannot reach (`run_command` refuses every
+`agent.consent.*`) ([DECISIONS](DECISIONS.md) 2026-12-01). An agent's `open` counts every page it opened
 until the person closes it, whether or not a window has made it yet. Actions go only to a window that says it `acts` (`browser.pages`); an
 older window only reads, and an action for its page answers `window_too_old`. Before acting the core asks the page
 `where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `mayHaveStarted: false`;
@@ -1122,20 +1122,24 @@ windows that act are told its address (one that reports later is told then), so 
 further `open` reuses the least recently used. `upload` reads the file through FileService inside the agent's
 Workspace (at most 5 MiB), and its card names the file's path there. Agent pages are never written to the window's
 saved state, so a client that restores it does not open them with the person's logins. On a page that is not local,
-a picture or PDF is refused (`hidden_content`) when an element that may hold a closed shadow root meets the area (a
-custom element without an open one, or a shown box none of whose children has a layout): what it shows cannot be
-checked for secrets or frames. What changed after an action is filtered by the run's grants at that moment.
+a picture or PDF in which an element that may hold a closed shadow root meets the area (a custom element without an
+open one, or a shown box none of whose children has a layout) cannot be checked for secrets or frames: it waits on a
+card for that site saying so, and reaches the agent only after an Allow, which covers that site's pictures and PDFs
+for the rest of the run (grant `pictures`, which reaches no page by itself). Local pages are pictured as before. What changed after an action is filtered by the run's grants at that moment.
 
-**Who may answer a card (threat model; open).** The core accepts an answer from any connection that holds the local
-UI token or a paired non-phone device's token and watches consent. A headless or native-started core keeps that token
-in the 0600 `core.json`, which an unsandboxed agent of the same user can read, so such an agent can connect as a
-window and allow its own card; so can one that reads `devices.json`, or one that posts real input (which is why the
-consent shortcuts have no default keys). Consent therefore holds against an agent that uses Perch as told (the CLI
-and its own agent token), against a page's text, and against other OS users and the network; it is not yet a boundary
-against an agent that deliberately reads the person's files. Closing that needs something such an agent cannot read
-or forge: a consent secret in the login Keychain that only the signed app may read, or the core checking the code
-signature of the process at the other end of a connection. Both rest on the app's signing identity, which is the
-owner's decision.
+**Who may answer a card** (`peer_signature.rs`, `server/agent_consent.rs`; [DECISIONS](DECISIONS.md) 2026-12-01). Only
+the signed Perch app: before a connection is shown a card or its Allow, Not now or Stop counts, the core finds the
+processes holding the connection's other end (`lsof`, loopback only) and checks each one's running code against the
+designated requirement of the app bundle the core runs from (`perch.app`: the app's identifier and signing identity;
+the bundled `perch` CLI and `perch-core` have identifiers of their own and do not pass). It checks once per
+connection and carries out its consent messages in order. Anything it cannot tell is a no: a core outside a signed
+bundle (a development build), a remote core reached through the hub or a tunnel, a phone, the web UI in a browser or
+the Tauri app (its page's requests come from WebKit's own process). A token alone, from `core.json` or
+`devices.json`, is not enough, so no agent answers its own card with a file it can read or a command it can run; nor
+can the signed app's test mode, whose scripted commands go through `run_command`. Same-user processes are still not
+a boundary Perch can fully enforce: one that rewrites the app bundle before the core starts, restarts the core with its
+own, or posts real input can get past it. After notarization a per-launch secret in the login Keychain that only Perch
+can read goes on top. The phone may answer cards later (DECISIONS 2026-12-01); today it does not.
 
 **Browser notes** (`browser_notes.rs` model and packet text, `db/browser_notes.rs`, `server/browser_notes.rs`; native
 `browser/design.rs` picker and `workspace/browser_notes.rs`; stock screen `browser-notes`; capabilities

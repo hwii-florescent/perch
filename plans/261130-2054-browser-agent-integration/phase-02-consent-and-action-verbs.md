@@ -98,9 +98,9 @@ reports what it changed.
   unless the person gave that page the keyboard since it last went without (a press, picking it; a scroll does not).
 - **Navigations run in the page script**, so the `--expect-url` and origin checks and going elsewhere are one step.
 - **Older windows** (`browser.pages` without `acts`) are sent no action and no agent page (`window_too_old`, `no_window`).
-- **Keyboard reach** of the card and bar is the shortcuts `agent.consent.allow`, `agent.consent.notNow` and
-  `agent.consent.stop`, unbound by default; a mod's `run` refuses them, and the palette does not list them (it is a
-  screen a mod can clone). The native app has no Tab traversal. **Open for the owner:** default keys for them.
+- **No keyboard shortcut answers a card** (DECISIONS 2026-12-01): only its own buttons. Stop is also the person's own
+  key, `agent.consent.stop`, unbound by default; a mod's `run` refuses it, and the palette does not list it (it is a
+  screen a mod can clone). The native app has no Tab traversal.
 - **`tabs` posts no activity:** it reads no page (titles only), and activity belongs to a page.
 - **A page that focuses something itself** after an agent's action gets the keyboard from WebKit; the key monitor
   sends the next key to the window instead (`keys::may_hold`; the WebKit probe proves it with in-process keys, also
@@ -114,27 +114,30 @@ reports what it changed.
 - **Stop against queued work:** the core counts each run's Stops and checks token, Stops and grants right before each
   send and after `open`'s card; a window refuses (`stopped`) a command for a session it saw stopped.
 - **`back` and `forward`** ask about the history entry they go to, which the window reads from WebKit (`no_history`).
-- **Closed shadow roots:** a picture or PDF of a page that is not local that may show one is refused (`hidden_content`).
+- **Closed shadow roots:** a picture or PDF of a page that is not local that may show one waits on a card for that site
+  saying Perch cannot check everything on it; an Allow covers that site's pictures for the run (grant `pictures`, which
+  reaches no page by itself). Local pages are pictured as before.
 - **Agent pages are not saved** in the window's state file, which an older client restores.
 - **A window's Stop holds commands** of those sessions only until the core's grants answer it: the core always answers
   a Stop with the grants, behind every command it sent before, so a session allowed again runs its first command.
 - **Origins are written as WebKit writes them** (no default port); an international host is given in its `xn--` form.
 - **A key to a secret field** through the agent's focus is refused on a page that is not local, except Tab.
-- **Consent answers come only from the person's key or the card's buttons** (`Workspace::run_key`); `run_command`,
-  which mods' screens and notifications reach, refuses `agent.consent.*`.
+- **Stop comes from the person's key or the bar's button** (`Workspace::run_key`); `run_command`, which mods' screens,
+  notifications and the signed app's test mode reach, refuses `agent.consent.*`.
 - **A click inside a label for a file field** is refused (`file_chooser`), and an upload path spelled through a
   symlinked directory is still inside its workspace.
 - **`open`'s limit** counts pages no window has made yet.
-- **Consent answers are reachable from disk (open):** `core.json` holds the local UI token, so an agent of the same
-  user can answer its own card. A Keychain secret for the signed app or a code-signature check of the peer would
-  close it; both need the owner (ARCHITECTURE, Who may answer a card).
+- **Only the signed Perch app answers a card** (`peer_signature.rs`): the core checks the code signature of the
+  processes at the other end of a connection against its own app bundle's designated requirement before it shows a
+  card or takes an answer or a Stop, so the token in `core.json` is not enough. A development build, a remote core
+  and the web or Tauri app answer nothing. `consent_signature` proves both sides with a real core in an ad hoc signed
+  bundle. Option A, a Keychain secret, comes after notarization (`ponytail` note in `peer_signature.rs`).
 - **`type` stops** (`navigated`, `mayHaveStarted: true`) when a key it typed moved the page or removed the field.
 - **A reused agent page** is announced at its new address to later windows only once the `goto` succeeded.
 - **The CLI waits 5 minutes** for a browser verb: a `goto` can ask twice.
-- **Default keys for the consent shortcuts are not set** (the owner's choice): a default chord for Allow would let
-  anything that posts real keys, as computer use will, answer its own card.
-- **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; mounting them and watching consent from the
-  web and the Tauri app is phase 5.
+- **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; the core shows cards only to the signed app,
+  so what the web and the Tauri app show is phase 5's.
+- **The phone answering cards** (DECISIONS 2026-12-01) is the phone's own phase; today a phone neither watches nor answers.
 - **Deferred:** a `viewport` verb; the live haiku and luna runs need a shown window, so they go back to the owner.
 
 ## Risks
