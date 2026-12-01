@@ -244,14 +244,13 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
         body.extend(extra.clone());
     }
     let (status, answer) = post(&core, route, &env.token, &body)?;
-    if status == 200 {
-        return Ok(answer);
-    }
-    // A core without `/agent/browser` answers a bare 404; a missing page says so in its body.
-    if status == 404 && route == "browser" && answer.is_null() {
+    if route == "browser" && older_than_browser(status, &answer) {
         return Err(
             "this Perch is older than `perch browser`, so nothing was read: update Perch".into(),
         );
+    }
+    if status == 200 {
+        return Ok(answer);
     }
     if status == 404 && route.starts_with(PROJECT_ROUTES) {
         return Err(
@@ -263,6 +262,11 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| format!("the Perch core refused the request (status {status})")))
+}
+
+/// A core without `/agent/browser` answers a bare 404, or its web page; a missing page says so in its JSON body.
+fn older_than_browser(status: u16, answer: &Value) -> bool {
+    (status == 404 && answer.is_null()) || (status == 200 && !answer.is_object())
 }
 
 /// `perch projects`: the Projects a job can run in, one a line.
@@ -3124,6 +3128,13 @@ mod tests {
 
     #[test]
     fn browser_verbs_and_flags_parse() {
+        assert!(older_than_browser(404, &Value::Null));
+        assert!(
+            older_than_browser(200, &Value::Null),
+            "an older core's web page"
+        );
+        assert!(!older_than_browser(404, &json!({ "code": "no_page" })));
+        assert!(!older_than_browser(200, &json!({ "text": "" })));
         let args = |line: &str| {
             line.split_whitespace()
                 .map(String::from)

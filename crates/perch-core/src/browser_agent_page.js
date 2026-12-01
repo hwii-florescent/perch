@@ -152,6 +152,12 @@
     return Array.from(node.childNodes, labelText).join("");
   }
 
+  // The text an element shows. `innerText` of an element without boxes falls back to all of its text, a
+  // textarea's included: such an element's text is read as a label's instead.
+  function shownText(el) {
+    return el.getClientRects().length && el.innerText !== undefined ? el.innerText : labelText(el);
+  }
+
   function nameOf(el, role) {
     const by = el.getAttribute("aria-labelledby");
     if (by) {
@@ -178,12 +184,12 @@
     }
     if (tag === "fieldset") {
       const legend = el.querySelector(":scope > legend");
-      if (legend) return clip(legend.textContent);
+      if (legend) return clip(labelText(legend));
     }
-    if (tag === "table" && el.caption) return clip(el.caption.textContent);
+    if (tag === "table" && el.caption) return clip(labelText(el.caption));
     if (tag === "iframe") return clip(el.getAttribute("title") || "");
     if (FROM_CONTENT.has(role)) {
-      const text = el.innerText !== undefined ? el.innerText : el.textContent;
+      const text = shownText(el);
       if (text && text.trim()) return clip(text);
     }
     return clip(el.getAttribute("placeholder") || el.getAttribute("title") || "");
@@ -289,8 +295,17 @@
     return reply({ ok: true, nodes });
   }
 
+  // Whether rect `b` shows inside `area` by more than the pixel rounding a box gets: a neighbour on the same
+  // line only touches it.
+  function overlaps(b, area) {
+    return b.right > area[0] + 1 && b.bottom > area[1] + 1 && b.left < area[0] + area[2] - 1 &&
+      b.top < area[1] + area[3] - 1;
+  }
+
   // Frames whose document this page cannot read (another origin, or none at all) that show inside `area`: a
   // picture of them would show another site. Readable frames are searched in turn, whatever their position.
+  // ponytail: a frame inside a closed shadow root is out of any script's reach and not counted; only WebKit's own
+  // frame tree (private API) would see it.
   function foreignFrames(doc, area) {
     let count = 0;
     const visit = (root) => {
@@ -302,12 +317,29 @@
         let inner = null;
         try { inner = el.contentDocument; } catch (e) { inner = null; }
         if (inner) { count += foreignFrames(inner, null); continue; }
-        if (area && (b.right <= area[0] || b.bottom <= area[1] || b.left >= area[0] + area[2] ||
-          b.top >= area[1] + area[3])) continue;
+        if (area && !overlaps(b, area)) continue;
         count += 1;
       }
     };
     visit(doc);
+    return count;
+  }
+
+  // Secret fields that show inside `area` as typed (a password field shows dots): a picture would show their
+  // value. Counted without reading it.
+  function secretFields(area) {
+    let count = 0;
+    const visit = (root) => {
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+        if (!secret(el) || (el.localName === "input" && ["password", "hidden"].includes(el.type))) continue;
+        const b = el.getBoundingClientRect();
+        if (b.width < 1 || b.height < 1 || getComputedStyle(el).visibility !== "visible") continue;
+        if (!overlaps(b, area)) continue;
+        count += 1;
+      }
+    };
+    visit(document);
     return count;
   }
 
@@ -319,13 +351,14 @@
       if (found.error) return fail(found.error);
       area = box(found.node);
     }
-    return reply({ ok: true, box: area, viewport, foreign: foreignFrames(document, area) });
+    return reply({ ok: true, box: area, viewport, foreign: foreignFrames(document, area),
+      secrets: secretFields(area) });
   }
   const start = root();
   if (start.error) return fail(start.error);
   if (request.verb === "snapshot") return snapshot(start.node);
   if (request.verb === "text") {
-    const raw = start.node.innerText !== undefined ? start.node.innerText : start.node.textContent || "";
+    const raw = start.node.nodeType === 1 ? shownText(start.node) : labelText(start.node);
     if (raw.length > MAX_TEXT) return reply({ ok: false, error: "too_large", size: raw.length });
     return reply({ ok: true, text: raw.replace(/\n{3,}/g, "\n\n").trim() });
   }

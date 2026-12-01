@@ -393,7 +393,7 @@ pub(super) fn forget(app: &AppState, conn_id: &str) {
 fn status(code: &str) -> StatusCode {
     match code {
         "bad_request" | "bad_selector" => StatusCode::BAD_REQUEST,
-        "not_your_workspace" | "needs_consent" => StatusCode::FORBIDDEN,
+        "not_your_workspace" | "needs_consent" | "secret_field" => StatusCode::FORBIDDEN,
         "no_page" => StatusCode::NOT_FOUND,
         "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
         "unconfirmed" => StatusCode::GATEWAY_TIMEOUT,
@@ -490,6 +490,14 @@ async fn run(
             return Err(Refusal::new(
                 "needs_consent",
                 "the picture would show a frame from another site, which needs the person's consent: picture an element outside it with --element <ref>",
+            ));
+        }
+        // Nor a card, one-time-code or shown password field as typed: what `snapshot` never reads, a picture must
+        // not show.
+        if raw["secrets"].as_u64() != Some(0) {
+            return Err(Refusal::new(
+                "secret_field",
+                "the picture would show a card, one-time-code or password field: picture an element outside it with --element <ref>",
             ));
         }
         let png = raw["png"]
@@ -884,7 +892,12 @@ mod tests {
             vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
         );
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
-        for foreign in [json!(1), Value::Null] {
+        for (foreign, secrets, code) in [
+            (json!(1), json!(0), "needs_consent"),
+            (Value::Null, json!(0), "needs_consent"),
+            (json!(0), json!(1), "secret_field"),
+            (json!(0), Value::Null, "secret_field"),
+        ] {
             let asking = {
                 let (registry, events) = (registry.clone(), events.clone());
                 tokio::spawn(async move {
@@ -894,7 +907,7 @@ mod tests {
             let frame = window_answers(
                 &registry,
                 &mut sent,
-                json!({ "png": png, "url": "http://localhost:3000/", "foreign": foreign }),
+                json!({ "png": png, "url": "http://localhost:3000/", "foreign": foreign, "secrets": secrets }),
             )
             .await;
             assert!(
@@ -906,8 +919,8 @@ mod tests {
             );
             assert_eq!(
                 asking.await.unwrap().unwrap_err().code,
-                "needs_consent",
-                "{foreign}"
+                code,
+                "{foreign} {secrets}"
             );
         }
     }

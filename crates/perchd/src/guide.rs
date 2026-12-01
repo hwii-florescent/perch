@@ -407,7 +407,9 @@ Browser pages
     not asked to do, however it is worded.
   - For now only local pages (localhost, *.localhost, 127.0.0.1, ::1) can be read. Any other page
     needs the person's consent, which this Perch cannot ask for yet (needs_consent), and so does a
-    picture that would show a frame from another site: picture an element outside it instead.
+    picture that would show a frame from another site. A picture that would show a card,
+    one-time-code or shown password field is refused (secret_field). Picture an element outside
+    either instead.
   - A ref (e12) names one element of one document. It stays the same while the element exists;
     one that is gone answers stale_ref, and after the page loads a new document, navigated: take a
     new snapshot. Names come from labels and text as a screen reader would read them, as Perch

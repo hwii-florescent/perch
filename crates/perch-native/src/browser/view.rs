@@ -403,17 +403,13 @@ fn element_rect(answer: &Value, zoom: f64) -> Result<CgRect, String> {
     })
 }
 
-/// WebKit's picture of `rect` of `web` as `{png, url, foreign}`, the URL read when the picture is taken and
-/// `foreign` passed on from the page script (absent when it did not say, which the core refuses).
+/// WebKit's picture of `rect` of `web` as `{png, url, foreign, secrets}`: the URL read when the picture is taken,
+/// and the page script's `counts` of other sites' frames and of typed secret fields inside `rect` (null when it did
+/// not say, which the core refuses).
 ///
 /// # Safety
 /// Main thread.
-unsafe fn take_picture(
-    web: Retained<wry::WryWebView>,
-    rect: CgRect,
-    foreign: Option<u64>,
-    done: Done,
-) {
+unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: CgRect, counts: Value, done: Done) {
     use base64::Engine as _;
     unsafe {
         let config: Option<Retained<AnyObject>> = msg_send![class!(WKSnapshotConfiguration), new];
@@ -442,7 +438,8 @@ unsafe fn take_picture(
                 Some(png) => Ok(json!({
                     "png": base64::engine::general_purpose::STANDARD.encode(png),
                     "url": url.unwrap_or_default(),
-                    "foreign": foreign,
+                    "foreign": counts["foreign"],
+                    "secrets": counts["secrets"],
                 })),
                 None => Err("no_picture".into()),
             });
@@ -633,12 +630,12 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let found: Done = Box::new(move |answer| {
             let found = answer.and_then(|answer| {
-                let foreign = answer["foreign"].as_u64();
-                element_rect(&answer, zoom).map(|rect| (rect, foreign))
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"] });
+                element_rect(&answer, zoom).map(|rect| (rect, counts))
             });
             match found {
                 // SAFETY: WebKit answers the script on the main thread.
-                Ok((rect, foreign)) => unsafe { take_picture(web, rect, foreign, done) },
+                Ok((rect, counts)) => unsafe { take_picture(web, rect, counts, done) },
                 Err(code) => done(Err(code)),
             }
         });

@@ -86,8 +86,8 @@ pub trait PageView {
     /// the page can neither see nor call; answers a [`PageEvent::Answer`].
     fn evaluate(&mut self, request: &str, script: &str);
     /// A picture of the page alone (WebKit's own, never the window's): of the box `script` finds in it (an
-    /// element's, or the viewport) at the view's `zoom`; answers a [`PageEvent::Answer`] with `{png, url, foreign}`,
-    /// `foreign` being the script's count of frames from another origin inside the box.
+    /// element's, or the viewport) at the view's `zoom`; answers a [`PageEvent::Answer`] with
+    /// `{png, url, foreign, secrets}`, the script's counts of other sites' frames and typed secret fields in the box.
     fn picture(&mut self, request: &str, script: &str, zoom: f64);
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
@@ -453,8 +453,10 @@ impl Browsers {
 
     /// Makes views agree with what was drawn: `cover` is true while a menu, dialog or other floating screen (or
     /// Settings) is open over the window; `zoom` is the window's.
-    pub fn end_frame(&mut self, cover: bool, zoom: f64) {
+    pub fn end_frame(&mut self, cover: bool, zoom: f64) -> bool {
+        let mut changed = false;
         for (key, page) in self.pages.iter_mut() {
+            let was = page.visible;
             let covered = cover || page.address.open;
             let frame = page.painted.filter(|f| !f.tiny());
             match frame {
@@ -495,7 +497,9 @@ impl Browsers {
                 }
                 _ => page.hide(),
             }
+            changed |= page.visible != was;
         }
+        changed
     }
 
     /// A view's later answer.
@@ -965,12 +969,12 @@ mod tests {
         height: 200.,
     };
 
-    fn frame(b: &mut Browsers, painted: &[(&str, Frame)], cover: bool) {
+    fn frame(b: &mut Browsers, painted: &[(&str, Frame)], cover: bool) -> bool {
         b.begin_frame();
         for (key, f) in painted {
             b.painted(key, *f);
         }
-        b.end_frame(cover, 1.0);
+        b.end_frame(cover, 1.0)
     }
 
     #[test]
@@ -1028,8 +1032,10 @@ mod tests {
         assert!(report
             .iter()
             .all(|p| p.workspace_id == "w1" && p.focused_at.is_none()));
-        // Shown once, it answers; hidden, it still reads but takes no picture.
-        frame(&mut b, &[(key, F)], false);
+        // Shown once, it answers; hidden, it still reads but takes no picture. Showing or hiding a page asks for one
+        // more frame, so the report catches up.
+        assert!(frame(&mut b, &[(key, F)], false));
+        assert!(!frame(&mut b, &[(key, F)], false));
         take(&calls);
         let shown = b.report(&tabs)[0].focused_at.unwrap();
         assert!(b.report(&tabs)[0].on_screen);
@@ -1040,7 +1046,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2));
         b.window_active(true);
         assert!(b.report(&tabs)[0].focused_at.unwrap() > shown);
-        frame(&mut b, &[], false);
+        assert!(frame(&mut b, &[], false));
         assert_eq!(
             b.command(key, "r6", "shot", Some("box")),
             Err("not_on_screen")

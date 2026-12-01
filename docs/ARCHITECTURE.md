@@ -1013,7 +1013,8 @@ isolated content world `perch-agent`, which the page can neither see nor call; a
 the core drops them again. Output is capped (snapshot 256 KiB, text 64 KiB) and refused rather than cut, links are
 redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
 Until consent lands, only loopback pages are read, and a picture that would show a frame the page cannot read
-(another origin) is refused too; both answer `needs_consent`. Each command is broadcast to
+(another origin) is refused too; both answer `needs_consent`. A picture that would show a typed card,
+one-time-code or shown password field answers `secret_field`. Each command is broadcast to
 viewers as `browser.activity`.
 
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
