@@ -38,6 +38,8 @@ pub enum Heard {
     Closed,
     /// A download the page started.
     Download(DownloadNews),
+    /// The page committed its first document of its own (not `about:`).
+    Shown,
 }
 
 /// Where the watches say what they hear: the page's key, and what.
@@ -211,8 +213,8 @@ define_class!(
         fn committed(&self, web: &AnyObject, navigation: *mut AnyObject) {
             // SAFETY: the WKWebView WebKit passed, main thread.
             let url = unsafe { absolute(msg_send![web, URL]) };
-            if !url.is_empty() && !url.starts_with("about:") {
-                self.ivars().shown.set(true);
+            if !url.is_empty() && !url.starts_with("about:") && !self.ivars().shown.replace(true) {
+                self.ivars().said.say(Heard::Shown);
             }
             if self.inner_responds(sel!(webView:didCommitNavigation:)) {
                 // SAFETY: passed on as WebKit gave it, main thread.

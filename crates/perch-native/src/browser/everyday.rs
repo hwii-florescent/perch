@@ -87,9 +87,18 @@ pub(super) struct PageState {
     popup: bool,
     /// What WebKit called it before it was adopted (`popup\n{n}`), as it may still for a moment.
     made: Option<String>,
+    /// The page that opened it.
+    opener: Option<String>,
+    /// A popup sent to an address that has shown nothing yet: no tab, and not kept between launches, so one sent
+    /// straight to a file (through a redirect too), which closes, never comes back as a tab.
+    waiting: bool,
 }
 
 impl PageState {
+    pub(super) fn waiting(&self) -> bool {
+        self.waiting
+    }
+
     /// The page's own zoom (1 is 100%), which multiplies the window's.
     pub(super) fn zoom(&self) -> f64 {
         LEVELS[self.zoom.unwrap_or(NORMAL)]
@@ -114,6 +123,11 @@ impl Browsers {
                     .and_then(|p| p.everyday.find.as_mut());
                 if let Some(find) = find.filter(|find| &find.query == query) {
                     find.found = Some(*found);
+                }
+            }
+            PageEvent::Shown => {
+                if let Some(tab) = self.popup_tab(key) {
+                    self.popup_shown(&tab);
                 }
             }
             // The window's: it opens or closes the tab (`adopt_popup`).
@@ -206,15 +220,9 @@ impl Browsers {
     }
 
     /// A popup page `opener` opened ([`PageEvent::Popup`]): its view, waiting in the factory as `made`, becomes a page
-    /// of the opener's workspace, to show as a new tab there, which takes the keyboard once shown when it comes
-    /// `forward`; the tab's id. None (and the view ends) when the opener's workspace is not known.
-    pub fn adopt_popup(
-        &mut self,
-        opener: &str,
-        made: &str,
-        url: &str,
-        forward: bool,
-    ) -> Option<String> {
+    /// of the opener's workspace, a tab there once it shows (one sent to an address waits until it shows a document:
+    /// [`Self::is_waiting`]); the tab's id. None (and the view ends) when the opener's workspace is not known.
+    pub fn adopt_popup(&mut self, opener: &str, made: &str, url: &str) -> Option<String> {
         let mut view = self.factory.adopt(made)?;
         let Some(workspace) = self.workspace_of(opener) else {
             view.close();
@@ -230,10 +238,31 @@ impl Browsers {
         page.view = Some(view);
         page.everyday.popup = true;
         page.everyday.made = Some(made.to_string());
-        page.focus_pending = forward;
+        page.everyday.opener = Some(opener.to_string());
+        page.everyday.waiting = !url.is_empty() && !url.starts_with("about:");
         self.pages.insert(id.clone(), page);
         self.save();
         Some(id)
+    }
+
+    /// Whether popup `key` waits for its first document before it is a tab ([`Self::adopt_popup`]).
+    pub fn is_waiting(&self, key: &str) -> bool {
+        self.pages.get(key).is_some_and(|p| p.everyday.waiting)
+    }
+
+    /// Popup `key` showed a document, or failed to load one: it is a tab from now on, and kept. Whether it waited.
+    pub fn popup_shown(&mut self, key: &str) -> bool {
+        let Some(page) = self.pages.get_mut(key).filter(|p| p.everyday.waiting) else {
+            return false;
+        };
+        page.everyday.waiting = false;
+        self.save();
+        true
+    }
+
+    /// The page that opened popup `key`.
+    pub fn popup_opener(&self, key: &str) -> Option<String> {
+        self.pages.get(key)?.everyday.opener.clone()
     }
 
     /// Whether page `key` is a popup (which may close itself).
@@ -507,21 +536,37 @@ mod tests {
 
     #[test]
     fn a_popup_becomes_a_tab_of_its_openers_workspace_and_only_a_popup_may_close_itself() {
-        let (mut b, calls) = browsers();
+        let (b, calls) = browsers();
+        let file = std::env::temp_dir().join(format!("perch-popups-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut b = b.kept_in(file.clone());
+        let kept = || std::fs::read_to_string(&file).unwrap_or_default();
         b.ensure(TAB, "https://a.test/");
         assert_eq!(
-            b.adopt_popup(TAB, "popup\n9", "https://login.test/", true),
+            b.adopt_popup(TAB, "popup\n9", "https://login.test/"),
             None,
             "nothing waits"
         );
         calls.borrow_mut().popups.push("popup\n1".into());
         let id = b
-            .adopt_popup(TAB, "popup\n1", "https://login.test/", true)
+            .adopt_popup(TAB, "popup\n1", "https://login.test/")
             .unwrap();
         assert!(id.starts_with("w1\n\0browser\nblank:popup-"), "{id:?}");
         assert_eq!(b.workspace_of(&id).as_deref(), Some("w1"));
         assert_eq!(b.meta(&id).url, "https://login.test/");
         assert!(b.is_popup(&id) && !b.is_popup(TAB));
+        // Sent to an address, it waits for its first document, unkept: a redirect to a file never comes back as a tab.
+        assert!(
+            b.is_waiting(&id) && !kept().contains("login.test"),
+            "{}",
+            kept()
+        );
+        b.on_event("popup\n1", PageEvent::Shown);
+        assert!(!b.is_waiting(&id) && kept().contains("login.test"));
+        assert!(!b.popup_shown(&id), "once");
+        assert_eq!(b.popup_opener(&id).as_deref(), Some(TAB));
+        // The window gives it the keyboard when it comes forward.
+        b.focus(&id);
         assert_eq!(
             b.live_views(),
             1,
@@ -554,15 +599,17 @@ mod tests {
         // An opener with no workspace: the view ends.
         calls.borrow_mut().popups.push("popup\n2".into());
         assert_eq!(
-            b.adopt_popup("elsewhere", "popup\n2", "https://x.test/", true),
+            b.adopt_popup("elsewhere", "popup\n2", "https://x.test/"),
             None
         );
         assert_eq!(take(&calls), ["popup\n2 close"]);
         // One its opener did not open with the keyboard on screen (an agent's script, a page behind) waits without it.
         calls.borrow_mut().popups.push("popup\n3".into());
-        let quiet = b
-            .adopt_popup(TAB, "popup\n3", "https://y.test/", false)
-            .unwrap();
+        let quiet = b.adopt_popup(TAB, "popup\n3", "").unwrap();
+        assert!(
+            !b.is_waiting(&quiet),
+            "a blank one, its opener fills, is a tab at once"
+        );
         take(&calls);
         shown(&mut b, &quiet, 1.0);
         let log = take(&calls);
@@ -570,6 +617,7 @@ mod tests {
             log.contains(&format!("{quiet} show")) && !log.contains(&format!("{quiet} focus")),
             "{log:?}"
         );
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

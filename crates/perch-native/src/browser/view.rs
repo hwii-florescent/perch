@@ -73,6 +73,7 @@ fn heard(heard: super::webkit::Heard) -> PageEvent {
         }
         Heard::Closed => PageEvent::Closed,
         Heard::Download(news) => PageEvent::Download(news),
+        Heard::Shown => PageEvent::Shown,
     }
 }
 

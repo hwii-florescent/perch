@@ -5711,10 +5711,12 @@ impl gpui::Render for Workspace {
                 sidebar.read(cx).send(Command::WindowActive(active));
             };
             send(window.is_window_active(), &self.sidebar, cx);
+            self.browsing.window_active = window.is_window_active();
             self.activation = Some(cx.observe_window_activation(
                 window,
                 move |this, window, cx| {
                     send(window.is_window_active(), &this.sidebar, cx);
+                    this.browsing.window_active = window.is_window_active();
                     // The browser pages' report says when the person last came back to them (`browser.pages`).
                     if window.is_window_active() {
                         cx.notify();

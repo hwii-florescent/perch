@@ -7,10 +7,9 @@ use crate::browser::everyday::{PageKey, Zoom};
 use crate::browser::PageEvent;
 
 impl Workspace {
-    /// A page's popup, or a popup's own close: the tab opens or closes. A popup comes forward (shown, with the keyboard)
-    /// only from the page that has the keyboard on screen; any other (an agent's script, a page in another workspace)
-    /// waits as a tab of its opener's workspace, the workspace and the keyboard staying where they are. False for any
-    /// other event.
+    /// A page's popup, or a popup's own close: the tab opens or closes. A popup sent to an address is a tab only once it
+    /// shows a document, or fails to load one (one sent straight to a file never does, and closes): until then it is
+    /// neither on a strip nor kept. False for any other event (and for a failed load, which the pages keep too).
     pub(super) fn popup_event(
         &mut self,
         key: &str,
@@ -22,26 +21,17 @@ impl Workspace {
         };
         match event {
             PageEvent::Popup { key: made, url } => {
-                let forward = pages.borrow().keyboard_page().as_deref() == Some(key);
-                let adopted = pages.borrow_mut().adopt_popup(key, made, url, forward);
-                if let Some((workspace, id)) = adopted
-                    .as_ref()
-                    .and_then(|id| Some((id.split_once('\n')?.0, id)))
-                {
-                    if forward {
-                        self.enter_workspace(workspace, cx);
-                        self.tabs.open(id);
-                    } else if self.tabs_of == workspace {
-                        self.tabs.append(id);
-                    } else {
-                        self.parked
-                            .entry(workspace.to_string())
-                            .or_default()
-                            .0
-                            .append(id);
-                    }
-                    self.after_change(cx);
+                let adopted = pages.borrow_mut().adopt_popup(key, made, url);
+                if let Some(id) = adopted.filter(|id| !pages.borrow().is_waiting(id)) {
+                    self.place_popup(&id, cx);
                 }
+            }
+            PageEvent::Shown | PageEvent::Load(Some(_)) => {
+                let tab = pages.borrow().popup_tab(key);
+                if let Some(id) = tab.filter(|id| pages.borrow_mut().popup_shown(id)) {
+                    self.place_popup(&id, cx);
+                }
+                return matches!(event, PageEvent::Shown);
             }
             PageEvent::Closed => {
                 let tab = pages.borrow().popup_tab(key);
@@ -56,6 +46,35 @@ impl Workspace {
             _ => return false,
         }
         true
+    }
+
+    /// Popup `id` becomes a tab of its opener's workspace. It comes forward (that workspace shown, the tab with the
+    /// keyboard) only while this window is the key one and its opener still has the keyboard; any other (an agent's
+    /// script, a page behind, a person who moved on meanwhile) waits there, the workspace and keyboard staying put.
+    fn place_popup(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (Some(pages), Some((workspace, _))) =
+            (self.browsing.pages.clone(), id.split_once('\n'))
+        else {
+            return;
+        };
+        let opener = pages.borrow().popup_opener(id);
+        let forward = self.browsing.window_active
+            && opener.is_some()
+            && pages.borrow().keyboard_page() == opener;
+        if forward {
+            pages.borrow_mut().focus(id);
+            self.enter_workspace(workspace, cx);
+            self.tabs.open(id);
+        } else if self.tabs_of == workspace {
+            self.tabs.append(id);
+        } else {
+            self.parked
+                .entry(workspace.to_string())
+                .or_default()
+                .0
+                .append(id);
+        }
+        self.after_change(cx);
     }
 
     /// A key the page with the keyboard keeps (`browser::everyday::page_key`).

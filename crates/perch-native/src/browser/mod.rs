@@ -80,6 +80,8 @@ pub enum PageEvent {
     Found { query: String, found: bool },
     /// A download the page started.
     Download(everyday::DownloadNews),
+    /// The page committed its first document of its own: a popup's tab shows from then on (`everyday.rs`).
+    Shown,
 }
 
 /// One native page view. Calls never block on the page.
@@ -368,7 +370,7 @@ impl Browsers {
             pages: self
                 .pages
                 .iter()
-                .filter(|(_, page)| page.started())
+                .filter(|(_, page)| page.started() && !page.everyday.waiting())
                 .map(|(key, page)| (key.clone(), page.meta.clone()))
                 .collect(),
         };

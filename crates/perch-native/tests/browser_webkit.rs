@@ -807,7 +807,7 @@ mod probe {
                         };
                         click(&pages, "/popup");
                         // As the window does (`browser_everyday.rs`): a popup is adopted, and closes when it asks.
-                        let (mut popup, mut closed) = (None::<String>, false);
+                        let (mut popup, mut closed, mut waited) = (None::<String>, false, false);
                         let deadline = Instant::now() + Duration::from_secs(10);
                         while !(closed && pages.borrow().meta(&key).title == "Opener heard popup")
                             && Instant::now() < deadline
@@ -816,7 +816,8 @@ mod probe {
                             while let Ok((k, event)) = rx.try_recv() {
                                 match event {
                                     PageEvent::Popup { key: made, url } => {
-                                        popup = pages.borrow_mut().adopt_popup(&k, &made, &url, false);
+                                        popup = pages.borrow_mut().adopt_popup(&k, &made, &url);
+                                        waited = pages.borrow().is_waiting(popup.as_deref().unwrap_or_default());
                                     }
                                     PageEvent::Closed => closed |= popup.as_deref() == Some(k.as_str()),
                                     other => pages.borrow_mut().on_event(&k, other),
@@ -835,6 +836,10 @@ mod probe {
                             pages.borrow().meta(&key).title == "Opener heard popup",
                         );
                         check("the popup's window.close() is heard as its tab's", closed);
+                        check(
+                            "a popup sent to a page waits for its first document, then is a tab",
+                            waited && !pages.borrow().is_waiting(&popup),
+                        );
                         pages.borrow_mut().close(&popup);
 
                         // A port nothing listens on (WebKit refuses to try port 1 itself).
@@ -969,14 +974,17 @@ mod probe {
                         for (link, name) in [("/report.bin", "report.bin"), ("/redirect.bin", "moved.bin")] {
                             click(&pages, link);
                             let file = home.join("Downloads").join(name);
-                            let (mut popup, mut closed) = (None::<String>, false);
+                            let (mut popup, mut closed, mut tab) = (None::<String>, false, false);
                             let deadline = Instant::now() + Duration::from_secs(10);
                             while !(closed && file.exists()) && Instant::now() < deadline {
                                 pages.borrow_mut().poll_downloads();
+                                tab |= popup.as_deref().is_some_and(|p| {
+                                    pages.borrow().is_popup(p) && !pages.borrow().is_waiting(p)
+                                });
                                 while let Ok((k, event)) = rx.try_recv() {
                                     match event {
                                         PageEvent::Popup { key: made, url } => {
-                                            popup = pages.borrow_mut().adopt_popup(&k, &made, &url, false);
+                                            popup = pages.borrow_mut().adopt_popup(&k, &made, &url);
                                         }
                                         PageEvent::Closed => {
                                             let tab = pages.borrow().popup_tab(&k);
@@ -995,8 +1003,9 @@ mod probe {
                                 pages.borrow_mut().on_event(&k, event);
                             }
                             check(
-                                &format!("a popup sent to a file by {link} closes its tab"),
+                                &format!("a popup sent to a file by {link} is never a tab, and closes"),
                                 popup.is_some()
+                                    && !tab
                                     && closed
                                     && !pages.borrow().is_popup(popup.as_deref().unwrap_or_default()),
                             );

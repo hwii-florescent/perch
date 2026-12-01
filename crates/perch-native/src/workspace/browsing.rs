@@ -38,6 +38,8 @@ pub(super) struct Browsing {
     blanks: u64,
     /// The pages last told to the core (`browser.pages`), so an unchanged set is not sent again.
     reported: Option<Vec<perch_core::protocol::BrowserPageReport>>,
+    /// The window is the key one (of the app in front): only then does a popup come forward (`browser_everyday.rs`).
+    pub(super) window_active: bool,
 }
 
 /// What follows a browser tab id's workspace (`fileTabKey`'s kind marker).
