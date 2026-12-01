@@ -4,22 +4,24 @@
 //!
 //! The first draw of a key fetches the copy the core kept (`GET visual?id=`, nothing else: an SVG's own references
 //! are never fetched) and decodes it off the UI thread at display size: a row's picture at most [`ROW_SIDE`] pixels on
-//! its longest side, the enlarged one at most [`FULL_SIDE`]. SVG goes through usvg, which runs no script. Releasing
-//! the key (the row unmounted) frees the image. A picture that cannot be fetched or decoded draws the screen's own
+//! its longest side, the enlarged one at most [`FULL_SIDE`], one picture at a time. SVG goes through
+//! `files::media::sealed_svg`: usvg, which runs no script, reading no file or URL the SVG names. Releasing the key
+//! (the row unmounted) frees the image. A picture that cannot be fetched or decoded draws the screen's own
 //! fallback box: the engine draws nothing over it.
 
 use crate::files::media::FetchSource;
-use gpui::{div, img, prelude::*, AnyElement, App, ObjectFit, RenderImage, SvgRenderer, Window};
+use gpui::{div, img, prelude::*, AnyElement, App, ObjectFit, RenderImage, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// The longest side a row's picture is decoded at: twice the chat's largest box (480 points), for a Retina screen.
 pub const ROW_SIDE: u32 = 1024;
 /// The longest side of the enlarged view.
 pub const FULL_SIDE: u32 = 4096;
-/// A picture with more pixels than this is not decoded at all (a few bytes can claim a huge canvas).
-const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+/// A picture with more pixels than this is not decoded at all (a few bytes can claim a huge canvas): the core's own
+/// cap, 16 megapixels, 64 MiB decoded.
+const MAX_PIXELS: u64 = 4096 * 4096;
 /// The most bytes fetched for one visual: the core's own cap on what `perch show` keeps.
 const MAX_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -58,23 +60,21 @@ fn side_for(key: &str) -> u32 {
     }
 }
 
-/// `bytes` decoded for the screen with its longest side at most `side`, or why not.
-pub fn decode(bytes: &[u8], side: u32, svg: &SvgRenderer) -> anyhow::Result<Arc<RenderImage>> {
+/// `bytes` decoded for the screen with its longest side at most `side`, or why not. One decode runs at a time, so
+/// a chat of many large pictures holds one full-size picture in memory at once, not one per row.
+pub fn decode(bytes: &[u8], side: u32) -> anyhow::Result<Arc<RenderImage>> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let raster = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     if raster.format().is_none() {
-        // Not a picture the image crate knows: an SVG (the core checked it is one). Its natural size (read with no
-        // picture of its own loaded), then rasterised by GPUI at up to twice that, within `side`.
-        let sizing = usvg::Options {
-            image_href_resolver: usvg::ImageHrefResolver {
-                resolve_data: Box::new(|_, _, _| None),
-                resolve_string: Box::new(|_, _| None),
-            },
-            ..usvg::Options::default()
-        };
-        let tree = usvg::Tree::from_data(bytes, &sizing)?;
+        // Not a picture the image crate knows: an SVG (the core checked it is one), drawn at up to twice its size,
+        // within `side`.
+        let tree = crate::files::media::sealed_svg(bytes)?;
         let longest = tree.size().width().max(tree.size().height()).max(1.);
         let scale = (side as f32 / (2. * longest)).min(1.);
-        return Ok(svg.render_single_frame(bytes, scale)?);
+        return crate::files::media::rasterize_svg(&tree, 2. * scale);
     }
     let (w, h) = raster.into_dimensions()?;
     anyhow::ensure!(
@@ -105,10 +105,10 @@ impl ChatVisualEngine {
             return;
         };
         SHOWN.with(|s| s.borrow_mut().insert(key.to_string(), Shown::Loading));
-        let (svg, side, key) = (cx.svg_renderer(), side_for(key), key.to_string());
+        let (side, key) = (side_for(key), key.to_string());
         let work = cx.background_executor().spawn(async move {
             let bytes = fetch.fetch_visual(&id, MAX_BYTES)?;
-            decode(&bytes, side, &svg)
+            decode(&bytes, side)
         });
         cx.spawn(async move |cx| {
             let decoded = work.await;
@@ -173,31 +173,30 @@ mod tests {
         out.into_inner()
     }
 
-    #[gpui::test]
-    fn pictures_are_decoded_at_display_size(cx: &mut gpui::TestAppContext) {
-        let svg = cx.update(|cx| cx.svg_renderer());
+    #[test]
+    fn pictures_are_decoded_at_display_size() {
         let size = |image: &RenderImage| {
             let s = image.size(0);
             (s.width.0 as u32, s.height.0 as u32)
         };
         // A large picture shrinks to the row's side, keeping its shape; a small one stays as it is.
         assert_eq!(
-            size(&decode(&png(3000, 1500), ROW_SIDE, &svg).unwrap()),
+            size(&decode(&png(3000, 1500), ROW_SIDE).unwrap()),
             (1024, 512)
         );
         assert_eq!(
-            size(&decode(&png(3000, 1500), FULL_SIDE, &svg).unwrap()),
+            size(&decode(&png(3000, 1500), FULL_SIDE).unwrap()),
             (3000, 1500)
         );
-        assert_eq!(
-            size(&decode(&png(40, 20), ROW_SIDE, &svg).unwrap()),
-            (40, 20)
-        );
+        assert_eq!(size(&decode(&png(40, 20), ROW_SIDE).unwrap()), (40, 20));
         // An SVG with a script and a web picture in it draws, at twice its size within the side.
         let chart = br#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150"><script>alert(1)</script><image href="http://127.0.0.1:9/x.png" width="10" height="10"/><rect width="300" height="150" fill="red"/></svg>"#;
-        assert_eq!(size(&decode(chart, ROW_SIDE, &svg).unwrap()), (600, 300));
+        assert_eq!(size(&decode(chart, ROW_SIDE).unwrap()), (600, 300));
         let wide = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4000 1000"><rect width="4000" height="1000"/></svg>"#;
-        assert_eq!(size(&decode(wide, ROW_SIDE, &svg).unwrap()), (1024, 256));
-        assert!(decode(b"<html>no</html>", ROW_SIDE, &svg).is_err());
+        assert_eq!(size(&decode(wide, ROW_SIDE).unwrap()), (1024, 256));
+        assert!(decode(b"<html>no</html>", ROW_SIDE).is_err());
+        // Past 16 megapixels nothing is decoded.
+        assert!(decode(&png(4097, 4096), ROW_SIDE).is_err());
+        assert!(decode(&png(4096, 4096), ROW_SIDE).is_ok());
     }
 }

@@ -38,8 +38,10 @@ gpui-shell = { path = "../../vendor/gpui-kit/crates/shell" }
 gpui-base = { path = "../../vendor/gpui-kit/crates/base" }
 # The grammars the editor highlights with: the vendored editor's own version and features.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
-# The version GPUI rasterises SVGs with: an icon's size is read before it is drawn.
-usvg = { version = "0.46", default-features = false }
+# The version and features GPUI rasterises SVGs with: an icon's size is read before it is drawn, and an SVG from a
+# repository or an agent is drawn with no file it names read (`files::media::sealed_svg`).
+usvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 # WHATWG URL parsing for browser pages' addresses, the version GPUI already builds.
 url = "2"
 # Mod hot reload: the system's file events (FSEvents), the version herdr-app's gpui-kit names.

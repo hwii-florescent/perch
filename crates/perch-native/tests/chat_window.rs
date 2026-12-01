@@ -849,9 +849,15 @@ fn chat_visuals(rig: &mut Rig) {
     // Where the SVG's own picture would be fetched from, if anything fetched it.
     let watch = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     watch.set_nonblocking(true).unwrap();
+    // And a picture on this computer drawn over the chart, if the renderer read the files an SVG names.
+    let red = std::env::temp_dir().join(format!("perch-chat-visual-{}.png", std::process::id()));
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+        .save(&red)
+        .unwrap();
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150"><script>document.title="ran"</script><image href="http://127.0.0.1:{}/x.png" width="300" height="150"/><rect width="300" height="150" fill="rgb(20,160,40)"/></svg>"#,
-        watch.local_addr().unwrap().port()
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150"><script>document.title="ran"</script><image href="http://127.0.0.1:{}/x.png" width="300" height="150"/><rect width="300" height="150" fill="rgb(20,160,40)"/><image href="{}" width="300" height="150"/></svg>"#,
+        watch.local_addr().unwrap().port(),
+        red.display()
     );
     let visuals = Arc::new(Visuals {
         svg: svg.into_bytes(),
@@ -883,8 +889,9 @@ fn chat_visuals(rig: &mut Rig) {
     assert_eq!(
         rig.pixel(picture.center()),
         [20, 160, 40],
-        "the SVG is drawn in its box"
+        "the SVG is drawn in its box, with no file it names read"
     );
+    let _ = std::fs::remove_file(&red);
     rig.shot("after-chat-visual");
     assert_eq!(
         visuals.seen.lock().unwrap().clone(),
