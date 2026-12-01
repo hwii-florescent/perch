@@ -20,6 +20,13 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 - **Context Bridge direct send beyond Claude.** Codex, Pi and OMP get direct send through the per-provider transports
   agent mail already uses (ARCHITECTURE "Messages"), each only after a probe proves an unsubmitted draft survives.
   OpenCode, other CLIs and plain shells keep Copy context until a transport is proven for them.
+- **Computer use, decided the same day.**
+  - It runs in its own helper app, `Perch Computer Use.app`, so the person grants Accessibility to the helper, not to Perch and every program in its terminals.
+  - Its consent card, the in-window bar, Settings > Computer use and its floating indicator are host-owned.
+  - The browser and computer use share one consent system: one message family, one card and one untrusted envelope.
+  - Keys and clicks use public APIs only: an app comes to the front only after the person's consent, then the person's app is restored. Orca's private SkyLight calls for background input are revisited only with measured need.
+  - System Settings is refused entirely, along with Perch, its helper, password stores, security prompts, the login window and lock screen, and secure fields.
+  - Plan: `plans/261130-2136-computer-use/`.
 - **Unchanged.** Sends stay explicit (CONTEXT-BRIDGE). Page content reaching an agent is labelled untrusted. Anything
   that takes focus on the person's computer or acts in another app needs the person's consent first (AGENTS).
 
