@@ -544,6 +544,8 @@ export interface SettingsData {
   browserSearchEngine?: BrowserSearchEngine;
   /** Address-bar suggestions from the search engine (what is typed is sent to it). Absent = off. */
   browserSearchSuggestions?: boolean;
+  /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). Absent = off. */
+  browserWebInspector?: boolean;
   /** Plan-usage alert threshold in percent; 0 = off. Absent = 80. */
   usageLimitAlert?: number;
   /** Daily API-equivalent spend alert in dollars; 0 or absent = off. */
@@ -612,6 +614,7 @@ export interface SettingsPatch {
   permissionsSetupDismissed?: boolean;
   browserSearchEngine?: BrowserSearchEngine;
   browserSearchSuggestions?: boolean;
+  browserWebInspector?: boolean;
   usageLimitAlert?: number;
   usageDailyBudgetUsd?: number;
   reporterEnabled?: boolean;

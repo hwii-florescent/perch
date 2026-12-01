@@ -2196,6 +2196,8 @@ declare module "@perch/sdk" {
     emptyWorkspaceAgent?: string;
     browserSearchEngine?: string;
     browserSearchSuggestions?: boolean;
+    /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). */
+    browserWebInspector?: boolean;
     /** null: no default (the server's folder). */
     defaultCwd?: string | null;
     tabShape?: "square" | "round";

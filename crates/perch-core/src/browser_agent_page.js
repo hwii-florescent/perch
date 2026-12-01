@@ -8,8 +8,8 @@
 // exists. A new document starts a new world global, so refs start fresh with it; `doc` names the document, and a
 // ref from an earlier one answers `navigated`.
 //
-// The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box", doc?, within?, depth?, interactive?,
-// element? }. The answer is a JSON string: { ok, doc, url, title, ... } or { ok: false, error }.
+// The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network", doc?, within?,
+// depth?, interactive?, element?, whole? }. The answer is a JSON string: { ok, doc, url, title, ... } or { ok: false, error }.
 (function (request) {
   "use strict";
   const MAX_NODES = 20000;
@@ -25,8 +25,13 @@
     refs: new WeakMap(),
     byRef: new Map(),
   });
+  // Every string well formed: half a surrogate pair (an emoji cut at a bound) would not reach the core intact.
+  const whole = (key, value) =>
+    typeof value === "string"
+      ? value.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (c) => (c.length === 2 ? c : "\ufffd"))
+      : value;
   const reply = (fields) =>
-    JSON.stringify(Object.assign({ doc: state.doc, url: location.href, title: document.title }, fields));
+    JSON.stringify(Object.assign({ doc: state.doc, url: location.href, title: document.title }, fields), whole);
   const fail = (error) => reply({ ok: false, error });
 
   function refOf(node) {
@@ -370,6 +375,18 @@
     return count;
   }
 
+  // What the capture script (`browser_agent/capture.js`) kept in this same world since the document started; a window
+  // that runs none (an older Perch) has nothing.
+  if (request.verb === "console" || request.verb === "network") {
+    const kept = Object.getOwnPropertyDescriptor(globalThis, "__perchCapture");
+    if (!kept || !kept.value) return fail("no_capture");
+    const ring = kept.value[request.verb];
+    return reply({ ok: true, entries: ring.entries.slice(), dropped: ring.dropped });
+  }
+  // `whole`: what a PDF of the whole page would show, frames and secret fields anywhere in it.
+  if (request.verb === "box" && request.whole === true) {
+    return reply({ ok: true, foreign: foreignFrames(document, null), secrets: secretFields(document, null) });
+  }
   if (request.verb === "box") {
     const viewport = [innerWidth, innerHeight];
     let area = [0, 0, innerWidth, innerHeight];

@@ -103,12 +103,13 @@ fn cleanup_stale(dir: &Path) {
 /// `~/.perch/clipboard-images/` with the given (sanitized) extension.
 /// Returns the absolute path on success.
 pub fn stage(data: &[u8], extension: &str) -> io::Result<PathBuf> {
-    stage_in("clipboard-images", data, extension)
+    stage_in("clipboard-images", data, sanitize_extension(extension))
 }
 
 /// `stage` into `~/.perch/<folder>/` instead, with the same 24 h sweep: a browser page's picture
-/// (`browser-shots`, `perch browser shot`).
-pub fn stage_in(folder: &str, data: &[u8], extension: &str) -> io::Result<PathBuf> {
+/// (`browser-shots`, `perch browser shot`) or PDF (`browser-pdfs`). The extension is Perch's own, never a
+/// client's: only `stage` takes one from outside, and sanitizes it.
+pub fn stage_in(folder: &str, data: &[u8], extension: &'static str) -> io::Result<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     stage_under(Path::new(&home), folder, data, extension)
 }
@@ -116,7 +117,6 @@ pub fn stage_in(folder: &str, data: &[u8], extension: &str) -> io::Result<PathBu
 /// `stage` with the home directory given, so tests need not change the
 /// process-wide `$HOME` that every other test's shells inherit.
 fn stage_under(home: &Path, folder: &str, data: &[u8], extension: &str) -> io::Result<PathBuf> {
-    let extension = sanitize_extension(extension);
     let dir = ensure_staging_dir(home, folder)?;
     cleanup_stale(&dir);
 
@@ -162,5 +162,12 @@ mod tests {
             .expect("stage should succeed");
         assert!(path.starts_with(tmp.join(".perch").join("clipboard-images")));
         assert_eq!(fs::read(&path).unwrap(), b"fake-image-bytes");
+        let pdf = stage_under(&tmp, "browser-pdfs", b"%PDF-1.7", "pdf").unwrap();
+        assert_eq!(
+            pdf.extension().and_then(|e| e.to_str()),
+            Some("pdf"),
+            "a page's PDF is not named a picture"
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

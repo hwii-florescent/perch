@@ -6,7 +6,8 @@
 //! answer. Everything an agent gets back is decided here: which verbs and arguments exist, the short page ids,
 //! that until Perch can ask the person's consent only loopback pages are read, URL redaction (no fragment, no user info, no
 //! secret query value), the secret-field rule (checked again whatever the script sent), the size caps (refused, never
-//! cut silently), and the untrusted envelope (`crate::untrusted`) around every page-derived byte.
+//! cut silently), and the untrusted envelope (`crate::untrusted`) around every page-derived byte. A page's console,
+//! requests and PDF are [`capture`].
 
 use crate::untrusted::{self, Source};
 use serde::Deserialize;
@@ -14,6 +15,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::time::Duration;
+
+pub mod capture;
 
 /// The capability of a core that answers `perch browser` and takes `browser.pages` and `browser.result`.
 pub const CAPABILITY: &str = "browser.agent.v1";
@@ -59,10 +62,22 @@ pub enum Verb {
     Snapshot,
     Text,
     Shot,
+    /// [`capture`], capability [`capture::CAPABILITY`].
+    Console,
+    Network,
+    Pdf,
 }
 
 impl Verb {
-    pub const ALL: [Verb; 4] = [Verb::Tabs, Verb::Snapshot, Verb::Text, Verb::Shot];
+    pub const ALL: [Verb; 7] = [
+        Verb::Tabs,
+        Verb::Snapshot,
+        Verb::Text,
+        Verb::Shot,
+        Verb::Console,
+        Verb::Network,
+        Verb::Pdf,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -70,6 +85,9 @@ impl Verb {
             Verb::Snapshot => "snapshot",
             Verb::Text => "text",
             Verb::Shot => "shot",
+            Verb::Console => "console",
+            Verb::Network => "network",
+            Verb::Pdf => "pdf",
         }
     }
 
@@ -84,6 +102,9 @@ impl Verb {
             Verb::Snapshot => "read the page's elements",
             Verb::Text => "read the page's text",
             Verb::Shot => "took a picture of the page",
+            Verb::Console => "read the page's console",
+            Verb::Network => "read the page's requests",
+            Verb::Pdf => "saved the page as a PDF",
         }
     }
 }
@@ -157,7 +178,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         return Err(bad("perch browser tabs does not take --page"));
     }
     let takes = |name: &str| match verb {
-        Verb::Tabs => false,
+        Verb::Tabs | Verb::Console | Verb::Network | Verb::Pdf => false,
         Verb::Snapshot => matches!(name, "interactive" | "within" | "depth" | "changes"),
         Verb::Text => name == "within",
         Verb::Shot => name == "element",
@@ -351,7 +372,7 @@ pub fn redact_url(url: &str) -> String {
             .map(|(scheme, _)| format!("{}:", scheme.to_ascii_lowercase()))
             .unwrap_or_default();
     };
-    if scheme != "http" && scheme != "https" {
+    if !matches!(scheme.as_str(), "http" | "https" | "ws" | "wss") {
         return format!("{scheme}:");
     }
     let rest = rest.split('#').next().unwrap_or_default();
@@ -383,7 +404,7 @@ pub fn redact_urls_in(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    while let Some(found) = ["http://", "https://"]
+    while let Some(found) = ["http://", "https://", "ws://", "wss://"]
         .iter()
         .filter_map(|scheme| lower[at..].find(scheme))
         .min()
@@ -426,6 +447,10 @@ pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
         Verb::Text => json!({ "verb": "text", "within": request.within }),
         // The box pictured (an element's, else the viewport) and how many frames of another origin it shows.
         Verb::Shot => json!({ "verb": "box", "element": request.element }),
+        Verb::Console => json!({ "verb": "console" }),
+        Verb::Network => json!({ "verb": "network" }),
+        // What a PDF of the whole page would show of other sites' frames and typed secret fields.
+        Verb::Pdf => json!({ "verb": "box", "whole": true }),
     };
     if let Some(doc) = doc {
         call["doc"] = json!(doc);
@@ -443,8 +468,9 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
         "no_page" => Refusal::new("no_page", "that window no longer has the page"),
         "not_on_screen" => Refusal::new(
             "not_on_screen",
-            "the page is not on screen: a picture is taken only of a page the person can see",
+            "the page is not on screen: a picture or PDF is made only of a page the person can see",
         ),
+        "no_capture" | "no_pdf" | "pdf_too_large" => capture::window_refusal(code),
         "no_picture" => Refusal::new("no_picture", "WebKit could not take a picture of the page"),
         "picture_too_large" => Refusal::new(
             "picture_too_large",

@@ -182,6 +182,7 @@ impl Workspace {
             return;
         };
         pages.borrow_mut().begin_frame();
+        pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
         pages.borrow_mut().window_active(window.is_window_active());
         self.report_pages(&pages, cx);
         *self.browsing.keys.borrow_mut() = Some((
@@ -797,7 +798,17 @@ impl Workspace {
             suggestions: get("browserSearchSuggestions")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            inspectable: self.web_inspector(cx),
         }
+    }
+
+    /// Settings > General > Browser: Safari's Web Inspector may attach to pages (off unless the person turned it on).
+    fn web_inspector(&self, cx: &App) -> bool {
+        let model = self.sidebar.read(cx).model();
+        let on = model.store.settings.as_ref();
+        on.and_then(|s| s.get("browserWebInspector"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
     }
 
     /// The dropdown's sources for what is typed now: the core's history at once, the engine's suggestions after a

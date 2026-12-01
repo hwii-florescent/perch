@@ -30,3 +30,13 @@ it("offers Storage where Perch can open it, and not on a phone", () => {
   act(() => root.render(<GeneralSettings {...props({})} />));
   expect(row()).toBeNull();
 });
+
+it("offers Safari's Web Inspector off by default, and turns it on only when the person flips it", () => {
+  const updateSettings = vi.fn();
+  act(() => root.render(<GeneralSettings {...props({ updateSettings })} settings={{}} />));
+  const inspector = host.querySelector<HTMLElement>('[data-testid="settings-browser-web-inspector"]')!;
+  expect(host.textContent).toContain("Needs macOS 13.3 or later.");
+  expect((inspector as HTMLInputElement).checked).toBe(false);
+  act(() => inspector.click());
+  expect(updateSettings).toHaveBeenCalledWith({ browserWebInspector: true });
+});
