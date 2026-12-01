@@ -2443,6 +2443,16 @@ impl Drop for ConnCountGuard {
     }
 }
 
+/// Broadcasts only some connections asked for: `bots.changed` to one that subscribed to bots, `browser.activity` to a
+/// window that reports browser pages (`browser.pages`).
+fn held_back(msg: &ServerMessage, bots_subscribed: bool, browser_subscribed: bool) -> bool {
+    match msg {
+        ServerMessage::BotsChanged {} => !bots_subscribed,
+        ServerMessage::BrowserActivity { .. } => !browser_subscribed,
+        _ => false,
+    }
+}
+
 async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<String>, phone: bool) {
     let mut revoked = app.devices.subscribe_revocations();
     if device_id
@@ -2797,10 +2807,11 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                         })
                     };
                     if !forward
-                        || (matches!(&*msg, ServerMessage::BotsChanged {})
-                            && !hub_bots.load(std::sync::atomic::Ordering::Relaxed))
-                        || (matches!(&*msg, ServerMessage::BrowserActivity { .. })
-                            && !hub_browser.load(std::sync::atomic::Ordering::Relaxed))
+                        || held_back(
+                            &msg,
+                            hub_bots.load(std::sync::atomic::Ordering::Relaxed),
+                            hub_browser.load(std::sync::atomic::Ordering::Relaxed),
+                        )
                     {
                         continue;
                     }

@@ -476,6 +476,8 @@ async fn run(
     let raw = registry
         .ask(&target, verb, args, script, rules::COMMAND_TIMEOUT)
         .await?;
+    let value = finish(registry, identity, &request, verb, &target, &raw)?;
+    // Told only once every check passed: the person's windows never show a read the core refused.
     let _ = events.send(Arc::new(ServerMessage::BrowserActivity {
         page_id: target.page.clone(),
         session_id: identity.session_id.clone(),
@@ -484,6 +486,18 @@ async fn run(
         summary: verb.summary().to_string(),
         at: now_millis(),
     }));
+    Ok(value)
+}
+
+/// The window's answer to `request`, checked, bounded and labelled for the agent.
+fn finish(
+    registry: &Registry,
+    identity: &AgentIdentity,
+    request: &rules::Request,
+    verb: Verb,
+    target: &Target,
+    raw: &Value,
+) -> Result<Value, Refusal> {
     let window = window_name(&target.window);
     if verb == Verb::Shot {
         let url = raw["url"].as_str().unwrap_or_default();
@@ -524,7 +538,7 @@ async fn run(
         };
         return Ok(reply.picture(&path.display().to_string(), request.json));
     }
-    let answer = rules::check_answer(&raw)?;
+    let answer = rules::check_answer(raw)?;
     // The page may have moved on since its window last reported it: what it is now decides.
     loopback_only(&answer.url)?;
     let reply = rules::Reply {
@@ -888,7 +902,7 @@ mod tests {
     #[tokio::test]
     async fn a_picture_that_would_show_another_sites_frame_is_refused() {
         let registry = Arc::new(Registry::default());
-        let (events, _activity) = tokio::sync::broadcast::channel(8);
+        let (events, mut activity) = tokio::sync::broadcast::channel(8);
         let (out, mut sent) = crate::ws_outbox::channel();
         registry.report(
             "A",
@@ -896,11 +910,28 @@ mod tests {
             vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
         );
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
-        for (foreign, secrets, code) in [
-            (json!(1), json!(0), "needs_consent"),
-            (Value::Null, json!(0), "needs_consent"),
-            (json!(0), json!(1), "secret_field"),
-            (json!(0), Value::Null, "secret_field"),
+        for (url, foreign, secrets, code) in [
+            // The page left loopback while the command ran: refused before anything else is looked at.
+            ("https://bank.example/", json!(0), json!(0), "needs_consent"),
+            (
+                "http://localhost:3000/",
+                json!(1),
+                json!(0),
+                "needs_consent",
+            ),
+            (
+                "http://localhost:3000/",
+                Value::Null,
+                json!(0),
+                "needs_consent",
+            ),
+            ("http://localhost:3000/", json!(0), json!(1), "secret_field"),
+            (
+                "http://localhost:3000/",
+                json!(0),
+                Value::Null,
+                "secret_field",
+            ),
         ] {
             let asking = {
                 let (registry, events) = (registry.clone(), events.clone());
@@ -911,7 +942,7 @@ mod tests {
             let frame = window_answers(
                 &registry,
                 &mut sent,
-                json!({ "png": png, "url": "http://localhost:3000/", "foreign": foreign, "secrets": secrets }),
+                json!({ "png": png, "url": url, "foreign": foreign, "secrets": secrets }),
             )
             .await;
             assert!(
@@ -924,9 +955,37 @@ mod tests {
             assert_eq!(
                 asking.await.unwrap().unwrap_err().code,
                 code,
-                "{foreign} {secrets}"
+                "{url} {foreign} {secrets}"
             );
         }
+        assert!(
+            activity.try_recv().is_err(),
+            "a refused command is not announced"
+        );
+    }
+
+    #[test]
+    fn only_a_window_that_reports_pages_hears_of_agents_reading_them() {
+        let read = ServerMessage::BrowserActivity {
+            page_id: "p1".into(),
+            session_id: "s1".into(),
+            agent: "claude".into(),
+            verb: "text".into(),
+            summary: "read".into(),
+            at: 1,
+        };
+        assert!(super::super::held_back(&read, true, false));
+        assert!(!super::super::held_back(&read, false, true));
+        assert!(super::super::held_back(
+            &ServerMessage::BotsChanged {},
+            false,
+            true
+        ));
+        assert!(!super::super::held_back(
+            &ServerMessage::BotsChanged {},
+            true,
+            false
+        ));
     }
 
     #[test]

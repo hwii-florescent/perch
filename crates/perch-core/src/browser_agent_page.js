@@ -15,7 +15,9 @@
   const MAX_NODES = 20000;
   const MAX_TEXT = 256 * 1024;
   const CLIP = 200;
-  const state = (globalThis.__perchAgent = globalThis.__perchAgent || {
+  // Only this world's own property: an element with id="__perchAgent" shows through the window's named properties.
+  const own = Object.prototype.hasOwnProperty.call(globalThis, "__perchAgent");
+  const state = own ? globalThis.__perchAgent : (globalThis.__perchAgent = {
     doc: Math.random().toString(36).slice(2, 10),
     next: 1,
     refs: new WeakMap(),
@@ -306,8 +308,8 @@
 
   // Frames whose document this page cannot read (another origin, or none at all) that show inside `area`: a
   // picture of them would show another site. Readable frames are searched in turn, whatever their position.
-  // ponytail: a frame inside a closed shadow root is out of any script's reach and not counted; only WebKit's own
-  // frame tree (private API) would see it.
+  // ponytail: a frame or secret field inside a closed shadow root is out of any script's reach and not counted, here
+  // or in `secretFields`; only WebKit's own trees (private API) would see them.
   function foreignFrames(doc, area) {
     let count = 0;
     const visit = (root) => {
