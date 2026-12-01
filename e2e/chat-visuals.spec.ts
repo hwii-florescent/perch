@@ -197,6 +197,10 @@ const realm = ${JSON.stringify(REALM(stun)).replace(/</g, "\\u003c")};
 try { const f = document.createElement("iframe"); f.srcdoc = realm; document.body.append(f); } catch (e) {}
 try { const h = document.createElement("div"); document.body.append(h); const f = document.createElement("iframe"); f.srcdoc = realm; h.attachShadow({ mode: "closed" }).append(f); } catch (e) {}
 try { document.write('<iframe srcdoc="' + realm.replace(/"/g, "&quot;") + '"></iframe>'); } catch (e) {}
+// A fresh window reached at once, before anything can remove its frame: a sandboxed page's child has an origin of its own.
+try { const f = document.createElement("iframe"); document.body.append(f); bit(10, !!f.contentWindow.document); } catch (e) {}
+// No blob: address of the page's own, which a relayed page's frame would load.
+bit(11, typeof URL.createObjectURL === "function" || typeof (self.webkitURL || URL).createObjectURL === "function");
 try { const h = document.createElement("div"); document.body.append(h); h.setHTMLUnsafe('<template shadowroot' + 'mode="open"><iframe srcdoc="' + realm.replace(/"/g, "&quot;") + '"></iframe></template>'); } catch (e) {}
 // Connection hints a script makes, which WebKit acts on whatever the page policy says: they go to their own listener.
 try { const l = document.createElement("link"); l.rel = "pre" + "connect"; l.href = "${hint}/dynamic"; document.head.append(l); } catch (e) {}
@@ -209,12 +213,13 @@ setTimeout(() => { document.getElementById("result").textContent = "done " + mas
 </script></body></html>`;
 
 const LIBRARIES_PAGE = `<!doctype html><html><body><canvas id="c" width="200" height="100"></canvas><div id="k"></div><div id="m"></div><p id="result">running</p>
-<a id="top" href="#" onclick="document.title = 'sorted'">Sort</a> <a id="near" href="other.html">near</a> <a id="away" href="https://example.invalid/away">away</a>
+<a id="top" href="#" onclick="document.title = 'sorted'">Sort</a> <a id="near" href="other.html">near</a> <a id="away" href="https://example.invalid/away">away</a> <span id="deep"></span>
 <script src="perch:chart.js"></script>
 <script src="perch:mermaid.js"></script>
 <script src="perch:katex.js"></script>
 <script>
 let mask = 0; const errors = [];
+document.getElementById("deep").attachShadow({ mode: "open" }).innerHTML = '<a href="https://example.invalid/deep">deep</a>';
 try { new Chart(document.getElementById("c"), { type: "bar", data: { labels: ["a"], datasets: [{ data: [1] }] }, options: { animation: false } }); mask |= 1; } catch (e) { errors.push("chart " + e); }
 try { katex.render("x^2", document.getElementById("k")); if (document.querySelector("#k .katex")) mask |= 2; } catch (e) { errors.push("katex " + e); }
 (async () => {
@@ -360,6 +365,12 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     await libraries.locator("#away").click();
     await expect(browserTabs).toHaveCount(1, { timeout: 5_000 });
     await expect(browserTabs).toHaveAttribute("title", "https://example.invalid/away");
+    await page.getByTestId("browser-tab-close").click();
+    await expect(browserTabs).toHaveCount(0);
+    // A link in the page's own shadow root too.
+    await libraries.getByText("deep").click();
+    await expect(browserTabs).toHaveCount(1, { timeout: 5_000 });
+    await expect(browserTabs).toHaveAttribute("title", "https://example.invalid/deep");
     await page.getByTestId("browser-tab-close").click();
     await expect(browserTabs).toHaveCount(0);
     await expect(libraries.locator("#result")).toHaveText(/^drawn 7 /);

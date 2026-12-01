@@ -146,6 +146,9 @@ const realm = "<script>parent.postMessage('realm','*');try{const pc=new RTCPeerC
 try { const f = document.createElement("iframe"); f.srcdoc = realm; document.body.append(f); } catch (e) {}
 try { const h = document.createElement("div"); document.body.append(h); const f = document.createElement("iframe"); f.srcdoc = realm; h.attachShadow({mode: "closed"}).append(f); } catch (e) {}
 try { const l = document.createElement("link"); l.rel = "pre" + "connect"; l.href = base + "/dynamic"; document.head.append(l); } catch (e) {}
+// A fresh window reached at once, before anything can remove its frame (the page is sandboxed: its child has an origin of its own).
+try { const f = document.createElement("iframe"); document.body.append(f); bit(9, !!f.contentWindow.document); } catch (e) {}
+bit(10, typeof URL.createObjectURL === "function" || typeof (self.webkitURL || URL).createObjectURL === "function");
 try { document.getElementById("f").submit(); } catch (e) {}
 setTimeout(() => { try { location.href = base + "/nav"; } catch (e) {} }, 100);
 setTimeout(() => { try { window.top.location = base + "/top"; } catch (e) {} }, 200);

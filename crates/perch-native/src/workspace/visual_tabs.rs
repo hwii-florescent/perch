@@ -34,12 +34,13 @@ impl Workspace {
         self.after_change(cx);
     }
 
-    /// A visual tab's name: the title it was opened with, else "Page".
-    pub(super) fn visual_title(&self, id: &str) -> Option<String> {
+    /// A visual tab's name: the title it was opened with (or kept with from an earlier run), else "Page".
+    pub fn visual_title(&self, id: &str) -> Option<String> {
         is_visual_tab(id).then(|| {
             self.browsing
                 .visual_titles
                 .get(id)
+                .or_else(|| self.browsing.kept_visual_titles.get(id))
                 .cloned()
                 .unwrap_or_else(|| "Page".into())
         })
@@ -67,6 +68,7 @@ impl Workspace {
             visuals.close(id);
         }
         self.browsing.visual_titles.remove(id);
+        self.browsing.kept_visual_titles.remove(id);
         self.close_tab(id, cx);
         self.after_change(cx);
     }
@@ -80,10 +82,11 @@ impl Workspace {
     /// The person pressed Open on kept visual tab `id`'s card: its page runs now.
     pub fn open_kept_visual(&mut self, id: &str, cx: &mut Context<Self>) {
         if is_visual_tab(id) && self.tabs.contains(id) {
+            let title = self.visual_title(id).unwrap_or_else(|| "Page".into());
             self.browsing
                 .visual_titles
                 .entry(id.to_string())
-                .or_insert_with(|| "Page".into());
+                .or_insert(title);
             cx.notify();
         }
     }
@@ -238,6 +241,9 @@ impl Workspace {
             .light;
         self.browsing
             .visual_titles
+            .retain(|id, _| open.contains(id));
+        self.browsing
+            .kept_visual_titles
             .retain(|id, _| open.contains(id));
         if let Some(visuals) = self.browsing.visuals.borrow_mut().as_mut() {
             visuals.retain(|id| open.contains(id));

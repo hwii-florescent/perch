@@ -264,6 +264,10 @@ impl Visuals {
         for (key, frame) in &self.drawn {
             let Some(id) = visual_of(key) else { continue };
             if frame.tiny() {
+                // Too small to show: hidden, as one not drawn.
+                if let Some(view) = self.views.get_mut(key) {
+                    view.set_visible(false);
+                }
                 continue;
             }
             let view = self.views.entry(key.clone()).or_insert_with(|| {
@@ -718,6 +722,15 @@ mod tests {
         visuals.painted(&tab, AT);
         assert!(!visuals.end_frame(false));
         assert_eq!(calls.borrow().made.len(), 1);
+        // A slot too small to show hides it too (it would stay over the panes beside it), until it has room again.
+        visuals.begin_frame();
+        visuals.painted(&tab, Frame { width: 1., ..AT });
+        visuals.end_frame(false);
+        assert!(!calls.borrow().visible[&tab]);
+        visuals.begin_frame();
+        visuals.painted(&tab, AT);
+        visuals.end_frame(false);
+        assert!(calls.borrow().visible[&tab]);
         // A slot that is not a visual's makes nothing.
         visuals.begin_frame();
         visuals.painted("w1\nsrc/a.rs", AT);

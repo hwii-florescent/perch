@@ -547,6 +547,12 @@ impl Workspace {
                 .flatten()
                 .filter_map(|id| id.as_str().map(str::to_string))
                 .collect();
+            self.browsing.kept_visual_titles = kept["visualTitles"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, title)| Some((id.clone(), title.as_str()?.to_string())))
+                .collect();
             return self;
         }
         for id in self.chrome.files().to_vec() {
@@ -5462,8 +5468,20 @@ impl Workspace {
             .collect();
         let mut put_away: Vec<&String> = self.put_away.iter().collect();
         put_away.sort();
+        // The titles of the visual tabs still in a strip, which a strip does not hold.
+        let kept = |id: &str| {
+            self.tabs.contains(id) || self.parked.values().any(|(tabs, _)| tabs.contains(id))
+        };
+        let titles: serde_json::Map<String, Value> = self
+            .browsing
+            .kept_visual_titles
+            .iter()
+            .chain(&self.browsing.visual_titles)
+            .filter(|(id, _)| kept(id))
+            .map(|(id, title)| (id.clone(), Value::String(title.clone())))
+            .collect();
         self.chrome
-            .set_tabs(json!({ "strips": strips, "putAway": put_away }));
+            .set_tabs(json!({ "strips": strips, "putAway": put_away, "visualTitles": titles }));
     }
 }
 

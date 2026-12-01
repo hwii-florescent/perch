@@ -100,7 +100,7 @@ i.mode=o&&o.mode;i.delegatesFocus=!!(o&&o.delegatesFocus);i.slotAssignment=o&&o.
 const s=ap(shadow,this,[i]);ap(watch,frames,[s,all]);return s},writable:false,enumerable:true,configurable:false});\
 for(const[p,k]of[[Element.prototype,\"setHTMLUnsafe\"],[Element.prototype,\"setHTML\"],[ShadowRoot.prototype,\"setHTMLUnsafe\"],\
 [ShadowRoot.prototype,\"setHTML\"],[Document,\"parseHTMLUnsafe\"],[Document,\"parseHTML\"],[Document.prototype,\"write\"],\
-[Document.prototype,\"writeln\"]])delete p[k];\
+[Document.prototype,\"writeln\"],[URL,\"createObjectURL\"]])delete p[k];\
 const post=(m)=>{try{const ipc=window.ipc;if(ipc&&typeof ipc.postMessage===\"function\")\
 ipc.postMessage(JSON.stringify(m));else if(window.top!==window)window.top.postMessage(m,\"*\")}catch(e){}};\
 let last=0;const size=()=>{const h=Math.ceil(document.documentElement.scrollHeight);\
@@ -108,8 +108,8 @@ if(h!==last){last=h;post({perch:\"size\",height:h})}};\
 try{new ResizeObserver(size).observe(document.documentElement)}catch(e){}\
 addEventListener(\"load\",size);\
 addEventListener(\"click\",(e)=>{if(e.button!==0)return;\
-const a=e.target instanceof Element?e.target.closest(\"a[href],area[href]\"):null;if(!a)return;let u;\
-try{u=new URL(a.getAttribute(\"href\"),document.baseURI)}catch(x){return}\
+const a=e.composedPath().find((n)=>n instanceof Element&&n.matches(\"a[*|href],area[href]\"));if(!a)return;let u;\
+try{u=new URL(a.getAttribute(\"href\")??a.getAttributeNS(\"http://www.w3.org/1999/xlink\",\"href\"),document.baseURI)}catch(x){return}\
 const here=u.href.split(\"#\")[0]===location.href.split(\"#\")[0];if(here&&u.hash)return;e.preventDefault();\
 if(!here&&u.host!==location.host&&u.protocol===\"https:\")\
 post({perch:\"link\",href:u.href})},true)})();</script>",
@@ -246,13 +246,16 @@ fn html(bytes: &[u8]) -> Option<Result<Sniffed, String>> {
 /// or a title (a tag written there, `"<!--"` in a script, is not the page's).
 const NOT_MARKUP: &str = r#"(<!--(?:-?>|.*?--!?>)|<script\b[^>]*>.*?</script[\s/>]|<style\b[^>]*>.*?</style[\s/>]|<textarea\b[^>]*>.*?</textarea[\s/>]|<title\b[^>]*>.*?</title[\s/>])"#;
 
+/// A character of a tag, a quoted value (which may hold a `>`) taken whole when it closes.
+const TAG: &str = r#"(?:"[^"]*"|'[^']*'|[^>])"#;
+
 /// `<script src=...>`, with the address and whether the tag is a whole `<script src="..."></script>` with nothing
 /// else in it (the one form Perch replaces); or what is [not markup](NOT_MARKUP) (group 5).
 fn script_sources() -> &'static regex::Regex {
     static SOURCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SOURCES.get_or_init(|| {
         regex::Regex::new(&format!(
-            r#"(?is)<script\b[^>]*?[\s/]src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(\s*</script\s*>)?|{NOT_MARKUP}"#
+            r#"(?is)<script\b{TAG}*?[\s/]src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)){TAG}*>(\s*</script\s*>)?|{NOT_MARKUP}"#
         ))
         .expect("a valid pattern")
     })
@@ -263,7 +266,7 @@ fn stylesheets() -> &'static regex::Regex {
     static SHEETS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SHEETS.get_or_init(|| {
         regex::Regex::new(&format!(
-            r#"(?is)<link\b[^>]*?[\s/]href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>|{NOT_MARKUP}"#
+            r#"(?is)<link\b{TAG}*?[\s/]href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)){TAG}*>|{NOT_MARKUP}"#
         ))
         .expect("a valid pattern")
     })
@@ -1004,7 +1007,12 @@ mod tests {
             "perch:\"link\"",
             "window.ipc",
             // Links of any kind, before a handler of the page's can stop the click and let the frame navigate.
-            "a[href],area[href]",
+            "a[*|href],area[href]",
+            // In the page's shadow roots too, and an SVG link's `xlink:href` (as Mermaid writes them).
+            "e.composedPath().find(",
+            "a.getAttributeNS(\"http://www.w3.org/1999/xlink\",\"href\")",
+            // No `blob:` address of the page's own, which a relayed copy's frame may load.
+            "[URL,\"createObjectURL\"]",
             "},true)",
             // A link to this page (`#`, `""`) or another of its host's is never asked for; only another host's is.
             "if(here&&u.hash)return",
@@ -1142,6 +1150,12 @@ mod tests {
             library("katex.js").unwrap()
         )));
         assert!(out.ends_with("<script>new Chart()</script>"));
+        // A `>` in a quoted value does not end the tag.
+        let quoted = String::from_utf8(served_page(
+            b"<!doctype html><script data-x=\"1>0\" src=\"perch:chart.js\"></script>",
+        ))
+        .unwrap();
+        assert!(quoted.contains(library("chart.js").unwrap()));
         for (page, words) in [
             (
                 "<!doctype html><script src=\"https://cdn.jsdelivr.net/npm/chart.js\"></script>",
@@ -1150,6 +1164,14 @@ mod tests {
             (
                 "<!doctype html><script data-x=1 src=//cdn.example/x.js></script>",
                 "no network",
+            ),
+            (
+                "<!doctype html><script data-note=\"a>b\" src=\"https://cdn.example/chart.js\"></script>",
+                "no network",
+            ),
+            (
+                "<!doctype html><link title='a>b' rel=stylesheet href=https://cdn.example/k.css>",
+                "stylesheet",
             ),
             (
                 "<!doctype html><link rel=\"stylesheet\" href=\"https://cdn.example/k.css\">",

@@ -230,9 +230,12 @@ fn main() {
         "active": "w1\nsrc/a.rs",
         "previews": []
     });
+    let mut titles = serde_json::Map::new();
+    titles.insert(page.clone(), json!("Latency report"));
     std::fs::write(
         &kept,
-        json!({"tabs": {"strips": {"w1": left}, "putAway": []}}).to_string(),
+        json!({"tabs": {"strips": {"w1": left}, "putAway": [], "visualTitles": titles}})
+            .to_string(),
     )
     .unwrap();
     let model = state().model();
@@ -287,11 +290,22 @@ fn main() {
         (false, 0),
         "a kept page waits for Open, with no view"
     );
+    let title = |cx: &mut HeadlessAppContext| {
+        window
+            .update(cx, |ws, _, _| ws.visual_title(&page))
+            .unwrap()
+    };
+    assert_eq!(
+        title(&mut cx).as_deref(),
+        Some("Latency report"),
+        "its card names its page"
+    );
     window
         .update(&mut cx, |ws, _, cx| ws.open_kept_visual(&page, cx))
         .unwrap();
     settle(&mut cx);
     assert!(opened(&mut cx).0, "Open on its card runs it");
+    assert_eq!(title(&mut cx).as_deref(), Some("Latency report"));
     assert_eq!(active.as_deref(), Some("bravo"));
     assert!(split, "the split set comes back");
 

@@ -42,6 +42,8 @@ pub(super) struct Browsing {
     /// opened with; the core their pages are read from, as of the last frame.
     pub(super) visuals: Rc<RefCell<Option<crate::browser::visual::Visuals>>>,
     pub(super) visual_titles: HashMap<String, String>,
+    /// The titles of visual tabs kept from an earlier run, which their cards show until Open.
+    pub(super) kept_visual_titles: HashMap<String, String>,
     pub(super) visual_core: std::sync::Arc<std::sync::Mutex<Option<Core>>>,
 }
 
