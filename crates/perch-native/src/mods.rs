@@ -800,23 +800,20 @@ fn start_host(
         diffs,
     });
     // The script heap is collected here, between frames, before QuickJS would mid-render: a moment
-    // after script has run, at most every POLL. While no script runs this sleeps: measuring the heap
-    // walks all of it (8 ms on a 50 MB heap), which every 250 ms was an idle window's whole CPU.
+    // after script has run (the start-up script's first), at most every POLL. While no script runs
+    // this sleeps: measuring the heap walks all of it (8 ms on a 50 MB heap), which every 250 ms was
+    // an idle window's whole CPU. The watch is armed in the update that collects, so no script runs
+    // between the two unseen.
     cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(POLL).await;
         let ran = cx.update(|cx| {
-            cx.try_global::<WindowMods>()
-                .map(|mods| mods.host.next_script_call())
+            cx.try_global::<WindowMods>().map(|mods| {
+                mods.host.collect_between_frames();
+                mods.host.next_script_call()
+            })
         });
         let Some(ran) = ran else { break };
         if !ran.await {
-            break;
-        }
-        cx.background_executor().timer(POLL).await;
-        let alive = cx.update(|cx| {
-            cx.try_global::<WindowMods>()
-                .map(|mods| mods.host.collect_between_frames())
-        });
-        if alive.is_none() {
             break;
         }
     })
@@ -981,8 +978,8 @@ impl ModHost {
     }
 
     /// Resolves `true` once script has run, `false` if the runtime went first or a later call took
-    /// over the wait (`next_script_call`).
-    pub fn next_script_call(&self) -> impl std::future::Future<Output = bool> + use<> {
+    /// over the wait (`next_script_call`): private, as the collection between frames is its one waiter.
+    fn next_script_call(&self) -> impl std::future::Future<Output = bool> + use<> {
         self.0.runtime.next_script_call()
     }
 

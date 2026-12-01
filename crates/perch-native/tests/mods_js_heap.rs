@@ -7,6 +7,7 @@
 //! - the sidebar's and the tab strip's renders stopped part-way again and again, in two rounds:
 //!   each starts afresh once the restart interval has passed, with no error left, and the second
 //!   round keeps nothing the first did not;
+//! - what the mods' start leaves behind, collected a moment later with no frame drawn;
 //! - a simulated minute of sessions changing status, frame by frame;
 //! - script that leaves garbage behind and goes quiet: it is collected between frames a moment
 //!   later, with no frame drawn and no collection forced.
@@ -190,6 +191,21 @@ fn main() {
     let heap = |cx: &mut HeadlessAppContext, collect: bool| {
         cx.update(|cx| cx.global::<WindowMods>().host.js_heap(collect))
     };
+    // What the mods' start leaves behind is collected a moment later, with no frame drawn.
+    cx.advance_clock(POLL * 2);
+    cx.run_until_parked();
+    let (started, collected) = (heap(&mut cx, false), heap(&mut cx, true));
+    println!(
+        "after start: js heap {:.2} MB, {:.2} MB once collected",
+        started.0 as f64 / 1048576.,
+        collected.0 as f64 / 1048576.
+    );
+    assert!(
+        started.0 <= collected.0 + collected.0 / 20,
+        "the start's garbage is collected between frames: {} bytes, {} once collected",
+        started.0,
+        collected.0
+    );
     for _ in 0..8 {
         frame(&mut cx, POLL);
     }
