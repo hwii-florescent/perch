@@ -969,9 +969,15 @@ impl ModHost {
         self.0.runtime.read_metrics()
     }
 
-    /// The mods' script heap: bytes in use and objects, after a full collection with `collect`.
+    /// The mods' script heap: bytes in use and objects, after a full collection with `collect` (from
+    /// which the collection between frames then measures its trigger).
     pub fn js_heap(&self, collect: bool) -> (i64, i64) {
         self.0.runtime.js_heap(collect)
+    }
+
+    /// Runs `source` as one entry into the mods' script from outside (`ShellRuntime::eval`), for tests.
+    pub fn eval(&self, source: &str) -> anyhow::Result<()> {
+        self.0.runtime.eval(source)
     }
 
     /// Resolves `true` once script has run, `false` if the runtime went first or a later call took
