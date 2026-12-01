@@ -1298,6 +1298,10 @@ impl GitService {
             return Err(GitError::OutputLimit);
         }
         let mut command = Command::new(&self.git_binary);
+        // A caller's own `GIT_INDEX_FILE` (`env`) is set after these are dropped.
+        for name in INHERITED_GIT {
+            command.env_remove(name);
+        }
         command
             .current_dir(cwd)
             .arg("--literal-pathspecs")
@@ -2542,10 +2546,28 @@ fn digest(bytes: &[u8]) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// What `git bisect run` and git's hooks export (a person can too): inherited, they point any `git` this process
+/// starts at that other repository instead of the one its `-C` or working directory names, so a core started
+/// from a hook, or a test building a scratch repository under a bisect, would write into it.
+const INHERITED_GIT: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+];
+
+/// `git` acting only on the repository its `-C` or working directory names (`INHERITED_GIT`).
+pub fn git_command() -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    for name in INHERITED_GIT {
+        command.env_remove(name);
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command as StdCommand;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_repo(name: &str) -> PathBuf {
@@ -2567,7 +2589,7 @@ mod tests {
     }
 
     fn git(cwd: &Path, args: &[&str]) -> String {
-        let output = StdCommand::new("git")
+        let output = crate::source_control::git_command()
             .current_dir(cwd)
             .args(args)
             .output()

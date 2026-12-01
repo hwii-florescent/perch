@@ -523,7 +523,7 @@ fn takes_jobs(app: &AppState, project: &crate::db::ProjectRow) -> bool {
 /// commit a new branch can start from.
 fn is_main_checkout_with_a_commit(folder: &std::path::Path) -> bool {
     let main = std::fs::symlink_metadata(folder.join(".git")).is_ok_and(|meta| meta.is_dir());
-    main && std::process::Command::new("git")
+    main && crate::source_control::git_command()
         .arg("-C")
         .arg(folder)
         .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
@@ -1523,7 +1523,7 @@ pub(crate) mod tests {
                 "first",
             ],
         ] {
-            let status = std::process::Command::new("git")
+            let status = crate::source_control::git_command()
                 .args(args)
                 .current_dir(dir)
                 .status()
@@ -3136,7 +3136,7 @@ pub(crate) mod tests {
                 "first",
             ],
         ] {
-            assert!(std::process::Command::new("git")
+            assert!(crate::source_control::git_command()
                 .args(args)
                 .current_dir(&repo)
                 .status()
@@ -3501,7 +3501,7 @@ pub(crate) mod tests {
             ),
             (&unborn, vec!["init", "-q"]),
         ] {
-            assert!(std::process::Command::new("git")
+            assert!(crate::source_control::git_command()
                 .args(&args)
                 .current_dir(dir)
                 .status()

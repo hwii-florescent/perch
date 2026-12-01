@@ -213,6 +213,8 @@ impl SvgRenderer {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,
             },
+            // PERCH: no file or URL an SVG names is read (`sealed_image_href_resolver`).
+            image_href_resolver: sealed_image_href_resolver(),
             ..Default::default()
         };
         Self {
@@ -223,7 +225,20 @@ impl SvgRenderer {
 
     /// Parses SVG data into a [`ParsedSvg`] that can be rasterized at any scale.
     pub fn parse_svg(&self, bytes: &[u8]) -> Result<ParsedSvg, usvg::Error> {
-        usvg::Tree::from_data(bytes, &self.usvg_options).map(ParsedSvg)
+        self.sealed_tree(bytes).map(ParsedSvg)
+    }
+
+    /// PERCH: `bytes` parsed with this renderer's sealed options, refused as `InvalidSize` when its pictures would
+    /// decode to more than [`MAX_SVG_PICTURE_PIXELS`]. Every SVG this renderer draws is parsed here.
+    fn sealed_tree(&self, bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
+        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
+        if !svg_pictures_fit(&tree) {
+            log::debug!(
+                "SVG refused: its pictures would decode to more than {MAX_SVG_PICTURE_PIXELS} pixels"
+            );
+            return Err(usvg::Error::InvalidSize);
+        }
+        Ok(tree)
     }
 
     /// Returns the advance of `text` drawn by this renderer as a single line of SVG `<text>`.
@@ -320,9 +335,64 @@ impl SvgRenderer {
     }
 
     fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
-        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
+        let tree = self.sealed_tree(bytes)?;
         rasterize_tree(&tree, size)
     }
+}
+
+/// PERCH: the `<image href>` resolver for an SVG that must read nothing outside itself. usvg's default opens any local
+/// file an SVG names (by absolute path, or relative to the working directory), which an SVG from a repository, a mod or an agent must not make Perch do.
+/// Here a file or URL draws nothing, nor does nested SVG data; only inline (`data:`) PNG, JPEG, GIF and WebP draw.
+/// [`SvgRenderer`] parses with it, and Perch's own usvg callers use it too, so the rule lives in one place.
+pub fn sealed_image_href_resolver() -> usvg::ImageHrefResolver<'static> {
+    usvg::ImageHrefResolver {
+        resolve_data: Box::new(|mime, data, _| match mime {
+            "image/png" => Some(usvg::ImageKind::PNG(data)),
+            "image/jpeg" | "image/jpg" => Some(usvg::ImageKind::JPEG(data)),
+            "image/gif" => Some(usvg::ImageKind::GIF(data)),
+            "image/webp" => Some(usvg::ImageKind::WEBP(data)),
+            _ => None,
+        }),
+        resolve_string: Box::new(|_, _| None),
+    }
+}
+
+/// PERCH: the most pixels the pictures in one SVG may decode to, together: resvg decodes each at full size each time
+/// it is drawn, and a few bytes of PNG or WebP can claim a huge canvas.
+pub const MAX_SVG_PICTURE_PIXELS: u64 = 4096 * 4096;
+
+/// PERCH: whether the pictures `tree` draws decode to at most [`MAX_SVG_PICTURE_PIXELS`] together.
+pub fn svg_pictures_fit(tree: &usvg::Tree) -> bool {
+    picture_pixels(tree.root()) <= MAX_SVG_PICTURE_PIXELS
+}
+
+/// PERCH: the pixels the pictures drawn in `group` decode to, each use of one counted (`<use>` copies it), including
+/// those in patterns, masks, clip paths and filters; one whose size cannot be read counts as too many.
+fn picture_pixels(group: &usvg::Group) -> u64 {
+    let mut total = 0u64;
+    for node in group.children() {
+        let own = match node {
+            usvg::Node::Group(group) => picture_pixels(group),
+            usvg::Node::Image(picture) => match picture.kind() {
+                usvg::ImageKind::PNG(data)
+                | usvg::ImageKind::JPEG(data)
+                | usvg::ImageKind::GIF(data)
+                | usvg::ImageKind::WEBP(data) => {
+                    image::ImageReader::new(std::io::Cursor::new(&data[..]))
+                        .with_guessed_format()
+                        .ok()
+                        .and_then(|reader| reader.into_dimensions().ok())
+                        .map_or(u64::MAX, |(w, h)| w as u64 * h as u64)
+                }
+                // A nested SVG's own pictures are its subroot's, below.
+                usvg::ImageKind::SVG(_) => 0,
+            },
+            _ => 0,
+        };
+        total = total.saturating_add(own);
+        node.subroots(|root| total = total.saturating_add(picture_pixels(root)));
+    }
+    total
 }
 
 fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {

@@ -120,7 +120,7 @@ pub async fn get_ahead_behind(cwd: &str) -> Option<(u32, u32)> {
     // `--left-right --count @{u}...HEAD`: left side counts commits reachable
     // from the upstream but not HEAD (i.e. how far behind we are); right side
     // counts commits reachable from HEAD but not the upstream (ahead).
-    let output = tokio::process::Command::new("git")
+    let output = tokio::process::Command::from(crate::source_control::git_command())
         .args(["rev-list", "--left-right", "--count", "@{u}...HEAD"])
         .current_dir(cwd)
         .output()

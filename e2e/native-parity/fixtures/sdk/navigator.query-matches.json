@@ -98,7 +98,10 @@
       "path": "/Users/dev/code/perch"
     },
     "supportsSearch": true,
+    "supportsRecent": false,
     "supportsRun": true,
+    "supportsSavedCommands": false,
+    "savedCommands": [],
     "agents": [
       {
         "id": "claude",

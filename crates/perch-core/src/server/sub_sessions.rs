@@ -2091,7 +2091,7 @@ pub(super) mod tests {
     }
 
     fn git(directory: &std::path::Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
+        let status = crate::source_control::git_command()
             .args(args)
             .current_dir(directory)
             .env("GIT_AUTHOR_NAME", "perch test")

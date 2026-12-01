@@ -179,6 +179,7 @@
       }
     ],
     "quickchat": null,
+    "bots": [],
     "sessions": [
       {
         "id": "s-infra-1",

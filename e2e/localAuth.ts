@@ -8,6 +8,10 @@
  */
 import { randomBytes } from "node:crypto";
 
+// Here because every config imports this module: a run started from a git hook or `git bisect run` inherits
+// GIT_DIR and its siblings, which would point every fixture's git, and every core's, at that repository instead.
+for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete process.env[name];
+
 export const LOCAL_TOKEN = (process.env.PERCH_LOCAL_TOKEN ||= `e2e_${randomBytes(24).toString("hex")}`);
 
 /** The cookie that signs a browser context in to a core on 127.0.0.1 (cookies ignore ports). */

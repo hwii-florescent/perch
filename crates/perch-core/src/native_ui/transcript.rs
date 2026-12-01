@@ -1803,8 +1803,8 @@ mod tests {
         let value = serde_json::json!({"file_path":"a.rs","old":"x\ny","n":3,"edits":[{"find":"p"}],"none":null});
         assert_eq!(
             readable(&value),
-            // Keys come sorted: the map is not order-preserving.
-            "edits:\n  -\n    find: p\nfile_path: a.rs\nn: 3\nnone: -\nold:\n  x\n  y"
+            // Keys keep the order the agent wrote them in (serde_json's `preserve_order`, which merman turns on).
+            "file_path: a.rs\nold:\n  x\n  y\nn: 3\nedits:\n  -\n    find: p\nnone: -"
         );
     }
 

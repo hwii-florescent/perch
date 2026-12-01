@@ -517,7 +517,10 @@ Showing results
     bars     {\"type\":\"bars\",\"title\":\"..\",\"items\":[{\"label\":\"..\",\"value\":3}]}
   Use it sparingly, where it reads better than a sentence. The terminal view shows the raw
   block, so keep the sentence that matters outside it.
-  For a chart, a diagram or a screenshot, make a PNG or SVG with what this computer has (a
+  A fenced mermaid block (flowchart, sequence, class, state, er, gantt, pie, mindmap, gitGraph,
+  journey, timeline) and display math in TeX ($$ on lines of their own, or a fenced math
+  block) are drawn as pictures; inline $..$ math stays text, and what cannot be drawn shows as
+  code. For a chart, a diagram or a screenshot, make a PNG or SVG with what this computer has (a
   plotting library, graphviz, a headless browser), save a throwaway one in your run's notes
   folder, then `perch show <file> --title \"...\"`: the chat draws it after the step that ran
   the command. Say in words what it shows too; the terminal view does not draw pictures.

@@ -22,6 +22,7 @@ pub mod daemon;
 pub mod daemon_host;
 pub mod db;
 pub mod devices;
+pub mod diagrams;
 pub mod direct_host;
 pub mod filesystem;
 pub mod ghostty_profile;

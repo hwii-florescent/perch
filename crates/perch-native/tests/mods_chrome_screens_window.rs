@@ -958,9 +958,22 @@ const USE_FOLDER: &str = if cfg!(target_os = "macos") {
     "ctrl-enter"
 };
 
+/// The sidebar header's Add, its last button. Like the web's, it is transparent until the pointer is over
+/// the header (`HEADER_REVEAL`, 4e3dbc66), and a node built transparent is never named in the probe, so it
+/// is pressed where it is laid out: at the header's right end, inside its 3 px padding.
+fn click_add_project(rig: &mut Rig) {
+    let header = rig
+        .record("overview-header")
+        .expect("the sidebar header is drawn")
+        .bounds;
+    let (right, middle) = (f32::from(header.right()), f32::from(header.center().y));
+    rig.hover(right - 20., middle);
+    rig.mouse(right - 20., middle);
+}
+
 /// The sidebar's Add project, opened and its folder listed through the core.
 fn open_add_project(rig: &mut Rig) {
-    rig.click("add-project-button");
+    click_add_project(rig);
     let asked = answer_listings(rig, home_listing);
     assert!(asked.is_empty(), "only the listing: {asked:?}");
     assert!(
@@ -1005,7 +1018,7 @@ fn add_project_scroll(rig: &mut Rig) {
         terminal_top, live,
         "the wheel scrolls the terminal when nothing covers it"
     );
-    rig.click("add-project-button");
+    click_add_project(rig);
     answer_listings(rig, many_listing);
     let top = |rig: &mut Rig, name: &str| {
         f32::from(
