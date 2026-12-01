@@ -95,7 +95,7 @@ reports what it changed.
   `focus` and Tab move an agent focus kept in the isolated world (with focus events), which `type` and `press` use.
   A page's own script that focuses something in answer to an action is undone by the window
   (`Browsers::keep_keyboard_out` on the next page event or frame, and the key monitor before any key reaches it),
-  until the person presses in that page or gives it the keyboard.
+  unless the person gave that page the keyboard since it last went without (a press, picking it; a scroll does not).
 - **Navigations run in the page script**, so the `--expect-url` and origin checks and going elsewhere are one step.
 - **Older windows** (`browser.pages` without `acts`) are sent no action and no agent page (`window_too_old`, `no_window`).
 - **Keyboard reach** of the card and bar is the shortcuts `agent.consent.allow`, `agent.consent.notNow` and
@@ -103,12 +103,22 @@ reports what it changed.
   screen a mod can clone). The native app has no Tab traversal. **Open for the owner:** default keys for them.
 - **`tabs` posts no activity:** it reads no page (titles only), and activity belongs to a page.
 - **A page that focuses something itself** after an agent's action gets the keyboard from WebKit; the key monitor
-  sends the next key to the window instead (`keys::kept_out`; the WebKit probe proves it with an in-process key).
+  sends the next key to the window instead (`keys::may_hold`; the WebKit probe proves it with in-process keys, also
+  for a focus the page takes later, after the person went back to the window). The probe cannot place a scroll (AppKit
+  gives one made in-process the real cursor's position), so a unit test holds that a scroll gives no keyboard.
 - **Stop on a page's bar** ends every run with a grant covering that page, not only the one the bar names.
 - **Agent addresses** with a user name, backslash or escaped host are refused, and the page script checks the
   destination origin, so the site asked about is the site WebKit goes to.
 - **A run whose token ended** sends nothing more: each send checks the identity table, ahead of the 2 s sweep.
 - **A late Allow** (after the card's 2 minutes, before its timer closed it) grants nothing.
+- **Stop against queued work:** the core counts each run's Stops and checks token, Stops and grants right before each
+  send and after `open`'s card; a window refuses (`stopped`) a command for a session it saw stopped.
+- **`back` and `forward`** ask about the history entry they go to, which the window reads from WebKit (`no_history`).
+- **Closed shadow roots:** a picture or PDF of a page that is not local that may show one is refused (`hidden_content`).
+- **Agent pages are not saved** in the window's state file, which an older client restores.
+- **Consent answers are reachable from disk (open):** `core.json` holds the local UI token, so an agent of the same
+  user can answer its own card. A Keychain secret for the signed app or a code-signature check of the peer would
+  close it; both need the owner (ARCHITECTURE, Who may answer a card).
 - **`type` stops** (`navigated`, `mayHaveStarted: true`) when a key it typed moved the page or removed the field.
 - **A reused agent page** is announced at its new address to later windows only once the `goto` succeeded.
 - **The CLI waits 5 minutes** for a browser verb: a `goto` can ask twice.

@@ -1084,15 +1084,20 @@ a card for the run and target and sends it to every connection that watches cons
 first answer wins and closes it everywhere, an unanswered card ends after 2 minutes (`not_answered`), and with no
 window to ask the verb answers `no_window_to_ask` at once. A waiting card counts as the session being blocked in the
 sidebar's By status view. Grants end when the run's token is revoked (a 2 s sweep of the identity table) and at once
-on the agent bar's Stop (`agent.consent.revoke`, for every run that may use that page, whichever the bar names); an
-action still waiting for the person's quiet is then never sent, nor one of a run whose token ended (checked before each
-send, ahead of the sweep). An answer after a card's time is up grants nothing.
+on the agent bar's Stop (`agent.consent.revoke`, for every run that may use that page, whichever the bar names). The
+core checks the run's token, its Stops and its grants again right before each send (ahead of the sweep), so an action
+that waited for the person's quiet or for a card, an upload's included, is never sent after a Stop, and an approval
+given before a Stop never counts after it; `open` checks them again after its card. A window that saw a session
+stopped (its own Stop, or the session's grants gone) runs no command of that session still on its way (`stopped`).
+An answer after a card's time is up grants nothing.
 The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. From the
 keyboard they are the shortcuts `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`, which the
 person binds; a mod's `run` refuses them. Actions go only to a window that says it `acts` (`browser.pages`); an
 older window only reads, and an action for its page answers `window_too_old`. Before acting the core asks the page
 `where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `mayHaveStarted: false`;
-`goto` needs a grant for the destination too, and an agent's address is one every parser reads alike (no user name,
+`goto`, `back` and `forward` need a grant for the destination too (for `back` and `forward`, the entry in the
+window's own history, which `where` tells the core only; `no_history` when there is none, and the page must still be
+where it was asked about), and an agent's address is one every parser reads alike (no user name,
 backslash or escaped host; the page script also checks it goes to the origin consent was asked for). A ref names an
 element listed in the run's own last snapshot of that document (`stale_ref`, `navigated`). A failure the window reports
 after it was handed the script says `mayHaveStarted: true`. The window refuses an action within 2 s of the person's own input to that page
@@ -1100,16 +1105,32 @@ after it was handed the script says `mayHaveStarted: true`. The window refuses a
 checks the address and origin in the same step; actions use the DOM's own events and say `synthetic: true` (a page that
 checks `isTrusted` may ignore them). Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
 (measured): `focus` and Tab move an agent focus kept in `perch-agent` with the events a real move fires, and `type` and
-`press` without a ref go to it. If a page's own script focuses something in answer to an action, WebKit gives it the
-keyboard; until the person presses in that page or gives it the keyboard, the key monitor hands a key
-meant for it to the window before AppKit delivers it, and the window takes the keyboard back on its next page event or
-frame. `type` stops, saying `navigated` and `mayHaveStarted: true`, if a key it typed sent the page elsewhere. After an action the
+`press` without a ref go to it. If a page's own script focuses something, at once or later, WebKit gives it the keyboard;
+a page an agent acted on keeps it only when the person gave it the keyboard since it last went without (a press in it,
+picking it, Enter in its bar; a scroll is use and gives nothing). Otherwise the key monitor hands a key meant for it to
+the window before AppKit delivers it, and the window takes the keyboard back on its next page event or frame.
+`type` and `select` check the field again before each write. `type` stops, saying `navigated` and `mayHaveStarted: true`, if a key it typed sent the page elsewhere. After an action the
 core waits at most 1 s, its snapshot included, for the page to settle and reports what changed (address, title, a download the window counted,
 new console errors, changed snapshot lines). `open` adds a browser tab through the shared tabs, split beside the
 agent's session when that is on screen, in a WebKit data store of its own that holds none of the person's logins; only
 windows that act are told its address (one that reports later is told then), so with none `open` answers `no_window`. A run keeps at most 2 such pages and a
 further `open` reuses the least recently used. `upload` reads the file through FileService inside the agent's
-Workspace (at most 5 MiB).
+Workspace (at most 5 MiB), and its card names the file's path there. Agent pages are never written to the window's
+saved state, so a client that restores it does not open them with the person's logins. On a page that is not local,
+a picture or PDF is refused (`hidden_content`) when an element that may hold a closed shadow root meets the area (a
+custom element without an open one, or a shown box none of whose children has a layout): what it shows cannot be
+checked for secrets or frames. What changed after an action is filtered by the run's grants at that moment.
+
+**Who may answer a card (threat model; open).** The core accepts an answer from any connection that holds the local
+UI token or a paired non-phone device's token and watches consent. A headless or native-started core keeps that token
+in the 0600 `core.json`, which an unsandboxed agent of the same user can read, so such an agent can connect as a
+window and allow its own card; so can one that reads `devices.json`, or one that posts real input (which is why the
+consent shortcuts have no default keys). Consent therefore holds against an agent that uses Perch as told (the CLI
+and its own agent token), against a page's text, and against other OS users and the network; it is not yet a boundary
+against an agent that deliberately reads the person's files. Closing that needs something such an agent cannot read
+or forge: a consent secret in the login Keychain that only the signed app may read, or the core checking the code
+signature of the process at the other end of a connection. Both rest on the app's signing identity, which is the
+owner's decision.
 
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the
