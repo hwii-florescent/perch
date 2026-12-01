@@ -2983,6 +2983,9 @@ fn foundation_capabilities() -> Vec<String> {
         // A cancelled Run question is dropped (`workspace.run.cancel`).
         "workspace.run.cancel.v2",
         "project.commands.v1",
+        // A project's worktree setup command (`project.setup`), run in a new checkout's own Run
+        // terminal when its create form showed it (`runSetup`), or for `perch spawn --worktree`.
+        "project.setup.v1",
         "terminal.sharedInput",
         "upload.scp.v1",
         "usage.alert.v1",

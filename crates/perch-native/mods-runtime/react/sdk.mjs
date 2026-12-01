@@ -335,6 +335,12 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
   // This computer's creates run in the background where its core says `worktree.job`: the form closes at once and
   // progress is the sidebar's job row.
   const background = hostId === "local" && can("worktree.job");
+  // The project's setup command is this computer's (its core's project settings, its own Run terminal).
+  // A setup command belongs to a Project: a plain folder's menu offers none.
+  const setupSupported = rest.setupSupported
+    ?? (hostId === "local" && can("project.setup.v1") && !!navigation?.projects?.some((p) => p.hostId === hostId && p.repoPath === cwd));
+  const savedSetup = useHostSnapshot((perch) => perch.worktreeSetup?.(hostId, cwd) ?? null);
+  const setup = rest.setup !== undefined ? rest.setup : savedSetup;
   const deleteSupported = rest.deleteSupported ?? can("worktree.delete");
   const startFromSupported = rest.startFromSupported ?? can("worktree.startFrom");
   // Settings' "Empty workspace opens" ("" for none).
@@ -349,7 +355,7 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
   const [asked, setAsked] = useState(request);
   useEffect(() => { if (request) setAsked(request); }, [request]);
   const now = useRef({});
-  now.current = { background, deleteSupported };
+  now.current = { background, deleteSupported, setupSupported, projectId: navigation?.projects?.find((p) => p.hostId === hostId && p.repoPath === cwd)?.id };
   const actions = useMemo(() => {
     const ask = (kind, args) => host().ask(kind, { hostId, repoPath: cwd, ...args });
     return {
@@ -360,17 +366,30 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
         }
         return worktreeAnswer(reply);
       },
-      create: async ({ branch, newBranch, path, extra, agent }) => {
-        const fields = { branch, newBranch: !!newBranch, path: path ?? null, name: extra?.name ?? null, startFrom: extra?.startFrom ?? null, parentWorkspaceId: extra?.parentWorkspaceId ?? null };
-        const { background } = now.current;
+      create: async ({ branch, newBranch, path, extra, agent, runSetup, setupFolder }) => {
+        const { background, setupSupported } = now.current;
+        const fields = { branch, newBranch: !!newBranch, path: path ?? null, name: extra?.name ?? null, startFrom: extra?.startFrom ?? null, parentWorkspaceId: extra?.parentWorkspaceId ?? null,
+          ...(setupSupported && runSetup ? { runSetup, setupFolder: setupFolder ?? null } : {}) };
         const reply = await ask(background ? "worktree.job.start" : "worktree.create", fields);
         const made = background ? "worktree.job.started" : "worktree.done";
         // No answer, or one that is not the acceptance, is not a create: the form says so and stays.
         if (reply?.type !== made) return { error: worktreeAnswer(reply).error ?? NO_ANSWER };
         const created = background ? reply.job?.path : reply.path;
         if (agent && created) startPaneWhenReady(hostId, created, agent);
-        return { background };
+        return { background, setup: background ? undefined : reply.setup ?? undefined };
       },
+      // Sets (null clears) the project's setup command; runs nothing.
+      saveSetup: async (command, forAgents) => {
+        const { projectId } = now.current;
+        if (!projectId) return { error: "This folder is not a Project here." };
+        try {
+          const reply = await host().ask("project.setup", { projectId, command: command ?? null, forAgents: !!forAgents });
+          return reply?.type === "project.updated" ? {} : { error: worktreeAnswer(reply).error ?? NO_ANSWER };
+        } catch (error) {
+          return { error: String(error?.message ?? error) };
+        }
+      },
+      openSession: (id) => runCommand("session.open", { id }),
       remove: async (path, force) => {
         const reply = await ask("worktree.remove", { path, force: !!force, deleteBranch: now.current.deleteSupported });
         return { ...worktreeAnswer(reply), preservedBranch: reply?.type === "worktree.done" ? (reply.preservedBranch ?? undefined) : undefined };
@@ -384,7 +403,7 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
   }, [hostId, cwd]);
   return createElement(worktreeInPlace, {
     hostId, cwd, projectKey, className, worktrees, background, startFromSupported, deleteSupported,
-    parentChoices, emptyAgent, request: asked, actions,
+    parentChoices, emptyAgent, request: asked, actions, setupSupported, setup,
   });
 }
 

@@ -23,7 +23,10 @@ pub const COMMANDS: &str = "
                           complete (up to 3000 characters; for more, write a file and name
                           its path). --name is what the sidebar, its tab, `perch list` and your
                           notes call it (a few words, about 40 characters; without it, the
-                          task's first sentence). --worktree gives it its own git checkout. --quiet-after sets
+                          task's first sentence). --worktree gives it its own git checkout; when
+                          the Project lets agents' checkouts run its setup command, it runs there
+                          in a terminal of its own while the sub-session starts, and the answer
+                          says whether it started. --quiet-after sets
                           how many minutes of silence mark it QUIET in `perch list` (1 to 240,
                           default 10): a long refactor deserves more than a lint fix. The rest of
                           the line after --task is the task; it needs no quoting. Unless

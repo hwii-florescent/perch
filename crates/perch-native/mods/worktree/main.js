@@ -38,6 +38,9 @@ function props(raw) {
     background: flag(raw.background),
     startFromSupported: flag(raw.startFromSupported),
     deleteSupported: flag(raw.deleteSupported),
+    // The project's setup command, when given (else the window's: `perch.worktreeSetup`).
+    setupSupported: flag(raw.setupSupported),
+    setup: raw.setup === null ? null : raw.setup && typeof raw.setup.command === "string" ? { command: raw.setup.command, forAgents: raw.setup.forAgents === true } : undefined,
     parentChoices: Array.isArray(raw.parentChoices) ? raw.parentChoices : undefined,
     emptyAgent: typeof raw.emptyAgent === "string" ? raw.emptyAgent : undefined,
     request: raw.request && typeof raw.request === "object" ? raw.request : null,

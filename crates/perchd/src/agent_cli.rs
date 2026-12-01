@@ -511,8 +511,26 @@ fn spawn(args: &[String]) -> Result<(), String> {
     } else {
         println!("started {session}");
     }
+    if let Some(line) = setup_line(&answer) {
+        println!("{line}");
+    }
     println!("Read its report with `perch list`; stop it with `perch stop {session}`.");
     Ok(())
+}
+
+/// What came of the Project's setup command in a `--worktree` checkout, as one line; none when the core
+/// ran no setup step (no checkout, a Project that does not let agents' checkouts run one, or an older core).
+fn setup_line(answer: &Value) -> Option<String> {
+    let setup = answer.get("setup")?;
+    let reason = setup["reason"].as_str().unwrap_or_default();
+    Some(match setup["state"].as_str()? {
+        "started" => format!(
+            "setup: the Project's setup command is running in its own terminal of the checkout ({})",
+            setup["sessionId"].as_str().unwrap_or_default()
+        ),
+        "skipped" => format!("setup: not run. {reason}"),
+        _ => format!("setup: unknown. {reason}"),
+    })
 }
 
 /// What `perch suggest` was asked: one entry per task, each with the options written before it.
@@ -2499,6 +2517,25 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_spawn_answer_says_what_came_of_the_setup_command() {
+        assert_eq!(setup_line(&json!({"session": "s"})), None);
+        assert_eq!(
+            setup_line(&json!({"setup": {"state": "started", "sessionId": "run-1"}})).unwrap(),
+            "setup: the Project's setup command is running in its own terminal of the checkout (run-1)"
+        );
+        assert_eq!(
+            setup_line(&json!({"setup": {"state": "skipped", "reason": "This Project has no setup command. Nothing ran."}}))
+                .unwrap(),
+            "setup: not run. This Project has no setup command. Nothing ran."
+        );
+        assert!(
+            setup_line(&json!({"setup": {"state": "unknown", "reason": "x"}}))
+                .unwrap()
+                .starts_with("setup: unknown.")
+        );
     }
 
     #[test]

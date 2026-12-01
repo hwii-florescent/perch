@@ -132,6 +132,8 @@ const VALUE_TYPES: &[&str] = &[
     "BotSecretSlot",
     "BotInfo",
     "BrowserPageReport",
+    "WorktreeJob",
+    "WorktreeSetupOutcome",
 ];
 
 /// A single field's wire name plus the two independent facts this test

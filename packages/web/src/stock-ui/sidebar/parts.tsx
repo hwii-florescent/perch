@@ -217,23 +217,39 @@ export function HiddenWorktrees({ workspaces, projectId }: { workspaces: Workspa
 }
 
 /** Background worktree creates for one project: Orca's sidebar progress row, with Cancel while running and
- * Retry / Dismiss once a create failed. */
+ * Retry / Dismiss once a create failed. A create that ran the project's setup command stays `done` until dismissed,
+ * naming its setup terminal (Open) or why setup did not run. */
 export function WorktreeJobRows({ jobs }: { jobs: WorktreeJobInfo[] }) {
   return (
     <>
       {jobs.map((job) => {
         const failed = job.status === "failed";
+        const done = job.status === "done";
+        const setupStarted = job.setup?.state === "started";
+        const note = failed ? job.error : done && job.setup && !setupStarted ? job.setup.reason : undefined;
         return (
           <div className="workspace-entry relative" key={job.id} data-testid={`worktree-job-${job.branch}`} role="status">
             <div className={cn(ENTRY_BTN, "cursor-default bg-transparent")} title={job.path}>
-              <span className={cn(DOT, failed && "text-red")} aria-hidden="true">{failed ? "✕" : "◌"}</span>
+              <span className={cn(DOT, failed && "text-red")} aria-hidden="true">{failed ? "✕" : done ? "✓" : "◌"}</span>
               <span className={BODY}>
                 <strong className={STRONG}>{job.branch}</strong>
-                <span className={cn(SPAN, failed && "text-red")} data-testid={`worktree-job-phase-${job.branch}`}>{failed ? "Create failed" : `${job.phase}…`}</span>
+                <span className={cn(SPAN, failed && "text-red", done && !setupStarted && "text-yellow")} data-testid={`worktree-job-phase-${job.branch}`}>
+                  {failed ? "Create failed" : done ? (setupStarted ? "Created; setup started" : job.setup?.state === "unknown" ? "Created; setup may not have started" : "Created; setup did not run") : `${job.phase}…`}
+                </span>
               </span>
               {job.status === "running" && (
                 <button type="button" className={JOB_ACTION} data-testid={`worktree-job-cancel-${job.branch}`} onClick={() => runCommand("worktree.cancel", { id: job.id })}>
                   Cancel
+                </button>
+              )}
+              {done && job.setup?.sessionId && (
+                <button type="button" className={JOB_ACTION} data-testid={`worktree-job-open-${job.branch}`} onClick={() => runCommand("session.open", { id: job.setup!.sessionId! })}>
+                  Open
+                </button>
+              )}
+              {done && (
+                <button type="button" className={JOB_ACTION} data-testid={`worktree-job-dismiss-${job.branch}`} onClick={() => runCommand("worktree.dismiss", { id: job.id })}>
+                  Dismiss
                 </button>
               )}
               {failed && (
@@ -247,9 +263,9 @@ export function WorktreeJobRows({ jobs }: { jobs: WorktreeJobInfo[] }) {
                 </>
               )}
             </div>
-            {failed && (
-              <div className="mt-0 mr-[0.3rem] mb-[0.3rem] ml-[1.45rem] overflow-hidden text-[0.6rem] text-red [display:-webkit-box] [overflow-wrap:anywhere] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]" data-testid={`worktree-job-error-${job.branch}`} title={job.error}>
-                {job.error}
+            {note && (
+              <div className={cn("mt-0 mr-[0.3rem] mb-[0.3rem] ml-[1.45rem] overflow-hidden text-[0.6rem] [display:-webkit-box] [overflow-wrap:anywhere] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]", failed ? "text-red" : "text-yellow")} data-testid={`worktree-job-error-${job.branch}`} title={note}>
+                {note}
               </div>
             )}
           </div>

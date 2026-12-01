@@ -50,7 +50,7 @@ pub use file_buffers::{
     MAX_FILE_BUFFERS_PER_WORKSPACE, MAX_FILE_BUFFER_BYTES, MAX_FILE_BUFFER_WATCHES,
 };
 mod projects;
-pub use projects::{ProjectRow, WorkspaceRow, WorkspaceSnapshot};
+pub use projects::{ProjectRow, WorkspaceRow, WorkspaceSnapshot, WorktreeSetup};
 mod sessions;
 pub(crate) use sessions::SESSION_VISIBILITY_FILTER;
 pub use sessions::{MessageRow, SessionListRow, SessionRow};

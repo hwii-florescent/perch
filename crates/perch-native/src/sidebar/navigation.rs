@@ -175,6 +175,9 @@ pub struct WorktreeJobInfo {
     pub phase: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// A `done` job's setup command: what came of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<perch_core::protocol::WorktreeSetupOutcome>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1048,6 +1051,7 @@ impl<'a> Builder<'a> {
                         status: j.status.clone(),
                         phase: j.phase.clone(),
                         error: j.error.clone(),
+                        setup: j.setup.clone(),
                     })
                     .collect()
             } else {
