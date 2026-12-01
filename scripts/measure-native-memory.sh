@@ -22,7 +22,7 @@
 # Budgets (native client, window hidden): a at most 120 MB; t +60, e +35 plus +15 for its tab's mod view JS, f +80, g +100 and v +100 (client
 # plus the WebKit helpers the pane or page started) over a of the same run; h and w: the page's WebContent gone
 # within 5 s of the close, and at most +40 MB left over a (client plus the GPU and Networking
-# helpers, which WebKit keeps for the app's life). Idle, in a with the window hidden and shown: the client at
+# helpers, which WebKit keeps for the app's life); w: the client process itself back within 10 MB of a. Idle, in a with the window hidden and shown: the client at
 # most 0.2 CPU seconds a minute and 2 wakeups a second, the core 0.5 s/min (the `ps` it runs included) and
 # 25/s; perchd and the offscreen harness are reported, not judged. A reading that failed, or a shown
 # window that was not on screen with the display awake, is unmeasured and fails too. A state over its
@@ -583,7 +583,8 @@ run_native() { # state dir hidden(0|1|offscreen) -> median MB
   # app holds the display); otherwise its idle cost is unmeasured.
   [ "$hidden" = 0 ] && ! on_screen "$(window_report "$pid")" && shown=0
   mb=$(sample_groups "native $state hidden=$hidden" "$(native_label "$hidden")" "$state" \
-    "client=$(echo $pid $helpers | tr ' ' ',')" "core=$CORE_NATIVE" "daemon=$(cat "$dir/daemon/daemon-v1.pid")") || return 1
+    "client=$(echo $pid $helpers | tr ' ' ',')" "core=$CORE_NATIVE" "daemon=$(cat "$dir/daemon/daemon-v1.pid")" \
+    $([ "$state" = w ] && echo "process=$pid")) || return 1 # w: the client alone too, back to idle within 10 MB
   rm -f "$dir"/home/measure/flags/busy-*
   if [ "$hidden" = 0 ]; then
     windows=$(window_report "$pid")

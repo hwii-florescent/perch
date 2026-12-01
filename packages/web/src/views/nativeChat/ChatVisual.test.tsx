@@ -102,8 +102,8 @@ function framed(src: string) {
   return { frame: doc.querySelector("iframe")!, policy: doc.querySelector("meta[http-equiv=Content-Security-Policy]")!.getAttribute("content")!, doc };
 }
 
-it("frames the page with sandbox exactly allow-scripts, no referrer and the route, in a document that runs nothing and lets the frame go nowhere else", () => {
-  const route = `${window.location.origin}/visual?id=p%201`;
+it("frames the page with sandbox exactly allow-scripts, no referrer and its own address, in a document that runs nothing and lets the frame go nowhere else", () => {
+  const route = `${window.location.origin}/visual/p%201`;
   const { frame, policy, doc } = framed(route);
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
   expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
@@ -111,7 +111,8 @@ it("frames the page with sandbox exactly allow-scripts, no referrer and the rout
   expect(frame.getAttribute("title")).toBe("Report <b>");
   expect(doc.querySelectorAll("iframe")).toHaveLength(1);
   expect(doc.querySelectorAll("script")).toHaveLength(0);
-  expect(policy).toBe(`default-src 'none'; style-src 'unsafe-inline'; frame-src ${window.location.origin}/visual`);
+  // Its path exactly: a policy ignores queries, so the route of every page (`visual?id=`) is not in it.
+  expect(policy).toBe(`default-src 'none'; style-src 'unsafe-inline'; frame-src ${window.location.origin}/visual/p%201`);
   // Through the relay the page is a blob: copy this app made.
   expect(framed("blob:http://perch.test/0b4e").policy).toMatch(/frame-src blob:$/);
   // An address cannot add to the policy.
@@ -150,7 +151,7 @@ it("trusts a size message only from its own frame's page, clamped, and nothing e
   expect(outer.style.height).toBe("640px");
 });
 
-it("opens a page's link only after a press in its frame, within five seconds", () => {
+it("opens a page's link only after a press in its frame, with the pointer on it, within five seconds", () => {
   vi.useFakeTimers();
   opened.length = 0;
   try {
@@ -163,9 +164,14 @@ it("opens a page's link only after a press in its frame, within five seconds", (
     ask(pageWindow);
     ask(window);
     expect(opened).toEqual([]);
-    // A press in the frame: the app's window gives it the focus.
+    // Focus that came by keyboard (Tab from the app, the pointer elsewhere) is not a press.
     outer.tabIndex = 0;
     act(() => { outer.focus(); window.dispatchEvent(new Event("blur")); });
+    expect(document.activeElement).toBe(outer);
+    ask(pageWindow);
+    expect(opened, "focus with the pointer elsewhere").toEqual([]);
+    // A press in the frame: the pointer is over it and the app's window gives it the focus.
+    act(() => { outer.blur(); outer.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); outer.focus(); window.dispatchEvent(new Event("blur")); });
     expect(document.activeElement).toBe(outer);
     ask(window);
     expect(opened, "another window's request is never trusted").toEqual([]);
@@ -189,7 +195,7 @@ it("opens a page over the whole phone screen, not as a tab, with its title and C
     expect(sheet.getAttribute("role")).toBe("dialog");
     expect(sheet.getAttribute("aria-label")).toBe("Report <b>");
     expect(sheet.querySelector("[data-testid=chat-visual-frame]")?.getAttribute("srcdoc"))
-      .toBe(frameDocument(`${window.location.origin}/visual?id=p%201`, "Report <b>", "dark"));
+      .toBe(frameDocument(`${window.location.origin}/visual/p%201`, "Report <b>", "dark"));
     expect(useFileTabs.getState().tabs).toHaveLength(tabs);
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(document.body.querySelector("[data-testid=chat-visual-sheet]")).toBeNull();

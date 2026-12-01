@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { getVisualUrl } from "../../base";
+import { getVisualPageUrl } from "../../base";
 import { openTerminalLink } from "../../links";
 import { useRelayUrl } from "../../relay/transport";
 import { useVisualSheet, type OpenVisual } from "../../visualTabs";
@@ -9,7 +9,8 @@ import { useVisualSheet, type OpenVisual } from "../../visualTabs";
  * A page an agent showed in the chat (`perch show`, kind `html`), running only here, inside two frames:
  *
  * - The page's own frame: `sandbox="allow-scripts"` and never `allow-same-origin` (an opaque origin: no cookies,
- *   storage, Perch page or login; no forms, popups or top navigation), no referrer, its `src` the core's route, whose
+ *   storage, Perch page or login; no forms, popups or top navigation), no referrer, its `src` the page's own address
+ *   (`visual/<id>`: a frame policy matches paths, not queries, so `visual?id=` would admit every page), whose
  *   header policy (`visuals::HTML_CSP`) leaves it no network. Through the relay it is a `blob:` copy, and the
  *   core's own `<meta>` policy at the top of the page holds instead.
  * - Around it, a document of Perch's with no script at all, whose frame policy lets the page's frame hold only its own
@@ -18,7 +19,7 @@ import { useVisualSheet, type OpenVisual } from "../../visualTabs";
  *
  * The page may talk to the app in two ways (the core's bootstrap): `{perch: "size", height}`, trusted only from the
  * page's own frame and clamped to [MIN_HEIGHT, MAX_HEIGHT], and `{perch: "link", href}`, opened only for http(s) and
- * only within [PRESS_MS] of a press in the frame (`openTerminalLink`).
+ * only within [PRESS_MS] of a press in the frame, with the pointer over it (`openTerminalLink`).
  */
 export const MIN_HEIGHT = 80;
 export const MAX_HEIGHT = 2000;
@@ -29,7 +30,8 @@ const attribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&
 /** The document around the page's frame, for the page at `src` (the core's route, or a `blob:` copy). */
 export function frameDocument(src: string, title: string, scheme: "light" | "dark"): string {
   const address = new URL(src, window.location.href);
-  // Only the page's own address (the route, query aside), or the blob copies this app made.
+  // Only the page's own address (its path, exactly: a query or fragment of its own is the same page), or the blob
+  // copies this app made.
   const allowed = address.protocol === "blob:" ? "blob:" : `${address.origin}${address.pathname}`.replace(/[\s;,']/g, encodeURIComponent);
   return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; frame-src ${allowed}">`
     + `<style>html,body{margin:0;height:100%;overflow:hidden;color-scheme:${scheme}}iframe{display:block;border:0;width:100%;height:100%;color-scheme:${scheme}}</style></head>`
@@ -63,20 +65,24 @@ const appScheme = (): "light" | "dark" => (getComputedStyle(document.documentEle
 export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: boolean }) {
   const outer = useRef<HTMLIFrameElement>(null);
   const focusedAt = useRef(0);
+  // Whether the pointer is over the frame: focus that moves into it otherwise (Tab from the app) is not a press. A
+  // touch screen has no pointer to follow, and a tap is the only way into its frame.
+  const over = useRef(false);
   const [height, setHeight] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [retired, setRetired] = useState(false);
-  const src = useRelayUrl(getVisualUrl(visual.id), useCallback(() => setFailed(true), []));
+  const src = useRelayUrl(getVisualPageUrl(visual.id), useCallback(() => setFailed(true), []));
   useEffect(() => {
-    // A press in the frame moves the app's focus into it: the app's window blurs with the frame active.
-    const onBlur = () => { if (document.activeElement === outer.current) focusedAt.current = Date.now(); };
+    // A press in the frame moves the app's focus into it: the app's window blurs with the frame active, the pointer on it.
+    const pointed = () => over.current || window.matchMedia?.("(hover: none)").matches === true;
+    const onBlur = () => { if (document.activeElement === outer.current && pointed()) focusedAt.current = Date.now(); };
     const onMessage = (event: MessageEvent) => {
       const frame = outer.current;
       const message = pageMessage(event, frame?.contentWindow?.[0]);
       if (!frame || !message) return;
       if (message.kind === "size") return setHeight(message.height);
       const active = (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
-      const pressed = document.activeElement === frame && (active || Date.now() - focusedAt.current < PRESS_MS);
+      const pressed = document.activeElement === frame && pointed() && (active || Date.now() - focusedAt.current < PRESS_MS);
       if (pressed) openTerminalLink({ metaKey: false, ctrlKey: false }, message.href, undefined);
     };
     window.addEventListener("blur", onBlur);
@@ -99,6 +105,8 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
     className="block w-full bg-transparent [border:0]"
     style={fit || height === null ? { height: fit ? "100%" : MIN_HEIGHT * 3 } : { height }}
     onLoad={watch}
+    onMouseEnter={() => { over.current = true; }}
+    onMouseLeave={() => { over.current = false; }}
     data-testid="chat-visual-frame"
   />;
 }

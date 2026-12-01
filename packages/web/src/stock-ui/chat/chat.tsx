@@ -142,7 +142,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   const workspaceId = chat.fileLinks?.workspaceId;
   const openSource = useMemo(() => (workspaceId ? (path: string) => openFileTab(workspaceId, path) : undefined), [workspaceId]);
   // A page opens beside this chat (`visual.open`); on a phone, over the screen.
-  const openPage = useMemo(() => (workspaceId ? (visual: NativeUiVisual) => void runCommand("visual.open", { workspaceId, id: visual.id, title: visual.title, sessionId }) : undefined), [workspaceId, sessionId]);
+  const pageWorkspace = chat.workspaceId;
+  const openPage = useMemo(() => (pageWorkspace ? (visual: NativeUiVisual) => void runCommand("visual.open", { workspaceId: pageWorkspace, id: visual.id, title: visual.title, sessionId }) : undefined), [pageWorkspace, sessionId]);
   const hits = chat.findHits;
   const current = hits.length ? hits[((findIndex % hits.length) + hits.length) % hits.length] : undefined;
   const mark = (id: string): FindMark | undefined => (id === current ? "current" : hits.includes(id) ? "hit" : undefined);

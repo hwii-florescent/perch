@@ -1,7 +1,8 @@
 """Memory and idle budgets of the native client (docs/TESTING.md), checked against the results file of
 scripts/measure-native-memory.sh: one `app state value` line per measurement, MB medians of the
 hidden window under `native-hidden1` (or, from an --offscreen run, `native-offscreen`), and
-`native-hidden1-webcontent-gone h|w 1|0` for the closed pane and the closed page an agent showed. An offscreen run presents every frame into
+`native-hidden1-webcontent-gone h|w 1|0` for the closed pane and the closed page an agent showed, and
+`native-hidden1-process w` for the client process alone once that page closed. An offscreen run presents every frame into
 GPU targets a hidden window does not hold, so its idle footprint is not judged against the idle budget:
 only the growth over its own idle is.
 
@@ -30,6 +31,7 @@ PER_VIEW_JS_MB = 15
 VIEWS_ADDED = {"e": 1}
 CLOSED_PANE_MB = 40  # client plus the GPU and Networking helpers WebKit keeps for the app's life
 CLOSED = {"h": "pane closed", "w": "page closed"}  # each judged as the closed browser pane is
+CLOSED_CLIENT_MB = {"w": 10}  # and the client process alone (`<app>-process`) back within this of idle
 # Measured on an M4 Pro, display awake: client 0.00 s/min and 0.3 wakeups/s, core 0.23 to 0.34 s/min (its `ps`
 # included) and 15 to 16/s, where a heap check every 250 ms had the client at 0.7 to 1.6 s/min and a `ps` a second
 # the core at 2.5 s/min. The core's wakeups are its periodic tasks (every 1, 2, 5 and 15 s), not judged closer.
@@ -71,6 +73,10 @@ def judge(rows):
         check(f"{s} {name}: WebContent gone", "yes" if gone else "no", "within 5 s", gone)
         check(f"{s} {name}: memory", f"+{get(s) - idle:.1f} MB", f"+{CLOSED_PANE_MB} MB",
               get(s) - idle <= CLOSED_PANE_MB)
+        if s in CLOSED_CLIENT_MB:
+            own, limit = rows.get((f"{app}-process", s)), CLOSED_CLIENT_MB[s]
+            check(f"{s} {name}: client", "unmeasured" if own is None else f"+{own - idle:.1f} MB", f"+{limit} MB",
+                  own is not None and own - idle <= limit)
     def reading(key):  # a CPU, wakeup or span reading of state a, or None when it was not measured
         value = rows.get((key, "a"))
         return None if value is None or math.isnan(value) or value < 0 else value
@@ -112,10 +118,15 @@ def self_test():
     assert not judge(rows(a=115, h=155.1, gone=1))[1], "closed pane kept memory"
     assert judge(rows(a=115, v=215))[1], "a page an agent showed: +100"
     assert not judge(rows(a=115, v=215.1))[1], "a page an agent showed over +100"
-    page_closed = lambda mb, gone: {**rows(a=115, w=mb), ("native-hidden1-webcontent-gone", "w"): gone}
+    page_closed = lambda mb, gone, own=125: {**rows(a=115, w=mb), ("native-hidden1-webcontent-gone", "w"): gone,
+                                            ("native-hidden1-process", "w"): own}
     assert judge(page_closed(155, 1))[1]
     assert not judge(page_closed(150, 0))[1], "the page's WebContent left"
     assert not judge(page_closed(155.1, 1))[1], "the closed page kept memory"
+    assert not judge(page_closed(130, 1, own=125.1))[1], "the client kept more than 10 MB of the page"
+    no_client = page_closed(130, 1)
+    del no_client[("native-hidden1-process", "w")]
+    assert not judge(no_client)[1], "the client alone unmeasured is not passed"
     assert judge(rows(a=115, b=300))[1], "states without a budget are not judged"
     offscreen = lambda e: {("native-offscreen", "a"): 230.0, ("native-offscreen", "e"): e}
     assert judge(offscreen(280))[1], "an offscreen run's idle is not judged"

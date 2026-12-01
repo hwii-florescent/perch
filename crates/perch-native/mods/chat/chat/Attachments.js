@@ -2,7 +2,7 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChatVisual, CloseIcon, useAttachmentPreview } from "@perch/sdk";
+import { ChatVisual, CloseIcon, FileIcon, useAttachmentPreview } from "@perch/sdk";
 /** An object URL that lives exactly as long as the component using it (created and revoked in one effect, so a
  * remount or a double effect run never leaves a revoked URL behind). */
 function useObjectUrl(file) {
@@ -166,7 +166,7 @@ export function Attachments({ items, onRemove }) {
     });
 }
 /** The kinds this chat draws; any other is a quiet row, so a later kind needs no new capability. */
-const VISUAL_KINDS = new Set(["picture", "svg"]);
+const VISUAL_KINDS = new Set(["picture", "svg", "html"]);
 /** The largest box a visual takes in the transcript, in CSS pixels. */
 const VISUAL_BOX = { width: 480, height: 360 };
 /** `visual`'s box in the transcript: its own size scaled down (never up) to fit `VISUAL_BOX`, or 4:3 without one. */
@@ -176,11 +176,51 @@ export function visualBox({ width, height }) {
     const scale = Math.min(1, VISUAL_BOX.width / width, VISUAL_BOX.height / height);
     return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
+/** A page an agent showed (`perch show` of an HTML file), as Claude.ai shows an artifact: a card with its title, "Page"
+ * and Open, which shows the page beside the chat (`openPage`). Nothing of the page runs or loads in the chat, so a long
+ * chat of pages stays light. */
+function PageCard({ visual, openPage }) {
+    return _jsxs("div", {
+        className: "flex w-[360px] max-w-full items-center gap-3 rounded-ui bg-surface-1 py-2 pr-2 pl-3",
+        "data-testid": "chat-visual",
+        "data-kind": "html",
+        children: [
+            _jsx(FileIcon, { name: "page.html" }),
+            _jsxs("div", {
+                className: "flex min-w-0 flex-1 flex-col",
+                children: [
+                    _jsx("span", {
+                        className: "truncate text-[13px] text-fg",
+                        title: visual.path ?? visual.title,
+                        children: visual.title
+                    }),
+                    _jsx("span", {
+                        className: "text-[12px] text-subtext-0",
+                        children: "Page"
+                    })
+                ]
+            }),
+            openPage && _jsx("button", {
+                type: "button",
+                className: "h-7 shrink-0 cursor-pointer rounded-ui bg-surface-0 px-3 text-[12px] text-fg [border:0] hover:bg-overlay-0",
+                "aria-label": `Open ${visual.title}`,
+                "data-testid": "chat-visual-page-open",
+                onClick: () => openPage(visual),
+                children: "Open"
+            })
+        ]
+    });
+}
 /** A picture an agent showed (`perch show`), after the step that showed it: bounded, its title beneath, and a press opens
- * it full size; `openSource` opens the Workspace file it was shown from, when it was one. A kind this chat does not
- * know is a quiet row. */
-export function VisualRow({ visual, openSource }) {
+ * it full size; `openSource` opens the Workspace file it was shown from, when it was one. A page is a card
+ * ({@link PageCard}). A kind this chat does not know is a quiet row. */
+export function VisualRow({ visual, openSource, openPage }) {
     const [open, setOpen] = useState(false);
+    if (visual.kind === "html")
+        return _jsx(PageCard, {
+            visual: visual,
+            openPage: openPage
+        });
     if (!VISUAL_KINDS.has(visual.kind)) {
         return _jsx("div", {
             className: "flex min-h-6 items-center px-1 text-[12px] text-subtext-0",

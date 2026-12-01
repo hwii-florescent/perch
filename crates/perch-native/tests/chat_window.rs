@@ -1048,8 +1048,9 @@ impl perch_native::files::media::Fetch for Visuals {
 }
 
 /// A picture an agent showed (`perch show`) is drawn after the block it names, from the core's copy (`visual?id=`) and
-/// nothing else: an SVG's script does not run and the web picture it names is never asked for. A kind the chat does
-/// not know is a quiet row. The decoded picture is let go when the chat is.
+/// nothing else: an SVG's script does not run and the web picture it names is never asked for. A page is a card whose
+/// Open puts it in a tab of its own (`visual.open`). A kind the chat does not know is a quiet row. The decoded picture
+/// is let go when the chat is.
 fn chat_visuals(rig: &mut Rig) {
     // Where the SVG's own picture would be fetched from, if anything fetched it.
     let watch = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1073,7 +1074,8 @@ fn chat_visuals(rig: &mut Rig) {
     let mut snapshot = transcript("");
     snapshot["transcript"]["visuals"] = json!([
         {"id": "v1", "after": "r0", "kind": "svg", "title": "Latency by region", "width": 300, "height": 150},
-        {"id": "v2", "after": "a0", "kind": "html", "title": "A later kind"}]);
+        {"id": "v2", "after": "a0", "kind": "html", "title": "Latency report"},
+        {"id": "v3", "after": "a0", "kind": "video", "title": "A later kind"}]);
     rig.feed(snapshot);
     assert_eq!(
         rig.error(),
@@ -1084,7 +1086,7 @@ fn chat_visuals(rig: &mut Rig) {
     assert_eq!(
         rig.count("chat-visual-unknown"),
         1,
-        "the unknown kind is a quiet row"
+        "the unknown kind is a quiet row, and only it: a page is a card"
     );
     assert!(
         perch_native::mods::chat_visuals::is_ready("v1"),
@@ -1098,6 +1100,9 @@ fn chat_visuals(rig: &mut Rig) {
     );
     let _ = std::fs::remove_file(&red);
     rig.shot("after-chat-visual");
+    // A page is a card, not the unknown kind's row (counted above: only the video is one); its Open is offered where
+    // the session has a Workspace to open it in, and this one has none.
+    assert_eq!(rig.count("chat-visual-page-open"), 0);
     assert_eq!(
         visuals.seen.lock().unwrap().clone(),
         ["visual v1"],
@@ -1108,6 +1113,23 @@ fn chat_visuals(rig: &mut Rig) {
         "the SVG's web picture was never fetched"
     );
 
+    // What Open runs puts the page in a tab of this window (where WebKit would draw it), and closing it closes it.
+    rig.ws(|ws, window, cx| {
+        let open = json!({"workspaceId": "w1", "id": "v2", "title": "Latency report", "sessionId": "alpha"});
+        ws.run_command("visual.open", Some(&open), window, cx)
+    })
+    .unwrap();
+    rig.draw();
+    let page = perch_native::browser::visual::tab_id("w1", "v2");
+    assert!(
+        rig.ws(|ws, _, _| ws.tabs().contains(&page)),
+        "Open put the page in a tab"
+    );
+    rig.ws(|ws, window, cx| ws.run_command("tabs.close", Some(&json!({ "id": page })), window, cx))
+        .unwrap();
+    assert!(!rig.ws(|ws, _, _| ws.tabs().contains(&page)));
+    rig.ws(|ws, _, cx| ws.show_session("alpha", cx)).unwrap();
+    rig.show(state("ui"));
     // The chat goes (Terminal): the decoded picture goes with it.
     rig.show(state("cli"));
     assert_eq!(rig.count("chat-visual-open"), 0);

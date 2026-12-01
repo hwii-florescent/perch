@@ -179,6 +179,19 @@ pub(super) async fn show(
     }
 }
 
+/// `GET {base}visual/<id>`: the same as [`serve`], with the id in the path, so that a page's frame policy can name the
+/// page's one address exactly (a policy's address ignores the query, so `visual?id=` would admit every visual).
+pub(super) async fn serve_at(
+    peer: ConnectInfo<SocketAddr>,
+    state: State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Query(mut params): Query<HashMap<String, String>>,
+) -> Response {
+    params.insert("id".into(), id);
+    serve(peer, state, headers, Query(params)).await
+}
+
 /// `GET {base}visual?id=`: the copy, if it is still exactly what was shown.
 pub(super) async fn serve(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -390,7 +403,9 @@ mod tests {
             raw(
                 self.address,
                 format!(
-                    "GET /visual?id={id} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\n\r\n",
+                    // `id`, or `/<id>` for the page's own address.
+                    "GET /visual{} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\n\r\n",
+                    if id.starts_with('/') { id.to_string() } else { format!("?id={id}") },
                     self.address.port()
                 ),
             )
@@ -502,6 +517,19 @@ mod tests {
         );
         assert!(
             body.ends_with("<body><script>fetch('http://127.0.0.1:9/x')</script></body></html>")
+        );
+        // The page's own address (a frame policy names it exactly) serves the same, to the same callers.
+        let (status, at_head, at_body) = core.get(&core.person, &format!("/{id}")).await;
+        assert_eq!(
+            (status, at_body),
+            (200, body.clone().into_bytes()),
+            "{at_head}"
+        );
+        assert_eq!(at_head.matches("content-security-policy:").count(), 1);
+        assert_eq!(
+            core.get(&core.alpha, &format!("/{id}")).await.0,
+            403,
+            "never an agent's token"
         );
         // What was shown is what was kept: the agent's bytes, not the served page.
         let copy = core.db.visuals_root().unwrap().join("alpha").join(id);

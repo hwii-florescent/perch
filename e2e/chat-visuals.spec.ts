@@ -3,9 +3,9 @@
  * (a script, a stylesheet import and a picture, all naming a local server) in its Workspace, in one command. The Chat
  * view draws each after the step that ran the command, from the core's copy at `visual?id=` with the sandbox headers,
  * opens one full size, and nothing reaches the local server. One paid turn. Second, with no paid turn (the agent's own
- * shell, Claude Code's `!`), two HTML pages: each is a card in the chat and opens beside it; a hostile one finds every
- * way out of its frame closed (network, popups, navigation, storage, its parent) and a second draws with Perch's
- * libraries. Isolated core and daemon, see docs/TESTING.md.
+ * shell, Claude Code's `!`), two HTML pages: each is a card in the chat and opens beside it, framed from its own address
+ * (`visual/<id>`); a hostile one finds every way out of its frame closed (network, popups, navigation to Perch or
+ * elsewhere, storage, its parent) and a second draws with Perch's libraries. Isolated core and daemon, see docs/TESTING.md.
  *
  *   cargo build -p perch-core -p perchd && cd e2e && npx playwright test -c native-composer.config.ts chat-visuals.spec.ts
  */
@@ -225,11 +225,12 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
   const consoled: string[] = [];
   page.on("console", (message) => consoled.push(`${message.type()}: ${message.text()}`));
   page.on("pageerror", (error) => consoled.push(`pageerror: ${error.message}`));
-  const served: Array<{ type: string; csp: string[] }> = [];
+  // Every answer of the core's visual routes (a page's own address `visual/<id>`, or `visual?id=`).
+  const served: Array<{ url: string; type: string; csp: string[] }> = [];
   page.on("response", async (response) => {
-    if (!response.url().includes("/visual?id=")) return;
+    if (!/\/visual[/?]/.test(new URL(response.url()).pathname + new URL(response.url()).search)) return;
     const headers = await response.headersArray();
-    served.push({ type: response.headers()["content-type"] ?? "", csp: headers.filter((h) => h.name.toLowerCase() === "content-security-policy").map((h) => h.value) });
+    served.push({ url: response.url(), type: response.headers()["content-type"] ?? "", csp: headers.filter((h) => h.name.toLowerCase() === "content-security-policy").map((h) => h.value) });
   });
   try {
     fs.writeFileSync(path.join(fixture, "hosts.json"), '{"hosts":[]}');
@@ -282,13 +283,16 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     await expect(hostile.locator("#result")).toHaveText("done 0 null", { timeout: 15_000 });
     await page.waitForTimeout(1500);
     expect(asked, "nothing the page tried reached the server").toEqual([]);
-    // Going elsewhere itself: refused before any request, and the frame is retired.
-    const own = page.frames().find((frame) => frame.url().includes("/visual?id="));
+    // Going to another of Perch's pages itself (the core's route, another id): refused before any request, and the
+    // frame is retired.
+    const own = page.frames().find((frame) => frame.url().includes("/visual/"));
     expect(own, "the page's own frame").toBeTruthy();
-    await own!.evaluate((to) => { location.href = to; }, `${at}/nav`).catch(() => {});
+    const servedBefore = served.length;
+    await own!.evaluate((to) => { location.href = to; }, `${new URL(app).origin}/visual?id=other`).catch(() => {});
     await expect(pane.getByTestId("chat-visual-retired")).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(1000);
-    expect(asked, "its navigation reached nothing").toEqual([]);
+    expect(served.slice(servedBefore), "its navigation reached nothing of Perch's").toEqual([]);
+    expect(asked, "nor anything else").toEqual([]);
     expect(page.url(), "the app was not navigated").toBe(app);
     expect(pages, "no window was opened").toEqual([]);
     await expect(ui).toBeVisible();
@@ -301,6 +305,11 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     await expect(libraries.locator("#result")).toHaveText(/^drawn 7 /, { timeout: 30_000 });
     await expect(libraries.locator("#k .katex")).toHaveCount(1);
     await expect(libraries.locator("#m svg")).toHaveCount(1);
+    // And going off the computer itself: refused before any request, and retired.
+    const second = page.frames().filter((frame) => frame.url().includes("/visual/")).at(-1);
+    await second!.evaluate((to) => { location.href = to; }, `${at}/nav`).catch(() => {});
+    await expect(page.getByTestId("split-pane-visual").nth(1).getByTestId("chat-visual-retired")).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(1000);
 
     // Each page came from the core under its one policy.
     const pagesServed = served.filter((answer) => answer.type.startsWith("text/html"));

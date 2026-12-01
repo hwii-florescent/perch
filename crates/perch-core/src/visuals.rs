@@ -304,27 +304,22 @@ fn library(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Where a page's own markup starts: after its doctype, if one comes first (past white space and comments), else 0.
-fn markup_start(text: &str) -> usize {
-    let rest = past_comments(text);
-    if !opens(rest, "<!doctype") {
-        return 0;
-    }
-    let at = text.len() - rest.len();
-    rest.find('>').map_or(0, |end| at + end + 1)
-}
-
-/// What a client is served for HTML page `page` (as kept): its doctype, Perch's [`BOOTSTRAP`], then its markup with
-/// each `<script src="perch:<name>"></script>` replaced by that library.
+/// What a client is served for HTML page `page` (as kept): a doctype and Perch's [`BOOTSTRAP`] before anything of the
+/// page's (its policy then holds from the first byte the browser parses, however the page opens: an `<!-->` comment
+/// ends where a browser ends it, not where a scan of ours would), then the page with each
+/// `<script src="perch:<name>"></script>` replaced by that library. Each library goes in once, so a page that names
+/// one again and again is served at most its own size and the libraries' once; a later tag is an empty script. A
+/// doctype of the page's own, now after the bootstrap, is ignored, and a page without one is in standards mode too.
 pub fn served_page(page: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(page.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(page));
-    let at = markup_start(&text);
-    let markup = script_sources().replace_all(&text[at..], |found: &regex::Captures| {
+    let mut inlined = std::collections::HashSet::new();
+    let markup = script_sources().replace_all(&text, |found: &regex::Captures| {
         let whole = found.get(0).map_or("", |m| m.as_str()).to_string();
         let Some(name) = address(found).strip_prefix("perch:") else {
             return whole;
         };
         match (found.get(4), library(name)) {
+            (Some(_), Some(_)) if !inlined.insert(name.to_string()) => "<script></script>".into(),
             (Some(_), Some(code)) if name == "katex.js" => format!(
                 "<style>{}</style><script>{code}</script>",
                 library("katex.css").unwrap_or_default()
@@ -333,7 +328,9 @@ pub fn served_page(page: &[u8]) -> Vec<u8> {
             _ => whole,
         }
     });
-    [&text[..at], BOOTSTRAP, &markup].concat().into_bytes()
+    ["<!DOCTYPE html>", BOOTSTRAP, &markup]
+        .concat()
+        .into_bytes()
 }
 
 /// An SVG document's natural size, if its root says one; an error for anything that is not a whole SVG document or
@@ -883,15 +880,28 @@ mod tests {
     fn puts_the_bootstrap_before_the_page_and_keeps_its_doctype() {
         let served = |page: &str| String::from_utf8(served_page(page.as_bytes())).unwrap();
         let page = "<!-- a chart -->\n<!DOCTYPE html>\n<html lang=\"en\"><head><title>t</title></head><body>hi</body></html>";
-        let out = served(page);
-        let doctype = "<!-- a chart -->\n<!DOCTYPE html>";
-        assert!(out.starts_with(&format!("{doctype}{BOOTSTRAP}")), "{out}");
-        assert!(out.ends_with(&page[doctype.len()..]));
-        // No doctype: the bootstrap comes first; a byte order mark is dropped (the header names UTF-8).
+        assert_eq!(served(page), format!("<!DOCTYPE html>{BOOTSTRAP}{page}"));
+        // No doctype: the same; a byte order mark is dropped (the header names UTF-8).
         assert_eq!(
             served("\u{FEFF}<html><p>x</p></html>"),
-            format!("{BOOTSTRAP}<html><p>x</p></html>")
+            format!("<!DOCTYPE html>{BOOTSTRAP}<html><p>x</p></html>")
         );
+        // A comment a browser ends early (`<!-->`, `--!>`) leaves nothing of the page before the policy, so a copy served
+        // without the header (the relay's `blob:`) has it before its first tag.
+        for page in [
+            "<!--><img src=\"http://127.0.0.1:9/x\">--><!doctype html><p>x</p>",
+            "<!-- a --!><img src=\"http://127.0.0.1:9/x\"> -->\n<html><p>x</p></html>",
+        ] {
+            let out = served(page);
+            assert!(
+                out.starts_with(&format!("<!DOCTYPE html>{BOOTSTRAP}")),
+                "{out}"
+            );
+            assert_eq!(
+                out.find("<img"),
+                Some("<!DOCTYPE html>".len() + BOOTSTRAP.len() + page.find("<img").unwrap())
+            );
+        }
         // The page's markup cannot come before the policy: it starts the document.
         assert!(BOOTSTRAP.starts_with("<meta http-equiv=\"Content-Security-Policy\""));
         // The meta policy is the header's, less what only a header can say.
@@ -922,6 +932,25 @@ mod tests {
         ] {
             assert!(BOOTSTRAP.contains(word), "{word}");
         }
+    }
+
+    /// A page names Mermaid (5.8 MB) ten thousand times within its 512 KiB: it is served the library once.
+    #[test]
+    fn a_library_named_again_and_again_is_served_once() {
+        let page = format!(
+            "<!doctype html>{}",
+            "<script src=\"perch:mermaid.js\"></script>".repeat(10_000)
+        );
+        assert!(page.len() as u64 <= MAX_HTML_BYTES);
+        assert_eq!(sniff(page.as_bytes()).unwrap().kind, "html");
+        let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
+        let mermaid = library("mermaid.js").unwrap();
+        assert!(
+            out.len() < page.len() + BOOTSTRAP.len() + mermaid.len() + 64,
+            "{} bytes",
+            out.len()
+        );
+        assert_eq!(out.matches(mermaid).count(), 1);
     }
 
     #[test]

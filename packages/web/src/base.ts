@@ -45,6 +45,11 @@ export function getVisualUrl(id: string): string {
   return `${window.location.origin}${getBasePath()}visual?id=${encodeURIComponent(id)}`;
 }
 
+/** `GET {base}visual/<id>`: a page an agent showed, at an address of its own (a frame policy can name it exactly). */
+export function getVisualPageUrl(id: string): string {
+  return `${window.location.origin}${getBasePath()}visual/${encodeURIComponent(id)}`;
+}
+
 /** `GET {base}upload?path=`: a picture the core staged, by the absolute path it gave back (a sent message's attachment). */
 export function getAttachmentPreviewUrl(path: string): string {
   return `${window.location.origin}${getBasePath()}upload?path=${encodeURIComponent(path)}`;

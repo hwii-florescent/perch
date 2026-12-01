@@ -293,16 +293,21 @@ Agent scripts run, so the defence is where they run, not what they contain.
 - Core (`visuals.rs`, `server/visuals.rs`): a page is at most 512 KiB of UTF-8 starting with `<!doctype html>` or
   `<html>`; `perch show` refuses any `<script src>` other than Perch's own libraries (`perch:chart.js`,
   `perch:mermaid.js`, `perch:katex.js`, shipped gzipped in `assets/visual-libs/`, put in place when served) and any
-  stylesheet link but `data:`. `GET visual?id=` (a person's token) serves it with one policy, `HTML_CSP`
+  stylesheet link but `data:`. `GET visual?id=` and `GET visual/<id>` (a person's token) serve it with one policy, `HTML_CSP`
   (`sandbox allow-scripts`, `default-src 'none'`, inline script and style only, pictures and fonts from `data:`/`blob:`,
   no connect, frame, worker, form, base or manifest, `frame-ancestors 'self'`), `no-referrer`, `nosniff`, same-origin
-  CORP and `private, no-store`. The same policy, less `sandbox` and `frame-ancestors`, is also a `<meta>` at the top
-  of the page, so a copy that travels without headers (the relay's `blob:`) keeps it.
+  CORP and `private, no-store`. The same policy, less `sandbox` and `frame-ancestors`, is also a `<meta>` before any byte
+  of the page (after a doctype of Perch's own: a comment a browser ends early, `<!-->`, cannot put markup before it),
+  so a copy that travels without headers (the relay's `blob:`) keeps it. Each library is inlined once however often
+  a page names it, so a page is served at most its own 512 KiB and the libraries' 6.5 MB.
 - Web and phone (`VisualFrame.tsx`): the chat shows a card; Open shows the page in a document with no script whose
-  own policy lets it frame only the route (or the relay's `blob:`), in an `<iframe sandbox="allow-scripts">` with
-  `referrerpolicy="no-referrer"`. The page has an opaque origin; a navigation of its own is refused by the framing
-  document's `frame-src`, and the frame is then retired. Messages are read only from that frame's window: a size
-  (clamped 80 to 2000) and an http(s) link, opened through `openTerminalLink` only within 5 s of a press in the frame.
+  own policy lets it frame only the page's own address, `visual/<id>` (a policy matches a path, not a query, so the
+  route of every page is not in it), or the relay's `blob:`, in an `<iframe sandbox="allow-scripts">` with
+  `referrerpolicy="no-referrer"`. The page has an opaque origin; a navigation of its own, to Perch or elsewhere, is
+  refused by the framing document's `frame-src` before any request, and the frame is then retired (reloading itself is
+  the one load it can still cause). Messages are read only from that frame's window: a size (clamped 80 to 2000) and
+  an http(s) link, opened through `openTerminalLink` only within 5 s of a press in the frame: the app's window losing
+  the focus to the frame with the pointer over it (a touch screen has no pointer; focus by Tab is not a press).
 - Native (`browser/visual.rs`): a WebKit view of its own with a non-persistent data store and the `perch-visual:`
   scheme, which serves only the view's framing document (no script, `frame-src perch-visual:`) and its page; the
   page is framed with `sandbox="allow-scripts"` because WebKit does not apply a policy's `sandbox` to a view's own
@@ -313,30 +318,36 @@ Agent scripts run, so the defence is where they run, not what they contain.
 - Tauri desktop: the page's frame can reach `window.webkit.messageHandlers.ipc`, but Tauri 2.11 accepts no command
   without its per-window invoke key, which an opaque-origin frame cannot read, and its fetch channel is closed by
   `connect-src 'none'`.
-- Tests: core `visuals::tests` (16, among them `refuses_html_over_512_kib`,
-  `puts_the_bootstrap_before_the_page_and_keeps_its_doctype`, `inlines_perch_libraries_and_refuses_other_scripts`,
-  `perch_libraries_are_safe_inside_their_element`) and `server::visuals::tests::serves_html_with_the_script_sandbox_and_no_network`;
-  web `ChatVisual.test.tsx` (sandbox exactly `allow-scripts`, the framing policy, sizes and links only from the
-  page's own window, links only within 5 s of a press); native `browser::visual::tests` (6: tab ids, navigation,
-  the scheme's answers, messages, press window, view lifetime). Result: pass.
+- Tests: core `visuals::tests` (among them `refuses_html_over_512_kib`,
+  `puts_the_bootstrap_before_the_page_and_keeps_its_doctype` (an `<!-->` or `--!>` comment cannot put markup before the
+  policy), `a_library_named_again_and_again_is_served_once`, `inlines_perch_libraries_and_refuses_other_scripts`,
+  `perch_libraries_are_safe_inside_their_element`) and `server::visuals::tests::serves_html_with_the_script_sandbox_and_no_network`
+  (both addresses, never an agent's token); web `ChatVisual.test.tsx` (sandbox exactly `allow-scripts`, the framing
+  policy names the page's path only, sizes and links only from the page's own window, links only within 5 s of a press
+  with the pointer on the frame, not after focus by Tab, the phone's sheet); native `browser::visual::tests` (6: tab
+  ids, navigation, the scheme's answers, messages, press window, view lifetime) and `chat_window` (the stock chat as
+  the app ships it draws a page as a card, not the unknown kind's row; `visual.open` puts it in a tab, closing closes
+  it). Result: pass.
 - Hostile pages, both clients. Web, `e2e/chat-visuals.spec.ts` "an agent's page opens beside its chat in a frame that
   reaches nothing, with no paid turn" (Chromium; the agent's own shell runs `perch show` through Claude Code's `!`):
   the page tries `fetch` (to a test server and to Perch's `/api`), XHR, a WebSocket, a static and a scripted
   `<img>`, a script, a frame, a stylesheet, a beacon, a worker, `window.open`, `localStorage`, `document.cookie`,
   `parent.document`, `top.document`, a form submit, `top.location`, `parent.location`, a link's click and, from the
-  test, `location.href`. The test server receives nothing, every probe reports failure, `self.origin` is `null`,
-  the app's address is unchanged, no window opens and the frame is retired after the navigation; a second page draws
-  with Chart.js, KaTeX and Mermaid under the same policy, and every page response carries exactly `HTML_CSP`. The same
+  test, `location.href` to another page's route (`visual?id=other`). The test server and the core's visual routes
+  receive nothing, every probe reports failure, `self.origin` is `null`, the app's address is unchanged, no window
+  opens and the frame is retired after the navigation; a second page draws with Chart.js, KaTeX and Mermaid under the
+  same policy, then going to the test server itself is refused and retired too, and every page response carries
+  exactly `HTML_CSP`. The same
   test passes in WebKit (`PERCH_E2E_WEBKIT=1 --project=webkit`), the phone's engine.
   Native, `crates/perch-native/tests/visual_view.rs` (`PERCH_WEBKIT_PROBE=1`, hidden window, nothing posted): the same
   tries and `location.reload()` reach a loopback server zero times, nothing worked, `self.origin` is `null`, the data
   store is not persistent, the view is still on its own address, the scheme was asked only for each view's own page,
   the three libraries draw, and the WebContent process ends within 5 s of closing. Result: pass.
-- Memory (`SHOWN=0 scripts/measure-native-memory.sh --apps native --states a,g,v,w`, release, M4 Pro, window hidden,
-  2026-12-01): idle 85.1 MB; a Chart.js page open +59.0 MB (budget +100; WebContent 35.4, GPU 10.6, Networking 4.3);
-  closed, its WebContent gone within 5 s and +19.7 MB left (budget +40, as a closed browser pane), of which the client
-  is +9.1 MB and the rest WebKit's GPU helper, which stays for the app's life. A page drawing with all three libraries
-  took WebContent to 199 MB in the harness: a heavy page can pass the pane's budget while it is open.
+- Memory (`SHOWN=0 scripts/measure-native-memory.sh --apps native --states a,v,w`, release, M4 Pro, window hidden,
+  2026-12-01): idle 84.2 MB; a Chart.js page open +58.7 MB (budget +100); closed, its WebContent gone within 5 s, the
+  client itself +9.0 MB over idle (budget +10) and +18.3 MB with WebKit's GPU helper, which stays for the app's life
+  (budget +40, as a closed browser pane). A page drawing with all three libraries took WebContent to 197 MB in the
+  harness: a heavy page passes the pane's budget while it is open.
 - Unproven: the phone through the relay end to end (the `blob:` framing is unit-tested); the Tauri channel end to
   end.
 
