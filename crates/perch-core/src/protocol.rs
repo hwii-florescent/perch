@@ -3801,6 +3801,15 @@ pub enum ServerMessage {
         session_id: Option<String>,
     },
 
+    /// The core took a Stop of `session_id`'s runs (every run's, without one), told to each window that acts behind
+    /// every `browser.command` it sent that window before: a window that holds the session's commands since its own Stop
+    /// lets later ones run, which the core sent only once the person allowed the run again.
+    #[serde(rename = "browser.stopped", rename_all = "camelCase")]
+    BrowserStopped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+
     /// What an agent did in a page, for the person's windows: only connections that sent `browser.pages` get it.
     #[serde(rename = "browser.activity", rename_all = "camelCase")]
     BrowserActivity {

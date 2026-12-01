@@ -1708,6 +1708,7 @@ impl HubManager {
             | ServerMessage::BotsSecretState { .. }
             | ServerMessage::BotsChanged { .. }
             | ServerMessage::BrowserCommand { .. }
+            | ServerMessage::BrowserStopped { .. }
             | ServerMessage::BrowserActivity { .. }
             | ServerMessage::BrowserAgentOpen { .. }
             | ServerMessage::AgentConsentRequest { .. }

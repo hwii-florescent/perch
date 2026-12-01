@@ -446,6 +446,19 @@ impl Core {
 struct ConsentLink {
     lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
     write: tokio::net::unix::OwnedWriteHalf,
+    /// The core told it something, so it took this process: once it closes, the window had cards or grants from it.
+    heard: bool,
+}
+
+/// How long the window waits before opening its consent link again: one second after a link the core took, twice as
+/// long each time it closed one at once (a development build, say), at most a minute.
+fn consent_backoff(heard: bool, waited: std::time::Duration) -> std::time::Duration {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+    if heard {
+        FIRST
+    } else {
+        (waited * 2).clamp(FIRST, std::time::Duration::from_secs(60))
+    }
 }
 
 impl ConsentLink {
@@ -459,6 +472,7 @@ impl ConsentLink {
         let mut link = Self {
             lines: tokio::io::BufReader::new(read).lines(),
             write,
+            heard: false,
         };
         link.send(&consent_watch_frame()).await?;
         Ok(link)
@@ -480,12 +494,40 @@ impl ConsentLink {
             match link.lines.next_line().await {
                 Ok(Some(line)) => {
                     if let Ok(message) = serde_json::from_str(&line) {
+                        link.heard = true;
                         return Some(message);
                     }
                 }
                 _ => return None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod consent_link_tests {
+    use super::consent_backoff;
+    use std::time::Duration;
+
+    #[test]
+    fn a_link_the_core_closes_at_once_is_tried_ever_more_slowly_and_one_it_took_soon_again() {
+        let mut wait = Duration::ZERO;
+        let waits: Vec<u64> = (0..8)
+            .map(|_| {
+                wait = consent_backoff(false, wait);
+                wait.as_secs()
+            })
+            .collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(consent_backoff(true, wait), Duration::from_secs(1));
+    }
+}
+
+/// Ready at `at`; never without one.
+async fn until(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -1694,6 +1736,8 @@ pub enum Update {
     Review(Box<ServerMessage>),
     /// An agent's command for one of the window's browser pages (`browser.command`).
     Browser(Box<ServerMessage>),
+    /// The window's consent link closed while the connection stays: its cards and grants go until it opens again.
+    ConsentLost,
 }
 
 /// Whether the window's file store reads `message`. `fs.browse` stays a screen's question.
@@ -1924,6 +1968,9 @@ async fn live(
     let mut browser_pages_taken = false;
     // The window's consent link, open while this core takes consent and lets this process answer.
     let mut consent: Option<ConsentLink> = None;
+    // When to open it again after it closed or could not open, and the wait that came before.
+    let mut consent_retry: Option<tokio::time::Instant> = None;
+    let mut consent_wait = std::time::Duration::ZERO;
     connection.send(json!({"type": "session.list"})).await?;
     connection.request(&Request::Projects(LOCAL.into())).await?;
     let providers = Request::Providers(LOCAL.into());
@@ -1984,6 +2031,7 @@ async fn live(
                         | ServerMessage::AgentConsentRequest { .. }
                         | ServerMessage::AgentConsentClosed { .. }
                         | ServerMessage::AgentConsentGrants { .. }
+                        | ServerMessage::BrowserStopped { .. }
                         | ServerMessage::ServerInfo { .. }
                 ) && updates.unbounded_send(Update::Browser(Box::new(message.clone()))).is_err()
                 {
@@ -2004,6 +2052,7 @@ async fn live(
                     // This window shows agents' consent cards (`browser_consent.rs`) on every connection, over the
                     // consent socket of a core it found in `core.json`.
                     if capabilities.iter().any(|c| c == perch_core::agent_consent::CAPABILITY) {
+                        consent_retry = None;
                         consent = match consent_socket {
                             Some(path) => ConsentLink::open(path)
                                 .await
@@ -2011,6 +2060,10 @@ async fn live(
                                 .ok(),
                             None => None,
                         };
+                        if consent.is_none() && consent_socket.is_some() {
+                            consent_wait = consent_backoff(false, std::time::Duration::ZERO);
+                            consent_retry = Some(tokio::time::Instant::now() + consent_wait);
+                        }
                     }
                 }
                 if let Some((id, outcome)) = answer_of(&message) {
@@ -2057,9 +2110,29 @@ async fn live(
                         return Ok(());
                     }
                 }
-                // The core closed it: this process may not answer, or the core is going.
-                None => consent = None,
+                // The core closed it: this process may not answer, or the core is going. Its cards go, and it is
+                // opened again a little later.
+                None => {
+                    let heard = consent.take().is_some_and(|link| link.heard);
+                    if heard && updates.unbounded_send(Update::ConsentLost).is_err() {
+                        return Ok(());
+                    }
+                    consent_wait = consent_backoff(heard, consent_wait);
+                    consent_retry = Some(tokio::time::Instant::now() + consent_wait);
+                }
             },
+            _ = until(consent_retry) => {
+                consent_retry = None;
+                if let Some(path) = consent_socket {
+                    match ConsentLink::open(path).await {
+                        Ok(link) => consent = Some(link),
+                        Err(_) => {
+                            consent_wait = consent_backoff(false, consent_wait);
+                            consent_retry = Some(tokio::time::Instant::now() + consent_wait);
+                        }
+                    }
+                }
+            }
             command = next_command(&mut carried, commands) => match command {
                 None => return Ok(()),
                 Some(Command::ShowTerminals(show)) => state.show_terminals = show,
@@ -2133,9 +2206,8 @@ async fn live(
                     if frame["type"].as_str().is_some_and(|t| t.starts_with("agent.consent.")) =>
                 {
                     if let Some(link) = consent.as_mut() {
-                        if link.send(&frame).await.is_err() {
-                            consent = None;
-                        }
+                        // A write that failed: the read side hears the close and opens it again.
+                        let _ = link.send(&frame).await;
                     }
                 }
                 Some(Command::Send(frame)) => {

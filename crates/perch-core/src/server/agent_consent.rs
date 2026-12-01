@@ -23,20 +23,52 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub(super) struct Consent {
     pub(super) table: rules::Consents,
     viewers: AtomicUsize,
-    requirement: std::sync::OnceLock<String>,
+    /// The requirement read from the bundle, with the stamp of the signature it was read from.
+    requirement: Mutex<Option<(String, Stamp)>>,
+    /// When the core last logged a refused connection (milliseconds since the epoch), so a loop of them is one line.
+    refused_logged: std::sync::atomic::AtomicU64,
+}
+
+/// What identifies a bundle's signature on disk (`crate::peer_signature::bundle_stamp`).
+type Stamp = (u64, i64, i64);
+
+/// The requirement for the signature stamped `stamp`: `kept` while it was read from that same signature, read again
+/// (`read`) otherwise. A new build counts only when signed as the one before was (the same designated requirement,
+/// another cdhash), as an update is; otherwise the one before stays the only one. One read without a stamp is used
+/// once and not kept.
+fn refreshed(
+    kept: &mut Option<(String, Stamp)>,
+    stamp: Option<Stamp>,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if let (Some((requirement, at)), Some(stamp)) = (kept.as_ref(), stamp) {
+        if *at == stamp {
+            return Some(requirement.clone());
+        }
+    }
+    let mut requirement = read()?;
+    if let Some((before, _)) = kept.as_ref() {
+        if crate::peer_signature::designated(before)
+            != crate::peer_signature::designated(&requirement)
+        {
+            requirement = before.clone();
+        }
+    }
+    *kept = stamp.map(|stamp| (requirement.clone(), stamp));
+    Some(requirement)
 }
 
 impl Consent {
     /// The designated requirement of the app bundle this core runs from (`crate::peer_signature`), kept once read: at
-    /// boot, so a bundle changed later does not change it. A read that failed is tried again on the next message.
+    /// The requirement a consent viewer's process must meet (`crate::peer_signature`), read from the app bundle this core
+    /// runs from: kept while the bundle's signature on disk is the one it was read from, read again once it changed (an
+    /// update installed while the core runs), so the new app's window is let in and the old one's is not.
     pub(super) fn requirement(&self) -> Option<String> {
-        if let Some(known) = self.requirement.get() {
-            return Some(known.clone());
-        }
-        let read = std::env::current_exe()
-            .ok()
-            .and_then(|exe| crate::peer_signature::bundle_requirement(&exe))?;
-        Some(self.requirement.get_or_init(|| read).clone())
+        let exe = std::env::current_exe().ok()?;
+        let stamp = crate::peer_signature::bundle_stamp(&exe);
+        refreshed(&mut self.requirement.lock().unwrap(), stamp, || {
+            crate::peer_signature::bundle_requirement(&exe)
+        })
     }
 
     /// Whether any viewer can show a card now.
@@ -59,7 +91,7 @@ fn tell(events: &tokio::sync::broadcast::Sender<Arc<ServerMessage>>, messages: V
 /// Serve the consent socket in `dir` (the daemon directory beside `core.json`, kept 0700) for the core's life. A path
 /// too long for a socket, or something other than a socket already there, leaves consent off: no window can show a
 /// card, and verbs that need one are refused `no_window_to_ask`.
-pub(super) fn listen(app: AppState, dir: &std::path::Path) {
+pub(super) fn listen(app: AppState, dir: &std::path::Path) -> Option<SocketFile> {
     let path = dir.join(rules::SOCKET);
     let listener = match bind(&path) {
         Ok(listener) => listener,
@@ -68,9 +100,10 @@ pub(super) fn listen(app: AppState, dir: &std::path::Path) {
                 "perch-core: no consent socket at {} ({error}), so no window can answer an agent's consent card",
                 path.display()
             );
-            return;
+            return None;
         }
     };
+    let file = SocketFile::of(path);
     tokio::spawn(async move {
         loop {
             match listener.accept().await {
@@ -84,16 +117,60 @@ pub(super) fn listen(app: AppState, dir: &std::path::Path) {
             }
         }
     });
+    Some(file)
 }
+
+/// The consent socket's file, removed when the core stops unless a newer core has replaced it (as `core.json`).
+pub(super) struct SocketFile(std::path::PathBuf, Option<u64>);
+
+impl SocketFile {
+    fn of(path: std::path::PathBuf) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        let inode = std::fs::symlink_metadata(&path).ok().map(|meta| meta.ino());
+        Self(path, inode)
+    }
+}
+
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        use std::os::unix::fs::MetadataExt;
+        let ours = std::fs::symlink_metadata(&self.0)
+            .ok()
+            .map(|meta| meta.ino());
+        if ours.is_some() && ours == self.1 {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// The longest path a Unix socket takes on macOS, in bytes.
+const SOCKET_PATH_MAX: usize = 103;
 
 fn bind(path: &std::path::Path) -> std::io::Result<tokio::net::UnixListener> {
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    if path.as_os_str().len() > SOCKET_PATH_MAX {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "a socket path holds at most {SOCKET_PATH_MAX} bytes: choose a shorter PERCHD_DIR"
+            ),
+        ));
+    }
     let dir = path.parent().unwrap_or(std::path::Path::new("."));
     std::fs::create_dir_all(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    // An older core's socket goes, as a newer core replaces `core.json`; anything else at that path stays.
+    // An older core's socket goes, as a newer core replaces `core.json`, unless a core still listens there; anything else
+    // at that path stays.
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(path)?,
+        Ok(meta) if meta.file_type().is_socket() => {
+            if std::os::unix::net::UnixStream::connect(path).is_ok() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    "another core listens there",
+                ));
+            }
+            std::fs::remove_file(path)?
+        }
         Ok(_) => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
@@ -126,10 +203,21 @@ async fn viewer(app: AppState, stream: tokio::net::UnixStream) {
     .await
     .unwrap_or(false);
     if !signed {
-        eprintln!(
-            "perch-core: a process that is not this build of the signed Perch app connected to the consent socket; \
-             it is shown no card and was closed"
-        );
+        // Once a minute at most: a process that connects in a loop makes one line, not a flood.
+        let now = now_millis();
+        let last = app.consent.refused_logged.load(Ordering::SeqCst);
+        if now.saturating_sub(last) >= 60_000
+            && app
+                .consent
+                .refused_logged
+                .compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            eprintln!(
+                "perch-core: a process that is not this build of the signed Perch app connected to the consent \
+                 socket; it is shown no card and was closed"
+            );
+        }
         return;
     }
     let (read, mut write) = stream.into_split();
@@ -199,6 +287,8 @@ fn answer_card(app: &AppState, request_id: &str, answer: &str) {
 fn revoke(app: &AppState, session_id: Option<&str>) {
     let waiting = app.consent.table.waiting_sessions();
     let told = app.consent.table.stop(session_id);
+    // Behind every command already sent: a window holds the session's commands from its Stop until it hears this.
+    app.browser_agent.stopped(session_id);
     tell(&app.hub.hub_events_tx, told);
     sessions_changed(app, &waiting);
 }
@@ -332,4 +422,61 @@ pub(super) fn spawn_sweep(app: AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod requirement_tests {
+    use super::refreshed;
+
+    #[test]
+    fn the_requirement_is_read_again_only_once_the_bundles_signature_changed() {
+        let reads = std::cell::Cell::new(0);
+        let read = |what: &str| {
+            reads.set(reads.get() + 1);
+            Some(what.to_string())
+        };
+        let pinned = |cdhash: &str| format!("(identifier \"a\") and cdhash H\"{cdhash}\"");
+        let mut kept = None;
+        let old = pinned("01");
+        assert_eq!(
+            refreshed(&mut kept, Some((1, 1, 0)), || read(&old)),
+            Some(old.clone())
+        );
+        assert_eq!(
+            refreshed(&mut kept, Some((1, 1, 0)), || read("other")),
+            Some(old.clone())
+        );
+        assert_eq!(reads.get(), 1, "the same signature is not read again");
+        // An update replaced the bundle while the core ran: its window is let in, the old one's no longer.
+        let new = pinned("02");
+        assert_eq!(
+            refreshed(&mut kept, Some((2, 5, 0)), || read(&new)),
+            Some(new.clone())
+        );
+        // A read that failed keeps nothing and is tried again next time.
+        assert_eq!(refreshed(&mut kept, Some((3, 6, 0)), || None), None);
+        let newer = pinned("03");
+        assert_eq!(
+            refreshed(&mut kept, Some((3, 6, 0)), || read(&newer)),
+            Some(newer.clone())
+        );
+        // A bundle signed otherwise (ad hoc, or by another identity) is not taken for an update.
+        let other = "(cdhash H\"04\") and cdhash H\"04\"".to_string();
+        assert_eq!(
+            refreshed(&mut kept, Some((4, 7, 0)), || read(&other)),
+            Some(newer.clone())
+        );
+        assert_eq!(
+            refreshed(&mut kept, Some((4, 7, 0)), || read(&other)),
+            Some(newer.clone())
+        );
+        assert_eq!(reads.get(), 4, "nor read again while it stays");
+        // Without a stamp nothing is kept.
+        let mut unstamped = None;
+        assert_eq!(
+            refreshed(&mut unstamped, None, || read("x")).as_deref(),
+            Some("x")
+        );
+        assert!(unstamped.is_none());
+    }
 }

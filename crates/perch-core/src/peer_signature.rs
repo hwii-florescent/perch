@@ -3,7 +3,8 @@
 //! `listen`). When the core accepts a connection on that Unix socket, it reads the audit token of the process that
 //! connected (`LOCAL_PEERTOKEN`: its credentials when it connected, which name that process image and change when it
 //! execs, so handing the socket on or exec-ing another program later does not pass it on). It then asks the system
-//! whether that process's running code meets the requirement this core read when it started: the designated
+//! whether that process's running code meets the requirement this core read from its bundle (when it started, and
+//! again once the bundle's signature on disk changed, as an update installed while the core runs does): the designated
 //! requirement of the app bundle the core runs from (`…/perch.app/Contents/MacOS/perch-core`: the app's identifier and
 //! signing identity), pinned to the cdhash of that bundle's main executable, so a binary signed again with the same
 //! identity and identifier does not pass. The `perch` CLI and the core beside it have identifiers of their own and do
@@ -21,15 +22,7 @@ use std::path::Path;
 /// (`…/X.app/Contents/MacOS/<exe>`), as `codesign` states it, and the cdhash of that bundle's main executable. `None`
 /// outside a bundle, or for one that is not signed or that `codesign` cannot read.
 pub fn bundle_requirement(exe: &Path) -> Option<String> {
-    let macos = exe.parent()?;
-    let contents = macos.parent()?;
-    let bundle = contents.parent()?;
-    if macos.file_name()? != "MacOS"
-        || contents.file_name()? != "Contents"
-        || bundle.extension()? != "app"
-    {
-        return None;
-    }
+    let bundle = bundle_of(exe)?;
     let out = std::process::Command::new("/usr/bin/codesign")
         .args(["-d", "-r-", "-vvv"])
         .arg(bundle)
@@ -40,6 +33,33 @@ pub fn bundle_requirement(exe: &Path) -> Option<String> {
         &String::from_utf8_lossy(&out.stdout),
         &String::from_utf8_lossy(&out.stderr),
     )
+}
+
+/// What identifies the signature of the app bundle `exe` runs from as it is on disk now (its `CodeResources` file's
+/// inode and modification time): it changes when the bundle is signed again or replaced, as an update does.
+pub fn bundle_stamp(exe: &Path) -> Option<(u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let seal = bundle_of(exe)?.join("Contents/_CodeSignature/CodeResources");
+    let meta = std::fs::metadata(seal).ok()?;
+    Some((meta.ino(), meta.mtime(), meta.mtime_nsec()))
+}
+
+/// The app bundle `exe` runs from (`…/X.app/Contents/MacOS/<exe>`).
+fn bundle_of(exe: &Path) -> Option<&Path> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    (macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && bundle.extension()? == "app")
+        .then_some(bundle)
+}
+
+/// The signer's part of a requirement `pinned` made: what stays the same when the same signer signs another build.
+pub fn designated(requirement: &str) -> &str {
+    requirement
+        .rsplit_once(" and cdhash ")
+        .map_or(requirement, |(designated, _)| designated)
 }
 
 /// The requirement in `codesign -d -r- -vvv`'s output, pinned to the cdhash it reports: `designated => …` on stdout
@@ -145,6 +165,7 @@ mod tests {
     #[test]
     fn a_core_outside_an_app_bundle_has_no_requirement_so_nobody_answers() {
         assert_eq!(bundle_requirement(&std::env::current_exe().unwrap()), None);
+        assert_eq!(bundle_stamp(&std::env::current_exe().unwrap()), None);
         assert_eq!(
             bundle_requirement(Path::new("/nowhere/X.app/Contents/MacOS/x")),
             None

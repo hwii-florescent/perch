@@ -1159,7 +1159,7 @@ pub async fn run(
         state_for_login.local_ui.token_for_core_file(),
     );
     // Windows show and answer agents' consent cards over the consent socket beside it.
-    agent_consent::listen(state_for_login.clone(), &crate::daemon::dir());
+    let _consent_socket = agent_consent::listen(state_for_login.clone(), &crate::daemon::dir());
     // A person running a headless core in a terminal needs a way into the UI. The code is
     // single-use and expires; the token itself is never printed.
     if state_for_login.local_ui.token_for_core_file().is_some()

@@ -222,6 +222,10 @@ fn main() {
                     });
                     continue;
                 }
+                if let Update::ConsentLost = update {
+                    workspace.update(cx, |workspace, cx| workspace.on_consent_lost(cx));
+                    continue;
+                }
                 if let Update::Bots = update {
                     workspace.update(cx, |workspace, cx| workspace.on_bots_changed(cx));
                     continue;

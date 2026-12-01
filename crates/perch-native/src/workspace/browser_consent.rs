@@ -28,15 +28,21 @@ pub(super) struct Placed {
 }
 
 impl Placed {
-    /// Card `request_id` drawn at `origin` at `now`: `placed` while neither changed, a new start otherwise.
+    /// Card `request_id` drawn at `origin` at `now`: `placed` while neither changed and nothing was drawn over the
+    /// card where the pointer is (`covered`: a menu, a popover), a new start otherwise.
     fn at(
         placed: Option<Placed>,
         request_id: &str,
         origin: gpui::Point<gpui::Pixels>,
+        covered: bool,
         now: std::time::Instant,
     ) -> Placed {
         match placed {
-            Some(placed) if placed.request_id == request_id && placed.origin == origin => placed,
+            Some(placed)
+                if !covered && placed.request_id == request_id && placed.origin == origin =>
+            {
+                placed
+            }
             _ => Placed {
                 request_id: request_id.to_string(),
                 origin,
@@ -83,6 +89,16 @@ pub(super) struct Consent {
 }
 
 impl Consent {
+    /// The consent link closed while the connection stays: its cards and grants are no longer this window's to answer
+    /// or stop until the link opens again and is told them anew. Commands held since a Stop stay held. Whether
+    /// anything shown changed.
+    pub fn lost(&mut self) -> bool {
+        let had = !self.cards.is_empty() || !self.grants.is_empty();
+        self.cards.clear();
+        self.grants.clear();
+        had
+    }
+
     /// Takes one of the core's messages; whether anything shown changed.
     pub fn apply(&mut self, message: &ServerMessage) -> bool {
         match message {
@@ -116,13 +132,16 @@ impl Consent {
                 before != self.cards.len()
             }
             ServerMessage::AgentConsentGrants { grants } => {
-                // The core answers every Stop with the grants, behind each command it sent before; a session they lack
-                // was stopped there, and a command for it from now on was checked against its grants.
-                let now: HashSet<&String> = grants.iter().map(|grant| &grant.session_id).collect();
-                self.stopped.retain(|session| now.contains(session));
                 let changed = &self.grants != grants;
                 self.grants = grants.clone();
                 changed
+            }
+            // The core took a Stop, on the channel commands come on and behind each one it sent before: those of the
+            // session were refused here, and it sends later ones only once the person allowed the run again.
+            ServerMessage::BrowserStopped { session_id } => {
+                self.stopped
+                    .retain(|session| session_id.as_ref().is_some_and(|id| id != session));
+                false
             }
             ServerMessage::BrowserActivity {
                 page_id,
@@ -246,6 +265,13 @@ fn now_ms() -> u64 {
 
 impl Workspace {
     /// A message of the consent family, an agent's page or its activity: kept and drawn.
+    /// The window's consent link closed (`Update::ConsentLost`).
+    pub fn on_consent_lost(&mut self, cx: &mut Context<Self>) {
+        if self.consent.lost() {
+            cx.notify();
+        }
+    }
+
     pub(super) fn on_agent_consent(&mut self, message: &ServerMessage, cx: &mut Context<Self>) {
         // An opened page starts at the agent's address when its tab arrives (`browser_frame`), in a store of its own
         // (`view.rs`).
@@ -342,19 +368,25 @@ impl Workspace {
                 .role(gpui::Role::Alert)
                 .aria_label(card.title.clone())
                 .relative()
-                // Where the card is drawn this frame: a new card or a new place starts its settling again.
+                // Where the card is drawn this frame: a new card, a new place, or something drawn over it where the
+                // pointer is (gone by the click that follows) starts its settling again.
                 .child(
                     gpui::canvas(
-                        move |bounds, _, _| {
+                        |bounds, window, _| {
+                            window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                        },
+                        move |bounds, hitbox, window, _| {
+                            let covered = bounds.contains(&window.mouse_position())
+                                && !hitbox.is_hovered(window);
                             let mut placed = placed.borrow_mut();
                             *placed = Some(Placed::at(
                                 placed.take(),
                                 &drawn,
                                 bounds.origin,
+                                covered,
                                 std::time::Instant::now(),
                             ));
                         },
-                        |_, _, _, _| {},
                     )
                     .absolute()
                     .size_full(),
@@ -689,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_holds_commands_here_until_the_core_answers_it_and_no_longer() {
+    fn a_stop_holds_commands_here_until_the_core_answers_it_on_their_channel() {
         let mut consent = Consent::default();
         let grant = |session: &str| ConsentGrant {
             session_id: session.into(),
@@ -702,40 +734,41 @@ mod tests {
             },
             since: 1,
         };
-        consent.apply(&ServerMessage::AgentConsentGrants {
-            grants: vec![grant("s1"), grant("s2")],
-        });
-        // Another window's Stop, or a run that ended: the core checks each send, nothing is held here.
-        consent.apply(&ServerMessage::AgentConsentGrants {
-            grants: vec![grant("s2")],
-        });
-        assert!(consent.stopped.is_empty());
-        // This window's Stop: held until the core's grants lack the session.
+        let stopped = |session: Option<&str>| ServerMessage::BrowserStopped {
+            session_id: session.map(str::to_string),
+        };
+        consent.stopped.insert("s1".into());
         consent.stopped.insert("s2".into());
-        consent.apply(&ServerMessage::AgentConsentGrants {
-            grants: vec![grant("s2")],
-        });
-        assert!(
-            consent.stopped.contains("s2"),
-            "grants told before the core saw the Stop"
-        );
+        // Grants come over the consent socket, which commands do not: even ones that lack the session release nothing.
         consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
-        assert!(consent.stopped.is_empty(), "the core's answer to the Stop");
-        // Allowed again: its first command may come before the new grants, and runs.
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![grant("s2")],
         });
-        assert!(consent.stopped.is_empty());
+        assert_eq!(consent.stopped.len(), 2, "grants are on another channel");
+        // The core's answer to a Stop, behind every command it sent before.
+        consent.apply(&stopped(Some("s2")));
+        assert!(consent.stopped.contains("s1") && !consent.stopped.contains("s2"));
+        consent.apply(&stopped(Some("s3")));
+        assert!(consent.stopped.contains("s1"), "another session's Stop");
+        consent.stopped.insert("s1".into());
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![grant("s1")],
+        });
+        // The consent link closed: nothing left to answer or stop here, and held commands stay held.
+        assert!(consent.lost());
+        assert!(consent.grants.is_empty() && consent.stopped.contains("s1"));
+        consent.apply(&stopped(None));
+        assert!(consent.stopped.is_empty(), "a Stop of every run");
     }
 
     #[test]
     fn a_card_answers_a_click_only_once_it_has_stood_still_for_a_moment() {
         let start = std::time::Instant::now();
         let here = gpui::point(gpui::px(8.), gpui::px(600.));
-        let placed = Placed::at(None, "c1", here, start);
+        let placed = Placed::at(None, "c1", here, false, start);
         assert!(!Placed::settled(Some(&placed), "c1", start), "just shown");
         let later = start + SETTLE;
-        let placed = Placed::at(Some(placed), "c1", here, later);
+        let placed = Placed::at(Some(placed), "c1", here, false, later);
         assert!(
             Placed::settled(Some(&placed), "c1", later),
             "still there a second on"
@@ -749,11 +782,18 @@ mod tests {
             Some(placed.clone()),
             "c1",
             gpui::point(gpui::px(8.), gpui::px(560.)),
+            false,
             later,
         );
         assert!(!Placed::settled(Some(&moved), "c1", later));
+        // A menu over it where the pointer is: once it goes, the click may have been aimed at the menu.
+        let covered = Placed::at(Some(placed.clone()), "c1", here, true, later);
+        assert!(!Placed::settled(Some(&covered), "c1", later));
+        let uncovered = Placed::at(Some(covered), "c1", here, false, later + SETTLE / 2);
+        assert!(!Placed::settled(Some(&uncovered), "c1", later + SETTLE / 2));
+        assert!(Placed::settled(Some(&uncovered), "c1", later + SETTLE));
         // The next card in the same place starts again too.
-        let next = Placed::at(Some(placed), "c2", here, later);
+        let next = Placed::at(Some(placed), "c2", here, false, later);
         assert!(!Placed::settled(Some(&next), "c2", later));
         assert!(Placed::settled(Some(&next), "c2", later + SETTLE));
         assert!(!Placed::settled(None, "c1", later), "a card never drawn");

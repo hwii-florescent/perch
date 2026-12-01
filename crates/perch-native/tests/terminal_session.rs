@@ -338,6 +338,7 @@ impl Watch {
             | Update::Suggestions(_)
             | Update::Inbound(_)
             | Update::Browser(_)
+            | Update::ConsentLost
             | Update::Bots
             | Update::Health(_) => {}
         }

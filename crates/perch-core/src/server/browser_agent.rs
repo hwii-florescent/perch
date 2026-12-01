@@ -210,6 +210,17 @@ impl Registry {
     }
 
     /// The window closed: its pages go, and every command waiting on it ends `unconfirmed`.
+    /// The core took a Stop of `session`'s runs (every run's, without one): each window that acts hears it behind every
+    /// command sent it before, as `ask_if` checks and sends under this same lock.
+    pub(super) fn stopped(&self, session: Option<&str>) {
+        let inner = self.0.lock().unwrap();
+        for window in inner.windows.values().filter(|window| window.acts) {
+            let _ = window.out.send(ServerMessage::BrowserStopped {
+                session_id: session.map(str::to_string),
+            });
+        }
+    }
+
     fn forget(&self, window: &str) {
         let mut inner = self.0.lock().unwrap();
         inner.windows.remove(window);
@@ -361,26 +372,48 @@ impl Registry {
         script: Option<String>,
         timeout: std::time::Duration,
     ) -> Result<Value, Refusal> {
+        self.ask_if(target, verb, args, script, timeout, &|| true)
+            .await
+    }
+
+    /// `ask`, sent only while `still` holds (no Stop since the command began, say), checked under the lock `stopped`
+    /// tells under: a command is either sent before a Stop's `browser.stopped`, so the window that stopped its session
+    /// runs nothing of it, or refused `stopped` here.
+    async fn ask_if(
+        &self,
+        target: &Target,
+        verb: &str,
+        args: Value,
+        script: Option<String>,
+        timeout: std::time::Duration,
+        still: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Value, Refusal> {
         let request_id = Uuid::new_v4().to_string();
         let (reply, answer) = oneshot::channel();
-        self.0.lock().unwrap().waiting.insert(
-            request_id.clone(),
-            Waiting {
-                window: target.window.clone(),
-                reply,
-            },
-        );
+        let sent = {
+            let mut inner = self.0.lock().unwrap();
+            if !still() {
+                return Err(consent::Outcome::Stopped.refusal());
+            }
+            inner.waiting.insert(
+                request_id.clone(),
+                Waiting {
+                    window: target.window.clone(),
+                    reply,
+                },
+            );
+            target.out.send(ServerMessage::BrowserCommand {
+                request_id: request_id.clone(),
+                page_id: target.page.clone(),
+                key: target.key.clone(),
+                verb: verb.to_string(),
+                args,
+                script,
+                session_id: target.session.clone(),
+            })
+        };
         // However this ends (an answer, the timeout, or the agent's request dropped first), the entry goes.
         let _forget = Forget(self, &request_id);
-        let sent = target.out.send(ServerMessage::BrowserCommand {
-            request_id: request_id.clone(),
-            page_id: target.page.clone(),
-            key: target.key.clone(),
-            verb: verb.to_string(),
-            args,
-            script,
-            session_id: target.session.clone(),
-        });
         if sent.is_err() {
             return Err(Refusal::new(
                 "window_gone",
@@ -970,7 +1003,17 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     });
     let raw = ctx
         .registry
-        .ask(&target, verb.name(), args, script, rules::COMMAND_TIMEOUT)
+        .ask_if(
+            &target,
+            verb.name(),
+            args,
+            script,
+            rules::COMMAND_TIMEOUT,
+            &|| {
+                ctx.host.run_live(&identity.incarnation)
+                    && ctx.consent.table.stops(&identity.incarnation) == stops
+            },
+        )
         .await?;
     // A run that ended (its token revoked, ahead of the 2 s sweep) or was stopped meanwhile is given nothing, and
     // nothing is kept: an approval given before a Stop never counts after it, nor one given after it for this read.
@@ -1153,12 +1196,13 @@ async fn act(
         }
         match ctx
             .registry
-            .ask(
+            .ask_if(
                 target,
                 verb.name(),
                 args.clone(),
                 script.clone(),
                 rules::COMMAND_TIMEOUT,
+                &|| allowed() && ctx.host.run_live(&identity.incarnation),
             )
             .await
         {
@@ -1699,6 +1743,63 @@ mod tests {
         assert!(sent.try_recv().is_ok(), "sent once");
         assert!(sent.try_recv().is_err(), "and never again");
         assert!(registry.0.lock().unwrap().waiting.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_is_told_behind_every_command_sent_before_and_none_goes_after() {
+        let registry = Registry::default();
+        let (out, mut sent) = crate::ws_outbox::channel();
+        registry.report(
+            "A",
+            &out,
+            vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
+        );
+        let (reads_only, mut told_reader) = crate::ws_outbox::channel();
+        registry.report_from("B", &reads_only, Vec::new(), &[]);
+        let target = registry.target("w1", None, false).unwrap();
+        let stops = std::sync::atomic::AtomicU64::new(0);
+        let live = || stops.load(std::sync::atomic::Ordering::SeqCst) == 0;
+        let before = registry
+            .ask_if(
+                &target,
+                "text",
+                json!({}),
+                None,
+                rules::COMMAND_TIMEOUT,
+                &live,
+            )
+            .await;
+        assert_eq!(
+            before.unwrap_err().code,
+            "unconfirmed",
+            "sent, never answered"
+        );
+        // The Stop: counted, then told on the commands' own channel.
+        stops.store(1, std::sync::atomic::Ordering::SeqCst);
+        registry.stopped(Some("s1"));
+        let after = registry
+            .ask_if(
+                &target,
+                "text",
+                json!({}),
+                None,
+                rules::COMMAND_TIMEOUT,
+                &live,
+            )
+            .await;
+        assert_eq!(after.unwrap_err().code, "stopped");
+        let frame = |queued: (String, _)| serde_json::from_str::<Value>(&queued.0).unwrap();
+        assert_eq!(frame(sent.try_recv().unwrap())["type"], "browser.command");
+        let told = frame(sent.try_recv().unwrap());
+        assert_eq!(
+            (told["type"].as_str(), told["sessionId"].as_str()),
+            (Some("browser.stopped"), Some("s1"))
+        );
+        assert!(sent.try_recv().is_err(), "nothing after the Stop");
+        assert!(
+            told_reader.try_recv().is_err(),
+            "a window that does not act is not told"
+        );
     }
 
     #[tokio::test]

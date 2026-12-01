@@ -3886,6 +3886,14 @@ export interface BrowserCommandMessage {
   sessionId?: string;
 }
 
+/** The core took a Stop of `sessionId`'s runs (every run's, without one), told to each window that acts behind every
+ * `browser.command` it sent that window before: a window that holds the session's commands since its own Stop lets
+ * later ones run, which the core sent only once the person allowed the run again. */
+export interface BrowserStoppedMessage {
+  type: "browser.stopped";
+  sessionId?: string;
+}
+
 /** What an agent did in a page, for windows that sent `browser.pages`. */
 export interface BrowserActivityMessage {
   type: "browser.activity";
@@ -4658,6 +4666,7 @@ export type ServerMessage =
   | OpenRequestMessage
   | ModsSnapshotRequestMessage
   | BrowserCommandMessage
+  | BrowserStoppedMessage
   | BrowserActivityMessage
   | BrowserAgentOpenMessage
   | AgentConsentRequestMessage
