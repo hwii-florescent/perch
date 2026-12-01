@@ -1,5 +1,7 @@
 # Phase 2: Setup controls in the native and web clients
 
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (round 1, REQUEST_CHANGES, fixed) and Claude code-review at high effort (rounds 2 and 3; round 3 REQUEST_CHANGES, fixed in 09bea4c2 and read by the lead), 2026-12-01. Merged in 5a359db5.
+
 The worktree screen (`stock:worktree`) is one stock screen for the native client and the web, so the controls are
 written once in React and reach the native client through its host module. Check the native app first, then the web.
 

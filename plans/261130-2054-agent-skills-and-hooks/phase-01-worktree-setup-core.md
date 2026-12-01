@@ -1,5 +1,7 @@
 # Phase 1: Worktree setup in the core
 
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (round 1, REQUEST_CHANGES, fixed) and Claude code-review at high effort (rounds 2 and 3; round 3 REQUEST_CHANGES, fixed in 09bea4c2 and read by the lead), 2026-12-01. Merged in 5a359db5.
+
 A Project's setup command, kept in Perch's database, runs once in each new checkout through Run's own terminal and
 admission. All three ways a worktree is made pass through `workspace::register_created`; the setup step runs right
 after it in each, through one shared function.
