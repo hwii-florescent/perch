@@ -3190,7 +3190,7 @@ pub(crate) mod tests {
             &identity,
             request,
             Some(checkout.to_string_lossy().into_owned()),
-            move |_, row, cwd| {
+            move |_, row, cwd, _| {
                 *seen.lock().unwrap() = Some((row.child_session_id.clone(), cwd.to_string()));
                 Ok(())
             },

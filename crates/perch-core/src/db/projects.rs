@@ -31,6 +31,28 @@ pub struct ProjectRow {
     pub updated_at: i64,
 }
 
+/// A project's worktree setup command (`settings.worktreeSetup`): what runs in each new checkout in a
+/// new Run terminal, and whether checkouts `perch spawn --worktree` makes run it too. Only a person
+/// writes it (`project.setup`); it is never read from the repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeSetup {
+    pub command: String,
+    pub for_agents: bool,
+}
+
+impl ProjectRow {
+    /// The saved setup command; none when there is none or the settings do not hold one.
+    pub fn worktree_setup(&self) -> Option<WorktreeSetup> {
+        let settings: serde_json::Value = serde_json::from_str(self.settings.as_deref()?).ok()?;
+        let setup = settings.get("worktreeSetup")?;
+        let command = setup.get("command")?.as_str()?.to_string();
+        Some(WorktreeSetup {
+            command,
+            for_agents: setup.get("forAgents").and_then(serde_json::Value::as_bool) == Some(true),
+        })
+    }
+}
+
 /// Durable workspace row. The first foundation slice creates one workspace
 /// for each project path; worktree/editor work may add child rows later.
 #[derive(Debug, Clone)]
@@ -341,6 +363,28 @@ impl HistoryDb {
         id: &str,
         commands: &[String],
     ) -> anyhow::Result<ProjectRow> {
+        self.set_project_setting(id, "commands", Some(serde_json::json!(commands)))
+    }
+
+    /// Replace (or, with none, remove) the `worktreeSetup` of the project's settings, keeping the
+    /// settings' other keys.
+    pub fn set_project_setup(
+        &self,
+        id: &str,
+        setup: Option<&WorktreeSetup>,
+    ) -> anyhow::Result<ProjectRow> {
+        let value = setup.map(
+            |setup| serde_json::json!({"command": setup.command, "forAgents": setup.for_agents}),
+        );
+        self.set_project_setting(id, "worktreeSetup", value)
+    }
+
+    fn set_project_setting(
+        &self,
+        id: &str,
+        key: &str,
+        value: Option<serde_json::Value>,
+    ) -> anyhow::Result<ProjectRow> {
         let conn = self.conn.lock().unwrap();
         let project = get_project_locked(&conn, id)?
             .ok_or_else(|| anyhow::anyhow!("project not found: {id}"))?;
@@ -349,7 +393,12 @@ impl HistoryDb {
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
             .filter(serde_json::Value::is_object)
             .unwrap_or_else(|| serde_json::json!({}));
-        settings["commands"] = serde_json::json!(commands);
+        match value {
+            Some(value) => settings[key] = value,
+            None => {
+                settings.as_object_mut().map(|object| object.remove(key));
+            }
+        }
         conn.execute(
             "UPDATE projects SET settings = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, settings.to_string(), now_millis()],
@@ -990,6 +1039,36 @@ mod tests {
             .settings
             .unwrap()
             .contains("commands"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn worktree_setup_replaces_only_its_settings_key_and_clears() {
+        let dir = std::env::temp_dir().join(format!("perch-worktree-setup-{}", Uuid::new_v4()));
+        let db = HistoryDb::open(&dir.join("history.sqlite")).unwrap();
+        let (project, _) = db
+            .create_project("local", dir.to_str().unwrap(), Some("p"), None)
+            .unwrap();
+        assert_eq!(project.worktree_setup(), None);
+        db.set_project_commands(&project.id, &["make".into()])
+            .unwrap();
+        let setup = WorktreeSetup {
+            command: "pnpm install".into(),
+            for_agents: true,
+        };
+        let saved = db.set_project_setup(&project.id, Some(&setup)).unwrap();
+        assert_eq!(saved.worktree_setup(), Some(setup));
+        let settings: serde_json::Value = serde_json::from_str(&saved.settings.unwrap()).unwrap();
+        assert_eq!(
+            settings,
+            serde_json::json!({"commands": ["make"], "worktreeSetup": {"command": "pnpm install", "forAgents": true}})
+        );
+        let cleared = db.set_project_setup(&project.id, None).unwrap();
+        assert_eq!(cleared.worktree_setup(), None);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&cleared.settings.unwrap()).unwrap(),
+            serde_json::json!({"commands": ["make"]})
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

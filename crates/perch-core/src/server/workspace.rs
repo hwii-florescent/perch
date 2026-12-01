@@ -711,6 +711,35 @@ fn publish_workspace_locked(
     );
 }
 
+/// A person's new checkout, registered: run the setup command their create form showed (`run_setup`),
+/// once (`terminal::start_worktree_setup`). Without one nothing runs and there is no outcome.
+pub(super) async fn person_setup(
+    app: &AppState,
+    workspace: &WorkspaceSummary,
+    run_setup: Option<String>,
+) -> Option<crate::protocol::WorktreeSetupOutcome> {
+    let shown = run_setup?;
+    let (app, id, path) = (app.clone(), workspace.id.clone(), workspace.path.clone());
+    let started = tokio::task::spawn_blocking(move || {
+        super::terminal::start_worktree_setup(
+            &app,
+            &id,
+            &path,
+            super::terminal::SetupApproval::Person(shown),
+        )
+    })
+    .await;
+    Some(
+        started.unwrap_or_else(|error| crate::protocol::WorktreeSetupOutcome {
+            state: "unknown".into(),
+            session_id: None,
+            reason: Some(format!(
+                "Whether setup started is unknown ({error}); it will not run again."
+            )),
+        }),
+    )
+}
+
 pub(super) fn handle_worktree_create(
     state: &Arc<ConnState>,
     raw_text: &str,
@@ -718,6 +747,7 @@ pub(super) fn handle_worktree_create(
     host_id: Option<String>,
     req: crate::worktree::CreateRequest,
     parent: Option<String>,
+    run_setup: Option<String>,
 ) {
     if route_worktree_request(state, host_id.as_deref(), &request_id, raw_text) {
         return;
@@ -734,14 +764,22 @@ pub(super) fn handle_worktree_create(
             anyhow::Ok((workspace.path.clone(), workspace))
         }
         .await;
+        let result = match result {
+            Ok((created, workspace)) => {
+                let setup = person_setup(&app, &workspace, run_setup).await;
+                Ok((created, workspace, setup))
+            }
+            Err(error) => Err(error),
+        };
         let _ = out_tx.send(match result {
-            Ok((created, workspace)) => ServerMessage::WorktreeDone {
+            Ok((created, workspace, setup)) => ServerMessage::WorktreeDone {
                 request_id,
                 host_id: "local".to_string(),
                 action: "create".to_string(),
                 path: created,
                 workspace: Some(workspace),
                 preserved_branch: None,
+                setup,
             },
             Err(err) => ServerMessage::WorktreeError {
                 request_id,
@@ -854,6 +892,7 @@ pub(super) fn handle_worktree_remove(
                     commits: b.commits,
                     unmerged: b.unmerged,
                 }),
+                setup: None,
             },
             Err(err) => ServerMessage::WorktreeError {
                 request_id,
@@ -888,6 +927,7 @@ pub(super) fn handle_worktree_branch_delete(
                 path: branch,
                 workspace: None,
                 preserved_branch: None,
+                setup: None,
             },
             Err(err) => ServerMessage::WorktreeError {
                 request_id,
@@ -1236,6 +1276,66 @@ pub(super) fn handle_project_commands(
             &state.out_tx,
             request_id,
             "project_commands_failed",
+            error.to_string(),
+            false,
+        ),
+    }
+}
+
+/// `project.setup`: replace the project's worktree setup command (checked as a saved Run command is),
+/// or clear it with none. Saving runs nothing.
+pub(super) fn handle_project_setup(
+    state: &Arc<ConnState>,
+    request_id: String,
+    project_id: String,
+    command: Option<String>,
+    for_agents: bool,
+) {
+    let command = command
+        .map(|command| command.trim().to_string())
+        .filter(|command| !command.is_empty());
+    if let Some(Err(error)) = command.as_deref().map(super::terminal::check_run_command) {
+        fail(
+            &state.out_tx,
+            request_id,
+            "invalid_command",
+            error.to_string(),
+            false,
+        );
+        return;
+    }
+    let _foundation_guard = state.app.foundation_lock.lock().unwrap();
+    let Some(project) = local_project(&state.app, &project_id) else {
+        fail(
+            &state.out_tx,
+            request_id,
+            "project_not_found",
+            "project is not present on the local host",
+            false,
+        );
+        return;
+    };
+    let setup = command.map(|command| crate::db::WorktreeSetup {
+        command,
+        for_agents,
+    });
+    match state.app.db.set_project_setup(&project.id, setup.as_ref()) {
+        Ok(project) => {
+            let revision = next_snapshot_revision_locked(&state.app);
+            broadcast_foundation(
+                &state.app,
+                ServerMessage::ProjectUpdated {
+                    request_id: Some(request_id),
+                    project: project_to_wire(project),
+                    snapshot_epoch: state.app.snapshot_epoch.clone(),
+                    snapshot_revision: revision,
+                },
+            );
+        }
+        Err(error) => fail(
+            &state.out_tx,
+            request_id,
+            "project_setup_failed",
             error.to_string(),
             false,
         ),
@@ -1694,5 +1794,379 @@ mod worktree_registration_tests {
         assert!(super::clean_saved_commands(vec!["x".repeat(4097)]).is_err());
         let many: Vec<String> = (0..21).map(|index| format!("cmd {index}")).collect();
         assert!(super::clean_saved_commands(many).is_err());
+    }
+}
+
+#[cfg(test)]
+mod worktree_setup_tests {
+    use super::super::sub_sessions::tests::{boot, boot_with};
+    use super::super::terminal::{
+        start_owned_run_with, start_worktree_setup_with, AdmittedRun, RunFolder, RunStartError,
+        SetupApproval,
+    };
+    use super::*;
+    use futures::{SinkExt, StreamExt};
+    use serde_json::{json, Value};
+    use tokio_tungstenite::tungstenite::Message;
+
+    type Opened = Arc<Mutex<Vec<(String, String, String, Vec<String>)>>>;
+
+    /// A terminal start that records what it was asked to start and starts nothing.
+    fn recorder(opened: &Opened) -> impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()> {
+        let opened = opened.clone();
+        move |_, run| {
+            opened.lock().unwrap().push((
+                run.session_id.to_string(),
+                run.workspace_id.to_string(),
+                run.cwd.to_string(),
+                crate::agent_runtime::run_launch_program(run.launch).to_vec(),
+            ));
+            Ok(())
+        }
+    }
+
+    fn git(directory: &std::path::Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(directory)
+            .env("GIT_AUTHOR_NAME", "perch test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "perch test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A new checkout's setup runs only the command the person's form showed, or for an agent's
+    /// checkout only when the Project allows it; once per admission, in a Run session whose folder is
+    /// the checkout; an unconfirmed start is unknown and keeps its session; another computer's
+    /// workspace and a Project without a command run nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worktree_setup_runs_only_what_was_shown_once_and_for_agents_only_when_allowed() {
+        let root = std::env::temp_dir().join(format!("perch-setup-unit-{}", Uuid::new_v4()));
+        let folder = root.join("checkout");
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = std::fs::canonicalize(&folder)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let (address, db) = boot(&root).await;
+        let app = super::super::booted_state(address);
+        let (project, workspace) = db
+            .create_project("local", &folder, Some("p"), None)
+            .unwrap();
+        let opened: Opened = Arc::default();
+        let setup = |approval| {
+            let (app, id, folder, open) = (
+                app.clone(),
+                workspace.id.clone(),
+                folder.clone(),
+                recorder(&opened),
+            );
+            start_worktree_setup_with(&app, &id, &folder, approval, open)
+        };
+        let run_sessions = || {
+            db.list_sessions()
+                .unwrap()
+                .into_iter()
+                .filter(|row| row.id.starts_with("run-"))
+                .count()
+        };
+        let skipped = |outcome: crate::protocol::WorktreeSetupOutcome, why: &str| {
+            assert_eq!(outcome.state, "skipped", "{outcome:?}");
+            assert!(
+                outcome.reason.as_deref().unwrap().contains(why),
+                "{outcome:?}"
+            );
+            assert_eq!(outcome.session_id, None);
+        };
+
+        // No command: nothing is admitted or recorded.
+        skipped(
+            setup(SetupApproval::Person("make".into())),
+            "no setup command",
+        );
+        skipped(setup(SetupApproval::Agent), "no setup command");
+        assert_eq!((opened.lock().unwrap().len(), run_sessions()), (0, 0));
+
+        let command = "touch setup-ran".to_string();
+        db.set_project_setup(
+            &project.id,
+            Some(&crate::db::WorktreeSetup {
+                command: command.clone(),
+                for_agents: false,
+            }),
+        )
+        .unwrap();
+        skipped(
+            setup(SetupApproval::Person("touch other".into())),
+            "changed after the form opened",
+        );
+        skipped(
+            setup(SetupApproval::Agent),
+            "only for worktrees a person creates",
+        );
+        assert_eq!((opened.lock().unwrap().len(), run_sessions()), (0, 0));
+
+        // What the form showed: one Run session in the checkout's workspace, started in the checkout.
+        let started = setup(SetupApproval::Person(command.clone()));
+        assert_eq!(started.state, "started", "{started:?}");
+        let session_id = started.session_id.unwrap();
+        assert!(session_id.starts_with("run-"));
+        assert_eq!(
+            opened.lock().unwrap().as_slice(),
+            [(
+                session_id.clone(),
+                workspace.id.clone(),
+                folder.clone(),
+                vec![command.clone()]
+            )]
+        );
+        let row = db.get_session(&session_id).unwrap().unwrap();
+        assert_eq!(
+            (row.cwd.as_str(), row.workspace_id.as_deref()),
+            (folder.as_str(), Some(workspace.id.as_str()))
+        );
+        assert_eq!(run_sessions(), 1);
+
+        // The Project lets agents' checkouts run it too.
+        db.set_project_setup(
+            &project.id,
+            Some(&crate::db::WorktreeSetup {
+                command: command.clone(),
+                for_agents: true,
+            }),
+        )
+        .unwrap();
+        assert_eq!(setup(SetupApproval::Agent).state, "started");
+        assert_eq!(run_sessions(), 2);
+
+        // An admitted start that is not confirmed is unknown; its session and bookkeeping stay.
+        let unknown = start_worktree_setup_with(
+            &app,
+            &workspace.id,
+            &folder,
+            SetupApproval::Person(command.clone()),
+            |_, _| anyhow::bail!("perchd did not answer"),
+        );
+        assert_eq!(unknown.state, "unknown", "{unknown:?}");
+        assert!(unknown.reason.unwrap().contains("will not run again"));
+        assert!(db
+            .get_session(&unknown.session_id.unwrap())
+            .unwrap()
+            .is_some());
+
+        // One admission per request id: a second start of the same id runs nothing.
+        let request = Uuid::new_v4().to_string();
+        let admit = |_: &crate::db::WorkspaceRow| {
+            Ok((
+                RunFolder::of(&folder)?,
+                crate::agent_runtime::RunProgram::Shell(command.clone()),
+            ))
+        };
+        let before = opened.lock().unwrap().len();
+        assert!(
+            start_owned_run_with(&app, &request, &workspace.id, admit, recorder(&opened)).is_ok()
+        );
+        let again = start_owned_run_with(&app, &request, &workspace.id, admit, recorder(&opened));
+        assert!(
+            matches!(&again, Err(RunStartError::Refused(error)) if error.to_string().contains("already admitted")),
+            "a second admission"
+        );
+        assert_eq!(opened.lock().unwrap().len(), before + 1);
+
+        // Another computer's workspace runs nothing.
+        let (remote, remote_workspace) = db
+            .create_project("ssh-box", "/srv/remote", Some("r"), None)
+            .unwrap();
+        db.set_project_setup(
+            &remote.id,
+            Some(&crate::db::WorktreeSetup {
+                command: command.clone(),
+                for_agents: true,
+            }),
+        )
+        .unwrap();
+        skipped(
+            start_worktree_setup_with(
+                &app,
+                &remote_workspace.id,
+                "/srv/remote",
+                SetupApproval::Person(command.clone()),
+                recorder(&opened),
+            ),
+            "not supported on remote hosts",
+        );
+        assert_eq!(opened.lock().unwrap().len(), before + 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    type Socket = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    async fn answer(socket: &mut Socket, message: Value) -> Value {
+        let id = message["requestId"].clone();
+        socket
+            .send(Message::Text(message.to_string()))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let Some(Ok(Message::Text(text))) = socket.next().await else {
+                    panic!("the socket closed before {id} was answered");
+                };
+                let value: Value = serde_json::from_str(&text).unwrap();
+                assert!(
+                    !text.contains("\"run-"),
+                    "a Run terminal was started: {text}"
+                );
+                if value["requestId"] == id {
+                    return value;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{id} was not answered"))
+    }
+
+    /// The next `worktree.jobs` list for which `done` holds.
+    async fn jobs_until(socket: &mut Socket, done: fn(&Value) -> bool) -> Value {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let Some(Ok(Message::Text(text))) = socket.next().await else {
+                    panic!("the socket closed");
+                };
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["type"] == "worktree.jobs" && done(&value) {
+                    return value;
+                }
+            }
+        })
+        .await
+        .expect("the job list in time")
+    }
+
+    /// `project.setup` is checked like a saved Run command and runs nothing; a create without
+    /// `runSetup` reports no setup, and one whose shown command is not the saved one runs nothing and
+    /// says why.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worktree_setup_is_saved_checked_and_reported_by_a_create() {
+        let root = std::env::temp_dir().join(format!("perch-setup-ws-{}", Uuid::new_v4()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        let repo = std::fs::canonicalize(&repo).unwrap();
+        let local_ui = crate::local_ui::LocalUi::in_process();
+        let token = local_ui.token().to_string();
+        let (address, db) = boot_with(&root, local_ui).await;
+        let (project, _) = db
+            .create_project("local", &repo.to_string_lossy(), Some("repo"), None)
+            .unwrap();
+        let (mut socket, _) = tokio_tungstenite::connect_async(
+            crate::hub::socket_request(&format!("ws://{address}/ws"), Some(&token)).unwrap(),
+        )
+        .await
+        .unwrap();
+
+        let refused = answer(
+            &mut socket,
+            json!({"type": "project.setup", "requestId": "bad", "projectId": project.id,
+                   "command": "two\nlines"}),
+        )
+        .await;
+        assert_eq!(refused["code"], "invalid_command", "{refused}");
+        assert_eq!(
+            db.get_project(&project.id)
+                .unwrap()
+                .unwrap()
+                .worktree_setup(),
+            None
+        );
+        let saved = answer(
+            &mut socket,
+            json!({"type": "project.setup", "requestId": "save", "projectId": project.id,
+                   "command": " touch setup-ran ", "forAgents": false}),
+        )
+        .await;
+        assert_eq!(saved["type"], "project.updated", "{saved}");
+        assert_eq!(
+            saved["project"]["settings"]["worktreeSetup"],
+            json!({"command": "touch setup-ran", "forAgents": false})
+        );
+
+        let create = |id: &str, branch: &str, setup: Option<&str>| {
+            let mut message = json!({"type": "worktree.create", "requestId": id,
+                "repoPath": repo.to_string_lossy(), "branch": branch, "newBranch": true,
+                "path": root.join("checkouts").join(branch).to_string_lossy()});
+            if let Some(setup) = setup {
+                message["runSetup"] = json!(setup);
+            }
+            message
+        };
+        let plain = answer(&mut socket, create("plain", "plain", None)).await;
+        assert_eq!(plain["type"], "worktree.done", "{plain}");
+        assert!(plain.get("setup").is_none(), "{plain}");
+        let changed = answer(
+            &mut socket,
+            create("changed", "changed", Some("touch something-else")),
+        )
+        .await;
+        assert_eq!(changed["type"], "worktree.done", "{changed}");
+        assert_eq!(changed["setup"]["state"], "skipped", "{changed}");
+        assert!(changed["setup"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("changed after the form opened"));
+        for branch in ["plain", "changed"] {
+            assert!(!root
+                .join("checkouts")
+                .join(branch)
+                .join("setup-ran")
+                .exists());
+        }
+
+        // A background create keeps its row once done, saying what came of the setup, until dismissed.
+        let job = answer(
+            &mut socket,
+            json!({"type": "worktree.job.start", "requestId": "job", "repoPath": repo.to_string_lossy(),
+                   "branch": "job", "newBranch": true, "runSetup": "touch something-else",
+                   "path": root.join("checkouts").join("job").to_string_lossy()}),
+        )
+        .await;
+        assert_eq!(job["type"], "worktree.job.started", "{job}");
+        let job_id = job["job"]["jobId"].as_str().unwrap().to_string();
+        let done = jobs_until(&mut socket, |jobs| jobs["jobs"][0]["status"] == "done").await;
+        assert_eq!(done["jobs"][0]["jobId"], job_id.as_str());
+        assert_eq!(done["jobs"][0]["setup"]["state"], "skipped", "{done}");
+        socket
+            .send(Message::Text(
+                json!({"type": "worktree.job.dismiss", "jobId": job_id}).to_string(),
+            ))
+            .await
+            .unwrap();
+        jobs_until(&mut socket, |jobs| {
+            jobs["jobs"].as_array().is_some_and(Vec::is_empty)
+        })
+        .await;
+        assert!(root.join("checkouts/job/a.txt").exists());
+        assert!(!root.join("checkouts/job/setup-ran").exists());
+
+        let cleared = answer(
+            &mut socket,
+            json!({"type": "project.setup", "requestId": "clear", "projectId": project.id,
+                   "command": null}),
+        )
+        .await;
+        assert_eq!(cleared["type"], "project.updated", "{cleared}");
+        assert!(cleared["project"]["settings"]
+            .get("worktreeSetup")
+            .is_none());
+        socket.close(None).await.ok();
+        let _ = std::fs::remove_dir_all(root);
     }
 }

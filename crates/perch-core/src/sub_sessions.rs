@@ -420,12 +420,20 @@ pub fn newly_quiet(
 
 /// The first message of a child: Perch's note, then the task. Plain text, never starting with
 /// a dash or a slash, so the agent's command line cannot read it as an option or a command.
-pub fn first_message(parent_session: &str, task: &str) -> String {
+pub fn first_message(parent_session: &str, task: &str, setup: Option<&str>) -> String {
+    let setup = setup
+        .map(|command| {
+            format!(
+                "\nThe Project's setup command ({command}) is running in its own terminal in this \
+                 checkout and may still be changing files."
+            )
+        })
+        .unwrap_or_default();
     format!(
         "Perch started you as a sub-session of session {parent_session}. This message is your \
          task. When you finish, or if you are blocked, run `perch report <text>` with the result or \
          what blocks you, then stop and wait: the session that started you hears only what you \
-         report. Run `perch guide` for how Perch works.\n\nTask: {task}"
+         report. Run `perch guide` for how Perch works.{setup}\n\nTask: {task}"
     )
 }
 
@@ -800,12 +808,19 @@ mod tests {
 
     #[test]
     fn the_first_message_names_the_parent_and_the_task_and_is_not_an_option_or_command() {
-        let message = first_message("lead-1", "fix it");
+        let message = first_message("lead-1", "fix it", None);
         assert!(message.contains("session lead-1"));
         // The lead hears only what the child reports.
         assert!(message.contains("run `perch report <text>`") && message.contains("hears only"));
         assert!(message.ends_with("Task: fix it"));
         assert!(!message.starts_with(['-', '/']));
+        assert!(!message.contains("setup command"));
+        // A worktree whose setup started: one line in the header says so, the task stays last.
+        let set_up = first_message("lead-1", "fix it", Some("pnpm install"));
+        assert!(set_up.contains(
+            "\nThe Project's setup command (pnpm install) is running in its own terminal in this checkout"
+        ));
+        assert!(set_up.ends_with("Task: fix it"));
     }
 
     #[test]
