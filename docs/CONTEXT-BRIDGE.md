@@ -17,6 +17,13 @@ surfaces. It is a CLI workflow, not an extension of Hosted chat.
   for a focused excerpt with old/new line coordinates.
 - **Terminal:** select output and right-click → **Ask agent about selection…**.
   In a mouse-reporting TUI, use the terminal's Shift-selection gesture.
+- **Browser (Design mode):** on a page of a local workspace in the desktop app,
+  click the toolbar's pencil and point at elements: Esc stops picking, Tab and
+  Shift-Tab walk the page's controls, Enter or a click picks. Each pick is a note
+  in the tray beside the page. Write what to do (Fix, Change or Question) and draw
+  on its picture (Pen, Arrow, Box; **B** boxes the whole element; Undo per
+  stroke). Then choose notes and **Ask agent about chosen…**. The web app lists,
+  edits and sends the same notes but has no picker.
 
 The shared dialog shows the exact prepared text, its workspace identity, and an
 optional question. Opening, typing a question, refreshing, copying and cancelling
@@ -27,16 +34,21 @@ the read-only preview remains selectable. An already prepared packet can still
 be copied while disconnected.
 
 Choose an agent in the same workspace, review the packet, then explicitly click
-**Send to agent**. This starts a turn in that existing Claude CLI. **Open agent**
-returns to its tab; the original file and unsaved draft remain open.
+**Send to agent**. This starts a turn in that existing Claude, Codex, Pi or OMP
+CLI. **Open agent** returns to its tab; the original file and unsaved draft
+remain open.
 
 ## Safety and limits
 
 - Local workspaces only in v1 (`context.bridge.v1`). Remote workspaces are not
   guessed from paths and never fall back to a local workspace.
-- Direct send currently supports **Claude only**. Other harnesses have Copy
-  context until their native transport can prove it will not disturb an
-  unsubmitted TUI draft. No arbitrary shell/terminal receives pasted input.
+- Direct send supports **Claude, Codex, Pi and OMP** ([DECISIONS](DECISIONS.md)
+  2026-11-30). Each refuses, fail-closed, unless its prompt is empty: Claude's
+  input box check, and for the others nothing typed, no dialog and no overlay
+  on screen. Input in the last two seconds also refuses. Each was enabled only
+  after a probe showed a half-typed draft survives a refused send
+  (`e2e/context-bridge.spec.ts`). OpenCode and shells have Copy context. No
+  arbitrary shell/terminal receives pasted input.
 - The core rechecks durable workspace/host/provider identity, live runtime,
   native idle/nonblocked status, input authority, and Claude's actual PID and
   empty prompt before dispatch. It refuses another view's input lease rather
@@ -71,6 +83,30 @@ returns to its tab; the original file and unsaved draft remain open.
   scanner. Only explicitly sent prompts enter the existing prompt history;
   merely prepared captures have no new persistence layer.
 
+### Browser notes
+
+- Notes are kept by the core, per local workspace (`browser.notes.v1`): at most
+  50 per page and 200 per workspace. Pictures are files in
+  `~/.perch/browser-notes/` (folder 0700, files 0600), removed with their note.
+  A drawing is flattened onto the picture by the core.
+- The picker is the window's. While it picks, the window takes every mouse event
+  over the page and the picking keys, so the page receives none of them and
+  cannot see or block it. It asks the core's page script, in the isolated world
+  agents use, what is under the pointer and draws the highlight itself. Picking
+  ends with the pick.
+- A secret field (password, one-time code, card) is never pictured, and its
+  name, text and markup are not kept. A picture that would show another
+  origin's frame or a typed secret field is not kept either. Attribute values
+  pass an allowlist and a secret check; URLs lose tokens and fragments.
+- In the packet, the person's words are under "Your notes". Everything the page
+  gave (text, HTML, styles, URL, title) is inside the untrusted block. Pictures
+  are listed as paths, and the dialog shows them before Send. "Likely source (a
+  guess)" lists up to three files from a bounded `git grep` of the workspace,
+  or from a dev build's `data-inspector-*` attributes. It is never used to edit.
+- Notes reach an agent only through this dialog's Send, or after **Share with
+  agents in this workspace**: `perch browser notes` lists only shared or sent
+  notes of the agent's own workspace. Remote workspaces have no notes in v1.
+
 Claude's installed prompt-layout check is deliberately conservative. A new CLI
 layout may become Copy-only until the check is updated. Native snapshot and
 prompt checks are not a transaction with input from outside Perch; the bridge
@@ -85,6 +121,9 @@ npm test
 npm run build
 cargo build -p perch-core
 cd e2e && npx playwright test -c context-bridge.config.ts
+cargo test -p perch-native --lib browser::design
+cargo test -p perch-native --test browser_notes_window
+PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test browser_webkit
 ```
 
 The isolated headless Chromium/WebKit probe verifies all four entry points,
@@ -92,3 +131,7 @@ desktop/mobile layouts, an unsaved-draft Haiku roundtrip, stale-file and
 cross-workspace refusal, CLI draft preservation, lease cleanup, deduplication and
 refusal after Claude exits back to its shell. It pins and checks Haiku before
 the prompt, owns scratch settings/DB/hosts/perchd, and cleans up its processes.
+Its browser-notes case sends a page's notes to Haiku. One case per Codex, Pi and
+OMP (luna, checked on screen first) shows a half-typed draft surviving a refused
+send, then the context submitted once the prompt is empty. The fixture skips a
+first-run hooks or setup screen in its private copy of the CLI's home.

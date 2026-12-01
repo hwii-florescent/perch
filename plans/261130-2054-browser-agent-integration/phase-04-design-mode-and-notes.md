@@ -74,3 +74,24 @@ through Context Bridge. The picker is invisible to the page.
 
 - Source hints by search can be wrong; they are labelled as a guess and never used to edit anything.
 - Pictures can show private data on the page; the dialog shows them before Send, as Context Bridge shows text.
+
+## Deviations (as built)
+
+- **Picker.** The native window's key monitor takes every mouse event over a picking page and the picking keys before
+  AppKit dispatches them. There is no separate transparent view: the monitor already sees every event first, and a view
+  over a `WKWebView` would still need the same hit-testing. The highlight is a plain layer-bordered view over the page.
+  Picking ends with each pick, and the tray's **Pick an element** starts it again.
+- **Zero mouse events.** A never-shown window's WebKit dispatches no DOM mouse event even when not picking, so the
+  WebKit probe's proof is AppKit's: a press on the page gives it the keyboard, and a press while picking does not. The
+  page's script also records none.
+- **Source hints.** React's `_debugSource` lives in the page's own world, which the isolated script cannot read. Hints
+  come from a bounded `git grep` of the workspace (`fs.search` matches file names only) and from dev builds'
+  `data-inspector-*` attributes.
+- **Drawing.** The stock screen records strokes; the core flattens them onto the picture (`<id>-drawing.png`), so a
+  screen copy cannot hand in a different picture. The native runtime draws a stroke when the pointer is released, not
+  while dragging (no script work per pointer move).
+- **Web.** The web lists, edits, draws on, shares and sends notes, but has no picker (its pages are not Perch's views).
+- **Refresh.** A tray re-lists its page's notes on open and after its own actions; changes from another window show at
+  the next of those.
+- **Remote workspaces** have no notes (Context Bridge is local only), as step 8 says.
+
