@@ -5,8 +5,10 @@
 // `__perch_console` event, which that world only appends to the page's ring. It calls nothing of Perch's and answers
 // nothing; past 100 messages a second it only counts what it drops, and hands the count over when the second ends.
 // It reads nothing of the page's objects (a read may run the page's getters or a Proxy's traps) but an Error's own
-// name and message, without a getter. An Error is told by its brand (`Error.isError`), which runs no Proxy trap where
-// `instanceof` would ask a Proxy for its prototype; a WebKit without it names an Error like any object. The page can see and undo it, and can send such events itself: what arrives is the page's own
+// name and message, without a getter, and a DOMException's through its interface's own getters. An Error is told by
+// its brand (`Error.isError`), which runs no Proxy trap where `instanceof` would ask a Proxy for its prototype; a
+// WebKit without it names an Error like any object. An Error of a page's own class that names itself only on its
+// prototype shows as `Error` with its message: that prototype may be a Proxy, and is not read. The page can see and undo it, and can send such events itself: what arrives is the page's own
 // console, untrusted like the rest of the page.
 (function () {
   "use strict";
@@ -27,6 +29,14 @@
   const describe = Object.getOwnPropertyDescriptor;
   const protoOf = Object.getPrototypeOf;
   const hasOwn = Object.prototype.hasOwnProperty;
+  // A DOMException's (AbortError, NotAllowedError) name and message getters: they run no page code and throw for
+  // anything else, a Proxy included.
+  const domGetter = (key) => {
+    const found = typeof DOMException === "function" ? describe(DOMException.prototype, key) : undefined;
+    return found && typeof found.get === "function" ? found.get : null;
+  };
+  const domName = domGetter("name");
+  const domMessage = domGetter("message");
   // The built-in kinds' names, for an Error with no own name of its own.
   const kinds = [Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError, AggregateError]
     .map((kind) => [kind.prototype, kind.name]);
@@ -54,6 +64,11 @@
     if (typeof value === "function") return "[function]";
     if (value === null || typeof value !== "object") return toText(value);
     if (isArray(value)) return "[array]";
+    if (domName && domMessage) {
+      try {
+        return toText(apply(domName, value, [])) + ": " + toText(apply(domMessage, value, []));
+      } catch (e) { /* Not a DOMException. */ }
+    }
     if (isError && apply(isError, ErrorType, [value])) {
       // A real Error, never a Proxy, so reading its own properties and prototype runs no trap.
       let name = own(value, "name");

@@ -150,18 +150,17 @@ mod probe {
 
     const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key)</script>";
 
-    /// A page that floods its console: one message with a Proxy of an Error that counts what reads it (the title
-    /// says how many did) and a real Error, 300 more in one burst, then, 2.5 seconds later, 600 uncaught errors whose
+    /// A page that floods its console: one message with a Proxy of an Error whose handler counts every trap looked up
+    /// (the title says how many were, and whether this WebKit has `Error.isError`), a real Error and a DOMException,
+    /// 300 more in one burst, then, 2.5 seconds later, 600 uncaught errors whose
     /// text is mostly CJK (three bytes a character in UTF-8).
     const FLOOD: &str = "<!doctype html><title>Flood</title><script>\
         let read = 0; const counted = () => { read += 1; };\
-        const watched = new Proxy(new Error('inside'), { get(t, k) { counted(); return t[k]; },\
-          ownKeys(t) { counted(); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor(t, k) { counted(); return Reflect.getOwnPropertyDescriptor(t, k); },\
-          getPrototypeOf(t) { counted(); return Reflect.getPrototypeOf(t); } });\
-        console.log('watched', watched, new Uint8Array(8000000), new TypeError('typed'));\
+        const watched = new Proxy(new Error('inside'), new Proxy({}, { get() { counted(); return undefined; } }));\
+        console.log('watched', watched, new Uint8Array(8000000), new TypeError('typed'), new DOMException('play() failed', 'NotAllowedError'));\
         for (let i = 0; i < 300; i++) console.log('flood ' + i);\
         for (let i = 0; i < 600; i++) setTimeout(() => { throw new Error('thrown ' + i + ' ' + '\u{6f22}'.repeat(200)); }, 2500);\
-        document.title = 'Flood ' + read;</script>";
+        document.title = 'Flood ' + read + ' ' + typeof Error.isError;</script>";
 
     /// The agent fixture: a form with secrets (one a textarea's text), an injection, a line that says what the page's
     /// own world sees of Perch's scripts, a frame from another origin (`localhost` is not `127.0.0.1`), and a script
@@ -674,7 +673,9 @@ mod probe {
                             pause(100).await;
                         }
                         let title = pages.borrow().meta(&key).title.clone();
-                        check("the hook reads nothing of a logged object (no getter or trap ran)", title == "Flood 0");
+                        check("the hook reads nothing of a logged object (no getter or trap ran)", title.starts_with("Flood 0 "));
+                        // A WebKit without Error.isError names an Error like any object.
+                        let error = if title.ends_with(" function") { "TypeError: typed" } else { "[object]" };
                         // Past the hook's second, so what it dropped has been said.
                         pause(1500).await;
                         let flood = |request: &'static str| {
@@ -699,7 +700,7 @@ mod probe {
                             "a burst keeps 100 messages a second, the first naming objects only by kind",
                             entries.len() == 100
                                 && entries.iter().all(|e| e["level"] == "log")
-                                && entries[0]["text"] == "watched [object] [object] TypeError: typed",
+                                && entries[0]["text"] == format!("watched [object] [object] {error} NotAllowedError: play() failed").as_str(),
                         );
                         check(
                             "and says how many it dropped once the second ends",

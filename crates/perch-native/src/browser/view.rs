@@ -418,13 +418,15 @@ fn element_rect(answer: &Value, zoom: f64) -> Result<CgRect, String> {
 }
 
 /// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames and
-/// secret fields it was made with; `page_changed` otherwise.
+/// secret fields it was made with, over the same element box (a picture's; a moved one was counted elsewhere than
+/// pictured); `page_changed` otherwise.
 fn counted_alike(made: Value, again: Result<Value, String>) -> Result<Value, String> {
     match again {
         Ok(again)
             if again["ok"] == json!(true)
                 && again["foreign"] == made["foreign"]
-                && again["secrets"] == made["secrets"] =>
+                && again["secrets"] == made["secrets"]
+                && again["box"] == made["box"] =>
         {
             Ok(made)
         }
@@ -433,9 +435,9 @@ fn counted_alike(made: Value, again: Result<Value, String>) -> Result<Value, Str
     }
 }
 
-/// WebKit's picture of `rect` of `web` as `{png, url, foreign, secrets}`: the URL read when the picture is taken,
-/// and the page script's `counts` of other sites' frames and of typed secret fields inside `rect` (null when it did
-/// not say, which the core refuses).
+/// WebKit's picture of `rect` of `web` as `{png, url, foreign, secrets, box}`: the URL read when the picture is
+/// taken, and the page script's `counts` of other sites' frames and of typed secret fields inside `rect` (null when
+/// it did not say, which the core refuses) with the element box they were counted over.
 ///
 /// # Safety
 /// Main thread.
@@ -474,6 +476,7 @@ unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: CgRect, counts: Val
                     "url": url.unwrap_or_default(),
                     "foreign": counts["foreign"],
                     "secrets": counts["secrets"],
+                    "box": counts["box"],
                 })),
                 None => Err("no_picture".into()),
             });
@@ -688,7 +691,7 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let found: Done = Box::new(move |answer| {
             let found = answer.and_then(|answer| {
-                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"] });
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "box": answer["box"] });
                 element_rect(&answer, zoom).map(|rect| (rect, counts))
             });
             match found {
@@ -785,6 +788,17 @@ mod tests {
             counted_alike(made.clone(), again(1, 0)).unwrap_err(),
             "page_changed"
         );
+        let pictured =
+            json!({ "png": "iVBO", "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20] });
+        let moved =
+            Ok(json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, -160, 100, 20] }));
+        assert_eq!(
+            counted_alike(pictured.clone(), moved).unwrap_err(),
+            "page_changed",
+            "an element that moved was counted elsewhere than pictured"
+        );
+        let still = Ok(json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20] }));
+        assert_eq!(counted_alike(pictured.clone(), still), Ok(pictured));
         let gone = Ok(json!({ "ok": false, "error": "stale_ref" }));
         assert_eq!(
             counted_alike(made.clone(), gone).unwrap_err(),

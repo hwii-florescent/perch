@@ -391,16 +391,21 @@ pub fn redact_url(url: &str) -> String {
     out.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// `key=value` pairs joined by `&` with the value of every secret key replaced by `REDACTED`.
+/// `key=value` pairs with the value of every secret key replaced by `REDACTED`. A pair ends at `&`, and at `?` or
+/// `#` too, so an address inside a value (`next=/cb?code=…`) or a hash route (`#/cb?code=…`) loses its secrets.
 fn redact_pairs(pairs: &str) -> String {
     pairs
-        .split('&')
-        .map(|pair| match pair.split_once('=') {
-            Some((key, _)) if secret_key(key) => format!("{key}=REDACTED"),
-            _ => pair.to_string(),
+        .split_inclusive(['&', '?', '#'])
+        .map(|piece| {
+            let pair = piece.trim_end_matches(['&', '?', '#']);
+            match pair.split_once('=') {
+                Some((key, _)) if secret_key(key) => {
+                    format!("{key}=REDACTED{}", &piece[pair.len()..])
+                }
+                _ => piece.to_string(),
+            }
         })
-        .collect::<Vec<_>>()
-        .join("&")
+        .collect()
 }
 
 /// Where an address in text ends.
@@ -410,7 +415,7 @@ fn ends_address(c: char) -> bool {
 
 /// One word of text that is no absolute address: a path or a query alone (`/cb?code=…#…`, `?sid=…`) loses its
 /// fragment and its secret query values, as an address does in [`redact_url`]; any other word only the values of
-/// secret keys after its first `?` or `#` (`callback?code=…`, `#access_token=…`).
+/// secret keys after its first `?` or `#` (`callback?code=…`, `#access_token=…`, `#/cb?code=…`).
 fn redact_relative(word: &str) -> String {
     let Some(at) = word.find(['?', '#']) else {
         return word.to_string();
@@ -426,7 +431,7 @@ fn redact_relative(word: &str) -> String {
             None => head.to_string(),
         };
     }
-    format!("{head}{}{}", &rest[..1], redact_pairs(&rest[1..]))
+    head.to_string() + &redact_pairs(rest)
 }
 
 /// `text` with every address in it redacted as [`redact_url`] does: a page may show an address as words (a link's
@@ -1052,6 +1057,15 @@ mod tests {
             (
                 "at http://localhost:3000/a?token=x then /b?token=y",
                 "at http://localhost:3000/a?token=REDACTED then /b?token=REDACTED",
+            ),
+            // A hash route, secrets after a fragment, and an address inside a value.
+            (
+                "go to #/auth/callback?code=s3cret or cb?page=2#access_token=t0k&x=1",
+                "go to #/auth/callback?code=REDACTED or cb?page=2#access_token=REDACTED&x=1",
+            ),
+            (
+                "/login?next=/cb?code=abc http://localhost:3000/login?next=/cb?code=abc",
+                "/login?next=/cb?code=REDACTED http://localhost:3000/login?next=/cb?code=REDACTED",
             ),
             // Words that only look like one keep their text.
             (

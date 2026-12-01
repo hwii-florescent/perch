@@ -437,8 +437,8 @@ Browser pages
     new snapshot. Names come from labels and text as a screen reader would read them, as Perch
     approximates it; trust refs, roles and states first.
   - Nothing reads cookies, storage, the clipboard or the value of a password, card or one-time-code
-    field ([secret]), and addresses, relative ones in text too, lose their fragment and the values
-    of secret query keys.
+    field ([secret]). Addresses, relative ones in text too, lose their fragment and the values of
+    secret query keys; in other words of text, a secret key's value after a ? or # is redacted.
   - Output too large is refused, never cut: narrow it with --within, --depth or --interactive. A
     command the window did not answer within 10 seconds is unconfirmed and is not sent again.
   - console and network show what the page did since its document started, while the person had

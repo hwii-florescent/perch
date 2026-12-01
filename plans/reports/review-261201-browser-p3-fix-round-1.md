@@ -10,4 +10,14 @@ pi failed: `Codex error: The usage limit has been reached` (2026-12-01 10:03 UTC
 6. Pre-existing: a secret inside a nested address value (`?next=/cb?code=abc`) is not redacted.
 7. Nit: server/browser_agent.rs:273. An older window showing the page plus a current one holding it off screen answers `not_on_screen` for pdf instead of `no_capture`.
 
-VERDICT: REQUEST_CHANGES (not yet addressed: the session's usage limit was reached)
+VERDICT: REQUEST_CHANGES
+
+## Disposition (round 2 commit)
+
+1. Fixed: `redact_pairs` ends a pair at `&`, `?` and `#`, so hash routes, secrets after a fragment and addresses inside a value are redacted; the guide says what a non-path word keeps. Test cases added; they fail with the old split.
+2. Fixed for DOMException: its name and message come from `DOMException.prototype`'s own getters, which WebKit brand-checks natively (a Proxy throws, no trap runs). Kept: a page's own Error class named only on its prototype shows as `Error` with its message, because that prototype may be a Proxy and the hook must run no trap the original call would not. The probe logs a DOMException and a Proxy whose handler counts every trap looked up.
+3. Fixed: the second count must also find the element box the picture used, so a scroll or move answers `page_changed`. Unit test added; it fails without the box comparison.
+4. Partly: no trap-free way to tell an Error exists without `Error.isError`, so such a WebKit still names one `[object]` (uncaught errors keep their text through the recorder, and DOMException is named on every version). The probe's expectation now follows `typeof Error.isError`.
+5. Not changed (pre-existing, outside this scope): in the isolated world WebKit hands `ErrorEvent.error` over as a serialized copy for another world; a rejection's reason was not checked.
+6. Fixed with 1: `next=/cb?code=abc` loses `abc`, relative or absolute.
+7. Not changed (nit): the fallback to a capable window is the lead's instruction; that window answers `not_on_screen` truthfully for itself.
