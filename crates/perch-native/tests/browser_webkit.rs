@@ -150,16 +150,17 @@ mod probe {
 
     const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key)</script>";
 
-    /// A page that floods its console: one message with a Proxy that counts what reads it (the title says how many
-    /// did), 300 more in one burst, then, 2.5 seconds later, 600 uncaught errors.
+    /// A page that floods its console: one message with a Proxy of an Error whose handler counts every trap looked up
+    /// (the title says how many were, and whether this WebKit has `Error.isError`), a real Error and a DOMException,
+    /// 300 more in one burst, then, 2.5 seconds later, 600 uncaught errors whose
+    /// text is mostly CJK (three bytes a character in UTF-8).
     const FLOOD: &str = "<!doctype html><title>Flood</title><script>\
         let read = 0; const counted = () => { read += 1; };\
-        const watched = new Proxy({ a: 1 }, { get(t, k) { counted(); return t[k]; },\
-          ownKeys(t) { counted(); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor(t, k) { counted(); return Reflect.getOwnPropertyDescriptor(t, k); } });\
-        console.log('watched', watched, new Uint8Array(8000000));\
+        const watched = new Proxy(new Error('inside'), new Proxy({}, { get() { counted(); return undefined; } }));\
+        console.log('watched', watched, new Uint8Array(8000000), new TypeError('typed'), new DOMException('play() failed', 'NotAllowedError'));\
         for (let i = 0; i < 300; i++) console.log('flood ' + i);\
-        for (let i = 0; i < 600; i++) setTimeout(() => { throw new Error('thrown ' + i); }, 2500);\
-        document.title = 'Flood ' + read;</script>";
+        for (let i = 0; i < 600; i++) setTimeout(() => { throw new Error('thrown ' + i + ' ' + '\u{6f22}'.repeat(200)); }, 2500);\
+        document.title = 'Flood ' + read + ' ' + typeof Error.isError;</script>";
 
     /// The agent fixture: a form with secrets (one a textarea's text), an injection, a line that says what the page's
     /// own world sees of Perch's scripts, a frame from another origin (`localhost` is not `127.0.0.1`), and a script
@@ -624,6 +625,20 @@ mod probe {
                             "and the whole page's other-site frame and typed secret fields are counted",
                             pdf["foreign"] == json!(1) && pdf["secrets"] == json!(4) && pdf["url"] == json!(form),
                         );
+                        // A secret field shown after the first count but before the PDF: counted again, and refused.
+                        pages
+                            .borrow_mut()
+                            .command(&key, "f2", "pdf", script(json!({ "verb": "pdf" }), None).as_deref())
+                            .unwrap();
+                        pages
+                            .borrow_mut()
+                            .command(&key, "f2-show", "text", Some("document.getElementById('later').style.display = 'block'; '{}'"))
+                            .unwrap();
+                        let shown = answer(&mut rx, &pages, &exec, "f2").await;
+                        check(
+                            "a PDF whose page shows a new secret field while it is made is refused",
+                            shown.as_ref().err().map(String::as_str) == Some("page_changed"),
+                        );
                         // A 404 document, then a load that never comes: both reach `network`.
                         let missing = form.replace("/form", "/missing?token=abc");
                         pages.borrow_mut().go(&key, &missing);
@@ -658,7 +673,9 @@ mod probe {
                             pause(100).await;
                         }
                         let title = pages.borrow().meta(&key).title.clone();
-                        check("the hook reads nothing of a logged object (no getter or trap ran)", title == "Flood 0");
+                        check("the hook reads nothing of a logged object (no getter or trap ran)", title.starts_with("Flood 0 "));
+                        // A WebKit without Error.isError names an Error like any object.
+                        let error = if title.ends_with(" function") { "TypeError: typed" } else { "[object]" };
                         // Past the hook's second, so what it dropped has been said.
                         pause(1500).await;
                         let flood = |request: &'static str| {
@@ -671,30 +688,30 @@ mod probe {
                         let read = |value: serde_json::Value| {
                             let entries = value["entries"].as_array().cloned().unwrap_or_default();
                             let dropped = value["dropped"].as_u64().unwrap_or_default() as usize;
-                            let chars: usize = entries.iter().map(|e| e.to_string().len()).sum();
+                            let bytes: usize = entries.iter().map(|e| e.to_string().len()).sum();
                             println!(
-                                "browser_webkit: flood kept {} entries ({chars} characters), dropped {dropped}",
+                                "browser_webkit: flood kept {} entries ({bytes} bytes), dropped {dropped}",
                                 entries.len()
                             );
-                            (entries, dropped, chars)
+                            (entries, dropped, bytes)
                         };
                         let (entries, dropped, _) = read(answer(&mut rx, &pages, &exec, flood("c2")).await.expect("a console"));
                         check(
                             "a burst keeps 100 messages a second, the first naming objects only by kind",
                             entries.len() == 100
                                 && entries.iter().all(|e| e["level"] == "log")
-                                && entries[0]["text"] == "watched [object] [object]",
+                                && entries[0]["text"] == format!("watched [object] [object] {error} NotAllowedError: play() failed").as_str(),
                         );
                         check(
                             "and says how many it dropped once the second ends",
                             dropped == 201,
                         );
                         pause(2500).await;
-                        let (entries, dropped, chars) = read(answer(&mut rx, &pages, &exec, flood("c3")).await.expect("a console"));
+                        let (entries, dropped, bytes) = read(answer(&mut rx, &pages, &exec, flood("c3")).await.expect("a console"));
                         check(
-                            "the ring keeps at most 500 entries and 64 Ki characters, the newest",
+                            "the ring keeps at most 500 entries and 64 KiB, the newest",
                             entries.len() <= 500
-                                && chars <= 64 * 1024
+                                && bytes <= 64 * 1024
                                 && entries.last().is_some_and(|e| e["text"].as_str().is_some_and(|t| t.contains("thrown 599"))),
                         );
                         check(
