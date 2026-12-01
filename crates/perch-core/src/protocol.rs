@@ -3640,8 +3640,9 @@ pub enum ServerMessage {
     },
 
     /// An agent's `perch browser open` made browser tab `key` in its workspace (capability `browser.agent.v1`, only to
-    /// connections that sent `browser.pages`, before the tab reaches the shared tabs): the window starts it at `url`, in
-    /// a WebKit data store that keeps nothing and shares nothing with the person's logins.
+    /// connections that sent `browser.pages` with `acts: true`, before the tab reaches the shared tabs, and again to one
+    /// that first sends it later): the window starts it at `url`, in a WebKit data store that keeps nothing and shares
+    /// nothing with the person's logins.
     #[serde(rename = "browser.agent.open", rename_all = "camelCase")]
     BrowserAgentOpen {
         key: String,

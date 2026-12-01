@@ -995,6 +995,37 @@ mod probe {
                         "a press on the page gives it the keyboard",
                         pages.borrow().page_has_keyboard(),
                     );
+
+                    // A page that focuses something itself in answer to an agent's action takes the keyboard; the
+                    // next key is still the window's.
+                    unsafe { send(press(number, 1, 100., 300.)) };
+                    pause(2100).await;
+                    let grab = "(document.activeElement.blur(), document.querySelector('input').focus(), JSON.stringify({ ok: true }))";
+                    pages
+                        .borrow_mut()
+                        .agent_command("page", "g1", "click", Some(grab), &serde_json::Value::Null)
+                        .unwrap();
+                    answer(&mut rx, &pages, &exec, "g1").await.expect("the page focused its field");
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while !pages.borrow().page_has_keyboard() && Instant::now() < deadline {
+                        pause(50).await;
+                    }
+                    let took = pages.borrow().page_has_keyboard();
+                    unsafe { send(key(number, "y", 16, false)) };
+                    unsafe {
+                        let w: *mut AnyObject = msg_send![parent, window];
+                        let _: () = msg_send![w, sendEvent: key(number, "y", 16, false)];
+                    }
+                    pause(500).await;
+                    pages.borrow_mut().poll();
+                    pause(500).await;
+                    while let Ok((key, event)) = rx.try_recv() {
+                        pages.borrow_mut().on_event(&key, event);
+                    }
+                    check(
+                        "a page that took the keyboard itself after an agent's action gets no key: the window does",
+                        took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
+                    );
                     drop(monitor);
 
                     // A cover: the page hides and its still picture arrives.

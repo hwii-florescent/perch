@@ -336,13 +336,19 @@ pub fn is_key(key: &str) -> bool {
             || (name.chars().count() == 1 && name.chars().all(|c| !c.is_control())))
 }
 
-/// An address a page may be sent to by an agent: http(s) with a host (as the window's `navigable`), at most 8 KiB.
+/// An address a page may be sent to by an agent: http(s) with a host (as the window's `navigable`), at most 8 KiB, and
+/// only one every parser reads alike: no backslash (a browser reads it as `/`), no user name (`a@b`) and no escaped
+/// host, so the site consent is asked for is the site WebKit goes to.
 pub fn web_address(url: &str) -> Option<String> {
     let url = url.trim();
-    (url.len() <= 8192 && !url.chars().any(|c| c.is_control() || c.is_whitespace()))
-        .then_some(())
-        .and_then(|_| origin(url))
-        .map(|_| url.to_string())
+    (url.len() <= 8192
+        && !url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+        && split_url(url).is_some_and(|(_, authority, _)| !authority.contains(['@', '%'])))
+    .then_some(())
+    .and_then(|_| origin(url))
+    .map(|_| url.to_string())
 }
 
 /// Whether the page's `actual` address is the one the agent expected (`--expect-url`), compared as the agent saw it:
@@ -920,6 +926,8 @@ pub fn action_script(
         "secretOk": secret_ok,
         "file": file,
         "url": request.url,
+        // The site consent was asked for: a page whose parse of `url` goes elsewhere does nothing.
+        "destination": request.url.as_deref().and_then(crate::browser_agent::origin),
     });
     Some(format!("{PAGE_SCRIPT}({call})"))
 }
@@ -2169,6 +2177,25 @@ mod tests {
         ] {
             let said = ok(body.clone()).unwrap_err();
             assert!(said.contains(says), "{body}: {said}");
+        }
+    }
+
+    #[test]
+    fn an_agents_address_is_one_every_parser_reads_alike() {
+        assert_eq!(
+            web_address(" http://localhost:3000/a?b=1 ").as_deref(),
+            Some("http://localhost:3000/a?b=1")
+        );
+        for url in [
+            "http://evil.test\\@localhost:3000/",
+            "http://evil.test\\.localhost/",
+            "http://user@localhost:3000/",
+            "http://evil.test@127.0.0.1/",
+            "http://%6cocalhost/",
+            "javascript:alert(1)",
+            "http:///a",
+        ] {
+            assert_eq!(web_address(url), None, "{url}");
         }
     }
 

@@ -583,6 +583,10 @@ impl PageView for WryPage {
         super::keys::input_at(self.web())
     }
 
+    fn agent_acted(&mut self) {
+        super::keys::agent_acted(self.web());
+    }
+
     fn has_focus(&self) -> bool {
         // SAFETY: main thread, live WKWebView.
         unsafe { responder_in(self.web()) }

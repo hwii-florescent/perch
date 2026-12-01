@@ -80,6 +80,8 @@ struct Inner {
 struct Opened {
     run: String,
     key: String,
+    /// What a window that reports later is told of it (`browser.agent.open`).
+    told: ServerMessage,
     used_at: u64,
     added_at: u64,
 }
@@ -136,6 +138,8 @@ impl Registry {
         self.report_window(window, out, pages, true);
     }
 
+    /// A window's pages. A window that acts and reports for the first time is told of the pages agents opened, so a
+    /// tab it shows later starts at the agent's address.
     fn report_window(&self, window: &str, out: &Outbox, pages: Vec<BrowserPageReport>, acts: bool) {
         let pages: Vec<Page> = pages
             .into_iter()
@@ -150,14 +154,23 @@ impl Registry {
                 }
             })
             .collect();
-        self.0.lock().unwrap().windows.insert(
-            window.to_string(),
-            Window {
-                out: out.clone(),
-                pages,
-                acts,
-            },
-        );
+        let mut inner = self.0.lock().unwrap();
+        let new = inner
+            .windows
+            .insert(
+                window.to_string(),
+                Window {
+                    out: out.clone(),
+                    pages,
+                    acts,
+                },
+            )
+            .is_none();
+        if new && acts {
+            for opened in &inner.opened {
+                let _ = out.send(opened.told.clone());
+            }
+        }
     }
 
     /// The windows that carry out agents' actions.
@@ -358,6 +371,21 @@ impl Registry {
             .map(|seen| seen.doc.clone())
     }
 
+    /// The document of this run's last snapshot of `page`, when it listed `reference`.
+    fn seen_ref(&self, run: &str, page: &str, reference: &str) -> Option<String> {
+        let inner = self.0.lock().unwrap();
+        let listed = format!("{reference} ");
+        inner
+            .seen
+            .get(&(run.to_string(), page.to_string()))
+            .filter(|seen| {
+                seen.lines
+                    .iter()
+                    .any(|line| line.trim_start().starts_with(&listed))
+            })
+            .map(|seen| seen.doc.clone())
+    }
+
     /// This run's last snapshot of `page`, when it was of the same document taken with the same options.
     fn last(&self, run: &str, page: &str, doc: &str, options: &str) -> Option<Vec<String>> {
         let inner = self.0.lock().unwrap();
@@ -379,7 +407,17 @@ impl Registry {
 
     /// Where `run`'s next `open` goes: a new page's key, or (at `OPEN_MAX` live pages) the least recently used one's,
     /// with `true`. A page no window reports any more (the person closed it) no longer counts.
-    fn open_slot(&self, run: &str, workspace: &str, now: u64) -> (String, bool) {
+    fn open_slot(&self, identity: &AgentIdentity, url: &str, now: u64) -> (String, bool) {
+        let (run, workspace) = (
+            identity.incarnation.as_str(),
+            identity.workspace_id.as_str(),
+        );
+        let told = |key: &str| ServerMessage::BrowserAgentOpen {
+            key: key.to_string(),
+            workspace_id: workspace.to_string(),
+            session_id: identity.session_id.clone(),
+            url: url.to_string(),
+        };
         let mut inner = self.0.lock().unwrap();
         let live: HashSet<String> = inner
             .windows
@@ -404,6 +442,7 @@ impl Registry {
         if let (count, Some(oldest)) = lru {
             if count >= rules::OPEN_MAX {
                 oldest.used_at = now;
+                oldest.told = told(&oldest.key);
                 return (oldest.key.clone(), true);
             }
         }
@@ -414,6 +453,7 @@ impl Registry {
         );
         inner.opened.push(Opened {
             run: run.into(),
+            told: told(&key),
             key: key.clone(),
             used_at: now,
             added_at: now,
@@ -943,13 +983,13 @@ async fn act(
     // A ref names an element of this run's own last snapshot, of that document only.
     let element = request.reference.as_deref().or(request.element.as_deref());
     let doc = match element {
-        Some(_) => Some(
+        Some(reference) => Some(
             ctx.registry
-                .seen_doc(&identity.incarnation, &target.page)
+                .seen_ref(&identity.incarnation, &target.page, reference)
                 .ok_or_else(|| {
                     nothing(Refusal::new(
                         "stale_ref",
-                        "take a snapshot of this page first: a ref names an element of your own last snapshot",
+                        "that ref is not in your last snapshot of this page: take one, and use a ref it lists",
                     ))
                 })?,
         ),
@@ -1003,8 +1043,22 @@ async fn act(
             {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
-            Err(refusal) if refusal.code == "unconfirmed" => return Err(refusal.started(true)),
-            Err(refusal) => return Err(nothing(refusal)),
+            // The window refused before it ran anything; any other failure came after the script was handed to the
+            // page, which may have acted (a form sent as the page navigated away, say).
+            Err(refusal)
+                if matches!(
+                    refusal.code,
+                    "page_not_shown"
+                        | "no_page"
+                        | "person_is_using_page"
+                        | "bad_request"
+                        | "window_gone"
+                        | "engine_unavailable"
+                ) =>
+            {
+                return Err(nothing(refusal))
+            }
+            Err(refusal) => return Err(refusal.started(true)),
             Ok(raw) => break raw,
         }
     };
@@ -1090,15 +1144,11 @@ async fn settle(
                 ..rules::Request::default()
             };
             let script = rules::script_for(&snapshot, Some(&doc));
+            // Within what is left of `SETTLE`: a page that does not answer in time shows no changed lines.
+            let left = rules::SETTLE.saturating_sub(started.elapsed());
             let fresh = ctx
                 .registry
-                .ask(
-                    target,
-                    "snapshot",
-                    json!({}),
-                    script,
-                    rules::COMMAND_TIMEOUT,
-                )
+                .ask(target, "snapshot", json!({}), script, left)
                 .await
                 .ok()
                 .and_then(|raw| rules::check_answer(&raw).ok())
@@ -1144,9 +1194,7 @@ async fn open(
             "no Perch window that can show an agent's page is open, so nothing was opened",
         )));
     }
-    let (key, reused) =
-        ctx.registry
-            .open_slot(&identity.incarnation, &identity.workspace_id, now_millis());
+    let (key, reused) = ctx.registry.open_slot(identity, &url, now_millis());
     let page = rules::page_id(&key);
     if reused {
         let target = ctx.registry.target(&identity.workspace_id, Some(&page))?;
@@ -1687,8 +1735,13 @@ mod tests {
         /// This run took a snapshot of `TAB` showing document `doc`: its refs name that document's elements.
         fn saw(&self, doc: &str) {
             let page = rules::page_id(TAB);
-            self.registry
-                .remember("run", &page, doc, "o".into(), Vec::new());
+            self.registry.remember(
+                "run",
+                &page,
+                doc,
+                "o".into(),
+                vec!["e1 form".into(), "  e3 button \"Go\"".into()],
+            );
         }
 
         /// The person allowed this run the origin of `url`.
@@ -2115,6 +2168,56 @@ mod tests {
             .cloned()
             .unwrap();
         assert!(click["script"].as_str().unwrap().contains("\"doc\":\"d1\""));
+        // A ref of the same document its snapshot did not list (another run's, say) is not one it may use.
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e4" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "stale_ref");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_failure_after_the_script_was_handed_over_may_have_acted() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => Err("engine_error".into()),
+        });
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("engine_error", Some(true))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_that_reports_later_is_told_where_agents_pages_start() {
+        let (fx, _heard, sent) = fixture(true);
+        window(fx.registry.clone(), sent, |_, _| Err("bad_request".into()));
+        fx.run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap();
+        let (b, mut told) = crate::ws_outbox::channel();
+        fx.registry.report_window("B", &b, Vec::new(), true);
+        let (frame, _) = told.try_recv().expect("told");
+        let frame: Value = serde_json::from_str(&frame).unwrap();
+        assert_eq!(
+            (frame["type"].as_str(), frame["url"].as_str()),
+            (Some("browser.agent.open"), Some("http://localhost:3000/a"))
+        );
+        // Once: a window's later reports tell it nothing again; an older window is never told.
+        fx.registry.report_window("B", &b, Vec::new(), true);
+        assert!(told.try_recv().is_err());
+        let (c, mut old) = crate::ws_outbox::channel();
+        fx.registry.report_window("C", &c, Vec::new(), false);
+        assert!(old.try_recv().is_err());
     }
 
     #[tokio::test(start_paused = true)]
@@ -2186,6 +2289,27 @@ mod tests {
             started.elapsed()
         );
         assert!(!text.contains("download"), "{text}");
+
+        // The page settles at once, and the snapshot that would say which lines changed never comes.
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            "snapshot" => Err(SILENT.into()),
+            _ => Ok(
+                json!({ "ok": true, "synthetic": true, "before": place("d1", "http://localhost:3000/", "Dev") }),
+            ),
+        });
+        let started = tokio::time::Instant::now();
+        fx.run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            started.elapsed() <= std::time::Duration::from_millis(1100),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[tokio::test]

@@ -99,6 +99,11 @@ reports what it changed.
   `agent.consent.stop`, unbound by default; a mod's `run` refuses them, and the palette does not list them (it is a
   screen a mod can clone). The native app has no Tab traversal. **Open for the owner:** default keys for them.
 - **`tabs` posts no activity:** it reads no page (titles only), and activity belongs to a page.
+- **A page that focuses something itself** after an agent's action gets the keyboard from WebKit; the key monitor
+  sends the next key to the window instead (`keys::kept_out`; the WebKit probe proves it with an in-process key).
+- **Stop on a page's bar** ends every run with a grant covering that page, not only the one the bar names.
+- **Agent addresses** with a user name, backslash or escaped host are refused, and the page script checks the
+  destination origin, so the site asked about is the site WebKit goes to.
 - **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; mounting them and watching consent from the
   web and the Tauri app is phase 5.
 - **Deferred:** a `viewport` verb; the live haiku and luna runs need a shown window, so they go back to the owner.

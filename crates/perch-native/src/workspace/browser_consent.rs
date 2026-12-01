@@ -123,21 +123,26 @@ impl Consent {
         })
     }
 
-    /// What the agent bar of page `key` (of `workspace`, at `url`) says, and whose session Stop ends; `None` when no
-    /// agent uses it.
-    pub fn bar(&self, key: &str, workspace: &str, url: &str) -> Option<(String, Option<String>)> {
+    /// What the agent bar of page `key` (of `workspace`, at `url`) says, and the sessions Stop ends (every one that may
+    /// use the page, whichever the bar names); `None` when no agent uses it.
+    pub fn bar(&self, key: &str, workspace: &str, url: &str) -> Option<(String, Vec<String>)> {
         let page = perch_core::browser_agent::page_id(key);
         let latest = self.activity.get(&page).and_then(|kept| kept.back());
         let target = perch_core::agent_consent::Target::page(url);
-        let grant = self.grants.iter().find(|grant| {
-            grant.workspace_id == workspace
-                && target.as_ref().is_some_and(|target| match target {
-                    perch_core::agent_consent::Target::Page { origin, local } => {
-                        (grant.target.kind == "local_pages" && *local)
-                            || grant.target.origin.as_deref() == Some(origin.as_str())
-                    }
-                })
-        });
+        let covering: Vec<&ConsentGrant> = self
+            .grants
+            .iter()
+            .filter(|grant| {
+                grant.workspace_id == workspace
+                    && target.as_ref().is_some_and(|target| match target {
+                        perch_core::agent_consent::Target::Page { origin, local } => {
+                            (grant.target.kind == "local_pages" && *local)
+                                || grant.target.origin.as_deref() == Some(origin.as_str())
+                        }
+                    })
+            })
+            .collect();
+        let grant = covering.first().copied();
         let opened = self.opened.get(key);
         if grant.is_none() && latest.is_none() && opened.is_none() {
             return None;
@@ -155,11 +160,10 @@ impl Consent {
         if let Some((_, _, summary)) = latest {
             text += &format!(": {summary}");
         }
-        let session = grant
-            .map(|grant| grant.session_id.clone())
-            .or_else(|| latest.map(|(session, ..)| session.clone()))
-            .or_else(|| opened.map(|(session, _)| session.clone()));
-        Some((text, session.filter(|_| grant.is_some())))
+        let mut sessions: Vec<String> = covering.iter().map(|g| g.session_id.clone()).collect();
+        sessions.sort();
+        sessions.dedup();
+        Some((text, sessions))
     }
 }
 
@@ -197,9 +201,11 @@ impl Workspace {
         self.send_to_core(crate::client::consent_answer_frame(request_id, allow), cx);
     }
 
-    /// Stop: the session's grants end at once.
-    fn stop_agent(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        self.send_to_core(crate::client::consent_revoke_frame(Some(session_id)), cx);
+    /// Stop: the grants of these sessions end at once.
+    fn stop_agents(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+        for session in sessions {
+            self.send_to_core(crate::client::consent_revoke_frame(Some(session)), cx);
+        }
     }
 
     /// `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop` (every grant of every run).
@@ -338,7 +344,7 @@ impl Workspace {
         tokens: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (text, session) = self.consent.bar(key, workspace, url)?;
+        let (text, sessions) = self.consent.bar(key, workspace, url)?;
         let earlier = self.consent.earlier(key);
         let open = self.consent.expanded.contains(key);
         let toggle = (!earlier.is_empty()).then(|| {
@@ -368,14 +374,18 @@ impl Workspace {
                     cx.notify();
                 }))
         });
-        let stop = session.map(|session| {
+        let stop = (!sessions.is_empty()).then(|| {
             gpui_shell::probe_wrap(
                 "agent-bar-stop".into(),
                 Default::default(),
                 div()
                     .id(gpui::ElementId::Name(format!("agent-stop-{key}").into()))
                     .role(gpui::Role::Button)
-                    .aria_label("Stop: end this agent's access to pages")
+                    .aria_label(if sessions.len() > 1 {
+                        "Stop: end the access to pages of every agent using this page"
+                    } else {
+                        "Stop: end this agent's access to pages"
+                    })
                     .px_2()
                     .rounded(px(4.))
                     .text_xs()
@@ -383,7 +393,7 @@ impl Workspace {
                     .text_color(tokens.text)
                     .hover(|b| b.bg(tokens.surface_1))
                     .child("Stop")
-                    .on_click(cx.listener(move |this, _, _, cx| this.stop_agent(&session, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.stop_agents(&sessions, cx)))
                     .into_any_element(),
             )
         });
@@ -479,8 +489,8 @@ mod tests {
         });
         let (text, stop) = consent.bar(key, "w1", "http://localhost:3000/").unwrap();
         assert_eq!(
-            (text.as_str(), stop.as_deref()),
-            ("Claude may use this page", Some("s1"))
+            (text.as_str(), stop),
+            ("Claude may use this page", vec!["s1".to_string()])
         );
         assert_eq!(
             consent.bar(key, "w1", "https://bank.test/"),
@@ -530,9 +540,8 @@ mod tests {
             consent
                 .bar(drawer, "w1", "http://localhost:3000/")
                 .unwrap()
-                .1
-                .as_deref(),
-            Some("s1"),
+                .1,
+            vec!["s1".to_string()],
             "Stop is offered on a drawer page too"
         );
         consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
@@ -540,7 +549,7 @@ mod tests {
             consent.bar(key, "w1", "http://localhost:3000/"),
             Some((
                 "Claude used this page: clicked another element".into(),
-                None
+                Vec::new()
             )),
             "after Stop the bar says what happened, with nothing left to stop"
         );
@@ -556,5 +565,40 @@ mod tests {
             .unwrap()
             .0
             .starts_with("Opened by An agent, without your logins"));
+    }
+
+    #[test]
+    fn stop_ends_every_agent_that_may_use_the_page_whichever_the_bar_names() {
+        let mut consent = Consent::default();
+        let key = "w1\n\0browser\nhttp://localhost:3000/";
+        let grant = |session: &str, agent: &str, kind: &str, origin: Option<&str>| ConsentGrant {
+            session_id: session.into(),
+            agent: agent.into(),
+            workspace_id: "w1".into(),
+            target: ConsentTarget {
+                kind: kind.into(),
+                origin: origin.map(String::from),
+                file: None,
+            },
+            since: 1,
+        };
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![
+                grant("s1", "claude", "local_pages", None),
+                grant("s2", "codex", "origin", Some("http://localhost:3000")),
+                grant("s3", "pi", "origin", Some("https://example.com")),
+            ],
+        });
+        consent.apply(&ServerMessage::BrowserActivity {
+            page_id: perch_core::browser_agent::page_id(key),
+            session_id: "s2".into(),
+            agent: "codex".into(),
+            verb: "click".into(),
+            summary: "clicked an element".into(),
+            at: 2,
+        });
+        let (text, stop) = consent.bar(key, "w1", "http://localhost:3000/").unwrap();
+        assert!(text.starts_with("Codex"), "{text}");
+        assert_eq!(stop, vec!["s1".to_string(), "s2".to_string()]);
     }
 }

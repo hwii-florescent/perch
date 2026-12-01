@@ -535,7 +535,8 @@
             const all = focusable();
             const next = all[(all.indexOf(node) + (mods.shiftKey ? all.length - 1 : 1)) % all.length];
             if (next) { moveFocus(next); emulated = "focus"; }
-          } else if (plain && name === "Backspace" && editable(node) && !node.isContentEditable && node.value) {
+          } else if (plain && name === "Backspace" && editable(node) && !node.isContentEditable && node.value &&
+              !(secret(node) && !request.secretOk)) {
             setValue(node, node.value.slice(0, -1)); fire(node, "input", { inputType: "deleteContentBackward" });
             emulated = "delete";
           } else if (plain && [...name].length === 1 && editable(node) && !(secret(node) && !request.secretOk)) {
@@ -581,6 +582,7 @@
         let url;
         try { url = new URL(String(request.url)); } catch (e) { return refuse("bad_request"); }
         if (url.protocol !== "http:" && url.protocol !== "https:") return refuse("bad_request");
+        if (url.origin !== request.destination) return refuse("bad_request");
         location.assign(url.href);
         return went();
       }

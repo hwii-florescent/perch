@@ -107,6 +107,9 @@ pub trait PageView {
     fn person_input_at(&self) -> Option<std::time::Instant> {
         None
     }
+    /// An agent is about to act on the page, which does not have the keyboard: for `KEEP_OUT`, keys it takes the
+    /// keyboard for on its own are the window's (`keys.rs`).
+    fn agent_acted(&mut self) {}
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -693,8 +696,8 @@ impl Browsers {
             "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where"
         );
         if !reads {
-            let page = self.pages.get(key).ok_or("page_not_shown")?;
-            let view = page.view.as_ref().ok_or("page_not_shown")?;
+            let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
+            let view = page.view.as_mut().ok_or("page_not_shown")?;
             if view
                 .person_input_at()
                 .is_some_and(|at| at.elapsed() < perch_core::browser_agent::QUIET)
@@ -709,6 +712,7 @@ impl Browsers {
                 return Err("bad_request");
             }
             if !view.has_focus() {
+                view.agent_acted();
                 self.keep_out
                     .insert(key.to_string(), std::time::Instant::now());
             }

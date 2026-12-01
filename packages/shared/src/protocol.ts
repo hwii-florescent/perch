@@ -3823,7 +3823,8 @@ export interface AgentConsentGrantsMessage {
 }
 
 /** An agent opened a page (`perch browser open`): the window makes the page with `key` at `url`, in a data store of
- * its own, when the shared tabs add it. For windows that sent `browser.pages`. */
+ * its own, when the shared tabs add it. For windows that sent `browser.pages` with `acts: true` (and again to one that
+ * first sends it later). */
 export interface BrowserAgentOpenMessage {
   type: "browser.agent.open";
   key: string;

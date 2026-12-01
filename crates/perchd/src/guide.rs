@@ -469,6 +469,7 @@ Browser pages
     is refused (file_chooser): use upload. Pages you open keep none of the person's logins.
     focus and Tab move your own focus in the page (type and press without --element go to it), not
     the page's. An older Perch window cannot act (window_too_old); open needs a window (no_window).
+    An address is plain http(s): no user name, backslash or escaped host.
   - A ref (e12) names one element of one document, from your own last snapshot of the page. It
     stays the same while the element exists; one that is gone (or with no snapshot of yours yet)
     answers stale_ref, and after the page loads a new document, navigated: take a new snapshot. Names come from labels and text as a screen reader would read them, as Perch

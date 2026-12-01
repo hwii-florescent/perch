@@ -20,7 +20,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); te
 
 it("says who may use the page and what it did last, and Stop ends that run's grants", async () => {
   const onStop = vi.fn();
-  await draw({ grant, latest, onStop });
+  await draw({ grants: [grant], latest, onStop });
   const bar = q("agent-bar")!;
   expect(bar.getAttribute("role")).toBe("status");
   expect(bar.getAttribute("aria-label")).toBe("Claude may use this page: clicked Send");
@@ -29,16 +29,25 @@ it("says who may use the page and what it did last, and Stop ends that run's gra
   expect(document.querySelector("[autofocus]")).toBeNull();
   expect(document.activeElement).toBe(terminal);
   act(() => stop.click());
-  expect(onStop).toHaveBeenCalledWith("s1");
+  expect(onStop).toHaveBeenCalledWith(["s1"]);
+});
+
+it("Stop ends every agent that may use the page, whichever the bar names", async () => {
+  const onStop = vi.fn();
+  const codex: ConsentGrant = { ...grant, sessionId: "s2", agent: "codex", target: { kind: "origin", origin: "http://localhost:3000" } };
+  await draw({ grants: [grant, codex], latest: { ...latest, sessionId: "s2", agent: "codex" }, onStop });
+  expect(q("agent-bar")!.getAttribute("aria-label")).toBe("Codex may use this page: clicked Send");
+  act(() => q("agent-bar-stop")!.click());
+  expect(onStop).toHaveBeenCalledWith(["s1", "s2"]);
 });
 
 it("keeps the agent's earlier actions a press away", async () => {
-  await draw({ grant, latest, earlier: ["filled Email", "read the page"], onStop: () => {} });
+  await draw({ grants: [grant], latest, earlier: ["filled Email", "read the page"], onStop: () => {} });
   const earlier = q("agent-bar-earlier") as HTMLDetailsElement;
   expect(earlier.open).toBe(false);
   expect(earlier.querySelector("summary")!.textContent).toBe("2 earlier");
   expect([...earlier.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["filled Email", "read the page"]);
-  await draw({ grant, latest, onStop: () => {} });
+  await draw({ grants: [grant], latest, onStop: () => {} });
   expect(q("agent-bar-earlier")).toBeNull();
 });
 
