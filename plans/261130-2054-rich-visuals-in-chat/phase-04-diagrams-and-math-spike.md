@@ -1,5 +1,7 @@
 # Phase 4: diagrams and math (spike first)
 
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3), 2026-11-30. The round-3 findings were fixed in fd6fdc7c and not reviewed again (the gate allows three rounds).
+
 Agents write Mermaid and TeX in replies. Drawing them needs a layout engine and a typesetter, and neither exists in
 GPUI. The web could add libraries (T3: `pele` and KaTeX in `apps/web/src/components/chat/MermaidDiagram.tsx`; Orca:
 mermaid in `src/renderer/src/components/editor/diagrams/` and `comment-markdown/chat-markdown-math-rendering.ts`),
