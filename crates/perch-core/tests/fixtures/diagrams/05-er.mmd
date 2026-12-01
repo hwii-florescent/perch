@@ -1,0 +1,20 @@
+erDiagram
+    PROJECT ||--o{ WORKSPACE : has
+    WORKSPACE ||--o{ SESSION : runs
+    SESSION ||--o{ MESSAGE : holds
+    MESSAGE ||--o{ VISUAL : shows
+    PROJECT {
+      string id PK
+      string name
+      string path
+    }
+    SESSION {
+      string id PK
+      string agent
+      int created_at
+    }
+    VISUAL {
+      string id PK
+      string media_type
+      int bytes
+    }

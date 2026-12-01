@@ -103,6 +103,7 @@ mod overview;
 mod recover;
 mod reporter;
 use agents::{connection_client_identity, lifecycle_status_to_wire};
+mod diagrams;
 mod surfaces;
 mod terminal;
 mod terminal_read;
@@ -1056,6 +1057,7 @@ pub async fn run(
             post(visuals::show).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(&format!("{base_path}visual"), get(visuals::serve))
+        .route(&format!("{base_path}diagram"), get(diagrams::serve))
         .route(
             &format!("{base_path}agent/mod/do"),
             post(agent::mod_do).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
@@ -3037,6 +3039,8 @@ fn foundation_capabilities() -> Vec<String> {
         "storage.v1",
         // `perch show`: transcripts list `visuals`, served by `GET visual?id=`.
         "chat.visuals.v1",
+        // Mermaid diagrams and display math drawn as path-only pictures by `GET diagram`.
+        "chat.diagrams.v1",
         "fs.tree",
         "fs.search",
         "fs.search.recent.v1",

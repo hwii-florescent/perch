@@ -1,0 +1,4 @@
+%%{init: {"securityLevel": "loose", "themeCSS": "@import url(https://example.com/x.css); .node { background: url(https://example.com/z.png) }", "fontFamily": "x; } * { background: url(https://example.com/f.png) } {"}}%%
+flowchart LR
+    A["<img src=x onerror=alert(7)>"] --> B
+    click A href "javascript:alert(8)"

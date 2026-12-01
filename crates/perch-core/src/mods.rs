@@ -2280,12 +2280,13 @@ mod tests {
         root.put("pkg", "main.js", "x");
         let found = scan(&root.0, &Policy::default());
         let old = serde_json::to_value(&found[0]).unwrap();
-        let keys: Vec<&str> = old
+        let mut keys: Vec<&str> = old
             .as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
             .collect();
+        keys.sort_unstable();
         assert_eq!(
             keys,
             [

@@ -44,7 +44,7 @@ pub enum Link {
     Error(String),
 }
 
-const ROUTES: [&str; 8] = [
+const ROUTES: [&str; 9] = [
     "pair",
     "ws",
     "workspace-file",
@@ -52,6 +52,8 @@ const ROUTES: [&str; 8] = [
     "upload",
     // What agents showed in a chat (`perch show`).
     "visual",
+    // Diagrams and display math in a chat, drawn by the core.
+    "diagram",
     "mods/package",
     "mods/data",
 ];
@@ -507,6 +509,7 @@ mod tests {
         assert!(allowed("mods/data"));
         assert!(allowed("workspace-file?path=x"));
         assert!(allowed("visual?id=1"));
+        assert!(allowed("diagram?lang=math&theme=dark&source=x"));
         assert!(!allowed("agent/show"));
         for refused in [
             "mods/file?id=a",
