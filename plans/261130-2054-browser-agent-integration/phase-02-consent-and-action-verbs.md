@@ -1,13 +1,15 @@
 ---
 phase: 2
 title: "Consent and action verbs"
-status: pending
+status: done
 priority: P2
 effort: "20h"
 dependencies: [1]
 ---
 
 # Phase 2: Consent and action verbs
+
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol at high thinking (REQUEST_CHANGES, round 3; round 3's findings 1 to 6 and 8 fixed after it and not re-reviewed, 7 left to the owner), 2026-12-01
 
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.

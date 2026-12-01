@@ -1,0 +1,129 @@
+# Browser phase 2 report: consent and action verbs
+
+Branch `browser-phase-2-consent-and-actions`, worktree `/Users/hwiii/.perch/worktrees/perch/browser-phase-2-consent-and-actions`.
+Nothing was pushed, merged into main or reinstalled.
+
+## What was built
+
+- **One shared consent family, `agent.consent.*`** (capability `agent.consent.v1`), for computer use phase 3 to reuse.
+  Grants belong to one agent run (its incarnation): every loopback page of the Workspace, or one origin. An upload
+  asks every time, and the file goes only to the origin the person approved. A card waits 2 minutes, and the first
+  answer wins. An answer after that time grants nothing. With no window to ask, the verb answers `no_window_to_ask`
+  at once. A waiting card marks the session as blocked. Grants end when the run's token is revoked (a 2 s sweep,
+  and a check before each send) and at once on Stop.
+- **Action verbs:** `perch browser open|goto|back|forward|reload|click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|wait`.
+  Each checks where the page is (`--expect-url`, `origin_changed`) and waits for 2 s of quiet from the person
+  (retried for up to 5 s). Actions run as synthetic DOM events in the isolated world and say `synthetic: true`.
+  The core waits at most 1 s for the page to settle, then reports what changed. Navigation also runs in the page
+  script, so the address check and the navigation are one step. A ref must come from the run's own last snapshot of
+  that document. A failure after the window was handed the script reports `mayHaveStarted: true`.
+- **Keyboard safety:** nothing calls `focus()`. `focus` and Tab move an emulated agent focus.
+  - If a page's own script grabs the keyboard after an agent's action, the key monitor hands each key to the window
+    before AppKit delivers it.
+  - The window also takes the keyboard back on its next page event or frame.
+  - Both last until the person presses in that page or gives it the keyboard.
+  - The WebKit probe proves this with an in-process key in its hidden window.
+- **Agent-opened pages** live in their own non-persistent WebKit store, with at most 2 per run (least recently used
+  is reused). Only windows that report `acts` are told about them, and a window that reports later is told then. A
+  reused page's new address is announced only after its goto succeeded. Older windows get no actions
+  (`window_too_old`).
+- **Host-owned consent card and agent bar** in the native client, plus matching web components:
+  - Stop ends every run with a grant covering the page, whichever agent the bar names.
+  - "N earlier" shows past actions.
+  - `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop` are bindable shortcuts with no
+    default keys. A mod's `run` refuses them and the palette does not list them.
+- **Agent addresses** with a user name, backslash or escaped host are refused, and the page script checks that the
+  destination origin is the one consent was asked for.
+- Docs: ARCHITECTURE "Agents acting on pages, and consent", the guide, DECISIONS 2026-11-30, and the phase notes.
+
+## Decision the owner can overrule
+
+D5 (browser consent card and agent bar) is recorded in DECISIONS 2026-11-30 as host-owned. It follows from the owner's
+computer use answers: one shared consent system (question 8) and a host-owned card, bar and indicator (CU D2). It is
+the same card, not a stock screen a mod can clone.
+
+## Commits
+
+- 6fe73951 feat(browser): shared agent consent and browser action verbs in the core
+- 6e081c67 feat(browser): page actions, where, and the consent messages in protocol.ts
+- 8d9a662b feat(browser): perch browser action verbs in the CLI and guide
+- 8c4a2d2f feat(native): host-owned consent card and agent bar, quiet window and agent pages
+- 53224bb5 test(native): consent window test and WebKit probe for actions, focus and agent page store
+- 00250291 feat(web): host-owned consent card and agent bar components
+- cdc313b4 docs(browser): consent and actions contract, host-owned card and bar decision, phase notes
+- dd3b9e9e refactor(browser): build unsettled effects in one initializer
+- 2d9ec81a fix(browser): bind uploads to the asked site, stop waiting actions, gate older windows, navigate in the page, keep focus out of pages
+- c3425a4b fix(browser): one parse for agent addresses, page-grabbed keys go to the window, Stop ends every agent on the page, replay opened pages, honest outcomes
+- abe99a12 fix(browser): keep page-grabbed keys out until the person uses the page, check the run's token before each send, no late grants, stop typing on a moved page
+- e271cb4f style(native): drop a doc comment left from the keep-out timeout
+- (this report and the status line)
+
+## Checks (after the final fixes, main merged: already up to date)
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check` | clean |
+| `cargo test -p perch-core` | 1349 passed, 0 failed |
+| `cargo test -p perchd` | all passed |
+| `cargo test -p perch-native --lib` | 371 passed, 0 failed |
+| `cargo test -p perch-native --test browser_consent_window` | ok |
+| `PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test browser_webkit` (hidden window) | ok |
+| `cargo clippy --workspace --all-targets` | no warnings in changed files; only pre-existing ones elsewhere |
+| `npm run build` | ok |
+| `npm test` | 1612 passed, 4 failed: all 4 in `chromeViews.test.tsx`, which fails the same way with main's protocol.ts (pre-existing) |
+
+## Review
+
+The reviewer was pi `openai-codex/gpt-6.2-sol` at high thinking, over 3 rounds. Each round returned REQUEST_CHANGES:
+
+- Round 1: [review-261130-browser-p2-round-1.md](review-261130-browser-p2-round-1.md)
+- Round 2: [review-261130-browser-p2-round-2.md](review-261130-browser-p2-round-2.md)
+- Round 3: [review-261130-browser-p2-round-3.md](review-261130-browser-p2-round-3.md)
+
+All blocker and important findings from rounds 1 and 2 were fixed, except two:
+
+- Default keys for the consent shortcuts (below).
+- `tabs` posting activity: rejected, because `tabs` reads no page and activity belongs to a page.
+
+Round 3's findings 1 to 6 and 8 were fixed and tested after that round, but no reviewer saw those fixes, because
+the gate allows 3 rounds:
+
+1. Page-grabbed keys are kept out until the person uses the page, with no time limit.
+2. The run's token is checked before each send.
+3. A refused reuse leaves the address that later windows are told.
+4. `type` stops with `navigated` when the page moves mid-way.
+5. The CLI waits 300 s, because a `goto` can ask twice.
+6. A late Allow grants nothing.
+8. Stop is gated on a core that sent grants or cards.
+
+## Deferred or left to the owner
+
+- **Live agent runs** (`claude-haiku-4-5` and `gpt-5.6-luna`) were not done, because they need a shown window.
+  This command is for the owner to run. It takes focus. Check the model banner before prompting.
+
+  ```sh
+  cd /Users/hwiii/.perch/worktrees/perch/browser-phase-2-consent-and-actions
+  T=$(mktemp -d) && mkdir -p $T/site && printf "<title>Act</title><form action=/done><label>Query <input name=q></label><button>Send</button></form>" > $T/site/index.html
+  (cd $T/site && python3 -m http.server 3000 --bind 127.0.0.1) &
+  PERCH_DB=$T/perch.db PERCH_HOSTS=$T/hosts.json PERCHD_DIR=$T/perchd PERCH_SETTINGS=$T/settings.json ZIG=/opt/homebrew/opt/zig@0.16/bin/zig cargo run -p perch-native
+  ```
+
+  Steps:
+  1. In the window, open a browser tab at `http://localhost:3000/`.
+  2. Start a Claude session on `claude-haiku-4-5` and ask it to use `perch browser` to fill Query with "hello"
+     and send the form.
+  3. Answer the card with Allow, and confirm that the form reached `/done?q=hello`, that the agent bar named
+     Claude, and that Stop ended the grant.
+  4. Repeat with a Codex session on `gpt-5.6-luna`.
+  5. Stop the server (`kill %1`) and remove `$T`.
+- **Default keys** for `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop` are not set.
+  Without them, a keyboard-only person cannot reach the card or Stop until they bind keys (the native app has no
+  Tab traversal). A default chord for Allow would let anything that posts real keys, as computer use will, answer its
+  own card. This is the owner's choice.
+- **The trusted-input spike** was not done. Actions use DOM events and report `synthetic: true`.
+- **A `viewport` verb** is deferred.
+- **The memory budget** was not measured.
+- **The keyboard gap is not fully closed.** While a page holds the keyboard it grabbed, a menu-bar Edit command (a
+  mouse choice, not a key) still goes to the page, until the window's next page event or frame takes the keyboard
+  back.
+- **`type` stopping on a moved page** is covered by its logic only. The WebKit probe does not exercise it.
