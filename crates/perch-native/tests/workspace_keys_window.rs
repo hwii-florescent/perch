@@ -915,15 +915,29 @@ fn held_hints(rig: &mut Rig) {
 /// its +, and New quickchat shows Quickchat's start page, as the web's (whose client makes the
 /// project as it connects).
 fn quickchat_before_first(rig: &mut Rig) {
-    let names: Vec<String> = rig.draw().into_iter().map(|r| r.name.to_string()).collect();
-    for name in ["chats-header", "chats-new-button"] {
-        assert!(
-            names.iter().any(|n| n == name),
-            "{name} is drawn with no Quickchat project"
-        );
-    }
-    rig.ws(|ws, window, cx| ws.run_command("quickchat.new", None, window, cx))
-        .expect("New quickchat works before the first quickchat");
+    let header = rig
+        .draw()
+        .into_iter()
+        .find(|r| r.name == "chats-header")
+        .expect("chats-header is drawn with no Quickchat project")
+        .bounds;
+    // Its + is the header's last 28 px. Like the web's, it is transparent until the pointer is over the
+    // header (4e3dbc66), and a node built transparent is never named in the probe, so it is pressed where
+    // it is laid out: the press runs New quickchat.
+    let plus = gpui::point(header.right() - px(14.), header.center().y);
+    rig.cx
+        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: plus,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    click_at(rig, plus);
     rig.draw();
     assert_eq!(rig.active(), None, "the start page");
     let drawn = rig.draw();
