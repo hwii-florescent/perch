@@ -2469,6 +2469,7 @@ fn process_trees(roots: &[u32]) -> Option<u64> {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         let mut roots = roots.to_vec();
         roots.sort_unstable();
+        // ponytail: past 4096 processes under the terminals the caller asks `ps` every tick, as before.
         let mut left = 4096usize;
         for root in roots {
             let mut stack = vec![root];
@@ -2501,19 +2502,26 @@ fn process_trees(roots: &[u32]) -> Option<u64> {
                 } else {
                     (pid, u32::MAX).hash(&mut hash);
                 }
-                let mut children = [0 as libc::pid_t; 256];
-                let count = unsafe {
-                    libc::proc_listchildpids(
-                        pid as libc::pid_t,
-                        children.as_mut_ptr().cast(),
-                        std::mem::size_of_val(&children) as libc::c_int,
-                    )
+                // A full list may have been cut short: twice as long, until it is not.
+                let mut children = vec![0 as libc::pid_t; 64];
+                let count = loop {
+                    let count = unsafe {
+                        libc::proc_listchildpids(
+                            pid as libc::pid_t,
+                            children.as_mut_ptr().cast(),
+                            std::mem::size_of_val(children.as_slice()) as libc::c_int,
+                        )
+                    };
+                    let count = usize::try_from(count).ok()?;
+                    if count < children.len() {
+                        break count;
+                    }
+                    if children.len() >= 4096 {
+                        return None;
+                    }
+                    children.resize(children.len() * 2, 0);
                 };
-                let children = children.get(..usize::try_from(count).ok()?)?;
-                if children.len() == 256 {
-                    return None;
-                }
-                let mut children = children.to_vec();
+                children.truncate(count);
                 children.sort_unstable();
                 stack.extend(children.into_iter().map(|child| child as u32));
             }
@@ -2832,13 +2840,19 @@ mod tests {
             .unwrap()
     }
 
-    /// The fingerprint of `root`'s process tree once `done` holds for it, or after 5 s.
+    /// The fingerprint of `root`'s process tree once `done` holds for it and it has held still for
+    /// 100 ms (a fork is seen before its exec renames the child), or after 5 s.
     #[cfg(target_os = "macos")]
     fn tree_once(root: u32, done: impl Fn(u64) -> bool) -> u64 {
         let started = std::time::Instant::now();
+        let (mut last, mut since) = (None, std::time::Instant::now());
         loop {
             let now = super::process_trees(&[root]).unwrap();
-            if done(now) || started.elapsed() > Duration::from_secs(5) {
+            if last != Some(now) {
+                (last, since) = (Some(now), std::time::Instant::now());
+            }
+            let steady = since.elapsed() >= Duration::from_millis(100);
+            if done(now) && steady || started.elapsed() > Duration::from_secs(5) {
                 return now;
             }
             std::thread::sleep(Duration::from_millis(20));
