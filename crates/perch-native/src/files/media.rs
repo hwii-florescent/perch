@@ -732,10 +732,13 @@ mod tests {
             let at = (h / 2 * w + w / 2) * 4;
             image.as_bytes(0).unwrap()[at..at + 4].to_vec()
         };
-        let path = red.to_string_lossy().into_owned();
-        let read = [path.clone(), format!("file://{path}")].map(|href| centre(&href));
+        // usvg's default resolver reads an absolute path, or a relative one from the working directory.
+        let relative = format!("perch-gpui-svg-{}.png", std::process::id());
+        std::fs::write(&relative, png(4, 4)).unwrap();
+        let read = [red.to_string_lossy().into_owned(), relative.clone()].map(|href| centre(&href));
         let drawn = centre(&inline);
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&relative);
         assert_eq!(
             read,
             [[0, 0, 0, 0], [0, 0, 0, 0]],
@@ -751,11 +754,19 @@ mod tests {
             "data:image/png;base64,{}",
             base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png(64, 64))
         );
-        let tiled = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><image id="t" href="{tile}" width="8" height="8"/></defs>{}</svg>"##,
-            r##"<use href="#t"/>"##.repeat(5000)
-        );
-        assert!(renderer.render_single_frame(tiled.as_bytes(), 1.0).is_err());
+        let tiled = |uses: usize| {
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><image id="t" href="{tile}" width="8" height="8"/></defs>{}</svg>"##,
+                r##"<use href="#t"/>"##.repeat(uses)
+            )
+        };
+        assert!(renderer
+            .render_single_frame(tiled(4).as_bytes(), 1.0)
+            .is_ok());
+        assert!(matches!(
+            renderer.render_single_frame(tiled(5000).as_bytes(), 1.0),
+            Err(usvg::Error::InvalidSize)
+        ));
     }
 
     #[test]

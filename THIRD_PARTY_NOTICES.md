@@ -417,7 +417,7 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
   bottom while the area keeps its size (`ScrollHandle::hold_bottom` in
   `vendor/gpui-pre/src/elements/div.rs`); and the SVG renderer reads no file or URL an SVG
   names, draws only inline PNG, JPEG, GIF and WebP, and refuses an SVG whose pictures would
-  decode to more than 16 megapixels (`sealed_image_href_resolver` and `svg_pictures_fit` in
+  decode to more than 16 megapixels or whose picture size cannot be read (`sealed_image_href_resolver` and `svg_pictures_fit` in
   `vendor/gpui-pre/src/svg_renderer.rs`).
 - gpui-kit on GPUI 0.3.13: gpui-kit 0.7.1 was published against 0.3.8, so its pins move to
   0.3.13, its optional `gpui-fast` backend (which pins 0.3.8) is removed, and its code follows

@@ -233,6 +233,9 @@ impl SvgRenderer {
     fn sealed_tree(&self, bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
         let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
         if !svg_pictures_fit(&tree) {
+            log::warn!(
+                "SVG refused: its pictures would decode to more than {MAX_SVG_PICTURE_PIXELS} pixels"
+            );
             return Err(usvg::Error::InvalidSize);
         }
         Ok(tree)
@@ -338,7 +341,7 @@ impl SvgRenderer {
 }
 
 /// PERCH: the `<image href>` resolver for an SVG that must read nothing outside itself. usvg's default opens any local
-/// file an SVG names (by path or `file:` URL), which an SVG from a repository, a mod or an agent must not make Perch do.
+/// file an SVG names (by absolute path, or relative to the working directory), which an SVG from a repository, a mod or an agent must not make Perch do.
 /// Here a file or URL draws nothing, nor does nested SVG data; only inline (`data:`) PNG, JPEG, GIF and WebP draw.
 /// [`SvgRenderer`] parses with it, and Perch's own usvg callers use it too, so the rule lives in one place.
 pub fn sealed_image_href_resolver() -> usvg::ImageHrefResolver<'static> {
