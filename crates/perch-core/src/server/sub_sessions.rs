@@ -448,7 +448,15 @@ pub(super) async fn start_with(
                     SubState::StartUnknown,
                 );
             }
-            Err(fail(StatusCode::BAD_GATEWAY, launch_error.message))
+            let mut message = launch_error.message;
+            // Setup started before the launch: it keeps running in the checkout, so the caller hears of it.
+            if let Some((outcome, _)) = setup.filter(|(outcome, _)| outcome.state == "started") {
+                message.push_str(&format!(
+                    " The Project's setup command is already running in its own terminal of the checkout ({}).",
+                    outcome.session_id.unwrap_or_default()
+                ));
+            }
+            Err(fail(StatusCode::BAD_GATEWAY, message))
         }
     }
 }
@@ -653,19 +661,12 @@ async fn agent_setup(
             .flatten()
             .and_then(|row| row.workspace_id)
             .unwrap_or_default();
-        let outcome = super::terminal::start_worktree_setup(
+        super::terminal::start_worktree_setup(
             &app,
             &workspace,
             &cwd,
             super::terminal::SetupApproval::Agent,
-        );
-        let command = (outcome.state == "started")
-            .then(|| app.db.resolve_workspace(&workspace).ok())
-            .flatten()
-            .and_then(|workspace| app.db.get_project(&workspace.project_id).ok().flatten())
-            .and_then(|project| project.worktree_setup())
-            .map(|setup| setup.command);
-        (outcome, command)
+        )
     })
     .await
     .unwrap_or_else(|error| {

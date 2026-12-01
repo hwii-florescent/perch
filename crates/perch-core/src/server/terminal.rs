@@ -1218,13 +1218,13 @@ pub(super) enum SetupApproval {
 /// one the person's form showed, when an agent made the checkout and the Project runs setup only for a
 /// person's, or when Run refuses (another computer's workspace, a folder gone). An admitted start that is
 /// not confirmed is unknown and never retried. Whatever comes of it, the checkout stays created.
-/// Blocking: it talks to perchd.
+/// Also returns the command it started, when it started one. Blocking: it talks to perchd.
 pub(super) fn start_worktree_setup(
     app: &AppState,
     workspace_id: &str,
     folder: &str,
     approval: SetupApproval,
-) -> WorktreeSetupOutcome {
+) -> (WorktreeSetupOutcome, Option<String>) {
     start_worktree_setup_with(app, workspace_id, folder, approval, open_run_terminal)
 }
 
@@ -1235,14 +1235,14 @@ pub(super) fn start_worktree_setup_with(
     folder: &str,
     approval: SetupApproval,
     open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
-) -> WorktreeSetupOutcome {
+) -> (WorktreeSetupOutcome, Option<String>) {
     let outcome =
         |state: &str, session_id: Option<String>, reason: Option<String>| WorktreeSetupOutcome {
             state: state.into(),
             session_id,
             reason,
         };
-    let skipped = |reason: String| outcome("skipped", None, Some(reason));
+    let skipped = |reason: String| (outcome("skipped", None, Some(reason)), None);
     let project = {
         let _foundation = app.foundation_lock.lock().unwrap();
         app.db
@@ -1279,14 +1279,20 @@ pub(super) fn start_worktree_setup_with(
         ))
     };
     match start_owned_run_with(app, &request_id, workspace_id, admit, open) {
-        Ok(session_id) => outcome("started", Some(session_id), None),
+        Ok(session_id) => (
+            outcome("started", Some(session_id), None),
+            Some(setup.command),
+        ),
         Err(RunStartError::Refused(error)) => skipped(format!("{error}. Nothing ran.")),
-        Err(RunStartError::Unknown(session_id, error)) => outcome(
-            "unknown",
-            Some(session_id),
-            Some(format!(
-                "{error}. Whether setup started is unknown; it will not run again. Check its terminal."
-            )),
+        Err(RunStartError::Unknown(session_id, error)) => (
+            outcome(
+                "unknown",
+                Some(session_id),
+                Some(format!(
+                    "{error}. Whether setup started is unknown; it will not run again. Check its terminal."
+                )),
+            ),
+            None,
         ),
     }
 }

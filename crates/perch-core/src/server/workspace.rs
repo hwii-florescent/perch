@@ -279,13 +279,21 @@ fn route_worktree_request(
         state.conn_id.clone(),
         state.out_tx.clone(),
     );
-    forward_or_fail(
-        &state.app.hub,
-        &state.out_tx,
-        target,
-        &strip_host_id(raw_text),
-    );
+    forward_or_fail(&state.app.hub, &state.out_tx, target, &for_remote(raw_text));
     true
+}
+
+/// A worktree request as a remote host is asked it: without `hostId`, and without `runSetup`, as a setup
+/// command runs only on this computer.
+fn for_remote(raw_text: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(raw_text) {
+        Ok(serde_json::Value::Object(mut map)) => {
+            map.remove("hostId");
+            map.remove("runSetup");
+            serde_json::to_string(&map).unwrap_or_else(|_| raw_text.to_string())
+        }
+        _ => raw_text.to_string(),
+    }
 }
 
 /// Choose a coherent active project/workspace pair from one connection's
@@ -727,6 +735,7 @@ pub(super) async fn person_setup(
             &path,
             super::terminal::SetupApproval::Person(shown),
         )
+        .0
     })
     .await;
     Some(
@@ -1866,6 +1875,7 @@ mod worktree_setup_tests {
             );
             start_worktree_setup_with(&app, &id, &folder, approval, open)
         };
+        let outcome_of = |approval| setup(approval).0;
         let run_sessions = || {
             db.list_sessions()
                 .unwrap()
@@ -1884,10 +1894,10 @@ mod worktree_setup_tests {
 
         // No command: nothing is admitted or recorded.
         skipped(
-            setup(SetupApproval::Person("make".into())),
+            outcome_of(SetupApproval::Person("make".into())),
             "no setup command",
         );
-        skipped(setup(SetupApproval::Agent), "no setup command");
+        skipped(outcome_of(SetupApproval::Agent), "no setup command");
         assert_eq!((opened.lock().unwrap().len(), run_sessions()), (0, 0));
 
         let command = "touch setup-ran".to_string();
@@ -1900,18 +1910,23 @@ mod worktree_setup_tests {
         )
         .unwrap();
         skipped(
-            setup(SetupApproval::Person("touch other".into())),
+            outcome_of(SetupApproval::Person("touch other".into())),
             "changed after the form opened",
         );
         skipped(
-            setup(SetupApproval::Agent),
+            outcome_of(SetupApproval::Agent),
             "only for worktrees a person creates",
         );
         assert_eq!((opened.lock().unwrap().len(), run_sessions()), (0, 0));
 
         // What the form showed: one Run session in the checkout's workspace, started in the checkout.
-        let started = setup(SetupApproval::Person(command.clone()));
+        let (started, ran) = setup(SetupApproval::Person(command.clone()));
         assert_eq!(started.state, "started", "{started:?}");
+        assert_eq!(
+            ran.as_deref(),
+            Some(command.as_str()),
+            "the command that started"
+        );
         let session_id = started.session_id.unwrap();
         assert!(session_id.starts_with("run-"));
         assert_eq!(
@@ -1939,7 +1954,7 @@ mod worktree_setup_tests {
             }),
         )
         .unwrap();
-        assert_eq!(setup(SetupApproval::Agent).state, "started");
+        assert_eq!(outcome_of(SetupApproval::Agent).state, "started");
         assert_eq!(run_sessions(), 2);
 
         // An admitted start that is not confirmed is unknown; its session and bookkeeping stay.
@@ -1949,7 +1964,8 @@ mod worktree_setup_tests {
             &folder,
             SetupApproval::Person(command.clone()),
             |_, _| anyhow::bail!("perchd did not answer"),
-        );
+        )
+        .0;
         assert_eq!(unknown.state, "unknown", "{unknown:?}");
         assert!(unknown.reason.unwrap().contains("will not run again"));
         assert!(db
@@ -1995,8 +2011,18 @@ mod worktree_setup_tests {
                 "/srv/remote",
                 SetupApproval::Person(command.clone()),
                 recorder(&opened),
-            ),
+            )
+            .0,
             "not supported on remote hosts",
+        );
+        // A remote host is never asked to run one: the relayed request has no `runSetup`.
+        let relayed: serde_json::Value = serde_json::from_str(&super::for_remote(
+            r#"{"type":"worktree.create","hostId":"box","repoPath":"/r","branch":"b","newBranch":true,"runSetup":"make"}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            relayed,
+            json!({"type": "worktree.create", "repoPath": "/r", "branch": "b", "newBranch": true})
         );
         assert_eq!(opened.lock().unwrap().len(), before + 1);
         let _ = std::fs::remove_dir_all(root);
@@ -2143,6 +2169,12 @@ mod worktree_setup_tests {
         let done = jobs_until(&mut socket, |jobs| jobs["jobs"][0]["status"] == "done").await;
         assert_eq!(done["jobs"][0]["jobId"], job_id.as_str());
         assert_eq!(done["jobs"][0]["setup"]["state"], "skipped", "{done}");
+        // Its checkout is made: the row is not a create still in progress.
+        let busy = super::super::worktree_jobs::busy_paths(&super::super::booted_state(address));
+        assert!(
+            !busy.contains(done["jobs"][0]["path"].as_str().unwrap()),
+            "{busy:?}"
+        );
         socket
             .send(Message::Text(
                 json!({"type": "worktree.job.dismiss", "jobId": job_id}).to_string(),

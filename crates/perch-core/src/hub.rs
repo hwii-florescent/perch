@@ -1586,7 +1586,8 @@ impl HubManager {
                     ServerMessage::WorktreeDone {
                         request_id: request_id.clone(),
                         host_id: host_id.to_string(),
-                        // A setup command runs only on this computer: clients never send a remote `runSetup`.
+                        // A setup command runs only on this computer: a remote is never sent `runSetup`
+                        // (`workspace::for_remote`).
                         setup: None,
                         action,
                         path,

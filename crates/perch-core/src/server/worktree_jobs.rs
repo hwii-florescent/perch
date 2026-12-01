@@ -53,7 +53,11 @@ pub(super) fn jobs_message(app: &AppState) -> ServerMessage {
 /// Checkouts running jobs are creating; worktree discovery leaves them alone.
 pub(super) fn busy_paths(app: &AppState) -> HashSet<String> {
     let jobs = app.worktree_jobs.lock().unwrap();
-    jobs.values().map(|entry| entry.job.path.clone()).collect()
+    // A `done` row only reports its setup: its checkout is made, not being made.
+    jobs.values()
+        .filter(|entry| entry.job.status != "done")
+        .map(|entry| entry.job.path.clone())
+        .collect()
 }
 
 fn publish(app: &AppState) {
@@ -119,6 +123,8 @@ pub(super) fn handle_start(
         };
         {
             let mut jobs = app.worktree_jobs.lock().unwrap();
+            // A finished create's row at the same path gives way to the new one.
+            jobs.retain(|_, entry| !(entry.job.status == "done" && entry.job.path == plan.target));
             if jobs.values().any(|entry| entry.job.path == plan.target) {
                 drop(jobs);
                 let _ = out_tx.send(ServerMessage::WorktreeError {
