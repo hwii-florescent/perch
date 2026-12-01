@@ -23,7 +23,8 @@
 # within 5 s of the close, and at most +40 MB left over a (client plus the GPU and Networking
 # helpers, which WebKit keeps for the app's life). Idle, in a with the window hidden and shown: the client at
 # most 0.2 CPU seconds a minute and 2 wakeups a second, the core 0.5 s/min (the `ps` it runs included) and
-# 25/s; perchd and the offscreen harness are reported, not judged. A state over its
+# 25/s; perchd and the offscreen harness are reported, not judged. A reading that failed, or a shown
+# window that was not on screen with the display awake, is unmeasured and fails too. A state over its
 # budget makes the script exit 1, after the tables. Physical footprint (`footprint`), summed over the app's own processes: the one
 # process of the native client; the Tauri host plus the WebKit helpers that appeared after it was
 # launched. Each state runs in a fresh process, settles SETTLE seconds, then takes SAMPLES samples
@@ -241,6 +242,10 @@ print("  display asleep=\(CGDisplayIsAsleep(CGMainDisplayID())) scale=\(CGDispla
 SWIFT
 }
 
+on_screen() { # window_report output -> true when a window is on screen and the display awake
+  grep -q 'onscreen=true' <<< "$1" && grep -q 'asleep=0' <<< "$1"
+}
+
 breakdown() { # pids -> each process's footprint and its two largest categories
   local pid tmp
   for pid in "$@"; do
@@ -443,9 +448,11 @@ tb = TB(); lib.mach_timebase_info(ctypes.byref(tb))
 cpu = wakeups = 0
 for pid in sys.argv[1:]:
     r = RU()
-    if lib.proc_pid_rusage(int(pid), 4, ctypes.byref(r)) == 0:
-        cpu += r.user + r.system + r.child_user + r.child_system
-        wakeups += r.interrupt_wkups
+    if lib.proc_pid_rusage(int(pid), 4, ctypes.byref(r)) != 0:
+        print("nan nan") # a process not read is unmeasured, not idle
+        sys.exit()
+    cpu += r.user + r.system + r.child_user + r.child_system
+    wakeups += r.interrupt_wkups
 print(f"{cpu * tb.numer / tb.denom / 1e9:.3f} {wakeups}")
 PY
 }
@@ -473,7 +480,7 @@ sample_groups() { # label app state name=pid,pid... -> median MB of the first gr
     name=${g%%=*}
     rec=$app; [ "$g" = "$1" ] || rec="$app-$name"
     read -r cpu wk <<< "$(echo "$(usage "${g#*=}") $(cat "$SCRATCH/cpu0.$name") $elapsed" \
-      | awk '{ printf "%.2f %.1f", $1 - $3, ($2 - $4) / $5 }')"
+      | awk '$1 == "nan" || $3 == "nan" { print "nan nan"; next } { printf "%.2f %.1f", $1 - $3, ($2 - $4) / $5 }')"
     log "  $label $name samples: $(tr '\n' ' ' < "$SCRATCH/mb.$name")MB; CPU $cpu s over $elapsed s, $wk wakeups/s"
     # shellcheck disable=SC2046
     [ "$g" = "$1" ] || record "$rec" "$state" "$(median $(cat "$SCRATCH/mb.$name"))"
@@ -561,11 +568,20 @@ run_native() { # state dir hidden(0|1|offscreen) -> median MB
   echo "$(date +%T) native $state hidden=$hidden launch: before=[$before] after=[$after]" >> "$FRONT_LOG"
   [ -e "$SCRATCH/front-stolen" ] && die "the native client took the frontmost app"
   start_work "$state" "$dir" "$first_new"
-  local mb
+  local mb shown=1 windows
+  # A shown window is measured shown only when it is on screen with the display awake, before and
+  # after sampling (ordered in without activation, it lands on another Space while a full-screen
+  # app holds the display); otherwise its idle cost is unmeasured.
+  [ "$hidden" = 0 ] && ! on_screen "$(window_report "$pid")" && shown=0
   mb=$(sample_groups "native $state hidden=$hidden" "$(native_label "$hidden")" "$state" \
     "client=$(echo $pid $helpers | tr ' ' ',')" "core=$CORE_NATIVE" "daemon=$(cat "$dir/daemon/daemon-v1.pid")") || return 1
   rm -f "$dir"/home/measure/flags/busy-*
-  [ "$hidden" = 0 ] && { echo "native $state windows:" >&2; window_report "$pid" >&2; }
+  if [ "$hidden" = 0 ]; then
+    windows=$(window_report "$pid")
+    printf 'native %s windows:\n%s\n' "$state" "$windows" >&2
+    on_screen "$windows" || shown=0
+    record "shown-native-hidden0" "$state" "$shown"
+  fi
   stop_pid "$pid" || die "native client $pid would not stop"
   echo "$mb"
 }

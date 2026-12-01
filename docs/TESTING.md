@@ -533,8 +533,9 @@ three failures for the same reason.
   perchd with the window hidden and shown, and exits 1 when the client or the core is over its idle budget in
   `scripts/native-memory-budgets.py`: CPU seconds a minute, counting the children each process reaped (the core's
   `ps`), and interrupt wakeups a second. The measured shells wait without starting processes, as a person's idle
-  shell does. The offscreen harness wakes every 16 ms by design, so `--offscreen` reports idle cost but is not
-  judged.
+  shell does. A reading that failed, or a shown window that was not on screen with the display awake before and
+  after sampling (a full-screen app on the visible Space puts it on another), is unmeasured and fails the check
+  too. The offscreen harness wakes every 16 ms by design, so `--offscreen` reports idle cost but is not judged.
 - `scripts/bench-peers.sh` measures the Electron peers installed in `/Applications` (Orca, T3 Code, Paradev,
   Emdash) in the same states, workload and timing, each on a scratch profile, and `--perch` runs
   `measure-native-memory.sh` with `WORKLOAD=peers` beside them. It launches the real apps with `open -g`, and
