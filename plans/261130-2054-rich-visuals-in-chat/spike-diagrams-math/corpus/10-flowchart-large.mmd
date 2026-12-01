@@ -1,0 +1,30 @@
+flowchart LR
+    subgraph Agent[Agent side]
+      direction TB
+      a1[CLI] --> a2[Transcript]
+      a2 --> a3[perch show]
+    end
+    subgraph Core[perch-core]
+      direction TB
+      c1[Watcher] --> c2[Segments]
+      c2 --> c3[Mermaid to SVG]
+      c2 --> c4[TeX to SVG]
+      c3 --> c5[(Store)]
+      c4 --> c5
+      a3 --> c6[Bounded copy]
+      c6 --> c5
+    end
+    subgraph Native[Native client]
+      direction TB
+      n1[Chat screen] --> n2[usvg]
+      n2 --> n3[GPU tiles]
+    end
+    subgraph Web[Web client]
+      direction TB
+      w1[ChatMarkdown] --> w2[img element]
+    end
+    a2 --> c1
+    c5 --> n1
+    c5 --> w1
+    n3 --> p1([Person])
+    w2 --> p1
