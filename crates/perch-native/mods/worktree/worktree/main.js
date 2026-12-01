@@ -11,12 +11,17 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! offered a Remove. The form, its order and wording are this screen's. The questions are `ConfirmDialog` and the
 //! dropdowns `Select` from `@perch/sdk`, so copies chosen for those draw them here.
 //!
+//! A project's setup command (`setup`, when `setupSupported`) is the person's, kept in Perch's settings: the
+//! "Setup command…" view sets it, and the create form shows it with the computer and the new folder, ticked, before
+//! Create sends it as `runSetup`. The core runs it once in the new checkout's own Run terminal, and only when it is
+//! still the command shown; what came of it is the answer's `setup` (or the sidebar's job row).
+//!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:worktree` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files beside it
 //! (docs/MOD-SDK.md).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { buttonClass as button, cn, ConfirmDialog, iconButton as ICON_BUTTON, menuItemClass as menuItem, Select, useAgentChoices } from "@perch/sdk";
+import { buttonClass as button, cn, ConfirmDialog, iconButton as ICON_BUTTON, menuItemClass as menuItem, Select, Switch, useAgentChoices } from "@perch/sdk";
 const AGENT_PICKER = "min-h-[32px] [.app--mobile_&]:min-h-[44px] w-full rounded-ui py-[0.3rem] pr-[0.55rem] pl-[0.45rem] text-[0.8rem] text-fg bg-[var(--picker-bg,var(--panel-bg))] [font-family:inherit] focus-visible:[outline:1px_solid_var(--accent)]";
 const PlusIcon = () => _jsx("svg", {
     width: "14",
@@ -73,7 +78,13 @@ function basename(p) {
     const parts = p.replace(/\/+$/, "").split("/");
     return parts[parts.length - 1] || p;
 }
-export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached, background, startFromSupported, deleteSupported, parentChoices, emptyAgent, request, actions }) {
+/** What a create's setup came to, in words. */
+function setupWords(setup) {
+    if (setup.state === "started")
+        return "Setup is running in a new terminal.";
+    return `${setup.state === "unknown" ? "Setup may not have started" : "Setup did not run"}: ${setup.reason ?? ""}`;
+}
+export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached, background, startFromSupported, deleteSupported, parentChoices, emptyAgent, request, actions, setupSupported, setup }) {
     const [open, setOpen] = useState(false);
     const [popoverStyle, setPopoverStyle] = useState({});
     const [loading, setLoading] = useState(false);
@@ -92,6 +103,12 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
     const [newBranch, setNewBranch] = useState(true);
     const [customPath, setCustomPath] = useState("");
     const [pathTouched, setPathTouched] = useState(false);
+    // The project's setup command: ticked in each new create form; the "Setup command…" view edits it.
+    const setupCommand = setupSupported ? setup?.command ?? "" : "";
+    const [runSetup, setRunSetup] = useState(true);
+    const [setupForm, setSetupForm] = useState(null);
+    const [savingSetup, setSavingSetup] = useState(false);
+    const [setupResult, setSetupResult] = useState(null);
     /** Pending removal: the target, plus whether the dirty guard already
      * tripped (→ show the force-flavored confirmation). */
     const [pendingRemove, setPendingRemove] = useState(null);
@@ -125,6 +142,8 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
         }
         setOpen(true);
         setShowCreateForm(false);
+        setSetupForm(null);
+        setSetupResult(null);
         setError(null);
         refresh();
     }, [refresh]);
@@ -166,6 +185,8 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
     useEffect(() => {
         if (showCreateForm)
             (startFromSupported ? nameInputRef : branchInputRef).current?.focus();
+        if (showCreateForm)
+            setRunSetup(true);
     }, [showCreateForm, startFromSupported]);
     /** The branch the server will use: the override, else the task-name slug. */
     const effectiveBranch = branch.trim() || (startFromSupported ? slugifyTaskName(taskName) : "");
@@ -208,12 +229,14 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
         // A path the user never touched is left to the server, which knows the
         // final (possibly suffixed) branch name.
         const path = pathTouched ? customPath.trim() || undefined : undefined;
-        const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined });
+        const shownSetup = setupCommand && runSetup ? setupCommand : undefined;
+        const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined, ...(shownSetup ? { runSetup: shownSetup } : {}) });
         setCreating(false);
         if (reply.error) {
             setError(reply.error);
             return;
         }
+        setSetupResult(reply.setup ?? null);
         setShowCreateForm(false);
         setBranch("");
         setTaskName("");
@@ -226,6 +249,20 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
             return;
         }
         refresh();
+    }
+    async function saveSetup() {
+        if (!setupForm || savingSetup || !actions.saveSetup)
+            return;
+        setSavingSetup(true);
+        setError(null);
+        const command = setupForm.command.trim();
+        const reply = await actions.saveSetup(command || null, setupForm.forAgents);
+        setSavingSetup(false);
+        if (reply.error) {
+            setError(reply.error);
+            return;
+        }
+        setSetupForm(null);
     }
     async function submitRemove() {
         if (!pendingRemove)
@@ -275,7 +312,7 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                     children: [
                         _jsx("span", {
                             className: "text-[0.72rem] font-semibold tracking-[0.04em] text-subtext-0 uppercase",
-                            children: showCreateForm ? "New workspace" : "Worktrees"
+                            children: setupForm ? "Setup command" : showCreateForm ? "New workspace" : "Worktrees"
                         }),
                         _jsx("span", {
                             className: "overflow-hidden text-[0.72rem] text-ellipsis whitespace-nowrap text-accent",
@@ -284,7 +321,7 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                         })
                     ]
                 }),
-                _jsx("div", {
+                !setupForm && _jsx("div", {
                     className: "max-h-[240px] overflow-y-auto py-[0.15rem]",
                     children: loading && entries.length === 0 ? (_jsx("div", {
                         className: "px-[0.65rem] py-[0.45rem] text-[0.76rem] text-subtext-0",
@@ -347,12 +384,86 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                         ]
                     }, entry.path))))
                 }),
+                setupResult && !setupForm && (_jsxs("div", {
+                    className: cn("flex items-center gap-2 px-[0.65rem] py-[0.35rem] text-[0.72rem]", setupResult.state === "started" ? "text-subtext-0" : "text-yellow"),
+                    "data-testid": "worktree-setup-result",
+                    role: "status",
+                    children: [
+                        _jsx("span", {
+                            className: "min-w-0 flex-1 [overflow-wrap:anywhere]",
+                            children: setupWords(setupResult)
+                        }),
+                        setupResult.sessionId && actions.openSession && (_jsx("button", {
+                            type: "button",
+                            className: action(),
+                            "data-testid": "worktree-setup-open",
+                            onClick: () => { setOpen(false); actions.openSession?.(setupResult.sessionId); },
+                            children: "Open"
+                        }))
+                    ]
+                })),
                 error && (_jsx("div", {
                     className: "px-[0.65rem] py-[0.35rem] text-[0.72rem] whitespace-pre-wrap text-red",
                     "data-testid": "worktree-error",
                     children: error
                 })),
-                showCreateForm ? (_jsxs("div", {
+                setupForm ? (_jsxs("div", {
+                    className: "flex flex-col gap-[0.3rem] px-[0.65rem] py-[0.45rem]",
+                    "data-testid": "worktree-setup-form",
+                    children: [
+                        _jsx("div", {
+                            className: "text-[0.72rem] text-subtext-0",
+                            children: "Runs in a new terminal in each new worktree of this project on this computer, when the create form has it ticked. Perch keeps it in its own settings and never reads it from the repository."
+                        }),
+                        _jsx("input", {
+                            type: "text",
+                            className: INPUT,
+                            "data-testid": "worktree-setup-input",
+                            "aria-label": "Setup command",
+                            placeholder: "setup command, e.g. pnpm install (empty: none)",
+                            value: setupForm.command,
+                            onChange: (e) => setSetupForm({ ...setupForm, command: e.target.value }),
+                            onKeyDown: (e) => {
+                                e.stopPropagation();
+                                if (e.key === "Enter")
+                                    void saveSetup();
+                            }
+                        }),
+                        _jsxs("div", {
+                            className: "flex items-center justify-between gap-2 text-[0.74rem] text-subtext-0",
+                            children: [
+                                _jsx("span", { children: "Also for worktrees agents create" }),
+                                _jsx(Switch, {
+                                    label: "Also for worktrees agents create",
+                                    testId: "worktree-setup-agents",
+                                    checked: setupForm.forAgents,
+                                    onChange: (forAgents) => setSetupForm({ ...setupForm, forAgents })
+                                })
+                            ]
+                        }),
+                        _jsxs("div", {
+                            className: "mt-[0.15rem] flex justify-end gap-[0.35rem]",
+                            children: [
+                                _jsx("button", {
+                                    type: "button",
+                                    className: action(),
+                                    "data-testid": "worktree-setup-cancel",
+                                    disabled: savingSetup,
+                                    onClick: () => setSetupForm(null),
+                                    children: "Cancel"
+                                }),
+                                _jsx("button", {
+                                    type: "button",
+                                    className: button({ variant: "primary", size: "sm" }),
+                                    "data-testid": "worktree-setup-save",
+                                    disabled: savingSetup,
+                                    onClick: () => void saveSetup(),
+                                    children: savingSetup ? "Saving…" : "Save"
+                                })
+                            ]
+                        })
+                    ]
+                })) : showCreateForm ? (_jsxs("div", {
                     className: "flex flex-col gap-[0.3rem] px-[0.65rem] py-[0.45rem]",
                     children: [
                         startFromSupported && (_jsxs(_Fragment, { children: [_jsx("input", {
@@ -451,6 +562,36 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                                 { value: "", label: "no starting pane" }, ...agentChoices.map((choice) => ({ value: choice.id, label: `start with ${choice.label}` }))
                             ]
                         }),
+                        setupCommand && (_jsxs("label", {
+                            className: "flex cursor-pointer items-start gap-[0.35rem] text-[0.74rem] text-subtext-0",
+                            children: [
+                                _jsx("input", {
+                                    type: "checkbox",
+                                    className: "mt-[0.15rem]",
+                                    "data-testid": "worktree-run-setup",
+                                    checked: runSetup,
+                                    onChange: (e) => setRunSetup(e.target.checked)
+                                }),
+                                _jsxs("span", {
+                                    className: "min-w-0",
+                                    children: [
+                                        "Run setup in the new worktree",
+                                        _jsx("span", {
+                                            className: "block overflow-hidden font-mono text-ellipsis whitespace-nowrap text-fg",
+                                            "data-testid": "worktree-setup-command",
+                                            title: setupCommand,
+                                            children: setupCommand
+                                        }),
+                                        _jsx("span", {
+                                            className: "block overflow-hidden text-ellipsis whitespace-nowrap",
+                                            "data-testid": "worktree-setup-folder",
+                                            title: customPath.trim() || undefined,
+                                            children: `on this computer, in ${customPath.trim() || (defaultRoot ? `${defaultRoot}/<branch>` : "the new worktree")}`
+                                        })
+                                    ]
+                                })
+                            ]
+                        })),
                         _jsxs("div", {
                             className: "mt-[0.15rem] flex justify-end gap-[0.35rem]",
                             children: [
@@ -473,16 +614,27 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                             ]
                         })
                     ]
-                })) : (_jsx("button", {
-                    type: "button",
-                    className: menuItem(),
-                    "data-testid": "worktree-new",
-                    onClick: () => {
-                        setShowCreateForm(true);
-                        setError(null);
-                    },
-                    children: "+ New worktree\u2026"
-                }))
+                })) : (_jsxs(_Fragment, { children: [_jsx("button", {
+                            type: "button",
+                            className: menuItem(),
+                            "data-testid": "worktree-new",
+                            onClick: () => {
+                                setShowCreateForm(true);
+                                setSetupResult(null);
+                                setError(null);
+                            },
+                            children: "+ New worktree\u2026"
+                        }), setupSupported && actions.saveSetup && (_jsx("button", {
+                            type: "button",
+                            className: menuItem(),
+                            "data-testid": "worktree-setup-edit",
+                            onClick: () => {
+                                setSetupForm({ command: setup?.command ?? "", forAgents: setup?.forAgents ?? false });
+                                setSetupResult(null);
+                                setError(null);
+                            },
+                            children: "Setup command\u2026"
+                        }))] }))
             ]
         }), document.body)
         : null;

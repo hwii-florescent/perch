@@ -463,7 +463,7 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
     if (!workspace.parentWorkspaceId || !project?.repoPath) throw new Error("Only a linked worktree of a git project can be deleted.");
     usePerchStore.getState().requestWorktreeMenu(`${project.hostId}:${project.repoPath}`, { path: workspace.path, branch: workspace.branch || undefined });
   } },
-  ...Object.fromEntries((["cancel", "retry", "dismiss"] as const).map((verb) => [`worktree.${verb}`, { description: { cancel: "Stop making a worktree", retry: "Try a failed worktree again", dismiss: "Forget a failed worktree" }[verb], args: "{id}", run: (args: unknown) => {
+  ...Object.fromEntries((["cancel", "retry", "dismiss"] as const).map((verb) => [`worktree.${verb}`, { description: { cancel: "Stop making a worktree", retry: "Try a failed worktree again", dismiss: "Forget a failed or finished worktree" }[verb], args: "{id}", run: (args: unknown) => {
     const id = needsId(args);
     const state = usePerchStore.getState();
     if (!state.worktreeJobs.some((job) => job.jobId === id)) throw new Error(`There is no worktree job ${id}.`);

@@ -1047,6 +1047,16 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
         "project.commands",
         &[("projectId", Field::Text), ("commands", Field::Texts)],
     ),
+    // The worktree menu: a project's setup command (`None` clears it). Only the menu's copies ask
+    // it, and `runSetup` below (`mods::perch`'s `ask`).
+    (
+        "project.setup",
+        &[
+            ("projectId", Field::Text),
+            ("command", Field::MaybeText),
+            ("forAgents", Field::Flag),
+        ],
+    ),
     // Project home: the Project's threads grouped by state (`project.overview`).
     ("project.overview.get", &[("projectId", Field::Text)]),
     // A browser page's address bar: remembered pages and the engine's suggestions for what is typed.
@@ -1154,6 +1164,7 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("name", Field::MaybeText),
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
+            ("runSetup", Field::MaybeText),
         ],
     ),
     // Not `workspace.run`: it runs any program, so only the window asks it, for a project the
@@ -1169,6 +1180,7 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("name", Field::MaybeText),
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
+            ("runSetup", Field::MaybeText),
         ],
     ),
     (

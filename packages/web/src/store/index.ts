@@ -558,6 +558,9 @@ export interface WorktreeCreateExtra {
   startFrom?: string;
   /** Capability `workspace.nest`: nest the new workspace under this one. */
   parentWorkspaceId?: string;
+  /** Capability `project.setup.v1`: run the project's setup command in the new checkout; the command exactly as the
+   * form showed it (the core runs nothing when the saved one differs). */
+  runSetup?: string;
 }
 
 /** Any of the three replies a `worktree.*` request can produce. */
@@ -1499,6 +1502,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
       ...(extra?.name ? { name: extra.name } : {}),
       ...(extra?.startFrom ? { startFrom: extra.startFrom } : {}),
       ...(extra?.parentWorkspaceId ? { parentWorkspaceId: extra.parentWorkspaceId } : {}),
+      ...(extra?.runSetup ? { runSetup: extra.runSetup } : {}),
     });
   },
 
@@ -1548,6 +1552,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
       ...(extra?.name ? { name: extra.name } : {}),
       ...(extra?.startFrom ? { startFrom: extra.startFrom } : {}),
       ...(extra?.parentWorkspaceId ? { parentWorkspaceId: extra.parentWorkspaceId } : {}),
+      ...(extra?.runSetup ? { runSetup: extra.runSetup } : {}),
     });
   },
   cancelWorktreeJob: (jobId) => socket.send({ type: "worktree.job.cancel", jobId }),

@@ -251,10 +251,14 @@ export function HiddenWorktrees({ workspaces, projectId }) {
             }, workspace.id)))] }));
 }
 /** Background worktree creates for one project: Orca's sidebar progress row, with Cancel while running and
- * Retry / Dismiss once a create failed. */
+ * Retry / Dismiss once a create failed. A create that ran the project's setup command stays `done` until dismissed,
+ * naming its setup terminal (Open) or why setup did not run. */
 export function WorktreeJobRows({ jobs }) {
     return (_jsx(_Fragment, { children: jobs.map((job) => {
             const failed = job.status === "failed";
+            const done = job.status === "done";
+            const setupStarted = job.setup?.state === "started";
+            const note = failed ? job.error : done && job.setup && !setupStarted ? job.setup.reason : undefined;
             return (_jsxs("div", {
                 className: "workspace-entry relative",
                 "data-testid": `worktree-job-${job.branch}`,
@@ -267,7 +271,7 @@ export function WorktreeJobRows({ jobs }) {
                             _jsx("span", {
                                 className: cn(DOT, failed && "text-red"),
                                 "aria-hidden": "true",
-                                children: failed ? "✕" : "◌"
+                                children: failed ? "✕" : done ? "✓" : "◌"
                             }),
                             _jsxs("span", {
                                 className: BODY,
@@ -277,9 +281,9 @@ export function WorktreeJobRows({ jobs }) {
                                         children: job.branch
                                     }),
                                     _jsx("span", {
-                                        className: cn(SPAN, failed && "text-red"),
+                                        className: cn(SPAN, failed && "text-red", done && !setupStarted && "text-yellow"),
                                         "data-testid": `worktree-job-phase-${job.branch}`,
-                                        children: failed ? "Create failed" : `${job.phase}…`
+                                        children: failed ? "Create failed" : done ? (setupStarted ? "Created; setup is running" : job.setup?.state === "unknown" ? "Created; setup may not have started" : "Created; setup did not run") : `${job.phase}…`
                                     })
                                 ]
                             }),
@@ -289,6 +293,20 @@ export function WorktreeJobRows({ jobs }) {
                                 "data-testid": `worktree-job-cancel-${job.branch}`,
                                 onClick: () => runCommand("worktree.cancel", { id: job.id }),
                                 children: "Cancel"
+                            })),
+                            done && job.setup?.sessionId && (_jsx("button", {
+                                type: "button",
+                                className: JOB_ACTION,
+                                "data-testid": `worktree-job-open-${job.branch}`,
+                                onClick: () => runCommand("session.open", { id: job.setup.sessionId }),
+                                children: "Open"
+                            })),
+                            done && (_jsx("button", {
+                                type: "button",
+                                className: JOB_ACTION,
+                                "data-testid": `worktree-job-dismiss-${job.branch}`,
+                                onClick: () => runCommand("worktree.dismiss", { id: job.id }),
+                                children: "Dismiss"
                             })),
                             failed && (_jsxs(_Fragment, { children: [_jsx("button", {
                                         type: "button",
@@ -305,11 +323,11 @@ export function WorktreeJobRows({ jobs }) {
                                     })] }))
                         ]
                     }),
-                    failed && (_jsx("div", {
-                        className: "mt-0 mr-[0.3rem] mb-[0.3rem] ml-[1.45rem] overflow-hidden text-[0.6rem] text-red [display:-webkit-box] [overflow-wrap:anywhere] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]",
+                    note && (_jsx("div", {
+                        className: cn("mt-0 mr-[0.3rem] mb-[0.3rem] ml-[1.45rem] overflow-hidden text-[0.6rem] [display:-webkit-box] [overflow-wrap:anywhere] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]", failed ? "text-red" : "text-yellow"),
                         "data-testid": `worktree-job-error-${job.branch}`,
-                        title: job.error,
-                        children: job.error
+                        title: note,
+                        children: note
                     }))
                 ]
             }, job.id));

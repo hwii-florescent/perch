@@ -9,12 +9,17 @@
 //! offered a Remove. The form, its order and wording are this screen's. The questions are `ConfirmDialog` and the
 //! dropdowns `Select` from `@perch/sdk`, so copies chosen for those draw them here.
 //!
+//! A project's setup command (`setup`, when `setupSupported`) is the person's, kept in Perch's settings: the
+//! "Setup command…" view sets it, and the create form shows it with the computer and the new folder, ticked, before
+//! Create sends it as `runSetup`. The core runs it once in the new checkout's own Run terminal, and only when it is
+//! still the command shown; what came of it is the answer's `setup` (or the sidebar's job row).
+//!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:worktree` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files beside it
 //! (docs/MOD-SDK.md).
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { buttonClass as button, cn, ConfirmDialog, iconButton as ICON_BUTTON, menuItemClass as menuItem, Select, useAgentChoices, type WorktreeEntry, type WorktreePreservedBranch, type WorktreeScreenProps } from "@perch/sdk";
+import { buttonClass as button, cn, ConfirmDialog, iconButton as ICON_BUTTON, menuItemClass as menuItem, Select, Switch, useAgentChoices, type WorktreeEntry, type WorktreePreservedBranch, type WorktreeScreenProps, type WorktreeSetupOutcome } from "@perch/sdk";
 
 const AGENT_PICKER = "min-h-[32px] [.app--mobile_&]:min-h-[44px] w-full rounded-ui py-[0.3rem] pr-[0.55rem] pl-[0.45rem] text-[0.8rem] text-fg bg-[var(--picker-bg,var(--panel-bg))] [font-family:inherit] focus-visible:[outline:1px_solid_var(--accent)]";
 const PlusIcon = () => <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>;
@@ -64,7 +69,13 @@ function basename(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
-export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached, background, startFromSupported, deleteSupported, parentChoices, emptyAgent, request, actions }: WorktreeScreenProps) {
+/** What a create's setup came to, in words. */
+function setupWords(setup: WorktreeSetupOutcome): string {
+  if (setup.state === "started") return "Setup is running in a new terminal.";
+  return `${setup.state === "unknown" ? "Setup may not have started" : "Setup did not run"}: ${setup.reason ?? ""}`;
+}
+
+export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached, background, startFromSupported, deleteSupported, parentChoices, emptyAgent, request, actions, setupSupported, setup }: WorktreeScreenProps) {
   const [open, setOpen] = useState(false);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
   const [loading, setLoading] = useState(false);
@@ -83,6 +94,12 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
   const [newBranch, setNewBranch] = useState(true);
   const [customPath, setCustomPath] = useState("");
   const [pathTouched, setPathTouched] = useState(false);
+  // The project's setup command: ticked in each new create form; the "Setup command…" view edits it.
+  const setupCommand = setupSupported ? setup?.command ?? "" : "";
+  const [runSetup, setRunSetup] = useState(true);
+  const [setupForm, setSetupForm] = useState<{ command: string; forAgents: boolean } | null>(null);
+  const [savingSetup, setSavingSetup] = useState(false);
+  const [setupResult, setSetupResult] = useState<WorktreeSetupOutcome | null>(null);
   /** Pending removal: the target, plus whether the dirty guard already
    * tripped (→ show the force-flavored confirmation). */
   const [pendingRemove, setPendingRemove] = useState<
@@ -122,6 +139,8 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
     }
     setOpen(true);
     setShowCreateForm(false);
+    setSetupForm(null);
+    setSetupResult(null);
     setError(null);
     refresh();
   }, [refresh]);
@@ -159,6 +178,7 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
 
   useEffect(() => {
     if (showCreateForm) (startFromSupported ? nameInputRef : branchInputRef).current?.focus();
+    if (showCreateForm) setRunSetup(true);
   }, [showCreateForm, startFromSupported]);
 
   /** The branch the server will use: the override, else the task-name slug. */
@@ -204,12 +224,14 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
     // A path the user never touched is left to the server, which knows the
     // final (possibly suffixed) branch name.
     const path = pathTouched ? customPath.trim() || undefined : undefined;
-    const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined });
+    const shownSetup = setupCommand && runSetup ? setupCommand : undefined;
+    const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined, ...(shownSetup ? { runSetup: shownSetup } : {}) });
     setCreating(false);
     if (reply.error) {
       setError(reply.error);
       return;
     }
+    setSetupResult(reply.setup ?? null);
     setShowCreateForm(false);
     setBranch("");
     setTaskName("");
@@ -222,6 +244,20 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
       return;
     }
     refresh();
+  }
+
+  async function saveSetup() {
+    if (!setupForm || savingSetup || !actions.saveSetup) return;
+    setSavingSetup(true);
+    setError(null);
+    const command = setupForm.command.trim();
+    const reply = await actions.saveSetup(command || null, setupForm.forAgents);
+    setSavingSetup(false);
+    if (reply.error) {
+      setError(reply.error);
+      return;
+    }
+    setSetupForm(null);
   }
 
   async function submitRemove() {
@@ -266,13 +302,13 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
           onKeyDownCapture={(e) => { if (e.key === "Escape") setOpen(false); }}
         >
           <div className="flex items-baseline justify-between gap-2 px-[0.65rem] pt-[0.4rem] pb-[0.3rem]">
-            <span className="text-[0.72rem] font-semibold tracking-[0.04em] text-subtext-0 uppercase">{showCreateForm ? "New workspace" : "Worktrees"}</span>
+            <span className="text-[0.72rem] font-semibold tracking-[0.04em] text-subtext-0 uppercase">{setupForm ? "Setup command" : showCreateForm ? "New workspace" : "Worktrees"}</span>
             <span className="overflow-hidden text-[0.72rem] text-ellipsis whitespace-nowrap text-accent" title={cwd}>
               {basename(cwd)}
             </span>
           </div>
 
-          <div className="max-h-[240px] overflow-y-auto py-[0.15rem]">
+          {!setupForm && <div className="max-h-[240px] overflow-y-auto py-[0.15rem]">
             {loading && entries.length === 0 ? (
               <div className="px-[0.65rem] py-[0.45rem] text-[0.76rem] text-subtext-0">Loading…</div>
             ) : entries.length === 0 ? (
@@ -334,7 +370,18 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                 </div>
               ))
             )}
-          </div>
+          </div>}
+
+          {setupResult && !setupForm && (
+            <div className={cn("flex items-center gap-2 px-[0.65rem] py-[0.35rem] text-[0.72rem]", setupResult.state === "started" ? "text-subtext-0" : "text-yellow")} data-testid="worktree-setup-result" role="status">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{setupWords(setupResult)}</span>
+              {setupResult.sessionId && actions.openSession && (
+                <button type="button" className={action()} data-testid="worktree-setup-open" onClick={() => { setOpen(false); actions.openSession?.(setupResult.sessionId!); }}>
+                  Open
+                </button>
+              )}
+            </div>
+          )}
 
           {error && (
             <div className="px-[0.65rem] py-[0.35rem] text-[0.72rem] whitespace-pre-wrap text-red" data-testid="worktree-error">
@@ -342,7 +389,38 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
             </div>
           )}
 
-          {showCreateForm ? (
+          {setupForm ? (
+            <div className="flex flex-col gap-[0.3rem] px-[0.65rem] py-[0.45rem]" data-testid="worktree-setup-form">
+              <div className="text-[0.72rem] text-subtext-0">
+                Runs in a new terminal in each new worktree of this project on this computer, when the create form has it ticked. Perch keeps it in its own settings and never reads it from the repository.
+              </div>
+              <input
+                type="text"
+                className={INPUT}
+                data-testid="worktree-setup-input"
+                aria-label="Setup command"
+                placeholder="setup command, e.g. pnpm install (empty: none)"
+                value={setupForm.command}
+                onChange={(e) => setSetupForm({ ...setupForm, command: e.target.value })}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") void saveSetup();
+                }}
+              />
+              <div className="flex items-center justify-between gap-2 text-[0.74rem] text-subtext-0">
+                <span>Also for worktrees agents create</span>
+                <Switch label="Also for worktrees agents create" testId="worktree-setup-agents" checked={setupForm.forAgents} onChange={(forAgents) => setSetupForm({ ...setupForm, forAgents })} />
+              </div>
+              <div className="mt-[0.15rem] flex justify-end gap-[0.35rem]">
+                <button type="button" className={action()} data-testid="worktree-setup-cancel" disabled={savingSetup} onClick={() => setSetupForm(null)}>
+                  Cancel
+                </button>
+                <button type="button" className={button({ variant: "primary", size: "sm" })} data-testid="worktree-setup-save" disabled={savingSetup} onClick={() => void saveSetup()}>
+                  {savingSetup ? "Saving…" : "Save"}
+                </button>
+              </div>
+            </div>
+          ) : showCreateForm ? (
             <div className="flex flex-col gap-[0.3rem] px-[0.65rem] py-[0.45rem]">
               {startFromSupported && (
                 <>
@@ -438,6 +516,24 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
                 onChange={setAgentPick}
                 options={[{ value: "", label: "no starting pane" }, ...agentChoices.map((choice) => ({ value: choice.id, label: `start with ${choice.label}` }))]}
               />
+              {setupCommand && (
+                <label className="flex cursor-pointer items-start gap-[0.35rem] text-[0.74rem] text-subtext-0">
+                  <input
+                    type="checkbox"
+                    className="mt-[0.15rem]"
+                    data-testid="worktree-run-setup"
+                    checked={runSetup}
+                    onChange={(e) => setRunSetup(e.target.checked)}
+                  />
+                  <span className="min-w-0">
+                    Run setup in the new worktree
+                    <span className="block overflow-hidden font-mono text-ellipsis whitespace-nowrap text-fg" data-testid="worktree-setup-command" title={setupCommand}>{setupCommand}</span>
+                    <span className="block overflow-hidden text-ellipsis whitespace-nowrap" data-testid="worktree-setup-folder" title={customPath.trim() || undefined}>
+                      {`on this computer, in ${customPath.trim() || (defaultRoot ? `${defaultRoot}/<branch>` : "the new worktree")}`}
+                    </span>
+                  </span>
+                </label>
+              )}
               <div className="mt-[0.15rem] flex justify-end gap-[0.35rem]">
                 <button
                   type="button"
@@ -460,17 +556,34 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
               </div>
             </div>
           ) : (
-            <button
-              type="button"
-              className={menuItem()}
-              data-testid="worktree-new"
-              onClick={() => {
-                setShowCreateForm(true);
-                setError(null);
-              }}
-            >
-              + New worktree…
-            </button>
+            <>
+              <button
+                type="button"
+                className={menuItem()}
+                data-testid="worktree-new"
+                onClick={() => {
+                  setShowCreateForm(true);
+                  setSetupResult(null);
+                  setError(null);
+                }}
+              >
+                + New worktree…
+              </button>
+              {setupSupported && actions.saveSetup && (
+                <button
+                  type="button"
+                  className={menuItem()}
+                  data-testid="worktree-setup-edit"
+                  onClick={() => {
+                    setSetupForm({ command: setup?.command ?? "", forAgents: setup?.forAgents ?? false });
+                    setSetupResult(null);
+                    setError(null);
+                  }}
+                >
+                  Setup command…
+                </button>
+              )}
+            </>
           )}
         </div>,
         document.body,

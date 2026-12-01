@@ -471,11 +471,16 @@ declare module "@perch/sdk" {
     id: string;
     branch: string;
     path: string;
-    status: "running" | "cancelling" | "failed";
+    /** `done`: made, with its setup command's outcome (a create whose form ran setup), until dismissed. */
+    status: "running" | "cancelling" | "failed" | "done";
     /** The step it is at (`Checking out`). */
     phase: string;
     error?: string;
+    setup?: WorktreeSetupOutcome;
   }
+  /** What came of a new checkout's setup command: `started` in a new Run terminal (`sessionId`, `session.open` opens
+   * it), `skipped` with nothing run (`reason`), or `unknown` (`reason`; never retried). */
+  export interface WorktreeSetupOutcome { state: "started" | "skipped" | "unknown"; sessionId?: string; reason?: string }
   /** A checkout of a project: its main folder, or a git worktree of it. */
   export interface WorkspaceInfo {
     id: string;
@@ -2079,11 +2084,21 @@ declare module "@perch/sdk" {
     parentChoices: { id: string; name: string; path: string }[];
     /** Settings' "Empty workspace opens". */
     emptyAgent?: string;
+    /** The project's worktree setup command can be set and run here (this computer's core says `project.setup.v1`). */
+    setupSupported?: boolean;
+    /** The project's saved setup command, null when it has none. */
+    setup?: { command: string; forAgents: boolean } | null;
     /** Perch asks this menu to open (a key): on the create form, or on a removal's question. Take it once. */
     request: { create?: boolean; remove?: { path: string; branch?: string } } | null;
     actions: {
       list(): Promise<{ error?: string }>;
-      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string }): Promise<{ error?: string; background?: boolean }>;
+      /** `runSetup`: the setup command exactly as the form showed it; the core runs nothing when the saved one differs. A
+       * create that is not in the background answers with what came of it (`setup`). */
+      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string; runSetup?: string }): Promise<{ error?: string; background?: boolean; setup?: WorktreeSetupOutcome }>;
+      /** Sets (null clears) the project's setup command and whether worktrees agents create run it too; runs nothing. */
+      saveSetup?(command: string | null, forAgents: boolean): Promise<{ error?: string }>;
+      /** Opens a session (the setup terminal). */
+      openSession?(id: string): void;
       /** Without `force` a dirty checkout comes back `dirty` with git's message: ask again before forcing. */
       remove(path: string, force: boolean): Promise<{ error?: string; dirty?: boolean; preservedBranch?: WorktreePreservedBranch }>;
       deleteBranch(branch: string, head: string): Promise<{ error?: string }>;

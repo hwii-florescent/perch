@@ -162,6 +162,8 @@ function WorktreeHost({ Menu, at, listAnswer, listLoading, createAnswer, removeP
     deleteBranch: () => Promise.resolve(deleteBranchAnswer ?? {}),
     open: noop,
     takeRequest: noop,
+    saveSetup: () => Promise.resolve({}),
+    openSession: noop,
   }).current;
   return <div style={{ position: "absolute", left: at.x, top: at.y }}><Menu {...rest} actions={actions} /></div>;
 }
