@@ -545,16 +545,28 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
             None => budgets.detached,
         };
         #[cfg(feature = "render-test-support")]
-        let budget = crate::probe::budget().unwrap_or(budget * crate::probe::budget_scale());
+        let (budget, scaled) = match crate::probe::budget() {
+            Some(set) => (set, 1),
+            None => (budget * crate::probe::budget_scale(), crate::probe::budget_scale()),
+        };
+        #[cfg(not(feature = "render-test-support"))]
+        let scaled = 1;
 
         let cut = started.elapsed() > budget;
         if cut {
             let phase = scope::current_phase().map_or("module evaluation", |phase| phase.as_str());
             CUT.with(|last| {
-                *last.borrow_mut() = Some(format!(
-                    "The script was stopped: a {phase} call ran past its {} ms budget.",
-                    budget.as_millis()
-                ))
+                *last.borrow_mut() = Some(if scaled > 1 {
+                    format!(
+                        "The script was stopped: a {phase} call ran past its {} ms test budget ({scaled}x the app's).",
+                        budget.as_millis()
+                    )
+                } else {
+                    format!(
+                        "The script was stopped: a {phase} call ran past its {} ms budget.",
+                        budget.as_millis()
+                    )
+                })
             });
         }
         cut

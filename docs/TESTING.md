@@ -565,13 +565,15 @@ three failures for the same reason.
   editor_engine` (and every other timing test that names the variable in its header) fails at the budgets
   themselves rather than at twice them, the default for noisy machines; each test prints its numbers under its
   report flag (`PERCH_EDITOR_REPORT=1` for the editor).
-- Script calls in the native tests run under twice the app's render and event deadlines (50 ms and 500 ms)
-  unless a test sets its own (`probe::set_budget`) or holds the app's (`probe::set_budget_scale(1)`, as
+- Script calls in the debug native tests run under twice the app's render and event deadlines (50 ms and
+  500 ms; release builds keep the app's) unless a test sets its own (`probe::set_budget`) or holds the app's (`probe::set_budget_scale(Some(1))`, as
   `files_drawer` does to cut a commit); `PERCH_BUDGET_STRICT=1` holds them to the app's everywhere. A debug
   build on a loaded machine stopped screens past 50 ms, and a stopped screen starts afresh: `mods_floating_gate`
   ("the keybind-help mod draws: interrupted") and `files_markdown_window` ("files#drawer: interrupted") failed
-  that way. The windowed harness's `settle` also waits until a tick brings nothing from the core and draws no
-  script (at least 400 ms, at most 3.4 s), so a step does not act on a screen a late reply is still redrawing.
+  that way; a cut then names its test budget. The windowed harness's `settle` (tests/common) also waits until
+  100 ms bring nothing from the follower and draw no script (at least 400 ms, at most 3.4 s), so a step does
+  not act on a screen a late reply is still redrawing; it does not see requests still outstanding, or replies
+  a test plays itself.
 - Load-sensitive (2026-12-01): `drawer_scroll_window` can still lose its first click on a file
   ("timed out waiting for the clicked file open"): the press and release land on the row, yet no click reaches
   the explorer. It failed alike on main before and after the post-fork merges (6 of 9 interleaved runs of each

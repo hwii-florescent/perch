@@ -342,12 +342,17 @@ impl Harness {
     }
 
     /// Keep running a moment, for what must not happen.
-    /// At least 400 ms, then on until a tick brings nothing from the core and draws no script, for up to
-    /// 3 s more: on a busy machine a reply lands later, and the next step must not act on the screen
-    /// before it (a press read a row that a late reply was still redrawing, and no click came of it).
+    /// At least 400 ms, then on until 100 ms (four ticks) bring nothing from the follower and draw no
+    /// script, for up to 3 s more: on a busy machine a reply lands later, and the next step must not act
+    /// on the screen before it (a press read a row that a late reply was still redrawing).
+    /// ponytail: quiet is inferred from the follower channel and the mods host's render count, not from
+    /// the requests still outstanding; a reply slower than 100 ms of quiet, or a reply a test plays
+    /// itself, is not waited for, and a screen that draws every tick runs to the cap. Upgrade path:
+    /// wait on the file store's and the follower's outstanding requests.
     pub fn settle(&mut self) {
         let start = Instant::now();
         let mut renders = self.script_renders();
+        let mut quiet_ticks = 0;
         loop {
             let pumped = self.pump();
             self.cx.run_until_parked();
@@ -355,10 +360,14 @@ impl Harness {
             self.cx.advance_clock(Duration::from_millis(25));
             std::thread::sleep(Duration::from_millis(25));
             let now = self.script_renders();
-            let quiet = pumped == 0 && now == renders;
+            quiet_ticks = if pumped == 0 && now == renders {
+                quiet_ticks + 1
+            } else {
+                0
+            };
             renders = now;
             let waited = start.elapsed();
-            if (quiet && waited >= Duration::from_millis(400))
+            if (quiet_ticks >= 4 && waited >= Duration::from_millis(400))
                 || waited >= Duration::from_millis(3_400)
             {
                 return;
