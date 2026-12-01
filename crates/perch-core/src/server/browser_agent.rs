@@ -100,9 +100,13 @@ impl Registry {
             .into_iter()
             .filter(acceptable)
             .take(rules::MAX_PAGES)
-            .map(|report| Page {
-                id: rules::page_id(&report.key),
-                report,
+            .map(|mut report| {
+                // A title is page content: an address in it is redacted like any other.
+                report.title = rules::redact_urls_in(&report.title);
+                Page {
+                    id: rules::page_id(&report.key),
+                    report,
+                }
             })
             .collect();
         self.0.lock().unwrap().windows.insert(

@@ -625,6 +625,8 @@ impl PageView for WryPage {
         unsafe { evaluate_in_world(self.web(), world, script, done) }
     }
 
+    // ponytail: the page script counts other sites' frames and secret fields just before WebKit takes the picture; a
+    // field revealed in between is pictured. Counting again in the picture's answer would narrow it.
     fn picture(&mut self, request: &str, script: &str, zoom: f64) {
         let (done, world) = (self.answer(request), self.world());
         let web = self.web.clone();

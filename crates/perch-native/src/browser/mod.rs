@@ -251,9 +251,8 @@ pub struct Browsers {
     file: Option<PathBuf>,
     pub prefs: Prefs,
     new_id: Box<dyn FnMut() -> String>,
-    /// The window is active ([`Browsers::window_active`]), and since when.
+    /// The window is active ([`Browsers::window_active`]).
     window_is_active: bool,
-    activated_at: Option<u64>,
 }
 
 /// Milliseconds since the epoch.
@@ -275,7 +274,6 @@ impl Browsers {
             prefs: Prefs::default(),
             new_id,
             window_is_active: false,
-            activated_at: None,
         }
     }
 
@@ -595,10 +593,7 @@ impl Browsers {
                     url: meta.url,
                     title: meta.title,
                     on_screen,
-                    focused_at: shown.map(|at| match (on_screen, self.activated_at) {
-                        (true, Some(active)) => at.max(active),
-                        _ => at,
-                    }),
+                    focused_at: shown,
                     engine: Some("webkit".into()),
                 })
             })
@@ -608,11 +603,13 @@ impl Browsers {
         pages
     }
 
-    /// Whether the window is the active one: becoming active is when its shown pages are last in front of the
-    /// person (`browser.pages`' `focusedAt`).
+    /// Whether the window is the active one: becoming active puts its shown pages in front of the person again
+    /// (`browser.pages`' `focusedAt`), which they keep once hidden.
     pub fn window_active(&mut self, active: bool) {
         if active && !self.window_is_active {
-            self.activated_at = now_ms();
+            for page in self.pages.values_mut().filter(|page| page.visible) {
+                page.shown_at = now_ms();
+            }
         }
         self.window_is_active = active;
     }
@@ -1045,7 +1042,8 @@ mod tests {
         // The person comes back to this window: its shown page is the one they last looked at.
         std::thread::sleep(std::time::Duration::from_millis(2));
         b.window_active(true);
-        assert!(b.report(&tabs)[0].focused_at.unwrap() > shown);
+        let back = b.report(&tabs)[0].focused_at.unwrap();
+        assert!(back > shown);
         assert!(frame(&mut b, &[], false));
         assert_eq!(
             b.command(key, "r6", "shot", Some("box")),
@@ -1062,8 +1060,9 @@ mod tests {
                 format!("{key} evaluate r7"),
             ]
         );
+        // Hidden, it keeps when the person last had it in front of them.
         let hidden = &b.report(&tabs)[0];
-        assert!(!hidden.on_screen && hidden.focused_at == Some(shown));
+        assert!(!hidden.on_screen && hidden.focused_at == Some(back));
         // A page without a web address is not listed; a drawer page names its workspace.
         b.ensure("w2\n\0browser\nblank:1", "");
         tabs.push("w2\n\0browser\nblank:1".into());

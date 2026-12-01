@@ -77,7 +77,7 @@
   // A field whose value no agent may read: the script never touches it, and the core drops it again.
   function secret(el) {
     const tag = el.localName;
-    if (tag !== "input" && tag !== "textarea") return false;
+    if (tag !== "input" && tag !== "textarea" && tag !== "select") return false;
     const type = (el.getAttribute("type") || "").toLowerCase();
     const auto = (el.getAttribute("autocomplete") || "").toLowerCase();
     return (
@@ -274,7 +274,7 @@
             if (value !== undefined && value !== "") entry.value = value;
             if (role === "link" && node.href) entry.url = String(node.href);
             const tag = node.localName;
-            if (tag === "input" || tag === "textarea") {
+            if (tag === "input" || tag === "textarea" || tag === "select") {
               entry.input = { type: (node.getAttribute("type") || "").toLowerCase(),
                 autocomplete: (node.getAttribute("autocomplete") || "").toLowerCase() };
             }
@@ -284,7 +284,8 @@
           hush = quiet || FROM_CONTENT.has(role);
         }
         // A frame is another document; a textarea's text is its value, read above (or not, for a secret one).
-        if (node.localName === "iframe" || node.localName === "textarea") return true;
+        // nor is anything inside a secret field (a card select's chosen option).
+        if (node.localName === "iframe" || node.localName === "textarea" || secret(node)) return true;
       }
       if (!flat && next > limit) return true;
       for (const child of node.childNodes) if (!visit(child, next, hush)) return false;
@@ -325,21 +326,26 @@
     return count;
   }
 
-  // Secret fields that show inside `area` as typed (a password field shows dots): a picture would show their
-  // value. Counted without reading it.
-  function secretFields(area) {
+  // Secret fields that show inside `area` as typed (a password field shows dots), in this document or a frame it
+  // can read: a picture would show their value. Counted without reading it.
+  function secretFields(doc, area) {
     let count = 0;
     const visit = (root) => {
       for (const el of root.querySelectorAll("*")) {
         if (el.shadowRoot) visit(el.shadowRoot);
-        if (!secret(el) || (el.localName === "input" && ["password", "hidden"].includes(el.type))) continue;
+        const frame = ["iframe", "frame", "object"].includes(el.localName);
+        if (!frame && (!secret(el) || (el.localName === "input" && ["password", "hidden"].includes(el.type)))) continue;
         const b = el.getBoundingClientRect();
-        if (b.width < 1 || b.height < 1 || getComputedStyle(el).visibility !== "visible") continue;
-        if (!overlaps(b, area)) continue;
-        count += 1;
+        const style = el.ownerDocument.defaultView.getComputedStyle(el);
+        if (b.width < 1 || b.height < 1 || style.visibility !== "visible") continue;
+        if (area && !overlaps(b, area)) continue;
+        if (!frame) { count += 1; continue; }
+        let inner = null;
+        try { inner = el.contentDocument; } catch (e) { inner = null; }
+        if (inner) count += secretFields(inner, null);
       }
     };
-    visit(document);
+    visit(doc);
     return count;
   }
 
@@ -352,7 +358,7 @@
       area = box(found.node);
     }
     return reply({ ok: true, box: area, viewport, foreign: foreignFrames(document, area),
-      secrets: secretFields(area) });
+      secrets: secretFields(document, area) });
   }
   const start = root();
   if (start.error) return fail(start.error);

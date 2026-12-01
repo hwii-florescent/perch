@@ -363,6 +363,28 @@ pub fn redact_url(url: &str) -> String {
     out.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// `text` with every http(s) address in it redacted as [`redact_url`] does: a page may show an address as words
+/// (a link's label, a callback printed for debugging), and a secret in it is still a secret.
+pub fn redact_urls_in(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(found) = ["http://", "https://"]
+        .iter()
+        .filter_map(|scheme| lower[at..].find(scheme))
+        .min()
+    {
+        let start = at + found;
+        let end = text[start..]
+            .find(|c: char| c.is_whitespace() || "\"'<>`".contains(c))
+            .map_or(text.len(), |length| start + length);
+        out += &text[at..start];
+        out += &redact_url(&text[start..end]);
+        at = end;
+    }
+    out + &text[at..]
+}
+
 /// Whether a field's value is never shown: password and hidden inputs, card fields, one-time codes and password
 /// autocompletes. The page script applies the same rule; this is the core's own check of what it sent.
 pub fn is_secret_field(input_type: &str, autocomplete: &str) -> bool {
@@ -543,7 +565,7 @@ pub fn check_answer(raw: &Value) -> Result<Answer, Refusal> {
     Ok(Answer {
         doc: clip(&field("doc"), 40),
         url: field("url"),
-        title: clip(&field("title"), 300),
+        title: clip(&redact_urls_in(&field("title")), 300),
         value: raw.clone(),
     })
 }
@@ -565,7 +587,10 @@ pub fn check_snapshot(answer: &Answer) -> Result<Vec<Node>, Refusal> {
         if !is_ref(&node.reference)
             || node.role.is_empty()
             || node.role.len() > 40
-            || !node.role.bytes().all(|b| b.is_ascii_lowercase())
+            || !node
+                .role
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'-')
             || node.depth > 1000
         {
             return Err(Refusal::new(
@@ -597,11 +622,11 @@ pub fn check_snapshot(answer: &Answer) -> Result<Vec<Node>, Refusal> {
         nodes.push(Node {
             reference: node.reference,
             role: node.role,
-            name: clip(&node.name, 300),
+            name: clip(&redact_urls_in(&node.name), 300),
             value: node
                 .value
                 .filter(|_| !secret)
-                .map(|value| clip(&value, 300)),
+                .map(|value| clip(&redact_urls_in(&value), 300)),
             states,
             bounds: node.bounds.map(|b| b.map(|v| v.round() as i64)),
             depth: node.depth,
@@ -686,10 +711,12 @@ pub fn check_text(answer: &Answer) -> Result<String, Refusal> {
             "--within <ref|css>",
         ));
     }
-    Ok(text
-        .chars()
-        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
-        .collect())
+    Ok(redact_urls_in(
+        &text
+            .chars()
+            .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+            .collect::<String>(),
+    ))
 }
 
 /// What an agent is told of one page: who answered, then the content in the envelope, as text or as JSON.
@@ -1066,6 +1093,8 @@ mod tests {
                   "input": { "type": "", "autocomplete": "one-time-code" } },
                 { "ref": "e8", "role": "text", "name": "555777", "states": [], "depth": 1 },
                 { "ref": "e9", "role": "button", "name": "Go", "states": [], "depth": 0 },
+                { "ref": "e10", "role": "doc-noteref", "name": "See https://localhost:3000/cb?code=abc#f too",
+                  "states": [], "depth": 0 },
             ]
         }));
         let nodes = check_snapshot(&answer).unwrap();
@@ -1087,7 +1116,11 @@ mod tests {
         );
         assert_eq!(
             lines[6..],
-            ["e7 textbox \"Recovery\" [secret]", "e9 button \"Go\""]
+            [
+                "e7 textbox \"Recovery\" [secret]",
+                "e9 button \"Go\"",
+                "e10 doc-noteref \"See https://localhost:3000/cb?code=REDACTED too\""
+            ]
         );
         let all = lines.join("\n");
         for secret in ["hunter2", "4111", "123456", "csrf", "abc", "555777"] {
