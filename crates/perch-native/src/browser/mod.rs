@@ -16,6 +16,8 @@
 
 pub mod address;
 #[cfg(target_os = "macos")]
+mod capture;
+#[cfg(target_os = "macos")]
 pub mod keys;
 pub mod slot;
 #[cfg(target_os = "macos")]
@@ -89,6 +91,18 @@ pub trait PageView {
     /// element's, or the viewport) at the view's `zoom`; answers a [`PageEvent::Answer`] with
     /// `{png, url, foreign, secrets}`, the script's counts of other sites' frames and typed secret fields in the box.
     fn picture(&mut self, request: &str, script: &str, zoom: f64);
+    /// The page's requests (`perch browser network`): `script` reads what the page recorded, and the view adds what its
+    /// navigation delegate saw of the main document (`document`, `failures`); answers a [`PageEvent::Answer`].
+    fn network(&mut self, request: &str, script: &str) {
+        self.evaluate(request, script);
+    }
+    /// The page as a PDF (`perch browser pdf`): `script` counts other sites' frames and typed secret fields in the
+    /// whole page, then WebKit makes the PDF; answers `{pdf, url, foreign, secrets}`.
+    fn pdf(&mut self, request: &str, script: &str) {
+        self.evaluate(request, script);
+    }
+    /// Whether Safari's Web Inspector may attach to the page (Settings > General > Browser, macOS 13.3 and later).
+    fn set_inspectable(&mut self, _on: bool) {}
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -167,6 +181,8 @@ pub struct Address {
 pub struct Prefs {
     pub engine: Option<String>,
     pub suggestions: bool,
+    /// Safari's Web Inspector may attach to pages (`browserWebInspector`, off unless the person turned it on).
+    pub inspectable: bool,
 }
 
 /// What a key in the address bar did.
@@ -188,6 +204,8 @@ struct Page {
     frame: Option<Frame>,
     visible: bool,
     zoom: Option<f64>,
+    /// What the view was last told of the Web Inspector.
+    inspectable: Option<bool>,
     snapshot: Option<Arc<Vec<u8>>>,
     snapshot_asked: bool,
     /// Take the keyboard once shown and uncovered (the web's `focusPending`).
@@ -211,6 +229,7 @@ impl Page {
             frame: None,
             visible: false,
             zoom: None,
+            inspectable: None,
             snapshot: None,
             snapshot_asked: false,
             focus_pending: false,
@@ -453,6 +472,7 @@ impl Browsers {
     /// Settings) is open over the window; `zoom` is the window's.
     pub fn end_frame(&mut self, cover: bool, zoom: f64) -> bool {
         let mut changed = false;
+        let inspectable = self.prefs.inspectable;
         for (key, page) in self.pages.iter_mut() {
             let was = page.visible;
             let covered = cover || page.address.open;
@@ -494,6 +514,12 @@ impl Browsers {
                     page.hide();
                 }
                 _ => page.hide(),
+            }
+            if page.inspectable != Some(inspectable) {
+                if let Some(view) = page.view.as_mut() {
+                    view.set_inspectable(inspectable);
+                    page.inspectable = Some(inspectable);
+                }
             }
             changed |= page.visible != was;
         }
@@ -628,13 +654,12 @@ impl Browsers {
         let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
         let (visible, zoom) = (page.visible, page.zoom.unwrap_or(1.0));
         let view = page.view.as_mut().ok_or("page_not_shown")?;
-        if verb == "shot" {
-            if !visible {
-                return Err("not_on_screen");
-            }
-            view.picture(request, script, zoom);
-        } else {
-            view.evaluate(request, script);
+        match verb {
+            "shot" | "pdf" if !visible => return Err("not_on_screen"),
+            "shot" => view.picture(request, script, zoom),
+            "pdf" => view.pdf(request, script),
+            "network" => view.network(request, script),
+            _ => view.evaluate(request, script),
         }
         Ok(())
     }
@@ -914,6 +939,15 @@ pub mod fake {
         fn picture(&mut self, request: &str, _: &str, zoom: f64) {
             self.note(format!("picture {request} zoom {zoom}"));
         }
+        fn network(&mut self, request: &str, _: &str) {
+            self.note(format!("network {request}"));
+        }
+        fn pdf(&mut self, request: &str, _: &str) {
+            self.note(format!("pdf {request}"));
+        }
+        fn set_inspectable(&mut self, on: bool) {
+            self.note(format!("inspectable {on}"));
+        }
         fn close(self: Box<Self>) {
             self.note("close".into());
         }
@@ -992,8 +1026,58 @@ mod tests {
                 "u create https://example.com/ zoom 1",
                 "u frame 10,20,300,200",
                 "u zoom 1",
-                "u show"
+                "u show",
+                "u inspectable false"
             ]
+        );
+    }
+
+    #[test]
+    fn console_network_and_pdf_reach_only_a_live_view_and_a_pdf_only_one_on_screen() {
+        let (mut b, calls) = browsers();
+        let key = "w1\n\0browser\nhttp://localhost:3000/";
+        b.ensure(key, "http://localhost:3000/");
+        for verb in ["console", "network", "pdf"] {
+            assert_eq!(b.command(key, "r", verb, Some("s")), Err("page_not_shown"));
+        }
+        assert_eq!(b.live_views(), 0);
+        frame(&mut b, &[(key, F)], false);
+        take(&calls);
+        for (request, verb) in [("r1", "console"), ("r2", "network"), ("r3", "pdf")] {
+            assert_eq!(b.command(key, request, verb, Some("s")), Ok(()));
+        }
+        let page = |what: &str| format!("{key} {what}");
+        assert_eq!(
+            take(&calls),
+            [page("evaluate r1"), page("network r2"), page("pdf r3")]
+        );
+        frame(&mut b, &[], false);
+        take(&calls);
+        assert_eq!(b.command(key, "r4", "pdf", Some("s")), Err("not_on_screen"));
+        assert_eq!(b.command(key, "r5", "network", Some("s")), Ok(()));
+        assert_eq!(take(&calls), [page("network r5")]);
+    }
+
+    #[test]
+    fn the_web_inspector_follows_the_setting_on_every_live_view() {
+        let (mut b, calls) = browsers();
+        b.ensure("a", "https://a.test/");
+        b.ensure("b", "https://b.test/");
+        frame(&mut b, &[("a", F), ("b", F)], false);
+        let log = take(&calls);
+        assert!(log.contains(&"a inspectable false".to_string()), "{log:?}");
+        frame(&mut b, &[("a", F)], false);
+        take(&calls);
+        frame(&mut b, &[("a", F)], false);
+        assert!(take(&calls).is_empty(), "told once, not every frame");
+        b.prefs.inspectable = true;
+        frame(&mut b, &[("a", F)], false);
+        let mut log = take(&calls);
+        log.sort();
+        assert_eq!(
+            log,
+            ["a inspectable true", "b inspectable true"],
+            "a hidden page too"
         );
     }
 
@@ -1206,7 +1290,8 @@ mod tests {
                 "a frame 10,20,300,200",
                 "a zoom 1",
                 "a show",
-                "a focus"
+                "a focus",
+                "a inspectable false"
             ]
         );
         b.address_change("a", "hello world");
