@@ -65,6 +65,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod browser_notes;
 mod browsing;
 mod chat;
 mod context_bridge;
@@ -72,6 +73,7 @@ mod links;
 mod review;
 mod run_ask;
 mod suggestions;
+pub use browser_notes::DesignInput;
 pub use browsing::is_browser_tab;
 pub use context_bridge::bridge_available;
 pub use review::{review_tab, review_tab_id};
@@ -363,6 +365,8 @@ pub struct Workspace {
     review_seq: u64,
     /// Context Bridge: the terminal's Ask agent menu, the capture being asked about and its send.
     bridge: context_bridge::Bridge,
+    /// Design mode's notes (`browser_notes.rs`).
+    notes: browser_notes::Notes,
     suggestions: suggestions::Suggestions,
     _subscriptions: Vec<Subscription>,
 }
@@ -501,6 +505,7 @@ impl Workspace {
             review_focus: HashMap::new(),
             review_seq: 0,
             bridge: Default::default(),
+            notes: Default::default(),
             suggestions: Default::default(),
             _subscriptions: vec![opened, failed, observed],
         }

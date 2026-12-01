@@ -14,7 +14,7 @@ use super::{navigable, Action, Frame, PageEvent, PageFactory, PageView};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2::{class, msg_send, sel, Encode, Encoding};
+use objc2::{class, msg_send, sel, Encode, Encoding, RefEncode};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
@@ -141,6 +141,7 @@ impl PageFactory for WryFactory {
             parent: self.parent,
             events: self.events.clone(),
             world: None,
+            highlight: None,
         };
         // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
         page.release_focus();
@@ -174,6 +175,7 @@ impl PageView for Gone {
         self.refuse(request);
     }
     fn set_frame(&mut self, _: Frame) {}
+    fn highlight(&mut self, _: Option<Frame>) {}
     fn set_visible(&mut self, _: bool) {}
     fn set_zoom(&mut self, _: f64) {}
     fn navigate(&mut self, _: &str) {}
@@ -200,6 +202,19 @@ pub struct WryPage {
     /// The page's `perch-agent` content world, made on an agent's first command and held while the page lives:
     /// WebKit forgets a world's script state (the page script's refs) once nothing holds it.
     world: Option<Retained<AnyObject>>,
+    /// Design mode's highlight, a plain view over the page's (`PageView::highlight`).
+    highlight: Option<Retained<AnyObject>>,
+}
+
+/// A `CGColorRef`'s target, for its encoding.
+#[repr(C)]
+struct CgColor {
+    _opaque: [u8; 0],
+}
+
+// SAFETY: `CGColorRef` is a pointer to the opaque `struct CGColor`.
+unsafe impl RefEncode for CgColor {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
 }
 
 /// Whether the window's first responder is `view` or inside it.
@@ -647,6 +662,53 @@ impl PageView for WryPage {
         });
         // SAFETY: main thread, live WKWebView.
         unsafe { evaluate_in_world(self.web(), world, script, found) }
+    }
+
+    fn highlight(&mut self, rect: Option<Frame>) {
+        // SAFETY: main thread; the WKWebView is live; the overlay is made here, nil-checked, and retained by us and by
+        // its superview while shown.
+        unsafe {
+            if let Some(old) = self.highlight.take() {
+                let _: () = msg_send![&*old, removeFromSuperview];
+            }
+            let Some(rect) = rect else { return };
+            let flipped: Bool = msg_send![self.web(), isFlipped];
+            let bounds: CgRect = msg_send![self.web(), bounds];
+            let (width, height) = (
+                f64::from(rect.width).max(1.),
+                f64::from(rect.height).max(1.),
+            );
+            let y = if flipped.as_bool() {
+                f64::from(rect.y)
+            } else {
+                bounds.size.height - f64::from(rect.y) - height
+            };
+            let frame = CgRect {
+                origin: CgPoint {
+                    x: f64::from(rect.x),
+                    y,
+                },
+                size: CgSize { width, height },
+            };
+            let made: *mut AnyObject = msg_send![class!(NSView), alloc];
+            let view: *mut AnyObject = msg_send![made, initWithFrame: frame];
+            let Some(view) = Retained::from_raw(view) else {
+                return;
+            };
+            let _: () = msg_send![&*view, setWantsLayer: Bool::YES];
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if !layer.is_null() {
+                let colour = |alpha: f64| -> *mut CgColor {
+                    let ns: *mut AnyObject = msg_send![class!(NSColor), colorWithSRGBRed: 0.92f64, green: 0.25f64, blue: 0.2f64, alpha: alpha];
+                    msg_send![ns, CGColor]
+                };
+                let _: () = msg_send![layer, setBorderWidth: 2.0f64];
+                let _: () = msg_send![layer, setBorderColor: colour(1.0)];
+                let _: () = msg_send![layer, setBackgroundColor: colour(0.12)];
+            }
+            let _: () = msg_send![self.web(), addSubview: &*view];
+            self.highlight = Some(view);
+        }
     }
 
     fn close(mut self: Box<Self>) {

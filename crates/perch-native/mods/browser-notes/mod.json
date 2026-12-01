@@ -1,0 +1,8 @@
+{
+  "name": "Browser notes",
+  "description": "The web app's stock Design mode notes tray, unchanged, drawn natively through the React runtime beside a browser page in Design mode.",
+  "runtime": "react",
+  "screen": {
+    "width": 300
+  }
+}

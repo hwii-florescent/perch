@@ -7,21 +7,25 @@
 //! `drawer\n<id>`. The pages are made the first time one is wanted, with the window's WebKit factory (or, in tests,
 //! the pages given to [`Workspace::with_browser_pages`]); none exist, and WebKit never starts, until then.
 
+use super::browser_notes::DesignInput;
 use super::*;
 use crate::browser::address::{browser_address, HistoryEntry};
+use crate::browser::design::Pointer;
 use crate::browser::slot::{self, Look, Shared};
-use crate::browser::{drawer_key, Action, Browsers, KeyResult, PageEvent};
+use crate::browser::{drawer_key, Action, Browsers, Frame, KeyResult, PageEvent};
 
 /// The window's side of its browser pages.
 #[derive(Default)]
 pub(super) struct Browsing {
-    pages: Option<Shared>,
+    pub(super) pages: Option<Shared>,
     /// Pages given before the window had any (tests: no WebKit headless).
     given: Option<Browsers>,
     /// Where the pages are kept between launches.
     file: Option<std::path::PathBuf>,
     /// What the key monitor resolves a press with: the window's keymap, leader and resize state, as of the last draw.
     keys: Rc<RefCell<Option<(Keymap, bool, bool)>>>,
+    /// The pages picking in Design mode and where they are, as of the last draw: the monitor takes the mouse over them.
+    picking: Rc<RefCell<Vec<(String, Frame)>>>,
     #[cfg(target_os = "macos")]
     monitor: Option<crate::browser::keys::Monitor>,
     /// The event pump, the poll and the key pump.
@@ -140,6 +144,10 @@ impl Workspace {
     /// history once per change, a new address counting as a visit (the web's `recordPage`).
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
         if let PageEvent::Answer { request, result } = event {
+            if request.starts_with(crate::browser::design::REQUEST) {
+                self.design_answered(key, &request, result, cx);
+                return;
+            }
             let frame = crate::client::browser_result_frame(&request, result);
             self.send_to_core(frame, cx);
             return;
@@ -189,6 +197,11 @@ impl Workspace {
             self.leader.is_some(),
             self.resizing.is_some(),
         ));
+        *self.browsing.picking.borrow_mut() = if self.page_cover() {
+            Vec::new()
+        } else {
+            pages.borrow().picking_frames()
+        };
         #[cfg(target_os = "macos")]
         self.follow_monitor(pages.borrow().live_views() > 0, window, cx);
     }
@@ -261,10 +274,28 @@ impl Workspace {
         };
         let parent = handle.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
         let (taken, mut heard) = futures::channel::mpsc::unbounded::<Keystroke>();
+        let (said, mut told) = futures::channel::mpsc::unbounded::<(String, DesignInput)>();
         let keys = self.browsing.keys.clone();
+        let (picking, design_keys) = (self.browsing.picking.clone(), said.clone());
         let take = Rc::new(move |keystroke: &Keystroke| {
+            // While a page picks, its picking keys are the picker's and no other key of the page's reaches it.
+            let picker = picking.borrow().first().map(|(key, _)| key.clone());
+            if let Some(page) = &picker {
+                let m = &keystroke.modifiers;
+                let plain = !(m.control || m.alt || m.platform || m.function);
+                let name = match keystroke.key.as_str() {
+                    "escape" if plain && !m.shift => Some("escape"),
+                    "tab" if plain => Some(if m.shift { "shift-tab" } else { "tab" }),
+                    "enter" if plain && !m.shift => Some("enter"),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    let _ = design_keys.unbounded_send((page.clone(), DesignInput::Key(name)));
+                    return true;
+                }
+            }
             let Some((keymap, leader, resize)) = &*keys.borrow() else {
-                return false;
+                return picker.is_some();
             };
             let context = KeyContext {
                 in_terminal: false,
@@ -277,11 +308,47 @@ impl Workspace {
             if take {
                 let _ = taken.unbounded_send(keystroke.clone());
             }
-            take
+            take || picker.is_some()
+        });
+        let picking = self.browsing.picking.clone();
+        let pointer = Rc::new(move |mouse: crate::browser::keys::Mouse, x: f64, y: f64| {
+            let over = picking.borrow().iter().find_map(|(key, f)| {
+                let inside = x >= f64::from(f.x)
+                    && y >= f64::from(f.y)
+                    && x < f64::from(f.x + f.width)
+                    && y < f64::from(f.y + f.height);
+                inside.then(|| key.clone())
+            });
+            let Some(key) = over else {
+                return false;
+            };
+            let input = match mouse {
+                crate::browser::keys::Mouse::Move => Some(Pointer::Move(x, y)),
+                crate::browser::keys::Mouse::Press => Some(Pointer::Press(x, y)),
+                crate::browser::keys::Mouse::Other => None,
+            };
+            if let Some(input) = input {
+                let _ = said.unbounded_send((key, DesignInput::Pointer(input)));
+            }
+            true
         });
         // SAFETY: `parent` is this window's GPUI view, which outlives the monitor (dropped with the workspace or
         // the last page); main thread.
-        self.browsing.monitor = Some(unsafe { crate::browser::keys::install(parent, take) });
+        self.browsing.monitor =
+            Some(unsafe { crate::browser::keys::install(parent, take, pointer) });
+        self.browsing
+            .tasks
+            .push(cx.spawn_in(window, async move |this, cx| {
+                use futures::StreamExt;
+                while let Some((key, input)) = told.next().await {
+                    if this
+                        .update(cx, |this, cx| this.design_input(&key, input, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
         self.browsing
             .tasks
             .push(cx.spawn_in(window, async move |this, cx| {
@@ -343,7 +410,14 @@ impl Workspace {
         if let Some(drawer) = self.drawer_page(&pages, cx) {
             keys.push(drawer);
         }
+        for key in &keys {
+            if pages.designing(key) && self.notes_workspace(key, cx).is_some() {
+                let props = self.notes_props(key, pages.design_picking(key), cx);
+                wanted.push(("browser-notes", format!("browser-notes#{key}"), props));
+            }
+        }
         let toolbars = keys.into_iter().map(|key| {
+            let design = self.design_prop(&key, pages.designing(&key), cx);
             let meta = pages.meta(&key);
             let rows = pages.rows(&key);
             let props = json!({
@@ -354,6 +428,7 @@ impl Workspace {
                 "value": pages.address(&key).map(|a| a.draft.clone()).unwrap_or_default(),
                 "rows": rows,
                 "picked": pages.picked(&key).map_or(-1, |i| i as i64),
+                "design": design,
             });
             ("browser-toolbar", format!("browser-toolbar#{key}"), props)
         });
@@ -444,6 +519,12 @@ impl Workspace {
             .map(Into::into)
     }
 
+    fn tray(&self, key: &str) -> Option<gpui::AnyView> {
+        self.screens
+            .inflow(&format!("browser-notes#{key}"))
+            .map(Into::into)
+    }
+
     fn page_with_toolbar(&self, pages: &Shared, key: &str, cx: &App) -> AnyElement {
         slot::page_with_toolbar(
             pages,
@@ -451,6 +532,7 @@ impl Workspace {
             self.page_cover(),
             self.look(cx),
             self.toolbar(key),
+            self.tray(key),
         )
     }
 
@@ -469,12 +551,18 @@ impl Workspace {
             .filter_map(|(_, key, _)| key.strip_prefix("browser-toolbar#"))
             .filter_map(|page| Some((page.to_string(), self.toolbar(page)?)))
             .collect();
+        let trays = wanted
+            .iter()
+            .filter_map(|(_, key, _)| key.strip_prefix("browser-notes#"))
+            .filter_map(|page| Some((page.to_string(), self.tray(page)?)))
+            .collect();
         slot::set_frame(
             window.window_handle().window_id(),
             slot::FrameLook {
                 cover: self.page_cover(),
                 look: self.look(cx),
                 toolbars,
+                trays,
             },
         );
     }
@@ -687,6 +775,9 @@ impl Workspace {
                 };
                 self.open_browser_tab(&workspace, url, cx).map(|_| ())
             });
+            return Some(result);
+        }
+        if let Some(result) = self.notes_command(name, args, cx) {
             return Some(result);
         }
         let pages = self.browsing.pages.clone()?;

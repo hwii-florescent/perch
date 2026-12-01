@@ -15,6 +15,7 @@
 //! drop its key monitor (`keys.rs`).
 
 pub mod address;
+pub mod design;
 #[cfg(target_os = "macos")]
 pub mod keys;
 pub mod slot;
@@ -89,6 +90,9 @@ pub trait PageView {
     /// element's, or the viewport) at the view's `zoom`; answers a [`PageEvent::Answer`] with
     /// `{png, url, foreign, secrets}`, the script's counts of other sites' frames and typed secret fields in the box.
     fn picture(&mut self, request: &str, script: &str, zoom: f64);
+    /// Design mode's highlight over the page, in the view's points from its top left (None: no highlight). The window
+    /// draws it; the page cannot see it.
+    fn highlight(&mut self, rect: Option<Frame>);
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -253,6 +257,8 @@ pub struct Browsers {
     new_id: Box<dyn FnMut() -> String>,
     /// The window is active ([`Browsers::window_active`]).
     window_is_active: bool,
+    /// Pages in Design mode (`design.rs`).
+    designs: HashMap<String, design::Design>,
 }
 
 /// Milliseconds since the epoch.
@@ -274,6 +280,7 @@ impl Browsers {
             prefs: Prefs::default(),
             new_id,
             window_is_active: false,
+            designs: HashMap::new(),
         }
     }
 
@@ -413,6 +420,7 @@ impl Browsers {
 
     /// Ends a page: its view, and what it remembered.
     pub fn close(&mut self, key: &str) {
+        self.designs.remove(key);
         if let Some(mut page) = self.pages.remove(key) {
             if let Some(mut view) = page.view.take() {
                 view.release_focus();
@@ -544,7 +552,7 @@ impl Browsers {
     }
 
     /// The workspace page `key` belongs to: a drawer page's, or a browser tab's (its id starts with it).
-    fn workspace_of(&self, key: &str) -> Option<String> {
+    pub fn workspace_of(&self, key: &str) -> Option<String> {
         if let Some(id) = key.strip_prefix("drawer\n") {
             return self
                 .drawer
@@ -913,6 +921,12 @@ pub mod fake {
         }
         fn picture(&mut self, request: &str, _: &str, zoom: f64) {
             self.note(format!("picture {request} zoom {zoom}"));
+        }
+        fn highlight(&mut self, rect: Option<Frame>) {
+            self.note(match rect {
+                Some(f) => format!("highlight {},{},{},{}", f.x, f.y, f.width, f.height),
+                None => "highlight none".into(),
+            });
         }
         fn close(self: Box<Self>) {
             self.note("close".into());

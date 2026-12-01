@@ -10,6 +10,10 @@
 //! The same monitor gives the keyboard to whatever a press lands on: a page, or GPUI's view. AppKit's own
 //! click-to-focus is not relied on (it cannot be proven headless, and GPUI never asks for first responder back).
 //!
+//! While Design mode picks on a page (`design.rs`), the monitor also gives the window every mouse event over that
+//! page (moves, presses, releases, drags, scrolls, and the page's tracking-area events) before AppKit dispatches it,
+//! so the page receives none: the window asks the page script what is under the pointer instead.
+//!
 //! All AppKit focus juggling for pages is here and in `view.rs`; nothing else touches first responder.
 
 use crate::keymap::Hit;
@@ -30,8 +34,35 @@ unsafe impl Encode for Point {
     const ENCODING: Encoding = Encoding::Struct("CGPoint", &[Encoding::Double, Encoding::Double]);
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    origin: Point,
+    size: Size,
+}
+
+// SAFETY: the layouts of `CGSize` and `CGRect`, as AppKit passes them.
+unsafe impl Encode for Size {
+    const ENCODING: Encoding = Encoding::Struct("CGSize", &[Encoding::Double, Encoding::Double]);
+}
+unsafe impl Encode for Rect {
+    const ENCODING: Encoding = Encoding::Struct("CGRect", &[Point::ENCODING, Size::ENCODING]);
+}
+
 const KEY_DOWN: usize = 10;
 const LEFT_MOUSE_DOWN: usize = 1;
+const MOUSE_MOVED: usize = 5;
+const LEFT_MOUSE_DRAGGED: usize = 6;
+/// The mouse events the picker takes over a page: every button's down, up and drag (1-4, 6, 7, 25-27), moves (5),
+/// tracking-area enter and exit (8, 9), cursor updates (17) and scrolls (22).
+const MOUSE: [usize; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 22, 25, 26, 27];
 const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const OPTION: usize = 1 << 19;
@@ -106,6 +137,25 @@ pub fn window_takes(hit: Option<&Hit>, key: &str) -> bool {
     }
 }
 
+/// A mouse event, as the picker reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mouse {
+    Move,
+    Press,
+    /// Anything else: taken, but nothing to do.
+    Other,
+}
+
+impl Mouse {
+    fn of(kind: usize) -> Self {
+        match kind {
+            LEFT_MOUSE_DOWN => Mouse::Press,
+            MOUSE_MOVED | LEFT_MOUSE_DRAGGED => Mouse::Move,
+            _ => Mouse::Other,
+        }
+    }
+}
+
 /// The installed monitor; removed when dropped.
 pub struct Monitor {
     token: *mut AnyObject,
@@ -137,12 +187,17 @@ unsafe fn page_of(mut view: *mut AnyObject) -> Option<*mut AnyObject> {
     None
 }
 
-/// Watch key-downs and presses for the window whose GPUI view is `parent`. `take` gets each key-down made while
-/// a page has the keyboard and says whether the window takes it (it then runs it later, on its own turn).
+/// Watch key-downs and mouse events for the window whose GPUI view is `parent`. `take` gets each key-down made while
+/// a page has the keyboard and says whether the window takes it (it then runs it later, on its own turn); `pointer`
+/// gets each mouse event at its point in the window (points, origin top left) and says whether the picker takes it.
 ///
 /// # Safety
 /// `parent` is the live GPUI `NSView` pages are children of, alive until the monitor is dropped; main thread.
-pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> bool>) -> Monitor {
+pub unsafe fn install(
+    parent: *mut AnyObject,
+    take: Rc<dyn Fn(&Keystroke) -> bool>,
+    pointer: Rc<dyn Fn(Mouse, f64, f64) -> bool>,
+) -> Monitor {
     let parent_addr = parent as usize;
     let block = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
         let parent = parent_addr as *mut AnyObject;
@@ -161,6 +216,20 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
             } else {
                 None
             };
+            if MOUSE.contains(&kind) {
+                let at: Point = msg_send![event, locationInWindow];
+                let local: Point = msg_send![parent, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
+                let flipped: Bool = msg_send![parent, isFlipped];
+                let bounds: Rect = msg_send![parent, bounds];
+                let y = if flipped.as_bool() {
+                    local.y
+                } else {
+                    bounds.size.height - local.y
+                };
+                if pointer(Mouse::of(kind), local.x, y) {
+                    return std::ptr::null_mut();
+                }
+            }
             if kind == LEFT_MOUSE_DOWN {
                 let content: *mut AnyObject = msg_send![window, contentView];
                 let frame: *mut AnyObject = msg_send![content, superview];
@@ -214,9 +283,12 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
             }
         }
     });
-    // SAFETY: main thread; AppKit copies the block. Mask: key down (1 << 10) and left mouse down (1 << 1).
+    // SAFETY: main thread; AppKit copies the block. Mask: key down (1 << 10) and the mouse events above.
+    let mask = MOUSE
+        .iter()
+        .fold(1u64 << KEY_DOWN, |mask, kind| mask | (1u64 << kind));
     let token: *mut AnyObject = unsafe {
-        msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: (1u64 << 10) | (1u64 << 1), handler: &*block]
+        msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*block]
     };
     Monitor { token }
 }

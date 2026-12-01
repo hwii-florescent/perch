@@ -2,7 +2,7 @@
 import { jsx as _jsx, Fragment as _Fragment, jsxs as _jsxs } from "react/jsx-runtime";
 //! Ask agent, the stock screen `stock:context-bridge`: Context Bridge's UI. The terminal selection's small menu ("Ask
 //! agent about selection…") and the dialog that prepares context (a file, an editor selection, a terminal selection,
-//! a review comment) and sends it to an agent of the workspace only when the person clicks Send
+//! a review comment, Design mode's notes on a browser page with their pictures) and sends it to an agent of the workspace only when the person clicks Send
 //! (docs/CONTEXT-BRIDGE.md). Perch opens them; or the person's package chosen for it
 //! (`perch mod use stock:context-bridge <id>`) with the same props.
 //!
@@ -21,7 +21,7 @@ import { createPortal } from "react-dom";
 import { Dialog, ghostButton as GHOST_BUTTON, menuItemClass as menuItem, menuPanel, Select, Slot } from "@perch/sdk";
 const CONTROL = "min-h-11 w-full rounded-ui bg-surface-0 px-2 py-2 text-[0.8rem] text-fg [font-family:inherit] focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg";
 const BUTTON = `${GHOST_BUTTON} min-h-11 px-3 text-[0.8rem] disabled:cursor-not-allowed disabled:opacity-40`;
-export default function ContextBridge({ menu, capture, connected, sendState, actions }) {
+export default function ContextBridge({ menu, capture, connected, sendState, pictures, actions }) {
     return _jsxs(_Fragment, { children: [menu && _jsx(TerminalMenu, {
                 menu: menu,
                 actions: actions
@@ -29,6 +29,7 @@ export default function ContextBridge({ menu, capture, connected, sendState, act
                 capture: capture,
                 connected: connected,
                 sendState: sendState,
+                pictures: pictures,
                 actions: actions
             }, capture.id)] });
 }
@@ -63,7 +64,7 @@ function TerminalMenu({ menu, actions }) {
         })
     }), document.body);
 }
-function ContextDialog({ capture, connected, sendState, actions }) {
+function ContextDialog({ capture, connected, sendState, pictures, actions }) {
     const { source } = capture;
     // A send already made for this capture (this or an earlier copy of the screen) is shown as it was made.
     const sent = sendState.sent;
@@ -157,7 +158,7 @@ function ContextDialog({ capture, connected, sendState, actions }) {
                 _jsxs("p", {
                     className: "m-0 break-words text-[0.78rem] text-subtext-0",
                     children: [
-                        path ?? "Terminal selection",
+                        path ?? (source.kind === "browser" ? `Notes on a browser page (${source.noteIds.length})` : "Terminal selection"),
                         source.kind === "editor" ? ` · lines ${source.startLine}–${source.endLine}${source.dirty ? " · unsaved draft" : ""}` : "",
                         ". Captured context stays unchanged; no files are saved."
                     ]
@@ -198,6 +199,24 @@ function ContextDialog({ capture, connected, sendState, actions }) {
                         })
                     ]
                 }),
+                source.kind === "browser" && (pictures?.length ? _jsxs("div", {
+                    className: "grid gap-1 text-[0.78rem] text-fg",
+                    children: [
+                        "Pictures the agent can open",
+                        _jsx("div", {
+                            className: "flex gap-2 overflow-x-auto",
+                            "aria-label": "Pictures of the notes",
+                            children: pictures.map((src, i) => _jsx("img", {
+                                src: src,
+                                alt: `Note picture ${i + 1}`,
+                                className: "h-20 shrink-0 rounded-ui object-contain"
+                            }, i))
+                        })
+                    ]
+                }) : _jsx("p", {
+                    className: "m-0 text-[0.75rem] text-subtext-0",
+                    children: "The notes have no pictures, or they are still loading."
+                })),
                 _jsxs("label", {
                     className: "grid gap-1 text-[0.78rem] text-fg",
                     children: [
@@ -216,7 +235,7 @@ function ContextDialog({ capture, connected, sendState, actions }) {
                 }),
                 _jsx("p", {
                     className: "m-0 text-[0.75rem] text-subtext-0",
-                    children: target?.reason || (ready && !preview.agents.length ? "No agents in this nest. Close this dialog and start one from +, then try again. Nothing is started here." : "Send starts a turn in an existing Claude CLI with an empty prompt. Other agents support Copy context. Nothing is sent until you click Send.")
+                    children: target?.reason || (ready && !preview.agents.length ? "No agents in this nest. Close this dialog and start one from +, then try again. Nothing is started here." : "Send gives the context to an existing Claude, Codex, Pi or OMP CLI and starts its turn; a draft typed there is kept. Other agents support Copy context. Nothing is sent until you click Send.")
                 }),
                 !connected && _jsx("p", {
                     className: "m-0 text-[0.78rem] text-subtext-0",
