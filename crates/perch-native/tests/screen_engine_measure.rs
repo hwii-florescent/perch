@@ -271,20 +271,28 @@ fn chat_budget(rig: &mut Rig, sessions: usize) {
         );
     }
     let _ = whole_slowest;
-    // The largest perch-ui blocks arrive as a new turn at the end of this transcript; then it is as it was.
-    let last = transcript(TURNS, LINES, 6, Some(6));
-    chat_perch_ui_budget(rig, &last);
-    feed(rig, last);
-    rig.settle();
     wheel_bursts(rig);
     chat_press(rig);
+    // Last, in a tab of its own drawn from its newest message, so it moves no measurement above.
+    rig.ws(|ws, _, cx| ws.show_session("s5", cx)).unwrap();
+    rig.settle();
+    chat_perch_ui_budget(rig, "s5", &transcript(TURNS, LINES, 6, Some(6)));
 }
 
 /// The largest `perch-ui` blocks a message holds (`uiBlocks.ts`), drawn by the web's `PerchUi` on the runtime (up to its
 /// `MAX_UI_ELEMENTS`): a table of 200 rows of 20 columns, and 200 tiles, 200 steps and 200 bars in one block. The first
 /// draw and a streamed line after it each render in script under 50 ms, and the engine stops neither. Each arrives as a
-/// new turn at the end of `base`, as an agent's reply does.
-fn chat_perch_ui_budget(rig: &mut Rig, base: &Value) {
+/// new turn at the end of `base`, as an agent's reply does, in `session`'s chat.
+fn chat_perch_ui_budget(rig: &mut Rig, session: &str, base: &Value) {
+    let set = |rig: &mut Rig, snapshot: Value| {
+        rig.cx.update(|cx| {
+            let perch = cx.global::<WindowMods>().perch.clone();
+            perch.set_chat(session, "claude", snapshot);
+            perch.flush(cx);
+        });
+        rig.settle();
+    };
+    set(rig, base.clone());
     let columns: Vec<String> = (0..20).map(|c| format!("Column {c}")).collect();
     let rows: Vec<Vec<String>> = (0..200)
         .map(|r| (0..20).map(|c| format!("r{r} c{c}")).collect())
@@ -302,7 +310,7 @@ fn chat_perch_ui_budget(rig: &mut Rig, base: &Value) {
         ("a table of 200 rows of 20 columns", table),
         ("200 tiles, 200 steps and 200 bars", lists),
     ] {
-        slowest.extend(chat_perch_ui_block(rig, base, what, &block));
+        slowest.extend(chat_perch_ui_block(rig, &set, base, what, &block));
     }
     for (what, slowest) in slowest {
         assert!(
@@ -316,6 +324,7 @@ fn chat_perch_ui_budget(rig: &mut Rig, base: &Value) {
 /// `base` with a new turn whose reply holds `block`, then a line streamed after it; the slowest script render of each.
 fn chat_perch_ui_block(
     rig: &mut Rig,
+    set: &dyn Fn(&mut Rig, Value),
     base: &Value,
     what: &str,
     block: &Value,
@@ -339,13 +348,7 @@ fn chat_perch_ui_block(
     for tail in ["", " And one more line."] {
         let before = rig.metrics();
         let t = Instant::now();
-        let snapshot = snapshot(tail);
-        rig.cx.update(|cx| {
-            let perch = cx.global::<WindowMods>().perch.clone();
-            perch.set_chat("s2", "claude", snapshot);
-            perch.flush(cx);
-        });
-        rig.settle();
+        set(rig, snapshot(tail));
         let spent = rig.metrics().since(&before);
         let when = if tail.is_empty() {
             "first draw"
