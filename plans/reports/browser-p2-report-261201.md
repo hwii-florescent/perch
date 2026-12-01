@@ -253,3 +253,36 @@ Checks after round 12:
 - clippy reported no warnings in touched files, and fmt was clean.
 - `npm run build` passed, and `npm test` showed only the 4 known `chromeViews` failures.
 
+## Rounds 13 and 14 (2026-12-01)
+
+Round 13 (the [lead's review](review-261201-browser-p2-round-13-lead.md), REQUEST_CHANGES) found 1 blocker, 2 important
+findings and 2 nits, and asked whether a relaying proxy on the WebSocket port was accepted. Fixed in d8705f0e,
+0c89b8c9 and 38d45c61:
+
+- Agents' browser channel now rides only the checked consent link. The window reports its pages and answers over
+  it, and takes commands, Stop's marker, opens and activity only from it, never its WebSocket. The core serves the
+  link in `agent_consent::link`. The client's own disconnect clears the window's Allows, cards and grants before
+  the next connection says anything. While the link is down, an Allow records nothing and nothing acts. A client
+  test drops a real connection and reconnects to a fake core that never sends `server.info`: nothing reaches the
+  window, and it sends that core no pages or answers.
+- A card about a page shows only in the window holding it. A refused destination
+  (`no_window_grant_destination`) makes the core forget that site's grant. Each window answers an `open`, and when
+  none makes it, nothing opens and the site's grant is forgotten. Both have core tests.
+- The window opens only agent-form keys, and it takes no picture or PDF of a page showing another site's frame or a
+  secret field. The WebKit probe checks both refusals.
+- A mod's `run` loads no address in the person's pages outside their own click or key in that mod. Typing in the
+  address field (`browser.addressChange`) carries no gesture in gpui-kit, so it is a follow-up in the phase file.
+
+Round 14 ([record](review-261201-browser-p2-round-14.md)): pi stopped at its usage limit, so the `code-review` skill at
+high effort ran instead. It found 2 important issues (a card stranded when its window's link reopens, and a ghost
+page slot after a refused open), 4 nits and 1 pre-existing loop (Back to a blank history entry). All are fixed in
+23d5fdb5.
+
+Checks after round 14:
+
+- perch-core: 1391 passed. perch-native lib: 388 passed.
+- The consent, tabs, notes, terminal, signature and mods window tests passed.
+- The WebKit probe passed 3 of its last 4 runs. The failed run's check was "Shift+Tab with no focus of the
+  agent's goes to the last element". It passed on both reruns, with no view or probe code changed in between.
+- clippy reported no warnings in touched files, and fmt was clean.
+- `npm run build` passed, and `npm test` showed only the 4 known `chromeViews` failures.

@@ -1177,7 +1177,9 @@ anything (that may be another core), and so does a new connection's `server.info
 records nothing and nothing acts, not even a read of a local page. When a window refuses `no_window_grant`, the core
 forgets the run's grants for that page (`no_window_grant_destination`: for where a navigation goes, the goto's
 address or the history entry), so the agent's next try asks the person again on a card. A card about a page shows
-only in the window holding it, so the Allow is given where the page is. Each window that acts answers an agent's
+only in the window holding it, so the Allow is given where the page is; the same question about a page elsewhere
+joins it and shows it in every window, and so does that window's link closing (it may come back under another name).
+Back or Forward to a blank history entry needs no site's Allow. Each window that acts answers an agent's
 `open` (`browser.agent.open` carries a request id): it makes only a page of the agent form
 (`{workspace}\n\0browser\nblank:agent-<hex>`, so never one of the person's own in their logged-in store), at an
 address the person allowed that run in it, and otherwise says why; when no window will, nothing opens and the run's
