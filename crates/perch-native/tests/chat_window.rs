@@ -450,7 +450,10 @@ fn wide_table_and_bars(rig: &mut Rig) {
     );
     let fills = boxes(rig, "chat-ui-bar-fill");
     assert_eq!(fills.len(), 2, "a fill per bar");
-    let (a, b) = (f32::from(fills[0].size.width), f32::from(fills[1].size.width));
+    let (a, b) = (
+        f32::from(fills[0].size.width),
+        f32::from(fills[1].size.width),
+    );
     assert!(
         a > 50. && (b - a / 2.).abs() <= 1.,
         "each fill is its value's share of the largest: {a} and {b}"
@@ -477,7 +480,9 @@ fn streamed_block(rig: &mut Rig) {
         "an open fence is not drawn as a block while it streams"
     );
     assert!(
-        held().iter().any(|d| d.contains("```perch-ui\n{\"type\":\"callout\"")),
+        held()
+            .iter()
+            .any(|d| d.contains("```perch-ui\n{\"type\":\"callout\"")),
         "it is the code it is: {:?}",
         held()
     );
