@@ -462,7 +462,8 @@ Browser pages
     retry in a loop. `tabs` shows the title and address only of pages you may read. A picture
     that would show a frame from another site (needs_consent), or a card, one-time-code or shown
     password field (secret_field), is refused: picture an element outside it. On a site that is not local, a picture
-    or pdf that may show what Perch cannot look into (a closed shadow root) is refused (hidden_content).
+    or pdf that may show what Perch cannot look into (a closed shadow root) asks the person on a card first, once per
+    run for that site; Not now answers not_allowed.
     You may type or press a key
     (but Tab) in a password or one-time-code field only on a local page.
   - Actions use the page's own DOM events (synthetic: a page that checks isTrusted may ignore

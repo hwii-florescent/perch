@@ -31,6 +31,9 @@ pub enum Class {
     Act,
     /// Puts one of the person's files into a page: asked every time.
     Upload,
+    /// Takes a picture or PDF of another site's page with a part Perch's script cannot look inside (a closed shadow
+    /// root), so Perch cannot check everything it shows: asked once per run for that site (DECISIONS 2026-12-01).
+    Pictures,
 }
 
 impl Class {
@@ -39,6 +42,7 @@ impl Class {
             Class::Observe => "observe",
             Class::Act => "act",
             Class::Upload => "upload",
+            Class::Pictures => "pictures",
         }
     }
 }
@@ -90,6 +94,9 @@ pub enum Grant {
     LocalPages,
     /// Every page of one origin (`https://example.com`) in the run's workspace.
     Origin(String),
+    /// Pictures and PDFs of that origin's pages even where Perch cannot check everything on them ([`Class::Pictures`]).
+    /// It reaches no page by itself: [`covers`] never counts it.
+    Pictures(String),
 }
 
 impl Grant {
@@ -103,6 +110,11 @@ impl Grant {
             },
             Grant::Origin(origin) => ConsentTarget {
                 kind: "origin".into(),
+                origin: Some(origin.clone()),
+                file: None,
+            },
+            Grant::Pictures(origin) => ConsentTarget {
+                kind: "pictures".into(),
                 origin: Some(origin.clone()),
                 file: None,
             },
@@ -147,8 +159,9 @@ pub struct Question<'a> {
 
 /// The rules (plan "Consent model"): a loopback page of the agent's workspace needs one grant per run for all of
 /// them; any other origin is asked once per run, reads and actions alike; an upload asks every time, naming the file
-/// and the origin; typing into a password, card or one-time-code field is allowed only on loopback pages (test logins
-/// on a dev server). Script evaluation, cookies, storage, the clipboard, credentials, headers, `file:` pages and other
+/// and the origin; a picture or PDF of another site's page that Perch cannot fully check (a closed shadow root) is
+/// asked once per run for that site; typing into a password, card or one-time-code field is allowed only on loopback
+/// pages (test logins on a dev server). Script evaluation, cookies, storage, the clipboard, credentials, headers, `file:` pages and other
 /// workspaces' pages are not verbs at all, so nothing here can grant them.
 pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decision {
     let Target::Page { origin, local } = question.target;
@@ -173,6 +186,22 @@ pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decisio
             ),
             allow: "Upload this file".into(),
             grant: None,
+        });
+    }
+    if question.class == Class::Pictures {
+        // A local page is pictured as before.
+        let grant = Grant::Pictures(origin.clone());
+        if *local || grants.contains(&grant) {
+            return Decision::Allow;
+        }
+        return Decision::Ask(Card {
+            target: grant.target(),
+            title: format!("Let {agent} take pictures of {origin}?"),
+            detail: format!(
+                "{agent} in {workspace} wants a picture or PDF of a page of {origin} that has a part Perch cannot look inside, so Perch cannot check everything on it: the picture may show another site or a password or card field. Allowing lets it take pictures and PDFs of that site's pages until this run ends."
+            ),
+            allow: "Allow pictures for this run".into(),
+            grant: Some(grant),
         });
     }
     let grant = question.target.grant();
@@ -890,6 +919,52 @@ mod tests {
         assert!(matches!(now[0], ServerMessage::AgentConsentRequest { .. }));
         assert!(
             matches!(&now[1], ServerMessage::AgentConsentGrants { grants } if grants.is_empty())
+        );
+    }
+
+    #[test]
+    fn pictures_of_a_site_perch_cannot_fully_check_are_asked_once_per_run_for_that_site() {
+        let who = Who {
+            agent: "Claude",
+            workspace: "perch",
+        };
+        let page = |url: &str| Target::page(url).unwrap();
+        let ask = |url: &str, grants: &BTreeSet<Grant>| {
+            decide(
+                Question {
+                    class: Class::Pictures,
+                    target: &page(url),
+                    field: Field::Plain,
+                    file: None,
+                },
+                grants,
+                who,
+            )
+        };
+        let Decision::Ask(card) = ask("https://example.com/a", &BTreeSet::new()) else {
+            panic!("another site asks");
+        };
+        assert_eq!(card.target.kind, "pictures");
+        assert_eq!(card.target.origin.as_deref(), Some("https://example.com"));
+        assert!(card.detail.contains("Perch cannot check everything on it"));
+        assert_eq!(
+            card.grant,
+            Some(Grant::Pictures("https://example.com".into()))
+        );
+        let granted: BTreeSet<Grant> = [Grant::Pictures("https://example.com".into())].into();
+        assert_eq!(ask("https://example.com/b", &granted), Decision::Allow);
+        assert!(
+            matches!(ask("https://other.test/", &granted), Decision::Ask(_)),
+            "only that site"
+        );
+        assert_eq!(
+            ask("http://localhost:3000/", &BTreeSet::new()),
+            Decision::Allow,
+            "local pages as before"
+        );
+        assert!(
+            !covers(&granted, "https://example.com/"),
+            "it reaches no page by itself"
         );
     }
 }

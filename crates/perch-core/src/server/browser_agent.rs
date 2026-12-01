@@ -966,7 +966,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         .ask(&target, verb.name(), args, script, rules::COMMAND_TIMEOUT)
         .await?;
     let grants = ctx.consent.table.grants(&identity.incarnation);
-    let value = finish(
+    let mut value = finish(
         ctx.registry,
         identity,
         &grants,
@@ -974,7 +974,25 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         verb,
         &target,
         &raw,
-    )?;
+    );
+    // A picture of another site's page Perch cannot fully check: the person may allow that site's pictures for this
+    // run (DECISIONS 2026-12-01). The picture taken waits for the answer, and reaches the agent only after an Allow.
+    if let (Err(refusal), Some(url)) = (&value, raw["url"].as_str()) {
+        if refusal.code == "hidden_content" {
+            consent_for(ctx, identity, Class::Pictures, url, None).await?;
+            let grants = ctx.consent.table.grants(&identity.incarnation);
+            value = finish(
+                ctx.registry,
+                identity,
+                &grants,
+                &request,
+                verb,
+                &target,
+                &raw,
+            );
+        }
+    }
+    let value = value?;
     // Told only once every check passed: the person's windows never show a read the core refused.
     activity(ctx, identity, &target.page, verb);
     Ok(value)
@@ -1453,9 +1471,14 @@ fn finish(
                 format!("the {what} would show a frame from another site, which needs the person's consent{narrow}"),
             ));
         }
-        // On another site, an element whose closed shadow root no script can open may hold either: its area is not
-        // pictured. A window that did not say is treated as showing one; a local page is pictured as before.
-        if !rules::is_loopback(url) && raw["closed"].as_u64() != Some(0) {
+        // On another site, an element whose closed shadow root no script can open may hold either: it is pictured only
+        // once the person allowed that site's pictures for this run (`consent::Class::Pictures`, asked by the caller).
+        // A window that did not say is treated as showing one; a local page is pictured as before.
+        if !rules::is_loopback(url)
+            && raw["closed"].as_u64() != Some(0)
+            && !rules::origin(url)
+                .is_some_and(|origin| grants.contains(&consent::Grant::Pictures(origin)))
+        {
             return Err(Refusal::new(
                 "hidden_content",
                 format!("the {what} would show part of the page that Perch cannot check for other sites or secret fields (a closed shadow root){narrow}"),
@@ -2573,29 +2596,59 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn on_another_site_a_picture_that_may_show_a_closed_shadow_root_is_refused() {
-        let (fx, _activity, mut sent) = fixture(true);
+    async fn on_another_site_a_picture_that_may_show_a_closed_shadow_root_waits_for_the_person() {
+        let (fx, mut heard, mut sent) = fixture(true);
+        fx.consent.add_viewer();
         fx.grant("https://example.com/");
         let registry = fx.registry.clone();
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
-        for (url, closed, refused) in [
-            ("https://example.com/", json!(1), true),
-            ("https://example.com/", Value::Null, true),
-            ("https://example.com/", json!(0), false),
-            ("http://localhost:3000/", json!(1), false),
+        let shot = |url: &str, closed: Value| json!({ "png": png, "url": url, "foreign": 0, "secrets": 0, "closed": closed });
+        // A local page, and one with nothing closed, are pictured as before.
+        for (url, closed) in [
+            ("https://example.com/", json!(0)),
+            ("http://localhost:3000/", json!(1)),
         ] {
             let asking = fx.run(json!({ "verb": "shot" }));
-            window_answers(
-                &registry,
-                &mut sent,
-                json!({ "png": png, "url": url, "foreign": 0, "secrets": 0, "closed": closed }),
-            )
-            .await;
-            let code = asking.await.unwrap().err().map(|refusal| refusal.code);
-            assert_eq!(
-                code == Some("hidden_content"),
-                refused,
-                "{url} {closed} {code:?}"
+            window_answers(&registry, &mut sent, shot(url, closed)).await;
+            assert!(asking.await.unwrap().is_ok(), "{url}");
+        }
+        // Another site's page with a closed shadow root (or a window that did not say): the picture waits on a card
+        // for that site, and reaches the agent only after an Allow.
+        for (closed, allow) in [(json!(1), false), (Value::Null, true)] {
+            let asking = fx.run(json!({ "verb": "shot" }));
+            window_answers(&registry, &mut sent, shot("https://example.com/", closed)).await;
+            let card = loop {
+                if let ServerMessage::AgentConsentRequest {
+                    request_id,
+                    detail,
+                    target,
+                    ..
+                } = &*tokio::time::timeout(std::time::Duration::from_secs(5), heard.recv())
+                    .await
+                    .expect("a card for the site")
+                    .unwrap()
+                {
+                    assert_eq!(target.kind, "pictures");
+                    assert_eq!(target.origin.as_deref(), Some("https://example.com"));
+                    assert!(detail.contains("Perch cannot check everything on it"));
+                    break request_id.clone();
+                }
+            };
+            fx.consent.table.answer(&card, allow, 2);
+            let got = asking.await.unwrap();
+            match allow {
+                true => assert!(got.is_ok()),
+                false => assert_eq!(got.unwrap_err().code, "not_allowed"),
+            }
+        }
+        // For the rest of the run that site's pictures ask nothing.
+        let asking = fx.run(json!({ "verb": "shot" }));
+        window_answers(&registry, &mut sent, shot("https://example.com/", json!(1))).await;
+        assert!(asking.await.unwrap().is_ok());
+        while let Ok(message) = heard.try_recv() {
+            assert!(
+                !matches!(&*message, ServerMessage::AgentConsentRequest { .. }),
+                "no second card"
             );
         }
     }

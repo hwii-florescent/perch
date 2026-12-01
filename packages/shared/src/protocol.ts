@@ -3898,7 +3898,8 @@ export interface BrowserActivityMessage {
 }
 
 /** What a consent card asks about (`agent.consent.v1`): `local_pages` (every loopback page of the workspace),
- * `origin` (one site), or `upload` (one file to one site, asked every time). */
+ * `origin` (one site), `pictures` (one site's pictures and PDFs where Perch cannot check everything on its pages), or
+ * `upload` (one file to one site, asked every time). */
 export interface ConsentTarget {
   kind: string;
   origin?: string;
@@ -3941,7 +3942,7 @@ export interface AgentConsentRequestMessage {
   agent: string;
   workspaceId: string;
   target: ConsentTarget;
-  /** `observe`, `act` or `upload`. */
+  /** `observe`, `act`, `upload` or `pictures`. */
   class: string;
   title: string;
   detail: string;
