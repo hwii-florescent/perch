@@ -658,11 +658,20 @@ pub async fn prepare_create(req: &CreateRequest) -> Result<CreatePlan, WorktreeO
     let mut reuse = false;
     if target_existed {
         let listing = list(&primary).await.map_err(WorktreeOpError::plain)?;
-        reuse = listing.worktrees.iter().any(|entry| {
-            !entry.is_primary
-                && canonical_or_original(Path::new(&entry.path)) == canonical_or_original(&target)
-                && entry.branch.as_deref() == Some(branch.as_str())
+        let taken = listing.worktrees.iter().find(|entry| {
+            canonical_or_original(Path::new(&entry.path)) == canonical_or_original(&target)
         });
+        reuse = taken.is_some_and(|entry| {
+            !entry.is_primary && entry.branch.as_deref() == Some(branch.as_str())
+        });
+        // Another checkout already there is refused here: git would refuse the add, and the cleanup after a failed
+        // create removes the checkout registered at its path.
+        if taken.is_some() && !reuse {
+            return Err(WorktreeOpError::plain(format!(
+                "{} is already a checkout of this repository",
+                target.display()
+            )));
+        }
     }
     let branch_existed = local_branch_exists(&primary, &branch).await;
     // A derived name is new by construction; only an explicit branch can be
@@ -1808,6 +1817,20 @@ prunable stale
         assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
         assert!(target.exists(), "the folder that was there stays");
         assert!(!branch_exists(&repo, &plan.branch));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_create_at_another_checkout_is_refused_before_it_can_be_cleaned_up() {
+        let (root, repo) = repo("taken");
+        let target = root.join("other");
+        git(&repo, &["worktree", "add", "-q", "-b", "other", s(&target)]);
+        std::fs::write(target.join("work"), "unsaved").unwrap();
+        assert!(prepare_create(&req(&repo, "mine", true, &target))
+            .await
+            .is_err());
+        assert!(target.join("work").exists());
+        assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
         std::fs::remove_dir_all(root).unwrap();
     }
 
