@@ -1,13 +1,15 @@
 ---
 phase: 4
 title: "Design mode and notes"
-status: pending
+status: done
 priority: P2
 effort: "24h"
 dependencies: [1]
 ---
 
 # Phase 4: Design mode and notes
+
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3; 11 of 14 findings fixed, 2 answered in the docs, 1 deferred; not re-reviewed), 2026-12-01
 
 The person points at elements on a page, writes several notes, draws on their pictures, and sends them to an agent
 through Context Bridge. The picker is invisible to the page.
