@@ -99,6 +99,9 @@ const fileLoads = new Map<string, Set<string>>();
 const supersededRequestIds = new Set<string>();
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PENDING_REQUESTS = 64;
+/** At most this many of a workspace's listed files are read at once, so scrolling a long listing never crowds out
+ * (past MAX_PENDING_REQUESTS) a pending action; the rest are asked for again as each read lands. */
+const MAX_FILE_READS = 6;
 
 function newRequestId(): string {
   return newId();
@@ -201,6 +204,8 @@ function finish(requestId: string): PendingRequest | undefined {
  * request. Promise based actions still receive a null result. */
 function settlePending(requestId: string): PendingRequest | undefined {
   const pending = finish(requestId);
+  // A file read settled unanswered may be asked for again.
+  if (pending?.file) fileLoads.get(pending.workspaceId)?.delete(pending.file.path);
   if (pending) {
     supersededRequestIds.add(requestId);
     while (supersededRequestIds.size > MAX_PENDING_REQUESTS) {
@@ -339,7 +344,9 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
     const diff = get().workspaces[workspaceId]?.diff;
     const file = diff?.files.find((candidate) => (candidate.newPath ?? candidate.oldPath) === path);
     const loads = fileLoads.get(workspaceId) ?? new Set<string>();
-    if (!lastDiff || !file?.deferred || loads.has(path)) return null;
+    // While a new listing is on its way, a file is read against that one, once it is shown.
+    const reading = [...pendingRequests.values()].filter((pending) => pending.kind === "diffFile" && pending.workspaceId === workspaceId).length;
+    if (!lastDiff || !file?.deferred || loads.has(path) || reading >= MAX_FILE_READS || latestRequestByKey.has(requestKey("diff", workspaceId))) return null;
     loads.add(path);
     fileLoads.set(workspaceId, loads);
     const requestId = newRequestId();
@@ -381,14 +388,16 @@ function mergeDiffFile(workspaceId: string, request: { path: string; generation:
   if (index < 0) return;
   const read = files?.find((file) => (file.newPath ?? file.oldPath) === request.path);
   const nextFiles = [...diff.files];
-  nextFiles[index] = { ...(read ?? nextFiles[index]!), deferred: false };
+  // Read whole with nothing to show (it changed back, or only in whitespace that is ignored): it leaves the list.
+  if (files && !read) nextFiles.splice(index, 1);
+  else nextFiles[index] = { ...(read ?? nextFiles[index]!), deferred: false };
   setWorkspace(workspaceId, {
     diff: {
       ...diff,
       files: nextFiles,
       hunkCount: nextFiles.reduce((total, file) => total + file.hunks.length, 0),
       ...(revisions ? { sourceRevisions: { ...diff.sourceRevisions, ...revisions } } : {}),
-      ...(read ? {} : { unreadable: [...(diff.unreadable ?? []), request.path] }),
+      ...(files ? {} : { unreadable: [...(diff.unreadable ?? []), request.path] }),
     },
   });
 }

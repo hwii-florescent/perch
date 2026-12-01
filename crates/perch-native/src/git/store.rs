@@ -28,6 +28,9 @@ use std::time::Duration;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// Most requests pending at once.
 pub const MAX_PENDING: usize = 64;
+/// At most this many of a workspace's listed files are read at once, so scrolling a long listing never crowds out
+/// (past [`MAX_PENDING`]) a pending action; the rest are asked for again as each read lands.
+pub const MAX_FILE_READS: usize = 6;
 
 /// One request, as the store numbers it.
 pub type Ticket = u64;
@@ -292,6 +295,12 @@ impl GitReviewStore {
 
     fn settle(&mut self, ticket: Ticket, out: &mut Vec<Effect>) {
         if let Some(pending) = self.pending.remove(&ticket) {
+            // A file read settled unanswered may be asked for again.
+            if let Some((path, _)) = &pending.file {
+                if let Some(state) = self.workspaces.get_mut(&pending.workspace) {
+                    state.file_loads.remove(path);
+                }
+            }
             let key = (pending.kind, pending.workspace);
             if self.latest.get(&key) == Some(&ticket) {
                 self.latest.remove(&key);
@@ -407,7 +416,18 @@ impl GitReviewStore {
             .files
             .iter()
             .find(|file| file.new_path.as_deref().or(file.old_path.as_deref()) == Some(path))?;
-        if !ready || !file.deferred || state.file_loads.contains(path) {
+        // While a new listing is on its way, a file is read against that one, once it is shown.
+        let reading = self
+            .pending
+            .values()
+            .filter(|p| p.kind == Kind::DiffFile && p.workspace == id)
+            .count();
+        if !ready
+            || !file.deferred
+            || state.file_loads.contains(path)
+            || reading >= MAX_FILE_READS
+            || self.latest.contains_key(&(Kind::Diff, id.to_string()))
+        {
             return None;
         }
         let mut frame = json!({
@@ -458,11 +478,20 @@ impl GitReviewStore {
             let found = read
                 .as_ref()
                 .and_then(|read| read.files.iter().find(|file| is_path(file)));
-            match found {
-                Some(file) => next.files[index] = file.clone(),
-                None => next.unreadable.push(path.clone()),
+            match (found, &read) {
+                (Some(file), _) => {
+                    next.files[index] = file.clone();
+                    next.files[index].deferred = false;
+                }
+                // Read, and nothing changed (it changed back, or only in whitespace that is ignored): not listed.
+                (None, Some(_)) => {
+                    next.files.remove(index);
+                }
+                (None, None) => {
+                    next.unreadable.push(path.clone());
+                    next.files[index].deferred = false;
+                }
             }
-            next.files[index].deferred = false;
             next.hunk_count = next.files.iter().map(|file| file.hunks.len()).sum();
             if let Some(revisions) = read.and_then(|read| read.source_revisions) {
                 next.source_revisions
@@ -1623,8 +1652,53 @@ mod tests {
             .load_diff_file(WS, "new.rs", true, &mut vec![])
             .unwrap();
         store.load_diff(WS, compare, None, true, false, 3, true, &mut vec![]);
+        assert_eq!(
+            store.load_diff_file(WS, "a.rs", true, &mut vec![]),
+            None,
+            "while a new listing is on its way, no file is read against the shown one"
+        );
         store.on_answer(stale, Ok(read), true, &mut vec![]);
         assert!(state(&store).diff.as_deref().unwrap().files[1].deferred);
+    }
+
+    #[test]
+    fn listed_files_are_read_a_few_at_a_time_and_one_with_nothing_to_show_leaves_the_list() {
+        let mut store = GitReviewStore::default();
+        let mut out = vec![];
+        let tree = DiffTarget::WorkingTree;
+        store.load_diff(WS, tree.clone(), None, true, false, 3, true, &mut out);
+        let (whole, _) = sent(&out, "git.diff");
+        let files: Vec<Value> = (0..=MAX_FILE_READS)
+            .map(|i| {
+                json!({ "oldPath": format!("{i}.rs"), "newPath": format!("{i}.rs"), "status": "modified",
+                "hunks": [], "isBinary": false, "deferred": true })
+            })
+            .collect();
+        let snapshot = |files: Vec<Value>| json!({ "workspaceId": WS, "target": tree, "files": files, "hunkCount": 0, "truncated": false });
+        store.on_answer(whole, Ok(snapshot(files)), true, &mut vec![]);
+        let tickets: Vec<Ticket> = (0..MAX_FILE_READS)
+            .map(|i| {
+                store
+                    .load_diff_file(WS, &format!("{i}.rs"), true, &mut vec![])
+                    .unwrap()
+            })
+            .collect();
+        let last = format!("{MAX_FILE_READS}.rs");
+        assert_eq!(
+            store.load_diff_file(WS, &last, true, &mut vec![]),
+            None,
+            "at most MAX_FILE_READS at once"
+        );
+        // Read whole with nothing to show (changed back, or only in ignored whitespace): it leaves the list, and
+        // the next file may be read.
+        store.on_answer(tickets[0], Ok(snapshot(vec![])), true, &mut vec![]);
+        let diff = state(&store).diff.clone().unwrap();
+        assert!(diff
+            .files
+            .iter()
+            .all(|f| f.new_path.as_deref() != Some("0.rs")));
+        assert!(diff.unreadable.is_empty());
+        assert!(store.load_diff_file(WS, &last, true, &mut vec![]).is_some());
     }
 
     #[test]

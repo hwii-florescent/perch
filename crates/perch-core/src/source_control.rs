@@ -403,19 +403,25 @@ impl GitService {
         &self.config
     }
 
-    pub async fn status(
+    /// `git status`'s entries, limited to `pathspec` (none: the whole tree).
+    async fn status_entries(
         &self,
         target: &WorkspaceTarget,
-        options: StatusOptions,
-    ) -> Result<GitStatus, GitError> {
+        include_ignored: bool,
+        pathspec: &[OsString],
+    ) -> Result<Vec<StatusEntry>, GitError> {
         let mut status_args = vec![
             OsString::from("status"),
             OsString::from("--porcelain=v1"),
             OsString::from("-z"),
             OsString::from("--untracked-files=all"),
         ];
-        if options.include_ignored {
+        if include_ignored {
             status_args.push(OsString::from("--ignored=matching"));
+        }
+        if !pathspec.is_empty() {
+            status_args.push(OsString::from("--"));
+            status_args.extend(pathspec.iter().cloned());
         }
         let status_output = self.run(target.root(), &status_args, None).await?;
         if status_output.truncated {
@@ -424,7 +430,17 @@ impl GitService {
         if status_output.code != Some(0) {
             return Err(command_failed(&status_args, &status_output));
         }
-        let entries = parse_status_porcelain_z(&status_output.stdout)?;
+        parse_status_porcelain_z(&status_output.stdout)
+    }
+
+    pub async fn status(
+        &self,
+        target: &WorkspaceTarget,
+        options: StatusOptions,
+    ) -> Result<GitStatus, GitError> {
+        let entries = self
+            .status_entries(target, options.include_ignored, &[])
+            .await?;
 
         let branch = self
             .optional_text(target, &["branch", "--show-current"])
@@ -630,7 +646,9 @@ impl GitService {
             return Err(command_failed(&args, &output));
         }
         let mut files = if listed_only {
-            let mut files = self.list_changes(target, &compared, &pathspec).await?;
+            let mut files = self
+                .list_changes(target, &compared, &pathspec, options.ignore_whitespace)
+                .await?;
             for file in files.iter_mut().filter(|file| !file.is_binary) {
                 if path_filter.is_some() {
                     file.too_large = true;
@@ -653,15 +671,9 @@ impl GitService {
                 DiffTarget::Staged | DiffTarget::Compare { head: Some(_), .. }
             );
         if include_untracked {
-            let status = self
-                .status(
-                    target,
-                    StatusOptions {
-                        include_ignored: false,
-                    },
-                )
-                .await?;
-            for entry in status.entries.iter().filter(|entry| entry.is_untracked()) {
+            // One file read alone asks Git about that path only, not the whole tree.
+            let entries = self.status_entries(target, false, &pathspec).await?;
+            for entry in entries.iter().filter(|entry| entry.is_untracked()) {
                 if path_filter
                     .as_ref()
                     .is_some_and(|path| path.to_string_lossy() != entry.path)
@@ -734,6 +746,7 @@ impl GitService {
         target: &WorkspaceTarget,
         compared: &[OsString],
         pathspec: &[OsString],
+        ignore_whitespace: bool,
     ) -> Result<Vec<DiffFile>, GitError> {
         let read = |format: &'static str| {
             let mut args: Vec<OsString> = [
@@ -747,6 +760,10 @@ impl GitService {
             .into_iter()
             .map(OsString::from)
             .collect();
+            // A file that changed only in whitespace has no patch to read alone: it is not listed either.
+            if ignore_whitespace {
+                args.push(OsString::from("--ignore-all-space"));
+            }
             args.extend(compared.iter().cloned());
             args.push(OsString::from("--"));
             args.extend(pathspec.iter().cloned());
@@ -820,7 +837,10 @@ impl GitService {
     }
 
     /// The bytes of `path` on `side` (`old` or `new`) of `diff_target`, at most `limit` (else `OutputLimit`): what
-    /// the review shows of a picture's two sides.
+    /// the review shows of a picture's two sides. Both sides share one bound, the Git output bound at most, so a
+    /// picture never shows one side and not the other for its size.
+    // ponytail: a Git LFS picture's committed sides are its pointer (`git show` runs no smudge filter, which would
+    // run a program the repository names); `cat-file --filters` reads the real picture if that is decided.
     pub async fn side_bytes(
         &self,
         target: &WorkspaceTarget,
@@ -829,6 +849,7 @@ impl GitService {
         side: &str,
         limit: usize,
     ) -> Result<Vec<u8>, GitError> {
+        let limit = limit.min(self.config.max_output_bytes);
         let relative = target.authorize_path(path)?;
         let location = source_location(diff_target, side)
             .ok_or_else(|| GitError::InvalidPath("invalid review side".to_string()))?;
@@ -2902,6 +2923,7 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("picture.png"), b"\x89PNG\r\n\x1a\n\0\0old").unwrap();
+        fs::write(root.join("spaced.txt"), "a\nb\n").unwrap();
         git(&root, &["add", "."]);
         git(&root, &["commit", "-q", "-m", "base"]);
         let base = git(&root, &["rev-parse", "HEAD"]);
@@ -2921,6 +2943,7 @@ mod tests {
         .unwrap();
         git(&root, &["mv", "renamed-from.txt", "renamed-to.txt"]);
         fs::write(root.join("picture.png"), b"\x89PNG\r\n\x1a\n\0\0newer").unwrap();
+        fs::write(root.join("spaced.txt"), "  a\nb\n").unwrap();
         git(&root, &["add", "."]);
         git(&root, &["commit", "-q", "-m", "many"]);
         fs::write(root.join("untracked.txt"), "loose\n").unwrap();
@@ -2947,7 +2970,7 @@ mod tests {
             |files: &[DiffFile], path: &str| files.iter().find(|f| f.path() == path).cloned();
         assert_eq!(
             listed.files.len(),
-            44,
+            45,
             "{:?}",
             listed.files.iter().map(DiffFile::path).collect::<Vec<_>>()
         );
@@ -2963,6 +2986,20 @@ mod tests {
             find(&listed.files, "untracked.txt").unwrap().deferred,
             "untracked files are read when shown"
         );
+        // Ignoring whitespace, a file that changed only in whitespace is not listed: alone it would read as nothing.
+        let ignoring = service
+            .diff(
+                &target,
+                DiffOptions {
+                    target: compare.clone(),
+                    ignore_whitespace: true,
+                    ..DiffOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(find(&listed.files, "spaced.txt").unwrap().deferred);
+        assert!(find(&ignoring.files, "spaced.txt").is_none());
 
         // Each file asked for alone: a small one reads whole, a rename stays one file, one past the bound alone is
         // listed as too large to show.
@@ -3016,6 +3053,20 @@ mod tests {
                 .await,
             Err(GitError::OutputLimit)
         );
+        // The working-tree side shares the Git output bound with the committed side (`git show`), however large the
+        // caller's limit: huge.txt (past 4096 bytes) is refused on both.
+        for (side, head) in [("new", None), ("new", Some("HEAD".to_string()))] {
+            let sides = DiffTarget::Compare {
+                base: base.clone(),
+                head,
+            };
+            assert_eq!(
+                service
+                    .side_bytes(&target, &sides, "huge.txt", side, 1 << 20)
+                    .await,
+                Err(GitError::OutputLimit)
+            );
+        }
         assert_eq!(image_type("a/B.JPG"), Some("image/jpeg"));
         assert_eq!(image_type("logo.svg"), Some("image/svg+xml"));
         assert_eq!(image_type("notes.txt"), None);

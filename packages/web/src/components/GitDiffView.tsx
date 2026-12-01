@@ -66,14 +66,15 @@ export function displayOrder(files: GitDiffFile[]): GitDiffFile[] {
   return [...files.filter((file) => !last(file)), ...files.filter(last)];
 }
 
-/** One side of a changed picture, small (a box 8rem tall), with its size. */
-function ImageSide({ label, url, bytes }: { label: string; url: string | null; bytes?: number }) {
+/** One side of a changed picture, small (a box 8rem tall), with its size. `url` null: this side cannot be read here;
+ * `exists` false: the file has no such side. */
+function ImageSide({ label, url, exists, bytes }: { label: string; url: string | null; exists: boolean; bytes?: number }) {
   const [failed, setFailed] = useState(false);
   const src = useRelayUrl(url, useCallback(() => setFailed(true), []));
   return (
     <figure className="m-0 flex min-w-0 flex-1 flex-col items-start gap-[0.25rem]" data-testid="git-image-side">
       <div className="flex h-[8rem] w-full items-center text-[0.68rem] text-subtext-0">
-        {url && !failed ? src && <img src={src} alt={`${label} version`} className="max-h-full max-w-full object-contain" onError={() => setFailed(true)} /> : url ? "Could not be shown" : "None"}
+        {!exists ? "None" : url && !failed ? src && <img src={src} alt={`${label} version`} className="max-h-full max-w-full object-contain" onError={() => setFailed(true)} /> : "Could not be shown"}
       </div>
       <figcaption className="text-[0.66rem] text-subtext-0">{[label, bytes === undefined ? "" : formatBytes(bytes)].filter(Boolean).join(" · ")}</figcaption>
     </figure>
@@ -82,11 +83,18 @@ function ImageSide({ label, url, bytes }: { label: string; url: string | null; b
 
 /** A changed picture's before and after, side by side. */
 function ImagePair({ workspaceId, diff, file, local }: { workspaceId: string; diff: GitDiffSnapshot; file: GitDiffFile; local: boolean }) {
-  const url = (path: string | undefined, side: "old" | "new") => (local && path ? getGitBlobUrl(workspaceId, diff.target, path, side) : null);
+  // Versioned by the side's revision (else the comparison's and its size), so a picture changed again is read again.
+  const url = (path: string | undefined, side: "old" | "new", bytes?: number) => {
+    if (!local || !path) return null;
+    const version = diff.sourceRevisions?.[`${path}:${side}`] ?? `${diff.sourceRevision ?? ""}:${bytes ?? ""}`;
+    return `${getGitBlobUrl(workspaceId, diff.target, path, side)}&v=${encodeURIComponent(version)}`;
+  };
+  const before = url(file.oldPath, "old", file.oldSize);
+  const after = url(file.newPath, "new", file.newSize);
   return (
     <div className="flex gap-3 px-[0.7rem] py-[0.45rem]" data-testid="git-image-pair">
-      <ImageSide label="Before" url={url(file.oldPath, "old")} bytes={file.oldSize} />
-      <ImageSide label="After" url={url(file.newPath, "new")} bytes={file.newSize} />
+      <ImageSide key={before ?? "before"} label="Before" url={before} exists={Boolean(file.oldPath)} bytes={file.oldSize} />
+      <ImageSide key={after ?? "after"} label="After" url={after} exists={Boolean(file.newPath)} bytes={file.newSize} />
     </div>
   );
 }
@@ -127,7 +135,9 @@ export function DiffView(props: Sdk.DiffViewProps) {
     }, { root, rootMargin: "400px 0px" });
     for (const node of root.querySelectorAll<HTMLElement>("article[data-deferred]")) observer.observe(node);
     return () => observer.disconnect();
-  }, [deferredKey, workspaceId]);
+    // Each new snapshot (a file merged, a new listing) observes again, so the deferred files already in view are
+    // asked for again: one refused while others were read, or dropped with an older listing.
+  }, [deferredKey, workspaceId, diff]);
   // `reveal` scrolls to the file's header, once the diff holds it.
   const revealed = useRef<number | null>(null);
   useEffect(() => {

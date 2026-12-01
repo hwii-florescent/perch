@@ -406,7 +406,18 @@ pub struct DiffView {
 }
 
 /// One side of a changed picture: its path on that side, `old` or `new`, and its size (a new size is a new picture).
-type ImageKey = (String, &'static str, Option<u64>);
+/// A picture's side: its path, `old` or `new`, and its version, so a picture changed again is read again.
+type ImageKey = (String, &'static str, String);
+
+/// The key of `path`'s `side` in `diff`: versioned by that side's revision, else the comparison's and its size.
+fn picture_key(diff: &DiffSnapshot, path: &str, side: &'static str, size: Option<u64>) -> ImageKey {
+    let version = diff
+        .source_revisions
+        .as_ref()
+        .and_then(|revisions| revisions.get(&format!("{path}:{side}")).cloned())
+        .unwrap_or_else(|| format!("{}:{size:?}", diff.source_revision.as_deref().unwrap_or("")));
+    (path.to_string(), side, version)
+}
 type Images = Rc<RefCell<HashMap<ImageKey, Picture>>>;
 
 /// The longest side a picture of the diff is decoded at: twice its box, for a Retina screen.
@@ -1282,7 +1293,7 @@ impl Frame {
                         (&f.new_path, "new", f.new_size),
                     ] {
                         if let Some(path) = path {
-                            let key = (path.clone(), side, size);
+                            let key = picture_key(diff, path, side, size);
                             if !self.images.borrow().contains_key(&key) {
                                 pictures.push(key);
                             }
@@ -1718,7 +1729,7 @@ impl Frame {
                     let shown = path.and_then(|p| {
                         self.images
                             .borrow()
-                            .get(&(p.clone(), which, bytes))
+                            .get(&picture_key(diff, p, which, bytes))
                             .cloned()
                     });
                     let width = (self.view_width - 2.8 * REM - 12.) / 2.;
