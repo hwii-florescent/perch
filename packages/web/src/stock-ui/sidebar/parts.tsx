@@ -2,7 +2,7 @@
 //! hidden worktrees and worktree progress rows. Part of the stock screen `stock:sidebar`.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { agentStateColor, buttonClass, cn, menuItemClass, menuPanel, runCommand, type AgentState, type StatusSection, type WorkspaceInfo, type WorktreeJobInfo } from "@perch/sdk";
+import { agentStateColor, buttonClass, cn, MenuCheckItem, menuItemClass, menuPanel, runCommand, type AgentState, type StatusSection, type WorkspaceInfo, type WorktreeJobInfo } from "@perch/sdk";
 
 export function basename(path: string): string {
   const parts = path.replace(/\/+$/, "").split("/");
@@ -49,7 +49,8 @@ export const RESTORE = buttonClass({ size: "xs", tone: "warn", className: "mt-0 
 /** Stops iOS from selecting text / showing its callout while a row is held. */
 export const HOLDABLE = "select-none [-webkit-touch-callout:none]";
 
-export type MenuItem = { label: string; testId: string; onSelect: () => void; danger?: boolean } | "divider";
+/** `checked`: a row that is on or off, drawn with its check at the right end. */
+export type MenuItem = { label: string; testId: string; onSelect: () => void; danger?: boolean; checked?: boolean } | "divider";
 export type OpenMenu = { x: number; y: number; label: string; items: MenuItem[] };
 
 /** Right-click / ⋯ menu for a project or workspace row (Orca's sidebar context menu, trimmed to what perch does). */
@@ -79,6 +80,8 @@ export function RowMenu({ x, y, label, items, onClose }: OpenMenu & { onClose: (
     >
       {items.map((item, index) => item === "divider" ? (
         <div key={index} className="my-1 h-px bg-overlay-0" />
+      ) : item.checked !== undefined ? (
+        <MenuCheckItem key={item.testId} checked={item.checked} testId={item.testId} className="max-[700px]:min-h-11" onSelect={() => { onClose(); item.onSelect(); }}>{item.label}</MenuCheckItem>
       ) : (
         <button
           key={item.testId}

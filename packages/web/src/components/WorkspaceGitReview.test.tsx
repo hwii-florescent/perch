@@ -3,8 +3,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WorkspaceGitReview, type WorkspaceGitReviewProps } from "../stock-ui/review/review";
-import { chooseDropdown } from "./ui/selectTesting";
+import { sessionLabel, WorkspaceGitReview, type WorkspaceGitReviewProps } from "../stock-ui/review/review";
+import { chooseDropdown, openDropdown } from "./ui/selectTesting";
 import { resetResourceStateForTest } from "../resourceState";
 import { EMPTY_GIT_REVIEW_STATE, useWorkspaceGitReviewStore } from "../gitReviewStore";
 import type {
@@ -111,6 +111,7 @@ function actions(overrides: Partial<WorkspaceGitReviewActions> = {}): WorkspaceG
     refreshStatus: vi.fn(() => "status-request"),
     selectAgentSession: vi.fn(),
     loadDiff: vi.fn(() => "diff-request"),
+    loadDiffFile: vi.fn(() => null),
     stage: vi.fn(),
     unstage: vi.fn(),
     discardPreview: vi.fn(async () => receipt),
@@ -269,9 +270,12 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
     expect(actionSet.loadDiff).not.toHaveBeenCalledWith(expect.anything(), "src/main.ts", expect.anything());
   });
 
-  it("keeps one vertical scroller per column: no notes is one line, and narrow shows the files or the diff", async () => {
+  it("keeps one vertical scroller per column: no notes shows no notes bar, and narrow shows the files or the diff", async () => {
     await render(props(actions()));
-    expect(document.querySelector('[data-testid="git-review-panel"]')?.className).not.toContain("overflow-y-auto");
+    // With no notes there is nothing to send: no bar, no picker, no Preview.
+    expect(document.querySelector('[data-testid="git-review-panel"]')).toBeNull();
+    expect(document.querySelector('[data-testid="git-review-preview"]')).toBeNull();
+    expect(document.querySelector('[data-testid="git-review-session"]')).toBeNull();
 
     // Narrow: the review is 500 px wide.
     const measure = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 500, height: 600, x: 0, y: 0, top: 0, left: 0, right: 500, bottom: 600, toJSON: () => ({}) } as DOMRect);
@@ -331,8 +335,6 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, "Rename this");
       body.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    // The session chosen in the notes bar is where the comment goes.
-    expect(document.querySelector('[data-testid="git-review-panel"] [data-testid="git-review-session"]')).not.toBeNull();
     const add = [...composer!.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Add"));
     expect(composer?.querySelector('[data-testid="git-comment-target"]')?.textContent).toBe("→ Target session");
     await act(async () => add?.click());
@@ -409,6 +411,20 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("says what the notes bar sends, to which agent, and keeps Preview before any send", async () => {
+    const actionSet = actions();
+    await render({ ...props(actionSet), comments: [comment] });
+    const picker = document.querySelector('[data-testid="git-review-panel"] [data-testid="git-session-picker"]');
+    expect(picker?.textContent).toContain("Send 1 note to");
+    expect(picker?.textContent).toContain("Claude · Target session");
+    expect(document.querySelector('[data-testid="git-review-preview"]')?.textContent).toBe("Preview");
+    // Nothing is sent from the bar itself: Preview prepares the packet, and Send is the packet's own button.
+    expect(actionSet.sendBatch).not.toHaveBeenCalled();
+    expect(sessionLabel({ id: "s", title: "codex", agent: "codex" })).toBe("Codex");
+    expect(sessionLabel({ id: "s", title: "Fix the build", agent: "opencode" })).toBe("OpenCode · Fix the build");
+    expect(sessionLabel({ id: "s", title: "zsh", agent: "terminal" })).toBe("zsh");
+  });
+
   it("shows pending send until the server delivery result arrives", async () => {
     let settle!: (value: null) => void;
     const pending = new Promise<null>((resolve) => { settle = resolve; });
@@ -420,7 +436,7 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
       await Promise.resolve();
     });
     expect(document.querySelector('[data-testid="git-review-packet"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="git-review-send"]')?.textContent).toBe("Send to Target session");
+    expect(document.querySelector('[data-testid="git-review-send"]')?.textContent).toBe("Send 1 note to Claude · Target session");
     expect(actionSet.previewBatch).toHaveBeenCalledWith(expect.objectContaining({ targetSessionId: "session-target" }));
 
     await act(async () => {
@@ -487,5 +503,57 @@ describe("WorkspaceGitReview interaction truthfulness", () => {
     expect(list?.textContent).toContain(staleComment.body);
     expect(list?.textContent).toContain("stale anchor");
     expect(list?.querySelector('[data-testid="git-review-list-comment"]')).not.toBeNull();
+  });
+});
+
+describe("binary files, pictures and files too large to show", () => {
+  const sized = (path: string, oldSize: number, newSize: number) => ({ oldPath: path, newPath: path, status: "binary" as const, hunks: [], isBinary: true, oldSize, newSize });
+  const many: GitDiffSnapshot = {
+    ...diff,
+    files: [
+      sized("assets/font.woff", 1024, 2048),
+      diff.files[0]!,
+      sized("assets/logo.png", 300, 400),
+      { oldPath: "big.ts", newPath: "big.ts", status: "modified", hunks: [], isBinary: false, tooLarge: true },
+      { oldPath: "later.ts", newPath: "later.ts", status: "modified", hunks: [], isBinary: false, deferred: true },
+    ],
+  };
+
+  it("draws other binaries as one-line rows at the end, pictures side by side, and the rest as one line each", async () => {
+    const actionSet = actions();
+    await render({ ...props(actionSet), diff: many });
+    const view = document.querySelector('[data-testid="git-diff"]')!;
+    const order = [...view.querySelectorAll<HTMLElement>("article[data-file-path]")].map((node) => node.dataset.filePath);
+    expect(order.at(-1)).toBe("assets/font.woff");
+    const row = view.querySelector('[data-testid="git-binary-row"]')!;
+    expect(row.textContent).toContain("binary · 1 KB → 2 KB");
+    expect(view.textContent).not.toContain("Binary content is not rendered");
+    const images = [...view.querySelectorAll<HTMLImageElement>('[data-testid="git-image-pair"] img')];
+    expect(images.map((image) => new URL(image.src).searchParams.get("side"))).toEqual(["old", "new"]);
+    expect(new URL(images[0]!.src).pathname).toMatch(/git-blob$/);
+    expect(view.querySelector('[data-testid="git-image-pair"]')?.textContent).toContain("Before · 300 B");
+    const notes = [...view.querySelectorAll('[data-testid="git-file-note"]')].map((node) => node.textContent);
+    expect(notes).toEqual(["Too large to show", "Loading…"]);
+  });
+
+  it("draws checkable menu rows with the check at the right end", async () => {
+    await render(props(actions()));
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="git-more"]')?.click());
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="git-tools"] [role="menuitemcheckbox"]')];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.className).toContain("justify-between");
+      expect(row.firstElementChild?.textContent).not.toContain("✓");
+      if (row.getAttribute("aria-checked") === "true") expect(row.lastElementChild?.textContent).toBe("✓");
+    }
+  });
+
+  it("describes each comparison under its name", async () => {
+    await render(props(actions()));
+    const options = await openDropdown(document.querySelector('[data-testid="git-diff-target"]')!);
+    const text = (value: string) => options.find((option) => option.dataset.value === value)?.textContent;
+    expect(text("workingTree")).toContain("Working treeEvery change not yet committed");
+    expect(text("staged")).toContain("What the next commit will contain");
+    expect(text("compare")).toContain("Compare with a branch, tag or commit you choose");
   });
 });

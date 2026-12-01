@@ -594,7 +594,8 @@ export function shortcutFor(event: KeyboardEvent, scope?: Sdk.ShortcutScope): Sd
 }
 export { menuDivider as menuDividerClass } from "./components/ui/menu";
 import { Submenu } from "./components/ui/submenu";
-export { Submenu };
+import { MenuCheckItem } from "./components/ui/menu-check-item";
+export { Submenu, MenuCheckItem };
 
 // 1.5: layout content inside a package's own view, with the window layout's nodes. Its terminals are Perch's engines
 // (`PersistentTerminal`, `PersistentAgentTerminal`), borrowed: one already on screen moves in and back, so a package
@@ -644,7 +645,7 @@ export function sdkSurface(): typeof Sdk {
   usePaneLook, agentStateColor, tabStateClass: TAB_PANE_CLASS, segmentClass, AgentIcon, PageIcon, TabDragLayer,
   useHosts, useNavigation, nestSessions, useSessionFolders, useAddProject, useAddProjectRequest, pickFolder,
   SessionDot, HostStateDot, SessionMenu, WorktreeMenu, InstructionsDialog, MemoryDialog, FolderBrowser: DirectoryBrowser, Dialog, ConfirmDialog, Select,
-  menuItemClass, Submenu, rowActionClass, buttonClass: button, beginReorderDrag,
+  menuItemClass, Submenu, MenuCheckItem, rowActionClass, buttonClass: button, beginReorderDrag,
   useResourceState, newId, FileIcon, GitMarker, useGitReview, DiffView,
   terminals: terminalRecords, useTerminals, readTerminal, fetchTerminal, sendToTerminal, layoutTree, focus: focusInfo, useModData,
   useNotifications, iconButton: ICON_BUTTON, useAgentChoices, shortcutFor, menuDividerClass: menuDivider,

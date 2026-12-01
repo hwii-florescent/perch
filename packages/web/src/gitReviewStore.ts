@@ -4,6 +4,7 @@ import type {
   ClientMessage,
   ErrorMessage,
   GitActionResultMessage,
+  GitDiffFile,
   GitDiffResultMessage,
   GitDiffTarget,
   GitPreviewReceipt,
@@ -65,9 +66,16 @@ export const EMPTY_GIT_REVIEW_STATE = EMPTY_WORKSPACE_STATE;
 
 interface PendingRequest {
   workspaceId: string;
-  kind: "status" | "refs" | "diff" | "action" | "preview" | "comments" | "comment" | "delete" | "batchPreview" | "batchSend";
+  kind: "status" | "refs" | "diff" | "diffFile" | "action" | "preview" | "comments" | "comment" | "delete" | "batchPreview" | "batchSend";
   resolve?: (value: GitPreviewReceipt | ReviewBatchPreview | ReviewBatchDelivery | null) => void;
   timeoutId: ReturnType<typeof setTimeout>;
+  /** A `diffFile` request's file and the listing it belongs to (`diffGeneration`). */
+  file?: { path: string; generation: number };
+}
+
+/** The key a newer request of the same kind supersedes: one per workspace, and one per file for a file's patch. */
+function requestKey(kind: PendingRequest["kind"], workspaceId: string, path?: string): string {
+  return path === undefined ? `${kind}:${workspaceId}` : `${kind}:${workspaceId}:${path}`;
 }
 
 interface LastDiffRequest {
@@ -81,6 +89,10 @@ interface LastDiffRequest {
 const pendingRequests = new Map<string, PendingRequest>();
 const latestRequestByKey = new Map<string, string>();
 const lastDiffByWorkspace = new Map<string, LastDiffRequest>();
+/** Bumped by every whole-diff request: a file's patch merges only into the listing it was asked for. */
+const diffGeneration = new Map<string, number>();
+/** The files whose patch was asked for in this generation (each is asked once). */
+const fileLoads = new Map<string, Set<string>>();
 /** IDs retired because a newer request superseded them. A late response for
  * one of these IDs still belongs to this protocol family and is consumed;
  * disconnect-retired IDs are deliberately forgotten across reconnects. */
@@ -123,6 +135,7 @@ function begin(
   kind: PendingRequest["kind"],
   message: ClientMessage,
   resolve?: PendingRequest["resolve"],
+  fileRequest?: PendingRequest["file"],
 ): string | null {
   if (!workspaceId) {
     resolve?.(null);
@@ -142,7 +155,7 @@ function begin(
   // A newer request for the same view supersedes an older one. Resolve any
   // promise owned by the older request so a stale preview can never hang
   // forever after its reply is intentionally ignored.
-  const key = `${kind}:${workspaceId}`;
+  const key = requestKey(kind, workspaceId, fileRequest?.path);
   const previousRequestId = latestRequestByKey.get(key);
   if (previousRequestId && previousRequestId !== requestId) {
     settlePending(previousRequestId);
@@ -156,7 +169,7 @@ function begin(
     settlePending(oldestRequestId);
   }
   const timeoutId = setTimeout(() => expirePending(requestId), REQUEST_TIMEOUT_MS);
-  pendingRequests.set(requestId, { workspaceId, kind, resolve, timeoutId });
+  pendingRequests.set(requestId, { workspaceId, kind, resolve, timeoutId, ...(fileRequest ? { file: fileRequest } : {}) });
   latestRequestByKey.set(key, requestId);
   registerGitReviewRequest(requestId);
   socket.send(message);
@@ -178,7 +191,7 @@ function finish(requestId: string): PendingRequest | undefined {
   clearTimeout(pending.timeoutId);
   pendingRequests.delete(requestId);
   retireGitReviewRequest(requestId);
-  const key = `${pending.kind}:${pending.workspaceId}`;
+  const key = requestKey(pending.kind, pending.workspaceId, pending.file?.path);
   if (latestRequestByKey.get(key) === requestId) latestRequestByKey.delete(key);
   return pending;
 }
@@ -206,11 +219,11 @@ function expirePending(requestId: string): void {
   const latest = isLatest(requestId, pending);
   const finished = finish(requestId);
   finished?.resolve?.(null);
-  if (latest) markRequestError(pending.workspaceId, pending.kind, "The Git request timed out. Check the host connection and try again.");
+  if (latest) markRequestError(pending.workspaceId, pending.kind, "The Git request timed out. Check the host connection and try again.", pending.file);
 }
 
 function isLatest(requestId: string, pending: PendingRequest): boolean {
-  return latestRequestByKey.get(`${pending.kind}:${pending.workspaceId}`) === requestId;
+  return latestRequestByKey.get(requestKey(pending.kind, pending.workspaceId, pending.file?.path)) === requestId;
 }
 
 function updateStatusFromWire(message: GitStatusResultMessage): GitStatusSnapshot {
@@ -222,7 +235,12 @@ function updateStatusFromWire(message: GitStatusResultMessage): GitStatusSnapsho
   };
 }
 
-function markRequestError(workspaceId: string, kind: PendingRequest["kind"], message: string): void {
+function markRequestError(workspaceId: string, kind: PendingRequest["kind"], message: string, file?: PendingRequest["file"]): void {
+  if (kind === "diffFile") {
+    // One file's read failed: that file says so, the rest of the comparison stays.
+    if (file) mergeDiffFile(workspaceId, file, null);
+    return;
+  }
   const value: Partial<WorkspaceGitReviewState> = {};
   if (kind === "status") {
     value.statusState = "error";
@@ -245,6 +263,8 @@ export interface GitReviewStoreState {
   getWorkspaceActions: (workspaceId: string) => WorkspaceGitReviewActions;
   refreshStatus: (workspaceId: string) => string | null;
   loadDiff: (workspaceId: string, target: GitDiffTarget, path?: string, options?: { includeUntracked?: boolean; ignoreWhitespace?: boolean; contextLines?: number }) => string | null;
+  /** Reads one file the current comparison listed without its patch (`deferred`), once, and merges it in. */
+  loadDiffFile: (workspaceId: string, path: string) => string | null;
   listComments: (workspaceId: string) => string | null;
   listRefs: (workspaceId: string) => string | null;
 }
@@ -261,6 +281,7 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
     loadDiff: (target, path, options) => {
       return get().loadDiff(workspaceId, target, path, options);
     },
+    loadDiffFile: (path) => get().loadDiffFile(workspaceId, path),
     stage: (paths) => {
       sendPathAction(workspaceId, "git.stage", paths);
     },
@@ -297,6 +318,8 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
       contextLines: options?.contextLines ?? 3,
     };
     lastDiffByWorkspace.set(workspaceId, { target, path, ...normalized });
+    diffGeneration.set(workspaceId, (diffGeneration.get(workspaceId) ?? 0) + 1);
+    fileLoads.delete(workspaceId);
     const requestId = newRequestId();
     const hostId = hostForWorkspace(workspaceId);
     const message = withHost({
@@ -309,6 +332,29 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
     }, hostId);
     setWorkspace(workspaceId, { diffState: "loading", diffError: undefined });
     return begin(workspaceId, "diff", message);
+  },
+
+  loadDiffFile: (workspaceId, path) => {
+    const lastDiff = lastDiffByWorkspace.get(workspaceId);
+    const diff = get().workspaces[workspaceId]?.diff;
+    const file = diff?.files.find((candidate) => (candidate.newPath ?? candidate.oldPath) === path);
+    const loads = fileLoads.get(workspaceId) ?? new Set<string>();
+    if (!lastDiff || !file?.deferred || loads.has(path)) return null;
+    loads.add(path);
+    fileLoads.set(workspaceId, loads);
+    const requestId = newRequestId();
+    const message = withHost({
+      type: "git.diff" as const,
+      requestId,
+      workspaceId,
+      target: lastDiff.target,
+      includeUntracked: lastDiff.includeUntracked,
+      ignoreWhitespace: lastDiff.ignoreWhitespace,
+      contextLines: lastDiff.contextLines,
+      path,
+      ...(file.oldPath && file.oldPath !== path ? { oldPath: file.oldPath } : {}),
+    }, hostForWorkspace(workspaceId));
+    return begin(workspaceId, "diffFile", message, undefined, { path, generation: diffGeneration.get(workspaceId) ?? 0 });
   },
 
   listComments: (workspaceId) => {
@@ -325,6 +371,27 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
     return begin(workspaceId, "refs", message);
   },
 }));
+
+/** Puts one file's own read (`files`; null: it failed) in place of its listed entry, if the listing it was asked for
+ * is still the one shown. */
+function mergeDiffFile(workspaceId: string, request: { path: string; generation: number }, files: GitDiffFile[] | null, revisions?: Record<string, string>): void {
+  const diff = useWorkspaceGitReviewStore.getState().workspaces[workspaceId]?.diff;
+  if (!diff || diffGeneration.get(workspaceId) !== request.generation) return;
+  const index = diff.files.findIndex((file) => (file.newPath ?? file.oldPath) === request.path);
+  if (index < 0) return;
+  const read = files?.find((file) => (file.newPath ?? file.oldPath) === request.path);
+  const nextFiles = [...diff.files];
+  nextFiles[index] = { ...(read ?? nextFiles[index]!), deferred: false };
+  setWorkspace(workspaceId, {
+    diff: {
+      ...diff,
+      files: nextFiles,
+      hunkCount: nextFiles.reduce((total, file) => total + file.hunks.length, 0),
+      ...(revisions ? { sourceRevisions: { ...diff.sourceRevisions, ...revisions } } : {}),
+      ...(read ? {} : { unreadable: [...(diff.unreadable ?? []), request.path] }),
+    },
+  });
+}
 
 function refreshAfterAction(workspaceId: string): void {
   useWorkspaceGitReviewStore.getState().refreshStatus(workspaceId);
@@ -516,9 +583,20 @@ function handleError(message: ErrorMessage): boolean {
     finished.resolve?.(null);
     return true;
   }
-  markRequestError(finished.workspaceId, finished.kind, message.message);
+  markRequestError(finished.workspaceId, finished.kind, finished.kind === "diff" ? plainDiffError(message.code) : message.message, finished.file);
   finished.resolve?.(null);
   return true;
+}
+
+/** What a failed comparison says to the person, by the core's error code: plain words, never Git's own text. */
+export function plainDiffError(code?: string): string {
+  switch (code) {
+    case "invalid_ref": return "That branch, tag or commit is not in this repository.";
+    case "git_timeout": return "Git took too long to answer. Try again.";
+    case "workspace_unavailable": return "This workspace is not available right now.";
+    case "invalid_target": return "Git cannot read this workspace's folder.";
+    default: return "Git could not compare these changes.";
+  }
 }
 
 /** Invalidate all request correlation state when the transport closes. Git
@@ -534,6 +612,7 @@ export function handleGitReviewConnectionChange(connected: boolean): void {
     const latest = isLatest(requestId, pending);
     const finished = finish(requestId);
     finished?.resolve?.(null);
+    if (pending.file) fileLoads.get(pending.workspaceId)?.delete(pending.file.path);
     if (latest) {
       const kinds = affected.get(pending.workspaceId) ?? new Set<PendingRequest["kind"]>();
       kinds.add(pending.kind);
@@ -605,6 +684,11 @@ export function handleGitReviewMessage(message: ServerMessage): boolean {
       statusError: undefined,
       ...("lastAgentTurn" in result ? { lastAgentTurn } : {}),
     });
+    return true;
+  }
+  if (message.type === "git.diff.result" && finished.kind === "diffFile") {
+    const result = message as GitDiffResultMessage & GitDiffRevisionFields;
+    if (finished.file) mergeDiffFile(result.workspaceId, finished.file, result.files, result.sourceRevisions);
     return true;
   }
   if (message.type === "git.diff.result") {

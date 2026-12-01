@@ -24,7 +24,7 @@ declare module "@perch/sdk" {
    * session and the phone-size notice (their props types); 1.10 the phone's own screens (`stock:mobile-*`), the shell
    * toolbar, the agent terminal's controls, the dock's tab and group actions and the browser toolbar (their props
    * types), and `glassClass`, `tapButtonClass`, `GearIcon`, `PlusIcon`, `EllipsisIcon`; 1.11 `Submenu`; 1.12 the
-   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath` and `useHome`.
+   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath` and `useHome`; `MenuCheckItem`, and `SelectOption.description`.
    */
   export const version: string;
 
@@ -710,7 +710,8 @@ declare module "@perch/sdk" {
    * (`perch mod use stock:confirm <id>`): every confirmation in Perch and in packages opens the same one (1.6). */
   export function ConfirmDialog(props: ConfirmProps): ReactElement;
   /** One choice of a `Select`. `text` is the plain text type-ahead matches (default: a string label, else the value). */
-  export interface SelectOption { value: string; label: ReactNode; text?: string; disabled?: boolean }
+  /** `description`: one short plain line under the label in the open list (not on the trigger). */
+  export interface SelectOption { value: string; label: ReactNode; text?: string; disabled?: boolean; description?: string }
   export interface SelectProps {
     value: string;
     onChange(value: string): void;
@@ -761,6 +762,8 @@ declare module "@perch/sdk" {
   export function beginReorderDrag(event: import("react").PointerEvent, options: ReorderDragOptions): void;
   /** A menu row's classes (`danger` red). */
   export function menuItemClass(options?: { danger?: boolean }): string;
+  /** A menu row that is on or off (`menuitemcheckbox`): the label on the left, a check at the right end when on. */
+  export function MenuCheckItem(props: { checked: boolean; onSelect: () => void; children: import("react").ReactNode; testId?: string; className?: string }): import("react").ReactElement;
   /** A menu row that opens a list of choices beside the menu, as a native menu's submenu: on hover, a click, Right
    * arrow, Enter or Space; Up and Down move in it, Left arrow or Escape close it. `side` is where it opens (the
    * caller knows where its menu sits), `up` opens it upward from the row, `maxHeight` makes it scroll. */
@@ -836,7 +839,13 @@ declare module "@perch/sdk" {
   export interface GitDiffHunk { oldStart: number; oldCount: number; newStart: number; newCount: number; header: string; lines: GitDiffLine[] }
   /** `additions` and `deletions`: the native client's counts of the file's added and removed lines, given so a screen
    * need not read every file's `hunks` (which the native client loads per file, when first read). */
-  export interface GitDiffFile { oldPath?: string; newPath?: string; status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "binary"; hunks: GitDiffHunk[]; isBinary: boolean; additions?: number; deletions?: number }
+  export interface GitDiffFile { oldPath?: string; newPath?: string; status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "binary"; hunks: GitDiffHunk[]; isBinary: boolean; additions?: number; deletions?: number;
+    /** Listed without its patch (the comparison was too large to read whole): `DiffView` loads it when shown. */
+    deferred?: boolean;
+    /** This one file's patch is too large to show. */
+    tooLarge?: boolean;
+    /** Bytes of each side of a binary or image file. */
+    oldSize?: number; newSize?: number }
   export interface GitDiffSnapshot {
     workspaceId: string;
     target: GitDiffTarget;
@@ -846,6 +855,8 @@ declare module "@perch/sdk" {
     /** The core's revision of what was diffed: a comment's anchor is checked against exactly these bytes. */
     sourceRevision?: string;
     sourceRevisions?: Record<string, string>;
+    /** Files listed without their patch whose own read failed. */
+    unreadable?: string[];
   }
   /** A discard or commit the core prepared and will run only with this `previewId`, before it expires. */
   export interface GitPreviewReceipt { previewId: string; operation: string; workspaceId: string; paths: string[]; status: Omit<GitStatusSnapshot, "dirty" | "conflicted">; message?: string; expiresAt: number }
@@ -883,6 +894,8 @@ declare module "@perch/sdk" {
     refreshStatus(): string | null;
     selectAgentSession(sessionId?: string): void;
     loadDiff(target: GitDiffTarget, path?: string, options?: { includeUntracked: boolean; ignoreWhitespace: boolean; contextLines: number }): string | null;
+    /** Reads one file the comparison listed without its patch (`deferred`), once; it merges into the diff. */
+    loadDiffFile(path: string): string | null;
     stage(paths: string[]): void;
     unstage(paths: string[]): void;
     /** Discard and commit run in two steps: the preview, then the action named by its `previewId`. */

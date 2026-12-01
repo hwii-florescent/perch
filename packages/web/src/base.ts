@@ -40,6 +40,13 @@ export function getClipboardImageUploadUrl(ext: string): string {
   return `${window.location.origin}${getBasePath()}clipboard-image?ext=${encodeURIComponent(ext)}`;
 }
 
+/** `GET {base}git-blob?workspaceId=&target=&path=&side=`: one side of a changed picture in a comparison, served with the
+ * workspace-file sandbox headers (local workspaces only). */
+export function getGitBlobUrl(workspaceId: string, target: unknown, path: string, side: "old" | "new"): string {
+  const query = new URLSearchParams({ workspaceId, target: JSON.stringify(target), path, side });
+  return `${window.location.origin}${getBasePath()}git-blob?${query}`;
+}
+
 /** `GET {base}visual?id=`: the core's copy of a picture an agent showed in the chat (`perch show`). */
 export function getVisualUrl(id: string): string {
   return `${window.location.origin}${getBasePath()}visual?id=${encodeURIComponent(id)}`;
