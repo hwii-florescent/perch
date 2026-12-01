@@ -545,7 +545,7 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
             None => budgets.detached,
         };
         #[cfg(feature = "render-test-support")]
-        let budget = crate::probe::budget().unwrap_or(budget);
+        let budget = crate::probe::budget().unwrap_or(budget * crate::probe::budget_scale());
 
         let cut = started.elapsed() > budget;
         if cut {

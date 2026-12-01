@@ -565,6 +565,17 @@ three failures for the same reason.
   editor_engine` (and every other timing test that names the variable in its header) fails at the budgets
   themselves rather than at twice them, the default for noisy machines; each test prints its numbers under its
   report flag (`PERCH_EDITOR_REPORT=1` for the editor).
+- Script calls in the native tests run under twice the app's render and event deadlines (50 ms and 500 ms)
+  unless a test sets its own (`probe::set_budget`); `PERCH_BUDGET_STRICT=1` holds them to the app's. A debug
+  build on a loaded machine stopped screens past 50 ms, and a stopped screen starts afresh: `mods_floating_gate`
+  ("the keybind-help mod draws: interrupted") and `files_markdown_window` ("files#drawer: interrupted") failed
+  that way. The windowed harness's `settle` also waits until a tick brings nothing from the core and draws no
+  script (at least 400 ms, at most 3.4 s), so a step does not act on a screen a late reply is still redrawing.
+- Load-sensitive (2026-12-01): `drawer_scroll_window` can still lose its first click on a file
+  ("timed out waiting for the clicked file open"): the press and release land on the row, yet no click reaches
+  the explorer. It failed alike on main before and after the post-fork merges (6 of 9 interleaved runs of each
+  of main at 109d1164, the triage branch and merged main, at load averages 3 to 27), and in 1 of 10 runs with the
+  deadlines and `settle` above, at load 5. Rerun it alone before reading it as a regression.
 - Nothing opens a window, takes focus or calls `open`. The render tests draw through GPUI's test
   platform into a texture (set `SHOT=<folder>` to save each frame as a PNG); keys go through the window's
   own `dispatch_keystroke`, so the dispatcher that runs before the terminal is what is tested. The

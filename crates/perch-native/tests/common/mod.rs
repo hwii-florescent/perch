@@ -304,8 +304,10 @@ impl Harness {
 
     /// Hand what the follower learned to the window, as the app does: `fs.*` to the file store,
     /// the rest to the sidebar.
-    pub fn pump(&mut self) {
+    pub fn pump(&mut self) -> usize {
+        let mut pumped = 0;
         while let Ok(update) = self.updates.try_recv() {
+            pumped += 1;
             self.window
                 .update(&mut self.cx, |ws, _, cx| match update {
                     Update::Files(message) => ws.on_files_message(&message, cx),
@@ -315,6 +317,7 @@ impl Harness {
                 })
                 .unwrap();
         }
+        pumped
     }
 
     /// Let the window, the follower and the terminals run, and draw, until `done` holds.
@@ -339,15 +342,36 @@ impl Harness {
     }
 
     /// Keep running a moment, for what must not happen.
+    /// At least 400 ms, then on until a tick brings nothing from the core and draws no script, for up to
+    /// 3 s more: on a busy machine a reply lands later, and the next step must not act on the screen
+    /// before it (a press read a row that a late reply was still redrawing, and no click came of it).
     pub fn settle(&mut self) {
-        let until = Instant::now() + Duration::from_millis(400);
-        while Instant::now() < until {
-            self.pump();
+        let start = Instant::now();
+        let mut renders = self.script_renders();
+        loop {
+            let pumped = self.pump();
             self.cx.run_until_parked();
             self.draw();
             self.cx.advance_clock(Duration::from_millis(25));
             std::thread::sleep(Duration::from_millis(25));
+            let now = self.script_renders();
+            let quiet = pumped == 0 && now == renders;
+            renders = now;
+            let waited = start.elapsed();
+            if (quiet && waited >= Duration::from_millis(400))
+                || waited >= Duration::from_millis(3_400)
+            {
+                return;
+            }
         }
+    }
+
+    /// How many times the window's scripts have drawn.
+    fn script_renders(&mut self) -> u64 {
+        self.cx.update(|cx| {
+            cx.try_global::<perch_native::mods::WindowMods>()
+                .map_or(0, |mods| mods.host.metrics().script_renders())
+        })
     }
 
     pub fn draw(&mut self) {

@@ -64,6 +64,20 @@ pub(crate) fn budget() -> Option<std::time::Duration> {
     BUDGET.with(std::cell::Cell::get)
 }
 
+/// PERCH: how many times the app's budget a script call gets in a test while no [`set_budget`] holds:
+/// twice, as the timing tests judge a noisy machine (a debug build under load stopped screens the app
+/// draws), and the budgets themselves under `PERCH_BUDGET_STRICT=1` (docs/TESTING.md).
+pub(crate) fn budget_scale() -> u32 {
+    static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| {
+        if std::env::var("PERCH_BUDGET_STRICT").as_deref() == Ok("1") {
+            1
+        } else {
+            2
+        }
+    })
+}
+
 /// Whether scripts name their elements for the probe ([`crate::probing`]); on by default.
 pub fn named() -> bool {
     NAMED.with(std::cell::Cell::get)
