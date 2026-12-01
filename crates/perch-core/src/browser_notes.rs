@@ -402,6 +402,15 @@ pub fn check_element(raw: &Value) -> Result<BrowserNoteElement, Refusal> {
             }
         }
     }
+    // A secret field keeps only what names it: any other attribute can mirror its value (`aria-valuetext`, `title`).
+    if secret {
+        attributes.retain(|name, _| {
+            matches!(
+                name.as_str(),
+                "id" | "name" | "type" | "autocomplete" | "data-testid" | "data-test" | "data-cy"
+            )
+        });
+    }
     let mut styles = BTreeMap::new();
     if let Some(all) = raw["styles"].as_object() {
         for name in STYLES {
@@ -598,30 +607,6 @@ pub fn visible_to_agents(note: &BrowserNote) -> bool {
 /// What the workspace search looks for to guess where an element comes from: its test id and id, its text when it is
 /// short and one line, and its two longest class names of at least 8 characters (shorter ones, like `primary`, are
 /// everywhere). Page content: a search needle, never a command.
-/// Where a dev build says the element is written, from the attributes its tool chain adds: react-dev-inspector's
-/// `data-inspector-relative-path` with `data-inspector-line`, or vite-plugin-vue-inspector's `data-v-inspector`
-/// (`path:line:column`). A plain relative path only; the caller checks the file is in the workspace.
-pub fn inspector_hint(element: &BrowserNoteElement) -> Option<BrowserNoteHint> {
-    let attributes = &element.attributes;
-    let (path, line) = match (
-        attributes.get("data-inspector-relative-path"),
-        attributes.get("data-inspector-line"),
-    ) {
-        (Some(path), Some(line)) => (path.as_str(), line.as_str()),
-        _ => {
-            let mut parts = attributes.get("data-v-inspector")?.rsplitn(3, ':');
-            let (_column, line, path) = (parts.next()?, parts.next()?, parts.next()?);
-            (path, line)
-        }
-    };
-    let line = line.parse::<u32>().ok().filter(|line| *line > 0)?;
-    crate::context_bridge::validate_path(path).ok()?;
-    Some(BrowserNoteHint {
-        path: path.to_string(),
-        line,
-    })
-}
-
 pub fn source_needles(element: &BrowserNoteElement) -> Vec<String> {
     let mut needles: Vec<String> = Vec::new();
     for name in ["data-testid", "data-test", "data-cy", "id"] {
@@ -889,28 +874,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_dev_builds_source_location_is_a_hint() {
-        let mut element: BrowserNoteElement =
-            serde_json::from_value(serde_json::json!({ "tag": "button", "box": [0, 0, 1, 1] }))
-                .unwrap();
-        let hint = |element: &BrowserNoteElement| inspector_hint(element).map(|h| (h.path, h.line));
-        assert_eq!(hint(&element), None);
-        element
-            .attributes
-            .insert("data-inspector-relative-path".into(), "src/Icon.tsx".into());
-        element
-            .attributes
-            .insert("data-inspector-line".into(), "12".into());
-        assert_eq!(hint(&element), Some(("src/Icon.tsx".into(), 12)));
-        element.attributes.clear();
-        element
-            .attributes
-            .insert("data-v-inspector".into(), "src/a/Hi.vue:3:5".into());
-        assert_eq!(hint(&element), Some(("src/a/Hi.vue".into(), 3)));
-        element
-            .attributes
-            .insert("data-v-inspector".into(), "../outside.vue:3:5".into());
-        assert_eq!(hint(&element), None, "only a path inside the workspace");
+    fn a_secret_field_keeps_only_the_attributes_that_name_it() {
+        let element = check_element(&serde_json::json!({
+            "tag": "input", "box": [0, 0, 10, 10], "secret": true,
+            "attributes": { "id": "card", "type": "text", "autocomplete": "cc-number", "aria-valuetext": "4111 1111 1111 1111", "title": "4111" },
+        }))
+        .unwrap();
+        assert!(element.secret);
+        assert_eq!(
+            element
+                .attributes
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["autocomplete", "id", "type"]
+        );
     }
 
     fn element() -> Value {

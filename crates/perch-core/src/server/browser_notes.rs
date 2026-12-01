@@ -195,7 +195,8 @@ pub(super) async fn save_note(
             .ok_or("This note was deleted")?;
         note.strokes = save.strokes;
         draw(dir, &mut note).map_err(|error| format!("Could not keep the drawing: {error}"))?;
-        // Only the edited fields: a send or share meanwhile keeps its flag.
+        // Only the edited fields: a share meanwhile keeps its flag. A send covered what was sent, not this edit, so
+        // the note is unlisted for agents again until it is sent or shared.
         let (strokes, has_drawing) = (note.strokes, note.has_drawing);
         let note = app
             .db
@@ -204,6 +205,7 @@ pub(super) async fn save_note(
                 note.intent = intent.clone();
                 note.strokes = strokes.clone();
                 note.has_drawing = has_drawing;
+                note.sent = false;
                 note.updated_at = now;
             })
             .map_err(|e| e.to_string())?
@@ -226,15 +228,7 @@ pub(super) async fn save_note(
         .filter(|_| !element.secret)
         .and_then(|png| rules::check_picture(png).ok());
     let root = Path::new(&workspace.path);
-    let mut hints = likely_sources(root, &rules::source_needles(&element)).await;
-    // A dev build's own record of where the element is written comes first, when that file is in the workspace.
-    if let Some(hint) =
-        rules::inspector_hint(&element).filter(|hint| root.join(&hint.path).is_file())
-    {
-        hints.retain(|other| other.path != hint.path);
-        hints.insert(0, hint);
-        hints.truncate(rules::HINTS_MAX);
-    }
+    let hints = likely_sources(root, &rules::source_needles(&element)).await;
     let note = BrowserNote {
         id: uuid::Uuid::new_v4().to_string(),
         workspace_id: workspace_id.to_string(),
@@ -465,11 +459,11 @@ pub(super) fn bridge_text(app: &AppState, notes: &[BrowserNote]) -> String {
 /// The notes went to an agent: `perch browser notes` lists them from now on. Only as they were sent: a note edited
 /// since `before` (while the send awaited the agent's answer) keeps its edit unsent.
 pub(super) fn mark_sent(app: &AppState, workspace_id: &str, note_ids: &[String], before: i64) {
-    let now = now_millis() as i64;
+    // Not a new revision: a replay of the same send (its answer was lost) still matches its preview and reaches the
+    // operation id's check.
     let marked = app.db.change_browser_notes(workspace_id, note_ids, |note| {
         if note.updated_at < before {
             note.sent = true;
-            note.updated_at = now;
         }
     });
     if let Err(error) = marked {

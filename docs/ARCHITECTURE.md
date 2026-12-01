@@ -1084,7 +1084,8 @@ page and takes the element's picture with WebKit's snapshot. These requests are 
 window, never to the core. The window saves each pick at once (`browser.notes.save`). The core checks and cleans the
 element, keeps the picture, adds source hints and redraws the strokes onto a flattened copy when the person edits the
 note. Notes are sent only as Context Bridge's `browser` source (one page's notes, read by the core, so a screen cannot
-change them after preview), or read by agents with `perch browser notes` once shared. A send marks them sent.
+change them after preview), or read by agents with `perch browser notes` once shared. A send marks them sent; an
+edit after it does not stay sent.
 
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the

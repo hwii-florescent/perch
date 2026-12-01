@@ -46,7 +46,8 @@ remain open.
   2026-11-30). Each refuses, fail-closed, unless its prompt is empty: Claude's
   input box check, and for Codex, Pi and OMP nothing typed, no dialog, no
   overlay on screen and no input in the last two seconds (Claude's send has no
-  such quiet window). Each was enabled only
+  such quiet window). Their check reads the input row before the cursor, so a
+  draft to the right of a cursor moved to its start is not seen. Each was enabled only
   after a probe showed a half-typed draft survives a refused send
   (`e2e/context-bridge.spec.ts`). OpenCode and shells have Copy context. No
   arbitrary shell/terminal receives pasted input.
@@ -100,8 +101,11 @@ remain open.
   origin's frame or a secret field as typed (a password field the page
   unmasked) is not kept either, nor one over 4 MiB (the note is kept without
   it). Attribute values pass an allowlist and a secret check, read as the page
-  holds them (not their escaped HTML); URLs, also those in text and titles, lose
-  tokens and fragments.
+  holds them (not their escaped HTML); a secret field keeps only the attributes
+  that name it. URLs, also those in text and titles, lose tokens and fragments.
+  The picture check cannot see inside a closed shadow root (the same limit as
+  agents' `perch browser shot` and `pdf`); the person sees every picture before
+  an agent can.
 - In the packet, the person's words are under "Your notes". Everything the page
   gave (text, HTML, styles, URL, title) is inside an untrusted block named by
   the note's origin (one block per origin). Each note's picture the dialog shows
@@ -109,11 +113,14 @@ remain open.
   pixels; Send waits until the pictures have loaded. The digest covers the
   notes' revisions, so a drawing saved after the preview needs a new one, and a
   note edited while its send awaits the agent is not marked sent. "Likely source (a
-  guess)" lists up to three files from a bounded `git grep` of the workspace,
-  or from a dev build's `data-inspector-*` attributes. It is never used to edit.
+  guess)" lists up to three files from a bounded `git grep` of the workspace. A
+  dev build's `data-inspector-*` attributes stay with the element, inside the
+  untrusted block. Hints are never used to edit.
 - Notes reach an agent only through this dialog's Send, or after **Share with
   agents in this workspace**: `perch browser notes` lists only shared or sent
-  notes of the agent's own workspace. Remote workspaces have no notes in v1.
+  notes of the agent's own workspace. A send covers what was sent: a note edited
+  after it is listed again only once it is sent or shared. Remote workspaces have
+  no notes in v1.
   This holds for Perch's routes. The database and the pictures folder are the
   person's files: an agent running unsandboxed as the same user can read them,
   as it can read any of their files.

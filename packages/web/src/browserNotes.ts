@@ -109,6 +109,12 @@ export function loadPictures(workspaceId: string, noteId: string) {
   ask(workspaceId, { type: "browser.notes.picture", requestId: newId(), workspaceId, noteId });
 }
 
+/** Asks for notes' pictures afresh: Ask agent shows what the core has now, not a copy from before an edit elsewhere. */
+export function reloadPictures(workspaceId: string, noteIds: string[]) {
+  useBrowserNotes.setState((state) => ({ pictures: Object.fromEntries(Object.entries(state.pictures).filter(([id]) => !noteIds.includes(id))) }));
+  for (const id of noteIds) loadPictures(workspaceId, id);
+}
+
 /** Ask agent about these notes: Context Bridge's dialog, whose Send is the only way they reach an agent. */
 export function sendNotes(workspaceId: string, noteIds: string[]) {
   const notes = (useBrowserNotes.getState().notes[workspaceId] ?? []).filter((note) => noteIds.includes(note.id));

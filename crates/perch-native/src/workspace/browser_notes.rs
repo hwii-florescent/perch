@@ -38,9 +38,26 @@ pub(super) struct Notes {
     files: u64,
 }
 
-/// The private folder for this process's copies of note pictures.
-fn pictures_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("perch-browser-notes-{}", std::process::id()))
+/// This run's private folder for copies of note pictures: made new (0700) with an unguessable name, so no other account
+/// can have made it first in a shared temporary folder; `None` when it cannot be made.
+fn pictures_dir() -> Option<&'static std::path::Path> {
+    static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        let mut name = std::collections::hash_map::RandomState::new().build_hasher();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        name.write_u128(now.as_nanos());
+        let dir = std::env::temp_dir().join(format!("perch-browser-notes-{:016x}", name.finish()));
+        let mut folder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        // Not recursive: a folder that is already there is refused, not reused.
+        folder.create(&dir).ok()?;
+        Some(dir)
+    })
+    .as_deref()
 }
 
 /// Writes one picture privately (folder 0700, file 0600); its path.
@@ -49,13 +66,7 @@ fn write_picture(name: &str, base64_png: &str) -> Option<String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(base64_png)
         .ok()?;
-    let dir = pictures_dir();
-    let mut folder = std::fs::DirBuilder::new();
-    folder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-    folder.create(&dir).ok()?;
-    let path = dir.join(name);
+    let path = pictures_dir()?.join(name);
     let mut open = std::fs::OpenOptions::new();
     open.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -67,11 +78,10 @@ fn write_picture(name: &str, base64_png: &str) -> Option<String> {
 /// Removes the copies of note `id`'s pictures.
 fn forget_pictures(id: &str) {
     let prefix = format!("{id}-");
-    for entry in std::fs::read_dir(pictures_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
+    let Some(dir) = pictures_dir() else {
+        return;
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with(&prefix) {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -172,10 +182,17 @@ impl Workspace {
         else {
             return;
         };
+        // The address and title the details came with (the page's own after a redirect), else the tab's.
         let meta = pages.borrow().meta(key);
+        let url = picked.element["url"]
+            .as_str()
+            .map_or(meta.url, str::to_string);
+        let title = picked.element["title"]
+            .as_str()
+            .map_or(meta.title, str::to_string);
         let mut frame = json!({
-            "type": "browser.notes.save", "workspaceId": workspace, "pageKey": key, "url": meta.url,
-            "title": meta.title, "element": picked.element,
+            "type": "browser.notes.save", "workspaceId": workspace, "pageKey": key, "url": url,
+            "title": title, "element": picked.element,
         });
         if let Some(picture) = picked.picture {
             frame["picture"] = json!(picture);
@@ -237,6 +254,26 @@ impl Workspace {
                 list.extend(notes);
             }
             None => *list = notes,
+        }
+        // Notes gone (deleted here or by another client) take their picture copies with them.
+        let gone: Vec<String> = {
+            let known: std::collections::HashSet<&str> = self
+                .notes
+                .notes
+                .values()
+                .flatten()
+                .filter_map(|note| note["id"].as_str())
+                .collect();
+            self.notes
+                .pictures
+                .keys()
+                .filter(|id| !known.contains(id.as_str()))
+                .cloned()
+                .collect()
+        };
+        for id in gone {
+            self.notes.pictures.remove(&id);
+            forget_pictures(&id);
         }
     }
 
@@ -311,6 +348,9 @@ impl Workspace {
     ) {
         if let ContextSource::Browser { note_ids, .. } = source {
             for id in note_ids.clone() {
+                // Afresh, not a copy from before an edit in another window: the preview's digest is the core's now.
+                self.notes.pictures.remove(&id);
+                forget_pictures(&id);
                 self.fetch_pictures(workspace, &id, cx);
             }
         }

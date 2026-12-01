@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ContextAgent, ContextPacket } from "@perch/shared";
 import { askAgent, requestContext, useContextBridge } from "../contextBridge";
-import { loadPictures, useBrowserNotes } from "../browserNotes";
+import { reloadPictures, useBrowserNotes } from "../browserNotes";
 import { usePerchStore } from "../store";
 import { activateTab } from "../workspaceTabs";
 import { newId } from "../ids";
@@ -34,7 +34,8 @@ export function ContextBridge() {
   // Notes' pictures are shown before Send (each note's drawing, else its picture).
   const notes = capture?.source.kind === "browser" ? capture.source.noteIds : null;
   const known = useBrowserNotes((state) => state.pictures);
-  useEffect(() => { if (capture && notes) for (const id of notes) loadPictures(capture.workspaceId, id); }, [capture, notes]);
+  // Afresh: a copy cached before an edit in another window would not be what the preview's digest covers.
+  useEffect(() => { if (capture && notes) reloadPictures(capture.workspaceId, notes); }, [capture, notes]);
   // null until every note's pictures came: Send waits for them.
   const pictures = notes ? (notes.every((id) => known[id]) ? notes.flatMap((id) => { const src = known[id]?.drawing ?? known[id]?.picture; return src ? [src] : []; }) : null) : undefined;
   const update = useCallback((owner: unknown, next: Partial<SendState>) => setSend((now) => (now.capture === owner ? { ...now, state: { ...now.state, ...next } } : now)), []);

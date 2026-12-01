@@ -31,6 +31,9 @@ pub(super) struct Design {
     ending: bool,
     /// The latest request's number (from [`Browsers::requests`]), so an answer to an older one is known.
     count: u64,
+    /// The document the hovered or pressed element came from: details and the picture ask in it, so a ref of an earlier
+    /// document answers `navigated` rather than another document's element.
+    doc: Value,
 }
 
 /// A pointer event over a picking page, in window points.
@@ -218,7 +221,9 @@ impl Browsers {
             let request = format!("{REQUEST}details\n{}", design.count);
             view.evaluate(
                 &request,
-                &picker_script(&json!({ "verb": "details", "element": element })),
+                &picker_script(
+                    &json!({ "verb": "details", "element": element, "doc": design.doc }),
+                ),
             );
         }
     }
@@ -266,9 +271,12 @@ impl Browsers {
             }
             return Some(Picked { element, picture });
         }
-        let element = result
-            .ok()
-            .filter(|answer| answer["ok"] == json!(true))
+        let answer = result.ok().filter(|answer| answer["ok"] == json!(true));
+        let doc = answer
+            .as_ref()
+            .map_or(Value::Null, |answer| answer["doc"].clone());
+        let element = answer
+            .as_ref()
             .map(|answer| answer["element"].clone())
             .filter(Value::is_object);
         let hovered = |element: &Value| {
@@ -289,6 +297,7 @@ impl Browsers {
                     return None;
                 }
                 design.hover = element.as_ref().and_then(hovered);
+                design.doc = doc;
                 let (bounds, waiting) = (
                     design.hover.as_ref().map(|(_, b)| *b),
                     design.waiting.take(),
@@ -312,6 +321,7 @@ impl Browsers {
             "press" => {
                 let element = element.filter(|_| design.picking)?;
                 let picked = element["ref"].as_str()?.to_string();
+                design.doc = doc;
                 self.ask_details(key, &picked);
                 None
             }
@@ -320,7 +330,13 @@ impl Browsers {
                     return None;
                 }
                 design.awaiting = None;
-                let element = element?;
+                // The address and title the details came with: the page's own, even just after a redirect.
+                let mut element = element?;
+                for name in ["url", "title"] {
+                    if let Some(value) = answer.as_ref().filter(|a| a[name].is_string()) {
+                        element[name] = value[name].clone();
+                    }
+                }
                 self.design_pick(key, false);
                 let page = self.pages.get_mut(key)?;
                 let (visible, zoom) = (page.visible, page.zoom.unwrap_or(1.0));
@@ -337,7 +353,9 @@ impl Browsers {
                 design.count = self.requests;
                 design.awaiting = Some(design.count);
                 let request = format!("{REQUEST}picture\n{}", design.count);
-                let script = picker_script(&json!({ "verb": "box", "element": element["ref"] }));
+                let script = picker_script(
+                    &json!({ "verb": "box", "element": element["ref"], "doc": design.doc }),
+                );
                 view.picture(&request, &script, zoom);
                 design.pending = Some(element);
                 None
@@ -418,6 +436,18 @@ mod tests {
 
     fn details(secret: bool) -> Value {
         json!({ "ref": "e1", "tag": "button", "name": "Save", "box": [1, 2, 3, 4], "secret": secret })
+    }
+
+    #[test]
+    fn a_pick_keeps_the_address_its_details_came_with() {
+        let (mut b, calls) = picking(1.0);
+        let asked = press(&mut b, &calls, (20., 30.)).unwrap();
+        let answer = json!({ "ok": true, "doc": "d2", "url": "https://b.test/after", "title": "After", "element": details(true) });
+        let picked = b
+            .design_answer("a", &asked, Ok(answer))
+            .expect("a secret field is picked without a picture");
+        assert_eq!(picked.element["url"], "https://b.test/after");
+        assert_eq!(picked.element["title"], "After");
     }
 
     #[test]

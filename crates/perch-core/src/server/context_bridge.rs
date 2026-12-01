@@ -508,6 +508,10 @@ mod tests {
             0,
             "a note edited after its send began is not marked sent"
         );
+        let before_send = prepare(&app, &workspace.id, &source, "")
+            .await
+            .unwrap()
+            .digest;
         super::super::browser_notes::mark_sent(
             &app,
             &workspace.id,
@@ -515,6 +519,14 @@ mod tests {
             i64::MAX,
         );
         assert_eq!(listed(&app, &identity).await, 1, "a sent note is listed");
+        assert_eq!(
+            prepare(&app, &workspace.id, &source, "")
+                .await
+                .unwrap()
+                .digest,
+            before_send,
+            "a replay of the send still matches its preview, so its operation id answers it"
+        );
         let mut later = save("still cut off", vec![]);
         later.id = Some(first.clone());
         save_note(&app, &pictures, &workspace.id, later)
@@ -522,8 +534,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             listed(&app, &identity).await,
-            1,
-            "an edit keeps the note sent"
+            0,
+            "an edit after a send is the person's again until sent or shared"
         );
         // A picture over the limit leaves a note without one.
         let mut huge = save("big", vec![]);
