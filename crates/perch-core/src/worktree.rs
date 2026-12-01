@@ -951,15 +951,15 @@ pub async fn discard_create(plan: &CreatePlan) {
             tracing::warn!(target = %plan.target, %err, "discard: worktree remove failed");
         }
     }
+    // A cancel inside git's own setup leaves this create's entry locked "initializing" with no `.git` in the
+    // checkout yet: `remove` above refuses it and `prune` below skips a locked entry. Unlocked, it is pruned
+    // with the rest, whether or not the folder was there before. Not locked: git refuses, which is fine.
+    let _ = run_git(
+        &["-C", &plan.primary, "worktree", "unlock", &plan.target],
+        GIT_QUICK_TIMEOUT,
+    )
+    .await;
     if !plan.target_existed && target.exists() {
-        // A cancel inside git's own setup leaves this create's entry locked "initializing" with no `.git` in the
-        // checkout yet: `remove` above refuses it and `prune` below skips a locked entry. Unlocked while its
-        // folder still names it, it is pruned with the rest. Not locked: git refuses, which is fine.
-        let _ = run_git(
-            &["-C", &plan.primary, "worktree", "unlock", &plan.target],
-            GIT_QUICK_TIMEOUT,
-        )
-        .await;
         if let Err(err) = tokio::fs::remove_dir_all(target).await {
             tracing::warn!(target = %plan.target, %err, "discard: could not delete checkout");
         }
@@ -1786,6 +1786,28 @@ prunable stale
         assert!(!target.exists());
         assert!(!branch_exists(&repo, "slow"));
         assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn discard_prunes_a_half_made_entry_in_a_folder_that_was_there() {
+        let (root, repo) = repo("half");
+        let target = root.join("empty");
+        std::fs::create_dir_all(&target).unwrap();
+        let plan = prepare_create(&req(&repo, "half", true, &target))
+            .await
+            .unwrap();
+        assert!(plan.target_existed);
+        // What a cancel inside git's setup leaves: the entry registered and locked, the checkout without its `.git`.
+        git(
+            &repo,
+            &["worktree", "add", "--lock", "-b", &plan.branch, s(&target)],
+        );
+        std::fs::remove_file(target.join(".git")).unwrap();
+        discard_create(&plan).await;
+        assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
+        assert!(target.exists(), "the folder that was there stays");
+        assert!(!branch_exists(&repo, &plan.branch));
         std::fs::remove_dir_all(root).unwrap();
     }
 
