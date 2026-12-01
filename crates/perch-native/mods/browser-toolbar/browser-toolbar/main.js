@@ -30,12 +30,18 @@ const LINE = { fill: "none", stroke: "currentColor", strokeWidth: "1.3", strokeL
 const ROW = "flex h-8 shrink-0 items-center gap-2 bg-surface-0 px-[10px] text-[11px] text-subtext-0";
 const TEXT_BTN = "h-6 shrink-0 rounded-ui px-2 text-[11px] text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg disabled:opacity-50";
 const size = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
-/** A download's name as shown, without characters that reorder or hide text and with spaces run together, split so
- * only its start is ever cut: its end (the extension the system opens it by) always shows. */
+/** A download's name as shown: without characters that show nothing (format characters, the other default-ignorable
+ * ones such as U+034F, and combining marks on no letter), spaces run together, and split so only its start is ever
+ * cut: the extension after its last dot, with the dot, always shows (a longer one than 16 characters, its last 16). */
 function nameParts(name) {
-    const chars = Array.from(name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").replace(/\s+/g, " "));
+    const shown = name
+        .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+        .replace(/(?<![\p{L}\p{N}\p{M}])\p{Mn}+/gu, "")
+        .replace(/\s+/g, " ");
+    const chars = Array.from(shown);
     const dot = chars.lastIndexOf(".");
-    const tail = Math.min(Math.max(dot > 0 ? chars.length - dot : 0, 8), 16, chars.length);
+    const extension = dot > 0 ? chars.length - dot - 1 : -1;
+    const tail = extension < 0 ? 0 : extension <= 16 ? extension + 1 : 16;
     return [chars.slice(0, chars.length - tail).join(""), chars.slice(chars.length - tail).join("")];
 }
 /** How far a download is, or how it ended. */
@@ -361,7 +367,7 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
                     _jsx("ul", {
                         className: "flex min-w-0 flex-1 list-none items-center gap-2 overflow-x-auto p-0",
                         children: shelf.map((download) => (_jsxs("li", {
-                            className: "flex min-w-0 max-w-[260px] shrink items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2",
+                            className: "flex shrink-0 items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2",
                             "data-testid": "browser-download",
                             children: [
                                 (() => {
@@ -371,7 +377,7 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
                                         title: start + end,
                                         children: [
                                             _jsx("span", {
-                                                className: "min-w-0 truncate",
+                                                className: "min-w-0 max-w-[10rem] truncate",
                                                 children: start
                                             }),
                                             _jsx("span", {

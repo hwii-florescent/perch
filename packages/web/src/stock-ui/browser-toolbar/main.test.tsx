@@ -97,9 +97,28 @@ it("the shelf always shows a name's real end and marks a finished file the syste
   ];
   draw({ downloads: { items, ...shelf } });
   const ends = q("browser-download-end").map((end) => end.textContent);
-  expect(ends).toEqual([".command", ".command", "le-3.zip"]);
+  expect(ends).toEqual([".command", ".command", ".zip"]);
   expect(q("browser-download")[1]!.textContent).not.toContain("\u202E");
   expect(q("browser-download-unchecked").map((mark) => mark.closest("[data-testid=browser-download]")!.textContent)).toEqual([
     "Invoice.pdf .command50 BNot quarantined",
   ]);
+  // Every item keeps its own width (the row scrolls): only a name's start is ever cut.
+  expect(q("browser-download").every((chip) => chip.className.includes("shrink-0"))).toBe(true);
+});
+
+it("a name's whole extension shows, up to 16 characters, and nothing invisible takes its place", () => {
+  const shelf = { onCancel: () => {}, onReveal: () => {}, onClear: () => {} };
+  const items = [
+    download(1, "done", { name: `notes.${"x".repeat(13)}cmd` }),
+    download(2, "done", { name: `a.${"y".repeat(30)}` }),
+    download(3, "done", { name: "report\u034F\u200B\u3164 \u0301.pdf\u2066" }),
+    download(4, "done", { name: "re\u0301sume\u0301.pdf" }),
+    download(5, "done", { name: ".profile" }),
+  ];
+  draw({ downloads: { items, ...shelf } });
+  const ends = q("browser-download-end").map((end) => end.textContent);
+  expect(ends).toEqual([`.${"x".repeat(13)}cmd`, "y".repeat(16), ".pdf", ".pdf", ""]);
+  const names = q("browser-download").map((chip) => chip.querySelector("[title]")!.getAttribute("title"));
+  expect(names[2]).toBe("report .pdf");
+  expect(names[3]).toBe("re\u0301sume\u0301.pdf");
 });

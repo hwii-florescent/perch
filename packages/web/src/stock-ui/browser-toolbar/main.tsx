@@ -31,12 +31,18 @@ const TEXT_BTN = "h-6 shrink-0 rounded-ui px-2 text-[11px] text-fg focus-visible
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
 
-/** A download's name as shown, without characters that reorder or hide text and with spaces run together, split so
- * only its start is ever cut: its end (the extension the system opens it by) always shows. */
+/** A download's name as shown: without characters that show nothing (format characters, the other default-ignorable
+ * ones such as U+034F, and combining marks on no letter), spaces run together, and split so only its start is ever
+ * cut: the extension after its last dot, with the dot, always shows (a longer one than 16 characters, its last 16). */
 function nameParts(name: string): [string, string] {
-  const chars = Array.from(name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").replace(/\s+/g, " "));
+  const shown = name
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .replace(/(?<![\p{L}\p{N}\p{M}])\p{Mn}+/gu, "")
+    .replace(/\s+/g, " ");
+  const chars = Array.from(shown);
   const dot = chars.lastIndexOf(".");
-  const tail = Math.min(Math.max(dot > 0 ? chars.length - dot : 0, 8), 16, chars.length);
+  const extension = dot > 0 ? chars.length - dot - 1 : -1;
+  const tail = extension < 0 ? 0 : extension <= 16 ? extension + 1 : 16;
   return [chars.slice(0, chars.length - tail).join(""), chars.slice(chars.length - tail).join("")];
 }
 
@@ -181,12 +187,12 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
       <div className={ROW} role="region" aria-label="Downloads" data-testid="browser-downloads">
         <ul className="flex min-w-0 flex-1 list-none items-center gap-2 overflow-x-auto p-0">
           {shelf.map((download) => (
-            <li key={download.id} className="flex min-w-0 max-w-[260px] shrink items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2" data-testid="browser-download">
+            <li key={download.id} className="flex shrink-0 items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2" data-testid="browser-download">
               {(() => {
                 const [start, end] = nameParts(download.name);
                 return (
                   <span className="flex min-w-0 whitespace-pre text-fg" title={start + end}>
-                    <span className="min-w-0 truncate">{start}</span>
+                    <span className="min-w-0 max-w-[10rem] truncate">{start}</span>
                     <span className="shrink-0" data-testid="browser-download-end">{end}</span>
                   </span>
                 );
