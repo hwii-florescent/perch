@@ -38,8 +38,14 @@
 # growth over its idle state to the real app's idle footprint as an estimate. Needs playwright-core
 # (PW_DIR, default e2e/) and, for a browser build installed elsewhere, WEBKIT_RUN (its launcher).
 #
-# Env: SETTLE (10) SAMPLES (3) SAMPLE_GAP (2) BUSY_SECONDS (45) WINDOW (1280x800) PW_DIR WEBKIT_RUN
-# KEEP=1 keeps the scratch directory and logs.
+# Each native state also records the core's and the daemon's footprint at the same moments as the
+# client's, and the CPU seconds (`ps -o time`) of client, core and daemon over CPU_SECONDS from the
+# first sample. WORKLOAD=peers gives the shells scripts/bench-peers.sh's workload instead of the colour
+# frames: in b and c every shown shell repeats `date; ls -la /usr/bin | head -40; sleep 0.2`, and d's
+# shell runs `top -s 1`, for as long as the state is measured.
+#
+# Env: SETTLE (10) SAMPLES (3) SAMPLE_GAP (2) CPU_SECONDS (the sampling span) BUSY_SECONDS (45)
+# WINDOW (1280x800) WORKLOAD (colour|peers) PW_DIR WEBKIT_RUN. KEEP=1 keeps the scratch directory and logs.
 
 set -u -o pipefail
 
@@ -49,7 +55,9 @@ SETTLE=${SETTLE:-10}
 SAMPLES=${SAMPLES:-3}
 SAMPLE_GAP=${SAMPLE_GAP:-2}
 BUSY_SECONDS=${BUSY_SECONDS:-45}
+CPU_SECONDS=${CPU_SECONDS:-$(( (SAMPLES - 1) * SAMPLE_GAP ))}
 WINDOW=${WINDOW:-1280x800}
+WORKLOAD=${WORKLOAD:-colour}
 APPS=tauri,native
 STATES=a,b,c,d
 BUILD=0
@@ -61,7 +69,7 @@ while [ $# -gt 0 ]; do
     --apps) APPS=$2; shift ;;
     --states) STATES=$2; shift ;;
     --offscreen) OFFSCREEN=1 ;;
-    -h | --help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^$/p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -278,8 +286,10 @@ new_app_dir() { # name -> a private state directory with the shell driver in pla
   cat > "$dir/home/measure/driver.sh" <<DRIVER
 #!/bin/bash
 # What a measured shell shows: a static colour screen, then it waits for its busy flag and then
-# redraws a full-screen 256-colour frame about every 50 ms for BUSY_SECONDS.
+# redraws a full-screen 256-colour frame about every 50 ms for BUSY_SECONDS. With WORKLOAD=peers it
+# runs the benchmark's workload instead (top in state d's shell, ticket 2), until the flag is removed.
 FLAGS="\$HOME/measure/flags"
+WORKLOAD=$WORKLOAD
 n=1
 until mkdir "\$FLAGS/ticket-\$n" 2>/dev/null; do n=\$((n+1)); done
 printf '\033[2J\033[H\033[1mperch measure shell %s\033[0m\n' "\$n"
@@ -305,9 +315,21 @@ busy() {
   done
   printf '\033[?1049l\033[?25h\033[0m'
 }
+work() {
+  if [ "\$n" = 2 ]; then
+    top -s 1 < /dev/tty > /dev/tty 2>&1 &
+    local t=\$!
+    while [ -f "\$FLAGS/busy-\$n" ]; do sleep 0.2; done
+    kill \$t 2> /dev/null; wait \$t 2> /dev/null
+  else
+    while [ -f "\$FLAGS/busy-\$n" ]; do date; ls -la /usr/bin | head -40; sleep 0.2; done
+  fi
+}
 touch "\$FLAGS/started-\$n"
 while :; do
-  if [ -f "\$FLAGS/busy-\$n" ]; then rm -f "\$FLAGS/busy-\$n"; busy; fi
+  if [ -f "\$FLAGS/busy-\$n" ]; then
+    if [ "\$WORKLOAD" = peers ]; then work; else rm -f "\$FLAGS/busy-\$n"; busy; fi
+  fi
   sleep 0.2
 done
 DRIVER
@@ -400,9 +422,66 @@ sample_state() { # label dir app_pid helpers... -> median MB; prints samples to 
   median $list
 }
 
+cpu_s() { # pids (comma or space separated) -> their CPU time, user plus system, in seconds
+  ps -o time= -p "$(echo $* | tr ' ' ',')" 2> /dev/null \
+    | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; t += s } END { printf "%.2f\n", t }'
+}
+
+sample_groups() { # label app state name=pid,pid... -> median MB of the first group
+  # Settles, then samples every group at the same moments. Records each later group's median as
+  # "app-name state", and every group's CPU seconds over CPU_SECONDS from the first sample as
+  # "cpu-app[-name] state".
+  local label=$1 app=$2 state=$3 g i t0 elapsed name rec cpu
+  shift 3
+  sleep "$SETTLE"
+  t0=$(date +%s)
+  for g in "$@"; do cpu_s "${g#*=}" > "$SCRATCH/cpu0.${g%%=*}"; : > "$SCRATCH/mb.${g%%=*}"; done
+  for i in $(seq 1 "$SAMPLES"); do
+    for g in "$@"; do
+      # shellcheck disable=SC2046
+      footprint_mb $(echo "${g#*=}" | tr ',' ' ') >> "$SCRATCH/mb.${g%%=*}" || return 1
+    done
+    [ "$i" -lt "$SAMPLES" ] && sleep "$SAMPLE_GAP"
+  done
+  elapsed=$(( $(date +%s) - t0 ))
+  [ "$elapsed" -lt "$CPU_SECONDS" ] && sleep $(( CPU_SECONDS - elapsed ))
+  elapsed=$(( $(date +%s) - t0 ))
+  for g in "$@"; do
+    name=${g%%=*}
+    rec=$app; [ "$g" = "$1" ] || rec="$app-$name"
+    cpu=$(awk -v a="$(cpu_s "${g#*=}")" -v b="$(cat "$SCRATCH/cpu0.$name")" 'BEGIN { printf "%.2f", a - b }')
+    log "  $label $name samples: $(tr '\n' ' ' < "$SCRATCH/mb.$name")MB; CPU $cpu s over $elapsed s"
+    # shellcheck disable=SC2046
+    [ "$g" = "$1" ] || record "$rec" "$state" "$(median $(cat "$SCRATCH/mb.$name"))"
+    record "cpu-$rec" "$state" "$cpu"
+  done
+  # shellcheck disable=SC2046
+  breakdown $(echo "${1#*=}" | tr ',' ' ')
+  # shellcheck disable=SC2046
+  median $(cat "$SCRATCH/mb.${1%%=*}")
+}
+
 # ---- one app, one state ----------------------------------------------------------------------
 
 busy_on() { touch "$1/home/measure/flags/busy-$2"; }
+
+last_ticket() { ls "$1/home/measure/flags" | sed -n 's/^started-//p' | sort -n | tail -1; }
+
+start_work() { # state dir first_new_ticket -> the workload of the shells the state shows
+  if [ "$WORKLOAD" != peers ]; then
+    [ "$1" = d ] && busy_on "$2" 2
+    return 0
+  fi
+  local t
+  case "$1" in
+    b) busy_on "$2" 1 ;;
+    c) busy_on "$2" 1
+       for t in $(seq "$3" $(( $3 + 2 ))); do
+         wait_for "split shell $t" 20 test -e "$2/home/measure/flags/started-$t" && busy_on "$2" "$t"
+       done ;;
+    d) busy_on "$2" 2 ;;
+  esac
+}
 
 native_script() { # state dir -> the script for the native client
   local state=$1 dir=$2
@@ -423,8 +502,9 @@ native_label() { [ "$1" = offscreen ] && echo native-offscreen || echo "native-h
 
 run_native() { # state dir hidden(0|1|offscreen) -> median MB
   local state=$1 dir=$2 hidden=$3
-  local envs script log_file pid before after known helpers="" content="" h
+  local envs script log_file pid before after known helpers="" content="" h first_new
   envs=$(run_env "$dir"); script=$(native_script "$state" "$dir")
+  first_new=$(( $(last_ticket "$dir") + 1 ))
   known=$(webkit_pids | tr '\n' ' ')
   log_file=$dir/logs/native-$state-hidden$hidden.log
   before=$(front_name)
@@ -454,9 +534,11 @@ run_native() { # state dir hidden(0|1|offscreen) -> median MB
   after=$(front_name)
   echo "$(date +%T) native $state hidden=$hidden launch: before=[$before] after=[$after]" >> "$FRONT_LOG"
   [ -e "$SCRATCH/front-stolen" ] && die "the native client took the frontmost app"
-  [ "$state" = d ] && busy_on "$dir" 2
+  start_work "$state" "$dir" "$first_new"
   local mb
-  mb=$(sample_state "native $state hidden=$hidden" "$pid $helpers") || return 1
+  mb=$(sample_groups "native $state hidden=$hidden" "$(native_label "$hidden")" "$state" \
+    "client=$(echo $pid $helpers | tr ' ' ',')" "core=$CORE_NATIVE" "daemon=$(cat "$dir/daemon/daemon-v1.pid")") || return 1
+  rm -f "$dir"/home/measure/flags/busy-*
   [ "$hidden" = 0 ] && { echo "native $state windows:" >&2; window_report "$pid" >&2; }
   stop_pid "$pid" || die "native client $pid would not stop"
   echo "$mb"
@@ -626,7 +708,7 @@ fi
 
 # ---- table -----------------------------------------------------------------------------------
 
-python3 -I - "$RESULTS" <<'PY'
+python3 -I - "$RESULTS" "$CPU_SECONDS" <<'PY'
 import sys
 rows = {}
 for line in open(sys.argv[1]):
@@ -662,6 +744,18 @@ print("GPU, Networking). Tauri est. = Tauri app idle + (WebKit page - WebKit pag
 print("native+core adds the headless core it needs. est.-nat+core is Tauri est. minus native shown plus core.")
 if core is not None:
     print(f"Headless core {core:.1f} MB and daemon {rows.get(('daemon', 'x'), 0.0):.1f} MB (native run, two idle sessions).")
+for label, app in (("window shown", "native-hidden0"), ("window hidden", "native-hidden1"), ("offscreen", "native-offscreen")):
+    states = [s for s in "abdtefghc" if (app + "-core", s) in rows]
+    if not states:
+        continue
+    print()
+    print(f"Native client, core and perchd per state ({label}): footprint MB (median), CPU seconds over {sys.argv[2]} s")
+    print(f"{'state':22}{'client':>9}{'core':>9}{'perchd':>9}{'sum':>9}{'cpu cli':>9}{'cpu core':>9}{'cpu d':>9}{'cpu sum':>9}")
+    for s in states:
+        mb = [rows[(a, s)] for a in (app, app + "-core", app + "-daemon")]
+        cpu = [rows[("cpu-" + a, s)] for a in (app, app + "-core", app + "-daemon")]
+        cells = mb + [sum(mb)] + cpu + [sum(cpu)]
+        print(f"{names.get(s, s):22}" + "".join(f"{v:9.1f}" if i < 4 else f"{v:9.2f}" for i, v in enumerate(cells)))
 PY
 echo
 echo "frontmost app log:"; sed 's/^/  /' "$FRONT_LOG"

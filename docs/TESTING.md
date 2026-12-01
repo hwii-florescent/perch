@@ -526,7 +526,13 @@ three failures for the same reason.
   add `--offscreen`, which measures `examples/measure_offscreen` (the same workspace, mods, core connection and
   script, presented every 16 ms by GPUI's headless Metal renderer). Its idle footprint holds GPU targets a
   hidden window does not, so only its growth over idle is judged; browser panes (`g`, `h`), the shown window
-  and the Tauri app still need the display awake.
+  and the Tauri app still need the display awake. Each native state also records the core's and perchd's
+  footprint and the CPU seconds of all three; `WORKLOAD=peers` gives the shells the peers benchmark's workload.
+- `scripts/bench-peers.sh` measures the Electron peers installed in `/Applications` (Orca, T3 Code, Paradev,
+  Emdash) in the same states, workload and timing, each on a scratch profile, and `--perch` runs
+  `measure-native-memory.sh` with `WORKLOAD=peers` beside them. It launches the real apps with `open -g`, and
+  T3 Code, Paradev and Emdash activate themselves, so it first waits until keyboard and mouse have been idle for
+  20 s. Read its header before running it; publishable numbers need the console unlocked and the display awake.
 - Timing budgets run strict in release: `PERCH_BUDGET_STRICT=1 cargo test --release -p perch-native --test
   editor_engine` (and every other timing test that names the variable in its header) fails at the budgets
   themselves rather than at twice them, the default for noisy machines; each test prints its numbers under its
