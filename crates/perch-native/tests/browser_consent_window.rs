@@ -191,23 +191,24 @@ fn main() {
     rig.hear(json!({"type": "agent.consent.closed", "requestId": "c1", "outcome": "allowed"}));
     assert!(rig.record("consent-allow").is_none(), "a closed card goes");
 
-    // From the keyboard: the commands answer the card on screen. What a mod's screen or notification reaches
-    // (`run_command`) answers nothing.
+    // No key answers a card (DECISIONS 2026-12-01): not the person's, nor what a mod's screen or notification reaches
+    // (`run_command`). Its own Not now does.
     rig.hear(card("c2"));
-    assert!(rig
-        .ws(|ws, window, cx| ws.run_command("agent.consent.allow", None, window, cx))
-        .is_err());
-    assert!(rig.sent().is_empty(), "a mod's path answers nothing");
-    rig.ws(|ws, window, cx| ws.run_key("agent.consent.notNow", None, window, cx))
-        .unwrap();
+    for name in ["agent.consent.allow", "agent.consent.notNow"] {
+        assert!(rig
+            .ws(|ws, window, cx| ws.run_key(name, None, window, cx))
+            .is_err());
+        assert!(rig
+            .ws(|ws, window, cx| ws.run_command(name, None, window, cx))
+            .is_err());
+    }
+    assert!(rig.sent().is_empty(), "no key answers a card");
+    rig.click("consent-not-now");
     assert_eq!(
         rig.sent(),
         vec![json!({"type": "agent.consent.answer", "requestId": "c2", "answer": "not_now"})]
     );
     rig.hear(json!({"type": "agent.consent.closed", "requestId": "c2", "outcome": "not_now"}));
-    assert!(rig
-        .ws(|ws, window, cx| ws.run_key("agent.consent.allow", None, window, cx))
-        .is_err());
 
     // A page this run may use shows the agent bar; Stop ends the run's grants.
     rig.ws(|ws, window, cx| {

@@ -3255,8 +3255,8 @@ impl Workspace {
             .unwrap_or_else(|| "New session".into())
     }
 
-    /// The command of a key the person pressed: also the answer to an agent's card (`agent.consent.*`), which nothing
-    /// else gives. `run_command` is reached from mods' screens and notifications, so it refuses those.
+    /// The command of a key the person pressed: also Stop on agents' bars (`agent.consent.stop`), which nothing else
+    /// gives. `run_command` is reached from mods' screens and notifications, so it refuses every `agent.consent.*`.
     pub fn run_key(
         &mut self,
         name: &str,

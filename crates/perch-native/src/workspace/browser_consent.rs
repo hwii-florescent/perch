@@ -2,9 +2,9 @@
 //! question waits on, and each page's agent bar with Stop. The window draws both itself, never a mod's screen (as the
 //! Run question, `run_ask.rs`): a screen any mod could clone must not be able to answer for the person. Both sit in
 //! the layout's flow (the card at the foot of the main area, the bar above its page), so no native page view ever
-//! covers them, and neither takes the keyboard: a click answers, and the shortcuts `agent.consent.allow`,
-//! `agent.consent.notNow` and `agent.consent.stop` (keys the person binds) reach them from the keyboard; no mod may
-//! run them. Each button names what it does for VoiceOver.
+//! covers them, and neither takes the keyboard. Only the card's own buttons answer a card; Stop is also the person's
+//! own key, `agent.consent.stop` (DECISIONS 2026-12-01), which no mod may run. Each button names what it does for
+//! VoiceOver.
 //!
 //! The core decides everything: this keeps the cards and grants it broadcast, sends the person's answer, and draws.
 
@@ -226,43 +226,28 @@ impl Workspace {
         }
     }
 
-    /// `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop` (every grant of every run).
+    /// `agent.consent.stop`, the person's own key: every grant of every run ends.
     pub(super) fn consent_command(
         &mut self,
         name: &str,
         cx: &mut Context<Self>,
     ) -> Option<Result<(), String>> {
-        let allow = match name {
-            "agent.consent.allow" => true,
-            "agent.consent.notNow" => false,
-            "agent.consent.stop" => {
-                // Grants and cards come only from a core that speaks `agent.consent.v1`: with none, nothing to stop.
-                if self.consent.grants.is_empty() && self.consent.cards.is_empty() {
-                    return Some(Err("No agent may use pages now.".into()));
-                }
-                let every: Vec<String> = self
-                    .consent
-                    .grants
-                    .iter()
-                    .map(|g| g.session_id.clone())
-                    .collect();
-                self.consent.stopped.extend(every);
-                self.send_to_core(crate::client::consent_revoke_frame(None), cx);
-                return Some(Ok(()));
-            }
-            _ => return None,
-        };
-        let card = self
+        if name != "agent.consent.stop" {
+            return None;
+        }
+        // Grants and cards come only from a core that speaks `agent.consent.v1`: with none, nothing to stop.
+        if self.consent.grants.is_empty() && self.consent.cards.is_empty() {
+            return Some(Err("No agent may use pages now.".into()));
+        }
+        let every: Vec<String> = self
             .consent
-            .shown(now_ms())
-            .map(|card| card.request_id.clone());
-        Some(match card {
-            Some(id) => {
-                self.answer_consent(&id, allow, cx);
-                Ok(())
-            }
-            None => Err("No agent is waiting on you.".into()),
-        })
+            .grants
+            .iter()
+            .map(|g| g.session_id.clone())
+            .collect();
+        self.consent.stopped.extend(every);
+        self.send_to_core(crate::client::consent_revoke_frame(None), cx);
+        Some(Ok(()))
     }
 
     /// The card at the foot of the main area while an agent waits on the person.
