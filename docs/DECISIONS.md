@@ -71,8 +71,8 @@ The owner approved every recommendation in the lead's 2026-12-01 summary.
   written is refused). Neither client fetches what an SVG
   names: the web draws the copy as an `<img>` behind the workspace-file sandbox headers, and the native client draws
   SVG with usvg set to read no file or URL (`files::media::sealed_svg`, also used by the Files viewer), one picture
-  at a time, off the UI thread, at display size. GPUI's own SVG renderer keeps usvg's default, which reads local files
-  an SVG names; sealing it there needs a `PERCH:` patch the owner has not approved. Only a person's token reads a
+  at a time, off the UI thread, at display size. GPUI's own SVG renderer is sealed the same way by a `PERCH:` patch
+  (approved 2026-12-01). Only a person's token reads a
   visual; an agent's token shows one only into its own session.
 - **Defaults for the plan's open questions.**
   - Placement: after the block that was live when the picture was shown (the running Run, else the last block). The

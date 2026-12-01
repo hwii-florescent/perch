@@ -177,11 +177,10 @@ fn svg_has_size(bytes: &[u8]) -> bool {
     has("width") && has("height")
 }
 
-/// `bytes` parsed as an SVG that reads nothing outside itself. usvg's default resolver opens any local file an
-/// `<image href>` names (and GPUI's renderer keeps that default), which an SVG from a repository or an agent must not
-/// make Perch do: here a file or URL it names draws nothing, and only inline PNG, JPEG, GIF and WebP (`data:`) draw.
-/// System fonts are loaded the first time an SVG has text. One whose pictures would decode to more than
-/// [`MAX_SVG_PICTURE_PIXELS`] is refused.
+/// `bytes` parsed as an SVG that reads nothing outside itself, with GPUI's own sealing (`gpui::sealed_image_href_resolver`,
+/// which GPUI's renderer uses too): a file or URL it names draws nothing, and only inline PNG, JPEG, GIF and WebP
+/// (`data:`) draw. System fonts are loaded the first time an SVG has text. One whose pictures would decode to more
+/// than `gpui::MAX_SVG_PICTURE_PIXELS` is refused.
 pub fn sealed_svg(bytes: &[u8]) -> anyhow::Result<usvg::Tree> {
     static SYSTEM_FONTS: std::sync::LazyLock<Arc<usvg::fontdb::Database>> =
         std::sync::LazyLock::new(|| {
@@ -191,16 +190,7 @@ pub fn sealed_svg(bytes: &[u8]) -> anyhow::Result<usvg::Tree> {
         });
     let select = usvg::FontResolver::default_font_selector();
     let options = usvg::Options {
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|mime, data, _| match mime {
-                "image/png" => Some(usvg::ImageKind::PNG(data)),
-                "image/jpeg" | "image/jpg" => Some(usvg::ImageKind::JPEG(data)),
-                "image/gif" => Some(usvg::ImageKind::GIF(data)),
-                "image/webp" => Some(usvg::ImageKind::WEBP(data)),
-                _ => None,
-            }),
-            resolve_string: Box::new(|_, _| None),
-        },
+        image_href_resolver: gpui::sealed_image_href_resolver(),
         font_resolver: usvg::FontResolver {
             select_font: Box::new(move |font, fonts| {
                 if fonts.is_empty() {
@@ -214,43 +204,10 @@ pub fn sealed_svg(bytes: &[u8]) -> anyhow::Result<usvg::Tree> {
     };
     let tree = usvg::Tree::from_data(bytes, &options)?;
     anyhow::ensure!(
-        picture_pixels(tree.root()) <= MAX_SVG_PICTURE_PIXELS,
+        gpui::svg_pictures_fit(&tree),
         "the pictures in this SVG are too large to draw"
     );
     Ok(tree)
-}
-
-/// The most pixels the pictures in one SVG may decode to, together: resvg decodes each at full size each time it is
-/// drawn, and a few bytes of PNG or WebP can claim a huge canvas.
-const MAX_SVG_PICTURE_PIXELS: u64 = 4096 * 4096;
-
-/// The pixels the pictures drawn in `group` decode to, each use of one counted (`<use>` copies it), including those in
-/// patterns, masks, clip paths and filters; one whose size cannot be read counts as too many.
-fn picture_pixels(group: &usvg::Group) -> u64 {
-    let mut total = 0u64;
-    for node in group.children() {
-        let own = match node {
-            usvg::Node::Group(group) => picture_pixels(group),
-            usvg::Node::Image(picture) => match picture.kind() {
-                usvg::ImageKind::PNG(data)
-                | usvg::ImageKind::JPEG(data)
-                | usvg::ImageKind::GIF(data)
-                | usvg::ImageKind::WEBP(data) => {
-                    image::ImageReader::new(std::io::Cursor::new(&data[..]))
-                        .with_guessed_format()
-                        .ok()
-                        .and_then(|reader| reader.into_dimensions().ok())
-                        .map_or(u64::MAX, |(w, h)| w as u64 * h as u64)
-                }
-                // A nested SVG's own pictures are its subroot's, below.
-                usvg::ImageKind::SVG(_) => 0,
-            },
-            _ => 0,
-        };
-        total = total.saturating_add(own);
-        node.subroots(|root| total = total.saturating_add(picture_pixels(root)));
-    }
-    total
 }
 
 /// `tree` drawn at `scale` times its size (its longest side at most 8192 pixels, GPUI's own cap), as GPUI's
@@ -756,6 +713,69 @@ mod tests {
                 .natural,
             None
         );
+    }
+
+    #[test]
+    fn gpuis_own_renderer_draws_no_file_an_svg_names() {
+        // GPUI's renderer (mod icons, text views, `img`) parses with its own options, not `sealed_svg`'s: the
+        // `PERCH:` patch in `vendor/gpui-pre/src/svg_renderer.rs` must keep it from opening a file an SVG names.
+        let dir = std::env::temp_dir().join(format!("perch-gpui-svg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let red = dir.join("red.png");
+        std::fs::write(&red, png(4, 4)).unwrap();
+        let inline = format!(
+            "data:image/png;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png(4, 4))
+        );
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let centre = |href: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8"><image href="{href}" width="8" height="8"/><image xlink:href="{href}" width="8" height="8"/></svg>"#
+            );
+            let image = renderer.render_single_frame(svg.as_bytes(), 1.0).ok()?;
+            let (w, h) = (
+                image.size(0).width.0 as usize,
+                image.size(0).height.0 as usize,
+            );
+            let at = (h / 2 * w + w / 2) * 4;
+            Some(image.as_bytes(0)?[at..at + 4].to_vec())
+        };
+        // usvg's default resolver reads an absolute path, or a relative one from the working directory.
+        // Into the ignored target/ (the working directory is the crate's), so a failed run leaves nothing in the tree.
+        let relative = format!("../../target/perch-gpui-svg-{}.png", std::process::id());
+        std::fs::write(&relative, png(4, 4)).unwrap();
+        let read = [red.to_string_lossy().into_owned(), relative.clone()].map(|href| centre(&href));
+        let drawn = centre(&inline);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&relative);
+        assert_eq!(
+            read,
+            [Some(vec![0, 0, 0, 0]), Some(vec![0, 0, 0, 0])],
+            "a local file must not be read"
+        );
+        assert_eq!(
+            drawn,
+            Some(vec![0, 0, 255, 255]),
+            "an inline picture draws (BGRA red)"
+        );
+        // Pictures that would decode to too many pixels are refused by GPUI's renderer as well.
+        let tile = format!(
+            "data:image/png;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png(64, 64))
+        );
+        let tiled = |uses: usize| {
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><image id="t" href="{tile}" width="8" height="8"/></defs>{}</svg>"##,
+                r##"<use href="#t"/>"##.repeat(uses)
+            )
+        };
+        assert!(renderer
+            .render_single_frame(tiled(4).as_bytes(), 1.0)
+            .is_ok());
+        assert!(matches!(
+            renderer.render_single_frame(tiled(5000).as_bytes(), 1.0),
+            Err(usvg::Error::InvalidSize)
+        ));
     }
 
     #[test]
