@@ -7,7 +7,7 @@
 //! them as remote: the device token (cookie) is still checked exactly as it is
 //! for a phone on Wi-Fi, and `/pair` is still how a phone gets one.
 //!
-//! Only the eight data routes are reachable (`ROUTES`, matched by exact path; a
+//! Only the nine data routes are reachable (`ROUTES`, matched by exact path; a
 //! mod package's files and a mod's own data (`mods/data`), but not `mods/file`,
 //! `mods/exec` or `mods/fs`); the
 //! phone's page itself comes from the relay's static assets, not from here.
@@ -525,5 +525,22 @@ mod tests {
         ] {
             assert!(!allowed(refused), "{refused:?}");
         }
+    }
+
+    /// The phone's page sends exactly these routes through the tunnel (`ROUTES` in `relay/transport.ts`): one missing
+    /// there would go to the relay's own origin, in the clear.
+    #[test]
+    fn the_phone_tunnels_the_routes_the_host_carries() {
+        let page = include_str!("../../../../packages/web/src/relay/transport.ts");
+        let set = page
+            .split("const ROUTES = new Set([")
+            .nth(1)
+            .and_then(|rest| rest.split("])").next())
+            .expect("transport.ts names its ROUTES");
+        let mut tunneled: Vec<&str> = set.split(',').map(|r| r.trim().trim_matches('"')).collect();
+        let mut carried = super::ROUTES.to_vec();
+        tunneled.sort_unstable();
+        carried.sort_unstable();
+        assert_eq!(tunneled, carried);
     }
 }
