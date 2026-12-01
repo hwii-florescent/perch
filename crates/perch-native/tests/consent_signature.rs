@@ -1,14 +1,23 @@
 //! Only this exact build of the signed Perch app answers agents' consent cards (DECISIONS 2026-12-01), against a real
-//! core in a real app bundle. The test copies itself into `Perch Probe.app`, signs the bundle ad hoc with an identifier
-//! of its own and an explicit designated requirement (that identifier alone, as a signing identity's would be), and
-//! runs the core from it, so the core reads the bundle's requirement and pins it to the bundle's cdhash as the installed
-//! app's core does. Clients speak to the consent socket (`daemon/consent.sock`) as the window's `ConsentLink` does:
+//! core in a real app bundle.
+//!
+//! The test makes a throwaway signing identity, a self-signed certificate in a keychain of its own in the scratch
+//! directory, deleted at the end. It copies itself into `Perch Probe.app` twice, as the main executable and as
+//! `perch-core`, signs both with that identity, and runs the core as that `perch-core`. So the core requires its own
+//! signer and pins the bundle's main executable as the installed app's core does.
+//!
+//! Clients speak to the consent socket (`daemon/consent.sock`) as the window's `ConsentLink` does:
 //! - the bundle's executable watches and is told the grants, and its Stop is answered;
 //! - this test's own executable, outside the bundle, is closed at once and told nothing;
-//! - the same executable in a second bundle signed the same way (same identifier, same requirement; another
-//!   `Info.plist`, so another cdhash) is closed too, so signing a binary again with Perch's identity does not pass;
+//! - the same executable in a second bundle signed the same way (same identity, same identifier; another `Info.plist`,
+//!   so another cdhash) is closed too, so signing a binary again with Perch's identity does not pass;
 //! - the bundle's executable on a connection that never watched is not answered;
 //! - the bundle's executable on the WebSocket, with the token, is told nothing: no consent goes that way.
+//!
+//! The window's own check of the listener (`listener_is_core`) passes the real core, and refuses it under another pid
+//! and refuses a socket this test listens on. Last, an agent's swap: an ad hoc binary is put in place of the bundle's
+//! main executable and `CodeResources` is removed. It is refused by the running core, and again by a core started anew
+//! from the bundle, which still requires its own signer.
 //!
 //! A signed viewer watching all along hears only its own Stop: a Stop the core took from any other would reach it.
 //! No window is created; the core and its daemon are stopped by PID (`common`).
@@ -33,27 +42,26 @@ fn main() {
         Some("__stop_only") => return client(Path::new(&args[2]), false),
         Some("__viewer") => return viewer(Path::new(&args[2])),
         Some("__ws") => return web_socket(&args[2]),
+        Some("__listener") => return listener(Path::new(&args[2]), args[3].parse().unwrap()),
         _ => {}
     }
     common::run("consent_signature", |rig| {
         let exe = std::env::current_exe().unwrap();
-        let app = bundle(&rig.scratch.join("Perch Probe.app"), &exe, "1");
-        let copy = bundle(&rig.scratch.join("Perch Probe Copy.app"), &exe, "2");
-        let (base, code) = rig.start_core_from(&app);
+        let identity = Identity::new(&rig.scratch);
+        let (app, core) = bundle(&rig.scratch.join("Perch Probe.app"), &exe, "1", &identity);
+        let (copy, _) = bundle(
+            &rig.scratch.join("Perch Probe Copy.app"),
+            &exe,
+            "2",
+            &identity,
+        );
+        let (base, code) = rig.start_core_from(&core);
         let token = sign_in(&base, &code);
         let socket = rig
             .scratch
             .join("daemon")
             .join(perch_core::agent_consent::SOCKET);
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !socket.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "no consent socket at {}",
-                socket.display()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        listening(&socket);
         let heard_as = |exe: &Path, mode: &str| {
             let to = match mode {
                 "__ws" => base.clone(),
@@ -118,15 +126,240 @@ fn main() {
             "1",
             "the viewer heard only its own Stop: none from any of the others"
         );
+
+        // The window's check of what listens at the socket.
+        let pid = rig.core_pid().unwrap();
+        let checked = |exe: &Path, socket: &Path, pid: u32| {
+            let out = Command::new(exe)
+                .arg("__listener")
+                .arg(socket)
+                .arg(pid.to_string())
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(checked(&app, &socket, pid), "ok", "the app's own core");
+        assert_eq!(
+            checked(&app, &socket, pid + 1),
+            "refused",
+            "not the core core.json names"
+        );
+        assert_eq!(
+            checked(&exe, &socket, pid),
+            "refused",
+            "a window outside a bundle can tell nothing"
+        );
+        let planted = rig.scratch.join("planted.sock");
+        let planter = std::os::unix::net::UnixListener::bind(&planted).unwrap();
+        let held = std::thread::spawn(move || planter.accept().map(|(stream, _)| stream));
+        assert_eq!(
+            checked(&app, &planted, std::process::id()),
+            "refused",
+            "a socket another program listens on"
+        );
+        drop(held.join());
+
+        // An agent's swap: an ad hoc binary as the bundle's main executable, its seal removed.
+        let swapped = std::env::temp_dir().join(format!("perch-swap-{}", std::process::id()));
+        std::fs::copy(&exe, &swapped).unwrap();
+        let signed = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--identifier", IDENTIFIER])
+            .arg(&swapped)
+            .status()
+            .unwrap();
+        assert!(signed.success());
+        std::fs::rename(&swapped, &app).unwrap();
+        std::fs::remove_file(
+            rig.scratch
+                .join("Perch Probe.app/Contents/_CodeSignature/CodeResources"),
+        )
+        .unwrap();
+        assert_eq!(
+            heard_as(&app, "__client"),
+            "0",
+            "the running core keeps the build it started with"
+        );
+        rig.stop_core().unwrap();
+        let _ = rig.start_core_from(&core);
+        listening(&socket);
+        assert_eq!(
+            heard_as(&app, "__client"),
+            "0",
+            "a core started anew from the bundle still requires its own signer"
+        );
+        drop(identity);
     });
 }
 
-/// `exe` copied into an app bundle at `bundle`, signed ad hoc with [`IDENTIFIER`] and a designated requirement of that
-/// identifier alone; `version` goes in its `Info.plist`, which the signature covers. Returns the copy's path.
-fn bundle(bundle: &Path, exe: &Path, version: &str) -> PathBuf {
+/// Wait until a core accepts on `socket` (a socket an earlier core left may still be there).
+fn listening(socket: &Path) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::os::unix::net::UnixStream::connect(socket).is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no core accepts at {}",
+            socket.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A throwaway code-signing identity: a self-signed certificate and its key in a keychain of its own, which is deleted
+/// on drop. It is never added to the user's keychain list.
+struct Identity {
+    keychain: PathBuf,
+    hash: String,
+}
+
+impl Identity {
+    fn new(dir: &Path) -> Self {
+        let dir = dir.join("identity");
+        std::fs::create_dir_all(&dir).unwrap();
+        let keychain = dir.join("probe.keychain-db");
+        let run = |program: &str, args: &[&str]| {
+            let out = Command::new(program)
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{program} {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let kc = keychain.to_str().unwrap();
+        run(
+            "/usr/bin/openssl",
+            &[
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                "key.pem",
+                "-out",
+                "cert.pem",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=Perch Consent Probe",
+                "-addext",
+                "extendedKeyUsage=critical,codeSigning",
+                "-addext",
+                "keyUsage=critical,digitalSignature",
+                "-addext",
+                "basicConstraints=critical,CA:false",
+            ],
+        );
+        run(
+            "/usr/bin/openssl",
+            &[
+                "pkcs12",
+                "-export",
+                "-inkey",
+                "key.pem",
+                "-in",
+                "cert.pem",
+                "-out",
+                "probe.p12",
+                "-passout",
+                "pass:probe",
+            ],
+        );
+        run("/usr/bin/security", &["create-keychain", "-p", "probe", kc]);
+        // From here on, a failure still deletes the keychain.
+        let mut identity = Identity {
+            keychain: keychain.clone(),
+            hash: String::new(),
+        };
+        run("/usr/bin/security", &["set-keychain-settings", kc]);
+        run("/usr/bin/security", &["unlock-keychain", "-p", "probe", kc]);
+        run(
+            "/usr/bin/security",
+            &[
+                "import",
+                "probe.p12",
+                "-k",
+                kc,
+                "-P",
+                "probe",
+                "-T",
+                "/usr/bin/codesign",
+            ],
+        );
+        run(
+            "/usr/bin/security",
+            &[
+                "set-key-partition-list",
+                "-S",
+                "apple-tool:,apple:,codesign:",
+                "-s",
+                "-k",
+                "probe",
+                kc,
+            ],
+        );
+        let listed = run(
+            "/usr/bin/security",
+            &["find-identity", "-p", "codesigning", kc],
+        );
+        let hash = listed
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("1) "))
+            .and_then(|rest| rest.split_whitespace().next())
+            .expect("the probe identity")
+            .to_string();
+        identity.hash = hash;
+        identity
+    }
+
+    fn sign(&self, path: &Path, identifier: &str) {
+        let out = Command::new("/usr/bin/codesign")
+            .args(["--force", "--keychain"])
+            .arg(&self.keychain)
+            .args(["--sign", &self.hash, "--identifier", identifier])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "codesign {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+impl Drop for Identity {
+    fn drop(&mut self) {
+        if self.keychain.exists() {
+            let _ = Command::new("/usr/bin/security")
+                .arg("delete-keychain")
+                .arg(&self.keychain)
+                .output();
+        }
+    }
+}
+
+/// The window's check of the listener at `socket`: print `ok` when it is this bundle's core, process `pid`.
+fn listener(socket: &Path, pid: u32) {
+    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    let ok = perch_native::client::listener_is_core(&stream, pid);
+    println!("{}", if ok { "ok" } else { "refused" });
+}
+
+/// `exe` copied into an app bundle at `bundle`, as its main executable and as `perch-core` beside it, both signed by
+/// `identity` (the bundle with [`IDENTIFIER`]); `version` goes in its `Info.plist`, which the signature covers.
+/// Returns the main executable's path and the core's.
+fn bundle(bundle: &Path, exe: &Path, version: &str, identity: &Identity) -> (PathBuf, PathBuf) {
     let app = bundle.join("Contents/MacOS/consent_signature");
+    let core = bundle.join("Contents/MacOS/perch-core");
     std::fs::create_dir_all(app.parent().unwrap()).unwrap();
     std::fs::copy(exe, &app).unwrap();
+    std::fs::copy(exe, &core).unwrap();
     std::fs::write(
         bundle.join("Contents/Info.plist"),
         format!(
@@ -138,14 +371,9 @@ fn bundle(bundle: &Path, exe: &Path, version: &str) -> PathBuf {
         ),
     )
     .unwrap();
-    let signed = Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-", "--identifier", IDENTIFIER])
-        .arg(format!("-r=designated => identifier \"{IDENTIFIER}\""))
-        .arg(bundle)
-        .status()
-        .unwrap();
-    assert!(signed.success(), "codesign {}", bundle.display());
-    app
+    identity.sign(&core, &format!("{IDENTIFIER}.core"));
+    identity.sign(bundle, IDENTIFIER);
+    (app, core)
 }
 
 /// Spend the core's sign-in code (`GET local-login`) for its local token, as the desktop app does.

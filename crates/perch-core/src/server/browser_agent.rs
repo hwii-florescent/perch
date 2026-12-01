@@ -52,6 +52,8 @@ struct Window {
     /// The window records its pages' console and requests and makes PDFs (`browser.capture.v1`); an older one
     /// is sent none of those commands.
     capture: bool,
+    /// The window runs only the page script it ships (`browser.own-scripts.v1`): it is sent the call, never code.
+    own_scripts: bool,
 }
 
 struct Waiting {
@@ -105,6 +107,8 @@ struct Target {
     on_screen: bool,
     out: Outbox,
     acts: bool,
+    /// The window builds the page script itself from its call (`rules::OWN_SCRIPTS_CAPABILITY`).
+    own_scripts: bool,
     /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
     session: Option<String>,
 }
@@ -188,6 +192,7 @@ impl Registry {
                     pages,
                     acts,
                     capture: has(rules::capture::CAPABILITY),
+                    own_scripts: has(rules::OWN_SCRIPTS_CAPABILITY),
                 },
             )
             .is_none();
@@ -359,6 +364,7 @@ impl Registry {
             on_screen: page.report.on_screen,
             out: window.out.clone(),
             acts: window.acts,
+            own_scripts: window.own_scripts,
             session: None,
         })
     }
@@ -390,6 +396,15 @@ impl Registry {
     ) -> Result<Value, Refusal> {
         let request_id = Uuid::new_v4().to_string();
         let (reply, answer) = oneshot::channel();
+        // A window that runs only the script it ships is sent its call, never code.
+        let (args, script) = match script {
+            Some(script) if target.own_scripts => {
+                let mut args = args;
+                args["call"] = rules::call_of(&script).unwrap_or(Value::Null);
+                (args, None)
+            }
+            script => (args, script),
+        };
         let sent = {
             let mut inner = self.0.lock().unwrap();
             if !still() {
@@ -1224,6 +1239,7 @@ async fn act(
                         | "window_gone"
                         | "engine_unavailable"
                         | "stopped"
+                        | "no_window_grant"
                 ) =>
             {
                 return Err(nothing(refusal))
@@ -1800,6 +1816,37 @@ mod tests {
             told_reader.try_recv().is_err(),
             "a window that does not act is not told"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_that_builds_its_scripts_is_sent_the_call_and_no_code() {
+        let registry = Registry::default();
+        let (out, mut sent) = crate::ws_outbox::channel();
+        registry.report_from(
+            "A",
+            &out,
+            vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
+            &[
+                rules::ACT_CAPABILITY.to_string(),
+                rules::OWN_SCRIPTS_CAPABILITY.to_string(),
+            ],
+        );
+        let target = registry.target("w1", None, false).unwrap();
+        let call = json!({ "verb": "text", "within": null });
+        let _ = registry
+            .ask(
+                &target,
+                "text",
+                json!({}),
+                Some(rules::page_script(&call)),
+                rules::COMMAND_TIMEOUT,
+            )
+            .await;
+        let (frame, _) = sent.try_recv().unwrap();
+        let frame: Value = serde_json::from_str(&frame).unwrap();
+        assert_eq!(frame["type"], "browser.command");
+        assert!(frame.get("script").is_none(), "no code: {frame}");
+        assert_eq!(frame["args"]["call"], call);
     }
 
     #[tokio::test]

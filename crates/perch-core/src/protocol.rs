@@ -3792,8 +3792,11 @@ pub enum ServerMessage {
         /// The window's own key for the page, as its `browser.pages` named it.
         key: String,
         verb: String,
+        /// The verb's arguments; for a window that runs only the page script it ships (`browser.own-scripts.v1`),
+        /// the script's JSON call too (`call`).
         #[serde(default)]
         args: serde_json::Value,
+        /// The page script, for a window that does not build its own; absent for one that does.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script: Option<String>,
         /// The agent's session it is for: a window that saw that session stopped runs nothing of it (`stopped`).

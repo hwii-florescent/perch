@@ -707,14 +707,15 @@ mod probe {
                         let acting = |body: serde_json::Value| {
                             rules::action_script(&rules::parse_request(&body).unwrap(), Some(&doc), &origin, None, true, None)
                         };
-                        let none = json!({});
+                        // What the core sends a window that runs only the script it ships: the call, never code.
+                        let none = |script: Option<String>| json!({ "call": rules::call_of(&script.unwrap()).unwrap() });
                         // Shift+Tab with no focus of the agent's yet goes to the last element, as a browser's does.
                         let listen = "(document.addEventListener('focus', (e) => { window.__focused = e.target.localName; }, true), JSON.stringify({ ok: true }))";
                         pages.borrow_mut().command(&key, "t1", "text", Some(listen)).unwrap();
                         answer(&mut rx, &pages, &exec, "t1").await.expect("listening");
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "t2", "press", acting(json!({ "verb": "press", "key": "Shift+Tab" })).as_deref(), &none)
+                            .agent_command(&key, "t2", "press", &none(acting(json!({ "verb": "press", "key": "Shift+Tab" }))))
                             .unwrap();
                         answer(&mut rx, &pages, &exec, "t2").await.expect("shift-tabbed");
                         pages
@@ -725,7 +726,7 @@ mod probe {
                         check("Shift+Tab with no focus of the agent's goes to the last element", last["focused"] == json!("button"));
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "x2", "fill", acting(json!({ "verb": "fill", "ref": field, "text": "agent" })).as_deref(), &none)
+                            .agent_command(&key, "x2", "fill", &none(acting(json!({ "verb": "fill", "ref": field, "text": "agent" }))))
                             .unwrap();
                         let filled = answer(&mut rx, &pages, &exec, "x2").await.expect("filled");
                         let after_fill = responder(cx);
@@ -737,7 +738,7 @@ mod probe {
                         // `focus()`, so the page never takes the window's keyboard.
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "x4", "focus", acting(json!({ "verb": "focus", "ref": field })).as_deref(), &none)
+                            .agent_command(&key, "x4", "focus", &none(acting(json!({ "verb": "focus", "ref": field }))))
                             .unwrap();
                         let focused = answer(&mut rx, &pages, &exec, "x4").await.expect("focused");
                         let after_focus = responder(cx);
@@ -752,7 +753,7 @@ mod probe {
                         );
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "x6", "type", acting(json!({ "verb": "type", "text": "!" })).as_deref(), &none)
+                            .agent_command(&key, "x6", "type", &none(acting(json!({ "verb": "type", "text": "!" }))))
                             .unwrap();
                         let typed = answer(&mut rx, &pages, &exec, "x6").await.expect("typed");
                         check("type with no ref goes to the agent's focus", typed["ok"] == json!(true) && responder(cx) == before);
@@ -766,12 +767,12 @@ mod probe {
                         };
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "s2", "press", remote(json!({ "verb": "press", "key": "a" })).as_deref(), &none)
+                            .command(&key, "s2", "press", remote(json!({ "verb": "press", "key": "a" })).as_deref())
                             .unwrap();
                         let pressed = rules::check_answer(&answer(&mut rx, &pages, &exec, "s2").await.unwrap());
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "s3", "press", remote(json!({ "verb": "press", "key": "Tab" })).as_deref(), &none)
+                            .command(&key, "s3", "press", remote(json!({ "verb": "press", "key": "Tab" })).as_deref())
                             .unwrap();
                         let tabbed = answer(&mut rx, &pages, &exec, "s3").await.expect("tabbed");
                         pages.borrow_mut().command(&key, "s4", "text", Some(&secret(false))).unwrap();
@@ -791,7 +792,7 @@ mod probe {
                             .to_string();
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "c1", "click", acting(json!({ "verb": "click", "ref": chooser })).as_deref(), &none)
+                            .agent_command(&key, "c1", "click", &none(acting(json!({ "verb": "click", "ref": chooser }))))
                             .unwrap();
                         let chose = rules::check_answer(&answer(&mut rx, &pages, &exec, "c1").await.unwrap());
                         check(
@@ -800,7 +801,7 @@ mod probe {
                         );
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "x3", "click", acting(json!({ "verb": "click", "ref": send })).as_deref(), &none)
+                            .agent_command(&key, "x3", "click", &none(acting(json!({ "verb": "click", "ref": send }))))
                             .unwrap();
                         let clicked = answer(&mut rx, &pages, &exec, "x3").await.expect("clicked");
                         let after_click = responder(cx);
@@ -825,7 +826,7 @@ mod probe {
                         };
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "n1", "back", nav("back", &act).as_deref(), &none)
+                            .agent_command(&key, "n1", "back", &none(nav("back", &act)))
                             .unwrap();
                         let refused = answer(&mut rx, &pages, &exec, "n1").await.expect("refused");
                         pause(300).await;
@@ -835,7 +836,7 @@ mod probe {
                         );
                         pages
                             .borrow_mut()
-                            .agent_command(&key, "n2", "back", nav("back", &now).as_deref(), &none)
+                            .agent_command(&key, "n2", "back", &none(nav("back", &now)))
                             .unwrap();
                         let went = answer(&mut rx, &pages, &exec, "n2").await.expect("went back");
                         let back = until("Act");
@@ -1219,10 +1220,14 @@ mod probe {
                     unsafe { send(press(number, 1, 100., 300.)) };
                     pause(2100).await;
                     let grab = "(document.activeElement.blur(), document.querySelector('input').focus(), JSON.stringify({ ok: true }))";
+                    // An agent's action (one that sends the page no event: no such element), then the page focuses something
+                    // itself.
                     pages
                         .borrow_mut()
-                        .agent_command("page", "g1", "click", Some(grab), &serde_json::Value::Null)
+                        .agent_command("page", "g1a", "focus", &serde_json::json!({ "call": { "verb": "act", "action": "focus", "ref": "e9999" } }))
                         .unwrap();
+                    let _ = answer(&mut rx, &pages, &exec, "g1a").await;
+                    pages.borrow_mut().command("page", "g1", "click", Some(grab)).unwrap();
                     answer(&mut rx, &pages, &exec, "g1").await.expect("the page focused its field");
                     let deadline = Instant::now() + Duration::from_secs(2);
                     while !pages.borrow().page_has_keyboard() && Instant::now() < deadline {
@@ -1250,10 +1255,14 @@ mod probe {
                     let later = "(document.activeElement.blur(), setTimeout(() => document.querySelector('input').focus(), 600), JSON.stringify({ ok: true }))";
                     unsafe { send(press(number, 1, 500., 300.)) };
                     pause(2100).await;
+                    // An agent's action (one that sends the page no event: no such element), then the page focuses something
+                    // itself.
                     pages
                         .borrow_mut()
-                        .agent_command("page", "g2", "click", Some(later), &serde_json::Value::Null)
+                        .agent_command("page", "g2a", "focus", &serde_json::json!({ "call": { "verb": "act", "action": "focus", "ref": "e9999" } }))
                         .unwrap();
+                    let _ = answer(&mut rx, &pages, &exec, "g2a").await;
+                    pages.borrow_mut().command("page", "g2", "click", Some(later)).unwrap();
                     answer(&mut rx, &pages, &exec, "g2").await.expect("the page set its focus for later");
                     unsafe { send(press(number, 1, 100., 300.)) };
                     let took = {

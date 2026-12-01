@@ -3872,7 +3872,8 @@ export interface BrowserResultMessage {
 
 /** One agent command for one page, sent only to the connection that reported it (capability `browser.agent.v1`).
  * The window runs `script` in the page's isolated content world `perch-agent` and answers `browser.result`; it never
- * makes a view for it (`page_not_shown`). */
+ * makes a view for it (`page_not_shown`). A window that runs only the page script it ships
+ * (`browser.own-scripts.v1`) is sent the script's JSON call as `args.call` and no `script`. */
 export interface BrowserCommandMessage {
   type: "browser.command";
   requestId: string;

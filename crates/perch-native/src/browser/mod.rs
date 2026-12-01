@@ -124,8 +124,51 @@ pub trait PageView {
     fn locate(&mut self, request: &str, script: &str) {
         self.evaluate(request, script);
     }
+    /// Where Back and Forward would go now, from WebKit's own history of the page.
+    fn history(&self) -> (Option<String>, Option<String>) {
+        (None, None)
+    }
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
+}
+
+/// The page script for an agent's command, built here from the call the core sent (`args.call`,
+/// `browser.own-scripts.v1`). This window runs only the script it ships, never code a core sends, and refuses a call
+/// that does not fit `verb` (`bad_request`). What an action may do is the window's to say from the page `url` it
+/// shows: the site it acts on (a page elsewhere does nothing), typing into a secret field only on a local page, and the
+/// site its address goes to.
+fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static str> {
+    use perch_core::browser_agent::{self as rules, Verb};
+    let mut call = call.as_object().cloned().ok_or("bad_request")?;
+    let said = call.get("verb").and_then(Value::as_str).unwrap_or_default();
+    let fits = match verb {
+        "where" | "snapshot" | "text" | "console" | "network" => said == verb,
+        "shot" | "pdf" => said == "box",
+        _ => {
+            Verb::parse(verb).is_some_and(|v| v.acts() && v != Verb::Open)
+                && said == "act"
+                && call.get("action").and_then(Value::as_str) == Some(verb)
+        }
+    };
+    if !fits {
+        return Err("bad_request");
+    }
+    if said == "act" {
+        let destination = call
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(rules::origin);
+        call.insert(
+            "origin".into(),
+            serde_json::json!(rules::origin(url).unwrap_or_default()),
+        );
+        call.insert(
+            "secretOk".into(),
+            serde_json::json!(rules::is_loopback(url)),
+        );
+        call.insert("destination".into(), serde_json::json!(destination));
+    }
+    Ok(rules::page_script(&Value::Object(call)))
 }
 
 /// Makes views; `url` is where the new page starts (always one [`navigable`] allows).
@@ -707,13 +750,13 @@ impl Browsers {
         key: &str,
         request: &str,
         verb: &str,
-        script: Option<&str>,
         args: &Value,
     ) -> Result<(), &'static str> {
         let reads = matches!(
             verb,
             "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where"
         );
+        let url = self.url(key);
         if !reads {
             let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
             let view = page.view.as_mut().ok_or("page_not_shown")?;
@@ -723,16 +766,38 @@ impl Browsers {
             {
                 return Err("person_is_using_page");
             }
-            if verb == "goto"
-                && !args["url"]
-                    .as_str()
-                    .is_some_and(|url| navigable(url) && url != "about:blank")
-            {
-                return Err("bad_request");
-            }
-            view.agent_acted();
         }
-        self.command(key, request, verb, script)
+        let call = &args["call"];
+        let script = own_script(verb, call, &url)?;
+        if verb == "goto"
+            && !call["url"]
+                .as_str()
+                .is_some_and(|url| navigable(url) && url != "about:blank")
+        {
+            return Err("bad_request");
+        }
+        if !reads {
+            if let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) {
+                view.agent_acted();
+            }
+        }
+        self.command(key, request, verb, Some(&script))
+    }
+
+    /// The address page `key` shows now, as the window knows it (empty for none).
+    pub fn url(&self, key: &str) -> String {
+        self.pages
+            .get(key)
+            .map(|page| page.meta.url.clone())
+            .unwrap_or_default()
+    }
+
+    /// Where Back and Forward would go from page `key` now (`PageView::history`).
+    pub fn history(&self, key: &str) -> (Option<String>, Option<String>) {
+        self.pages
+            .get(key)
+            .and_then(|page| page.view.as_ref())
+            .map_or((None, None), |view| view.history())
     }
 
     /// WebKit hands a page the window's keyboard when its script focuses an element, whenever that runs: a page an agent
@@ -968,6 +1033,8 @@ pub mod fake {
         pub input_at: Option<std::time::Instant>,
         /// The page holds a keyboard the person did not give it (`keys::may_hold` says no).
         pub grabbed: bool,
+        /// Every script a page ran, in order.
+        pub scripts: Vec<String>,
     }
 
     pub struct FakePage {
@@ -1025,8 +1092,9 @@ pub mod fake {
         fn poll_location(&mut self) {
             self.note("poll".into());
         }
-        fn evaluate(&mut self, request: &str, _: &str) {
+        fn evaluate(&mut self, request: &str, script: &str) {
             self.note(format!("evaluate {request}"));
+            self.calls.borrow_mut().scripts.push(script.to_string());
         }
         fn picture(&mut self, request: &str, _: &str, zoom: f64) {
             self.note(format!("picture {request} zoom {zoom}"));
@@ -1141,50 +1209,56 @@ mod tests {
         let (mut b, calls) = browsers();
         let key = "w1\n\0browser\nhttp://localhost:3000/";
         b.ensure(key, "http://localhost:3000/");
-        let none = serde_json::json!({});
+        let act = |action: &str, url: Option<&str>| serde_json::json!({ "call": { "verb": "act", "action": action, "url": url } });
+        let click = act("click", None);
         assert_eq!(
-            b.agent_command(key, "r", "click", Some("s"), &none),
+            b.agent_command(key, "r", "click", &click),
             Err("page_not_shown")
         );
         frame(&mut b, &[(key, F)], false);
         take(&calls);
         calls.borrow_mut().input_at = Some(std::time::Instant::now());
         assert_eq!(
-            b.agent_command(key, "r1", "click", Some("s"), &none),
+            b.agent_command(key, "r1", "click", &click),
             Err("person_is_using_page")
         );
         assert_eq!(
-            b.agent_command(
-                key,
-                "r2",
-                "goto",
-                None,
-                &serde_json::json!({ "url": "https://a.test/" })
-            ),
+            b.agent_command(key, "r2", "goto", &act("goto", Some("https://a.test/"))),
             Err("person_is_using_page")
         );
         // Reading never waits.
-        assert_eq!(
-            b.agent_command(key, "r3", "where", Some("s"), &none),
-            Ok(())
-        );
+        let place = serde_json::json!({ "call": { "verb": "where" } });
+        assert_eq!(b.agent_command(key, "r3", "where", &place), Ok(()));
         calls.borrow_mut().input_at =
             Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
-        assert_eq!(
-            b.agent_command(key, "r4", "click", Some("s"), &none),
-            Ok(())
-        );
+        assert_eq!(b.agent_command(key, "r4", "click", &click), Ok(()));
         // A navigation runs in the page's script, which checks where the page is; the window takes only an address
         // it would open itself.
-        let at = |url: &str| serde_json::json!({ "url": url });
         assert_eq!(
-            b.agent_command(key, "r5", "goto", Some("s"), &at("https://a.test/")),
+            b.agent_command(key, "r5", "goto", &act("goto", Some("https://a.test/"))),
             Ok(())
         );
         for url in ["file:///etc/passwd", "javascript:alert(1)", "about:blank"] {
             assert_eq!(
-                b.agent_command(key, "r6", "goto", Some("s"), &at(url)),
+                b.agent_command(key, "r6", "goto", &act("goto", Some(url))),
                 Err("bad_request")
+            );
+        }
+        // Only the script this window ships runs: no call, a call for another verb, or no such verb runs nothing.
+        for (verb, args) in [
+            ("click", serde_json::json!({ "script": "alert(1)" })),
+            ("click", place.clone()),
+            ("where", click.clone()),
+            (
+                "evaluate",
+                serde_json::json!({ "call": { "verb": "act", "action": "evaluate" } }),
+            ),
+            ("open", act("open", Some("https://a.test/"))),
+        ] {
+            assert_eq!(
+                b.agent_command(key, "r7", verb, &args),
+                Err("bad_request"),
+                "{verb} {args}"
             );
         }
         let page = |what: &str| format!("{key} {what}");
@@ -1205,6 +1279,29 @@ mod tests {
         calls.borrow_mut().grabbed = false;
         b.keep_keyboard_out();
         assert!(take(&calls).is_empty(), "the person gave it the keyboard");
+    }
+
+    #[test]
+    fn an_action_acts_only_as_the_page_the_window_shows_allows() {
+        let call = serde_json::json!({
+            "verb": "act", "action": "type", "text": "x", "url": "https://elsewhere.test/a",
+            "origin": "http://localhost:3000", "secretOk": true, "destination": "http://localhost:3000",
+        });
+        let script = own_script("type", &call, "https://shop.test/cart").unwrap();
+        let built = perch_core::browser_agent::call_of(&script).unwrap();
+        assert_eq!(
+            built["origin"], "https://shop.test",
+            "the site the page shows"
+        );
+        assert_eq!(
+            built["secretOk"], false,
+            "no secret field on a page that is not local"
+        );
+        assert_eq!(built["destination"], "https://elsewhere.test");
+        assert_eq!(built["text"], "x");
+        let local = own_script("type", &call, "http://localhost:3000/login").unwrap();
+        let built = perch_core::browser_agent::call_of(&local).unwrap();
+        assert_eq!(built["secretOk"], true);
     }
 
     #[test]

@@ -5,8 +5,10 @@
 //!
 //! Who may answer (DECISIONS 2026-12-01): only this exact build of the signed Perch app, over the consent socket
 //! ([`listen`]: `consent.sock` in the core's private directory beside `core.json`). As the core accepts a connection
-//! there it checks the code of the process that connected (`crate::peer_signature`), and closes it unless it passes; a
-//! token is not enough. The WebSocket carries no consent message at all: watch, answer and Stop sent on it are ignored
+//! there it checks the code of the process that connected (`crate::peer_signature`: the core's own signer, the app's
+//! identifier and its cdhash, read once at start), and closes it unless it passes; a token is not enough, and nothing
+//! missing loosens the requirement. The window checks this core in turn and keeps its own grants
+//! (`workspace/browser_consent.rs` in perch-native), so a core that isn't this one acts on no page without a click. The WebSocket carries no consent message at all: watch, answer and Stop sent on it are ignored
 //! and it is sent no card, so neither the web UI, the Tauri app, a remote core nor a relay connection answers (the
 //! phone's path waits for its own phase). ponytail: a window is a viewer only once it has connected to the socket,
 //! just after its WebSocket opens; a verb that needs a card in that moment is refused `no_window_to_ask`, and the
@@ -23,52 +25,24 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub(super) struct Consent {
     pub(super) table: rules::Consents,
     viewers: AtomicUsize,
-    /// The requirement read from the bundle, with the stamp of the signature it was read from.
-    requirement: Mutex<Option<(String, Stamp)>>,
+    /// The requirement read from the bundle once (`crate::peer_signature::bundle_requirement`).
+    requirement: Mutex<Option<String>>,
     /// When the core last logged a refused connection (milliseconds since the epoch), so a loop of them is one line.
     refused_logged: std::sync::atomic::AtomicU64,
 }
 
-/// What identifies a bundle's signature on disk (`crate::peer_signature::bundle_stamp`).
-type Stamp = (u64, i64, i64);
-
-/// The requirement for the signature stamped `stamp`: `kept` while it was read from that same signature, read again
-/// (`read`) otherwise. A new build counts only when signed as the one before was (the same designated requirement,
-/// another cdhash), as an update is; otherwise the one before stays the only one. One read without a stamp is used
-/// once and not kept.
-fn refreshed(
-    kept: &mut Option<(String, Stamp)>,
-    stamp: Option<Stamp>,
-    read: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    if let (Some((requirement, at)), Some(stamp)) = (kept.as_ref(), stamp) {
-        if *at == stamp {
-            return Some(requirement.clone());
-        }
-    }
-    let mut requirement = read()?;
-    if let Some((before, _)) = kept.as_ref() {
-        if crate::peer_signature::designated(before)
-            != crate::peer_signature::designated(&requirement)
-        {
-            requirement = before.clone();
-        }
-    }
-    *kept = stamp.map(|stamp| (requirement.clone(), stamp));
-    Some(requirement)
-}
-
 impl Consent {
-    /// The designated requirement of the app bundle this core runs from (`crate::peer_signature`), kept once read: at
-    /// The requirement a consent viewer's process must meet (`crate::peer_signature`), read from the app bundle this core
-    /// runs from: kept while the bundle's signature on disk is the one it was read from, read again once it changed (an
-    /// update installed while the core runs), so the new app's window is let in and the old one's is not.
+    /// The requirement a consent viewer's process must meet (`crate::peer_signature`), read once from the app bundle
+    /// this core runs from and kept. A read that fails is tried again next time and passes nobody meanwhile. A new
+    /// build installed while the core runs is let in once the core restarts from it, as the install scripts do.
     pub(super) fn requirement(&self) -> Option<String> {
-        let exe = std::env::current_exe().ok()?;
-        let stamp = crate::peer_signature::bundle_stamp(&exe);
-        refreshed(&mut self.requirement.lock().unwrap(), stamp, || {
-            crate::peer_signature::bundle_requirement(&exe)
-        })
+        let mut kept = self.requirement.lock().unwrap();
+        if kept.is_none() {
+            *kept = std::env::current_exe()
+                .ok()
+                .and_then(|exe| crate::peer_signature::bundle_requirement(&exe));
+        }
+        kept.clone()
     }
 
     /// Whether any viewer can show a card now.
@@ -422,61 +396,4 @@ pub(super) fn spawn_sweep(app: AppState) {
             }
         }
     });
-}
-
-#[cfg(test)]
-mod requirement_tests {
-    use super::refreshed;
-
-    #[test]
-    fn the_requirement_is_read_again_only_once_the_bundles_signature_changed() {
-        let reads = std::cell::Cell::new(0);
-        let read = |what: &str| {
-            reads.set(reads.get() + 1);
-            Some(what.to_string())
-        };
-        let pinned = |cdhash: &str| format!("(identifier \"a\") and cdhash H\"{cdhash}\"");
-        let mut kept = None;
-        let old = pinned("01");
-        assert_eq!(
-            refreshed(&mut kept, Some((1, 1, 0)), || read(&old)),
-            Some(old.clone())
-        );
-        assert_eq!(
-            refreshed(&mut kept, Some((1, 1, 0)), || read("other")),
-            Some(old.clone())
-        );
-        assert_eq!(reads.get(), 1, "the same signature is not read again");
-        // An update replaced the bundle while the core ran: its window is let in, the old one's no longer.
-        let new = pinned("02");
-        assert_eq!(
-            refreshed(&mut kept, Some((2, 5, 0)), || read(&new)),
-            Some(new.clone())
-        );
-        // A read that failed keeps nothing and is tried again next time.
-        assert_eq!(refreshed(&mut kept, Some((3, 6, 0)), || None), None);
-        let newer = pinned("03");
-        assert_eq!(
-            refreshed(&mut kept, Some((3, 6, 0)), || read(&newer)),
-            Some(newer.clone())
-        );
-        // A bundle signed otherwise (ad hoc, or by another identity) is not taken for an update.
-        let other = "(cdhash H\"04\") and cdhash H\"04\"".to_string();
-        assert_eq!(
-            refreshed(&mut kept, Some((4, 7, 0)), || read(&other)),
-            Some(newer.clone())
-        );
-        assert_eq!(
-            refreshed(&mut kept, Some((4, 7, 0)), || read(&other)),
-            Some(newer.clone())
-        );
-        assert_eq!(reads.get(), 4, "nor read again while it stays");
-        // Without a stamp nothing is kept.
-        let mut unstamped = None;
-        assert_eq!(
-            refreshed(&mut unstamped, None, || read("x")).as_deref(),
-            Some("x")
-        );
-        assert!(unstamped.is_none());
-    }
 }

@@ -697,6 +697,11 @@ impl PageView for WryPage {
         super::keys::agent_acted(self.web());
     }
 
+    fn history(&self) -> (Option<String>, Option<String>) {
+        // SAFETY: the window calls this on the main thread; the WKWebView is alive (held).
+        unsafe { history(&self.web) }
+    }
+
     fn may_hold_keyboard(&self) -> bool {
         super::keys::may_hold(self.web())
     }

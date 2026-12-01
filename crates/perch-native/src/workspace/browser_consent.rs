@@ -4,13 +4,24 @@
 //! the layout's flow (the card at the foot of the main area, the bar above its page), so no native page view ever
 //! covers them, and neither takes the keyboard. Only the card's own buttons answer a card; Stop is also the person's
 //! own key, `agent.consent.stop` (DECISIONS 2026-12-01), which no mod may run. Each button names what it does for
-//! VoiceOver. The card's buttons ignore clicks for a second after it appears or moves ([`SETTLE`]).
+//! VoiceOver. The card's buttons ignore clicks for a second after it appears or moves, counted while the window is the
+//! active one ([`SETTLE`]).
 //!
-//! The core decides everything: this keeps the cards and grants it broadcast, sends the person's answer, and draws.
+//! The core decides what to ask, and this sends it the person's answer. The window enforces consent for its own pages
+//! too, where the click happens, because `core.json` and the app bundle belong to the user and an agent could point it
+//! at a core of its own: it keeps the grants the person gave here by Allow ([`Consent::give`]) and refuses an agent's
+//! command on its pages without one ([`Consent::permits`]), whatever a core says it granted. Stop clears them first.
+//! While the consent link to the checked core (`client::listener_is_core`) is down, nothing acts on its pages and the
+//! agent bar says Stop can't reach the core.
 
 use super::*;
-use perch_core::protocol::{ConsentGrant, ServerMessage};
-use std::collections::VecDeque;
+use perch_core::agent_consent::{covers, Grant};
+use perch_core::protocol::{ConsentGrant, ConsentTarget, ServerMessage};
+use std::collections::{BTreeSet, VecDeque};
+
+/// What the agent bar and Stop say while this window has no checked link to the core.
+const UNREACHABLE: &str =
+    "Stop can't reach the core, and no agent acts on this window's pages until it can";
 
 /// Most recent agent actions an agent bar keeps per page.
 const HISTORY: usize = 5;
@@ -19,27 +30,52 @@ const HISTORY: usize = 5;
 /// at what stood there a moment before must not land on Allow.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// A grant the person gave in this window, by Allow on a card ([`Consent::give`]). The window itself requires one
+/// before an agent's command runs on its pages ([`Consent::permits`]), so a core that is not the real one can raise
+/// cards but act on no page without the person's click. It lasts until the core no longer lists it (once it has), its
+/// card closes otherwise, Stop, or the consent link goes.
+#[derive(Clone, Debug)]
+struct Given {
+    request_id: String,
+    session_id: String,
+    /// What the Allow grants; an upload's grants nothing beyond itself.
+    grant: Option<Grant>,
+    /// An upload's site: one upload there.
+    upload: Option<String>,
+    /// The core listed it.
+    confirmed: bool,
+}
+
 /// Where the shown card was drawn, and since when it has stood there.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Placed {
     request_id: String,
     origin: gpui::Point<gpui::Pixels>,
     since: std::time::Instant,
+    /// It was drawn in the active window.
+    active: bool,
 }
 
 impl Placed {
-    /// Card `request_id` drawn at `origin` at `now`: `placed` while neither changed and nothing was drawn over the
-    /// card where the pointer is (`covered`: a menu, a popover), a new start otherwise.
+    /// Card `request_id` drawn at `origin` at `now`, in the active window or not (`active`): `placed` while neither
+    /// changed, the window was active then and now, and nothing was drawn over the card where the pointer is
+    /// (`covered`: a menu, a popover); a new start otherwise. So the wait starts once the person can see the card: the
+    /// click that brings Perch to the front answers nothing.
     fn at(
         placed: Option<Placed>,
         request_id: &str,
         origin: gpui::Point<gpui::Pixels>,
         covered: bool,
+        active: bool,
         now: std::time::Instant,
     ) -> Placed {
         match placed {
             Some(placed)
-                if !covered && placed.request_id == request_id && placed.origin == origin =>
+                if !covered
+                    && active
+                    && placed.active
+                    && placed.request_id == request_id
+                    && placed.origin == origin =>
             {
                 placed
             }
@@ -47,6 +83,7 @@ impl Placed {
                 request_id: request_id.to_string(),
                 origin,
                 since: now,
+                active,
             },
         }
     }
@@ -54,7 +91,9 @@ impl Placed {
     /// Whether a click on card `request_id` at `now` answers it.
     fn settled(placed: Option<&Placed>, request_id: &str, now: std::time::Instant) -> bool {
         placed.is_some_and(|placed| {
-            placed.request_id == request_id && now.saturating_duration_since(placed.since) >= SETTLE
+            placed.active
+                && placed.request_id == request_id
+                && now.saturating_duration_since(placed.since) >= SETTLE
         })
     }
 }
@@ -69,6 +108,8 @@ pub(super) struct Card {
     pub detail: String,
     pub allow_label: String,
     pub expires_at: u64,
+    /// What an Allow grants, as the window records it ([`Consent::give`]) and the card says it ([`scope`]).
+    pub target: ConsentTarget,
 }
 
 /// What the core said of agent consent and agents' pages, as this window shows it.
@@ -86,6 +127,10 @@ pub(super) struct Consent {
     pub stopped: HashSet<String>,
     /// The shown card's place, kept as it is drawn ([`SETTLE`]).
     placed: std::rc::Rc<std::cell::RefCell<Option<Placed>>>,
+    /// The grants the person gave in this window.
+    given: Vec<Given>,
+    /// The consent link to the checked core is up (`Update::ConsentLinked`), not merely a core's word.
+    pub linked: bool,
 }
 
 impl Consent {
@@ -93,10 +138,98 @@ impl Consent {
     /// or stop until the link opens again and is told them anew. Commands held since a Stop stay held. Whether
     /// anything shown changed.
     pub fn lost(&mut self) -> bool {
-        let had = !self.cards.is_empty() || !self.grants.is_empty();
+        let had = !self.cards.is_empty() || !self.grants.is_empty() || self.linked;
         self.cards.clear();
         self.grants.clear();
+        // Stop can't reach the core: nothing acts on this window's pages until the link is back.
+        self.given.clear();
+        self.linked = false;
         had
+    }
+
+    /// Allow on card `request_id`: this window's own record of what it grants, from the card's target.
+    pub fn give(&mut self, request_id: &str) {
+        let Some(card) = self.cards.iter().find(|card| card.request_id == request_id) else {
+            return;
+        };
+        let origin = card.target.origin.clone();
+        let (grant, upload) = match (card.target.kind.as_str(), origin) {
+            ("local_pages", _) => (Some(Grant::LocalPages), None),
+            ("origin", Some(origin)) => (Some(Grant::Origin(origin)), None),
+            ("pictures", Some(origin)) => (Some(Grant::Pictures(origin)), None),
+            ("upload", Some(origin)) => (None, Some(origin)),
+            _ => return,
+        };
+        self.given.push(Given {
+            request_id: request_id.to_string(),
+            session_id: card.session_id.clone(),
+            grant,
+            upload,
+            confirmed: false,
+        });
+    }
+
+    /// Whether this window lets `session`'s command `verb` run on its page at `url`, going to `destination` (a
+    /// navigation's): only on what the person allowed in this window ([`Consent::give`]). A local page, or one
+    /// without a site, is read and pictured without one; every action, and every read and picture of another site,
+    /// needs it. `where` says only where the page is.
+    pub fn permits(
+        &self,
+        session: Option<&str>,
+        verb: &str,
+        url: &str,
+        destination: Option<&str>,
+    ) -> Result<(), &'static str> {
+        use perch_core::browser_agent::{is_loopback, origin, Verb};
+        if verb == "where" {
+            return Ok(());
+        }
+        let verb = Verb::parse(verb).ok_or("bad_request")?;
+        let given: Vec<&Given> = self
+            .given
+            .iter()
+            .filter(|given| Some(given.session_id.as_str()) == session)
+            .collect();
+        let grants: BTreeSet<Grant> = given
+            .iter()
+            .filter_map(|given| given.grant.clone())
+            .collect();
+        let site = origin(url);
+        let free = is_loopback(url) || site.is_none();
+        let covered = covers(&grants, url);
+        let goes = destination.is_none_or(|to| covers(&grants, to));
+        let ok = match verb {
+            Verb::Snapshot | Verb::Text | Verb::Console | Verb::Network => free || covered,
+            Verb::Shot | Verb::Pdf => {
+                free || (covered
+                    && site.is_some_and(|site| grants.contains(&Grant::Pictures(site))))
+            }
+            Verb::Upload => {
+                covered
+                    && given
+                        .iter()
+                        .any(|given| given.upload.is_some() && given.upload == site)
+            }
+            // A blank page has no site: going somewhere from it needs only the destination's.
+            Verb::Goto => (covered || site.is_none()) && destination.is_some() && goes,
+            verb if verb.acts() && verb != Verb::Open => covered && goes,
+            _ => false,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err("no_window_grant")
+        }
+    }
+
+    /// An upload ran on `session`'s page at `url`: its Allow is spent.
+    pub fn uploaded(&mut self, session: &str, url: &str) {
+        let site = perch_core::browser_agent::origin(url);
+        if let Some(at) = self.given.iter().position(|given| {
+            given.session_id == session && given.upload.is_some() && given.upload == site
+        }) {
+            self.given.remove(at);
+        }
     }
 
     /// Takes one of the core's messages; whether anything shown changed.
@@ -110,6 +243,7 @@ impl Consent {
                 detail,
                 allow_label,
                 expires_at,
+                target,
                 ..
             } => {
                 if self.cards.iter().any(|card| &card.request_id == request_id) {
@@ -123,15 +257,37 @@ impl Consent {
                     detail: detail.clone(),
                     allow_label: allow_label.clone(),
                     expires_at: *expires_at,
+                    target: target.clone(),
                 });
                 true
             }
-            ServerMessage::AgentConsentClosed { request_id, .. } => {
+            ServerMessage::AgentConsentClosed {
+                request_id,
+                outcome,
+            } => {
+                // Answered otherwise (another window's Not now, the time up, Stop): this window's Allow grants nothing.
+                if outcome != "allowed" {
+                    self.given.retain(|given| &given.request_id != request_id);
+                }
                 let before = self.cards.len();
                 self.cards.retain(|card| &card.request_id != request_id);
                 before != self.cards.len()
             }
             ServerMessage::AgentConsentGrants { grants } => {
+                // What the person allowed here lasts while the core lists it, once it has.
+                let listed = |given: &Given| {
+                    given.grant.as_ref().is_some_and(|grant| {
+                        let target = grant.target();
+                        grants
+                            .iter()
+                            .any(|g| g.session_id == given.session_id && g.target == target)
+                    })
+                };
+                for given in &mut self.given {
+                    given.confirmed |= listed(given);
+                }
+                self.given
+                    .retain(|given| given.grant.is_none() || !given.confirmed || listed(given));
                 let changed = &self.grants != grants;
                 self.grants = grants.clone();
                 changed
@@ -175,6 +331,8 @@ impl Consent {
                 self.grants.clear();
                 // A new connection carries no command sent before.
                 self.stopped.clear();
+                // Its consent link opens anew and is checked again.
+                self.linked = false;
                 had
             }
             _ => false,
@@ -237,10 +395,28 @@ impl Consent {
         if let Some((_, _, summary)) = latest {
             text += &format!(": {summary}");
         }
+        if !self.linked {
+            text += &format!(". {UNREACHABLE}");
+        }
         let mut sessions: Vec<String> = covering.iter().map(|g| g.session_id.clone()).collect();
         sessions.sort();
         sessions.dedup();
         Some((text, sessions))
+    }
+}
+
+/// What an Allow on a card for `target` lets the agent do, in the window's own words: a core writes the card's title
+/// and detail, but what this window records on Allow is this ([`Consent::give`]).
+fn scope(target: &ConsentTarget) -> String {
+    let site = target.origin.as_deref().unwrap_or("this site");
+    match target.kind.as_str() {
+        "local_pages" => "Allow lets it use your local pages (localhost) in this run.".into(),
+        "origin" => format!("Allow lets it read and act on pages of {site} in this run."),
+        "pictures" => {
+            format!("Allow lets it take pictures and PDFs of pages of {site} in this run.")
+        }
+        "upload" => format!("Allow lets it upload this one file to {site}."),
+        _ => "Allow grants nothing this window knows.".into(),
     }
 }
 
@@ -264,7 +440,6 @@ fn now_ms() -> u64 {
 }
 
 impl Workspace {
-    /// A message of the consent family, an agent's page or its activity: kept and drawn.
     /// The window's consent link closed (`Update::ConsentLost`).
     pub fn on_consent_lost(&mut self, cx: &mut Context<Self>) {
         if self.consent.lost() {
@@ -272,6 +447,14 @@ impl Workspace {
         }
     }
 
+    /// The window's consent link to the checked core heard from it (`Update::ConsentLinked`).
+    pub fn on_consent_linked(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.consent.linked, true) {
+            cx.notify();
+        }
+    }
+
+    /// A message of the consent family, an agent's page or its activity: kept and drawn.
     pub(super) fn on_agent_consent(&mut self, message: &ServerMessage, cx: &mut Context<Self>) {
         // An opened page starts at the agent's address when its tab arrives (`browser_frame`), in a store of its own
         // (`view.rs`).
@@ -290,12 +473,18 @@ impl Workspace {
         ) {
             return;
         }
+        if allow {
+            self.consent.give(request_id);
+        }
         self.send_to_core(crate::client::consent_answer_frame(request_id, allow), cx);
     }
 
     /// Stop: the grants of these sessions end at once.
     fn stop_agents(&mut self, sessions: &[String], cx: &mut Context<Self>) {
-        // Commands for them already on their way run nothing here.
+        // This window's own grants first, then the core; commands for them already on their way run nothing here.
+        self.consent
+            .given
+            .retain(|given| !sessions.contains(&given.session_id));
         self.consent.stopped.extend(sessions.iter().cloned());
         for session in sessions {
             self.send_to_core(crate::client::consent_revoke_frame(Some(session)), cx);
@@ -310,6 +499,11 @@ impl Workspace {
     ) -> Option<Result<(), String>> {
         if name != "agent.consent.stop" {
             return None;
+        }
+        // This window's own grants first: nothing acts on its pages from here on, whatever the core hears.
+        self.consent.given.clear();
+        if !self.consent.linked {
+            return Some(Err(format!("{UNREACHABLE}.")));
         }
         // Grants and cards come only from a core that speaks `agent.consent.v1`: with none, nothing to stop.
         if self.consent.grants.is_empty() && self.consent.cards.is_empty() {
@@ -384,6 +578,7 @@ impl Workspace {
                                 &drawn,
                                 bounds.origin,
                                 covered,
+                                window.is_window_active(),
                                 std::time::Instant::now(),
                             ));
                         },
@@ -418,6 +613,12 @@ impl Workspace {
                                 .text_xs()
                                 .text_color(tokens.subtext)
                                 .child(card.detail.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(tokens.text)
+                                .child(scope(&card.target)),
                         )
                         .when(more > 0, |d| {
                             d.child(
@@ -603,6 +804,10 @@ mod tests {
                 since: 1,
             }],
         });
+        // Until the checked core's consent link is up, the bar says Stop can't reach it.
+        let (text, _) = consent.bar(key, "w1", "http://localhost:3000/").unwrap();
+        assert_eq!(text, format!("Claude may use this page. {UNREACHABLE}"));
+        consent.linked = true;
         let (text, stop) = consent.bar(key, "w1", "http://localhost:3000/").unwrap();
         assert_eq!(
             (text.as_str(), stop),
@@ -765,10 +970,13 @@ mod tests {
     fn a_card_answers_a_click_only_once_it_has_stood_still_for_a_moment() {
         let start = std::time::Instant::now();
         let here = gpui::point(gpui::px(8.), gpui::px(600.));
-        let placed = Placed::at(None, "c1", here, false, start);
+        let at = |placed, id, origin, covered, active, now| {
+            Placed::at(placed, id, origin, covered, active, now)
+        };
+        let placed = at(None, "c1", here, false, true, start);
         assert!(!Placed::settled(Some(&placed), "c1", start), "just shown");
         let later = start + SETTLE;
-        let placed = Placed::at(Some(placed), "c1", here, false, later);
+        let placed = at(Some(placed), "c1", here, false, true, later);
         assert!(
             Placed::settled(Some(&placed), "c1", later),
             "still there a second on"
@@ -778,24 +986,137 @@ mod tests {
             "another card's click"
         );
         // It moved: the click may have been aimed at what was there.
-        let moved = Placed::at(
+        let moved = at(
             Some(placed.clone()),
             "c1",
             gpui::point(gpui::px(8.), gpui::px(560.)),
             false,
+            true,
             later,
         );
         assert!(!Placed::settled(Some(&moved), "c1", later));
         // A menu over it where the pointer is: once it goes, the click may have been aimed at the menu.
-        let covered = Placed::at(Some(placed.clone()), "c1", here, true, later);
+        let covered = at(Some(placed.clone()), "c1", here, true, true, later);
         assert!(!Placed::settled(Some(&covered), "c1", later));
-        let uncovered = Placed::at(Some(covered), "c1", here, false, later + SETTLE / 2);
+        let uncovered = at(Some(covered), "c1", here, false, true, later + SETTLE / 2);
         assert!(!Placed::settled(Some(&uncovered), "c1", later + SETTLE / 2));
         assert!(Placed::settled(Some(&uncovered), "c1", later + SETTLE));
         // The next card in the same place starts again too.
-        let next = Placed::at(Some(placed), "c2", here, false, later);
+        let next = at(Some(placed.clone()), "c2", here, false, true, later);
         assert!(!Placed::settled(Some(&next), "c2", later));
         assert!(Placed::settled(Some(&next), "c2", later + SETTLE));
         assert!(!Placed::settled(None, "c1", later), "a card never drawn");
+        // Behind another app's window: it waits from when Perch is in front, so the click that brings it there
+        // answers nothing, however long the card stood behind.
+        let behind = at(Some(placed), "c1", here, false, false, later);
+        assert!(!Placed::settled(Some(&behind), "c1", later + SETTLE * 10));
+        let front = at(Some(behind), "c1", here, false, true, later + SETTLE * 10);
+        assert!(!Placed::settled(Some(&front), "c1", later + SETTLE * 10));
+        assert!(Placed::settled(Some(&front), "c1", later + SETTLE * 11));
+    }
+
+    #[test]
+    fn a_page_here_acts_only_on_what_the_person_allowed_in_this_window() {
+        let card =
+            |id: &str, kind: &str, origin: Option<&str>| ServerMessage::AgentConsentRequest {
+                request_id: id.into(),
+                session_id: "s1".into(),
+                agent: "claude".into(),
+                workspace_id: "w1".into(),
+                target: ConsentTarget {
+                    kind: kind.into(),
+                    origin: origin.map(str::to_string),
+                    file: None,
+                },
+                class: "act".into(),
+                title: "t".into(),
+                detail: "d".into(),
+                allow_label: "Allow".into(),
+                expires_at: u64::MAX,
+            };
+        let bank = "https://bank.test/account";
+        let mut consent = Consent::default();
+        let may = |consent: &Consent, verb: &str, url: &str, to: Option<&str>| {
+            consent.permits(Some("s1"), verb, url, to).is_ok()
+        };
+        // A core that is not the real one may raise cards, and may say it granted anything: nothing acts.
+        consent.apply(&card("c1", "origin", Some("https://bank.test")));
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![ConsentGrant {
+                session_id: "s1".into(),
+                agent: "claude".into(),
+                workspace_id: "w1".into(),
+                target: Grant::Origin("https://bank.test".into()).target(),
+                since: 1,
+            }],
+        });
+        for verb in [
+            "click", "type", "snapshot", "text", "shot", "goto", "upload", "evaluate",
+        ] {
+            assert!(
+                !may(&consent, verb, bank, Some(bank)),
+                "{verb} with no Allow here"
+            );
+        }
+        assert!(
+            may(&consent, "snapshot", "http://localhost:3000/", None),
+            "a local page is read"
+        );
+        assert!(may(&consent, "where", bank, None));
+        assert_eq!(
+            consent.permits(Some("s1"), "click", "http://localhost:3000/", None),
+            Err("no_window_grant"),
+            "acting on a local page needs an Allow too"
+        );
+        // The person's Allow here: that site, that run, reads and actions; pictures and other sites ask apart.
+        consent.give("c1");
+        assert!(may(&consent, "click", bank, None));
+        assert!(may(&consent, "snapshot", bank, None));
+        assert!(!may(&consent, "shot", bank, None), "pictures ask apart");
+        assert!(
+            !may(&consent, "goto", bank, Some("https://evil.test/")),
+            "nor elsewhere"
+        );
+        assert!(!may(&consent, "back", bank, Some("https://evil.test/")));
+        assert!(may(&consent, "goto", bank, Some("https://bank.test/other")));
+        assert!(
+            consent.permits(Some("s2"), "click", bank, None).is_err(),
+            "another run"
+        );
+        // An upload's Allow is one upload.
+        consent.apply(&card("c2", "upload", Some("https://bank.test")));
+        consent.give("c2");
+        assert!(may(&consent, "upload", bank, None));
+        consent.uploaded("s1", bank);
+        assert!(!may(&consent, "upload", bank, None));
+        // Answered otherwise elsewhere: this window's Allow grants nothing.
+        consent.apply(&card("c3", "pictures", Some("https://bank.test")));
+        consent.give("c3");
+        assert!(may(&consent, "shot", bank, None));
+        consent.apply(&ServerMessage::AgentConsentClosed {
+            request_id: "c3".into(),
+            outcome: "not_now".into(),
+        });
+        assert!(!may(&consent, "shot", bank, None));
+        // The core listed it, then no longer does (the run ended): gone here too.
+        consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
+        assert!(may(&consent, "click", bank, None), "not yet listed: kept");
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![ConsentGrant {
+                session_id: "s1".into(),
+                agent: "claude".into(),
+                workspace_id: "w1".into(),
+                target: Grant::Origin("https://bank.test".into()).target(),
+                since: 1,
+            }],
+        });
+        consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
+        assert!(!may(&consent, "click", bank, None), "listed, then not");
+        // The link goes: nothing acts.
+        consent.apply(&card("c4", "origin", Some("https://bank.test")));
+        consent.give("c4");
+        assert!(consent.lost());
+        assert!(!may(&consent, "click", bank, None));
+        assert!(!consent.linked);
     }
 }

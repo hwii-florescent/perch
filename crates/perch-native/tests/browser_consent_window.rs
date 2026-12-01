@@ -151,7 +151,7 @@ fn main() {
     );
     let (tx, asked) = unbounded();
     let model = state().model();
-    let (pages, _calls) = browsers();
+    let (pages, calls) = browsers();
     let window = cx
         .open_window(size(px(1000.), px(700.)), |_, cx| {
             cx.new(|cx| {
@@ -162,6 +162,8 @@ fn main() {
         })
         .unwrap();
     let mut rig = Rig { cx, window, asked };
+    // The person sees the card only in the active window: the wait before its buttons answer starts there.
+    rig.ws(|_, window, _| window.activate_window());
     rig.draw();
     rig.sent();
     assert!(
@@ -239,6 +241,68 @@ fn main() {
         rig.record("agent-bar-stop").is_none(),
         "no bar before any grant"
     );
+
+    // A core that is not the real one (core.json pointed elsewhere) sends an action, and code of its own, for a run
+    // the person allowed nothing in this window: nothing runs. The run allowed here runs only the page script this
+    // window ships.
+    let key = calls
+        .borrow()
+        .log
+        .iter()
+        .find_map(|line| line.split_once(" create ").map(|(key, _)| key.to_string()))
+        .expect("the page's view");
+    let command = |id: &str, session: &str, verb: &str, call: Value| {
+        json!({"type": "browser.command", "requestId": id, "pageId": "p", "key": key, "verb": verb,
+            "args": {"call": call}, "script": "document.title = 'taken'", "sessionId": session})
+    };
+    rig.sent();
+    rig.hear(command(
+        "x1",
+        "s9",
+        "click",
+        json!({"verb": "act", "action": "click", "ref": "e1"}),
+    ));
+    rig.hear(command(
+        "x2",
+        "s1",
+        "evaluate",
+        json!({"verb": "act", "action": "evaluate"}),
+    ));
+    rig.hear(command("x3", "s9", "snapshot", json!({"verb": "snapshot"})));
+    let answers: Vec<(String, String)> = rig
+        .sent()
+        .iter()
+        .filter(|f| f["type"] == "browser.result")
+        .map(|f| {
+            (
+                f["requestId"].as_str().unwrap().into(),
+                f["error"].as_str().unwrap_or("ok").into(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        vec![
+            ("x1".to_string(), "no_window_grant".to_string()),
+            ("x2".to_string(), "bad_request".to_string()),
+        ],
+        "no Allow here, no such verb; a local page is read"
+    );
+    let scripts = std::mem::take(&mut calls.borrow_mut().scripts);
+    assert_eq!(scripts.len(), 1, "only the read of a local page ran");
+    rig.hear(command(
+        "x4",
+        "s1",
+        "click",
+        json!({"verb": "act", "action": "click", "ref": "e1"}),
+    ));
+    let scripts = std::mem::take(&mut calls.borrow_mut().scripts);
+    assert_eq!(scripts.len(), 1, "the run allowed here (c1) acts");
+    assert!(
+        scripts[0].starts_with(perch_core::browser_agent::PAGE_SCRIPT)
+            && !scripts[0].contains("taken"),
+        "with this window's own page script, never the core's code"
+    );
     rig.hear(
         json!({"type": "agent.consent.grants", "grants": [{"sessionId": "s1", "agent": "claude",
         "workspaceId": "w", "target": {"kind": "local_pages"}, "since": 1}]}),
@@ -253,6 +317,23 @@ fn main() {
     assert!(
         rig.record("agent-bar-stop").is_none(),
         "after Stop there is nothing to stop"
+    );
+    // Stop cleared this window's own grants first: once the core has taken the Stop, the run acts on nothing here.
+    rig.hear(json!({"type": "browser.stopped", "sessionId": "s1"}));
+    rig.sent();
+    rig.hear(command(
+        "x5",
+        "s1",
+        "click",
+        json!({"verb": "act", "action": "click", "ref": "e1"}),
+    ));
+    assert!(calls.borrow().scripts.is_empty(), "nothing ran after Stop");
+    assert_eq!(
+        rig.sent()
+            .iter()
+            .find(|f| f["requestId"] == "x5")
+            .map(|f| f["error"].clone()),
+        Some(json!("no_window_grant"))
     );
     let _ = std::fs::remove_dir_all(&scratch);
     println!("browser_consent_window: ok");

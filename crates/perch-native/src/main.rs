@@ -226,6 +226,10 @@ fn main() {
                     workspace.update(cx, |workspace, cx| workspace.on_consent_lost(cx));
                     continue;
                 }
+                if let Update::ConsentLinked = update {
+                    workspace.update(cx, |workspace, cx| workspace.on_consent_linked(cx));
+                    continue;
+                }
                 if let Update::Bots = update {
                     workspace.update(cx, |workspace, cx| workspace.on_bots_changed(cx));
                     continue;

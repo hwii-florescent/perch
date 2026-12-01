@@ -24,6 +24,9 @@ pub const CAPABILITY: &str = "browser.agent.v1";
 /// A window that carries out agents' actions with their safeguards says so in `browser.pages` `capabilities`; an older
 /// one only reads, and is sent no action.
 pub const ACT_CAPABILITY: &str = "browser.act.v1";
+/// A window that runs only the page script it ships (`PAGE_SCRIPT`): the core sends it the script's JSON call
+/// (`args.call`), never code, and it refuses a call that does not fit the verb.
+pub const OWN_SCRIPTS_CAPABILITY: &str = "browser.own-scripts.v1";
 /// The isolated content world the page script runs in.
 pub const WORLD: &str = "perch-agent";
 /// The page script, called with one request object.
@@ -983,13 +986,28 @@ pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
     if let Some(doc) = doc {
         call["doc"] = json!(doc);
     }
-    Some(format!("{PAGE_SCRIPT}({call})"))
+    Some(page_script(&call))
+}
+
+/// The page script called with `call`: what a window that runs only the script it ships builds from the call it is
+/// sent (`OWN_SCRIPTS_CAPABILITY`).
+pub fn page_script(call: &Value) -> String {
+    format!("{PAGE_SCRIPT}({call})")
+}
+
+/// The call in a script [`page_script`] made, for a window that builds the script itself.
+pub fn call_of(script: &str) -> Option<Value> {
+    let call = script
+        .strip_prefix(PAGE_SCRIPT)?
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    serde_json::from_str(call).ok()
 }
 
 /// The script that says where a page is now: its document, address, title, load state and the console errors its
 /// recorder has counted (`where`).
 pub fn where_script() -> String {
-    format!("{PAGE_SCRIPT}({})", json!({ "verb": "where" }))
+    page_script(&json!({ "verb": "where" }))
 }
 
 /// The page script for one action (by ref, or a navigation: the check of where the page is and going elsewhere are
@@ -1027,7 +1045,7 @@ pub fn action_script(
         // The site consent was asked for: a page whose parse of `url` goes elsewhere does nothing.
         "destination": request.url.as_deref().and_then(crate::browser_agent::origin),
     });
-    Some(format!("{PAGE_SCRIPT}({call})"))
+    Some(page_script(&call))
 }
 
 /// What a window may answer instead of a value, and what the agent is told.
@@ -1057,6 +1075,10 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
             "this window's browser engine cannot run Perch's page script (macOS 11 or later is needed)",
         ),
         "stopped" => crate::agent_consent::Outcome::Stopped.refusal(),
+        "no_window_grant" => Refusal::new(
+            "no_window_grant",
+            "the window showing the page has no Allow from the person for that in this run: a window acts, and reads or pictures a site that is not local, only on an Allow given in that window",
+        ),
         "no_history" => Refusal::new("no_history", "there is no page to go to in that direction"),
         "stale_ref" => Refusal::new(
             "stale_ref",
@@ -2005,6 +2027,14 @@ mod tests {
         assert_eq!(call["within"], "\");alert(1);(\"");
         assert_eq!(call["doc"], "d1");
         assert!(script_for(&parse_request(&json!({ "verb": "tabs" })).unwrap(), None).is_none());
+        // A window that builds its own scripts is sent the call alone, and builds the same script from it.
+        let call = call_of(&script).unwrap();
+        assert_eq!(page_script(&call), script);
+        assert_eq!(
+            call_of("alert(1)"),
+            None,
+            "only the shipped page script has a call"
+        );
         // The script reads no cookie, storage or clipboard.
         for forbidden in [
             "cookie",

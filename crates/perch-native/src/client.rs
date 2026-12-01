@@ -84,8 +84,9 @@ pub struct Core {
     /// Connect as a phone (`?viewer=phone`): the core lends a phone the size of the terminal it
     /// shows and gives it back to the desktop view it took it from ([`Self::phone`]).
     phone: bool,
-    /// The consent socket of a core found through `core.json` ([`ConsentLink`]); none for any other.
-    consent: Option<std::path::PathBuf>,
+    /// The consent socket of a core found through `core.json`, and the core's process id there ([`ConsentLink`]); none
+    /// for any other.
+    consent: Option<(std::path::PathBuf, u32)>,
 }
 
 impl Core {
@@ -153,7 +154,7 @@ impl Core {
             &format!("http://127.0.0.1:{}{}", address.port, address.base_path),
             token,
         )?;
-        core.consent = Some(dir.join(perch_core::agent_consent::SOCKET));
+        core.consent = Some((dir.join(perch_core::agent_consent::SOCKET), address.pid));
         Ok(core)
     }
 
@@ -450,6 +451,26 @@ struct ConsentLink {
     heard: bool,
 }
 
+/// Whether the process listening at the other end of `stream` is this app's own core. It must be process `pid` (the
+/// one `core.json` names), and its code must be the `perch-core` beside this executable in the app bundle, as it was
+/// when this window first looked (its cdhash), signed by the same signer as this window
+/// (`perch_core::peer_signature::sibling_requirement`). Outside a bundle nothing passes.
+pub fn listener_is_core(stream: &impl std::os::fd::AsRawFd, pid: u32) -> bool {
+    use perch_core::peer_signature as peer;
+    static REQUIREMENT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let requirement = REQUIREMENT.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| peer::sibling_requirement(&exe, "perch-core"))
+    });
+    match (requirement, peer::peer_token(stream)) {
+        (Some(requirement), Some(token)) => {
+            peer::token_pid(&token) == pid && peer::signed(&token, requirement)
+        }
+        _ => false,
+    }
+}
+
 /// How long the window waits before opening its consent link again: one second after a link the core took, twice as
 /// long each time it closed one at once (a development build, say), at most a minute.
 fn consent_backoff(heard: bool, waited: std::time::Duration) -> std::time::Duration {
@@ -462,12 +483,18 @@ fn consent_backoff(heard: bool, waited: std::time::Duration) -> std::time::Durat
 }
 
 impl ConsentLink {
-    /// Connect and watch.
-    async fn open(path: &std::path::Path) -> Result<Self> {
+    /// Connect, check that the core `core.json` names (`pid`) listens there, and watch.
+    async fn open(path: &std::path::Path, pid: u32) -> Result<Self> {
         use tokio::io::AsyncBufReadExt;
         let stream = tokio::net::UnixStream::connect(path)
             .await
             .with_context(|| format!("could not reach the consent socket {}", path.display()))?;
+        if !listener_is_core(&stream, pid) {
+            bail!(
+                "what listens at {} is not this app's core (process {pid})",
+                path.display()
+            );
+        }
         let (read, write) = stream.into_split();
         let mut link = Self {
             lines: tokio::io::BufReader::new(read).lines(),
@@ -992,6 +1019,7 @@ pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) ->
         "capabilities": [
             perch_core::browser_agent::capture::CAPABILITY,
             perch_core::browser_agent::ACT_CAPABILITY,
+            perch_core::browser_agent::OWN_SCRIPTS_CAPABILITY,
         ],
     })
 }
@@ -1738,6 +1766,8 @@ pub enum Update {
     Browser(Box<ServerMessage>),
     /// The window's consent link closed while the connection stays: its cards and grants go until it opens again.
     ConsentLost,
+    /// The window's consent link to the checked core heard from it (`listener_is_core`): Stop reaches the core.
+    ConsentLinked,
 }
 
 /// Whether the window's file store reads `message`. `fs.browse` stays a screen's question.
@@ -1900,7 +1930,9 @@ async fn attempt(
     let mut launch = None;
     let ended = live(
         connection,
-        core.consent.as_deref(),
+        core.consent
+            .as_ref()
+            .map(|(path, pid)| (path.as_path(), *pid)),
         state,
         shown,
         commands,
@@ -1942,7 +1974,7 @@ async fn next_command(
 /// as everything else, so the sidebar keeps following the core while one is in flight.
 async fn live(
     mut connection: Connection,
-    consent_socket: Option<&std::path::Path>,
+    consent_socket: Option<(&std::path::Path, u32)>,
     state: &mut State,
     shown: &mut Option<Model>,
     commands: &mut UnboundedReceiver<Command>,
@@ -1968,6 +2000,8 @@ async fn live(
     let mut browser_pages_taken = false;
     // The window's consent link, open while this core takes consent and lets this process answer.
     let mut consent: Option<ConsentLink> = None;
+    // The window was told the link is up (`Update::ConsentLinked`).
+    let mut consent_told = false;
     // When to open it again after it closed or could not open, and the wait that came before.
     let mut consent_retry: Option<tokio::time::Instant> = None;
     let mut consent_wait = std::time::Duration::ZERO;
@@ -2053,8 +2087,9 @@ async fn live(
                     // consent socket of a core it found in `core.json`.
                     if capabilities.iter().any(|c| c == perch_core::agent_consent::CAPABILITY) {
                         consent_retry = None;
+                        consent_told = false;
                         consent = match consent_socket {
-                            Some(path) => ConsentLink::open(path)
+                            Some((path, pid)) => ConsentLink::open(path, pid)
                                 .await
                                 .map_err(|error| eprintln!("perch-native: no consent cards: {error:#}"))
                                 .ok(),
@@ -2106,6 +2141,11 @@ async fn live(
             }
             message = ConsentLink::next(&mut consent) => match message {
                 Some(message) => {
+                    if !std::mem::replace(&mut consent_told, true)
+                        && updates.unbounded_send(Update::ConsentLinked).is_err()
+                    {
+                        return Ok(());
+                    }
                     if updates.unbounded_send(Update::Browser(Box::new(message))).is_err() {
                         return Ok(());
                     }
@@ -2114,6 +2154,7 @@ async fn live(
                 // opened again a little later.
                 None => {
                     let heard = consent.take().is_some_and(|link| link.heard);
+                    consent_told = false;
                     if heard && updates.unbounded_send(Update::ConsentLost).is_err() {
                         return Ok(());
                     }
@@ -2123,8 +2164,8 @@ async fn live(
             },
             _ = until(consent_retry) => {
                 consent_retry = None;
-                if let Some(path) = consent_socket {
-                    match ConsentLink::open(path).await {
+                if let Some((path, pid)) = consent_socket {
+                    match ConsentLink::open(path, pid).await {
                         Ok(link) => consent = Some(link),
                         Err(_) => {
                             consent_wait = consent_backoff(false, consent_wait);

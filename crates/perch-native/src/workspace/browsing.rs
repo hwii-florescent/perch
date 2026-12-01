@@ -244,7 +244,6 @@ impl Workspace {
             key,
             verb,
             args,
-            script,
             session_id,
             ..
         } = message
@@ -255,13 +254,37 @@ impl Workspace {
         let stopped = session_id
             .as_ref()
             .is_some_and(|session| self.consent.stopped.contains(session));
-        let now = match &self.browsing.pages {
+        // This window's own say, whatever the core says: what the person allowed in it, for the page as it shows it.
+        let permitted = self.browsing.pages.as_ref().map(|pages| {
+            let pages = pages.borrow();
+            let url = pages.url(key);
+            let (back, forward) = pages.history(key);
+            let destination = match verb.as_str() {
+                "goto" => args["call"]["url"].as_str().map(str::to_string),
+                "back" => back,
+                "forward" => forward,
+                _ => None,
+            };
+            self.consent
+                .permits(session_id.as_deref(), verb, &url, destination.as_deref())
+                .map(|()| url)
+        });
+        let now = match (&self.browsing.pages, permitted) {
             _ if stopped => Err("stopped".to_string()),
-            Some(pages) => pages
-                .borrow_mut()
-                .agent_command(key, request_id, verb, script.as_deref(), args)
-                .map_err(String::from),
-            None => Err("no_page".into()),
+            (Some(pages), Some(Ok(url))) => {
+                let ran = pages
+                    .borrow_mut()
+                    .agent_command(key, request_id, verb, args)
+                    .map_err(String::from);
+                if ran.is_ok() && verb == "upload" {
+                    if let Some(session) = session_id {
+                        self.consent.uploaded(session, &url);
+                    }
+                }
+                ran
+            }
+            (Some(_), Some(Err(code))) => Err(code.to_string()),
+            _ => Err("no_page".into()),
         };
         // A refusal is answered at once; the rest when the page answers.
         if let Err(code) = now {
