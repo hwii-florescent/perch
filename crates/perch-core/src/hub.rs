@@ -1587,7 +1587,7 @@ impl HubManager {
                         request_id: request_id.clone(),
                         host_id: host_id.to_string(),
                         // A setup command runs only on this computer: a remote is never sent `runSetup`
-                        // (`workspace::for_remote`).
+                        // (`workspace::for_remote`, `hub::workspace::target`).
                         setup: None,
                         action,
                         path,

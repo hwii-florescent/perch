@@ -180,6 +180,8 @@ fn target(request: &Value) -> Result<Option<(String, Value)>, &'static str> {
         }
     }
     forwarded.as_object_mut().unwrap().remove("hostId");
+    // A setup command runs only on this computer: another computer is never asked to run one.
+    forwarded.as_object_mut().unwrap().remove("runSetup");
     // Order lists carry the browser's qualified project ids. Hand the owner
     // only its own, unqualified; ids from any other host are dropped.
     if request["type"] == "workspace.order.set" {
@@ -898,6 +900,18 @@ mod tests {
             assert!(split(bad).is_err());
         }
         assert!(split(&qualify("h", &id)).is_err());
+    }
+
+    #[test]
+    fn a_remote_is_never_asked_to_run_a_setup_command() {
+        for request in [
+            json!({"type":"worktree.job.start", "hostId":"a", "repoPath":"/r", "branch":"b", "runSetup":"make"}),
+            json!({"type":"worktree.create", "repoPath":"/r", "branch":"b", "parentWorkspaceId":qualify("a", "p"), "runSetup":"make"}),
+        ] {
+            let (host, forwarded) = target(&request).unwrap().unwrap();
+            assert_eq!(host, "a");
+            assert!(forwarded.get("runSetup").is_none(), "{forwarded}");
+        }
     }
 
     #[test]

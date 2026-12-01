@@ -575,7 +575,7 @@ declare module "perch" {
    */
   export function ask(kind: string, args: Record<string, unknown>): Promise<unknown>;
   /** Whether computer `hostId`'s core (default this one) has `capability` (its `server.info`), e.g.
-   * `"memory.off.v1"`. */
+   * `"memory.off.v1"`. `"project.setup.v1"` is false for any copy but the worktree menu's, which alone may run it. */
   export function coreCan(capability: string, hostId?: string): boolean;
   /** Context Bridge: whether Ask agent is offered for a workspace (this computer's core can, the workspace is local). */
   export function contextBridgeAvailable(workspaceId: string): boolean;

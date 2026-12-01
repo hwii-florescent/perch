@@ -2235,20 +2235,28 @@ impl Perch {
         })
         // Whether a computer's core has a capability (`server.info`; another computer's as the
         // core relays it), as the web's clients check before offering what needs it.
-        .function(
-            "coreCan",
-            reader(STORE, |perch, args| {
+        // Only Perch's worktree menu may set or run a project's setup command (`ask`), so no other
+        // copy is offered it.
+        .function("coreCan", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args: &HostArguments| -> HostResult {
+                perch.read(&id, STORE);
                 let capability = args.get(0).and_then(HostValue::as_str).unwrap_or("");
                 let host = args.get(1).and_then(HostValue::as_str).unwrap_or(LOCAL);
+                if capability == "project.setup.v1" && !draws_worktree_menu(&id) {
+                    return Ok(HostValue::Bool(false));
+                }
                 let store = perch.store();
                 let capabilities = if host == LOCAL {
                     Some(&store.local_capabilities)
                 } else {
                     store.host_capabilities.get(host)
                 };
-                json!(capabilities.is_some_and(|c| c.iter().any(|c| c == capability)))
-            }),
-        )
+                Ok(HostValue::Bool(
+                    capabilities.is_some_and(|c| c.iter().any(|c| c == capability)),
+                ))
+            }
+        })
         // Settings' "Empty workspace opens": the pane a new workspace starts with ("" for
         // none), null until the core has sent its settings.
         .function(
@@ -4171,6 +4179,27 @@ mod tests {
         assert!(
             !refused("launcher", "worktree.create", plain),
             "a create without setup stays open to mods"
+        );
+        // A copy that may not run it is not offered it: its create form never sends `runSetup`.
+        let offered = |key: &str| {
+            let perch = Perch::new();
+            perch.0.data.borrow_mut().model.store = Arc::new(crate::sidebar::navigation::Store {
+                local_capabilities: vec!["project.setup.v1".into(), "worktree.job".into()],
+                ..Default::default()
+            });
+            let can = |capability: &str| {
+                let args = HostArguments::new([to_host(&json!(capability))]);
+                perch.module(key).call("coreCan", &args).unwrap()
+            };
+            (can("project.setup.v1"), can("worktree.job"))
+        };
+        assert_eq!(
+            offered("sidebar"),
+            (HostValue::Bool(true), HostValue::Bool(true))
+        );
+        assert_eq!(
+            offered("my-sidebar"),
+            (HostValue::Bool(false), HostValue::Bool(true))
         );
 
         let project =
