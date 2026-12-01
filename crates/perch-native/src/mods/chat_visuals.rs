@@ -300,8 +300,9 @@ enum Drawn {
     Ready(Arc<RenderImage>, (f32, f32)),
     /// The core said it cannot draw this source: its code is shown.
     Refused,
-    /// It could not be fetched or decoded: its code is shown, and a draw after [`RETRY_AFTER`] asks again.
-    Failed(Instant),
+    /// It could not be fetched or decoded (a queue past the reply timeout included): its code is shown until
+    /// [`RETRY_AFTER`] has passed, when the slot forgets it and every window draws again, which asks again.
+    Failed,
 }
 
 thread_local! {
@@ -355,10 +356,27 @@ impl ChatDiagramEngine {
                     Ok((image, natural)) => Drawn::Ready(image, natural),
                     Err(_) if !waiting => return,
                     Err(error) if refused(&error) => Drawn::Refused,
-                    Err(_) => Drawn::Failed(Instant::now()),
+                    Err(_) => Drawn::Failed,
                 };
-                DIAGRAMS.with(|d| d.borrow_mut().insert(slot, drawn));
+                let failed = matches!(drawn, Drawn::Failed);
+                DIAGRAMS.with(|d| d.borrow_mut().insert(slot.clone(), drawn));
                 cx.refresh_windows();
+                if failed {
+                    // Asked again by itself: nothing else need happen (a scroll, a theme change) for the retry.
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(RETRY_AFTER).await;
+                        cx.update(|cx| {
+                            DIAGRAMS.with(|d| {
+                                let mut drawn = d.borrow_mut();
+                                if matches!(drawn.get(&slot), Some(Drawn::Failed)) {
+                                    drawn.remove(&slot);
+                                }
+                            });
+                            cx.refresh_windows();
+                        });
+                    })
+                    .detach();
+                }
             });
         })
         .detach();
@@ -427,9 +445,9 @@ impl crate::mods::engines::EngineKind for ChatDiagramEngine {
                 )
                 .into_any_element(),
             Some(Drawn::Refused) => code(window, cx),
-            Some(Drawn::Failed(at)) if at.elapsed() < RETRY_AFTER => code(window, cx),
+            Some(Drawn::Failed) => code(window, cx),
             Some(Drawn::Loading) => div().w_full().into_any_element(),
-            None | Some(Drawn::Failed(_)) => {
+            None => {
                 self.start(key, light, lang.to_string(), text.to_string(), cx);
                 div().w_full().into_any_element()
             }
@@ -648,6 +666,8 @@ mod tests {
     /// A stand-in core that draws every formula, or refuses it as the core refuses a source, and counts the asks.
     struct Drawer {
         refuse: bool,
+        /// How many asks fail before it draws (a core busy past the reply timeout, say).
+        fails: usize,
         asked: std::sync::atomic::AtomicUsize,
     }
 
@@ -656,7 +676,9 @@ mod tests {
             anyhow::bail!("no files here")
         }
         fn fetch_diagram(&self, lang: &str, light: bool, source: &str) -> anyhow::Result<Vec<u8>> {
-            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < self.fails {
+                anyhow::bail!("the core sent no answer");
+            }
             if self.refuse {
                 anyhow::bail!("the core refused the request: this block could not be drawn (422)");
             }
@@ -708,6 +730,7 @@ mod tests {
         for refuse in [false, true] {
             let drawer = Arc::new(Drawer {
                 refuse,
+                fails: 0,
                 asked: Default::default(),
             });
             let core: Arc<dyn crate::files::media::Fetch> = drawer.clone();
@@ -811,6 +834,7 @@ mod tests {
         cx.update(gpui_base::init);
         let drawer = Arc::new(Drawer {
             refuse: false,
+            fails: 0,
             asked: Default::default(),
         });
         let key = "math:a+b";
@@ -829,6 +853,30 @@ mod tests {
         assert!(height.is_some_and(|h| h > 8.), "{height:?}");
     }
 
+    /// A fetch that failed (the core busy past the reply timeout, say) shows the code, then is asked for again by itself
+    /// once RETRY_AFTER has passed: no other event redraws the window.
+    #[gpui::test]
+    fn a_failed_fetch_is_asked_again_by_itself_after_its_delay(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_base::init);
+        let drawer = Arc::new(Drawer {
+            refuse: false,
+            fails: 1,
+            asked: Default::default(),
+        });
+        let key = "math:z^2";
+        let (window, _) = slot_window(cx, &engine_over(&drawer), key);
+        settle(cx, window.into());
+        let asked = || drawer.asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(asked(), 1);
+        assert!(!diagram_ready(key), "its code, for now");
+        cx.run_until_parked();
+        assert_eq!(asked(), 1, "not before its time");
+        cx.executor().advance_clock(RETRY_AFTER);
+        cx.run_until_parked();
+        assert_eq!(asked(), 2);
+        assert!(diagram_ready(key));
+    }
+
     /// A block longer than the core draws (its request line could not carry it either) is its code, never asked for.
     #[gpui::test]
     fn a_block_longer_than_the_core_draws_is_its_code_without_asking(
@@ -837,6 +885,7 @@ mod tests {
         cx.update(gpui_base::init);
         let drawer = Arc::new(Drawer {
             refuse: false,
+            fails: 0,
             asked: Default::default(),
         });
         let key = format!(
