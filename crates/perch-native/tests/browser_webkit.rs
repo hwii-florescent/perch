@@ -152,6 +152,7 @@ mod probe {
         <label>Code <input autocomplete='one-time-code' value='424242'></label>\
         <label>Recovery <textarea autocomplete='one-time-code'>555777</textarea></label>\
         <div id=later style='display:none'>Backup <textarea autocomplete='one-time-code'>818181</textarea></div>\
+        <div role='Dialog'>Odd roles</div><span role='menu_item'>item</span>\
         <label>Month <select autocomplete='cc-exp-month'><option>01</option><option selected>07</option></select></label>\
         <iframe srcdoc='<input autocomplete=cc-number value=4111>' width=200 height=40></iframe>\
         <button type=submit>Go</button></form>\
@@ -418,22 +419,6 @@ mod probe {
                             "the page's text holds no secret field's content",
                             !text.contains("555777") && !text.contains("hunter2"),
                         );
-                        let within = script(json!({ "verb": "text", "within": "#later" }), None);
-                        pages
-                            .borrow_mut()
-                            .command(&key, "t2", "text", within.as_deref())
-                            .unwrap();
-                        let hidden = rules::check_text(
-                            &rules::check_answer(
-                                &answer(&mut rx, &pages, &exec, "t2").await.unwrap(),
-                            )
-                            .unwrap(),
-                        )
-                        .unwrap();
-                        check(
-                            "nor a hidden part's, read on its own",
-                            hidden.contains("Backup") && !hidden.contains("818181"),
-                        );
                         let stale = script(
                             json!({ "verb": "snapshot", "within": "e99999" }),
                             Some(&answer1.doc),
@@ -448,6 +433,23 @@ mod probe {
                         check(
                             "a ref that names nothing is stale",
                             stale.unwrap_err().code == "stale_ref",
+                        );
+                        check(
+                            "an odd role is read in lower case, or as the element's own",
+                            lines1.iter().any(|l| l.split_whitespace().nth(1) == Some("dialog")),
+                        );
+                        let field = lines1
+                            .iter()
+                            .find(|l| l.contains("textbox \"Recovery\""))
+                            .and_then(|l| l.split_whitespace().next())
+                            .unwrap()
+                            .to_string();
+                        let inside = script(json!({ "verb": "text", "within": field }), Some(&answer1.doc));
+                        pages.borrow_mut().command(&key, "x2", "text", inside.as_deref()).unwrap();
+                        let inside = rules::check_answer(&answer(&mut rx, &pages, &exec, "x2").await.unwrap());
+                        check(
+                            "a secret field is never a starting point",
+                            inside.unwrap_err().code == "secret_field",
                         );
                         let viewport = script(json!({ "verb": "shot" }), Some(&answer1.doc));
                         pages

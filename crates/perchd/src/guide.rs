@@ -152,13 +152,13 @@ pub const BROWSER_COMMANDS: &str = "
                           The browser pages of your Workspace open in a Perch window (a browser
                           tab or the drawer's Browser), each with its page id and whether it is
                           on screen. Read-only.
-  perch browser snapshot [--page <id>] [--interactive] [--within <ref|css>] [--depth <n>] [--changes] [--json]
+  perch browser snapshot [--page <id>] [--interactive] [--within <ref>] [--depth <n>] [--changes] [--json]
                           The page's elements as a tree, one a line: a ref (e12), its role, name,
                           value and states. A ref stays the same across snapshots for as long as
                           its element exists. --interactive lists only what can be clicked or
                           typed into; --within one element's part; --changes only the lines that
                           changed since your last snapshot of the page. Read-only.
-  perch browser text [--page <id>] [--within <ref|css>] [--json]
+  perch browser text [--page <id>] [--within <ref>] [--json]
                           The page's visible text. Read-only.
   perch browser shot [--page <id>] [--element <ref>] [file.png] [--json]
                           A picture of the page as the person sees it (or of one element), saved as

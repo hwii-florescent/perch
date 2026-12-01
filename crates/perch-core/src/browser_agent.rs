@@ -170,6 +170,17 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     request.interactive = flag("interactive");
     request.changes = flag("changes");
     request.within = text("within")?;
+    // A ref only: a CSS selector would let an agent start inside a secret field, or test a value one character at a
+    // time (`[value^=a]`) against ok and not_found.
+    if request
+        .within
+        .as_deref()
+        .is_some_and(|within| !is_ref(within))
+    {
+        return Err(bad(
+            "--within takes a ref from perch browser snapshot (like e12)",
+        ));
+    }
     request.depth = match &body["depth"] {
         Value::Null => None,
         value => Some(
@@ -445,16 +456,20 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
             "the page loaded a new document since your last snapshot: take a new snapshot for current refs",
         ),
         "not_found" => Refusal::new("not_found", "nothing on the page matches --within"),
+        "secret_field" => Refusal::new(
+            "secret_field",
+            "that element is a card, password or one-time-code field, or inside one: it is never read",
+        ),
         "bad_selector" => Refusal::new("bad_selector", "--within is neither a ref nor a CSS selector"),
         "not_in_view" => Refusal::new(
             "not_in_view",
             "that element is outside the visible part of the page",
         ),
         "too_large" => match size {
-            Some(size) => too_large("the page's text", size as usize, TEXT_MAX, "--within <ref|css>"),
+            Some(size) => too_large("the page's text", size as usize, TEXT_MAX, "--within <ref>"),
             None => Refusal::new(
                 "too_large",
-                "the page has too many elements: narrow it with --within <ref|css>, --depth or --interactive",
+                "the page has too many elements: narrow it with --within <ref>, --depth or --interactive",
             ),
         },
         _ => Refusal::new(
@@ -708,7 +723,7 @@ pub fn check_text(answer: &Answer) -> Result<String, Refusal> {
             "the page's text",
             text.len(),
             TEXT_MAX,
-            "--within <ref|css>",
+            "--within <ref>",
         ));
     }
     Ok(redact_urls_in(
@@ -807,7 +822,7 @@ impl Reply<'_> {
                 "the snapshot",
                 size,
                 SNAPSHOT_MAX,
-                "--within <ref|css>, --depth or --interactive",
+                "--within <ref>, --depth or --interactive",
             ));
         }
         if as_json && content.to_string().len() > SNAPSHOT_MAX {
@@ -815,7 +830,7 @@ impl Reply<'_> {
                 "the snapshot as JSON",
                 content.to_string().len(),
                 SNAPSHOT_MAX,
-                "--within <ref|css>, --depth or --interactive",
+                "--within <ref>, --depth or --interactive",
             ));
         }
         Ok(if as_json {
@@ -1039,8 +1054,9 @@ mod tests {
 
     #[test]
     fn the_script_gets_the_request_as_json_and_never_the_agents_text_as_code() {
-        let request =
-            parse_request(&json!({ "verb": "snapshot", "within": "\");alert(1);(\"" })).unwrap();
+        assert!(parse_request(&json!({ "verb": "text", "within": "input[value^=a]" })).is_err());
+        let mut request = parse_request(&json!({ "verb": "snapshot" })).unwrap();
+        request.within = Some("\");alert(1);(\"".into());
         let script = script_for(&request, Some("d1")).unwrap();
         assert!(script.starts_with(PAGE_SCRIPT));
         let call: Value = serde_json::from_str(

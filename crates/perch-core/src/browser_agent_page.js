@@ -49,13 +49,13 @@
   function root() {
     const within = request.within;
     if (!within) return { node: document.body || document.documentElement };
-    if (/^e\d+$/.test(within)) return lookup(within);
-    try {
-      const node = document.querySelector(within);
-      return node ? { node } : { error: "not_found" };
-    } catch (_) {
-      return { error: "bad_selector" };
+    const found = lookup(String(within));
+    if (found.error) return found;
+    // Never start inside a secret field: what the walk down never reads, a start there must not either.
+    for (let at = found.node; at; at = at.parentNode || at.host) {
+      if (at.nodeType === 1 && secret(at)) return { error: "secret_field" };
     }
+    return found;
   }
 
   const clip = (text) => {
@@ -106,8 +106,9 @@
   }
 
   function roleOf(el) {
-    const explicit = (el.getAttribute("role") || "").trim().split(/\s+/)[0];
-    if (explicit) return explicit === "presentation" ? "none" : explicit;
+    // An explicit role in any case; one that is not a role's shape (`menu_item`, `tab1`) falls back to the implicit one.
+    const explicit = (el.getAttribute("role") || "").trim().split(/\s+/)[0].toLowerCase();
+    if (/^[a-z]+(-[a-z]+)*$/.test(explicit)) return explicit === "presentation" ? "none" : explicit;
     const tag = el.localName;
     switch (tag) {
       case "a": case "area": return el.hasAttribute("href") ? "link" : "";

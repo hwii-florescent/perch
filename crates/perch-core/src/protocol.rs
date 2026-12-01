@@ -518,8 +518,6 @@ pub struct SuggestionItem {
     pub project_name: Option<String>,
 }
 
-/// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
-/// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
 /// One browser page a window holds (`browser.pages`, capability `browser.agent.v1`). Only pages with an address
 /// are reported; whether one has a live view is the window's to say when a command comes (`page_not_shown`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -543,6 +541,8 @@ pub struct BrowserPageReport {
     pub engine: Option<String>,
 }
 
+/// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
+/// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BotAllowEntry {
