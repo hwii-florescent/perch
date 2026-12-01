@@ -597,11 +597,20 @@ impl Host for AppHost<'_> {
     fn read_file(&self, workspace_id: &str, path: &str) -> Result<(String, String, Vec<u8>), Refusal> {
         use std::io::Read as _;
         let bad = |message: String| Refusal::new("bad_file", message);
-        let service = super::fs::workspace_file_service(self.0, workspace_id)
-            .map_err(|_| bad("this workspace's files are not reachable from here (a remote workspace?)".into()))?;
-        let (file, metadata) = service
-            .open_content(path)
-            .map_err(|_| bad(format!("{path:?} is not a file inside your workspace")))?;
+        let unreachable = || bad("this workspace's files are not reachable from here (a remote workspace?)".into());
+        let root = super::session::resolve_tool_workspace(self.0, workspace_id)
+            .map_err(|_| unreachable())?
+            .path;
+        // `perch browser upload` sends where the file is; the service takes it from the workspace's root.
+        let outside = || bad(format!("{path:?} is not a file inside your workspace"));
+        let relative = match std::path::Path::new(path).strip_prefix(&root) {
+            Ok(relative) => relative.to_string_lossy().into_owned(),
+            Err(_) if std::path::Path::new(path).is_absolute() => return Err(outside()),
+            Err(_) => path.to_string(),
+        };
+        let service =
+            super::fs::workspace_file_service(self.0, workspace_id).map_err(|_| unreachable())?;
+        let (file, metadata) = service.open_content(&relative).map_err(|_| outside())?;
         if metadata.size > rules::UPLOAD_MAX as u64 {
             return Err(Refusal::new(
                 "file_too_large",
