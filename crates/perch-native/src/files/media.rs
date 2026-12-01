@@ -172,8 +172,9 @@ fn svg_has_size(bytes: &[u8]) -> bool {
 /// `bytes` parsed as an SVG that reads nothing outside itself. usvg's default resolver opens any local file an
 /// `<image href>` names (and GPUI's renderer keeps that default), which an SVG from a repository or an agent must not
 /// make Perch do: here a file or URL it names draws nothing, and only inline PNG, JPEG, GIF and WebP (`data:`) draw.
-/// System fonts are loaded the first time an SVG has text.
-pub fn sealed_svg(bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
+/// System fonts are loaded the first time an SVG has text. One whose pictures would decode to more than
+/// [`MAX_SVG_PICTURE_PIXELS`] is refused.
+pub fn sealed_svg(bytes: &[u8]) -> anyhow::Result<usvg::Tree> {
     static SYSTEM_FONTS: std::sync::LazyLock<Arc<usvg::fontdb::Database>> =
         std::sync::LazyLock::new(|| {
             let mut fonts = usvg::fontdb::Database::new();
@@ -203,7 +204,45 @@ pub fn sealed_svg(bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
         },
         ..usvg::Options::default()
     };
-    usvg::Tree::from_data(bytes, &options)
+    let tree = usvg::Tree::from_data(bytes, &options)?;
+    anyhow::ensure!(
+        picture_pixels(tree.root()) <= MAX_SVG_PICTURE_PIXELS,
+        "the pictures in this SVG are too large to draw"
+    );
+    Ok(tree)
+}
+
+/// The most pixels the pictures in one SVG may decode to, together: resvg decodes each at full size each time it is
+/// drawn, and a few bytes of PNG or WebP can claim a huge canvas.
+const MAX_SVG_PICTURE_PIXELS: u64 = 4096 * 4096;
+
+/// The pixels the pictures drawn in `group` decode to, each use of one counted (`<use>` copies it), including those in
+/// patterns, masks, clip paths and filters; one whose size cannot be read counts as too many.
+fn picture_pixels(group: &usvg::Group) -> u64 {
+    let mut total = 0u64;
+    for node in group.children() {
+        let own = match node {
+            usvg::Node::Group(group) => picture_pixels(group),
+            usvg::Node::Image(picture) => match picture.kind() {
+                usvg::ImageKind::PNG(data)
+                | usvg::ImageKind::JPEG(data)
+                | usvg::ImageKind::GIF(data)
+                | usvg::ImageKind::WEBP(data) => {
+                    image::ImageReader::new(std::io::Cursor::new(&data[..]))
+                        .with_guessed_format()
+                        .ok()
+                        .and_then(|reader| reader.into_dimensions().ok())
+                        .map_or(u64::MAX, |(w, h)| w as u64 * h as u64)
+                }
+                // A nested SVG's own pictures are its subroot's, below.
+                usvg::ImageKind::SVG(_) => 0,
+            },
+            _ => 0,
+        };
+        total = total.saturating_add(own);
+        node.subroots(|root| total = total.saturating_add(picture_pixels(root)));
+    }
+    total
 }
 
 /// `tree` drawn at `scale` times its size (its longest side at most 8192 pixels, GPUI's own cap), as GPUI's
@@ -747,6 +786,20 @@ mod tests {
         }
         assert_eq!(centre(&inline), [0, 0, 255, 255]);
         let _ = std::fs::remove_dir_all(&dir);
+        // A small inline picture drawn thousands of times (`<use>`) would decode to too many pixels: refused whole.
+        let tile = format!(
+            "data:image/png;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png(64, 64))
+        );
+        let tiled = |uses: usize| {
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><image id="t" href="{tile}" width="8" height="8"/></defs>{}</svg>"##,
+                r##"<use href="#t"/>"##.repeat(uses)
+            )
+        };
+        assert!(sealed_svg(tiled(4).as_bytes()).is_ok());
+        let error = sealed_svg(tiled(5000).as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
     }
 
     #[test]

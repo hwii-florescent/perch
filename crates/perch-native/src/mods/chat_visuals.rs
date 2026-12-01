@@ -6,14 +6,14 @@
 //! are never fetched) and decodes it off the UI thread at display size: a row's picture at most [`ROW_SIDE`] pixels on
 //! its longest side, the enlarged one at most [`FULL_SIDE`], one picture at a time. SVG goes through
 //! `files::media::sealed_svg`: usvg, which runs no script, reading no file or URL the SVG names. Releasing the key
-//! (the row unmounted) frees the image. A picture is drawn fitted, never larger than its own size, as the web draws it.
+//! (the row unmounted in every window) frees the image; an animated GIF keeps its frames within the pixel cap. A picture is drawn fitted, never larger than its own size, as the web draws it.
 //! One that cannot be fetched or decoded says so, as the web's does, and is asked for again on a draw
 //! [`RETRY_AFTER`] later.
 
 use crate::files::media::FetchSource;
 use gpui::{div, img, prelude::*, px, AnyElement, App, ObjectFit, RenderImage, Window};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -41,6 +41,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(10);
 
 thread_local! {
     static SHOWN: RefCell<HashMap<String, Shown>> = RefCell::default();
+    /// How many windows draw each key: its picture is freed when the last lets it go.
+    static HOLDERS: RefCell<HashMap<String, usize>> = RefCell::default();
 }
 
 /// Whether `key` has a decoded picture (for tests).
@@ -88,11 +90,38 @@ pub fn decode(bytes: &[u8], side: u32) -> anyhow::Result<(Arc<RenderImage>, (f32
         let size = image.size(0);
         return Ok((image, (size.width.0 as f32 / 2., size.height.0 as f32 / 2.)));
     }
+    let format = raster.format();
     let (w, h) = raster.into_dimensions()?;
     anyhow::ensure!(
         (w as u64) * (h as u64) <= MAX_PIXELS,
         "a {w}x{h} picture is too large to draw"
     );
+    if let Some(frames) = (format == Some(image::ImageFormat::Gif))
+        .then(|| gif_frames(bytes, w, h))
+        .flatten()
+    {
+        let frames: Vec<_> = frames
+            .into_iter()
+            .map(|frame| {
+                let delay = frame.delay();
+                let mut data = frame.into_buffer();
+                if w.max(h) > side {
+                    data = image::DynamicImage::ImageRgba8(data)
+                        .resize(side, side, image::imageops::FilterType::Triangle)
+                        .into_rgba8();
+                }
+                for pixel in data.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+                image::Frame::from_parts(data, 0, 0, delay)
+            })
+            .collect();
+        let natural = (
+            frames[0].buffer().width() as f32,
+            frames[0].buffer().height() as f32,
+        );
+        return Ok((Arc::new(RenderImage::new(frames)), natural));
+    }
     let mut picture = image::load_from_memory(bytes)?;
     if w.max(h) > side {
         picture = picture.resize(side, side, image::imageops::FilterType::Triangle);
@@ -108,12 +137,53 @@ pub fn decode(bytes: &[u8], side: u32) -> anyhow::Result<(Arc<RenderImage>, (f32
     ))
 }
 
-/// The engine kind; bytes come through `source` (the window's core, or a test's).
+/// An animated GIF of `w`×`h`, as its frames (each the whole canvas), when they fit in [`MAX_PIXELS`] together; else
+/// None, and it is drawn still.
+fn gif_frames(bytes: &[u8], w: u32, h: u32) -> Option<Vec<image::Frame>> {
+    use image::AnimationDecoder;
+    let most = (MAX_PIXELS / (w as u64 * h as u64).max(1)) as usize;
+    let frames: Vec<_> = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
+        .ok()?
+        .into_frames()
+        .take(most + 1)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    (frames.len() > 1 && frames.len() <= most).then_some(frames)
+}
+
+/// The engine kind of one window; bytes come through `source` (the window's core, or a test's).
 pub struct ChatVisualEngine {
     source: FetchSource,
+    /// The keys this window draws and has not let go.
+    held: RefCell<HashSet<String>>,
 }
 
 impl ChatVisualEngine {
+    /// This window draws `key`.
+    fn hold(&self, key: &str) {
+        if self.held.borrow_mut().insert(key.to_string()) {
+            HOLDERS.with(|h| *h.borrow_mut().entry(key.to_string()).or_default() += 1);
+        }
+    }
+
+    /// This window let `key` go; true when no other window draws it.
+    fn let_go(&self, key: &str) -> bool {
+        if !self.held.borrow_mut().remove(key) {
+            return false;
+        }
+        HOLDERS.with(|h| {
+            let mut holders = h.borrow_mut();
+            let left = holders.get_mut(key).map_or(0, |n| {
+                *n = n.saturating_sub(1);
+                *n
+            });
+            if left == 0 {
+                holders.remove(key);
+            }
+            left == 0
+        })
+    }
+
     fn start(&self, key: &str, cx: &mut App) {
         let id = key.split('#').next().unwrap_or_default().to_string();
         // No core attached yet: nothing is kept, so a later draw asks again.
@@ -150,6 +220,7 @@ impl ChatVisualEngine {
 
 impl crate::mods::engines::EngineKind for ChatVisualEngine {
     fn draw(&self, key: &str, _: &mut Window, cx: &mut App) -> AnyElement {
+        self.hold(key);
         let shown = SHOWN.with(|s| s.borrow().get(key).cloned());
         match shown {
             // Fitted, never larger than its own size (the web's max-width / max-height), centred.
@@ -183,6 +254,10 @@ impl crate::mods::engines::EngineKind for ChatVisualEngine {
     }
 
     fn release(&self, key: &str, cx: &mut App) {
+        // Another window still draws it: kept.
+        if !self.let_go(key) {
+            return;
+        }
         if let Some(Shown::Ready(image, _)) = SHOWN.with(|s| s.borrow_mut().remove(key)) {
             cx.drop_image(image, None);
         }
@@ -191,8 +266,13 @@ impl crate::mods::engines::EngineKind for ChatVisualEngine {
 
 /// Places pictures as the `chat-visual` engine for every mod `host` loads.
 pub fn register(host: &crate::mods::ModHost, source: FetchSource) {
-    host.engines()
-        .register("chat-visual", ChatVisualEngine { source });
+    host.engines().register(
+        "chat-visual",
+        ChatVisualEngine {
+            source,
+            held: RefCell::default(),
+        },
+    );
 }
 
 #[cfg(test)]
@@ -238,5 +318,52 @@ mod tests {
         // Past 16 megapixels nothing is decoded.
         assert!(decode(&png(4097, 4096), ROW_SIDE).is_err());
         assert!(decode(&png(4096, 4096), ROW_SIDE).is_ok());
+    }
+
+    #[test]
+    fn an_animated_gif_keeps_its_frames_within_the_pixel_cap() {
+        let gif = |w: u32, h: u32, count: usize| {
+            let mut out = vec![];
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut out);
+            for n in 0..count {
+                let shade = (n * 40) as u8;
+                let frame = image::RgbaImage::from_pixel(w, h, image::Rgba([shade, 0, 0, 255]));
+                encoder.encode_frame(image::Frame::new(frame)).unwrap();
+            }
+            drop(encoder);
+            out
+        };
+        assert_eq!(
+            decode(&gif(30, 20, 3), ROW_SIDE).unwrap().0.frame_count(),
+            3
+        );
+        assert_eq!(
+            decode(&gif(30, 20, 1), ROW_SIDE).unwrap().0.frame_count(),
+            1
+        );
+        // More frames than the cap holds: drawn still, its first frame.
+        assert_eq!(
+            decode(&gif(2048, 2048, 5), ROW_SIDE)
+                .unwrap()
+                .0
+                .frame_count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_picture_is_freed_only_when_its_last_window_lets_it_go() {
+        let engine = || ChatVisualEngine {
+            source: std::rc::Rc::new(|_: &App| None),
+            held: RefCell::default(),
+        };
+        let (one, two) = (engine(), engine());
+        one.hold("v9");
+        one.hold("v9");
+        two.hold("v9");
+        assert!(!one.let_go("v9"), "the other window still draws it");
+        assert!(!one.let_go("v9"), "let go once per window");
+        assert!(two.let_go("v9"));
+        assert!(!two.let_go("never"));
     }
 }
