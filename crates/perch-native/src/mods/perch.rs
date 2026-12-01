@@ -549,19 +549,19 @@ impl Perch {
         self.0.hosts.borrow_mut().push(host.clone());
         // `perch-markdown` (the `markdown` engine): a Markdown file's rendered preview.
         crate::files::markdown::register(host);
-        // `perch-media` (and the `image` engine), reading bytes from the attached window's core.
+        // `perch-media` (and the `image` engine) and the chat's `chat-visual` engine, reading bytes from the attached
+        // window's core.
         let perch = self.clone();
-        crate::files::media::register(
-            host,
-            Rc::new(move |cx: &App| {
-                if let Some(fetch) = perch.0.fetch.borrow().clone() {
-                    return Some(fetch);
-                }
-                let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
-                let core = workspace.read(cx).core()?;
-                Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
-            }),
-        );
+        let source: crate::files::media::FetchSource = Rc::new(move |cx: &App| {
+            if let Some(fetch) = perch.0.fetch.borrow().clone() {
+                return Some(fetch);
+            }
+            let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
+            let core = workspace.read(cx).core()?;
+            Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
+        });
+        crate::files::media::register(host, source.clone());
+        crate::mods::chat_visuals::register(host, source);
     }
 
     /// Media files are read through `fetch` instead of the window's core (fixtures, tests).

@@ -52,11 +52,18 @@ export function openDefault(path: string): void;";
 /// Reads a workspace file's bytes. [`Core`] reads them from the core; tests give their own.
 pub trait Fetch: Send + Sync {
     fn fetch(&self, workspace_id: &str, path: &str, max: u64) -> anyhow::Result<Vec<u8>>;
+    /// The copy of a picture an agent showed in the chat (`perch show`), by its id.
+    fn fetch_visual(&self, _id: &str, _max: u64) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("this source has no chat visuals")
+    }
 }
 
 impl Fetch for Core {
     fn fetch(&self, workspace_id: &str, path: &str, max: u64) -> anyhow::Result<Vec<u8>> {
         self.fetch_file(workspace_id, path, max)
+    }
+    fn fetch_visual(&self, id: &str, max: u64) -> anyhow::Result<Vec<u8>> {
+        self.fetch_visual(id, max)
     }
 }
 

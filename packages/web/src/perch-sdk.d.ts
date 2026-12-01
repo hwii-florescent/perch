@@ -1469,6 +1469,20 @@ declare module "@perch/sdk" {
     turnDiffs?: NativeUiTurnDiff[];
     /** The subagents each spawning turn started, one roster per turn, drawn after the block named in `after`. */
     subagents?: NativeUiSubagentGroup[];
+    /** Pictures an agent put into this conversation (`perch show`), drawn after the block named in `after` (empty:
+     * after the last block). Draw each with `ChatVisual`. */
+    visuals?: NativeUiVisual[];
+  }
+  /** A picture an agent showed in the chat (`perch show`): the core keeps a copy; `kind` is "picture" or "svg" (draw
+   * any other kind as a quiet row: a later kind needs no new capability). `title` is plain text. */
+  export interface NativeUiVisual {
+    id: string;
+    after: string;
+    kind: string;
+    title: string;
+    width?: number;
+    height?: number;
+    path?: string;
   }
   export interface NativeUiSnapshot {
     version: number;
@@ -1766,6 +1780,12 @@ declare module "@perch/sdk" {
   export function Markdown(props: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }): ReactElement;
   /** A button that copies `text` to the clipboard and says so. */
   export function CopyButton(props: { text: string; className?: string; label?: string; testId?: string }): ReactElement;
+  /**
+   * A picture an agent showed in the chat (`NativeUiVisual`, kinds "picture" and "svg"), filling the box it is put in
+   * (give the box its size): the core's copy, decoded by the client, never a script and never what an SVG names.
+   * `alt` is the title. `full`: the enlarged view, fitted to its box. Fixed: a package cannot replace how it is drawn.
+   */
+  export function ChatVisual(props: { visual: NativeUiVisual; full?: boolean }): ReactElement | null;
 
   // -------------------------------------------------------------------------------------------------------------
   // 1.7: the app's dialogs and menus as screens. Perch opens each where it always did and gives it the props below:

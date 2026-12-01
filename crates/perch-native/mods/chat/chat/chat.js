@@ -16,7 +16,7 @@ import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_C
 import { sentPrompts, stepRecall } from "./recall.js";
 import { sendState } from "./sendState.js";
 import { AddMenu } from "./AddMenu.js";
-import { Attachments, MessagePictures } from "./Attachments.js";
+import { Attachments, MessagePictures, VisualRow } from "./Attachments.js";
 import { ChangedFiles } from "./ChangedFiles.js";
 import { FIND_MARK, RunRow } from "./RunRow.js";
 import { FindBar, MessageRail } from "./FindBar.js";
@@ -165,6 +165,13 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         const after = new Map();
         for (const group of snapshot?.transcript?.subagents ?? [])
             after.set(group.after, [...(after.get(group.after) ?? []), group]);
+        return after;
+    }, [snapshot]);
+    // A picture an agent showed is drawn after the block that was live when it showed it; none yet: at the end.
+    const visuals = useMemo(() => {
+        const after = new Map();
+        for (const visual of snapshot?.transcript?.visuals ?? [])
+            after.set(visual.after, [...(after.get(visual.after) ?? []), visual]);
         return after;
     }, [snapshot]);
     const hits = chat.findHits;
@@ -341,7 +348,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     const diffs = rollups.after.get(block.id)?.filter((diff) => !(lastTurn && diff.turn === blocks[blocks.length - 1]?.turn));
                                     const groups = rosters.get(block.id);
                                     const posted = placed.after.get(block.id);
-                                    return diffs?.length || groups?.length || posted?.length ? _jsxs(Fragment, { children: [row, groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
+                                    const shown = visuals.get(block.id);
+                                    return diffs?.length || groups?.length || posted?.length || shown?.length ? _jsxs(Fragment, { children: [row, shown?.map((visual) => _jsx(VisualRow, { visual: visual }, visual.id)), groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
                                                 diff: diff,
                                                 cards: rollups.card
                                             }, `${diff.turn}:rollup`)), posted?.map(postRow)] }, block.id) : row;
@@ -360,6 +368,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     turn: lastTurn,
                                     load: chat.loadTurnDiff
                                 }),
+                                atEnd && visuals.get("")?.map((visual) => _jsx(VisualRow, { visual: visual }, visual.id)),
                                 atEnd && placed.end.map(postRow),
                                 _jsx(Receipts, { items: receipts }),
                                 chat.ranCommand && !error && _jsxs("div", {
