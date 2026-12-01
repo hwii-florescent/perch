@@ -133,12 +133,19 @@ reports what it changed.
 - **A click inside a label for a file field** is refused (`file_chooser`), and an upload path spelled through a
   symlinked directory is still inside its workspace.
 - **`open`'s limit** counts pages no window has made yet.
+- **The window enforces consent for its own pages**, since `core.json` and the bundle are the user's: it checks that the
+  consent socket's listener is the bundle's own core (pid from `core.json`, same signer, cdhash at launch), runs only
+  the page scripts it ships (`browser.own-scripts.v1`: the core sends the call, never code), and refuses
+  `no_window_grant` any action, non-local read or picture, or upload without an Allow given in that window. Stop clears
+  those first; with the link down the bar says Stop can't reach the core. `browser_consent_window` sends an action and
+  code from a fake core for a run with no Allow there: nothing runs.
 - **Only this build of the signed Perch app answers a card**, over the consent socket (`peer_signature.rs`,
   `agent_consent::listen`): as it accepts, the core checks the audit token of the process that connected against its
-  bundle's designated requirement pinned to the main executable's cdhash; the WebSocket carries no consent. A
+  bundle's designated requirement, the core's own signer and the main executable's cdhash, read once at start and never
+  loosened because something is missing; the WebSocket carries no consent. A
   development build, a remote core, the web or Tauri app and the clone app answer nothing. A release build ignores
   test mode (the `test-mode` feature is for measurements), and the card's buttons ignore clicks for a second after it
-  appears, moves or was covered where the pointer is. `consent_signature` proves it with a real core in an ad hoc signed bundle: the bundle's executable
+  appears, moves or was covered where the pointer is, counted while its window is active. `consent_signature` proves it with a real core in a bundle signed by a throwaway identity: the bundle's executable
   answers; this test's executable, the same program in a second bundle signed the same way, a connection that never
   watched and the WebSocket do not. It stops an agent that has the token and runs ordinary commands, not one that
   re-signs or reinstalls Perch or clicks through Accessibility; the Keychain secret after notarization is defence in

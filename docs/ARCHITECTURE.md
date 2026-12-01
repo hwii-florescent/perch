@@ -1051,8 +1051,10 @@ registry and route `/agent/browser`, `perch browser tabs|snapshot|text|shot`; ca
 change and again on reconnect, only to a core that advertises the capability); the core names each page by a short
 id derived from its key and lists and targets only the calling agent's Workspace. A command goes to one connection
 (`browser.command`: the view on screen, else the latest focused), is answered through a oneshot channel
-(`browser.result`), and after 10 s is `unconfirmed` and never resent. The window runs the core's script in the
-isolated content world `perch-agent`, which the page can neither see nor call; a page with no live view answers
+(`browser.result`), and after 10 s is `unconfirmed` and never resent. The window runs the page script in the
+isolated content world `perch-agent`, which the page can neither see nor call. A window that says
+`browser.own-scripts.v1` (the native one) runs only the page script it ships: the core sends it the verb and the
+script's JSON call (`args.call`), never code, and it refuses `bad_request` a call that does not fit the verb; a page with no live view answers
 `page_not_shown` and no view is made for it. The script never reads cookies, storage or secret fields' values, and
 the core drops them again. Output is capped (snapshot 256 KiB, text 64 KiB) and refused rather than cut, links are
 redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
@@ -1136,8 +1138,9 @@ beside `core.json` (the directory 0700, the socket 0600). The WebSocket carries 
 UI, the Tauri app, remote cores, the phone and relay connections answer nothing (the phone's path is its own phase).
 When the core accepts a connection on the socket it reads the audit token of the process that connected
 (`LOCAL_PEERTOKEN`) and asks the system whether that process image meets the designated requirement of the app bundle
-the core runs from, pinned to the cdhash of that bundle's main executable (both read once when the core starts);
-otherwise it closes the connection. The token names the process as it connected, so handing the socket to another
+the core runs from, signed by the core's own signer (its leaf certificate; an ad hoc core has none, so only the cdhash
+binds) and pinned to the cdhash of that bundle's main executable, all read once when the core starts; otherwise it
+closes the connection. Nothing missing loosens the requirement: a read that fails passes nobody and is tried again. The token names the process as it connected, so handing the socket to another
 process or exec-ing another program later carries no pass over, and a binary signed again with the same identity and
 identifier has another cdhash. The bundled `perch` CLI and `perch-core` have identifiers of their own, the clone app's
 main executable is its launcher (so its window answers nothing), and a development build has no bundle. A viewer is a
@@ -1145,14 +1148,26 @@ socket connection that sent `agent.consent.watch`; only a viewer answers or stop
 opens its socket connection once its WebSocket hears that the core takes consent; a card needed in that moment is
 refused `no_window_to_ask`. When the link closes while the WebSocket stays, the window drops its cards and grants
 (commands it holds since a Stop stay held) and opens it again after a second, waiting twice as long each time the
-core closed it at once (at most a minute). The core reads its requirement again once the bundle's signature on disk
-changed (an update installed while it runs) and takes the new build only when it is signed as the one before;
-otherwise the build it started with stays the only one. It never removes a socket another core still listens on,
+core closed it at once (at most a minute). A build installed while the core runs answers once the core restarts from it,
+which both install scripts do. It never removes a socket another core still listens on,
 removes its own when it stops, and logs a refused connection at most once a minute. A release build ignores every test-mode variable (`PERCH_NATIVE_TEST`), so the signed app
 cannot be started hidden and scripted; measurement builds opt in with the `test-mode` feature. The card's buttons
-ignore clicks for a second after it appears, moves or was covered where the pointer is (a menu over it), as
-browsers' permission prompts do. What this stops: an agent
-that has the token and can run ordinary commands. What it cannot stop: one that rebuilds or re-signs Perch itself and
+ignore clicks for a second after it appears, moves or was covered where the pointer is (a menu over it), counted
+from when its window is the active one, so the click that brings Perch to the front answers nothing, as browsers'
+permission prompts do.
+
+The window checks its side too (`client::listener_is_core`, `workspace/browser_consent.rs`), since `core.json`,
+`~/.perch` and the app bundle belong to the user and an agent can point the window at a core of its own. Before it
+watches, it reads the listener's audit token: it must be the process `core.json` names, running the bundle's own
+`perch-core` signed by the window's signer with the cdhash the window found at launch. It keeps the grants the person
+gave in it by Allow (per run and site, as the card's target says; an upload's is one upload) until the core no
+longer lists one it listed, the card closes otherwise, Stop, or the link goes, and refuses `no_window_grant` any
+action, any read or picture of a site that is not local, and any upload without one. It sets an action's site, its
+destination and whether a secret field may take keys (local pages only) from the page it shows, and checks where
+Back and Forward go in WebKit's history. Stop clears these grants before the core hears it. While the link to a
+checked core is down, the agent bar says Stop can't reach the core and nothing acts on the window's pages. So a core
+that isn't the real one can raise cards, and can't act on a page without the person's click. What this stops: an
+agent that has the token and can run ordinary commands. What it cannot stop: one that rebuilds or re-signs Perch itself and
 installs it (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After
 notarization a per-launch secret in the login Keychain goes on top as defence in depth; it rests on the same
 requirement.

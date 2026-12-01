@@ -12,10 +12,14 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 The owner approved every recommendation in the lead's 2026-12-01 summary.
 
 - **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process that
-  connected, pinned to the installed build, before it shows a card or accepts an answer (Allow, Not now, Stop); the
-  token in `core.json` alone is not enough. This stops an agent that has the token and can run ordinary commands. It
-  cannot stop one that rebuilds or re-signs Perch itself (agents may reinstall the app), or one that clicks the card
-  through macOS Accessibility. After notarization, a per-launch secret in the login Keychain that only Perch can read
+  connected before it shows a card or accepts an answer (Allow, Not now, Stop): the core's own signer, the app's
+  identifier and the build the core started from; nothing missing loosens that. The token in `core.json` alone is not
+  enough. `core.json`, `~/.perch` and the app bundle belong to the user, so an agent can point the window at a core of
+  its own or replace Perch. The window therefore checks too: it talks consent only to the bundle's own core, runs only
+  the page scripts it ships, and acts on a page, or reads or pictures a site that is not local, only on an Allow the
+  person gave in that window. Such a core can raise cards and can't act on a page without the person's click. This
+  stops an agent that has the token and can run ordinary commands. It cannot stop one that rebuilds or re-signs Perch
+  itself (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After notarization, a per-launch secret in the login Keychain that only Perch can read
   is added on top as defence in depth; it rests on the same signing requirement, so it does not close those gaps.
 - **No keyboard shortcuts for consent cards.** The card's own buttons, and the person's own key for Stop, answer it.
 - **The browser consent card and the agent bar are host-owned** (the browser plan's D5): the same card computer use
