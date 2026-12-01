@@ -1,13 +1,15 @@
 ---
 phase: 3
 title: "Console, network, PDF and Web Inspector"
-status: pending
+status: done
 priority: P2
 effort: "10h"
 dependencies: [1]
 ---
 
 # Phase 3: Console, network, PDF and Web Inspector
+
+Status: done, reviewed by `claude -p --model opus`, the fallback since pi was out of usage every round (REQUEST_CHANGES, round 3; its one important finding, PDFs staged as `.png`, fixed and tested after it), 2026-12-01
 
 Agents can read a page's console errors and network requests in a bounded, redacted form, save a page as PDF, and the
 person can open Safari's Web Inspector on a page.
@@ -56,3 +58,27 @@ person can open Safari's Web Inspector on a page.
 
 - WebKit may expose less than Chromium's DevTools; the guide states what is and is not captured.
 - A page can flood its console; the ring buffer and size caps bound it, and the hook (if built) drops past a rate.
+
+## Outcome
+
+- **Spike (macOS 27.2, the only system run).** The isolated world receives `error` and `unhandledrejection` events
+  (with the thrown value's stack) and `PerformanceObserver` resource entries. WebKit has no `responseStatus` and no
+  method on them, so a subresource's status is unknown; the main document's comes from
+  `decidePolicyForNavigationResponse`, and its failed loads from `didFail(Provisional)Navigation`. Console text is not
+  reachable from the isolated world, so the hook was built. By API: `WKContentWorld` and `createPDF` need macOS 11
+  (before it a page records nothing and `pdf` answers `engine_unavailable`), `isInspectable` macOS 13.3. Other
+  versions were not run.
+- **The hook** (`browser_agent/console_hook.js`) runs on local pages only. It hands text to the isolated world as a
+  `__perch_console` DOM event, so no script message handler exists at all. It names a logged object only by its kind,
+  so no getter or Proxy trap runs, and counts what its rate of 100 a second drops. DECISIONS 2026-11-30 names it.
+- **Validation as run.** The probe's fetch of `/missing?token=abc` is listed with the token redacted but no status
+  (WebKit gives none). The 404 is checked on the main document, `/missing?token=abc`, as `document 404` with the
+  token redacted. A PDF carries no link annotations (PDFKit removes them) and its text is not redacted, as in a
+  picture.
+- **Deferred.**
+  - The Tauri client ignores the Web Inspector setting until phase 5.
+  - With Web Inspector on, logged messages show the hook as their source.
+  - Relative addresses in console text (`/api?token=…`) are not redacted.
+  - Frames in closed shadow roots are not counted (phase 1).
+  - The memory probe was not run on this branch (`scripts/measure-native-memory.sh --build --apps native --states
+    a,g,h`): it opens real windows.

@@ -158,7 +158,7 @@ agent, with Stop, which revokes that run's grants at once.
 |---|---|---|---|---|---|
 | 1 | [Page registry and read verbs](phase-01-page-registry-and-read-verbs.md) | 16h | none | D1, D2 | done (2026-12-01) |
 | 2 | [Consent and action verbs](phase-02-consent-and-action-verbs.md) | 20h | 1 | D5 | pending |
-| 3 | [Console, network, PDF and Web Inspector](phase-03-console-network-pdf.md) | 10h | 1 | D2 (console hook) | pending |
+| 3 | [Console, network, PDF and Web Inspector](phase-03-console-network-pdf.md) | 10h | 1 | D2 (console hook) | done (2026-12-01) |
 | 4 | [Design mode and notes](phase-04-design-mode-and-notes.md) | 24h | 1 | D1, D3 | pending |
 | 5 | [Tauri and web parity](phase-05-tauri-and-web-parity.md) | 12h | 1 to 4 | none | pending |
 | 6 | [Phone visibility](phase-06-phone-visibility.md) | 10h | 2 | D4 | pending |
