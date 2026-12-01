@@ -417,6 +417,24 @@ test("the native Markdown draws a diagram as a chat-diagram engine slot when the
     twice.unmount();
   }
   assert.equal(released.filter(([kind]) => kind === "chat-diagram").length, 1, "let go once, by the last copy");
+  // A block that moves (a paragraph comes before it, so its slot is mounted anew) keeps its source and picture.
+  released.length = 0;
+  let move = null;
+  const Moves = () => {
+    const [text, set] = runtime.React.useState("$$x^2$$");
+    move = set;
+    return h(runtime.sdk.Markdown, { text });
+  };
+  const moving = runtime.mount(perch, Moves, { container: { width: 700, height: 800 } });
+  try {
+    move("Intro.\n\n$$x^2$$");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(moving.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]').length, 1);
+    assert.deepEqual(released, [], "the moved block still shows it");
+  } finally {
+    moving.unmount();
+  }
+  assert.equal(released.filter(([kind]) => kind === "chat-diagram").length, 1, "let go once it is gone");
   // An older core: the message is one Markdown slot, its fences the code they are.
   can = false;
   shown.clear();

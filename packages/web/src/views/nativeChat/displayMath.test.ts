@@ -55,6 +55,22 @@ describe("fenceDisplayMath", () => {
     expect(fenceDisplayMath("$$ a\n```tex $$\nb $$")).toBe("$$ a\n```tex $$\nb $$");
   });
 
+  it("rewrites a closed block of a hundred thousand lines without overflowing", () => {
+    const tall = `$$\n${"a\n".repeat(130_000)}$$`;
+    const fenced = fenceDisplayMath(tall);
+    expect(fenced.startsWith("```math\na\n")).toBe(true);
+    expect(fenced.endsWith("a\n```")).toBe(true);
+  });
+
+  it("knows a fence opened on a list item's line, which ends with its item", () => {
+    expect(fenceDisplayMath("- ```js\n  x\n  ```\n\n$$y$$")).toBe("- ```js\n  x\n  ```\n\n```math\ny\n```");
+    expect(fenceDisplayMath("10. ```js\n    x\n    ```\n\n$$y$$")).toBe("10. ```js\n    x\n    ```\n\n```math\ny\n```");
+    // Left open, it ends where the item does: the formula after it is the message's.
+    expect(fenceDisplayMath("- ```js\n  x\n$$y$$")).toBe("- ```js\n  x\n```math\ny\n```");
+    // A fence inside it is still a fence.
+    expect(fenceDisplayMath("- ```js\n  x\n  ```\n```\n$$y$$\n```")).toBe("- ```js\n  x\n  ```\n```\n$$y$$\n```");
+  });
+
   it("picks a fence no line of the formula can close", () => {
     expect(fenceDisplayMath("$$\na ``` b\n$$")).toBe("````math\na ``` b\n````");
   });

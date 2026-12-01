@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
-import { codeClosed, splitMarkdown } from "../../markdown";
+import { closedCode, splitMarkdown } from "../../markdown";
 import { clickLinkOnKey, focusableLink, localDocumentLink, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
 import { usePerchStore } from "../../store";
 import { workspaceRecord } from "../../terminalScope";
@@ -34,9 +34,10 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
   const diagrams = usePerchStore((state) => !!state.serverInfo?.capabilities?.includes(DIAGRAMS_CAPABILITY));
   const source = useMemo(() => (diagrams ? fenceDisplayMath(text) : text), [diagrams, text]);
   const segments = useMemo(() => splitMarkdown(source, streaming), [source, streaming]);
-  // Only a closed fence is drawn: one still open (streaming, or left so) stays code until it closes, as natively. Read
-  // from the message as written, as `splitMarkdown` reads a streaming one with its last fence shut for display.
-  const closed = useMemo(() => (diagrams && /mermaid|math/.test(source) ? codeClosed(source) : []), [diagrams, source]);
+  // Only a closed fence is drawn, and only as written: one still open (streaming, or left so) stays code until it
+  // closes, as natively. While a message streams `splitMarkdown` reads it repaired for display (`repairMarkdown` shuts
+  // the last backtick fence, and knows no tilde one), so a block it reads otherwise than as written waits as code.
+  const closed = useMemo(() => (diagrams && /mermaid|math/.test(source) ? closedCode(source) : []), [diagrams, source]);
   const html = useMemo(() => segments.map((segment) => (segment.kind === "html" ? segment.html : "")).join(""), [segments]);
   const body = useRef<HTMLDivElement>(null);
   const { workspaceId, hostId } = fileLinks ?? {};
@@ -97,7 +98,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
         code += 1;
-        if (isDiagramLang(segment.lang) && closed[code] && drawn < MAX_DIAGRAMS) {
+        if (isDiagramLang(segment.lang) && closed[code] === segment.text && drawn < MAX_DIAGRAMS) {
           drawn += 1;
           return <ChatDiagram key={index} lang={segment.lang} source={segment.text} />;
         }

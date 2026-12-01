@@ -78,6 +78,15 @@ it("draws only a closed fence: one left open in a finished message is code, and 
   expect(host.querySelector("pre")?.textContent).toContain("A --> B");
 });
 
+it("sends a streaming diagram's source as written, not as the streaming repair reads it", () => {
+  // The repair balances the odd `__` after the closing tilde fence, which then no longer closes it.
+  const tilde = "~~~mermaid\nflowchart LR\n  A__x --> B\n~~~";
+  act(() => root.render(<ChatMarkdown text={tilde} streaming />));
+  expect(sources()).toEqual([]);
+  act(() => root.render(<ChatMarkdown text={tilde} />));
+  expect(sources().map((q) => q.get("source"))).toEqual(["flowchart LR\n  A__x --> B"]);
+});
+
 it("draws at most twenty blocks of one message", () => {
   const many = Array.from({ length: 22 }, (_, i) => `$$x_{${i}}$$`).join("\n\n");
   act(() => root.render(<ChatMarkdown text={many} />));

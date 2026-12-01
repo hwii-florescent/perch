@@ -466,18 +466,18 @@ function MarkdownSlot({ text, refs = "", outer, after }) {
 const diagramSlots = new Map(); // key -> how many ChatDiagrams of this window show it
 function ChatDiagram({ lang, source }) {
   const key = `${lang}:${source}`;
-  useLayoutEffect(() => { host().diagrams?.show(key, lang, source); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    // The same block twice in this window is one key: the engine lets it go when the last of them goes.
+  // The same block twice in this window is one key: the engine lets it go when the last of them goes. Slots are
+  // counted in the layout phase and let go in the passive one, after every layout effect of the commit, so a block
+  // that moves (its old slot unmounted, a new one mounted with its key) is counted again before the old slot looks.
+  useLayoutEffect(() => {
+    host().diagrams?.show(key, lang, source);
     diagramSlots.set(key, (diagramSlots.get(key) ?? 0) + 1);
-    return () => {
-      const left = (diagramSlots.get(key) ?? 1) - 1;
-      if (left > 0) diagramSlots.set(key, left);
-      else {
-        diagramSlots.delete(key);
-        host().engines?.release("chat-diagram", key);
-      }
-    };
+    return () => void diagramSlots.set(key, (diagramSlots.get(key) ?? 1) - 1);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => {
+    if (diagramSlots.get(key) !== 0) return;
+    diagramSlots.delete(key);
+    host().engines?.release("chat-diagram", key);
   }, [key]);
   return createElement("div", { className: "my-2 min-w-0", "data-perch-engine": "chat-diagram", "data-perch-key": key, role: "img", "aria-label": source.slice(0, 500), "data-testid": "chat-diagram" });
 }

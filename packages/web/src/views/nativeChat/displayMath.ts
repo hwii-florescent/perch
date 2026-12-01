@@ -19,14 +19,18 @@ export const MAX_DIAGRAMS = 20;
 
 export const isDiagramLang = (lang: string): lang is DiagramLang => (DIAGRAM_LANGS as readonly string[]).includes(lang);
 
-/** A fence line (CommonMark): up to three spaces, three or more backticks or tildes, and its info string (a backtick
- * fence's has no backtick). */
-const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-/** A fence line's indent, marker (`char` and `length`) and info string, or null. */
-function fenceOf(line: string): { indent: number; char: string; length: number; info: string } | null {
+/** A fence line (CommonMark): spaces, three or more backticks or tildes, and its info string (a backtick fence's has
+ * no backtick). */
+const FENCE = /^( *)(`{3,}|~{3,})(.*)$/;
+/** A list item's marker and the spaces after it, before a fence opened on the item's own line. */
+const ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}/;
+/** A fence line indented at most `indent` spaces (three at the top level): its indent, marker (`char` and `length`)
+ * and info string, or null. */
+function fenceOf(line: string, indent = 3): { indent: number; char: string; length: number; info: string } | null {
   const m = FENCE.exec(line);
   const marker = m?.[2] ?? "";
-  return m ? { indent: (m[1] ?? "").length, char: marker.charAt(0), length: marker.length, info: m[3] ?? "" } : null;
+  const spaces = (m?.[1] ?? "").length;
+  return m && spaces <= indent ? { indent: spaces, char: marker.charAt(0), length: marker.length, info: m[3] ?? "" } : null;
 }
 /** Whether `line`, a fence line, closes `fence`: the same character, at least as long, and no info string. */
 const closes = (fence: { char: string; length: number }, line: { char: string; length: number; info: string }) =>
@@ -48,18 +52,24 @@ export function fenceDisplayMath(text: string): string {
     stop[j] = !line.trim() || fenceOf(line) || endsWithDollars(line) ? j : (stop[j + 1] ?? lines.length);
   }
   const out: string[] = [];
-  let fence: { char: string; length: number } | null = null;
+  // The open fence, and how far its list item's text is indented (0 at the top level).
+  let fence: { char: string; length: number; within: number } | null = null;
   let changed = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    const m = fenceOf(line);
+    // A fence opened on a list item's line ends with the item: at a line less indented than the item's text.
+    if (fence?.within && line.trim() && line.length - line.trimStart().length < fence.within) fence = null;
     if (fence) {
+      const m = fenceOf(line, fence.within + 3);
       if (m && closes(fence, m)) fence = null;
       out.push(line);
       continue;
     }
+    // ponytail: one list level; a fence opened on a nested item's line, or in a quote, is not seen.
+    const item = ITEM.exec(line);
+    const m = fenceOf(line) ?? (item ? fenceOf(line.slice(item[0].length), 0) : null);
     if (m && opens(m)) {
-      fence = m;
+      fence = { ...m, within: item ? item[0].length : 0 };
       out.push(line);
       continue;
     }
@@ -86,9 +96,13 @@ export function fenceDisplayMath(text: string): string {
       continue;
     }
     // A fence longer than any run of backticks in the formula, so none of its lines can close it.
-    const longest = Math.max(2, ...body.map((part) => Math.max(0, ...(part.match(/`+/g) ?? []).map((run) => run.length))));
+    // Loops, not spread arguments: a formula of a hundred thousand lines would overflow the call.
+    let longest = 2;
+    for (const part of body) for (const run of part.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
     const marker = "`".repeat(longest + 1);
-    out.push(`${marker}math`, ...body, marker);
+    out.push(`${marker}math`);
+    for (const part of body) out.push(part);
+    out.push(marker);
     i = end;
     changed = true;
   }

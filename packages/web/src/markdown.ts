@@ -117,10 +117,10 @@ export function splitMarkdown(text: string, streaming: boolean): Segment[] {
   return out;
 }
 
-/** Whether each top-level code block of `text`, in order (the code segments `splitMarkdown(text, false)` gives), was
- * closed as written (`fenceClosed`): a chat draws a diagram only from a closed fence. */
-export function codeClosed(text: string): boolean[] {
-  return marked.lexer(text).flatMap((token) => (token.type === "code" ? [fenceClosed(token.raw)] : []));
+/** The text of each top-level code block of `text`, in order (the code segments `splitMarkdown(text, false)` gives),
+ * or null for one whose fence was left open (`fenceClosed`): a chat draws a diagram only from a closed fence. */
+export function closedCode(text: string): (string | null)[] {
+  return marked.lexer(text).flatMap((token) => (token.type === "code" ? [fenceClosed(token.raw) ? token.text : null] : []));
 }
 
 /** The rendered preview of a file stays bounded: past this many characters only the head is rendered. */
