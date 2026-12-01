@@ -612,6 +612,7 @@
       "instructions": false,
       "memory": false
     },
+    "bots": [],
     "sessions": [
       {
         "id": "s-perch-1",
