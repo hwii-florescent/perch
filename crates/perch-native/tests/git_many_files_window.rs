@@ -14,7 +14,6 @@ use gpui_shell::probe::{self, ProbeRecord};
 use perch_native::client::follow;
 use perch_native::mods::WindowMods;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 const FILES: usize = 300;
@@ -23,7 +22,7 @@ const FILES: usize = 300;
 const LINES: usize = 100;
 
 fn git(repo: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = perch_core::source_control::git_command()
         .current_dir(repo)
         .args([
             "-c",
@@ -34,8 +33,6 @@ fn git(repo: &Path, args: &[&str]) {
             "commit.gpgsign=false",
         ])
         .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
         .status()
         .expect("git runs");
     assert!(status.success(), "git {args:?}");

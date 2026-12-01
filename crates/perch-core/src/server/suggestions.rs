@@ -1689,12 +1689,12 @@ mod tests {
         // Its repository loses its only branch: no commit to make the job's checkout from, so Start refuses before
         // any sub-session is made or agent launched (no job ever runs in the Project's own folder).
         let nest = run.db.get_project(&bot.project_id).unwrap().unwrap().path;
-        let branch = std::process::Command::new("git")
+        let branch = crate::source_control::git_command()
             .args(["-C", &nest, "symbolic-ref", "--short", "HEAD"])
             .output()
             .unwrap();
         let branch = String::from_utf8(branch.stdout).unwrap();
-        assert!(std::process::Command::new("git")
+        assert!(crate::source_control::git_command()
             .args([
                 "-C",
                 &nest,

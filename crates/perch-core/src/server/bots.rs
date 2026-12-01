@@ -1523,7 +1523,7 @@ pub(crate) mod tests {
                 "first",
             ],
         ] {
-            let status = std::process::Command::new("git")
+            let status = crate::source_control::git_command()
                 .args(args)
                 .current_dir(dir)
                 .status()
@@ -3136,7 +3136,7 @@ pub(crate) mod tests {
                 "first",
             ],
         ] {
-            assert!(std::process::Command::new("git")
+            assert!(crate::source_control::git_command()
                 .args(args)
                 .current_dir(&repo)
                 .status()
@@ -3501,7 +3501,7 @@ pub(crate) mod tests {
             ),
             (&unborn, vec!["init", "-q"]),
         ] {
-            assert!(std::process::Command::new("git")
+            assert!(crate::source_control::git_command()
                 .args(&args)
                 .current_dir(dir)
                 .status()

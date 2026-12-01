@@ -2542,10 +2542,26 @@ fn digest(bytes: &[u8]) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// `git` acting only on the repository its `-C` or working directory names. `git bisect run` and git's hooks
+/// export `GIT_DIR` and its siblings (a person can too); inherited, they point any `git` this process starts at
+/// that other repository instead, so a test building a scratch repository under a bisect would write into the
+/// repository being bisected.
+pub fn git_command() -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command as StdCommand;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_repo(name: &str) -> PathBuf {
@@ -2567,7 +2583,7 @@ mod tests {
     }
 
     fn git(cwd: &Path, args: &[&str]) -> String {
-        let output = StdCommand::new("git")
+        let output = crate::source_control::git_command()
             .current_dir(cwd)
             .args(args)
             .output()

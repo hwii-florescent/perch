@@ -1652,7 +1652,7 @@ prunable stale
     }
 
     fn git(cwd: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::source_control::git_command()
             .current_dir(cwd)
             .args(args)
             .output()
@@ -1705,7 +1705,7 @@ prunable stale
     }
 
     fn branch_exists(repo: &Path, branch: &str) -> bool {
-        std::process::Command::new("git")
+        crate::source_control::git_command()
             .current_dir(repo)
             .args([
                 "show-ref",

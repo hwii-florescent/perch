@@ -14,7 +14,6 @@ use perch_native::client::follow;
 use perch_native::git::store::{LoadState, NewComment};
 use perch_native::sidebar::LOCAL;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 fn main() {
@@ -22,7 +21,7 @@ fn main() {
 }
 
 fn git(repo: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = perch_core::source_control::git_command()
         .args([
             "-c",
             "user.name=Perch Test",
@@ -33,10 +32,6 @@ fn git(repo: &Path, args: &[&str]) {
         .current_dir(repo)
         .env("HOME", repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        // A scratch repository only, even under a git hook or bisect (which export these).
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
         .status()
         .expect("git runs");
     assert!(status.success(), "git {args:?}");
