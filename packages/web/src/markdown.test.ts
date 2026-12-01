@@ -127,7 +127,7 @@ it("a chat reply's CSS, SVG paint and controls name nothing to fetch, however th
     '<p style="background:u\\72l(https://example.com/escaped)">escaped</p>',
     '<p style="background-image:image-set(&quot;https://example.com/set&quot; 1x)">set</p>',
     "<style>p{background:u\\72l(https://example.com/sheet)}</style>",
-    '<svg><defs><linearGradient id="g"></linearGradient></defs>',
+    '<svg><defs><linearGradient id="g"></linearGradient></defs><circle fill=\'url("#g")\' stroke="url( \'#g\' )"></circle>',
     '<rect fill="url(#g)" stroke="url( https://example.com/stroke#p)" filter="u\\72l(#f)" mask="url(\'//example.com/m#m\')"></rect>',
     '<animate attributeName="href" to="https://example.com/animate"></animate><set attributeName="href" to="https://example.com/set2"></set>',
     '<use href="https://example.com/use#u"></use><image href="https://example.com/image.png"></image></svg>',
@@ -145,6 +145,7 @@ it("a chat reply's CSS, SVG paint and controls name nothing to fetch, however th
     expect(named.filter((entry) => entry.includes("example.com"))).toEqual(["A href=https://example.com/link"]);
     expect(doc.querySelector("style, animate, set")).toBeNull();
     expect(doc.querySelector("rect")?.getAttribute("fill")).toBe("url(#g)");
+    expect([doc.querySelector("circle")?.getAttribute("fill"), doc.querySelector("circle")?.getAttribute("stroke")]).toEqual(['url("#g")', "url( '#g' )"]);
     expect(doc.querySelector("rect")?.hasAttribute("filter")).toBe(false);
     expect(doc.querySelector('input[type="checkbox"]')).not.toBeNull();
     expect(doc.querySelector("a")?.getAttribute("href")).toBe("https://example.com/link");

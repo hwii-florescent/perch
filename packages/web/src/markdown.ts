@@ -34,7 +34,7 @@ function chatSanitizer(): ReturnType<typeof DOMPurify> {
   purify.addHook("afterSanitizeAttributes", (node) => {
     for (const { name, value } of Array.from(node.attributes ?? [])) {
       const lower = name.toLowerCase();
-      const fetches = CSS_URL_ATTRS.has(lower) ? /\\/.test(value) || /url\s*\(\s*["']?\s*(?!#)/i.test(value)
+      const fetches = CSS_URL_ATTRS.has(lower) ? /\\/.test(value) || /url\s*\((?!\s*["']?\s*#)/i.test(value)
         : lower === "src" ? node.tagName !== "IMG" || !PASSIVE_DATA_IMAGE.test(value.trim())
         : (lower === "href" || lower === "xlink:href") && node.tagName !== "A" && node.tagName !== "a" ? !value.trim().startsWith("#")
         : false;

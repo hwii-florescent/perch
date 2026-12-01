@@ -100,8 +100,8 @@ pub struct ChatVisualEngine {
 impl ChatVisualEngine {
     fn start(&self, key: &str, cx: &mut App) {
         let id = key.split('#').next().unwrap_or_default().to_string();
+        // No core attached yet: nothing is kept, so a later draw asks again.
         let Some(fetch) = (self.source)(cx) else {
-            SHOWN.with(|s| s.borrow_mut().insert(key.to_string(), Shown::Failed));
             return;
         };
         SHOWN.with(|s| s.borrow_mut().insert(key.to_string(), Shown::Loading));

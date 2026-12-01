@@ -90,8 +90,8 @@ export function visualBox({ width, height }: { width?: number; height?: number }
 }
 
 /** A picture an agent showed (`perch show`), after the step that showed it: bounded, its title beneath, and a press opens
- * it full size. A kind this chat does not know is a quiet row. */
-/** A picture an agent showed (`perch show`). `openSource` opens the Workspace file it was shown from, when it was one. */
+ * it full size; `openSource` opens the Workspace file it was shown from, when it was one. A kind this chat does not
+ * know is a quiet row. */
 export function VisualRow({ visual, openSource }: { visual: NativeUiVisual; openSource?: (path: string) => void }) {
   const [open, setOpen] = useState(false);
   if (!VISUAL_KINDS.has(visual.kind)) {
