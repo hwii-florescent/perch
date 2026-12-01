@@ -104,7 +104,7 @@ pub fn pages(window: &Window) -> Option<Shared> {
     WINDOWS.with(|w| w.borrow().get(&id).cloned())
 }
 
-fn frame(bounds: Bounds<Pixels>) -> Frame {
+pub(crate) fn frame(bounds: Bounds<Pixels>) -> Frame {
     Frame {
         x: f32::from(bounds.origin.x),
         y: f32::from(bounds.origin.y),

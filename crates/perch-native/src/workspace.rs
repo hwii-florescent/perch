@@ -73,6 +73,7 @@ mod links;
 mod review;
 mod run_ask;
 mod suggestions;
+mod visual_tabs;
 pub use browser_notes::DesignInput;
 pub use browsing::is_browser_tab;
 pub use context_bridge::bridge_available;
@@ -3224,7 +3225,7 @@ impl Workspace {
     /// A tab's name: the session's title now (a plain terminal is not listed), else the title its
     /// program set, else what it was opened as.
     fn title_of(&self, id: &str, cx: &App) -> String {
-        if let Some(title) = self.browser_title(id) {
+        if let Some(title) = self.browser_title(id).or_else(|| self.visual_title(id)) {
             return title;
         }
         if let Some((_, path)) = file_tab(id) {
@@ -3772,6 +3773,15 @@ impl Workspace {
                 let preview = args.and_then(|a| a["preview"].as_bool()).unwrap_or(false);
                 self.open_file(workspace, path, preview, cx);
             }
+            "visual.open" => {
+                let (Some(workspace), Some(id)) = (text("workspaceId"), text("id")) else {
+                    return Err("This command needs {workspaceId, id}.".into());
+                };
+                let (workspace, id) = (workspace.to_string(), id.to_string());
+                let title = text("title").unwrap_or_default().to_string();
+                let beside = text("sessionId").map(str::to_string);
+                self.open_visual(&workspace, &id, &title, beside.as_deref(), cx);
+            }
             "review.open" => {
                 let workspace = text("workspaceId").ok_or("This command needs {workspaceId}.")?;
                 let workspace = workspace.to_string();
@@ -4291,6 +4301,9 @@ impl Workspace {
     fn close(&mut self, id: &str, cx: &mut Context<Self>) {
         if is_browser_tab(id) {
             return self.close_browser_tab(id, cx);
+        }
+        if crate::browser::visual::is_visual_tab(id) {
+            return self.close_visual_tab(id, cx);
         }
         // A file's tab just goes: its draft stays in the core's buffer, as the web's does. A review
         // tab keeps nothing of its own: its comments are the core's.
@@ -5347,6 +5360,9 @@ impl Workspace {
         if let Some(page) = self.browser_body(id, focused, cx) {
             return page;
         }
+        if let Some(page) = self.visual_body(id, focused, cx) {
+            return page;
+        }
         let target = id.to_string();
         let frame = div()
             .id(format!("pane-{id}"))
@@ -5552,8 +5568,11 @@ impl Workspace {
 }
 
 pub fn file_tab(id: &str) -> Option<(&str, &str)> {
-    id.split_once('\n')
-        .filter(|_| !is_browser_tab(id) && review_tab(id).is_none())
+    id.split_once('\n').filter(|_| {
+        !is_browser_tab(id)
+            && review_tab(id).is_none()
+            && !crate::browser::visual::is_visual_tab(id)
+    })
 }
 
 /// Project `id`'s saved Run commands.
@@ -6212,6 +6231,7 @@ impl gpui::Render for Workspace {
         // the pointer is forwarded to that mod, and only then.
         // Painted after every page's slot: the pages follow what was drawn.
         let pages_follow = self.browser_reconcile();
+        let visuals_follow = self.visual_reconcile();
         let follow = (self.drag.is_some() || self.follow.is_some()).then(|| {
             let this = cx.entity().downgrade();
             canvas(
@@ -6352,6 +6372,7 @@ impl gpui::Render for Workspace {
             .children(follow)
             .children(columns)
             .children(pages_follow)
+            .children(visuals_follow)
     }
 }
 

@@ -6,8 +6,8 @@
 #
 # --offscreen measures the native client without a window (examples/measure_offscreen: GPUI's headless
 # renderer draws every frame into a texture), for when the display sleeps or the console is locked and a
-# window gets no frames. Its numbers stand for the hidden window's; browser panes (g, h) need a real
-# window and are refused.
+# window gets no frames. Its numbers stand for the hidden window's; browser panes and pages (g, h, v, w) need
+# a real window and are refused.
 #
 # Release builds are expected in target/release (perch-core, perch-desktop, perch-native, and
 # examples/measure_setup); --build makes them (needs ZIG, see docs/TESTING.md).
@@ -15,11 +15,12 @@
 # States: a idle, nothing shown; b one terminal; c four split terminals; d one busy full-screen
 # colour TUI. Native client only: t a workspace of 5,000 files shown in Files; e one 10,000-line
 # Rust file open (highlighted); f the review of 5,000 added lines; g one browser pane on a local
-# page; h the same pane closed again. The files, repository and page are made in the scratch
-# directory and the page is served on the loopback only.
+# page; h the same pane closed again; v a page an agent showed (a chart with Perch's chart library, kept in the
+# core as `perch show` keeps one) open in its tab; w the same tab closed again. The files, repository and pages
+# are made in the scratch directory and the browser's page is served on the loopback only.
 #
-# Budgets (native client, window hidden): a at most 120 MB; t +60, e +35 plus +15 for its tab's mod view JS, f +80, g +100 (client
-# plus the WebKit helpers the pane started) over a of the same run; h: the page's WebContent gone
+# Budgets (native client, window hidden): a at most 120 MB; t +60, e +35 plus +15 for its tab's mod view JS, f +80, g +100 and v +100 (client
+# plus the WebKit helpers the pane or page started) over a of the same run; h and w: the page's WebContent gone
 # within 5 s of the close, and at most +40 MB left over a (client plus the GPU and Networking
 # helpers, which WebKit keeps for the app's life). Idle, in a with the window hidden and shown: the client at
 # most 0.2 CPU seconds a minute and 2 wakeups a second, the core 0.5 s/min (the `ps` it runs included) and
@@ -49,6 +50,7 @@
 #
 # Env: SETTLE (10) SAMPLES (3) SAMPLE_GAP (2) CPU_SECONDS (the sampling span) BUSY_SECONDS (45)
 # WINDOW (1280x800) WORKLOAD (colour|peers) PW_DIR WEBKIT_RUN. KEEP=1 keeps the scratch directory and logs.
+# SHOWN=0 measures the native client with its window hidden only (nothing is put on the screen).
 
 set -u -o pipefail
 
@@ -96,7 +98,7 @@ DESKTOP=$BIN/perch-desktop
 NATIVE=$BIN/perch-native
 if [ "$OFFSCREEN" = 1 ]; then
   NATIVE=$BIN/examples/measure_offscreen
-  for s in g h; do has "$s" "$STATES" && die "state $s needs a real window (a browser pane); drop --offscreen and wake the display"; done
+  for s in g h v w; do has "$s" "$STATES" && die "state $s needs a real window (a page); drop --offscreen and wake the display"; done
 fi
 SETUP=$BIN/examples/measure_setup
 for f in "$CORE" "$NATIVE" "$SETUP"; do
@@ -375,7 +377,7 @@ session_id() { sed -n "${2}p" "$1/sessions"; }
 
 # ---- files, review and browser states (native only) ----------------------------------------
 
-needs_work() { local s; for s in t e f g h; do has "$s" "$STATES" && return 0; done; return 1; }
+needs_work() { local s; for s in t e f g h v w; do has "$s" "$STATES" && return 0; done; return 1; }
 
 make_work() { # dir -> the fixtures, their workspaces (WS_TREE, WS_CODE) and the page (PAGE_URL)
   local dir=$1 w=$1/work port
@@ -389,6 +391,9 @@ line = 'fn item_{0}(x: u64) -> u64 {{ let s = "text {0}"; x.wrapping_mul({0}) + 
 (w / "code" / "big.rs").write_text("".join(line.format(i) for i in range(10000)))
 (w / "code" / "review.ts").write_text("export const head = 1;\n")
 (w / "page" / "page.html").write_text("<!doctype html><title>measure</title>" + "".join(f"<p>paragraph {i}</p>" for i in range(200)))
+(w / "page" / "visual.html").write_text('<!doctype html><html><body><canvas id="c"></canvas><script src="perch:chart.js"></script>'
+    '<script>new Chart(document.getElementById("c"), {type: "line", data: {labels: [...Array(50).keys()], '
+    'datasets: [{label: "latency", data: [...Array(50).keys()].map((i) => Math.sin(i / 5) * 40 + 50)}]}});</script></body></html>')
 PY
   (cd "$w/code" && git init -q && git add -A && git -c user.name=measure -c user.email=measure@localhost commit -qm fixture) || return 1
   python3 -I -c "
@@ -397,12 +402,14 @@ with open(sys.argv[1], 'a') as f:
     f.writelines(f'export const added{i} = {i} * 2; // a changed line {i}\n' for i in range(5000))" "$w/code/review.ts" || return 1
   WS_TREE=$(env -i HOME="$dir/home" PERCHD_DIR="$dir/daemon" PATH="$PATH" "$SETUP" workspace "$w/tree") || return 1
   WS_CODE=$(env -i HOME="$dir/home" PERCHD_DIR="$dir/daemon" PATH="$PATH" "$SETUP" workspace "$w/code") || return 1
+  VISUAL_ID=$(env -i HOME="$dir/home" PERCHD_DIR="$dir/daemon" PERCH_DB="$dir/data/history.sqlite" PATH="$PATH" \
+    "$SETUP" visual "$(session_id "$dir" 1)" "$w/page/visual.html") || return 1
   port=$(free_port)
   python3 -I -m http.server --bind 127.0.0.1 --directory "$w/page" "$port" > "$dir/logs/page.log" 2>&1 &
   track page-server $!
   PAGE_URL=http://127.0.0.1:$port/page.html
   wait_for "the page server" 10 curl -sf -o /dev/null "$PAGE_URL" || return 1
-  log "  workspaces: tree $WS_TREE, code $WS_CODE; page $PAGE_URL"
+  log "  workspaces: tree $WS_TREE, code $WS_CODE; page $PAGE_URL; visual $VISUAL_ID"
 }
 
 # ponytail: a helper is the pane's when it appeared after the client started; another program
@@ -528,6 +535,8 @@ native_script() { # state dir -> the script for the native client
     f) echo "review $WS_CODE" ;;
     g) echo "browser $PAGE_URL" ;;
     h) echo "browser $PAGE_URL; pause 3000; close" ;;
+    v) echo "visual $WS_CODE $VISUAL_ID" ;;
+    w) echo "visual $WS_CODE $VISUAL_ID; pause 3000; close" ;;
   esac
 }
 
@@ -546,24 +555,24 @@ run_native() { # state dir hidden(0|1|offscreen) -> median MB
     PERCH_NATIVE_SCRIPT="$script" "$NATIVE" > "$log_file" 2>&1 &
   pid=$!
   track "native-$state" "$pid"
-  if [ "$state" = h ]; then # the pane's helpers, while it is open
-    wait_for "the browser pane" 120 sh -c "grep -q 'step 1 done' '$log_file' || ! kill -0 $pid 2> /dev/null"
+  if [ "$state" = h ] || [ "$state" = w ]; then # the pane's or page's helpers, while it is open
+    wait_for "the page" 120 sh -c "grep -q 'step 1 done' '$log_file' || ! kill -0 $pid 2> /dev/null"
     grep -q "step 1 done" "$log_file" || { cat "$log_file" >&2; return 1; }
     helpers=$(new_helpers "$known")
     for h in $helpers; do ps -o command= -p "$h" | grep -q 'WebKit\.WebContent' && content="$content $h"; done
   fi
   wait_for "the script to finish" 120 sh -c "grep -q 'script done' '$log_file' || ! kill -0 $pid 2> /dev/null"
   grep -q "script done" "$log_file" || { cat "$log_file" >&2; return 1; }
-  if [ "$state" = h ]; then # WebContent ends with the last page; GPU and Networking stay for the app's life
+  if [ "$state" = h ] || [ "$state" = w ]; then # WebContent ends with the last page; GPU and Networking stay for the app's life
     local gone_in=no
     [ -n "$content" ] && wait_for "the page's WebContent to go" 5 sh -c "! ps -p '$(echo $content | tr ' ' ',')' > /dev/null 2>&1" && gone_in=yes
     [ -n "$content" ] || gone_in="none seen"
-    log "  browser page WebContent [$content ] gone within 5 s: $gone_in"
-    record "native-hidden$hidden-webcontent-gone" h "$([ "$gone_in" = yes ] && echo 1 || echo 0)"
+    log "  page WebContent [$content ] gone within 5 s: $gone_in"
+    record "native-hidden$hidden-webcontent-gone" "$state" "$([ "$gone_in" = yes ] && echo 1 || echo 0)"
     content=$helpers; helpers=""
     for h in $content; do ps -p "$h" > /dev/null 2>&1 && helpers="$helpers $h"; done # measured with the client
   fi
-  [ "$state" = g ] && helpers=$(new_helpers "$known")
+  case "$state" in g|v) helpers=$(new_helpers "$known") ;; esac
   after=$(front_name)
   echo "$(date +%T) native $state hidden=$hidden launch: before=[$before] after=[$after]" >> "$FRONT_LOG"
   [ -e "$SCRATCH/front-stolen" ] && die "the native client took the frontmost app"
@@ -703,7 +712,7 @@ log "scratch: $SCRATCH"
 log "binary sizes (bytes): $(stat -f '%z %N' "$NATIVE" "$CORE" $(has tauri "$APPS" && echo "$DESKTOP") | sed "s|$BIN/||" | tr '\n' ';')"
 
 state_name() { case "$1" in a) echo "idle" ;; b) echo "one terminal" ;; c) echo "four splits" ;; d) echo "busy TUI" ;; esac; }
-order_states() { local s; for s in a b d t e f g h c; do has "$s" "$STATES" && printf '%s ' "$s"; done; } # c last: it makes sessions
+order_states() { local s; for s in a b d t e f g h v w c; do has "$s" "$STATES" && printf '%s ' "$s"; done; } # c last: it makes sessions
 
 if has native "$APPS"; then
   log "== native client (headless core + daemon)"
@@ -713,7 +722,7 @@ if has native "$APPS"; then
   make_sessions "$D" 2 || die "could not make sessions"
   if needs_work; then make_work "$D" || die "could not make the files, repository and page"; fi
   for s in $(order_states); do
-    for hidden in $([ "$OFFSCREEN" = 1 ] && echo offscreen || echo 1 0); do
+    for hidden in $([ "$OFFSCREEN" = 1 ] && echo offscreen || { [ "${SHOWN:-1}" = 0 ] && echo 1 || echo 1 0; }); do
       log "- native state $s hidden=$hidden"
       mb=$(run_native "$s" "$D" "$hidden") || die "native state $s failed"
       record "$(native_label "$hidden")" "$s" "$mb"
@@ -787,7 +796,7 @@ print("native+core adds the headless core it needs. est.-nat+core is Tauri est. 
 if core is not None:
     print(f"Headless core {core:.1f} MB and daemon {rows.get(('daemon', 'x'), 0.0):.1f} MB (native run, two idle sessions).")
 for label, app in (("window shown", "native-hidden0"), ("window hidden", "native-hidden1"), ("offscreen", "native-offscreen")):
-    states = [s for s in "abdtefghc" if (app + "-core", s) in rows]
+    states = [s for s in "abdtefghvwc" if (app + "-core", s) in rows]
     if not states:
         continue
     print()

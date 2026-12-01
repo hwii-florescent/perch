@@ -23,6 +23,7 @@ pub mod keys;
 pub mod slot;
 #[cfg(target_os = "macos")]
 pub mod view;
+pub mod visual;
 
 use address::{address_rows, browser_address, AddressRow, HistoryEntry};
 use perch_core::protocol::BrowserPageReport;
@@ -43,7 +44,7 @@ pub struct Frame {
 
 impl Frame {
     /// Too small to show (the web's `r.width < 2 || r.height < 2`).
-    fn tiny(&self) -> bool {
+    pub(crate) fn tiny(&self) -> bool {
         self.width < 2. || self.height < 2.
     }
 }

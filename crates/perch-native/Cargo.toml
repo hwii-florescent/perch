@@ -50,7 +50,7 @@ notify = "8.2"
 # Browser pages: a WebKit child view (the version the Tauri app locks), with the AppKit calls wry does not make.
 # Quick Look: the Foundation and AppKit versions GPUI's macOS platform already builds.
 [target.'cfg(target_os = "macos")'.dependencies]
-wry = { version = "0.55", default-features = false, features = ["os-webview"] }
+wry = { version = "0.55", default-features = false, features = ["os-webview", "protocol"] }
 objc2 = "0.6"
 block2 = "0.6"
 raw-window-handle = "0.6"
@@ -137,6 +137,11 @@ harness = false
 [[test]]
 name = "browser_webkit"
 path = "tests/browser_webkit.rs"
+harness = false
+
+[[test]]
+name = "visual_view"
+path = "tests/visual_view.rs"
 harness = false
 
 [[test]]

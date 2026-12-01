@@ -44,6 +44,11 @@ pub enum Step {
     Browser {
         url: String,
     },
+    /// A page an agent showed (`visual.open`), drawn until its view lives.
+    Visual {
+        workspace: String,
+        id: String,
+    },
     Close {
         tab: Option<String>,
     },
@@ -156,6 +161,10 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
                     })
                 }
                 ["browser", url] => Err(format!("browser takes an http(s) address, not {url:?}")),
+                ["visual", workspace, id] => Ok(Step::Visual {
+                    workspace: workspace.to_string(),
+                    id: id.to_string(),
+                }),
                 ["command", name, ..] => {
                     let rest = line.splitn(3, char::is_whitespace).nth(2).map(str::trim);
                     let args = rest
@@ -236,6 +245,7 @@ pub async fn run(steps: Vec<Step>, window: WindowHandle<Workspace>, cx: &mut Asy
             } => open_file(workspace, path, *preview, window, cx).await,
             Step::Review { workspace } => open_review(workspace, window, cx).await,
             Step::Browser { url } => open_browser(url, window, cx).await,
+            Step::Visual { workspace, id } => open_visual(workspace, id, window, cx).await,
             Step::Close { tab } => close_tab(tab.as_deref(), window, cx).await,
         };
         if !done {
@@ -449,6 +459,36 @@ async fn open_review(workspace: &str, window: WindowHandle<Workspace>, cx: &mut 
 }
 
 /// `browser <url>`: a browser pane shows the page.
+async fn open_visual(
+    workspace: &str,
+    id: &str,
+    window: WindowHandle<Workspace>,
+    cx: &mut AsyncApp,
+) -> bool {
+    let args = serde_json::json!({ "workspaceId": workspace, "id": id, "title": "Measure" });
+    let opened = until(cx, |cx| {
+        window
+            .update(cx, |workspace, window, cx| {
+                workspace
+                    .run_command("visual.open", Some(&args), window, cx)
+                    .is_ok()
+            })
+            .unwrap_or(false)
+    })
+    .await;
+    // As a browser page: a window with no display frames draws one each time it is looked at, until the view lives.
+    opened
+        && until(cx, |cx| {
+            let _ = gpui::AppContext::update_window(cx, window.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+            });
+            window
+                .read_with(cx, |workspace, _| workspace.visual_views() > 0)
+                .unwrap_or(false)
+        })
+        .await
+}
+
 async fn open_browser(url: &str, window: WindowHandle<Workspace>, cx: &mut AsyncApp) -> bool {
     // A workspace must be known (the core's lists) before a tab can be opened in it.
     let args = serde_json::json!({ "url": url });

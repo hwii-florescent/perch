@@ -173,7 +173,7 @@ pub struct WindowState {
     pub strip: Vec<String>,
     /// The strip's preview tabs (files opened by a single click).
     pub previews: Vec<String>,
-    /// The strip's browser tabs as `useWorkspaceTabs` lists them, by tab id.
+    /// The strip's browser tabs and tabs of pages agents showed, as `useWorkspaceTabs` lists them, by tab id.
     pub browser_tabs: Value,
     pub shown: Vec<String>,
     pub active: Option<String>,
@@ -3091,7 +3091,7 @@ const OWN: [(&str, &str, &str); 10] = [
 
 /// Window commands beyond the keymap's: the web's ids the window can perform (some under the
 /// name its keys use), and the native ones screens need.
-const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
+const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
     (
         "browser.open",
         "Open a browser tab in a workspace (the one shown when none is named), at an address or empty",
@@ -3121,6 +3121,11 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
         "review.open",
         "Open a workspace's Git review as a tab, or show the one already open",
         "{workspaceId}",
+    ),
+    (
+        "visual.open",
+        "Open a page an agent showed in its chat in a tab, beside that chat's tab when it is here",
+        "{workspaceId, id, title?, sessionId?}",
     ),
     (
         "link.open",

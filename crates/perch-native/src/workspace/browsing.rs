@@ -29,7 +29,7 @@ pub(super) struct Browsing {
     #[cfg(target_os = "macos")]
     monitor: Option<crate::browser::keys::Monitor>,
     /// The event pump, the poll and the key pump.
-    tasks: Vec<Task<()>>,
+    pub(super) tasks: Vec<Task<()>>,
     /// The suggestion request waiting out its pause.
     suggest: Option<Task<()>>,
     /// Per page: the history last asked for, and the `url\ntitle` and URL last recorded.
@@ -38,6 +38,11 @@ pub(super) struct Browsing {
     blanks: u64,
     /// The pages last told to the core (`browser.pages`), so an unchanged set is not sent again.
     reported: Option<Vec<perch_core::protocol::BrowserPageReport>>,
+    /// The pages agents showed in their chats (`visual_tabs`), made once one's tab is open, and the titles they were
+    /// opened with; the core their pages are read from, as of the last frame.
+    pub(super) visuals: Rc<RefCell<Option<crate::browser::visual::Visuals>>>,
+    pub(super) visual_titles: HashMap<String, String>,
+    pub(super) visual_core: std::sync::Arc<std::sync::Mutex<Option<Core>>>,
 }
 
 /// What follows a browser tab id's workspace (`fileTabKey`'s kind marker).
@@ -179,9 +184,12 @@ impl Workspace {
     /// Before the window draws: the pages exist once a browser tab or the drawer's page is wanted, the frame
     /// starts, the key monitor follows whether any page is alive.
     pub(super) fn browser_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self
-            .every_tabs()
-            .any(|tabs| tabs.strip().iter().any(|id| is_browser_tab(id)))
+        // A page an agent showed has its own view, but the key and mouse monitor are the pages'.
+        let visual = self.visual_frame(window, cx);
+        let wanted = visual
+            || self
+                .every_tabs()
+                .any(|tabs| tabs.strip().iter().any(|id| is_browser_tab(id)))
             || self.chrome.tools() == Some(shell::Tools::Browser);
         if !wanted && self.browsing.pages.is_none() {
             return;
@@ -204,7 +212,11 @@ impl Workspace {
             pages.borrow().picking_frames()
         };
         #[cfg(target_os = "macos")]
-        self.follow_monitor(pages.borrow().live_views() > 0, window, cx);
+        self.follow_monitor(
+            pages.borrow().live_views() > 0 || self.visual_views() > 0,
+            window,
+            cx,
+        );
     }
 
     /// Tells the core the window's pages when they changed (`browser.pages`): which an agent may read, and which are
@@ -316,8 +328,16 @@ impl Workspace {
             }
             take || picker.is_some()
         });
-        let picking = self.browsing.picking.clone();
+        let (picking, visuals) = (self.browsing.picking.clone(), self.browsing.visuals.clone());
         let pointer = Rc::new(move |mouse: crate::browser::keys::Mouse, x: f64, y: f64| {
+            // A press in a shown page lets it open a link for a few seconds (`visual_tabs`).
+            if mouse == crate::browser::keys::Mouse::Press {
+                if let Ok(mut visuals) = visuals.try_borrow_mut() {
+                    if let Some(visuals) = visuals.as_mut() {
+                        visuals.press(x, y);
+                    }
+                }
+            }
             let over = picking
                 .borrow()
                 .iter()
@@ -373,7 +393,7 @@ impl Workspace {
     /// Whether anything floats over the pages: then each shows its still picture instead (a native view would draw
     /// over any GPUI menu) and gives the window back the keyboard it had (`Page::hide`), until uncovered. A Run
     /// question counts: it must be seen whole, and its Cancel must get the keys.
-    fn page_cover(&self) -> bool {
+    pub(super) fn page_cover(&self) -> bool {
         self.peek.is_some()
             || !self.run_asks.is_empty()
             || self.screens.floating.iter().any(|open| open.id != "toast")
@@ -668,7 +688,8 @@ impl Workspace {
         )
     }
 
-    /// `useWorkspaceTabs`' entry for each browser tab (the web's `tabInfo`), by tab id.
+    /// `useWorkspaceTabs`' entry for each browser tab and each tab of a page an agent showed (the web's `tabInfo`),
+    /// by tab id.
     pub fn browser_tabs(&self) -> Value {
         let pages = self.browsing.pages.as_ref().map(|p| p.borrow());
         let tabs = self.tabs.strip().iter().filter_map(|id| {
@@ -687,7 +708,7 @@ impl Workspace {
                 }),
             ))
         });
-        Value::Object(tabs.collect())
+        Value::Object(tabs.chain(self.visual_tabs()).collect())
     }
 
     /// Close browser tab `id`: its page ends (closing is how its memory returns).
