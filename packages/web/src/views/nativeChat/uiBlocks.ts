@@ -13,6 +13,8 @@ export type UiBlock =
 export const MAX_UI_ITEMS = 200;
 /** A table's most columns; its rows may be longer, and are drawn this wide. */
 export const MAX_UI_COLUMNS = 20;
+/** The most `perch-ui` fences a message draws as blocks; a later one shows as the code it is. */
+export const MAX_UI_FENCES = 20;
 const TONES = ["info", "success", "warning", "error"];
 const STATES = ["todo", "doing", "done", "failed"];
 

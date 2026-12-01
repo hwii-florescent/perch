@@ -77,8 +77,22 @@ test("each run carries the message's link definitions, so a link before a block 
   assert.equal(segments[2].refs, undefined, "the run that holds the definition does not get it twice");
   assert.equal(uiSegments(`A.\n\n\`\`\`perch-ui\n${callout}\n\`\`\``)[0].refs, undefined, "no definitions, no refs");
   // A paragraph that only looks like a definition is drawn where it is, once.
-  const note = uiSegments(`A.\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\n[Note]: the numbers are estimates.\n[t]: <a b> "Title"`);
+  const note = uiSegments(`A.\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\n[Note]: the numbers are estimates.\n\n[t]: <a b> "Title"`);
   assert.equal(note[0].refs, '\n\n[t]: <a b> "Title"');
+  // Not in a run that ends in an open fence, where it would be code; not from the middle of a paragraph.
+  const open = uiSegments(`See [d].\n\n[d]: https://x\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\n\`\`\`ts\nconst a = 1;`, true);
+  assert.deepEqual(kinds(open), ["markdown", "ui", "markdown"]);
+  assert.equal(open[2].refs, undefined);
+  const inline = uiSegments(`Text line\n[d]: https://x\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\nSee [d].`);
+  assert.equal(inline[2].refs, undefined);
+});
+
+test("a message lifts at most MAX_UI_FENCES blocks; a later fence stays the code it is", () => {
+  const fences = Array.from({ length: 22 }, () => `\`\`\`perch-ui\n${callout}\n\`\`\``).join("\n\n");
+  const segments = uiSegments(fences);
+  assert.equal(segments.filter((s) => s.kind === "ui").length, 20);
+  assert.equal(segments.at(-1).kind, "markdown");
+  assert.match(segments.at(-1).text, /perch-ui[\s\S]*perch-ui/);
 });
 
 test("while a message streams, an open fence stays Markdown until it closes", () => {

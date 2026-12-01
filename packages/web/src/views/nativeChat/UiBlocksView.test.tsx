@@ -63,6 +63,10 @@ it("draws its blocks' items up to its element budget, in order, and says how man
   const many = JSON.stringify({ type: "stats", items: items((i) => ({ label: `l${i}`, value: i })) });
   const message = render(<ChatMarkdown text={`\`\`\`perch-ui\n${many}\n\`\`\`\n\n\`\`\`perch-ui\n${many}\n\`\`\``} />);
   expect([...message.querySelectorAll("[data-ui=stats]")].map((s) => s.querySelectorAll(":scope > div:not([data-ui-rest])").length)).toEqual([99, 0]);
+  // At most 20 fences of a message are drawn as blocks; a later one is the code it is.
+  const fences = render(<ChatMarkdown text={Array.from({ length: 22 }, () => "```perch-ui\n{\"type\":\"callout\",\"text\":\"x\"}\n```").join("\n\n")} />);
+  expect(fences.querySelectorAll("[data-testid=native-cli-perch-ui]")).toHaveLength(20);
+  expect(fences.querySelectorAll("pre")).toHaveLength(2);
   // A small block draws whole, with no line.
   const small = render(<PerchUi blocks={parseUi('{"type":"steps","items":[{"text":"a"}]}')!} />);
   expect(small.querySelector("[data-ui-rest]")).toBeNull();

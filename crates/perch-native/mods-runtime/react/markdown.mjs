@@ -2,7 +2,7 @@
 //! `packages/web/src/markdown.ts`), and where an agent's message lifts its `perch-ui` blocks out of the Markdown, as
 //! the web's `ChatMarkdown` does (`uiSegments`). The documents themselves are drawn by the window's Markdown engine
 //! (`MarkdownPreview` and `Markdown` in `sdk.mjs`, `perch-markdown`).
-import { parseUi } from "../../../../packages/web/src/views/nativeChat/uiBlocks.ts";
+import { MAX_UI_FENCES, parseUi } from "../../../../packages/web/src/views/nativeChat/uiBlocks.ts";
 
 /** The web renders this much of a document; the rest is left to Source. */
 export const FILE_PREVIEW_MAX_CHARS = 200_000;
@@ -45,39 +45,50 @@ const DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*(?:<[^>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^
 /**
  * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
  * `parseUi` accepts lifted out between them as `{ kind: "ui", blocks }`. Everything else stays Markdown, a block that
- * does not parse included (drawn as the code it is, as on the web). A message with no block is one Markdown segment,
+ * does not parse included (drawn as the code it is, as on the web), as is every fence after `MAX_UI_FENCES` lifted ones.
+ * A message with no block is one Markdown segment,
  * its text unchanged. When a block is lifted, each Markdown run, its own document, carries the message's link reference
- * definitions it does not hold itself as `refs`, as the web's one parse shares them across its runs.
+ * definitions it does not hold itself as `refs`, as the web's one parse shares them across its runs; a run that ends in an
+ * open fence gets none, which would be the fence's code.
  *
  * A fence is closed by a line of its own marker at least as long; a fence inside another is the outer one's text. While
  * a message streams only a closed fence is lifted; a finished message's last fence runs to its end, as in CommonMark.
  * ponytail: a line scan, not a parse. Only a fence at the start of a line is lifted (the web lifts only top-level code,
  * and an indented fence may be in a list item); one inside a raw HTML block, which the web leaves as HTML, is lifted too.
- * Only a definition on one line is carried, and a label defined twice resolves to a run's own definition first.
+ * Only a definition on one line, at the start, after a blank line or after another definition, is carried; one in a raw
+ * HTML block is carried too, and a label defined twice resolves to a run's own definition first.
  */
 export function uiSegments(text, streaming = false) {
   const source = String(text ?? "");
   if (!source.includes("perch-ui")) return [{ kind: "markdown", text: source }];
   const lines = source.split(/\r?\n/);
   const out = [];
+  const spans = new Map(); // each Markdown run's lines, [from, to)
   let start = 0;
+  let lifted = 0;
   const markdown = (end) => {
     const run = lines.slice(start, end).join("\n");
-    if (run.trim()) out.push({ kind: "markdown", text: run });
+    if (!run.trim()) return null;
+    const segment = { kind: "markdown", text: run };
+    out.push(segment);
+    spans.set(segment, [start, end]);
+    return segment;
   };
   const lift = (open, close) => {
-    const blocks = parseUi(lines.slice(open + 1, close).join("\n"));
+    const blocks = lifted < MAX_UI_FENCES ? parseUi(lines.slice(open + 1, close).join("\n")) : null;
     if (!blocks) return;
+    lifted += 1;
     markdown(open);
     out.push({ kind: "ui", blocks });
     start = close + 1;
   };
-  const definitions = [];
+  const definitions = []; // [line index, line]
   let fence = null;
   for (let i = 0; i < lines.length; i++) {
     const m = FENCE.exec(lines[i]);
     if (!fence) {
-      if (DEFINITION.test(lines[i])) definitions.push(lines[i]);
+      const follows = i === 0 || !lines[i - 1].trim() || definitions.at(-1)?.[0] === i - 1;
+      if (follows && DEFINITION.test(lines[i])) definitions.push([i, lines[i]]);
       if (!m || (m[2][0] === "`" && m[3].includes("`"))) continue;
       fence = { marker: m[2], open: i, ui: m[1] === "" && m[3].trim().split(/\s+/)[0] === "perch-ui" };
     } else if (m && m[2][0] === fence.marker[0] && m[2].length >= fence.marker.length && !m[3].trim()) {
@@ -87,11 +98,11 @@ export function uiSegments(text, streaming = false) {
   }
   if (fence?.ui && !streaming) lift(fence.open, lines.length);
   if (!out.length) return [{ kind: "markdown", text: source }];
-  markdown(lines.length);
-  for (const segment of out) {
-    if (segment.kind !== "markdown") continue;
-    const own = new Set(segment.text.split("\n"));
-    const refs = definitions.filter((line) => !own.has(line));
+  const openTail = fence !== null && fence.open >= start;
+  const tail = markdown(lines.length);
+  for (const [segment, [from, to]] of spans) {
+    if (openTail && segment === tail) continue;
+    const refs = definitions.filter(([at]) => at < from || at >= to).map(([, line]) => line);
     if (refs.length) segment.refs = `\n\n${refs.join("\n")}`;
   }
   return out;
