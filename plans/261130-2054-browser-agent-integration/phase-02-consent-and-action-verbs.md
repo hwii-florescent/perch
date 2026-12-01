@@ -1,0 +1,84 @@
+---
+phase: 2
+title: "Consent and action verbs"
+status: pending
+priority: P2
+effort: "20h"
+dependencies: [1]
+---
+
+# Phase 2: Consent and action verbs
+
+Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
+reports what it changed.
+
+## Files to touch
+
+- Modify `crates/perch-core/src/browser_agent.rs` (verb classes, the grant rules as a pure function, the effects
+  shape) and `crates/perch-core/src/server/browser_agent.rs` (grants per incarnation, consent requests, the quiet
+  window, `open`).
+- Modify `crates/perch-core/src/protocol.rs` and `packages/shared/src/protocol.ts`: `browser.consent.request`,
+  `browser.consent.answer`, `browser.consent.revoke` (capability `browser.consent.v1`).
+- Modify `crates/perch-core/src/browser_agent_page.js`: actions by ref.
+- Create `packages/web/src/components/BrowserConsent.tsx` and `packages/web/src/components/BrowserAgentBar.tsx`
+  (host-owned, D5) with tests; create `crates/perch-native/src/workspace/browser_consent.rs` (the native host's card
+  and bar).
+- Modify `crates/perch-native/src/browser/view.rs` (native events without focus, page input stamp, a separate data
+  store for agent-opened pages), `crates/perch-native/src/browser/keys.rs` (stamp the person's input to a page).
+- Use the existing calls of `crates/perch-core/src/shared_tabs.rs` to add a browser tab for `open`; no change to its format.
+- Modify `crates/perchd/src/agent_cli.rs` and `crates/perchd/src/guide.rs`.
+
+## Steps
+
+1. **Grant rules.** One pure function takes the verb class, the origin, whether it is loopback, the run's grants and
+   the field kind, and returns allow, ask (with the card's words) or refuse (with the reason), as the table in
+   `plan.md` says. A table-driven test covers every row.
+2. **Cards.** The core holds a pending consent per run and origin and broadcasts it; any connected viewer with the
+   capability may answer once; the first answer wins. With no viewer able to show it, the verb answers
+   `no_window_to_ask`. A card never waits forever: 2 minutes, then `not_answered`. Answers: Allow for this run, Not
+   now. The card names the agent, the workspace, the origin and the verb class.
+3. **Grants end** when the incarnation's token is revoked (exit or relaunch, `agent_identity.rs`), and at once on the
+   agent bar's Stop.
+4. **Quiet window.** The native view stamps the time of the person's last input to the page. An action within 2 s of
+   it waits up to 5 s, then answers `person_is_using_page`, like agent mail's quiet window (ARCHITECTURE "Messages").
+5. **Actions** by ref in the isolated world: `click`, `fill` (native value setter, then `input` and `change`),
+   `type` and `press` (insert text and keyboard events), `select`, `check`, `uncheck`, `hover`, `scroll`,
+   `focus` inside the page only. Navigation verbs use the existing `PageView::navigate` and `act` and accept only
+   `navigable` addresses.
+6. **Trusted input spike, one day.** Try native mouse and key events delivered to the page view in-process (as
+   `tests/browser_webkit.rs` already builds events without posting them to the screen) without making it first
+   responder. Use them where the window's first responder never changes; otherwise use DOM events and report
+   `synthetic: true`. The person's terminal must keep the keyboard in every case.
+7. **`--expect-url`.** Compare the top-level address just before acting and before each later step; a mismatch
+   answers `expected_url_mismatch` with `mayHaveStarted` (Orca, `src/cli/specs/browser-page-target.ts`).
+8. **Effects.** After an action, wait up to 1 s for the page to settle and report: address or title changed, a
+   download started, a file chooser refused, new console errors (after phase 3), and the snapshot lines that changed.
+9. **`open <url>`.** Add a browser tab to the agent's workspace through the shared tabs. If the agent's tab is on
+   screen in a window, show the page beside it as a split, never replacing what the person looks at; otherwise answer
+   `page_not_shown` and let `wait --shown` wait for the person. At most 2 live agent-opened pages per run; a further
+   `open` navigates the least recently used one. Agent-opened pages use a non-persistent WebKit data store
+   (available on macOS 12), so they do not carry the person's logins; the tab shows that.
+10. **Upload.** `upload --element <ref> <file>` asks every time, naming the file and the origin. The file must be
+    inside the agent's workspace (FileService confinement, as Context Bridge reads files).
+11. **Activity.** Every verb posts `browser.activity`; the agent bar shows the latest and a short history.
+12. **Accessibility.** Cards and the bar are keyboard reachable, have VoiceOver labels and never steal focus from a
+    terminal; a waiting card counts as the agent waiting on the person in the sidebar's By status view.
+
+## Validation
+
+- `cargo test -p perch-core browser_agent::consent`: the grant matrix, refusals, revoke, end of run, the 2 minute
+  expiry, first answer wins, `no_window_to_ask`.
+- `cargo test -p perch-core browser_agent`: quiet window, `--expect-url` mismatch with `mayHaveStarted: false`,
+  `open` reuse after the cap.
+- `PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test browser_webkit`: `fill` and `click` submit the fixture
+  form; the window's first responder is the same object before and after; the agent page's store holds none of the
+  default store's cookies.
+- `npm test -- BrowserConsent BrowserAgentBar`; a native window test `crates/perch-native/tests/browser_consent_window.rs`.
+- `cargo test -p perch-native --lib frames_match_the_core_protocol`.
+- Live, once each: `claude-haiku-4-5` and `gpt-5.6-luna` sessions open the fixture, get the card, and submit the form.
+
+## Risks
+
+- Synthetic events fail on pages that check `isTrusted`; results say so instead of claiming success.
+- Card fatigue: grants last the run and cover a whole origin; loopback needs only the first grant.
+- A split beside the agent changes the person's layout; unresolved question 3 may switch this to a background tab.
