@@ -379,7 +379,9 @@ impl Term {
     /// What Ghostty's formatter makes of the cell `grid_ref` points at.
     fn cell_kind(grid_ref: &g::GhosttyGridRef) -> Option<CellKind> {
         let mut cell = 0;
-        let (mut content, mut wide) = (0, 0);
+        // Ghostty's C enums: bindgen makes them i32 on macOS and u32 on Linux.
+        let mut content: g::GhosttyCellContentTag = g::GHOSTTY_CELL_CONTENT_CODEPOINT;
+        let mut wide: g::GhosttyCellWide = g::GHOSTTY_CELL_WIDE_NARROW;
         let (mut text, mut styling) = (false, false);
         let keys = [
             g::GHOSTTY_CELL_DATA_CONTENT_TAG,
@@ -388,8 +390,8 @@ impl Term {
             g::GHOSTTY_CELL_DATA_HAS_STYLING,
         ];
         let mut values = [
-            (&mut content as *mut i32).cast(),
-            (&mut wide as *mut i32).cast(),
+            (&mut content as *mut g::GhosttyCellContentTag).cast(),
+            (&mut wide as *mut g::GhosttyCellWide).cast(),
             (&mut text as *mut bool).cast(),
             (&mut styling as *mut bool).cast(),
         ];
@@ -1448,7 +1450,7 @@ mod tests {
                             size: std::mem::size_of::<g::GhosttyStyle>(),
                             ..Default::default()
                         };
-                        let (mut cell, mut tag) = (0u64, 0i32);
+                        let (mut cell, mut tag) = (0u64, g::GHOSTTY_CELL_CONTENT_CODEPOINT);
                         let (mut palette, mut rgb) = (0u8, g::GhosttyColorRgb::default());
                         // SAFETY: the ref was just produced by this terminal;
                         // each key writes the type it is given here.
@@ -1456,7 +1458,11 @@ mod tests {
                             g::ghostty_grid_ref_style(&at, &mut style);
                             g::ghostty_grid_ref_cell(&at, &mut cell);
                             let key = g::GHOSTTY_CELL_DATA_CONTENT_TAG;
-                            g::ghostty_cell_get(cell, key, (&mut tag as *mut i32).cast());
+                            g::ghostty_cell_get(
+                                cell,
+                                key,
+                                (&mut tag as *mut g::GhosttyCellContentTag).cast(),
+                            );
                             let key = g::GHOSTTY_CELL_DATA_COLOR_PALETTE;
                             g::ghostty_cell_get(cell, key, (&mut palette as *mut u8).cast());
                             let key = g::GHOSTTY_CELL_DATA_COLOR_RGB;
