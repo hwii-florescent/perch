@@ -175,6 +175,9 @@ fn main() {
         rig.record("consent-allow").is_none(),
         "no card while nothing waits"
     );
+    // The window's consent link to the checked core is up (`Update::ConsentLinked`): only then does an Allow here
+    // count, or anything act on its pages.
+    rig.ws(|ws, _, cx| ws.on_consent_linked(cx));
 
     // A card: drawn in the window, and the keyboard stays where it was.
     let before = rig.ws(|_, window, cx| window.focused(cx));
@@ -345,6 +348,28 @@ fn main() {
             .map(|f| f["error"].clone()),
         Some(json!("no_window_grant"))
     );
+    // The connection drops: the window's Allows go with it (`Update::ConsentLost`), and until a checked link is up
+    // again nothing acts, not even a read of a local page, and Stop says it can't reach the core.
+    rig.hear(card("c6"));
+    rig.ws(|ws, _, cx| ws.on_consent_lost(cx));
+    rig.draw();
+    assert!(rig.record("consent-allow").is_none(), "the old cards go");
+    rig.sent();
+    rig.hear(command("x6", "s1", "snapshot", json!({"verb": "snapshot"})));
+    assert!(
+        calls.borrow().scripts.is_empty(),
+        "nothing ran without the link"
+    );
+    assert_eq!(
+        rig.sent()
+            .iter()
+            .find(|f| f["requestId"] == "x6")
+            .map(|f| f["error"].clone()),
+        Some(json!("no_window_grant"))
+    );
+    assert!(rig
+        .ws(|ws, window, cx| ws.run_key("agent.consent.stop", None, window, cx))
+        .is_err_and(|e| e.contains("can't reach the core")));
     let _ = std::fs::remove_dir_all(&scratch);
     println!("browser_consent_window: ok");
 }

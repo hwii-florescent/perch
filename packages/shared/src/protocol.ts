@@ -3982,6 +3982,9 @@ export interface BrowserAgentOpenMessage {
   workspaceId: string;
   sessionId: string;
   url: string;
+  /** The window answers `browser.result` under it: ok when it makes the page, else why not. Absent for a window
+   * told later. */
+  requestId?: string;
 }
 
 /** Broadcast when an agent's `perch open` asks the window to show a file of its Workspace (`path`, at

@@ -493,11 +493,57 @@ mod probe {
                             inside.unwrap_err().code == "secret_field",
                         );
                         let viewport = script(json!({ "verb": "shot" }), Some(&answer1.doc));
+                        let refusal = |result: &Result<serde_json::Value, String>| result.as_ref().err().cloned();
                         pages
                             .borrow_mut()
                             .command(&key, "p1", "shot", viewport.as_deref())
                             .unwrap();
-                        let whole = answer(&mut rx, &pages, &exec, "p1")
+                        let refused = answer(&mut rx, &pages, &exec, "p1").await;
+                        check(
+                            "the window takes no picture of a page showing another site's frame",
+                            refusal(&refused).as_deref() == Some("needs_consent"),
+                        );
+                        pages
+                            .borrow_mut()
+                            .command(&key, "f0", "pdf", script(json!({ "verb": "pdf" }), None).as_deref())
+                            .unwrap();
+                        let refused = answer(&mut rx, &pages, &exec, "f0").await;
+                        check("nor a PDF of it", refusal(&refused).as_deref() == Some("needs_consent"));
+                        let count = format!("{}({})", rules::PAGE_SCRIPT, json!({ "verb": "box", "whole": true }));
+                        pages.borrow_mut().command(&key, "p1-count", "text", Some(&count)).unwrap();
+                        let counted = answer(&mut rx, &pages, &exec, "p1-count").await.expect("counts");
+                        check(
+                            "it counts the other origin's frame the page shows",
+                            counted["foreign"] == json!(1),
+                        );
+                        check(
+                            "and the typed one-time-code and card fields (one in a frame), not the password's dots",
+                            counted["secrets"] == json!(4),
+                        );
+                        // Without the other site's frame, its secret fields still keep the picture from being taken.
+                        let unframe = "document.querySelector('iframe[src]').remove(); '{}'";
+                        pages.borrow_mut().command(&key, "p1-unframe", "text", Some(unframe)).unwrap();
+                        let _ = answer(&mut rx, &pages, &exec, "p1-unframe").await;
+                        pages
+                            .borrow_mut()
+                            .command(&key, "p1b", "shot", viewport.as_deref())
+                            .unwrap();
+                        let refused = answer(&mut rx, &pages, &exec, "p1b").await;
+                        check(
+                            "nor of a local page showing a secret field",
+                            refusal(&refused).as_deref() == Some("secret_field"),
+                        );
+                        // Neither left: pictured.
+                        let clear = "document.querySelectorAll('iframe').forEach((f) => f.remove()); \
+                            document.querySelectorAll('[autocomplete=one-time-code], [autocomplete^=cc-]').forEach((f) => { \
+                            if (!f.closest('#later')) f.style.visibility = 'hidden'; }); '{}'";
+                        pages.borrow_mut().command(&key, "p1-clear", "text", Some(clear)).unwrap();
+                        let _ = answer(&mut rx, &pages, &exec, "p1-clear").await;
+                        pages
+                            .borrow_mut()
+                            .command(&key, "p1c", "shot", viewport.as_deref())
+                            .unwrap();
+                        let whole = answer(&mut rx, &pages, &exec, "p1c")
                             .await
                             .expect("a picture");
                         use base64::Engine as _;
@@ -511,12 +557,8 @@ mod probe {
                             png(&whole).starts_with(b"\x89PNG") && whole["url"] == json!(form),
                         );
                         check(
-                            "it counts the other origin's frame it shows",
-                            whole["foreign"] == json!(1),
-                        );
-                        check(
-                            "and the typed one-time-code and card fields (one in a frame), not the password's dots",
-                            whole["secrets"] == json!(4),
+                            "once it shows no other site's frame and no secret field",
+                            whole["foreign"] == json!(0) && whole["secrets"] == json!(0),
                         );
                         let button = lines1
                             .iter()
@@ -637,8 +679,8 @@ mod probe {
                             !holds(b"/URI") && !holds(b"token=abc") && !holds(b"/next"),
                         );
                         check(
-                            "and the whole page's other-site frame and typed secret fields are counted",
-                            pdf["foreign"] == json!(1) && pdf["secrets"] == json!(4) && pdf["url"] == json!(form),
+                            "and is made of a page showing neither another site's frame nor a secret field",
+                            pdf["foreign"] == json!(0) && pdf["secrets"] == json!(0) && pdf["url"] == json!(form),
                         );
                         // A secret field shown after the first count but before the PDF: counted again, and refused.
                         pages

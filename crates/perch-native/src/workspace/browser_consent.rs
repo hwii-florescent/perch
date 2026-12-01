@@ -148,8 +148,12 @@ impl Consent {
         had
     }
 
-    /// Allow on card `request_id`: this window's own record of what it grants, from the card's target.
+    /// Allow on card `request_id`: this window's own record of what it grants, from the card's target. Nothing while the
+    /// link to the checked core is down.
     pub fn give(&mut self, request_id: &str) {
+        if !self.linked {
+            return;
+        }
         let Some(card) = self.cards.iter().find(|card| card.request_id == request_id) else {
             return;
         };
@@ -173,7 +177,9 @@ impl Consent {
     /// Whether this window lets `session`'s command `verb` run on its page at `url`, going to `destination` (a
     /// navigation's): only on what the person allowed in this window ([`Consent::give`]). A local page, or one
     /// without a site, is read and pictured without one; every action, and every read and picture of another site,
-    /// needs it. `where` says only where the page is.
+    /// needs it. `where` says only where the page is. Nothing while the link to the checked core is down.
+    /// `no_window_grant`: the page (or an `open`'s address) lacks the person's Allow here;
+    /// `no_window_grant_destination`: the page has it and where a navigation goes does not.
     pub fn permits(
         &self,
         session: Option<&str>,
@@ -182,6 +188,9 @@ impl Consent {
         destination: Option<&str>,
     ) -> Result<(), &'static str> {
         use perch_core::browser_agent::{is_loopback, origin, Verb};
+        if !self.linked {
+            return Err("no_window_grant");
+        }
         if verb == "where" {
             return Ok(());
         }
@@ -212,16 +221,32 @@ impl Consent {
                         .any(|given| given.upload.is_some() && given.upload == site)
             }
             // A blank page has no site: going somewhere from it needs only the destination's.
-            Verb::Goto => (covered || site.is_none()) && destination.is_some() && goes,
+            Verb::Goto => (covered || site.is_none()) && destination.is_some(),
             Verb::Open => destination.is_some() && goes,
-            verb if verb.acts() && verb != Verb::Open => covered && goes,
+            verb if verb.acts() => covered,
             _ => false,
         };
-        if ok {
-            Ok(())
-        } else {
-            Err("no_window_grant")
+        match (ok, verb) {
+            (false, _) => Err("no_window_grant"),
+            (true, Verb::Open) => Ok(()),
+            (true, verb) if verb.acts() && !goes => Err("no_window_grant_destination"),
+            (true, _) => Ok(()),
         }
+    }
+
+    /// Whether this window makes the page an agent's `open` told it of: only an agent's page (`is_agent_key`) of its
+    /// workspace, at an address the person allowed that run in this window.
+    pub fn opens(
+        &self,
+        key: &str,
+        workspace_id: &str,
+        session_id: &str,
+        url: &str,
+    ) -> Result<(), &'static str> {
+        if !perch_core::browser_agent::is_agent_key(key, workspace_id) {
+            return Err("bad_request");
+        }
+        self.permits(Some(session_id), "open", "", Some(url))
     }
 
     /// The window became active or stopped being so: the shown card waits its second again from the next frame.
@@ -323,14 +348,12 @@ impl Consent {
             // A page an agent opened loads only where the person allowed that run in this window.
             ServerMessage::BrowserAgentOpen {
                 key,
+                workspace_id,
                 session_id,
                 url,
                 ..
             } => {
-                if self
-                    .permits(Some(session_id), "open", "", Some(url))
-                    .is_err()
-                {
+                if self.opens(key, workspace_id, session_id, url).is_err() {
                     return false;
                 }
                 self.opened
@@ -473,7 +496,21 @@ impl Workspace {
     /// A message of the consent family, an agent's page or its activity: kept and drawn.
     pub(super) fn on_agent_consent(&mut self, message: &ServerMessage, cx: &mut Context<Self>) {
         // An opened page starts at the agent's address when its tab arrives (`browser_frame`), in a store of its own
-        // (`view.rs`).
+        // (`view.rs`). Whether it will is answered, so a refused `open` makes the core ask the person again.
+        if let ServerMessage::BrowserAgentOpen {
+            key,
+            workspace_id,
+            session_id,
+            url,
+            request_id: Some(request_id),
+        } = message
+        {
+            let will = self.consent.opens(key, workspace_id, session_id, url);
+            let answer = will
+                .map(|()| serde_json::Value::Null)
+                .map_err(str::to_string);
+            self.send_to_core(crate::client::browser_result_frame(request_id, answer), cx);
+        }
         if self.consent.apply(message) {
             cx.notify();
         }
@@ -917,6 +954,7 @@ mod tests {
             workspace_id: "w1".into(),
             session_id: "s1".into(),
             url: "https://example.com/".into(),
+            request_id: None,
         });
         assert!(consent
             .bar(opened, "w1", "https://example.com/")
@@ -1095,6 +1133,11 @@ mod tests {
                 "{verb} with no Allow here"
             );
         }
+        // Until the link to the checked core is up, not even a local page is read, and an Allow records nothing.
+        assert!(!may(&consent, "snapshot", "http://localhost:3000/", None));
+        consent.give("c1");
+        assert!(consent.given.is_empty());
+        consent.linked = true;
         assert!(
             may(&consent, "snapshot", "http://localhost:3000/", None),
             "a local page is read"
@@ -1150,17 +1193,46 @@ mod tests {
         consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
         assert!(!may(&consent, "click", bank, None), "listed, then not");
         // A page an agent opens loads only where the person allowed that run in this window.
+        let agent_page = "w1\n\0browser\nblank:agent-0a1b2c3d";
         let open = |url: &str| ServerMessage::BrowserAgentOpen {
-            key: "k".into(),
+            key: agent_page.into(),
             workspace_id: "w1".into(),
             session_id: "s1".into(),
             url: url.into(),
+            request_id: None,
         };
         assert!(!consent.apply(&open("https://evil.test/")));
+        assert_eq!(
+            consent.opens(agent_page, "w1", "s1", "https://evil.test/"),
+            Err("no_window_grant"),
+            "refused, and answered so the core asks again"
+        );
         assert!(consent.opened.is_empty());
         consent.apply(&card("c5", "origin", Some("https://bank.test")));
         consent.give("c5");
+        // Never one of the person's own pages, nor another workspace's: only the agent form.
+        for key in [
+            "w1\n\0browser\nhttps://bank.test/",
+            "w2\n\0browser\nblank:agent-0a1b2c3d",
+            "w1\n\0browser\nblank:agent-",
+            "w1\n\0browser\nblank:agent-0a1b\n\0browser\nx",
+        ] {
+            assert_eq!(
+                consent.opens(key, "w1", "s1", "https://bank.test/a"),
+                Err("bad_request"),
+                "{key:?}"
+            );
+        }
         assert!(consent.apply(&open("https://bank.test/a")));
+        // Where a navigation goes, refused apart from the page: the core forgets only that site's grant.
+        assert_eq!(
+            consent.permits(Some("s1"), "goto", bank, Some("https://evil.test/")),
+            Err("no_window_grant_destination")
+        );
+        assert_eq!(
+            consent.permits(Some("s1"), "goto", "https://evil.test/", Some(bank)),
+            Err("no_window_grant")
+        );
         // A new connection may be another core: no Allow given before counts.
         consent.apply(
             &serde_json::from_value(serde_json::json!({

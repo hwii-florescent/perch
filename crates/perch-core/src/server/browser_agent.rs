@@ -2,7 +2,9 @@
 //! answer, and routing. The rules (verbs, ids, redaction, limits, the envelope) are `crate::browser_agent`.
 //!
 //! A window sends `browser.pages` whole on every change; the core keeps them under that connection and forgets them
-//! when it closes. An agent's command goes to exactly one connection: the one showing the page on screen, else the one
+//! when it closes. The native window's connection is its checked consent link (`agent_consent::link`, named [`LINK`]),
+//! never its WebSocket; a card about one of its pages shows only there. A WebSocket's pages are still taken from
+//! older windows. An agent's command goes to exactly one connection: the one showing the page on screen, else the one
 //! that showed it most recently; `console`, `network` and `pdf` only to a window that said it records pages
 //! (`browser.capture.v1` in its `browser.pages`), else to none. It is answered through a oneshot channel (agents run several verbs in a row, so no
 //! polling), and after `COMMAND_TIMEOUT` it is `unconfirmed` and never sent again: unknown is not success. An agent
@@ -201,6 +203,39 @@ impl Registry {
                 let _ = out.send(opened.told.clone());
             }
         }
+    }
+
+    /// Tells each window that acts that an agent opened `told` (`BrowserAgentOpen`), under a request id of its own so
+    /// it can say whether it makes the page. The answers, as they come.
+    fn tell_open(
+        &self,
+        told: &ServerMessage,
+    ) -> Vec<(String, oneshot::Receiver<Result<Value, String>>)> {
+        let mut inner = self.0.lock().unwrap();
+        let windows: Vec<(String, Outbox)> = inner
+            .windows
+            .iter()
+            .filter(|(_, w)| w.acts)
+            .map(|(id, w)| (id.clone(), w.out.clone()))
+            .collect();
+        let mut answers = Vec::new();
+        for (window, out) in windows {
+            let request_id = Uuid::new_v4().to_string();
+            let mut told = told.clone();
+            if let ServerMessage::BrowserAgentOpen { request_id: id, .. } = &mut told {
+                *id = Some(request_id.clone());
+            }
+            let (reply, answer) = oneshot::channel();
+            inner
+                .waiting
+                .insert(request_id.clone(), Waiting { window, reply });
+            if out.send(told).is_ok() {
+                answers.push((request_id, answer));
+            } else {
+                inner.waiting.remove(&request_id);
+            }
+        }
+        answers
     }
 
     /// The windows that carry out agents' actions.
@@ -507,6 +542,7 @@ impl Registry {
             workspace_id: workspace.to_string(),
             session_id: identity.session_id.clone(),
             url: url.to_string(),
+            request_id: None,
         };
         let mut inner = self.0.lock().unwrap();
         let live: HashSet<String> = inner
@@ -625,6 +661,38 @@ impl Registry {
         );
         before
     }
+}
+
+/// What names a window whose agent browser channel is its checked consent link (`agent_consent::viewer`).
+pub(super) const LINK: &str = "consent-";
+
+/// `browser.pages` over window `viewer`'s consent link: commands for them go back over it.
+pub(super) fn link_pages(
+    app: &AppState,
+    viewer: &str,
+    out: &Outbox,
+    pages: Vec<BrowserPageReport>,
+    capabilities: Vec<String>,
+) {
+    app.browser_agent
+        .report_from(viewer, out, pages, &capabilities);
+}
+
+/// `browser.result` over window `viewer`'s consent link.
+pub(super) fn link_result(
+    app: &AppState,
+    viewer: &str,
+    request_id: String,
+    ok: bool,
+    value: Option<Value>,
+    error: Option<String>,
+) {
+    let result = if ok {
+        Ok(value.unwrap_or(Value::Null))
+    } else {
+        Err(error.unwrap_or_else(|| "engine_error".into()))
+    };
+    app.browser_agent.answer(viewer, &request_id, result);
 }
 
 /// A window's `browser.pages`. A phone shows no pages and is not asked.
@@ -910,13 +978,34 @@ pub(super) async fn agent_browser(
 /// The window answered that the person gave no Allow in it for this (`no_window_grant`): it reconnected since, or they
 /// allowed it in another window. The run's grants for this page are forgotten, so the agent's next try asks the person
 /// again on a card rather than meeting the same refusal for the rest of the run.
-fn window_lacks(ctx: &Ctx<'_>, identity: &AgentIdentity, url: &str, refusal: Refusal) -> Refusal {
-    if refusal.code == "no_window_grant" {
+/// `no_window_grant` names the page (`page`, the address an `open` makes), `no_window_grant_destination` where a
+/// navigation goes (`destination`): only that site's grants are forgotten.
+fn window_lacks(
+    ctx: &Ctx<'_>,
+    identity: &AgentIdentity,
+    page: &str,
+    destination: Option<&str>,
+    refusal: Refusal,
+) -> Refusal {
+    let lacking = match refusal.code {
+        "no_window_grant" => Some(page),
+        "no_window_grant_destination" => destination,
+        _ => None,
+    };
+    if let Some(url) = lacking {
         for message in ctx.consent.table.forget(&identity.incarnation, url) {
             let _ = ctx.events.send(Arc::new(message));
         }
     }
     refusal
+}
+
+/// The window to show a card about `target` in: the one holding the page, when it shows cards (its consent link).
+fn asks_in(target: &Target) -> Option<&str> {
+    target
+        .window
+        .starts_with(LINK)
+        .then_some(target.window.as_str())
 }
 
 async fn consent_for(
@@ -925,6 +1014,7 @@ async fn consent_for(
     class: Class,
     url: &str,
     file: Option<&str>,
+    window: Option<&str>,
 ) -> Result<(), Refusal> {
     let target = consent::Target::page(url).ok_or_else(|| {
         Refusal::new(
@@ -945,6 +1035,7 @@ async fn consent_for(
             field: Field::Plain,
             file,
         },
+        window,
         &changed,
     )
     .await
@@ -1013,12 +1104,28 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         return Ok(value);
     }
     let stops = ctx.consent.table.stops(&identity.incarnation);
-    consent_for(ctx, identity, Class::Observe, &target.url, None).await?;
+    consent_for(
+        ctx,
+        identity,
+        Class::Observe,
+        &target.url,
+        None,
+        asks_in(&target),
+    )
+    .await?;
     // A picture or PDF of a page that is not local waits for the person's Allow for that site, once per run: Perch's
     // script cannot find everything on it that it keeps from the agent (DECISIONS 2026-12-01). Nothing is pictured
     // before.
     if matches!(verb, Verb::Shot | Verb::Pdf) {
-        consent_for(ctx, identity, Class::Pictures, &target.url, None).await?;
+        consent_for(
+            ctx,
+            identity,
+            Class::Pictures,
+            &target.url,
+            None,
+            asks_in(&target),
+        )
+        .await?;
     }
     let doc = ctx.registry.seen_doc(&identity.incarnation, &target.page);
     let script = rules::script_for(&request, doc.as_deref());
@@ -1042,7 +1149,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
             },
         )
         .await
-        .map_err(|refusal| window_lacks(ctx, identity, &target.url, refusal))?;
+        .map_err(|refusal| window_lacks(ctx, identity, &target.url, None, refusal))?;
     // A run that ended (its token revoked, ahead of the 2 s sweep) or was stopped meanwhile is given nothing, and
     // nothing is kept: an approval given before a Stop never counts after it, nor one given after it for this read.
     let ended = || {
@@ -1111,9 +1218,16 @@ async fn act(
     let class = verb.class().unwrap_or(Class::Act);
     // An upload needs the run's grant for the site, then the person's yes for this file to it.
     if verb == Verb::Upload {
-        consent_for(ctx, identity, Class::Act, &target.url, None)
-            .await
-            .map_err(nothing)?;
+        consent_for(
+            ctx,
+            identity,
+            Class::Act,
+            &target.url,
+            None,
+            asks_in(target),
+        )
+        .await
+        .map_err(nothing)?;
     }
     // A blank page has nothing of anyone's to act on: going somewhere asks only about the destination.
     if !(verb == Verb::Goto && rules::origin(&target.url).is_none()) {
@@ -1123,12 +1237,13 @@ async fn act(
             class,
             &target.url,
             file.as_ref().map(|(path, ..)| path.as_str()),
+            asks_in(target),
         )
         .await
         .map_err(nothing)?;
     }
     if let Some(url) = request.url.as_deref() {
-        consent_for(ctx, identity, Class::Act, url, None)
+        consent_for(ctx, identity, Class::Act, url, None, asks_in(target))
             .await
             .map_err(nothing)?;
     }
@@ -1149,7 +1264,7 @@ async fn act(
                 .clone()
                 .ok_or_else(|| nothing(rules::window_refusal("no_history", None)))?;
             if rules::origin(&entry).is_some() {
-                consent_for(ctx, identity, Class::Act, &entry, None)
+                consent_for(ctx, identity, Class::Act, &entry, None, asks_in(target))
                     .await
                     .map_err(nothing)?;
             }
@@ -1253,9 +1368,16 @@ async fn act(
                         | "engine_unavailable"
                         | "stopped"
                         | "no_window_grant"
+                        | "no_window_grant_destination"
                 ) =>
             {
-                return Err(nothing(window_lacks(ctx, identity, &target.url, refusal)))
+                return Err(nothing(window_lacks(
+                    ctx,
+                    identity,
+                    &target.url,
+                    destination.as_deref(),
+                    refusal,
+                )))
             }
             Err(refusal) => return Err(refusal.started(true)),
             Ok(raw) => break raw,
@@ -1393,7 +1515,7 @@ async fn open(
     let url = request.url.clone().unwrap_or_default();
     let nothing = |refusal: Refusal| refusal.started(false);
     let stops = ctx.consent.table.stops(&identity.incarnation);
-    consent_for(ctx, identity, Class::Act, &url, None)
+    consent_for(ctx, identity, Class::Act, &url, None, None)
         .await
         .map_err(nothing)?;
     // The card may have waited minutes: the run must still hold the grant, with no Stop or end meanwhile.
@@ -1417,6 +1539,7 @@ async fn open(
         workspace_id: identity.workspace_id.clone(),
         session_id: identity.session_id.clone(),
         url: url.clone(),
+        request_id: None,
     };
     if reused {
         let mut target = ctx
@@ -1437,9 +1560,33 @@ async fn open(
         return Ok(value);
     }
     // Each window that acts learns the address before the tab appears, so it makes the page there, in its own
-    // store; an older window is never told.
-    for out in windows {
-        let _ = out.send(told.clone());
+    // store; an older window is never told. Each says whether it will: when every one that answers will not (the
+    // person allowed the run that site in none of them), nothing is opened and the run's grant for the site is
+    // forgotten, so the next try asks again.
+    drop(windows);
+    let answers = ctx.registry.tell_open(&told);
+    let asked: Vec<String> = answers.iter().map(|(id, _)| id.clone()).collect();
+    let _forget: Vec<Forget<'_>> = asked.iter().map(|id| Forget(ctx.registry, id)).collect();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut refused = None;
+    let mut made = answers.is_empty();
+    for (_, answer) in answers {
+        match tokio::time::timeout_at(deadline, answer).await {
+            Ok(Ok(Err(code))) => {
+                refused.get_or_insert(code);
+            }
+            // It will, or it did not say in time (as before windows answered).
+            _ => made = true,
+        }
+    }
+    if let (false, Some(code)) = (made, refused) {
+        return Err(nothing(window_lacks(
+            ctx,
+            identity,
+            &url,
+            None,
+            rules::window_refusal(&code, None),
+        )));
     }
     let shown = ctx
         .host
@@ -2108,7 +2255,7 @@ mod tests {
             else {
                 panic!("asks");
             };
-            let asked = self.consent.table.ask(&agent(), Class::Act, card, 1);
+            let asked = self.consent.table.ask(&agent(), Class::Act, card, None, 1);
             self.consent.table.answer(&asked.request_id, true, 1);
         }
     }
@@ -3074,6 +3221,145 @@ mod tests {
         )
         .await;
         assert_eq!(asking.await.unwrap().unwrap_err().code, "origin_changed");
+    }
+
+    /// A window's agent browser channel rides its checked consent link (`agent_consent::link`): pages it reports
+    /// there before it watches count for nothing; once it watches, what an agent does reaches it there and its answer
+    /// comes back there; and it is forgotten once the link closes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_windows_pages_commands_and_answers_ride_its_consent_link() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let root = std::env::temp_dir().join(format!("perch-consent-link-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (address, _db) = super::super::sub_sessions::tests::boot(&root).await;
+        let app = super::super::booted_state(address);
+        let (window, core) = tokio::net::UnixStream::pair().unwrap();
+        let link = tokio::spawn(super::super::agent_consent::link(app.clone(), core));
+        let (read, mut write) = window.into_split();
+        let mut lines = tokio::io::BufReader::new(read).lines();
+        let pages = json!({"type": "browser.pages", "pages": [],
+            "capabilities": [rules::ACT_CAPABILITY, rules::OWN_SCRIPTS_CAPABILITY]});
+        let send = |frame: Value| format!("{frame}\n");
+        write
+            .write_all(send(pages.clone()).as_bytes())
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            app.browser_agent.acting().is_empty(),
+            "not before it watches"
+        );
+        write
+            .write_all(send(json!({"type": "agent.consent.watch"})).as_bytes())
+            .await
+            .unwrap();
+        write.write_all(send(pages).as_bytes()).await.unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.browser_agent.acting().is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the link's window acts"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let told = ServerMessage::BrowserAgentOpen {
+            key: "w1\n\0browser\nblank:agent-0a1b2c3d".into(),
+            workspace_id: "w1".into(),
+            session_id: "s1".into(),
+            url: "http://localhost:3000/".into(),
+            request_id: None,
+        };
+        let mut answers = app.browser_agent.tell_open(&told);
+        assert_eq!(answers.len(), 1);
+        let (id, answer) = answers.remove(0);
+        let frame = loop {
+            let line = tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line())
+                .await
+                .expect("the open reaches the window over its link")
+                .unwrap()
+                .unwrap();
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            if frame["type"] == "browser.agent.open" {
+                break frame;
+            }
+        };
+        assert_eq!(frame["requestId"], json!(id));
+        let refused = json!({"type": "browser.result", "requestId": id, "ok": false, "error": "no_window_grant"});
+        write.write_all(send(refused).as_bytes()).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), answer)
+                .await
+                .unwrap()
+                .unwrap(),
+            Err("no_window_grant".to_string()),
+            "its answer comes back over the link"
+        );
+        drop(write);
+        drop(lines);
+        tokio::time::timeout(std::time::Duration::from_secs(5), link)
+            .await
+            .expect("the link ends with the window's side")
+            .unwrap();
+        assert!(
+            app.browser_agent.acting().is_empty(),
+            "forgotten once the link closed"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_refusing_where_a_navigation_goes_forgets_only_that_site() {
+        let (fx, _activity, sent) = fixture(true);
+        fx.grant("https://shop.test/");
+        let _frames = window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => Err("no_window_grant_destination".into()),
+        });
+        let refused = fx
+            .run(json!({ "verb": "goto", "url": "https://shop.test/" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "no_window_grant_destination");
+        // The next try asks about shop.test, the site the window lacks; the page's own grant stays.
+        assert_eq!(
+            fx.consent.table.grants("run"),
+            [crate::agent_consent::Grant::LocalPages].into()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_open_no_window_will_make_opens_nothing_and_asks_again_next_time() {
+        let (fx, _activity, mut sent) = fixture(true);
+        let registry = fx.registry.clone();
+        let opens = Arc::new(Mutex::new(0));
+        let counted = opens.clone();
+        tokio::spawn(async move {
+            while let Some((frame, _)) = sent.recv().await {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                if frame["type"] == "browser.agent.open" {
+                    *counted.lock().unwrap() += 1;
+                    let id = frame["requestId"].as_str().unwrap();
+                    registry.answer("A", id, Err("no_window_grant".into()));
+                }
+            }
+        });
+        let refused = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "no_window_grant");
+        assert_eq!(
+            *opens.lock().unwrap(),
+            1,
+            "the window was asked, under a request id"
+        );
+        assert!(fx.host.added.lock().unwrap().is_empty(), "no tab");
+        assert!(
+            fx.consent.table.grants("run").is_empty(),
+            "the site's grant is forgotten, so the next open asks the person"
+        );
     }
 
     #[tokio::test]

@@ -10,7 +10,8 @@
 //! missing loosens the requirement. The window checks this core in turn and keeps its own grants
 //! (`workspace/browser_consent.rs` in perch-native), so a core that isn't this one acts on no page without a click. The WebSocket carries no consent message at all: watch, answer and Stop sent on it are ignored
 //! and it is sent no card, so neither the web UI, the Tauri app, a remote core nor a relay connection answers (the
-//! phone's path waits for its own phase). ponytail: a window is a viewer only once it has connected to the socket,
+//! phone's path waits for its own phase). The window's agent browser channel rides the same link ([`link`]): its
+//! pages and answers, agents' commands and Stop's marker, the pages agents open and what they did. ponytail: a window is a viewer only once it has connected to the socket,
 //! just after its WebSocket opens; a verb that needs a card in that moment is refused `no_window_to_ask`, and the
 //! agent asks again.
 
@@ -169,9 +170,7 @@ fn bind(path: &std::path::Path) -> std::io::Result<tokio::net::UnixListener> {
 /// signed Perch app (`crate::peer_signature`). Otherwise it is a viewer once it watches: it is told every card and
 /// grant, and its answers and Stop are carried out in the order it sent them. One JSON message per line each way, as
 /// the WebSocket's frames.
-async fn viewer(app: AppState, stream: tokio::net::UnixStream) {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    use tokio::sync::broadcast::error::RecvError;
+pub(super) async fn viewer(app: AppState, stream: tokio::net::UnixStream) {
     let token = crate::peer_signature::peer_token(&stream);
     let consent = app.consent.clone();
     let signed = tokio::task::spawn_blocking(move || {
@@ -201,21 +200,44 @@ async fn viewer(app: AppState, stream: tokio::net::UnixStream) {
         }
         return;
     }
+    link(app, stream).await;
+}
+
+/// The checked window's link (`viewer`): what it watches, answers and reports, and what it is told, until it closes.
+pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::sync::broadcast::error::RecvError;
     let (read, mut write) = stream.into_split();
     let mut lines = tokio::io::BufReader::new(read).lines();
     let mut events = app.hub.hub_events_tx.subscribe();
     let mut watching = false;
+    // The window's agent browser channel rides this checked link, never its WebSocket: its pages, the commands for
+    // them and their answers, Stop's marker behind them, the pages agents open and what they did.
+    let viewer = format!(
+        "{}{}",
+        super::browser_agent::LINK,
+        uuid::Uuid::new_v4().simple()
+    );
+    let (out, mut queued) = crate::ws_outbox::channel();
     'connection: loop {
-        let out: Vec<ServerMessage> = tokio::select! {
+        let out: Vec<String> = tokio::select! {
             line = lines.next_line() => {
                 let Ok(Some(line)) = line else { break };
-                match serde_json::from_str::<ClientMessage>(&line) {
+                let told = match serde_json::from_str::<ClientMessage>(&line) {
                     Ok(ClientMessage::AgentConsentWatch {}) => {
                         if !watching {
                             watching = true;
                             app.consent.viewers.fetch_add(1, Ordering::SeqCst);
                         }
-                        app.consent.table.current()
+                        app.consent.table.current(&viewer)
+                    }
+                    Ok(ClientMessage::BrowserPages { pages, capabilities }) if watching => {
+                        super::browser_agent::link_pages(&app, &viewer, &out, pages, capabilities);
+                        Vec::new()
+                    }
+                    Ok(ClientMessage::BrowserResult { request_id, ok, value, error }) if watching => {
+                        super::browser_agent::link_result(&app, &viewer, request_id, ok, value, error);
+                        Vec::new()
                     }
                     Ok(ClientMessage::AgentConsentAnswer { request_id, answer }) if watching => {
                         answer_card(&app, &request_id, &answer);
@@ -226,26 +248,40 @@ async fn viewer(app: AppState, stream: tokio::net::UnixStream) {
                         Vec::new()
                     }
                     _ => Vec::new(),
-                }
+                };
+                told.iter().filter_map(|message| serde_json::to_string(message).ok()).collect()
             }
             event = events.recv() => match event {
-                Ok(message) if watching && is_consent(&message) => vec![(*message).clone()],
+                Ok(message)
+                    if watching
+                        && (is_consent(&message) && app.consent.table.shown_to(&message, &viewer)
+                            || matches!(*message, ServerMessage::BrowserActivity { .. })) =>
+                {
+                    serde_json::to_string(&*message).into_iter().collect()
+                }
                 // Behind: everything as it stands now.
-                Err(RecvError::Lagged(_)) if watching => app.consent.table.current(),
+                Err(RecvError::Lagged(_)) if watching => app
+                    .consent
+                    .table
+                    .current(&viewer)
+                    .iter()
+                    .filter_map(|message| serde_json::to_string(message).ok())
+                    .collect(),
                 Err(RecvError::Closed) => break,
                 _ => Vec::new(),
             },
+            Some((line, _permit)) = queued.recv() => vec![line],
+            // Too slow to keep up with its commands: the link closes, and the window opens it again.
+            _ = out.failed() => break,
         };
-        for message in out {
-            let Ok(mut line) = serde_json::to_string(&message) else {
-                continue;
-            };
+        for mut line in out {
             line.push('\n');
             if write.write_all(line.as_bytes()).await.is_err() {
                 break 'connection;
             }
         }
     }
+    super::browser_agent::forget(&app, &viewer);
     if watching {
         app.consent.viewers.fetch_sub(1, Ordering::SeqCst);
     }
@@ -292,14 +328,16 @@ fn sessions_changed(app: &AppState, before: &HashSet<String>) {
     }
 }
 
-/// Whether the person lets `identity`'s run do `question`: at once from its grants, or after a card. `changed` hears
-/// of each session whose waiting changed.
+/// Whether the person lets `identity`'s run do `question`: at once from its grants, or after a card. `window`: the
+/// window holding the page it is about, the only one shown the card, so the person's Allow is given where the page is
+/// (`None`: every viewer). `changed` hears of each session whose waiting changed.
 pub(super) async fn ensure(
     consent: &Consent,
     events: &tokio::sync::broadcast::Sender<Arc<ServerMessage>>,
     identity: &AgentIdentity,
     workspace: &str,
     question: Question<'_>,
+    window: Option<&str>,
     changed: &(dyn Fn(&str) + Sync),
 ) -> Result<(), Refusal> {
     let grants = consent.table.grants(&identity.incarnation);
@@ -320,7 +358,7 @@ pub(super) async fn ensure(
     }
     let asked = consent
         .table
-        .ask(identity, question.class, card, now_millis());
+        .ask(identity, question.class, card, window, now_millis());
     if let Some(card) = asked.card {
         let _ = events.send(Arc::new(card));
         changed(&identity.session_id);

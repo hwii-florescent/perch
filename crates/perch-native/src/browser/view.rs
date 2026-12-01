@@ -497,6 +497,19 @@ fn recount_script(script: &str, made: &Value) -> String {
     }
 }
 
+/// Whether an agent's picture or PDF, counted by the page script as `answer`, shows no frame of another site
+/// (`needs_consent`) and no secret field (`secret_field`), on a local page too: the window refuses one that would
+/// before it is taken, as the core does whatever the window says.
+fn nothing_withheld(answer: &Value) -> Result<(), String> {
+    if answer["foreign"].as_u64() != Some(0) {
+        return Err("needs_consent".into());
+    }
+    if answer["secrets"].as_u64() != Some(0) {
+        return Err("secret_field".into());
+    }
+    Ok(())
+}
+
 /// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames and
 /// secret fields it was made with, in the same document; `page_changed` otherwise.
 fn counted_alike(made: Value, again: Result<Value, String>) -> Result<Value, String> {
@@ -814,13 +827,18 @@ impl PageView for WryPage {
     }
 
     fn picture(&mut self, request: &str, script: &str, zoom: f64) {
+        let agents = !request.starts_with(super::design::REQUEST);
         let answer = self.answer(request);
         let (done, world) = (self.recounted(script, answer), self.world());
         let web = self.web.clone();
         let found: Done = Box::new(move |answer| {
             let found = answer.and_then(|answer| {
                 let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "box": answer["box"], "doc": answer["doc"] });
-                element_rect(&answer, zoom).map(|rect| (rect, counts))
+                let rect = element_rect(&answer, zoom)?;
+                if agents {
+                    nothing_withheld(&answer)?;
+                }
+                Ok((rect, counts))
             });
             match found {
                 // SAFETY: WebKit answers the script on the main thread.
@@ -894,6 +912,9 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let counted: Done = Box::new(move |answer| match answer {
             Ok(answer) if answer["ok"] == json!(true) => {
+                if let Err(code) = nothing_withheld(&answer) {
+                    return done(Err(code));
+                }
                 let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "doc": answer["doc"] });
                 // SAFETY: WebKit answers the script on the main thread.
                 unsafe { super::capture::make_pdf(web, counts, done) }
@@ -947,6 +968,29 @@ mod tests {
         assert_eq!(element_rect(&off, 1.).unwrap_err(), "not_in_view");
         let stale = json!({ "ok": false, "error": "stale_ref" });
         assert_eq!(element_rect(&stale, 1.).unwrap_err(), "stale_ref");
+    }
+
+    #[test]
+    fn the_window_takes_no_picture_of_another_sites_frame_or_a_secret_field() {
+        let counted = |foreign: Value, secrets: Value| json!({ "ok": true, "foreign": foreign, "secrets": secrets });
+        assert_eq!(nothing_withheld(&counted(json!(0), json!(0))), Ok(()));
+        assert_eq!(
+            nothing_withheld(&counted(json!(1), json!(0))).unwrap_err(),
+            "needs_consent"
+        );
+        assert_eq!(
+            nothing_withheld(&counted(json!(0), json!(2))).unwrap_err(),
+            "secret_field"
+        );
+        // A count the page did not give is not taken for none.
+        assert_eq!(
+            nothing_withheld(&json!({ "ok": true })).unwrap_err(),
+            "needs_consent"
+        );
+        assert_eq!(
+            nothing_withheld(&counted(json!(0), Value::Null)).unwrap_err(),
+            "secret_field"
+        );
     }
 
     #[test]

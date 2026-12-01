@@ -3834,6 +3834,11 @@ pub enum ServerMessage {
         workspace_id: String,
         session_id: String,
         url: String,
+        /// The window answers `browser.result` under it: ok when it makes the page, else why not
+        /// (`no_window_grant`: the person allowed the run that site nowhere in this window). Absent when a window that
+        /// reports later is told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
     },
 
     /// A card asking the person to let an agent go on (capability `agent.consent.v1`, only to viewers that sent

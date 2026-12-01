@@ -289,6 +289,9 @@ struct Run {
 
 struct Waiting {
     incarnation: String,
+    /// The window holding the page it is about: only that window shows the card, so the Allow is given where the
+    /// page is (`None`: every viewer).
+    window: Option<String>,
     session_id: String,
     agent: String,
     workspace_id: String,
@@ -335,12 +338,21 @@ impl Consents {
 
     /// Asks the person `card` for `identity`'s run. A card for the same grant already waiting for this run is joined,
     /// not shown twice; an upload always gets its own.
-    pub fn ask(&self, identity: &AgentIdentity, class: Class, card: Card, now: u64) -> Asked {
+    pub fn ask(
+        &self,
+        identity: &AgentIdentity,
+        class: Class,
+        card: Card,
+        window: Option<&str>,
+        now: u64,
+    ) -> Asked {
         let (reply, answer) = oneshot::channel();
         let mut inner = self.0.lock().unwrap();
         if card.grant.is_some() {
             if let Some((id, waiting)) = inner.cards.iter_mut().find(|(_, waiting)| {
-                waiting.incarnation == identity.incarnation && waiting.card.grant == card.grant
+                waiting.incarnation == identity.incarnation
+                    && waiting.card.grant == card.grant
+                    && waiting.window.as_deref() == window
             }) {
                 waiting.waiters.push(reply);
                 return Asked {
@@ -353,6 +365,7 @@ impl Consents {
         let request_id = uuid::Uuid::new_v4().to_string();
         let waiting = Waiting {
             incarnation: identity.incarnation.clone(),
+            window: window.map(str::to_string),
             session_id: identity.session_id.clone(),
             agent: identity.provider_id.clone(),
             workspace_id: identity.workspace_id.clone(),
@@ -561,15 +574,33 @@ impl Consents {
     }
 
     /// For a viewer that starts showing cards: every waiting card, then the grants.
-    pub fn current(&self) -> Vec<ServerMessage> {
+    pub fn current(&self, viewer: &str) -> Vec<ServerMessage> {
         let inner = self.0.lock().unwrap();
-        let mut cards: Vec<(&String, &Waiting)> = inner.cards.iter().collect();
+        let mut cards: Vec<(&String, &Waiting)> = inner
+            .cards
+            .iter()
+            .filter(|(_, waiting)| shown_in(waiting, viewer))
+            .collect();
         cards.sort_by_key(|(_, waiting)| waiting.expires_at);
         cards
             .into_iter()
             .map(|(id, waiting)| request_message(id, waiting))
             .chain(std::iter::once(grants_message(&inner)))
             .collect()
+    }
+
+    /// Whether viewer `viewer` is shown `message`: a card only by the window it is for (or every viewer).
+    pub fn shown_to(&self, message: &ServerMessage, viewer: &str) -> bool {
+        match message {
+            ServerMessage::AgentConsentRequest { request_id, .. } => self
+                .0
+                .lock()
+                .unwrap()
+                .cards
+                .get(request_id)
+                .is_none_or(|waiting| shown_in(waiting, viewer)),
+            _ => true,
+        }
     }
 
     /// The sessions whose agent waits on the person's answer to a card.
@@ -604,6 +635,13 @@ fn closed(request_id: &str, outcome: Outcome) -> ServerMessage {
         request_id: request_id.to_string(),
         outcome: outcome.name().to_string(),
     }
+}
+
+fn shown_in(waiting: &Waiting, viewer: &str) -> bool {
+    waiting
+        .window
+        .as_deref()
+        .is_none_or(|window| window == viewer)
 }
 
 fn grants_message(inner: &Inner) -> ServerMessage {
@@ -650,6 +688,53 @@ mod tests {
     }
 
     #[test]
+    fn a_card_about_a_page_shows_only_in_the_window_holding_it() {
+        let table = Consents::default();
+        let run = identity("s1", "i1");
+        let card = |grant| Card {
+            title: "t".into(),
+            detail: "d".into(),
+            allow: "Allow".into(),
+            target: ConsentTarget {
+                kind: "local_pages".into(),
+                origin: None,
+                file: None,
+            },
+            grant,
+        };
+        let here = table.ask(
+            &run,
+            Class::Act,
+            card(Some(Grant::LocalPages)),
+            Some("A"),
+            0,
+        );
+        let anywhere = table.ask(&run, Class::Act, card(None), None, 0);
+        let message = here.card.unwrap();
+        assert!(table.shown_to(&message, "A"));
+        assert!(
+            !table.shown_to(&message, "B"),
+            "another window never shows it"
+        );
+        assert!(table.shown_to(&anywhere.card.unwrap(), "B"));
+        assert_eq!(table.current("A").len(), 3);
+        assert_eq!(
+            table.current("B").len(),
+            2,
+            "B's: the card for any window and the grants"
+        );
+        // The same question for a page in another window is a card of its own there.
+        let there = table.ask(
+            &run,
+            Class::Act,
+            card(Some(Grant::LocalPages)),
+            Some("B"),
+            0,
+        );
+        assert!(there.card.is_some());
+    }
+
+    #[test]
     fn a_window_without_the_allow_makes_the_run_ask_again_for_that_page_only() {
         let table = Consents::default();
         let run = identity("s1", "i1");
@@ -666,7 +751,7 @@ mod tests {
             ) else {
                 panic!("not asked");
             };
-            let asked = table.ask(&run, class, card, 0);
+            let asked = table.ask(&run, class, card, None, 0);
             table.answer(&asked.request_id, true, 1);
         };
         let bank = page("https://bank.test", false);
@@ -811,9 +896,9 @@ mod tests {
     async fn the_first_answer_wins_and_grants_for_the_run() {
         let consents = Consents::default();
         let me = identity("s1", "run1");
-        let first = consents.ask(&me, Class::Observe, card(Some(Grant::LocalPages)), 0);
+        let first = consents.ask(&me, Class::Observe, card(Some(Grant::LocalPages)), None, 0);
         assert!(first.card.is_some(), "a new card is shown");
-        let second = consents.ask(&me, Class::Act, card(Some(Grant::LocalPages)), 1);
+        let second = consents.ask(&me, Class::Act, card(Some(Grant::LocalPages)), None, 1);
         assert!(
             second.card.is_none(),
             "the same question joins the card already shown"
@@ -842,6 +927,7 @@ mod tests {
             &me,
             Class::Act,
             card(Some(Grant::Origin("https://a.test".into()))),
+            None,
             7,
         );
         assert_eq!(consents.answer(&asked.request_id, false, 8).len(), 1);
@@ -853,8 +939,8 @@ mod tests {
     async fn an_upload_card_grants_nothing_and_is_never_joined() {
         let consents = Consents::default();
         let me = identity("s1", "run1");
-        let a = consents.ask(&me, Class::Upload, card(None), 0);
-        let b = consents.ask(&me, Class::Upload, card(None), 0);
+        let a = consents.ask(&me, Class::Upload, card(None), None, 0);
+        let b = consents.ask(&me, Class::Upload, card(None), None, 0);
         assert_ne!(a.request_id, b.request_id);
         assert_eq!(
             consents.answer(&a.request_id, true, 1).len(),
@@ -872,6 +958,7 @@ mod tests {
             &identity("s1", "run1"),
             Class::Observe,
             card(Some(Grant::LocalPages)),
+            None,
             0,
         );
         let ServerMessage::AgentConsentRequest { expires_at, .. } = asked.card.clone().unwrap()
@@ -897,6 +984,7 @@ mod tests {
             &identity("s1", "run1"),
             Class::Observe,
             card(Some(Grant::LocalPages)),
+            None,
             0,
         );
         let told = consents.answer(&late.request_id, true, 120_000);
@@ -912,8 +1000,8 @@ mod tests {
     async fn a_card_nobody_waits_on_closes() {
         let consents = Consents::default();
         let me = identity("s1", "run1");
-        let a = consents.ask(&me, Class::Observe, card(Some(Grant::LocalPages)), 0);
-        let b = consents.ask(&me, Class::Observe, card(Some(Grant::LocalPages)), 0);
+        let a = consents.ask(&me, Class::Observe, card(Some(Grant::LocalPages)), None, 0);
+        let b = consents.ask(&me, Class::Observe, card(Some(Grant::LocalPages)), None, 0);
         drop(a.answer);
         assert!(consents.abandon(&a.request_id).is_empty(), "b still waits");
         drop(b.answer);
@@ -929,6 +1017,7 @@ mod tests {
                 &identity(session, run),
                 Class::Act,
                 card(Some(Grant::LocalPages)),
+                None,
                 0,
             );
             consents.answer(&asked.request_id, true, 0);
@@ -937,6 +1026,7 @@ mod tests {
             &identity("s1", "run1"),
             Class::Act,
             card(Some(Grant::Origin("https://a.test".into()))),
+            None,
             0,
         );
         let told = consents.stop(Some("s1"));
@@ -979,9 +1069,10 @@ mod tests {
             &identity("s1", "run1"),
             Class::Observe,
             card(Some(Grant::LocalPages)),
+            None,
             0,
         );
-        let now = consents.current();
+        let now = consents.current("any");
         assert!(matches!(now[0], ServerMessage::AgentConsentRequest { .. }));
         assert!(
             matches!(&now[1], ServerMessage::AgentConsentGrants { grants } if grants.is_empty())

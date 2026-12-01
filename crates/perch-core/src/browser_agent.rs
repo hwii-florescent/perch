@@ -64,6 +64,16 @@ pub const EFFECT_LINES: usize = 100;
 /// WebKit data store of its own that keeps nothing.
 pub const AGENT_TAB: &str = "blank:agent-";
 
+/// Whether `key` is the key of a page an agent opened in workspace `workspace`: `{workspace}\n\0browser\n` then
+/// [`AGENT_TAB`] then hex, as `open` makes them. No other page is made for an agent, so none of the person's opens in
+/// the store without their logins.
+pub fn is_agent_key(key: &str, workspace: &str) -> bool {
+    key.strip_prefix(workspace)
+        .and_then(|rest| rest.strip_prefix("\n\0browser\n"))
+        .and_then(|rest| rest.strip_prefix(AGENT_TAB))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// A refusal: a stable code an agent can act on, and the words that explain it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -1075,6 +1085,10 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
             "this window's browser engine cannot run Perch's page script (macOS 11 or later is needed)",
         ),
         "stopped" => crate::agent_consent::Outcome::Stopped.refusal(),
+        "no_window_grant_destination" => Refusal::new(
+            "no_window_grant_destination",
+            "the window showing the page has no Allow from the person for where this goes in this run (it reconnected, or the Allow was given in another window). Ask again: the person is asked on a card",
+        ),
         "no_window_grant" => Refusal::new(
             "no_window_grant",
             "the window showing the page has no Allow from the person for that in this run (it reconnected, or the Allow was given in another window): a window acts, and reads or pictures a site that is not local, only on an Allow given in that window. Ask again: the person is asked on a card",
