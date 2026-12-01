@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Page registry and read verbs"
-status: pending
+status: done
 priority: P2
 effort: "16h"
 dependencies: []

@@ -156,7 +156,7 @@ agent, with Stop, which revokes that run's grants at once.
 
 | # | Phase | Effort | Depends on | Waits for | Status |
 |---|---|---|---|---|---|
-| 1 | [Page registry and read verbs](phase-01-page-registry-and-read-verbs.md) | 16h | none | D1, D2 | pending |
+| 1 | [Page registry and read verbs](phase-01-page-registry-and-read-verbs.md) | 16h | none | D1, D2 | done (2026-12-01) |
 | 2 | [Consent and action verbs](phase-02-consent-and-action-verbs.md) | 20h | 1 | D5 | pending |
 | 3 | [Console, network, PDF and Web Inspector](phase-03-console-network-pdf.md) | 10h | 1 | D2 (console hook) | pending |
 | 4 | [Design mode and notes](phase-04-design-mode-and-notes.md) | 24h | 1 | D1, D3 | pending |
