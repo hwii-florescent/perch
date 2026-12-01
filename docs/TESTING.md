@@ -294,6 +294,14 @@ Useful existing coverage (not a claim of a fresh passing run):
 - `native-review.config.ts`: isolated desktop-to-phone review with two paid turns per provider. Use
   `--project=chromium --grep 'claude: phone review'` for the focused Haiku case. Select changed files with
   the Diff file dropdown, which is available even when the narrow review hides the file rail.
+- `worktree-setup.spec.ts` (main config, no agent turns) saves a project's setup command from the worktree menu,
+  checks that a ticked create runs it once in the new checkout's own Run terminal (the sidebar row opens it) and
+  that an unticked create runs nothing. The core's rules (a changed command, agents' checkouts, a remote workspace,
+  the one-shot admission) are `cargo test -p perch-core worktree_setup` and `spawn_worktree_runs`; the native mod
+  gate is `cargo test -p perch-native --lib only_the_worktree_menu`; the screen is `npm test`
+  (`stock-ui/worktree/main.test.tsx`) and the parity states `worktree/create-setup` and `worktree/setup-command`.
+  `cargo test -p perch-core launch_keeps_user_and_repo_hooks` pins that Perch's launches leave the person's and the
+  repository's own hooks, skills and extensions on.
 - `sessions.spec.ts` S4 and `federation.spec.ts` E4 cover automatic tab closure without an exit overlay.
   `agent-hibernation.spec.ts` covers the separate case where the session survives and can resume.
 - `federation.spec.ts` E8 (main config) creates a remote Claude session over the protocol (the store's

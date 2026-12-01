@@ -625,6 +625,149 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// What Perch adds to a session's launch leaves the person's and the repository's own hooks, skills and
+    /// extensions on: Claude is never given `--bare` or `--setting-sources`, Pi and OMP never `--no-extensions` or
+    /// `--no-skills`, Claude's bridge settings only add Perch's hooks, and Perch never sets `CODEX_HOME`. A
+    /// person's own flags (passed through the shims) and their provider environment rules are theirs; the
+    /// cheap-model reporter and the plan-usage probes turn these off on purpose and are not launches of a session.
+    #[test]
+    fn launch_keeps_user_and_repo_hooks() {
+        // Spelled without the dashes so the scan below does not find this test.
+        let banned = |provider: &str| -> Vec<String> {
+            let words: &[&str] = match provider {
+                "claude" => &["bare", "setting-sources"],
+                "pi" | "omp" => &["no-extensions", "no-skills"],
+                _ => &[],
+            };
+            words.iter().map(|word| format!("--{word}")).collect()
+        };
+        let check = |provider: &str, argv: &[String]| {
+            for flag in banned(provider) {
+                assert!(
+                    !argv.iter().any(|arg| {
+                        let arg = arg.trim_matches('\'');
+                        arg == flag || arg.starts_with(&format!("{flag}="))
+                    }),
+                    "Perch's {provider} launch turns off its hooks with {flag}: {argv:?}"
+                );
+            }
+        };
+        let registry = crate::agent_fleet::ProviderRegistry::new();
+        let session = format!("hooks-{}", uuid::Uuid::new_v4());
+        let pin = crate::instructions::with_appended(None, "rule".into());
+        let mut keys = Vec::new();
+        for provider in ["claude", "codex", "pi", "omp", "opencode"] {
+            let key = AgentKey::new("w", &session, provider).unwrap();
+            for resume in [None, Some("id")] {
+                let plan = registry
+                    .build_launch(
+                        provider,
+                        Path::new("/tmp"),
+                        crate::agent_fleet::AgentMode::Cli,
+                        None,
+                        resume,
+                    )
+                    .unwrap();
+                let mut command = vec![plan.executable.to_string_lossy().into_owned()];
+                command.extend(plan.args);
+                let (argv, server) =
+                    crate::agent_runtime::with_instructions(&key, provider, command, Some(&pin))
+                        .unwrap();
+                check(provider, &argv);
+                check(provider, &server);
+                if provider == "codex" {
+                    check(
+                        provider,
+                        &native_ui::codex::launch(&key, argv, &server).unwrap(),
+                    );
+                }
+            }
+            if native_ui::supported(provider) {
+                let paths = native_ui::prepare(&key, provider, true).unwrap();
+                if provider == "claude" {
+                    // Claude merges these hooks with the user's and the project's; nothing here turns those off.
+                    let settings: serde_json::Value =
+                        serde_json::from_str(&fs::read_to_string(&paths.extension).unwrap())
+                            .unwrap();
+                    let keys: Vec<_> = settings.as_object().unwrap().keys().cloned().collect();
+                    assert_eq!(
+                        keys,
+                        ["hooks"],
+                        "Claude's bridge settings add only Perch's hooks"
+                    );
+                }
+            }
+            keys.push(key);
+        }
+
+        // The shell shims: the command Perch builds for each agent typed in a terminal.
+        let tab = AgentKey::new("hooks", uuid::Uuid::new_v4().to_string(), "terminal").unwrap();
+        prepare(&tab, vec!["/bin/sh".into()], Some(&pin), None).unwrap();
+        let bin = directory(&tab).unwrap().join("bin");
+        for provider in PROVIDERS {
+            let script = fs::read_to_string(bin.join(provider)).unwrap();
+            let exec = script
+                .lines()
+                .rfind(|line| line.starts_with("exec "))
+                .unwrap();
+            check(
+                provider,
+                &exec
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect::<Vec<_>>(),
+            );
+        }
+        remove_files(&tab);
+        native_ui::remove_files(&keys);
+
+        // What no seam above reaches (a sub-session's or a tab's extra arguments): no source outside the reporter
+        // and the usage probes names these flags, and none sets `CODEX_HOME`.
+        let flags: Vec<String> = ["bare", "setting-sources", "no-extensions", "no-skills"]
+            .iter()
+            .map(|word| format!("\"--{word}\""))
+            .collect();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                let rel = path
+                    .strip_prefix(&src)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if path.is_dir() {
+                    if rel != "usage" {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                if rel == "reporter.rs" || path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = fs::read_to_string(&path).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    for flag in &flags {
+                        assert!(
+                            !line.contains(flag.as_str()),
+                            "{rel}:{} names {flag}",
+                            n + 1
+                        );
+                    }
+                    let sets = [".env(", "set_var(", "insert("]
+                        .iter()
+                        .any(|call| line.contains(call));
+                    assert!(
+                        !(sets && line.contains("CODEX_HOME")),
+                        "{rel}:{} sets CODEX_HOME",
+                        n + 1
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn bridge_pty_is_the_terminal_tab_not_a_derived_key() {
         let tab = AgentKey::new("w", "s1", "terminal").unwrap();

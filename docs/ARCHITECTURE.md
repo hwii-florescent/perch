@@ -261,6 +261,21 @@ Terminal-specific contracts:
 - Preserve xterm's native input (including kitty keyboard); do not guess or
   re-encode keystrokes. Shortcuts belong in `keybinds.ts::SHORTCUTS`, not
   scattered handlers; plain Ctrl letters must still reach the PTY.
+- **Run, and a project's worktree setup command.** Run (`workspace.run.v2`, `server/terminal.rs`
+  `handle_workspace_run`) starts a NEW owned terminal `run-<requestId>` whose program is one argument of a wrapper
+  shell that re-checks the folder's device and inode (`agent_runtime::run_launch`); the request id is a durable
+  one-shot admission (`workspace_runs`), and an unknown outcome is reported, never retried. `start_owned_run` is
+  that path, shared by Run and setup. A project's setup command is the person's: saved only by `project.setup` into
+  `settings.worktreeSetup {command, forAgents}` (`project.setup.v1`, local projects only), never read from the
+  repository. After `workspace::register_created` (`worktree.create`, `worktree.job.start` and
+  `perch spawn --worktree` all pass there), `start_worktree_setup` runs it once in the new checkout: for a person's
+  create only when the form sent `runSetup` equal to the saved command (the form showed it ticked, with the
+  computer and the folder), for an agent's checkout only when `forAgents` is on (off by default), and never on a
+  remote workspace. Its outcome (`started`, `skipped` or `unknown`, with the terminal or the reason) is
+  `worktree.done.setup`, a `done` background job's `setup` and the spawn answer's `setup`. A sub-session starts at
+  once and its first message says setup is running beside it; the terminal stays like any Run tab after it exits.
+  On the native client only the worktree menu's own copies may ask `project.setup` or a create with `runSetup`
+  (`mods/perch.rs` `runs_setup`), as no mod asks `workspace.run`.
 
 ## Resources, drafts and lifecycle
 
