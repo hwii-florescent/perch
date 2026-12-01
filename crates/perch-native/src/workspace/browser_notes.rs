@@ -186,6 +186,10 @@ impl Workspace {
     /// Puts a `browser.notes.*` frame to the core; its answer replaces the notes it names. `pick`: the note it saved is
     /// the one the tray opens.
     fn notes_ask(&mut self, key: &str, frame: Value, pick: bool, cx: &mut Context<Self>) {
+        // An edit: the core draws the strokes again, so once it answers the copies of the note's pictures are stale.
+        let redrawn = (frame["type"] == "browser.notes.save")
+            .then(|| frame["id"].as_str().map(str::to_string))
+            .flatten();
         let answer = self.ask(frame, cx);
         let key = key.to_string();
         cx.spawn(async move |this, cx| {
@@ -196,6 +200,14 @@ impl Workspace {
                 match outcome {
                     Ok(reply) => {
                         ws.apply_notes(&key, &reply);
+                        if let Some(id) = &redrawn {
+                            forget_pictures(id);
+                            let shown = ws.notes.pictures.remove(id).is_some();
+                            if let Some(workspace) = reply["workspaceId"].as_str().filter(|_| shown)
+                            {
+                                ws.fetch_pictures(workspace, id, cx);
+                            }
+                        }
                         if let Some(saved) = reply["saved"].as_str().filter(|_| pick) {
                             ws.notes.picked.insert(key.clone(), saved.to_string());
                         }
@@ -337,7 +349,8 @@ impl Workspace {
                 Ok(())
             }
             "browser.notes.pick" => {
-                pages.borrow_mut().design_pick(&key, true);
+                let on = args.and_then(|a| a["on"].as_bool()).unwrap_or(true);
+                pages.borrow_mut().design_pick(&key, on);
                 Ok(())
             }
             "browser.notes.close" => {
@@ -355,9 +368,6 @@ impl Workspace {
             "browser.notes.save" => {
                 let args = args.cloned().unwrap_or_default();
                 let id = args["id"].as_str().unwrap_or("").to_string();
-                // The core draws the strokes again: the copies of its pictures are stale.
-                self.notes.pictures.remove(&id);
-                forget_pictures(&id);
                 let frame = json!({
                     "type": "browser.notes.save", "workspaceId": workspace, "pageKey": key, "id": id,
                     "comment": args["comment"], "intent": args["intent"], "strokes": args["strokes"],

@@ -27,7 +27,7 @@ function actionsFor(key) {
     delete: (ids) => run("browser.notes.delete", { ids }),
     share: (ids, shared) => run("browser.notes.share", { ids, shared }),
     send: (ids) => run("browser.notes.send", { ids }),
-    pick: () => run("browser.notes.pick"),
+    pick: (on) => run("browser.notes.pick", on === false ? { on: false } : {}),
     close: () => run("browser.notes.close"),
   };
   made.set(key, actions);

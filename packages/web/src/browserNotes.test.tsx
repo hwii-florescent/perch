@@ -76,8 +76,14 @@ it("loads pictures once, asks again after a save (the core redraws), and saves o
   expect(sent).toHaveLength(1);
 
   saveNote("w", KEY, { id: "a", comment: "too tight", intent: "change", strokes: [{ tool: "box", points: [[0, 0], [1, 1]] }] });
-  expect(last()).toEqual({ type: "browser.notes.save", requestId: last().requestId, workspaceId: "w", pageKey: KEY, id: "a", comment: "too tight", intent: "change", strokes: [{ tool: "box", points: [[0, 0], [1, 1]] }] });
+  const save = last();
+  expect(save).toEqual({ type: "browser.notes.save", requestId: save.requestId, workspaceId: "w", pageKey: KEY, id: "a", comment: "too tight", intent: "change", strokes: [{ tool: "box", points: [[0, 0], [1, 1]] }] });
+  // Until the core has drawn the strokes, the old copy stays; asking sooner could get the old drawing again.
+  expect(useBrowserNotes.getState().pictures.a).toBeDefined();
+  expect(sent).toHaveLength(2);
+  emit({ type: "browser.notes.result", requestId: save.requestId, workspaceId: "w", pageId: "p1234abcd", notes: [note("a")] });
   expect(useBrowserNotes.getState().pictures.a).toBeUndefined();
+  expect(last()).toMatchObject({ type: "browser.notes.picture", noteId: "a" });
 });
 
 it("opens Ask agent on one page's notes only, and only where Context Bridge takes them", () => {
@@ -155,7 +161,7 @@ it("a picked note opens for its comment; B boxes the element, Undo takes a strok
 
 it("a drawing stays within what the core keeps: 100 strokes, 1000 points in a pen line", async () => {
   const act3 = actions();
-  await show({ actions: act3, picked: "b", pictures: { b: { picture: "data:image/png;base64,AAAA", drawing: null } } });
+  await show({ actions: act3, notes: [note("a"), note("c")], picked: "c", pictures: { c: { picture: "data:image/png;base64,AAAA", drawing: null } } });
   const toolbar = host.querySelector('[role="toolbar"]')!;
   await act(async () => { for (let i = 0; i < 101; i++) toolbar.dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true })); });
   expect(host.querySelectorAll("svg rect")).toHaveLength(100);
@@ -172,4 +178,28 @@ it("a drawing stays within what the core keeps: 100 strokes, 1000 points in a pe
   const strokes = act3.save.mock.calls[0]![0].strokes;
   expect(strokes).toHaveLength(100);
   expect(strokes[99].points).toHaveLength(1000);
+});
+
+it("leaving a note any way keeps its writing, a pick opens once, and Stop picking stops", async () => {
+  const act4 = { ...actions(), pick: vi.fn() };
+  const notes = [note("d"), note("e")];
+  await show({ actions: act4, notes, picked: "d" });
+  const editor = host.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "half a thought");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // A new pick opens its own note; the first one's writing is kept, not lost.
+  await show({ actions: act4, notes, picked: "e" });
+  expect(act4.save).toHaveBeenCalledWith({ id: "d", comment: "half a thought", intent: "fix", strokes: [] });
+  expect(act4.save).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('textarea[aria-label="Note"]')).not.toBeNull();
+  // The tray shown again (another tab and back) does not reopen a pick it already opened.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await show({ actions: act4, notes, picked: "e", picking: true });
+  expect(host.querySelector('textarea[aria-label="Note"]')).toBeNull();
+  expect(act4.save).toHaveBeenCalledTimes(1);
+  await act(async () => button("Stop picking").click());
+  expect(act4.pick).toHaveBeenCalledWith(false);
 });

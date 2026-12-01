@@ -41,6 +41,7 @@ async fn prepare(
         }
         // The notes as the core keeps them now: a client names them, never supplies them.
         ContextSource::Browser { page_id, note_ids } => Some(super::browser_notes::bridge_text(
+            app,
             &super::browser_notes::notes_for_bridge(app, workspace_id, page_id, note_ids)?,
         )),
         _ => None,
@@ -362,7 +363,9 @@ mod tests {
         let (project, workspace) = db
             .create_project("local", &nest.display().to_string(), None, None)
             .unwrap();
-        let pictures = root.join("browser-notes");
+        // Beside the test's database, as the core keeps them.
+        let pictures = super::super::browser_notes::pictures_dir(&app);
+        assert!(pictures.starts_with(&root));
         let save = |comment: &str, strokes: Vec<crate::protocol::BrowserNoteStroke>| Save {
             page_key: "w\n\0browser\nhttp://localhost:3000/".into(),
             id: None,
@@ -500,7 +503,7 @@ mod tests {
         );
         // Removing the project takes its notes and their pictures with it.
         assert!(pictures.join(format!("{second}.png")).is_file());
-        super::super::browser_notes::forget_project(&app, &pictures, &project.id);
+        app.db.delete_project(&project.id).unwrap();
         assert!(app
             .db
             .browser_notes(&workspace.id, None)

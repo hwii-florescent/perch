@@ -641,6 +641,7 @@ pub async fn run(
         .or_else(|| crate::db::default_db_path().parent().map(Path::to_path_buf))
         .unwrap_or_default();
     db.set_bots_root(memory_root.join("bots"));
+    db.set_browser_notes_root(browser_notes::pictures_dir_of(&memory_root));
     let state = AppState {
         db,
         secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),
@@ -791,10 +792,11 @@ pub async fn run(
         sessions
             .iter()
             .try_for_each(|id| session::delete_session(&state, id, true))?;
-        state.db.archived_project_ids()?.iter().try_for_each(|id| {
-            browser_notes::forget_project(&state, &browser_notes::pictures_dir(), id);
-            state.db.delete_project(id)
-        })
+        state
+            .db
+            .archived_project_ids()?
+            .iter()
+            .try_for_each(|id| state.db.delete_project(id))
     });
     if let Err(error) = purge {
         tracing::warn!("could not delete archived sessions and projects: {error}");

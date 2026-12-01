@@ -127,19 +127,6 @@ impl HistoryDb {
         Ok(out)
     }
 
-    /// Delete the notes of a project's workspaces (the project is being removed); their ids.
-    pub fn delete_project_browser_notes(&self, project_id: &str) -> anyhow::Result<Vec<String>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "DELETE FROM browser_notes WHERE workspace_id IN (SELECT id FROM workspaces WHERE project_id = ?1)
-             RETURNING id",
-        )?;
-        let ids = stmt
-            .query_map(params![project_id], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        Ok(ids)
-    }
-
     /// The workspace's notes, of one page or all, oldest first. A row that no longer reads is skipped.
     pub fn browser_notes(
         &self,

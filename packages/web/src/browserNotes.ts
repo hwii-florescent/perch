@@ -42,7 +42,12 @@ socket.onMessage((message: ServerMessage) => {
   if (message.type === "server.info") capabilities = message.capabilities ?? [];
   else if (message.type === "browser.notes.result") {
     const item = finish(message.requestId);
+    const noteId = redrawn.get(message.requestId);
+    redrawn.delete(message.requestId);
     if (!item) return;
+    const shown = noteId !== undefined && useBrowserNotes.getState().pictures[noteId] !== undefined;
+    if (noteId) useBrowserNotes.setState((state) => ({ pictures: Object.fromEntries(Object.entries(state.pictures).filter(([id]) => id !== noteId)) }));
+    if (shown) loadPictures(message.workspaceId, noteId!);
     useBrowserNotes.setState((state) => {
       const pages = item.pageKey && message.pageId ? { ...state.pages, [item.pageKey]: message.pageId } : state.pages;
       // A page's answer replaces that page's notes; a workspace's answer replaces them all.
@@ -54,6 +59,7 @@ socket.onMessage((message: ServerMessage) => {
     const src = (base64?: string) => (base64 ? `data:image/png;base64,${base64}` : null);
     useBrowserNotes.setState((state) => ({ pictures: { ...state.pictures, [message.noteId]: { picture: src(message.picture), drawing: src(message.drawing) } } }));
   } else if (message.type === "error" && message.requestId) {
+    redrawn.delete(message.requestId);
     const item = finish(message.requestId);
     if (item) failed(item.workspaceId, message.message);
   }
@@ -81,10 +87,15 @@ function ask(workspaceId: string, request: Request, pageKey?: string) {
 export const listNotes = (workspaceId: string, pageKey: string) =>
   ask(workspaceId, { type: "browser.notes.list", requestId: newId(), workspaceId, pageKey }, pageKey);
 
-/** Keeps the person's part of a note; the core draws its strokes on the picture, so the pictures are asked for again. */
+/** Saves whose note's pictures the core draws again (request id to note id): once it answers, the copies here are stale. */
+const redrawn = new Map<string, string>();
+
+/** Keeps the person's part of a note; the core draws its strokes on the picture, so the pictures are asked for again
+ * once it has (asking sooner could get the old drawing). */
 export function saveNote(workspaceId: string, pageKey: string, note: { id: string; comment: string; intent: BrowserNote["intent"]; strokes: BrowserNoteStroke[] }) {
-  useBrowserNotes.setState((state) => ({ pictures: Object.fromEntries(Object.entries(state.pictures).filter(([id]) => id !== note.id)) }));
-  ask(workspaceId, { type: "browser.notes.save", requestId: newId(), workspaceId, pageKey, id: note.id, comment: note.comment, intent: note.intent, strokes: note.strokes }, pageKey);
+  const requestId = newId();
+  redrawn.set(requestId, note.id);
+  ask(workspaceId, { type: "browser.notes.save", requestId, workspaceId, pageKey, id: note.id, comment: note.comment, intent: note.intent, strokes: note.strokes }, pageKey);
 }
 
 export const deleteNotes = (workspaceId: string, noteIds: string[]) =>

@@ -18,8 +18,8 @@ surfaces. It is a CLI workflow, not an extension of Hosted chat.
 - **Terminal:** select output and right-click → **Ask agent about selection…**.
   In a mouse-reporting TUI, use the terminal's Shift-selection gesture.
 - **Browser (Design mode):** on a page of a local workspace in the desktop app,
-  click the toolbar's pencil and point at elements: Esc stops picking, Tab and
-  Shift-Tab walk the page's controls, Enter or a click picks. Each pick is a note
+  click the toolbar's pencil and point at elements: Esc or **Stop picking**
+  stops, Tab and Shift-Tab walk the page's controls, Enter or a click picks. Each pick is a note
   in the tray beside the page. Write what to do (Fix, Change or Question) and draw
   on its picture (Pen, Arrow, Box; **B** boxes the whole element; Undo per
   stroke). Then choose notes and **Ask agent about chosen…**. The web app lists,
@@ -86,9 +86,9 @@ remain open.
 ### Browser notes
 
 - Notes are kept by the core, per local workspace (`browser.notes.v1`): at most
-  50 per page and 200 per workspace. Pictures are files in
-  `~/.perch/browser-notes/` (folder 0700, files 0600), removed with their note
-  or its project. A drawing is flattened onto the picture by the core.
+  50 per page and 200 per workspace. Pictures are files in `browser-notes/`
+  beside the database (`~/.perch/browser-notes/`; folder 0700, files 0600),
+  removed with their note or its project. A drawing is flattened onto the picture by the core.
 - The picker is the window's. While it picks, the window takes every mouse event
   over the page and the picking keys, so the page receives none of them and
   cannot see or block it. It asks the core's page script, in the isolated world

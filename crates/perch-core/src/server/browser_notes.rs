@@ -11,7 +11,7 @@
 
 use super::*;
 use crate::agent_identity::AgentIdentity;
-use crate::browser_notes::{self as rules, Pictures};
+use crate::browser_notes::{self as rules, picture_path, plain_id, remove_pictures, Pictures};
 use crate::protocol::{BrowserNote, BrowserNoteStroke};
 use axum::response::Response;
 use axum::Json;
@@ -25,34 +25,20 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(3);
 /// Most bytes of search output read.
 const SEARCH_OUTPUT_MAX: usize = 256 * 1024;
 
-/// Where note pictures are kept: `~/.perch/browser-notes/`.
-/// Before a project is removed: its notes, and their pictures, go first.
-pub(super) fn forget_project(app: &AppState, dir: &Path, project_id: &str) {
-    match app.db.delete_project_browser_notes(project_id) {
-        Ok(gone) => {
-            for id in &gone {
-                remove_pictures(dir, id);
-            }
-        }
-        Err(error) => {
-            tracing::warn!(project = %project_id, "could not remove the project's browser notes: {error}")
-        }
-    }
+/// Where note pictures are kept: `browser-notes/` beside the database (`~/.perch/browser-notes/`), as bots and memory
+/// are, so a core with its own database keeps its own pictures. The database removes a project's (`delete_project`).
+pub(super) fn pictures_dir(app: &AppState) -> PathBuf {
+    pictures_dir_of(&app.memory_root)
 }
 
-pub(super) fn pictures_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    Path::new(&home).join(".perch").join("browser-notes")
+pub(super) fn pictures_dir_of(data_dir: &Path) -> PathBuf {
+    data_dir.join("browser-notes")
 }
 
-/// A note id Perch made (a UUID): the only thing that names a picture file.
-fn plain_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-}
-
-fn picture_path(dir: &Path, id: &str, drawing: bool) -> PathBuf {
-    dir.join(format!("{id}{}.png", if drawing { "-drawing" } else { "" }))
-}
+/// ponytail: one lock for every note's files. An edit (read, draw, store) and a delete run one at a time, so a drawing
+/// always matches its stored strokes and never outlives its note. Edits are rare and short; a lock per note id would
+/// let edits of different notes overlap.
+static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Write `bytes` to `path` as only the person may read it, whole or not at all.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -85,13 +71,6 @@ pub(super) fn pictures_in(dir: &Path, note: &BrowserNote) -> Pictures {
     Pictures {
         picture: found(false, note.has_picture),
         drawing: found(true, note.has_drawing),
-    }
-}
-
-fn remove_pictures(dir: &Path, id: &str) {
-    if plain_id(id) {
-        let _ = std::fs::remove_file(picture_path(dir, id, false));
-        let _ = std::fs::remove_file(picture_path(dir, id, true));
     }
 }
 
@@ -173,7 +152,7 @@ pub(super) fn handle_save(
 ) {
     let state = state.clone();
     tokio::spawn(async move {
-        let dir = pictures_dir();
+        let dir = pictures_dir(&state.app);
         match save_note(&state.app, &dir, &workspace_id, save).await {
             Ok((page, id)) => answer(&state, request_id, &workspace_id, Some(page), Some(id)),
             Err(error) => refuse(&state, request_id, error),
@@ -203,6 +182,9 @@ pub(super) async fn save_note(
     rules::check_strokes(&save.strokes).map_err(|r| r.message)?;
     let now = now_millis() as i64;
     if let Some(id) = save.id {
+        let _files = FILES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut note = app
             .db
             .browser_notes_by_id(workspace_id, std::slice::from_ref(&id))
@@ -215,7 +197,7 @@ pub(super) async fn save_note(
         let (strokes, has_drawing) = (note.strokes, note.has_drawing);
         let note = app
             .db
-            .change_browser_notes(workspace_id, &[id], |note| {
+            .change_browser_notes(workspace_id, std::slice::from_ref(&id), |note| {
                 note.comment = comment.clone();
                 note.intent = intent.clone();
                 note.strokes = strokes.clone();
@@ -223,8 +205,12 @@ pub(super) async fn save_note(
                 note.updated_at = now;
             })
             .map_err(|e| e.to_string())?
-            .pop()
-            .ok_or("This note was deleted")?;
+            .pop();
+        let Some(note) = note else {
+            // Its project went meanwhile (`delete_project` is not under this lock): no drawing outlives it.
+            remove_pictures(dir, &id);
+            return Err("This note was deleted".into());
+        };
         return Ok((note.page_id, note.id));
     }
     let raw = save.element.ok_or("Pick an element for the note")?;
@@ -322,7 +308,17 @@ pub(super) async fn likely_sources(
     command
         .arg("-C")
         .arg(root)
-        .args(["grep", "-n", "-I", "-F", "--no-color", "--max-count=20"]);
+        // Paths verbatim and NUL-ended (`rank_hints`): never quoted, and one may hold ':'.
+        .args(["-c", "core.quotePath=false"])
+        .args([
+            "grep",
+            "-n",
+            "-z",
+            "-I",
+            "-F",
+            "--no-color",
+            "--max-count=20",
+        ]);
     command.arg(if in_repo { "--untracked" } else { "--no-index" });
     command.arg("--exclude-standard");
     for needle in needles {
@@ -347,9 +343,12 @@ pub(super) fn handle_delete(
     workspace_id: String,
     note_ids: Vec<String>,
 ) {
+    let _files = FILES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match state.app.db.delete_browser_notes(&workspace_id, &note_ids) {
         Ok(gone) => {
-            let dir = pictures_dir();
+            let dir = pictures_dir(&state.app);
             for id in &gone {
                 remove_pictures(&dir, id);
             }
@@ -413,7 +412,7 @@ pub(super) fn handle_picture(
     let Some(note) = note else {
         return refuse(state, request_id, "This note was deleted");
     };
-    let found = pictures_in(&pictures_dir(), &note);
+    let found = pictures_in(&pictures_dir(&state.app), &note);
     let read = |path: Option<String>| {
         path.and_then(|path| std::fs::read(path).ok())
             .map(|png| base64::engine::general_purpose::STANDARD.encode(png))
@@ -447,8 +446,8 @@ pub(super) fn notes_for_bridge(
 }
 
 /// The context text of a browser source.
-pub(super) fn bridge_text(notes: &[BrowserNote]) -> String {
-    let dir = pictures_dir();
+pub(super) fn bridge_text(app: &AppState, notes: &[BrowserNote]) -> String {
+    let dir = pictures_dir(app);
     rules::packet_text(notes, &|note| pictures_in(&dir, note))
 }
 
@@ -465,7 +464,7 @@ pub(super) fn agent_notes(app: &AppState, identity: &AgentIdentity, body: &Value
     let as_json = body["json"] == json!(true);
     match app.db.browser_notes(&identity.workspace_id, None) {
         Ok(notes) => {
-            let dir = pictures_dir();
+            let dir = pictures_dir(app);
             Json(rules::agent_listing(
                 &notes,
                 &|note| pictures_in(&dir, note),

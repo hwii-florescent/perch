@@ -27,6 +27,8 @@ pub(super) struct Design {
     pending: Option<Value>,
     /// The pick in progress: its `details` or `picture` request, the only answer that counts. One pick at a time.
     awaiting: Option<u64>,
+    /// Design mode was turned off while the last pick's picture was being taken: it ends once that picture comes.
+    ending: bool,
     /// Counts requests, so an answer to an older one is known.
     count: u64,
 }
@@ -50,27 +52,36 @@ impl Browsers {
     /// Design mode for `key` on or off. On, it starts picking, and the page gets the keyboard so the picking keys reach
     /// the window first. Whether it is on now.
     pub fn design_toggle(&mut self, key: &str) -> bool {
-        if self.designs.contains_key(key) {
+        if self.designing(key) {
             self.design_off(key);
             return false;
         }
         if !self.pages.get(key).is_some_and(|page| page.started()) {
             return false;
         }
-        self.designs.insert(key.to_string(), Design::default());
+        self.designs.entry(key.to_string()).or_default().ending = false;
         self.design_pick(key, true);
         true
     }
 
-    /// Leaves Design mode on `key`: the highlight goes.
+    /// Leaves Design mode on `key`: the highlight goes. A pick whose picture is being taken is finished first.
     pub fn design_off(&mut self, key: &str) {
-        if self.designs.remove(key).is_some() {
-            self.highlight(key, None);
+        let Some(design) = self.designs.get_mut(key) else {
+            return;
+        };
+        if design.pending.is_some() {
+            design.ending = true;
+            design.picking = false;
+            design.hover = None;
+            design.waiting = None;
+        } else {
+            self.designs.remove(key);
         }
+        self.highlight(key, None);
     }
 
     pub fn designing(&self, key: &str) -> bool {
-        self.designs.contains_key(key)
+        self.designs.get(key).is_some_and(|design| !design.ending)
     }
 
     pub fn design_picking(&self, key: &str) -> bool {
@@ -85,10 +96,9 @@ impl Browsers {
         design.picking = on;
         design.hover = None;
         design.waiting = None;
-        if !on {
-            // A pick whose details had not come yet is dropped, not saved.
+        if !on && design.pending.is_none() {
+            // A pick whose details had not come yet is dropped, not saved; one whose picture is being taken is kept.
             design.awaiting = None;
-            design.pending = None;
         }
         self.highlight(key, None);
         if on {
@@ -237,11 +247,15 @@ impl Browsers {
                 return None;
             }
             design.awaiting = None;
+            let ending = design.ending;
             let element = design.pending.take()?;
             let picture = result
                 .ok()
                 .filter(|shot| shot["foreign"] == json!(0) && shot["secrets"] == json!(0))
                 .and_then(|shot| shot["png"].as_str().map(str::to_string));
+            if ending {
+                self.designs.remove(key);
+            }
             return Some(Picked { element, picture });
         }
         let element = result
@@ -546,6 +560,34 @@ mod tests {
             None,
             "an answer counts once"
         );
+        // A picture being taken is kept when picking starts again and stops (Esc)…
+        let pick = |b: &mut Browsers| {
+            b.design_pick("a", true);
+            take(&calls);
+            let asked = press(b, &calls, (20., 30.)).unwrap();
+            b.design_answer("a", &asked, ok(false));
+            shot(&calls)
+        };
+        let picture = pick(&mut b);
+        b.design_pick("a", true);
+        assert!(b.design_key("a", "escape"));
+        assert!(
+            b.design_answer("a", &picture, png()).is_some(),
+            "Esc keeps it"
+        );
+        // …and when Design mode goes off, which then ends with it.
+        let picture = pick(&mut b);
+        b.design_off("a");
+        assert!(
+            !b.designing("a"),
+            "the toolbar shows Design mode off at once"
+        );
+        assert!(
+            b.design_answer("a", &picture, png()).is_some(),
+            "the pick is still saved"
+        );
+        assert!(b.design_toggle("a"), "and Design mode starts afresh");
+        take(&calls);
         // Esc before the details came: the press is no note.
         b.design_pick("a", true);
         take(&calls);

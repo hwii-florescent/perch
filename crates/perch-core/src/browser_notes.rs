@@ -13,6 +13,7 @@ use crate::protocol::{BrowserNote, BrowserNoteElement, BrowserNoteHint, BrowserN
 use crate::untrusted::{self, Source};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// The capability of a core that takes `browser.notes.*` and answers `perch browser notes`.
 pub const CAPABILITY: &str = "browser.notes.v1";
@@ -421,6 +422,24 @@ pub fn check_element(raw: &Value) -> Result<BrowserNoteElement, Refusal> {
     })
 }
 
+/// A note id Perch made (a UUID): the only thing that names a picture file.
+pub fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// Where note `id`'s picture (or the person's drawing on it) is kept in `dir`.
+pub fn picture_path(dir: &Path, id: &str, drawing: bool) -> PathBuf {
+    dir.join(format!("{id}{}.png", if drawing { "-drawing" } else { "" }))
+}
+
+/// Remove note `id`'s pictures from `dir` (nothing for an id Perch did not make).
+pub fn remove_pictures(dir: &Path, id: &str) {
+    if plain_id(id) {
+        let _ = std::fs::remove_file(picture_path(dir, id, false));
+        let _ = std::fs::remove_file(picture_path(dir, id, true));
+    }
+}
+
 /// The person's comment: at most [`COMMENT_MAX`] characters, no control characters but newlines and tabs.
 pub fn check_comment(comment: &str) -> Result<String, Refusal> {
     if comment.chars().count() > COMMENT_MAX {
@@ -590,13 +609,13 @@ pub fn source_needles(element: &BrowserNoteElement) -> Vec<String> {
     needles
 }
 
-/// The likely source files from `git grep -n -F` output (`path:line:text` per hit) for `needles`: files ranked by how
+/// The likely source files from `git grep -n -z -F` output (`path\0line\0text` per hit) for `needles`: files ranked by how
 /// many needles they hold, then by path, each at its first hit; at most [`HINTS_MAX`]. A path that is not plainly inside
 /// the workspace is dropped.
 pub fn rank_hints(found: &str, needles: &[String]) -> Vec<BrowserNoteHint> {
     let mut files: BTreeMap<String, (Vec<usize>, u32)> = BTreeMap::new();
     for line in found.lines() {
-        let mut parts = line.splitn(3, ':');
+        let mut parts = line.splitn(3, '\0');
         let (Some(path), Some(number), Some(text)) = (parts.next(), parts.next(), parts.next())
         else {
             continue;
@@ -1078,11 +1097,13 @@ pub(crate) mod tests {
         let checked = check_element(&element()).unwrap();
         let needles = source_needles(&checked);
         assert_eq!(needles, ["save-draft", "Save draft", "save-draft-button"]);
-        let found = "src/Form.tsx:12:  <button className=\"save-draft-button\" data-testid=\"save-draft\">\n\
-                     src/Form.tsx:13:    Save draft\n\
-                     docs/notes.md:3:Save draft is the button\n\
-                     ../outside.tsx:1:save-draft\n\
-                     src/Other.tsx:x:save-draft";
+        // `git grep -n -z`: the path and line end in NUL, so a path may hold ':' and is never quoted.
+        let found = "src/Form.tsx\x0012\x00  <button className=\"save-draft-button\" data-testid=\"save-draft\">\n\
+                     src/Form.tsx\x0013\x00    Save draft\n\
+                     docs/notes.md\x003\x00Save draft is the button\n\
+                     ../outside.tsx\x001\x00save-draft\n\
+                     src/Other.tsx\x00x\x00save-draft\n\
+                     src/a:b café.tsx\x007\x00Save draft";
         let hints = rank_hints(found, &needles);
         assert_eq!(
             hints,
@@ -1094,6 +1115,10 @@ pub(crate) mod tests {
                 BrowserNoteHint {
                     path: "docs/notes.md".into(),
                     line: 3
+                },
+                BrowserNoteHint {
+                    path: "src/a:b café.tsx".into(),
+                    line: 7
                 },
             ]
         );

@@ -2966,8 +2966,8 @@ declare module "@perch/sdk" {
       share(noteIds: string[], shared: boolean): void;
       /** Ask agent about these notes (one page's): the dialog shows the packet and pictures before its Send. */
       send(noteIds: string[]): void;
-      /** Pick an element; null where this Perch has no picker (the web). */
-      pick: (() => void) | null;
+      /** Pick an element (`false`: stop picking); null where this Perch has no picker (the web). */
+      pick: ((on?: boolean) => void) | null;
       close(): void;
     };
   }

@@ -12,7 +12,7 @@
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:browser-notes` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { cn, ghostButton, type BrowserNote, type BrowserNoteIntent, type BrowserNoteStroke, type BrowserNotesProps } from "@perch/sdk";
 
 const BUTTON_LOOK = "min-h-7 px-2 text-[11px] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg";
@@ -23,6 +23,8 @@ const WHOLE: BrowserNoteStroke = { tool: "box", points: [[0.02, 0.02], [0.98, 0.
 /** What the core keeps of a drawing: more strokes, or points in one pen line, and it refuses the save. */
 const STROKES_MAX = 100;
 const POINTS_MAX = 1000;
+/** Picks already opened: a tray shown again (another tab and back) does not reopen its last pick. */
+const opened = new Set<string>();
 
 const label = (note: BrowserNote) => {
   const { role, name, tag } = note.element;
@@ -34,7 +36,7 @@ export default function BrowserNotes({ notes, picking, picked, pictures, error, 
   const [chosen, setChosen] = useState<string[]>([]);
   const BUTTON = cn(ghostButton, BUTTON_LOOK);
   // A pick made a note: open it for its comment.
-  useEffect(() => { if (picked) setOpen(picked); }, [picked]);
+  useEffect(() => { if (picked && !opened.has(picked)) { opened.add(picked); setOpen(picked); } }, [picked]);
   const ids = new Set(notes.map((note) => note.id));
   const live = chosen.filter((id) => ids.has(id));
   const note = notes.find((candidate) => candidate.id === open);
@@ -45,7 +47,8 @@ export default function BrowserNotes({ notes, picking, picked, pictures, error, 
     <aside className="browser-notes flex h-full min-h-0 w-full flex-col gap-2 overflow-hidden bg-surface-0 p-2 text-[11px] text-fg" data-testid="browser-notes" aria-label="Notes on this page">
       <div className="flex items-center gap-1">
         <h2 className="m-0 min-w-0 flex-1 truncate text-[12px] font-semibold">Notes on this page{notes.length ? ` (${notes.length})` : ""}</h2>
-        {actions.pick && !picking && <button type="button" className={BUTTON} onClick={actions.pick}>Pick an element</button>}
+        {actions.pick && !picking && <button type="button" className={BUTTON} onClick={() => actions.pick?.()}>Pick an element</button>}
+        {actions.pick && picking && <button type="button" className={BUTTON} onClick={() => actions.pick?.(false)}>Stop picking</button>}
         <button type="button" className={BUTTON} aria-label="Close notes" title="Close notes" onClick={actions.close}>×</button>
       </div>
       {picking
@@ -87,8 +90,19 @@ function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote
   const changed = comment !== note.comment || intent !== note.intent || JSON.stringify(strokes) !== JSON.stringify(note.strokes);
   const load = actions.loadPictures;
   useEffect(() => { if (note.hasPicture && !pictures) load(note.id); }, [note.id, note.hasPicture, pictures, load]);
-  // Leaving keeps what was written: a note is the person's unsent work.
-  const done = () => { if (changed) actions.save({ id: note.id, comment, intent, strokes }); onDone(); };
+  // Leaving keeps what was written, however the editor goes (Done, the tray closing, a new pick, Design mode off): a
+  // note is the person's unsent work.
+  const draft = useRef({ comment, intent, strokes, changed, actions });
+  draft.current = { comment, intent, strokes, changed, actions };
+  const kept = useRef(false);
+  const keep = useCallback(() => {
+    const now = draft.current;
+    if (kept.current || !now.changed) return;
+    kept.current = true;
+    now.actions.save({ id: note.id, comment: now.comment, intent: now.intent, strokes: now.strokes });
+  }, [note.id]);
+  useEffect(() => keep, [keep]);
+  const done = () => { keep(); onDone(); };
   const add = (stroke: BrowserNoteStroke) => setStrokes((now) => (now.length < STROKES_MAX ? [...now, stroke] : now));
   const keys = (event: ReactKeyboardEvent) => {
     if ((event.key === "b" || event.key === "B") && !event.metaKey && !event.ctrlKey && !event.altKey && !(event.target instanceof HTMLTextAreaElement) && note.hasPicture) {
@@ -115,7 +129,7 @@ function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote
       <textarea className="min-h-20 resize-y rounded-ui bg-[var(--bg)] p-2 text-[11px] text-fg [border:0] [font-family:inherit] focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg" aria-label="Note" placeholder="What should change here?" maxLength={4096} value={comment} onChange={(event) => setComment(event.target.value)} />
       {note.hints.length > 0 && <p className="m-0 break-words text-subtext-0">Likely source (a guess): {note.hints.map((hint) => `${hint.path}:${hint.line}`).join(", ")}</p>}
       <div className="flex flex-wrap justify-end gap-1">
-        <button type="button" className={button} onClick={() => { actions.delete([note.id]); onDone(); }}>Delete</button>
+        <button type="button" className={button} onClick={() => { kept.current = true; actions.delete([note.id]); onDone(); }}>Delete</button>
         <button type="button" className={cn(button, "bg-surface-1")} onClick={done}>{changed ? "Save" : "Done"}</button>
       </div>
     </div>

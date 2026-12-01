@@ -187,6 +187,9 @@ unsafe fn page_of(mut view: *mut AnyObject) -> Option<*mut AnyObject> {
     None
 }
 
+/// What the monitor asks of the window for a key-down on a page: the key, the middle of that page; whether it takes it.
+pub type TakeKey = Rc<dyn Fn(&Keystroke, (f64, f64)) -> bool>;
+
 /// `at`, in `from`'s coordinates (the window's for null), in `parent`'s points with the origin top left.
 ///
 /// # Safety
@@ -214,7 +217,7 @@ unsafe fn in_parent(parent: *mut AnyObject, at: Point, from: *mut AnyObject) -> 
 /// `parent` is the live GPUI `NSView` pages are children of, alive until the monitor is dropped; main thread.
 pub unsafe fn install(
     parent: *mut AnyObject,
-    take: Rc<dyn Fn(&Keystroke, (f64, f64)) -> bool>,
+    take: TakeKey,
     pointer: Rc<dyn Fn(Mouse, f64, f64) -> bool>,
 ) -> Monitor {
     let parent_addr = parent as usize;
