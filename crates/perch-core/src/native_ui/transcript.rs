@@ -975,10 +975,10 @@ fn block_id(block: &NativeUiBlock) -> String {
 /// Keeps the visuals this transcript can place: those after one of its blocks, and those shown before the chat had a
 /// snapshot (after nothing). One after a block this snapshot does not hold (older history not loaded, or another
 /// conversation of the session) is left out. One after nothing is placed in its own turn, after the run whose call ran
-/// `perch show` naming it, else where the chat is now ([`visual_anchor`]), once the chat has blocks, so later turns
-/// draw below it; those are returned, `(id, after)`, for the core to keep.
-// ponytail: the run is found by its command naming the file or title; a show whose run is older than the loaded
-// history lands where the chat is now. A turn recorded at show time (a hook signal) would make it exact.
+/// `perch show` naming it, so later turns draw below it; those are returned, `(id, after)`, for the core to keep.
+/// Only the conversation that ran it holds that run: another of the session's leaves it unplaced, drawn at the end.
+// ponytail: the run is found by its command naming the file or title; one shown by a script, or whose run is older
+// than the loaded history, stays at the end. The provider and turn recorded at show time would make it exact.
 pub fn place_visuals(
     transcript: &mut NativeUiTranscript,
     mut visuals: Vec<crate::protocol::NativeUiVisual>,
@@ -986,9 +986,10 @@ pub fn place_visuals(
     let mut pinned = vec![];
     if !transcript.blocks.is_empty() {
         for visual in visuals.iter_mut().filter(|visual| visual.after.is_empty()) {
-            visual.after =
-                run_that_showed(transcript, visual).unwrap_or_else(|| visual_anchor(transcript));
-            pinned.push((visual.id.clone(), visual.after.clone()));
+            if let Some(run) = run_that_showed(transcript, visual) {
+                visual.after = run;
+                pinned.push((visual.id.clone(), visual.after.clone()));
+            }
         }
     }
     let ids: std::collections::HashSet<&str> = transcript
@@ -1717,7 +1718,7 @@ mod tests {
             assert_eq!(visual_anchor(&project(&snapshot(vec![], false))), "");
 
             // Each is kept after its block; one after a block this snapshot does not hold is left out, and one shown
-            // before the chat had a snapshot is placed where the chat is now, to be kept there.
+            // before the chat had a snapshot is placed after the run that showed it, else drawn at the end.
             let mut later = project(&snapshot(
                 vec![
                     ask,
@@ -1736,14 +1737,14 @@ mod tests {
                     visual("v3", ""),
                 ],
             );
-            // v3 has no run of its own here: where the chat is now.
-            assert_eq!(pinned, [("v3".to_string(), "a3".to_string())]);
+            // No run here names v3 (another conversation's, or a script's): nothing kept for it.
+            assert!(pinned.is_empty());
             let kept: Vec<(&str, &str)> = later
                 .visuals
                 .iter()
                 .map(|v| (v.id.as_str(), v.after.as_str()))
                 .collect();
-            assert_eq!(kept, [("v1", "a2:tool:0"), ("v3", "a3")]);
+            assert_eq!(kept, [("v1", "a2:tool:0"), ("v3", "")]);
             // One shown while no one watched the chat lands in its own turn, after the run that showed it, not at the
             // end below later turns.
             let mut ask2 = message("u2", "user");

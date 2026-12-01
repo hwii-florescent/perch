@@ -266,7 +266,8 @@ Terminal-specific contracts:
   shown (the running Run, waiting up to 1.5 s for the observer to see it, else the last block), refused
   if the session was deleted meanwhile, and listed in `NativeUiTranscript.visuals`; an
   anchor no longer in a truncated snapshot is left out. One shown while the chat had no snapshot is anchored, and
-  kept, at its first snapshot: after the run whose `perch show` names its file or title, else the last block. `GET visual?id=` (a person's token, never an
+  kept, at its first snapshot that holds the run whose `perch show` names its file or title (only the conversation
+  that ran it does); until then it is drawn at the end. `GET visual?id=` (a person's token, never an
   agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
   CSP, `nosniff`, same-origin CORP, `no-store`). Deleting the session deletes its rows and copies;
   nothing else expires them. `visuals` goes to every viewer as an optional field: clients do not

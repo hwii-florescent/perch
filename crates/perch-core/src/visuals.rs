@@ -65,15 +65,14 @@ pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
         );
     }
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        // The image data ends with EOI; an encoder may append more after it. FF DA (the scan) never occurs inside
-        // the coded data, so the last one starts the main image's.
-        let scan = bytes.windows(2).rposition(|w| w == [0xFF, 0xDA]);
+        // The main image's coded data, found by walking its segments (an embedded thumbnail is inside one), ends with
+        // EOI, which never occurs inside coded data; an encoder may append anything after it.
+        let scan = jpeg_segment(bytes, |marker| marker == 0xDA);
         let whole = scan.is_some_and(|at| bytes[at..].windows(2).any(|w| w == [0xFF, 0xD9]));
         return picture("image/jpeg", jpeg_size(bytes), whole);
     }
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        let end = bytes.iter().rposition(|b| *b != 0).map_or(0, |at| at + 1);
-        return picture("image/gif", gif_size(bytes), bytes[..end].ends_with(b";"));
+        return picture("image/gif", gif_size(bytes), gif_whole(bytes));
     }
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         let riff = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or_default()) as usize;
@@ -235,6 +234,13 @@ fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let frame = |marker| matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
+    let at = jpeg_segment(bytes, frame)?;
+    Some((be16(bytes, at + 5)?, be16(bytes, at + 3)?))
+}
+
+/// Where the first JPEG segment whose marker `wanted` accepts starts (just past the marker), walking from the start.
+fn jpeg_segment(bytes: &[u8], wanted: impl Fn(u8) -> bool) -> Option<usize> {
     let mut at = 2;
     loop {
         while *bytes.get(at)? != 0xFF {
@@ -245,15 +251,48 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
         }
         let marker = *bytes.get(at)?;
         at += 1;
-        if matches!(marker, 0xD0..=0xD9 | 0x01) {
-            continue;
+        if wanted(marker) {
+            return Some(at);
         }
-        let length = be16(bytes, at)? as usize;
-        if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            return Some((be16(bytes, at + 5)?, be16(bytes, at + 3)?));
+        if !matches!(marker, 0xD0..=0xD9 | 0x01) {
+            at += (be16(bytes, at)? as usize).max(2);
         }
-        at += length.max(2);
     }
+}
+
+/// Whether a GIF's blocks run, whole, to its trailer (`;`); what follows the trailer does not matter.
+fn gif_whole(bytes: &[u8]) -> bool {
+    let table = |flags: u8| {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            3usize << ((flags & 7) + 1)
+        }
+    };
+    // Past the sub-blocks starting at `at`: each is a size byte and that many bytes, a zero size the last.
+    let sub_blocks = |mut at: usize| -> Option<usize> {
+        loop {
+            let size = *bytes.get(at)? as usize;
+            at += 1 + size;
+            if size == 0 {
+                return Some(at);
+            }
+        }
+    };
+    let walk = || -> Option<()> {
+        let mut at = 13 + table(*bytes.get(10)?);
+        loop {
+            at = match *bytes.get(at)? {
+                0x3B => return Some(()),
+                // An extension: its label, then sub-blocks.
+                0x21 => sub_blocks(at + 2)?,
+                // An image: a 10-byte descriptor, its colour table, the LZW code size, then sub-blocks.
+                0x2C => sub_blocks(at + 11 + table(*bytes.get(at + 9)?))?,
+                _ => return None,
+            };
+        }
+    };
+    walk().is_some()
 }
 
 /// The title as it is kept: the agent's, trimmed, else the file's name; at most [`MAX_TITLE_CHARS`], any control or
@@ -372,10 +411,15 @@ mod tests {
             (png.kind, png.mime, png.width, png.height),
             ("picture", "image/png", Some(640), Some(480))
         );
-        assert_eq!(sniff(b"GIF89a\x10\0\x20\0;").unwrap().width, Some(16));
+        assert_eq!(
+            sniff(b"GIF89a\x10\0\x20\0\0\0\0\x2C\0\0\0\0\x10\0\x20\0\0\x02\x02\x44\x01\0;")
+                .unwrap()
+                .width,
+            Some(16)
+        );
         let jpeg = [
-            0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 30, 0, 40, 3, 0xFF, 0xDA,
-            0, 2, 0x12, 0xFF, 0xD9,
+            0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 30, 0, 40, 1, 1, 0x11, 0,
+            0xFF, 0xDA, 0, 2, 0x12, 0xFF, 0xD9,
         ];
         let jpeg_bytes = jpeg;
         let jpeg = sniff(&jpeg_bytes).unwrap();
@@ -391,7 +435,14 @@ mod tests {
         for bytes in [
             [PNG, b"trailer"].concat(),
             [&jpeg_bytes[..], &[0xFF, 0, 7]].concat(),
-            b"GIF89a\x10\0\x20\0;\0\0".to_vec(),
+            // A motion photo: a video after EOI, holding a scan marker with no EOI after it.
+            [
+                &jpeg_bytes[..],
+                &[0, 0, 0x18, b'f', b't', b'y', b'p', 0xFF, 0xDA, 1, 2],
+            ]
+            .concat(),
+            b"GIF89a\x10\0\x20\0\0\0\0\x2C\0\0\0\0\x10\0\x20\0\0\x02\x02\x44\x01\0;\n#meta"
+                .to_vec(),
         ] {
             assert!(sniff(&bytes).is_ok(), "{bytes:?}");
         }
@@ -401,6 +452,9 @@ mod tests {
             &PNG[..8],
             &jpeg_bytes[..jpeg_bytes.len() - 2],
             b"GIF89a\x10\0\x20\0",
+            // Cut inside its image data, at a byte that happens to be the trailer's.
+            b"GIF89a\x10\0\x20\0\0\0\0\x2C\0\0\0\0\x10\0\x20\0\0\x02\x02\x44;",
+            b"GIF89a\x10\0\x20\0\0\0\0\x2C\0\0\0\0\x10\0\x20\0\0\x02\x02\x44\x01\0",
             b"RIFF\xE8\x03\0\0WEBPVP8X\0\0\0\0\0\0\0\0c\0\x001\0\0",
         ] {
             let error = sniff(bytes).unwrap_err();
