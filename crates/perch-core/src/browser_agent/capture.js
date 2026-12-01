@@ -3,7 +3,7 @@
 // isolated content world `perch-agent`, the world of `browser_agent_page.js`, which reads what it keeps. The page can
 // neither see nor call it, and it never answers the page.
 //
-// It keeps, per document, two rings of at most 500 entries and 64 Ki characters each, the oldest going first and
+// It keeps, per document, two rings of at most 500 entries and 64 KiB (as UTF-8 JSON) each, the oldest going first and
 // counted as dropped: the console (uncaught errors, unhandled rejections, and the text the page-world hook
 // `console_hook.js` hands over as `__perch_console` events, which it only appends) and the requests (Resource
 // Timing's entries, and elements that failed to load). WebKit gives no method or status for a request. It never reads
@@ -12,10 +12,10 @@
   "use strict";
   if (Object.prototype.hasOwnProperty.call(globalThis, "__perchCapture")) return;
   const MAX_ENTRIES = 500;
-  const MAX_CHARS = 64 * 1024;
+  const MAX_BYTES = 64 * 1024;
   const MAX_TEXT = 2048;
   const MAX_URL = 4096;
-  const ring = () => ({ entries: [], sizes: [], chars: 0, dropped: 0 });
+  const ring = () => ({ entries: [], sizes: [], bytes: 0, dropped: 0 });
   const capture = { console: ring(), network: ring() };
   Object.defineProperty(globalThis, "__perchCapture", { value: capture });
 
@@ -25,14 +25,16 @@
   };
   const at = () => Math.round(performance.now());
 
+  // Bytes, not characters: outside ASCII a character is two to four of them.
+  const encoder = new TextEncoder();
   function push(into, entry) {
-    const size = JSON.stringify(entry).length;
+    const size = encoder.encode(JSON.stringify(entry)).length;
     into.entries.push(entry);
     into.sizes.push(size);
-    into.chars += size;
-    while (into.entries.length > MAX_ENTRIES || into.chars > MAX_CHARS) {
+    into.bytes += size;
+    while (into.entries.length > MAX_ENTRIES || into.bytes > MAX_BYTES) {
       into.entries.shift();
-      into.chars -= into.sizes.shift();
+      into.bytes -= into.sizes.shift();
       into.dropped += 1;
     }
   }

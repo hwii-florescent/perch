@@ -1063,15 +1063,15 @@ viewers as `browser.activity`.
 
 **A page's console, requests and PDF** (`browser_agent/capture.rs` rules with `capture.js` and `console_hook.js`,
 native `browser/capture.rs`, `perch browser console|network|pdf`; capability `browser.capture.v1`, riding
-`browser.command`). Every native page runs the core's recorder from document start in `perch-agent`, and a local page a console hook
+`browser.command` and sent only to a window whose `browser.pages` names that capability). Every native page runs the core's recorder from document start in `perch-agent`, and a local page a console hook
 in its own world that hands bounded, rate-limited text to the recorder as DOM events; no native handler is
-reachable from the page. The rings (500 entries and 64 Ki characters each, main frame only) live in the page and go with
+reachable from the page. The rings (500 entries and 64 KiB each, main frame only) live in the page and go with
 its document. A wrapper around wry's navigation delegate adds the main document's HTTP status and its failed loads;
 WebKit gives no method or status for a page's own requests. Answers are checked, redacted (console text included),
 capped at 256 KiB and refused rather than cut, and labelled like reads. The hook reads nothing of a logged object (a
 read may run the page's getters or a Proxy's traps) and counts what its rate drops. A PDF loses its link annotations
 (PDFKit), whose addresses no read may show unredacted; like a picture it is refused when it would show another site's
-frame or a typed secret field, and is made only of a page on screen. Safari's Web Inspector attaches
+frame or a typed secret field (both count them again once WebKit made it, and answer `page_changed` on a change), and is made only of a page on screen. Safari's Web Inspector attaches
 only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
 
 **Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
@@ -1136,6 +1136,19 @@ against an agent that deliberately reads the person's files. Closing that needs 
 or forge: a consent secret in the login Keychain that only the signed app may read, or the core checking the code
 signature of the process at the other end of a connection. Both rest on the app's signing identity, which is the
 owner's decision.
+
+**Browser notes** (`browser_notes.rs` model and packet text, `db/browser_notes.rs`, `server/browser_notes.rs`; native
+`browser/design.rs` picker and `workspace/browser_notes.rs`; stock screen `browser-notes`; capabilities
+`browser.notes.v1` and `context.bridge.browser.v1`; [Context Bridge](CONTEXT-BRIDGE.md#browser-notes)). Design mode
+is the native window's: while it picks, its key monitor (`browser/keys.rs`) takes every mouse event over the page and the
+picking keys before AppKit dispatches them, so the page gets none. It asks the page script in `perch-agent` for the
+element at a point, the next control and a picked element's details. It draws the highlight as its own view over the
+page and takes the element's picture with WebKit's snapshot. These requests are named `design\n…` and answered in the
+window, never to the core. The window saves each pick at once (`browser.notes.save`). The core checks and cleans the
+element, keeps the picture, adds source hints and redraws the strokes onto a flattened copy when the person edits the
+note. Notes are sent only as Context Bridge's `browser` source (one page's notes, read by the core, so a screen cannot
+change them after preview), or read by agents with `perch browser notes` once shared. A send marks them sent; an
+edit after it does not stay sent.
 
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the

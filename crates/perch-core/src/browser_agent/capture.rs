@@ -4,7 +4,7 @@
 //!
 //! A window runs both scripts from document start, in the main frame: [`CAPTURE_SCRIPT`] in the isolated world
 //! [`super::WORLD`] keeps the page's uncaught errors, unhandled rejections, elements that failed to load and Resource
-//! Timing's requests in two rings (500 entries, 64 Ki characters each); [`CONSOLE_HOOK`] in the page's own world wraps
+//! Timing's requests in two rings (500 entries, 64 KiB each); [`CONSOLE_HOOK`] in the page's own world wraps
 //! `console.error`, `warn` and `log` and hands each message, bounded and rate-limited, to that world as an event it
 //! only appends. No native handler is reachable from the page. The window adds what its navigation delegate saw of the
 //! main document: its status, and loads that failed before a document came. WebKit gives no method or status for the
@@ -27,8 +27,8 @@ pub const CONSOLE_HOOK: &str = include_str!("console_hook.js");
 pub const MAX_ENTRIES: usize = 500;
 /// Most characters of one console message.
 pub const TEXT_MAX: usize = 2048;
-/// Most bytes of the console or the request list an agent gets. A window keeps 64 Ki characters of each, which this
-/// leaves room for in UTF-8 with Perch's line prefixes; past it the answer is refused, never cut.
+/// Most bytes of the console or the request list an agent gets. A window keeps 64 KiB of each, which this leaves
+/// room for with Perch's line prefixes and escapes; past it the answer is refused, never cut.
 pub const CAPTURE_MAX: usize = 256 * 1024;
 /// Most loads of the main document that failed, as a window reports them.
 pub const MAX_FAILURES: usize = 20;
@@ -295,7 +295,7 @@ fn dropped_note(dropped: u64, what: &str) -> String {
     if dropped == 0 {
         String::new()
     } else {
-        format!(" {dropped} earlier {what} were dropped (Perch keeps the last {MAX_ENTRIES}, 64 Ki characters, and at most 100 console messages a second).")
+        format!(" {dropped} earlier {what} were dropped (Perch keeps the last {MAX_ENTRIES}, 64 KiB, and at most 100 console messages a second).")
     }
 }
 
@@ -691,7 +691,15 @@ mod tests {
         );
         assert!(
             CAPTURE_SCRIPT.contains("const MAX_ENTRIES = 500;")
-                && CAPTURE_SCRIPT.contains("const MAX_CHARS = 64 * 1024;")
+                && CAPTURE_SCRIPT.contains("const MAX_BYTES = 64 * 1024;")
+                && CAPTURE_SCRIPT.contains("encoder.encode(JSON.stringify(entry)).length"),
+            "the rings count bytes of UTF-8, not characters"
         );
+        // An Error is told by its brand: `instanceof` would run a Proxy's `getPrototypeOf` trap.
+        let hook: String = CONSOLE_HOOK
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        assert!(!hook.contains("instanceof") && hook.contains("Error.isError"));
     }
 }

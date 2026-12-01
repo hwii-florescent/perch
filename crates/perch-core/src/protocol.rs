@@ -905,6 +905,87 @@ pub struct BrowserHistoryEntry {
     pub title: String,
 }
 
+/// A note the person wrote on one element of a browser page in Design mode (capability `browser.notes.v1`,
+/// `crate::browser_notes`). `comment`, `intent` and `strokes` are the person's; `url`, `title`, `origin` and
+/// `element` came from the page and are untrusted. An agent sees a note only once the person sent or shared it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNote {
+    pub id: String,
+    pub workspace_id: String,
+    /// The page's id, as agents know it (`browser_agent::page_id` of the window's page key).
+    pub page_id: String,
+    /// The page's address when picked, redacted (no fragment, user info or secret query value).
+    pub url: String,
+    pub title: String,
+    pub origin: String,
+    pub element: BrowserNoteElement,
+    pub comment: String,
+    /// `fix`, `change` or `question`.
+    pub intent: String,
+    #[serde(default)]
+    pub strokes: Vec<BrowserNoteStroke>,
+    /// Likely source files, from a workspace search: a guess.
+    #[serde(default)]
+    pub hints: Vec<BrowserNoteHint>,
+    #[serde(default)]
+    pub has_picture: bool,
+    #[serde(default)]
+    pub has_drawing: bool,
+    /// Readable by `perch browser notes` in this workspace.
+    #[serde(default)]
+    pub shared: bool,
+    /// Sent to an agent through Context Bridge.
+    #[serde(default)]
+    pub sent: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The element a note points at, as the core checked it (`browser_notes::check_element`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNoteElement {
+    pub tag: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub selector: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub html: String,
+    #[serde(default)]
+    pub styles: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub attributes: std::collections::BTreeMap<String, String>,
+    /// `[x, y, width, height]` in the page's CSS pixels, from the viewport's top left.
+    #[serde(rename = "box")]
+    pub bounds: [f64; 4],
+    /// A password, card or one-time-code field: no name, text or HTML is kept.
+    #[serde(default)]
+    pub secret: bool,
+}
+
+/// One stroke the person drew on a note's picture: `pen` (a line through `points`), `arrow` or `box` (from the first
+/// point to the second). Points are `[x, y]` between 0 and 1 of the picture's width and height.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNoteStroke {
+    pub tool: String,
+    pub points: Vec<[f64; 2]>,
+}
+
+/// A likely source file of a note's element: a workspace-relative path and a line. A guess, never used to edit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNoteHint {
+    pub path: String,
+    pub line: u32,
+}
+
 /// One durable attention event (`server/attention.rs`). `kind`: `question`
 /// (Needs You until answered), `failed` (Needs You until the next turn),
 /// `finished` / `exited` (Recent updates). `certainty`: `verified` (native
@@ -1812,6 +1893,68 @@ pub enum ClientMessage {
     #[serde(rename = "browser.suggest", rename_all = "camelCase")]
     BrowserSuggest { request_id: String, query: String },
 
+    /// The notes of a workspace's page (`pageKey`, the window's key for it; none: every page of the workspace)
+    /// (capability `browser.notes.v1`). Answered with `browser.notes.result`.
+    #[serde(rename = "browser.notes.list", rename_all = "camelCase")]
+    BrowserNotesList {
+        request_id: String,
+        workspace_id: String,
+        #[serde(default)]
+        page_key: Option<String>,
+    },
+
+    /// Save a note. Without `id`, a new one on the element the window's page script described (`element`, checked by
+    /// the core) with its picture (`picture`, base64 PNG); with `id`, the person's changes to that note (`comment`,
+    /// `intent`, `strokes`). The core draws the strokes on the picture. Answered with `browser.notes.result`.
+    #[serde(rename = "browser.notes.save", rename_all = "camelCase")]
+    BrowserNotesSave {
+        request_id: String,
+        workspace_id: String,
+        page_key: String,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        url: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        element: Option<serde_json::Value>,
+        #[serde(default)]
+        comment: String,
+        #[serde(default)]
+        intent: String,
+        #[serde(default)]
+        strokes: Vec<BrowserNoteStroke>,
+        #[serde(default)]
+        picture: Option<String>,
+    },
+
+    /// Delete notes and their pictures. Answered with `browser.notes.result`.
+    #[serde(rename = "browser.notes.delete", rename_all = "camelCase")]
+    BrowserNotesDelete {
+        request_id: String,
+        workspace_id: String,
+        note_ids: Vec<String>,
+    },
+
+    /// Share notes with the agents of their workspace (`perch browser notes`), or stop sharing them. Answered with
+    /// `browser.notes.result`.
+    #[serde(rename = "browser.notes.share", rename_all = "camelCase")]
+    BrowserNotesShare {
+        request_id: String,
+        workspace_id: String,
+        note_ids: Vec<String>,
+        shared: bool,
+    },
+
+    /// A note's pictures, for the person's tray and editor. Answered with `browser.notes.picture.result`.
+    #[serde(rename = "browser.notes.picture", rename_all = "camelCase")]
+    BrowserNotesPicture {
+        request_id: String,
+        workspace_id: String,
+        note_id: String,
+    },
+
     /// Read the Instructions of a Project (`scope: "project"`) or Workspace (`"workspace"`) on
     /// this core (capability `instructions.v1`). Answered with `instructions.state`.
     #[serde(rename = "instructions.get", rename_all = "camelCase")]
@@ -1889,10 +2032,11 @@ pub enum ClientMessage {
     BrowserPages {
         #[serde(default)]
         pages: Vec<BrowserPageReport>,
-        /// The window carries out agents' actions with their safeguards (the person's quiet, the keyboard kept out of
-        /// the page, agents' own pages). An older window only reads, and is sent no action.
-        #[serde(default)]
-        acts: bool,
+        /// What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and
+        /// makes PDFs) and `browser.act.v1` (it carries out agents' actions with their safeguards). An older window says
+        /// none and is sent no `console`, `network`, `pdf` or action.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
     },
 
     /// The window's answer to `browser.command`: the page script's answer (`value`), or a refusal code
@@ -3340,6 +3484,31 @@ pub enum ServerMessage {
     BrowserSuggestResult {
         request_id: String,
         suggestions: Vec<String>,
+    },
+
+    /// Reply to `browser.notes.list`, `.save`, `.delete` and `.share` (capability `browser.notes.v1`): the notes of
+    /// the page asked about (`pageId`), or of the whole workspace, oldest first. `saved` names the note a save made
+    /// or changed.
+    #[serde(rename = "browser.notes.result", rename_all = "camelCase")]
+    BrowserNotesResult {
+        request_id: String,
+        workspace_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+        notes: Vec<BrowserNote>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<String>,
+    },
+
+    /// Reply to `browser.notes.picture`: the note's picture and drawing as base64 PNG, when it has them.
+    #[serde(rename = "browser.notes.picture.result", rename_all = "camelCase")]
+    BrowserNotesPictureResult {
+        request_id: String,
+        note_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picture: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drawing: Option<String>,
     },
 
     /// Reply to `instructions.get` and `instructions.set`: what is stored for the scope.

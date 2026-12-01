@@ -73,6 +73,7 @@ export const SCREENS = [
   "files",
   "browser",
   "browser-toolbar",
+  "browser-notes",
   "review",
   "context-bridge",
   "project-home", "chat",

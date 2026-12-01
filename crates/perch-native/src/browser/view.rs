@@ -15,7 +15,7 @@ use super::{navigable, Action, Frame, PageEvent, PageFactory, PageView};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2::{class, msg_send, sel, Encode, Encoding};
+use objc2::{class, msg_send, sel, Encode, Encoding, RefEncode};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
@@ -165,6 +165,7 @@ impl PageFactory for WryFactory {
             world,
             capture,
             downloads: started,
+            highlight: None,
         };
         // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
         page.release_focus();
@@ -199,6 +200,7 @@ impl PageView for Gone {
         self.refuse(request);
     }
     fn set_frame(&mut self, _: Frame) {}
+    fn highlight(&mut self, _: Option<Frame>) {}
     fn set_visible(&mut self, _: bool) {}
     fn set_zoom(&mut self, _: f64) {}
     fn navigate(&mut self, _: &str) {}
@@ -264,10 +266,23 @@ pub struct WryPage {
     /// The page's `perch-agent` content world, made with the page and held while it lives: WebKit forgets a world's
     /// script state (the page script's refs, the recorder's rings) once nothing holds it.
     world: Option<Retained<AnyObject>>,
+    /// Design mode's highlight, a plain view over the page's (`PageView::highlight`).
+    highlight: Option<Retained<AnyObject>>,
     /// The console and request recorder; `None` before macOS 11.
     capture: Option<super::capture::Capture>,
     /// Downloads the page started; every agent answer says how many (an action's effects).
     downloads: Rc<std::cell::Cell<u64>>,
+}
+
+/// A `CGColorRef`'s target, for its encoding.
+#[repr(C)]
+struct CgColor {
+    _opaque: [u8; 0],
+}
+
+// SAFETY: `CGColorRef` is a pointer to the opaque `struct CGColor`.
+unsafe impl RefEncode for CgColor {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
 }
 
 /// Whether the window's first responder is `view` or inside it.
@@ -471,9 +486,37 @@ fn element_rect(answer: &Value, zoom: f64) -> Result<CgRect, String> {
     })
 }
 
-/// WebKit's picture of `rect` of `web` as `{png, url, foreign, secrets}`: the URL read when the picture is taken,
-/// and the page script's `counts` of other sites' frames and of typed secret fields inside `rect` (null when it did
-/// not say, which the core refuses).
+/// The page script that counts again what `made` shows: over a picture's own box (its element may have moved or grown
+/// since), else `script` as it was (a PDF's whole page).
+fn recount_script(script: &str, made: &Value) -> String {
+    if made["box"].is_array() {
+        let call = json!({ "verb": "box", "area": made["box"] });
+        format!("{}({call})", perch_core::browser_agent::PAGE_SCRIPT)
+    } else {
+        script.to_string()
+    }
+}
+
+/// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames and
+/// secret fields it was made with, in the same document; `page_changed` otherwise.
+fn counted_alike(made: Value, again: Result<Value, String>) -> Result<Value, String> {
+    match again {
+        Ok(again)
+            if again["ok"] == json!(true)
+                && again["foreign"] == made["foreign"]
+                && again["secrets"] == made["secrets"]
+                && again["doc"] == made["doc"] =>
+        {
+            Ok(made)
+        }
+        Ok(_) => Err("page_changed".into()),
+        Err(code) => Err(code),
+    }
+}
+
+/// WebKit's picture of `rect` of `web` as `{png, url, foreign, secrets, box}`: the URL read when the picture is
+/// taken, and the page script's `counts` of other sites' frames and of typed secret fields inside `rect` (null when
+/// it did not say, which the core refuses) with the element box they were counted over.
 ///
 /// # Safety
 /// Main thread.
@@ -513,6 +556,8 @@ unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: CgRect, counts: Val
                     "foreign": counts["foreign"],
                     "secrets": counts["secrets"],
                     "closed": counts["closed"],
+                    "box": counts["box"],
+                    "doc": counts["doc"],
                 })),
                 None => Err("no_picture".into()),
             });
@@ -555,6 +600,30 @@ impl WryPage {
                 answer.insert("downloads".into(), json!(downloads.get()));
             }
             let _ = events.unbounded_send((key, PageEvent::Answer { request, result }));
+        })
+    }
+
+    /// `done` for a picture or PDF, once the page script (`script`, which counted before WebKit made it) has counted
+    /// again: the answer as made when it finds the same other sites' frames and typed secret fields, else
+    /// `page_changed`, as one that came or went meanwhile may be in it.
+    /// ponytail: one shown and hidden again between the two counts is not seen; only WebKit's own trees could tell.
+    fn recounted(&mut self, script: &str, done: Done) -> Done {
+        let (web, world, script) = (self.web.clone(), self.world(), script.to_string());
+        Box::new(move |made| match made {
+            Ok(made) => {
+                let script = recount_script(&script, &made);
+                let again: Done = Box::new(move |again| done(counted_alike(made, again)));
+                // SAFETY: WebKit answers on the main thread; the view is retained.
+                unsafe {
+                    evaluate_in_world(
+                        Retained::as_ptr(&web) as *mut AnyObject,
+                        world,
+                        &script,
+                        again,
+                    )
+                }
+            }
+            Err(code) => done(Err(code)),
         })
     }
 
@@ -740,14 +809,13 @@ impl PageView for WryPage {
         unsafe { evaluate_in_world(self.web(), world, script, done) }
     }
 
-    // ponytail: the page script counts other sites' frames and secret fields just before WebKit takes the picture; a
-    // field revealed in between is pictured. Counting again in the picture's answer would narrow it.
     fn picture(&mut self, request: &str, script: &str, zoom: f64) {
-        let (done, world) = (self.answer(request), self.world());
+        let answer = self.answer(request);
+        let (done, world) = (self.recounted(script, answer), self.world());
         let web = self.web.clone();
         let found: Done = Box::new(move |answer| {
             let found = answer.and_then(|answer| {
-                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "closed": answer["closed"] });
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "closed": answer["closed"], "box": answer["box"], "doc": answer["doc"] });
                 element_rect(&answer, zoom).map(|rect| (rect, counts))
             });
             match found {
@@ -760,6 +828,53 @@ impl PageView for WryPage {
         unsafe { evaluate_in_world(self.web(), world, script, found) }
     }
 
+    fn highlight(&mut self, rect: Option<Frame>) {
+        // SAFETY: main thread; the WKWebView is live; the overlay is made here, nil-checked, and retained by us and by
+        // its superview while shown.
+        unsafe {
+            if let Some(old) = self.highlight.take() {
+                let _: () = msg_send![&*old, removeFromSuperview];
+            }
+            let Some(rect) = rect else { return };
+            let flipped: Bool = msg_send![self.web(), isFlipped];
+            let bounds: CgRect = msg_send![self.web(), bounds];
+            let (width, height) = (
+                f64::from(rect.width).max(1.),
+                f64::from(rect.height).max(1.),
+            );
+            let y = if flipped.as_bool() {
+                f64::from(rect.y)
+            } else {
+                bounds.size.height - f64::from(rect.y) - height
+            };
+            let frame = CgRect {
+                origin: CgPoint {
+                    x: f64::from(rect.x),
+                    y,
+                },
+                size: CgSize { width, height },
+            };
+            let made: *mut AnyObject = msg_send![class!(NSView), alloc];
+            let view: *mut AnyObject = msg_send![made, initWithFrame: frame];
+            let Some(view) = Retained::from_raw(view) else {
+                return;
+            };
+            let _: () = msg_send![&*view, setWantsLayer: Bool::YES];
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if !layer.is_null() {
+                let colour = |alpha: f64| -> *mut CgColor {
+                    let ns: *mut AnyObject = msg_send![class!(NSColor), colorWithSRGBRed: 0.92f64, green: 0.25f64, blue: 0.2f64, alpha: alpha];
+                    msg_send![ns, CGColor]
+                };
+                let _: () = msg_send![layer, setBorderWidth: 2.0f64];
+                let _: () = msg_send![layer, setBorderColor: colour(1.0)];
+                let _: () = msg_send![layer, setBackgroundColor: colour(0.12)];
+            }
+            let _: () = msg_send![self.web(), addSubview: &*view];
+            self.highlight = Some(view);
+        }
+    }
+
     fn network(&mut self, request: &str, script: &str) {
         let (mut done, world) = (self.answer(request), self.world());
         if let Some(capture) = &self.capture {
@@ -770,11 +885,12 @@ impl PageView for WryPage {
     }
 
     fn pdf(&mut self, request: &str, script: &str) {
-        let (done, world) = (self.answer(request), self.world());
+        let answer = self.answer(request);
+        let (done, world) = (self.recounted(script, answer), self.world());
         let web = self.web.clone();
         let counted: Done = Box::new(move |answer| match answer {
             Ok(answer) if answer["ok"] == json!(true) => {
-                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "closed": answer["closed"] });
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "closed": answer["closed"], "doc": answer["doc"] });
                 // SAFETY: WebKit answers the script on the main thread.
                 unsafe { super::capture::make_pdf(web, counts, done) }
             }
@@ -827,6 +943,52 @@ mod tests {
         assert_eq!(element_rect(&off, 1.).unwrap_err(), "not_in_view");
         let stale = json!({ "ok": false, "error": "stale_ref" });
         assert_eq!(element_rect(&stale, 1.).unwrap_err(), "stale_ref");
+    }
+
+    #[test]
+    fn a_picture_or_pdf_is_kept_only_when_the_second_count_matches() {
+        let made = json!({ "pdf": "JVBERi0=", "foreign": 0, "secrets": 0 });
+        let again = |foreign: u64, secrets: u64| {
+            Ok(json!({ "ok": true, "foreign": foreign, "secrets": secrets }))
+        };
+        assert_eq!(counted_alike(made.clone(), again(0, 0)), Ok(made.clone()));
+        assert_eq!(
+            counted_alike(made.clone(), again(0, 1)).unwrap_err(),
+            "page_changed"
+        );
+        assert_eq!(
+            counted_alike(made.clone(), again(1, 0)).unwrap_err(),
+            "page_changed"
+        );
+        let pictured = json!({ "png": "iVBO", "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d1" });
+        let navigated = Ok(
+            json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d2" }),
+        );
+        assert_eq!(
+            counted_alike(pictured.clone(), navigated).unwrap_err(),
+            "page_changed",
+            "a page that loaded another document meanwhile"
+        );
+        let still = Ok(
+            json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d1" }),
+        );
+        assert_eq!(counted_alike(pictured.clone(), still), Ok(pictured.clone()));
+        // The second count of a picture is over the box it was taken of, not the element's box now.
+        let script = recount_script("whole page", &pictured);
+        assert!(script.starts_with(perch_core::browser_agent::PAGE_SCRIPT));
+        let call = &script[perch_core::browser_agent::PAGE_SCRIPT.len()..];
+        let call: Value = serde_json::from_str(&call[1..call.len() - 1]).unwrap();
+        assert_eq!(call, json!({ "verb": "box", "area": [0, 40, 100, 20] }));
+        assert_eq!(recount_script("whole page", &made), "whole page");
+        let gone = Ok(json!({ "ok": false, "error": "stale_ref" }));
+        assert_eq!(
+            counted_alike(made.clone(), gone).unwrap_err(),
+            "page_changed"
+        );
+        assert_eq!(
+            counted_alike(made, Err("engine_error".into())).unwrap_err(),
+            "engine_error"
+        );
     }
 
     #[test]

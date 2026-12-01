@@ -378,9 +378,10 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             error,
             instance,
         } => super::mods::handle_snapshot(state, request_id, instance, (html, text, error)),
-        ClientMessage::BrowserPages { pages, acts } => {
-            super::browser_agent::handle_pages(state, pages, acts)
-        }
+        ClientMessage::BrowserPages {
+            pages,
+            capabilities,
+        } => super::browser_agent::handle_pages(state, pages, capabilities),
         ClientMessage::BrowserResult {
             request_id,
             ok,
@@ -394,6 +395,55 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
         ClientMessage::AgentConsentRevoke { session_id } => {
             super::agent_consent::handle_revoke(state, session_id)
         }
+        ClientMessage::BrowserNotesList {
+            request_id,
+            workspace_id,
+            page_key,
+        } => super::browser_notes::handle_list(state, request_id, workspace_id, page_key),
+        ClientMessage::BrowserNotesSave {
+            request_id,
+            workspace_id,
+            page_key,
+            id,
+            url,
+            title,
+            element,
+            comment,
+            intent,
+            strokes,
+            picture,
+        } => super::browser_notes::handle_save(
+            state,
+            request_id,
+            workspace_id,
+            super::browser_notes::Save {
+                page_key,
+                id,
+                url,
+                title,
+                element,
+                comment,
+                intent,
+                strokes,
+                picture,
+            },
+        ),
+        ClientMessage::BrowserNotesDelete {
+            request_id,
+            workspace_id,
+            note_ids,
+        } => super::browser_notes::handle_delete(state, request_id, workspace_id, note_ids),
+        ClientMessage::BrowserNotesShare {
+            request_id,
+            workspace_id,
+            note_ids,
+            shared,
+        } => super::browser_notes::handle_share(state, request_id, workspace_id, note_ids, shared),
+        ClientMessage::BrowserNotesPicture {
+            request_id,
+            workspace_id,
+            note_id,
+        } => super::browser_notes::handle_picture(state, request_id, workspace_id, note_id),
         ClientMessage::ModsSet {
             request_id,
             id,

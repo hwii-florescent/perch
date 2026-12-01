@@ -3640,6 +3640,11 @@
           "description": "One row of a bars block: label, bar and value."
         },
         {
+          "name": "chat-ui-bar-fill",
+          "selector": "[data-ui=\"bars\"] > div:not([data-ui-rest]) > span:nth-child(2) > span",
+          "description": "A bar's colored fill, as wide as its value's share of the largest: a fill drawn at another width, or none, moves this box and not the row's."
+        },
+        {
           "name": "chat-run",
           "selector": "[data-testid=\"native-cli-run\"]",
           "description": "A folded run of thinking and tool calls."

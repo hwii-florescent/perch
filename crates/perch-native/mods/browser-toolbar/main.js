@@ -2,7 +2,7 @@
 // `packages/web/src/stock-ui/browser-toolbar`), on the native React runtime: the window draws one copy over each
 // browser page on screen (`browser-toolbar#<page key>`). The page, its address, the dropdown's rows and the keys that
 // walk them are the window's (as the web's `WorkspaceBrowser`): `perch.props()` holds `key`, `native`, `started`,
-// `icon`, the address `value`, its `rows` and the `picked` row, and every action is a window command (`browser.*`,
+// `icon`, the address `value`, its `rows`, the `picked` row and `design` (Design mode, where offered), and every action is a window command (`browser.*`,
 // with the page's `key`). The field keeps what is typed while it has the keyboard, so typing never waits for the
 // window; the window's value comes back when the page moves on its own.
 //
@@ -23,7 +23,7 @@ const BAR = { display: "flex", flexDirection: "column", width: "100%", height: "
 /** Keys the window's address bar answers (the web's `onKeyDown`); any other key types. */
 const BAR_KEYS = new Set(["ArrowDown", "ArrowUp", "Escape", "Enter"]);
 
-function Toolbar({ pageKey, native, started, icon, value, rows, picked }) {
+function Toolbar({ pageKey, native, started, icon, value, rows, picked, design }) {
   const run = (command, args = {}) => runningHost().command(command, { key: pageKey, ...args });
   const [draft, setDraft] = useState(value);
   const editing = useRef(false);
@@ -72,6 +72,7 @@ function Toolbar({ pageKey, native, started, icon, value, rows, picked }) {
     onForward: () => run("browser.forward"),
     onReload: () => run("browser.reload"),
     onOpenExternal: () => run("browser.openExternal"),
+    design: design ? { on: design.on, onToggle: () => run("browser.design") } : undefined,
   });
 }
 
@@ -87,6 +88,7 @@ function props(raw) {
     value: typeof raw.value === "string" ? raw.value : "",
     rows,
     picked: Number.isInteger(raw.picked) ? raw.picked : -1,
+    design: raw.design && typeof raw.design === "object" ? { on: raw.design.on === true } : null,
   };
 }
 

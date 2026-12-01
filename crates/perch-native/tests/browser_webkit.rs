@@ -2,11 +2,12 @@
 //! fixture page through the isolated `perch-agent` world (stable refs, no password value, nothing the page can see,
 //! pictures of the page and of one element, no view for an unshown page), a loopback page loads, its address and
 //! title come back, a cover's still picture arrives, the key monitor takes a window shortcut from
-//! the page and leaves typing to it, a press beside the page takes the keyboard back, and closing the last page
-//! ends its WebContent process. An agent's `fill` and `click` send a form without moving the window's first responder,
-//! and a page an agent opened keeps none of the person's cookies. The fixture's console, requests and PDF are read as agents read them (its error, its
-//! 404 with the token redacted and no headers, the main document's status and a failed load). Prints the helpers'
-//! pids and footprints.
+//! the page and leaves typing to it, Design mode's picker takes every mouse event over the page (which sees none) and
+//! picks the element under a press with its details and picture, a press beside the page takes the keyboard back, and
+//! closing the last page ends its WebContent process. An agent's `fill` and `click` send a form without moving the
+//! window's first responder, and a page an agent opened keeps none of the person's cookies. The fixture's console,
+//! requests and PDF are read as agents read them (its error, its 404 with the token redacted and no headers, the main
+//! document's status and a failed load). Prints the helpers' pids and footprints.
 //!
 //! Starts WebKit, so it runs only with `PERCH_WEBKIT_PROBE=1` (macOS); otherwise it says so and passes. Events are
 //! built in this process and given to the app (`-[NSApplication sendEvent:]`); nothing is posted to the screen.
@@ -33,9 +34,10 @@ mod probe {
     };
     use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send, Encode, Encoding};
+    use perch_native::browser::design::{Picked, Pointer, REQUEST};
     use perch_native::browser::slot::{page_slot, reconcile, Look, Shared};
     use perch_native::browser::view::WryFactory;
-    use perch_native::browser::{keys, Browsers, PageEvent};
+    use perch_native::browser::{keys, Browsers, Frame, PageEvent};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -157,18 +159,21 @@ mod probe {
     const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>\
         <label for=f><span role=button>Choose file</span></label><input id=f type=file hidden>";
 
-    const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key)</script>";
+    const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key);\
+        for (const t of ['mousemove', 'mousedown', 'mouseup', 'click', 'pointermove', 'pointerdown', 'pointerup', 'mouseover'])\
+        addEventListener(t, () => document.title = 'mouse ' + t, true)</script>";
 
-    /// A page that floods its console: one message with a Proxy that counts what reads it (the title says how many
-    /// did), 300 more in one burst, then, 2.5 seconds later, 600 uncaught errors.
+    /// A page that floods its console: one message with a Proxy of an Error whose handler counts every trap looked up
+    /// (the title says how many were, and whether this WebKit has `Error.isError`), a real Error and a DOMException,
+    /// 300 more in one burst, then, 2.5 seconds later, 600 uncaught errors whose
+    /// text is mostly CJK (three bytes a character in UTF-8).
     const FLOOD: &str = "<!doctype html><title>Flood</title><script>\
         let read = 0; const counted = () => { read += 1; };\
-        const watched = new Proxy({ a: 1 }, { get(t, k) { counted(); return t[k]; },\
-          ownKeys(t) { counted(); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor(t, k) { counted(); return Reflect.getOwnPropertyDescriptor(t, k); } });\
-        console.log('watched', watched, new Uint8Array(8000000));\
+        const watched = new Proxy(new Error('inside'), new Proxy({}, { get() { counted(); return undefined; } }));\
+        console.log('watched', watched, new Uint8Array(8000000), new TypeError('typed'), new DOMException('play() failed', 'NotAllowedError'));\
         for (let i = 0; i < 300; i++) console.log('flood ' + i);\
-        for (let i = 0; i < 600; i++) setTimeout(() => { throw new Error('thrown ' + i); }, 2500);\
-        document.title = 'Flood ' + read;</script>";
+        for (let i = 0; i < 600; i++) setTimeout(() => { throw new Error('thrown ' + i + ' ' + '\u{6f22}'.repeat(200)); }, 2500);\
+        document.title = 'Flood ' + read + ' ' + typeof Error.isError;</script>";
 
     /// The agent fixture: a form with secrets (one a textarea's text), an injection, a line that says what the page's
     /// own world sees of Perch's scripts, a frame from another origin (`localhost` is not `127.0.0.1`), and a script
@@ -639,6 +644,20 @@ mod probe {
                             "and the whole page's other-site frame and typed secret fields are counted",
                             pdf["foreign"] == json!(1) && pdf["secrets"] == json!(4) && pdf["closed"] == json!(1) && pdf["url"] == json!(form),
                         );
+                        // A secret field shown after the first count but before the PDF: counted again, and refused.
+                        pages
+                            .borrow_mut()
+                            .command(&key, "f2", "pdf", script(json!({ "verb": "pdf" }), None).as_deref())
+                            .unwrap();
+                        pages
+                            .borrow_mut()
+                            .command(&key, "f2-show", "text", Some("document.getElementById('later').style.display = 'block'; '{}'"))
+                            .unwrap();
+                        let shown = answer(&mut rx, &pages, &exec, "f2").await;
+                        check(
+                            "a PDF whose page shows a new secret field while it is made is refused",
+                            shown.as_ref().err().map(String::as_str) == Some("page_changed"),
+                        );
                         // Actions: `fill` and `click` send a form with the page's own DOM events, and the window's first
                         // responder (the person's keyboard) never moves.
                         let responder = |cx: &mut gpui::AsyncApp| {
@@ -914,7 +933,9 @@ mod probe {
                             pause(100).await;
                         }
                         let title = pages.borrow().meta(&key).title.clone();
-                        check("the hook reads nothing of a logged object (no getter or trap ran)", title == "Flood 0");
+                        check("the hook reads nothing of a logged object (no getter or trap ran)", title.starts_with("Flood 0 "));
+                        // A WebKit without Error.isError names an Error like any object.
+                        let error = if title.ends_with(" function") { "TypeError: typed" } else { "[object]" };
                         // Past the hook's second, so what it dropped has been said.
                         pause(1500).await;
                         let flood = |request: &'static str| {
@@ -927,30 +948,30 @@ mod probe {
                         let read = |value: serde_json::Value| {
                             let entries = value["entries"].as_array().cloned().unwrap_or_default();
                             let dropped = value["dropped"].as_u64().unwrap_or_default() as usize;
-                            let chars: usize = entries.iter().map(|e| e.to_string().len()).sum();
+                            let bytes: usize = entries.iter().map(|e| e.to_string().len()).sum();
                             println!(
-                                "browser_webkit: flood kept {} entries ({chars} characters), dropped {dropped}",
+                                "browser_webkit: flood kept {} entries ({bytes} bytes), dropped {dropped}",
                                 entries.len()
                             );
-                            (entries, dropped, chars)
+                            (entries, dropped, bytes)
                         };
                         let (entries, dropped, _) = read(answer(&mut rx, &pages, &exec, flood("c2")).await.expect("a console"));
                         check(
                             "a burst keeps 100 messages a second, the first naming objects only by kind",
                             entries.len() == 100
                                 && entries.iter().all(|e| e["level"] == "log")
-                                && entries[0]["text"] == "watched [object] [object]",
+                                && entries[0]["text"] == format!("watched [object] [object] {error} NotAllowedError: play() failed").as_str(),
                         );
                         check(
                             "and says how many it dropped once the second ends",
                             dropped == 201,
                         );
                         pause(2500).await;
-                        let (entries, dropped, chars) = read(answer(&mut rx, &pages, &exec, flood("c3")).await.expect("a console"));
+                        let (entries, dropped, bytes) = read(answer(&mut rx, &pages, &exec, flood("c3")).await.expect("a console"));
                         check(
-                            "the ring keeps at most 500 entries and 64 Ki characters, the newest",
+                            "the ring keeps at most 500 entries and 64 KiB, the newest",
                             entries.len() <= 500
-                                && chars <= 64 * 1024
+                                && bytes <= 64 * 1024
                                 && entries.last().is_some_and(|e| e["text"].as_str().is_some_and(|t| t.contains("thrown 599"))),
                         );
                         check(
@@ -1021,16 +1042,35 @@ mod probe {
                     let taken: Rc<RefCell<Vec<Keystroke>>> = Rc::default();
                     let offered: Rc<RefCell<Vec<String>>> = Rc::default();
                     let (seen, asked) = (taken.clone(), offered.clone());
+                    let keyed_at: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
+                    let key_at = keyed_at.clone();
+                    // As the window's: the pages picking and where, and what the picker was given.
+                    let picking: Rc<RefCell<Vec<(String, Frame)>>> = Rc::default();
+                    let pointed: Rc<RefCell<Vec<(keys::Mouse, f64, f64)>>> = Rc::default();
+                    let (over, given) = (picking.clone(), pointed.clone());
                     let monitor = unsafe {
                         keys::install(
                             parent,
-                            Rc::new(move |k: &Keystroke| {
+                            Rc::new(move |k: &Keystroke, at: (f64, f64)| {
                                 asked.borrow_mut().push(k.key.clone());
+                                key_at.borrow_mut().push(at);
                                 let take = k.modifiers.platform && k.key == "t";
                                 if take {
                                     seen.borrow_mut().push(k.clone());
                                 }
                                 take
+                            }),
+                            Rc::new(move |mouse: keys::Mouse, x: f64, y: f64| {
+                                let inside = over.borrow().iter().any(|(_, f)| {
+                                    x >= f64::from(f.x)
+                                        && y >= f64::from(f.y)
+                                        && x < f64::from(f.x + f.width)
+                                        && y < f64::from(f.y + f.height)
+                                });
+                                if inside {
+                                    given.borrow_mut().push((mouse, x, y));
+                                }
+                                inside
                             }),
                         )
                     };
@@ -1057,6 +1097,114 @@ mod probe {
                         "x reaches the page",
                         pages.borrow().meta("page").title == "key x",
                     );
+
+                    // Design mode: the picker takes every mouse event over the page, which sees none of them, and a press
+                    // picks the element under it (the page's input, 8 CSS pixels in) with its details and picture.
+                    check("Design mode starts", pages.borrow_mut().design_toggle("page"));
+                    *picking.borrow_mut() = pages.borrow().picking_frames();
+                    let frame = picking.borrow().first().map(|(_, f)| *f);
+                    check("the picking page is where it was drawn", frame.is_some());
+                    let frame = frame.unwrap_or(Frame { x: 200., y: 0., width: 600., height: 600. });
+                    // A key is given with where its page is, in the picker's coordinates: so the picking keys are
+                    // only the picking page's.
+                    check(
+                        "each key comes with the middle of the page that has the keyboard",
+                        !keyed_at.borrow().is_empty()
+                            && keyed_at.borrow().iter().all(|&(x, y)| {
+                                (x - f64::from(frame.x + frame.width / 2.)).abs() < 1.
+                                    && (y - f64::from(frame.y + frame.height / 2.)).abs() < 1.
+                            }),
+                    );
+                    // A press beside the page is the window's (the picker takes only what is over the page): the
+                    // keyboard comes back, so a press reaching the page would show as the page taking it again.
+                    unsafe { send(press(number, 1, 100., 300.)) };
+                    check(
+                        "a press beside a picking page is the window's",
+                        pointed.borrow().is_empty() && !pages.borrow().page_has_keyboard(),
+                    );
+                    let (x, y) = (f64::from(frame.x) + 20., f64::from(frame.y + frame.height) - 15.);
+                    for kind in [5, 1, 2] {
+                        unsafe { send(press(number, kind, x, y)) };
+                    }
+                    let given: Vec<_> = pointed.borrow().clone();
+                    check(
+                        "the picker is given the move, press and release",
+                        given.iter().map(|(m, _, _)| *m).collect::<Vec<_>>()
+                            == [keys::Mouse::Move, keys::Mouse::Press, keys::Mouse::Other],
+                    );
+                    // AppKit never gave the page the press: unlike the press on the page below, it took no keyboard.
+                    check(
+                        "the page is given none of them",
+                        !pages.borrow().page_has_keyboard(),
+                    );
+                    for (mouse, x, y) in given {
+                        let pointer = match mouse {
+                            keys::Mouse::Move => Pointer::Move(x, y),
+                            keys::Mouse::Press => Pointer::Press(x, y),
+                            keys::Mouse::Other => continue,
+                        };
+                        pages.borrow_mut().design_pointer("page", pointer);
+                    }
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let mut picked: Option<Picked> = None;
+                    while picked.is_none() && Instant::now() < deadline {
+                        while let Ok((key, event)) = rx.try_recv() {
+                            match event {
+                                PageEvent::Answer { request, result } if request.starts_with(REQUEST) => {
+                                    picked = picked.or(pages.borrow_mut().design_answer(&key, &request, result));
+                                }
+                                event => pages.borrow_mut().on_event(&key, event),
+                            }
+                        }
+                        pause(50).await;
+                    }
+                    println!(
+                        "browser_webkit: picked {:?}, picture {:?} chars",
+                        picked.as_ref().map(|p| &p.element["tag"]),
+                        picked.as_ref().and_then(|p| p.picture.as_ref()).map(String::len)
+                    );
+                    check(
+                        "a press picks the input under it",
+                        picked.as_ref().is_some_and(|p| p.element["tag"] == "input"),
+                    );
+                    check(
+                        "the pick has its picture",
+                        picked.as_ref().and_then(|p| p.picture.as_ref()).is_some_and(|png| png.len() > 100),
+                    );
+                    // Cropped to the element's box (at most the window's scale and zoom), not the whole page.
+                    let size = picked.as_ref().and_then(|p| p.picture.as_ref()).and_then(|png| {
+                        use base64::Engine as _;
+                        let bytes = base64::engine::general_purpose::STANDARD.decode(png).ok()?;
+                        let at = |i: usize| Some(u32::from_be_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
+                        Some((at(16)?, at(20)?))
+                    });
+                    let bounds = picked
+                        .as_ref()
+                        .and_then(|p| Some((p.element["box"][2].as_f64()?, p.element["box"][3].as_f64()?)));
+                    println!("browser_webkit: the pick's picture {size:?} for its box {bounds:?}");
+                    check(
+                        "the pick's picture is the element, not the page",
+                        size.zip(bounds).is_some_and(|((w, h), (bw, bh))| {
+                            f64::from(w) <= bw * 3.0 + 2.0 && f64::from(h) <= bh * 3.0 + 2.0
+                        }),
+                    );
+                    check("picking ends with the pick", !pages.borrow().design_picking("page"));
+                    pages.borrow_mut().poll();
+                    pause(500).await;
+                    while let Ok((key, event)) = rx.try_recv() {
+                        pages.borrow_mut().on_event(&key, event);
+                    }
+                    // A hidden window's WebKit dispatches no DOM mouse event even when not picking, so this is the
+                    // page's own view of it, not the proof (the keyboard check above is).
+                    check(
+                        "the page's script saw no mouse event while picking",
+                        pages.borrow().meta("page").title == "key x",
+                    );
+                    pages.borrow_mut().design_off("page");
+                    picking.borrow_mut().clear();
+                    // The pick handed the page the keyboard, applied on the next frame: draw it now, as the app would
+                    // at once, so a later frame does not give it again in the middle of the checks below.
+                    redraw(cx, false);
 
                     // A press beside the page takes the keyboard back; one on the page gives it again.
                     unsafe { send(press(number, 1, 100., 300.)) };

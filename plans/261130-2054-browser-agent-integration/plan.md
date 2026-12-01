@@ -69,6 +69,8 @@ Phase 1 can start once the owner answers unresolved questions 1 and 3. Every oth
 
 ## Decisions this plan needs
 
+**Owner answers, 2026-12-01:** D4 yes, D5 yes, D7 yes; a consent answer needs the signed app (code-signature check now, a Keychain secret after notarization); a non-local picture over a closed shadow root is refused unless the card allows pictures of that site; no consent shortcuts. See DECISIONS 2026-12-01.
+
 **Owner answers, 2026-11-30:** D1 yes, and computer use is in too (its own plan, `plans/261130-2136-computer-use/`);
 D2 yes; D3 yes. All three are recorded in DECISIONS. D4 to D7 are still open. The owner also chose one consent system
 shared with computer use (its plan, question 8): phase 2 builds a shared consent family instead of `browser.consent.*`.
@@ -159,7 +161,7 @@ agent, with Stop, which revokes that run's grants at once.
 | 1 | [Page registry and read verbs](phase-01-page-registry-and-read-verbs.md) | 16h | none | D1, D2 | done (2026-12-01) |
 | 2 | [Consent and action verbs](phase-02-consent-and-action-verbs.md) | 20h | 1 | D5 | done (2026-12-01) |
 | 3 | [Console, network, PDF and Web Inspector](phase-03-console-network-pdf.md) | 10h | 1 | D2 (console hook) | done (2026-12-01) |
-| 4 | [Design mode and notes](phase-04-design-mode-and-notes.md) | 24h | 1 | D1, D3 | pending |
+| 4 | [Design mode and notes](phase-04-design-mode-and-notes.md) | 24h | 1 | D1, D3 | done (2026-12-01) |
 | 5 | [Tauri and web parity](phase-05-tauri-and-web-parity.md) | 12h | 1 to 4 | none | pending |
 | 6 | [Phone visibility](phase-06-phone-visibility.md) | 10h | 2 | D4 | pending |
 | 7 | [Remote hosts](phase-07-remote-hosts.md) | 20h | 2 | question 7 for 7B | pending |

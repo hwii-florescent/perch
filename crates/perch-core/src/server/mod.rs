@@ -89,6 +89,7 @@ mod bot_engine;
 mod bots;
 mod browser_agent;
 mod browser_history;
+mod browser_notes;
 mod browser_suggest;
 mod context_bridge;
 mod crew;
@@ -643,6 +644,7 @@ pub async fn run(
         .or_else(|| crate::db::default_db_path().parent().map(Path::to_path_buf))
         .unwrap_or_default();
     db.set_bots_root(memory_root.join("bots"));
+    db.set_browser_notes_root(browser_notes::pictures_dir_of(&memory_root));
     let state = AppState {
         db,
         secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),
@@ -1092,6 +1094,10 @@ pub async fn run(
         .route(
             &format!("{base_path}agent/browser"),
             post(agent::browser).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/browser/notes"),
+            post(agent::browser_notes).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             &format!("{base_path}agent/terminal/read"),
@@ -3027,6 +3033,8 @@ fn foundation_capabilities() -> Vec<String> {
         // `perch browser console`, `network` and `pdf`, riding `browser.command`.
         crate::browser_agent::capture::CAPABILITY,
         crate::agent_consent::CAPABILITY,
+        crate::browser_notes::CAPABILITY,
+        crate::browser_notes::BRIDGE_CAPABILITY,
         "instructions.v1",
         "memory.v1",
         "memory.off.v1",

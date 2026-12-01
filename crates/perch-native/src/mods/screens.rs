@@ -14,7 +14,8 @@
 //!   `terminal-search` (`terminal-search#<tab id>`, while its find is open) and `phone-size`
 //!   (`phone-size#<tab id>`, while a phone holds its size and this window may take it back), and
 //!   `files`: the explorer in the drawer's Files tab (`files#drawer`) and a file's editor in each
-//!   file tab's pane (`files#<tab id>`);
+//!   file tab's pane (`files#<tab id>`), and `browser-notes` (`browser-notes#<page key>`, Design mode's tray beside a
+//!   page);
 //! - floating, opened by the window over the whole of it, as the web's take the whole page:
 //!   `navigator`, `pane-menu`, `tab-menu`, `confirm`, `dialog`, `new-session`, `session-split`,
 //!   `keybind-help`, `launcher`, `instructions`, `memory`, `context-bridge` and `terminal-decisions` (modal), `toast` and `tab-drag`
@@ -227,6 +228,13 @@ pub const SCREENS: &[Screen] = &[
         place: Place::InFlow,
         width: 0.,
         height: 43.,
+    },
+    // Design mode's notes tray beside its page (`browser-notes#<page key>`).
+    Screen {
+        id: "browser-notes",
+        place: Place::InFlow,
+        width: 300.,
+        height: 0.,
     },
     // A lead's Pending decisions chip under its terminal (`terminal-suggestions#<tab id>`, while a task waits).
     Screen {

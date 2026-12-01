@@ -2,6 +2,7 @@
 //! `Markdown` draws each block with the web's `PerchUi` and the Markdown around it in the window's engine.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { marked } from "marked";
 import { uiSegments } from "../markdown.mjs";
 import { querySelectorAll } from "../selector.mjs";
 import { loadSidebar, stubHostModules, tree } from "./support.mjs";
@@ -84,7 +85,122 @@ test("each run carries the message's link definitions, so a link before a block 
   assert.deepEqual(kinds(open), ["markdown", "ui", "markdown"]);
   assert.equal(open[2].refs, undefined);
   const inline = uiSegments(`Text line\n[d]: https://x\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\nSee [d].`);
+  // Right after a comment, which ends a raw HTML block.
+  assert.equal(uiSegments(`See [d].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n<!-- c -->\n[d]: https://x`)[0].refs, "\n\n[d]: https://x");
   assert.equal(inline[2].refs, undefined);
+});
+
+test("a definition right after a block's closing fence, or after a heading, is carried to the run before it", () => {
+  // `marked` reads a definition that starts right after a fence or a heading, with no blank line, as the web does.
+  const afterFence = uiSegments(`See [docs].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n[docs]: https://example.com`);
+  assert.deepEqual(kinds(afterFence), ["markdown", "ui", "markdown"]);
+  assert.equal(afterFence[0].refs, "\n\n[docs]: https://example.com");
+  const afterHeading = uiSegments(`See [docs].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\n# Links\n[docs]: https://example.com`);
+  assert.equal(afterHeading[0].refs, "\n\n[docs]: https://example.com");
+  // After a paragraph's line it is that paragraph's text.
+  assert.equal(uiSegments(`See [docs].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\nText\n[docs]: https://example.com`)[0].refs, undefined);
+});
+
+test("an unclosed fence in a list item ends with the item, so a top-level block after it is lifted", () => {
+  const block = `\`\`\`perch-ui\n${callout}\n\`\`\``;
+  for (const list of [
+    "1. Steps:\n   \`\`\`text\n   foo\n\n", // a blank line, then the block
+    "- a\n  \`\`\`text\n  foo\n", // the block's fence right after the code
+    "1. a\n   \`\`\`text\n   foo\nbar\n", // a line the item takes lazily, into its code
+    "- a\n   \`\`\`text\n   foo\n  \`\`\`\n", // closed by a fence less indented than its opening, still in the item
+  ]) {
+    const segments = uiSegments(list + block);
+    assert.deepEqual(kinds(segments), ["markdown", "ui"], list);
+    assert.equal(segments[0].text, list.slice(0, -1));
+  }
+  // A fence indented at the top level, with no list, holds a less indented line as its code, as in CommonMark.
+  const top = `  \`\`\`text\n${block}`;
+  assert.deepEqual(kinds(uiSegments(top)), ["markdown"]);
+  // After a blank line in the item, a less indented line ends it: a definition there is the message's.
+  const after = uiSegments(`See [d].\n\n${block}\n\n1. a\n\n   \`\`\`text\n   foo\n\n[d]: https://x`);
+  assert.equal(after[0].refs, "\n\n[d]: https://x");
+});
+
+test("lifts exactly the top-level perch-ui code blocks the web's marked finds", () => {
+  const block = `\`\`\`perch-ui\n${callout}\n\`\`\``;
+  const messages = [
+    `Intro\n\n${block}\n\nOutro`,
+    `1. Steps:\n   \`\`\`text\n   foo\n\n${block}`,
+    `- a\n  \`\`\`text\n  foo\n${block}`,
+    `1. a\n   \`\`\`text\n   foo\nbar\n${block}`,
+    `- a\n   \`\`\`text\n   foo\n  \`\`\`\n${block}`,
+    `1. a\n\n   \`\`\`text\n   foo\n\nbar\n\n${block}`,
+    `- a\n  - b\n    \`\`\`text\n    foo\n${block}`,
+    `  \`\`\`text\n${block}`,
+    `1. a\n   ${block.replaceAll("\n", "\n   ")}\n\n${block}`,
+    `\`\`\`\`md\n${block}\n\`\`\`\`\n\n${block}`,
+    `~~~text\n\`\`\`\n~~~\n${block}`,
+    // A marker that cannot start a list after a paragraph line, so the fence under it is the paragraph's.
+    `I like\n2. this\n   \`\`\`text\n   foo\n${block}`,
+    `Text\n-\n  \`\`\`text\n  x\n${block}`,
+    // A less indented code line starting with "<" that is no HTML, and one starting with "#" or after a rule.
+    `1. a\n   \`\`\`text\n   foo\n<= 5 ms\n   \`\`\`\n${block}`,
+    `1. a\n   \`\`\`text\n   foo\n<3\n   \`\`\`\n${block}`,
+    `1. Build:\n   \`\`\`c\n   int x;\n#include <stdio.h>\n   \`\`\`\n${block}`,
+    `1. a\n   \`\`\`text\n   ---\nbar\n   \`\`\`\n${block}`,
+    // Raw HTML: a block runs to a blank line, holding what looks like a list or a fence; a tag in a paragraph does not.
+    `<div>\n- a\n  \`\`\`text\n  x\n</div>\n${block}`,
+    `<div>\n${block}\n</div>\n\n${block}`,
+    `Para\n<div>\n${block}`,
+    `<b>bold</b> text\n${block}`,
+    `<!-- note -->\n${block}`,
+    // An HTML start indented after a paragraph line, or one the next line makes a setext heading, is the paragraph's.
+    `Title\n  <div>\n${block}`,
+    ` Title\n <!-- x\n${block}`,
+    `text\n<!--\n---\n${block}`,
+    `Title\n<summary>x</summary>\n---\n${block}`,
+    // A quote less indented than an item ends it; an empty item ends at a less indented line or a blank line after it.
+    `- a\n> q\n\n   ~~~\n${block}`,
+    `  - b\n> q\n<span>\n${block}`,
+    `-\nTitle\n   \`\`\`text\n${block}`,
+    `1.\ntext\n   ~~~\n${block}`,
+    `-\n\n  \`\`\`\n-\n1) x\n${block}`,
+    // The line after a raw HTML block's closing line starts a block.
+    `<pre>\nx\n</pre>\n2. a\n   \`\`\`text\n   foo\n${block}`,
+    `<!-- c -->\n2. a\n   \`\`\`text\n   foo\n${block}`,
+    // Only a lowercase tag ends a paragraph; a tab after a marker; a list after indented code or a declaration.
+    `text\n<Div>\n${block}`,
+    `text\n</DIV>\n${block}`,
+    `-\ttab\n</div>\n${block}`,
+    `    foo\n2. b\n</div>\n${block}`,
+    `    foo\n2. b\n   \`\`\`text\n   x\n${block}`,
+    `<!DOCTYPE html>\n10. ten\n</div>\n${block}`,
+    // Processing instructions, declarations and CDATA run to their ends.
+    `<?php\n- a\n   \`\`\`text\n${block}`,
+    `<![CDATA[\n<summary>x</summary>\n]]>\n${block}`,
+  ];
+  for (const text of messages) {
+    const web = marked.lexer(text).filter((t) => t.type === "code" && t.lang === "perch-ui").length;
+    assert.equal(uiSegments(text).filter((s) => s.kind === "ui").length, web, text);
+  }
+});
+
+test("on random messages of tricky lines, lifts the blocks marked finds, but for a rare few", () => {
+  // Lists, indented and unclosed fences, raw HTML, headings and rules, mixed at random: main's scanner disagreed with
+  // marked on about a fifth of these messages; this one on under 1% (a setext heading, an empty item, a quote in an item).
+  const block = `\`\`\`perch-ui\n${callout}\n\`\`\``;
+  const pool = ["", "", "text", "- a", "1. a", "2. b", "-", "  \`\`\`text", "   \`\`\`text", "\`\`\`", "  \`\`\`", "\`\`\`js", block, block,
+    "<div>", "</div>", "<b>x</b> y", "<!-- c -->", "<pre>", "</pre>", "# H", "#x", "---", "   foo", "  - b", "<= 5", "[d]: https://x",
+    "    code", "> q", "~~~", "   ~~~", "<span>", "</span>", "<!--", "-->", "<p>", "<preview>", "* * *", "1) x", "+ y", " 1. d",
+    "Title", "1.", "- ", "  <div>", " <!-- x", "===", "> \`\`\`text", "<summary>x</summary>", "</script>",
+    "<Div>", "</DIV>", "<P>", "-\ttab", "10. ten", "<!DOCTYPE html>", "<?php", "?>", "<![CDATA[", "]]>"];
+  let seed = 2463534242;
+  const random = (n) => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; };
+  let checked = 0;
+  const differ = [];
+  while (checked < 2000) {
+    const text = Array.from({ length: 2 + random(7) }, () => pool[random(pool.length)]).join("\n");
+    if (!text.includes("perch-ui")) continue;
+    checked += 1;
+    const web = marked.lexer(text).filter((t) => t.type === "code" && t.lang === "perch-ui").length;
+    if (uiSegments(text).filter((s) => s.kind === "ui").length !== web) differ.push(text);
+  }
+  assert.ok(differ.length <= checked / 100, `${differ.length} of ${checked} differ, the first: ${JSON.stringify(differ[0])}`);
 });
 
 test("a message lifts at most MAX_UI_FENCES blocks; a later fence stays the code it is", () => {

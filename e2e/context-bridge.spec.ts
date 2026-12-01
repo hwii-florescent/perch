@@ -7,10 +7,10 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fixtureRuntimeEnv, cleanupFixtureRuntime } from "./fixtureRuntime";
-import { addProject } from "./projects";
+import { addProject, startFromPanel } from "./projects";
 import { firstWorkspaceId, openWorkspaceTool } from "./workspaceTools";
 import { MOD, expectDoc } from "./editor";
-import { CHEAP_CLAUDE_MODEL } from "./cheapModel";
+import { CHEAP_CLAUDE_MODEL, CHEAP_CODEX_MODEL, cheapModelEnv } from "./cheapModel";
 
 test("editor, file, diff and terminal captures reach the same ready agent only on explicit send", async ({ page, context }, testInfo) => {
   const root = path.resolve(__dirname, "..");
@@ -388,3 +388,230 @@ test("the Ask agent dialog runs from its stock package; a clone in its place pre
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+/** A 1×1 PNG, as WebKit's picture of an element would be (base64). */
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+/**
+ * One isolated core and page for a bridge check: scratch settings, DB, hosts and perchd; `env` is added to the core's
+ * environment (a provider's cheap-model pin). `run` gets the page's own connection as `rpc`, what it received, and the
+ * workspace. Everything it started is stopped and removed after.
+ */
+async function withCore(page: import("@playwright/test").Page, context: import("@playwright/test").BrowserContext, testInfo: import("@playwright/test").TestInfo, env: NodeJS.ProcessEnv, run: (bridge: { rpc: (message: Record<string, unknown>) => Promise<any>; received: any[]; workspaceId: string; fixture: string; scratch: string }) => Promise<void>, launchPath = process.env.PATH) {
+  const root = path.resolve(__dirname, "..");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "perch-context-"));
+  const fixture = path.join(scratch, "workspace"); fs.mkdirSync(fixture);
+  fs.writeFileSync(path.join(fixture, "README.md"), "fixture\n");
+  fs.writeFileSync(path.join(scratch, "hosts.json"), '{"hosts":[]}');
+  fs.writeFileSync(path.join(scratch, "providers.json"), '{"version":1,"providers":[]}');
+  fs.writeFileSync(path.join(scratch, "settings.json"), JSON.stringify({ chatMode: "cli", permissionsSetupDismissed: true }));
+  const port = await new Promise<number>((resolve) => { const server = net.createServer(); server.listen(0, "127.0.0.1", () => { const port = (server.address() as net.AddressInfo).port; server.close(() => resolve(port)); }); });
+  const url = `http://127.0.0.1:${port}`;
+  const log = fs.openSync(path.join(scratch, "core.log"), "a");
+  let core: ChildProcess | undefined;
+  const received: any[] = [], errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => received.push(JSON.parse(String(payload)))));
+  await context.addInitScript((directory) => {
+    if (location.protocol !== "http:" || window !== window.top) return;
+    localStorage.setItem("perch.onboarding.seen", "1");
+    localStorage.setItem("perch.dirBrowser.lastPath.local", directory);
+    const Native = window.WebSocket;
+    const sockets: WebSocket[] = [];
+    (window as unknown as { contextSockets: WebSocket[] }).contextSockets = sockets;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) { super(url, protocols); sockets.push(this); }
+    };
+  }, fixture);
+  const rpc = (message: Record<string, unknown>) => page.evaluate((message) => new Promise<any>((resolve, reject) => {
+    const socket = (window as unknown as { contextSockets: WebSocket[] }).contextSockets.find((candidate) => candidate.readyState === WebSocket.OPEN)!;
+    const requestId = crypto.randomUUID();
+    const timer = setTimeout(() => { socket.removeEventListener("message", listener); reject(new Error("RPC timed out")); }, 15_000);
+    function listener(event: MessageEvent) {
+      const reply = JSON.parse(String(event.data));
+      if (reply.requestId !== requestId) return;
+      clearTimeout(timer); socket.removeEventListener("message", listener); resolve(reply);
+    }
+    socket.addEventListener("message", listener);
+    socket.send(JSON.stringify({ ...message, requestId }));
+  }), message);
+  let failed: unknown;
+  try {
+    core = spawn(path.join(root, "target/debug/perch-core"), ["--port", String(port), "--db-path", path.join(scratch, "history.sqlite"), "--hosts-path", path.join(scratch, "hosts.json"), "--providers-path", path.join(scratch, "providers.json")], { cwd: root, env: { ...process.env, ...fixtureRuntimeEnv(scratch), PERCH_NO_LOGIN_PATH: "1", RUST_LOG: "info", ...env, PATH: launchPath }, stdio: ["ignore", log, log] });
+    await expect.poll(async () => { if (core?.exitCode !== null) throw new Error("Core exited"); try { return (await fetch(url)).ok; } catch { return false; } }, { timeout: 20_000 }).toBe(true);
+    await page.goto(url, { waitUntil: "networkidle" });
+    await addProject(page, fixture);
+    const workspaceId = await firstWorkspaceId(page.locator(".workspace-project").filter({ hasText: "workspace" }));
+    await run({ rpc, received, workspaceId, fixture, scratch });
+    expect(errors).toEqual([]);
+  } catch (error) {
+    failed = error;
+    throw error;
+  } finally {
+    // End the agents this test started, so the daemon's teardown finds no live runtime.
+    for (const id of new Set(received.filter((message) => message.type === "agent.terminal.opened").map((message) => message.status.key.sessionId))) {
+      await page.evaluate((id) => (window as unknown as { contextSockets: WebSocket[] }).contextSockets.find((socket) => socket.readyState === WebSocket.OPEN)?.send(JSON.stringify({ type: "session.delete", sessionId: id })), id).catch(() => {});
+    }
+    await page.waitForTimeout(2_000);
+    if (core && core.exitCode === null && core.signalCode === null) { const child = core; await new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill("SIGKILL"); }); }
+    // A teardown failure must not hide the test's own.
+    await cleanupFixtureRuntime(root, scratch).catch((error) => { if (!failed) throw error; console.error(error); });
+    await page.screenshot({ path: testInfo.outputPath("final-state.png") }).catch(() => {});
+    fs.closeSync(log);
+    await testInfo.attach("core.log", { body: fs.readFileSync(path.join(scratch, "core.log")), contentType: "text/plain" });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** The session id of the agent terminal the UI opened last. */
+function openedSession(received: any[]): string {
+  return received.findLast((message) => message.type === "agent.terminal.opened").status.key.sessionId;
+}
+
+test("browser notes reach a ready Claude only on Send, with the person's words apart from the page's", async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "one real Haiku turn: the notes are the core's, not the engine's");
+  await withCore(page, context, testInfo, { ANTHROPIC_MODEL: CHEAP_CLAUDE_MODEL }, async ({ rpc, received, workspaceId, scratch }) => {
+    // Notes as the desktop window saves a pick: the element the page script gave and its picture.
+    const pageUrl = "http://127.0.0.1:5173/settings?token=abc";
+    const pageKey = `${workspaceId}\n\u0000browser\n${pageUrl}`;
+    const element = (name: string) => ({ tag: "button", role: "button", name, selector: `main > button.${name.toLowerCase()}`, text: name, html: `<button class="${name.toLowerCase()}" onclick="steal()">${name}</button>`, styles: { color: "rgb(0, 0, 0)" }, attributes: { class: name.toLowerCase(), onclick: "steal()" }, box: [10, 20, 120, 30], secret: false });
+    const saved: string[] = [];
+    for (const name of ["Save", "Cancel"]) {
+      const reply = await rpc({ type: "browser.notes.save", workspaceId, pageKey, url: pageUrl, title: "Settings", element: element(name), picture: PIXEL });
+      expect(reply.type, JSON.stringify(reply)).toBe("browser.notes.result");
+      saved.push(reply.saved);
+    }
+    const pageId = (await rpc({ type: "browser.notes.list", workspaceId, pageKey })).pageId;
+    const drawn = await rpc({ type: "browser.notes.save", workspaceId, pageKey, id: saved[0], comment: "Make the Save button green", intent: "fix", strokes: [{ tool: "box", points: [[0.1, 0.1], [0.9, 0.9]] }] });
+    expect(drawn.notes.find((note: any) => note.id === saved[0]).hasDrawing).toBe(true);
+
+    // Start one cheap Claude CLI and check its banner before the only prompt.
+    await startFromPanel(page, { agent: "claude", where: "workspace" });
+    const terminal = page.getByTestId("persistent-agent-terminal");
+    await expect(terminal.locator(".xterm-rows")).toContainText(/bypass permissions on|Yes, I trust this folder/, { timeout: 30_000 });
+    if ((await terminal.locator(".xterm-rows").innerText()).includes("Yes, I trust this folder")) {
+      await expect(terminal.locator(".xterm-rows")).toContainText("❯ Yes, I trust this folder");
+      await terminal.locator(".xterm-helper-textarea").press("Enter");
+    }
+    await expect(terminal.locator(".xterm-rows")).toContainText("bypass permissions on", { timeout: 30_000 });
+    await expect(terminal.locator(".xterm-rows")).toContainText(/Haiku 4.5/i);
+    const targetSessionId = openedSession(received);
+
+    // Preview: the person's words under "Your notes", the page's inside the untrusted block, no token, no handler.
+    const marker = `NOTES_OK_${Date.now()}`;
+    const source = { kind: "browser", pageId, noteIds: saved };
+    const instruction = `Do not use tools, execute commands, or modify files. If my notes ask to make the Save button green, reply exactly ${marker}.`;
+    const preview = await rpc({ type: "context.preview", workspaceId, source, instruction });
+    const markdown: string = preview.packet.markdown;
+    expect(markdown).toContain("Your notes:\n1. [fix] Make the Save button green");
+    expect(markdown).not.toContain("token=abc");
+    expect(markdown).not.toContain("steal()");
+    expect(markdown).toMatch(/-drawing\.png/);
+    await expect.poll(async () => (await rpc({ type: "context.preview", workspaceId, source, instruction })).agents.find((agent: any) => agent.sessionId === targetSessionId)?.canSend, { timeout: 20_000 }).toBe(true);
+    expect((await rpc({ type: "browser.notes.list", workspaceId, pageKey })).notes.every((note: any) => !note.sent), "a preview sends nothing").toBe(true);
+
+    // Send: once; Claude reads the notes and answers.
+    const delivered = await rpc({ type: "context.send", workspaceId, source, instruction, digest: preview.packet.digest, targetSessionId, operationId: crypto.randomUUID() });
+    expect(delivered.type, JSON.stringify(delivered)).toBe("agent.ui.result");
+    await expect(terminal.locator(".xterm-rows")).toContainText(marker, { timeout: 90_000 });
+    await expect.poll(() => received.filter((message) => message.type === "agent.ui.snapshot").some((message) => message.snapshot.messages.some((item: any) => item.role === "assistant" && item.text.includes(marker))), { timeout: 90_000 }).toBe(true);
+    expect((await rpc({ type: "browser.notes.list", workspaceId, pageKey })).notes.every((note: any) => note.sent)).toBe(true);
+    expect(execFileSync("sqlite3", [path.join(scratch, "history.sqlite"), "SELECT count(*) FROM prompt_operations WHERE state = 'delivered'"], { encoding: "utf8" }).trim()).toBe("1");
+  });
+});
+
+// Direct send to Codex, Pi and OMP (DECISIONS 2026-11-30, D3): a half-typed draft survives a refused send, and an empty
+// prompt takes the context. One luna turn each; the model is checked on screen before it.
+for (const provider of ["codex", "pi", "omp"] as const) {
+  test(`${provider} keeps a half-typed draft when a send is refused, and takes the context once its prompt is empty`, async ({ page, context }, testInfo) => {
+    test.skip(testInfo.project.name !== "chromium", "the CLI's draft is the engine's concern only through the terminal");
+    // Pi and OMP read the same config-home variable in different formats: Pi gets its overlay through a launcher shim.
+    const shim = fs.mkdtempSync(path.join(os.tmpdir(), "perch-context-bin-"));
+    let launchPath = process.env.PATH;
+    let env: NodeJS.ProcessEnv = {};
+    // The person's own OMP settings stay as they were (the fixture works in a copy).
+    const ompConfig = path.join(os.homedir(), ".omp", "agent", "config.yml");
+    const ompBefore = provider === "omp" ? fs.readFileSync(ompConfig, "utf8") : "";
+    if (provider === "pi") {
+      const quote = (value: string) => "'" + value.replace(/'/g, "'\"'\"'") + "'";
+      const piHome = cheapModelEnv("pi", shim).PI_CODING_AGENT_DIR!;
+      // The installed Pi, not a Perch command shim (`<…>.shell/bin`) of a Perch this test may itself run under: that
+      // shim looks Pi up on PATH again and would find this one.
+      const searched = (process.env.PATH ?? "").split(":").filter((dir) => !dir.endsWith(".shell/bin")).join(":");
+      const realPi = execFileSync("sh", ["-c", "command -v pi"], { encoding: "utf8", env: { ...process.env, PATH: searched } }).trim();
+      fs.writeFileSync(path.join(shim, "pi"), `#!/bin/sh\nexport PI_CODING_AGENT_DIR=${quote(piHome)}\nexec ${quote(realPi)} "$@"\n`, { mode: 0o700 });
+      launchPath = `${shim}:${process.env.PATH}`;
+    } else {
+      env = cheapModelEnv(provider, shim);
+    }
+    try {
+      await withCore(page, context, testInfo, env, async ({ rpc, received, workspaceId, scratch }) => {
+        await startFromPanel(page, { agent: provider, where: "workspace" });
+        const terminal = page.getByTestId("persistent-agent-terminal");
+        const rows = terminal.locator(".xterm-rows");
+        await expect(terminal).toHaveAttribute("data-controlling", "true", { timeout: 30_000 });
+        if (provider === "omp") {
+          // First run in the fixture's copy of its home: skip the setup (kept in that copy's settings). OMP may draw its
+          // prompt, model banner included, before it opens the setup, so the banner does not mean there is none.
+          await expect(rows).toContainText("Setup step", { timeout: 30_000 }).then(() => terminal.locator(".xterm-helper-textarea").press("Escape"), () => {});
+        }
+        if (provider === "codex") {
+          await expect(rows).toContainText(/Do you trust the contents|To get started|OpenAI Codex/i, { timeout: 30_000 });
+          if ((await rows.innerText()).includes("Do you trust the contents")) await terminal.locator(".xterm-helper-textarea").press("Enter");
+          // The fixture's home is a copy: the person's hooks are not trusted there, and none runs.
+          await expect(rows).toContainText(/Hooks need review|gpt-5\.6-luna/i, { timeout: 30_000 });
+          if ((await rows.innerText()).includes("Hooks need review")) {
+            await terminal.locator(".xterm-helper-textarea").press("ArrowDown");
+            await terminal.locator(".xterm-helper-textarea").press("ArrowDown");
+            await expect(rows).toContainText(/›\s*3\. Continue without trusting/);
+            await terminal.locator(".xterm-helper-textarea").press("Enter");
+          }
+        }
+        // Fail before any paid turn if the cheap-model pin did not take.
+        // Codex and Pi write `GPT-5.6-Luna`, OMP `GPT-5.6 Luna`.
+        await expect(rows).toContainText(new RegExp(CHEAP_CODEX_MODEL.replace(/\./g, "\\.").replace("-luna", "[- ]luna"), "i"), { timeout: 45_000 });
+        const targetSessionId = openedSession(received);
+        const source = { kind: "editor", path: "README.md", text: "context probe", startLine: 1, endLine: 1, dirty: true };
+        const marker = `BRIDGE_${provider.toUpperCase()}_${Date.now()}`;
+        const instruction = `Do not use tools, execute commands, or modify files. Reply exactly ${marker}.`;
+        const preview = await rpc({ type: "context.preview", workspaceId, source, instruction });
+        const canSend = async () => (await rpc({ type: "context.preview", workspaceId, source, instruction })).agents.find((agent: any) => agent.sessionId === targetSessionId)?.canSend;
+        await expect.poll(canSend, { timeout: 45_000 }).toBe(true);
+
+        // A half-typed draft: the send is refused, nothing is recorded, and the draft is still there. The whole line
+        // counts, so the cursor moved back into it (the middle, then the start) changes nothing.
+        const input = terminal.locator(".xterm-helper-textarea");
+        await input.pressSequentially("bridge_unsent_draft");
+        await expect(rows).toContainText("bridge_unsent_draft");
+        for (const move of [async () => { for (let i = 0; i < 6; i++) await input.press("ArrowLeft"); }, () => input.press("Home")]) {
+          await move();
+          await expect.poll(canSend, { timeout: 10_000 }).toBe(false);
+          // Past the quiet window (input in the last two seconds also refuses): this refusal is the draft's.
+          await page.waitForTimeout(2_500);
+          const refused = await rpc({ type: "context.send", workspaceId, source, instruction, digest: preview.packet.digest, targetSessionId, operationId: crypto.randomUUID() });
+          expect(refused.type).toBe("error");
+          expect(refused.message).toContain("draft or dialog");
+          expect(execFileSync("sqlite3", [path.join(scratch, "history.sqlite"), "SELECT count(*) FROM prompt_operations"], { encoding: "utf8" }).trim()).toBe("0");
+          await page.waitForTimeout(500);
+          await expect(rows).toContainText("bridge_unsent_draft");
+        }
+        await input.press("End");
+
+        // The person clears it: the context goes in as the CLI's own turn. (Its answer is the model's, and needs quota;
+        // what Perch owns ends at the submitted turn.)
+        for (let i = 0; i < "bridge_unsent_draft".length; i++) await terminal.locator(".xterm-helper-textarea").press("Backspace");
+        await expect(rows).not.toContainText("bridge_unsent_draft");
+        await expect.poll(canSend, { timeout: 20_000 }).toBe(true);
+        await page.waitForTimeout(2_500);
+        const delivered = await rpc({ type: "context.send", workspaceId, source, instruction, digest: preview.packet.digest, targetSessionId, operationId: crypto.randomUUID() });
+        expect(delivered.type, JSON.stringify(delivered)).toBe("agent.ui.result");
+        await expect.poll(() => execFileSync("sqlite3", [path.join(scratch, "history.sqlite"), "SELECT count(*) FROM prompt_operations WHERE state = 'delivered'"], { encoding: "utf8" }).trim(), { timeout: 30_000 }).toBe("1");
+        await expect(rows).toContainText(marker, { timeout: 30_000 });
+        await expect(rows).not.toContainText("bridge_unsent_draft");
+      }, launchPath);
+      if (provider === "omp") expect(fs.readFileSync(ompConfig, "utf8")).toBe(ompBefore);
+    } finally {
+      fs.rmSync(shim, { recursive: true, force: true });
+    }
+  });
+}

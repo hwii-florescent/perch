@@ -7,6 +7,39 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-01 — Consent, pictures, diagrams and math, HTML visuals, the phone and everyday browsing (owner)
+
+The owner approved every recommendation in the lead's 2026-12-01 summary.
+
+- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process on
+  the other end of a connection before it accepts an answer (Allow, Not now, Stop); the token in `core.json` alone
+  is not enough. After notarization, a per-launch secret in the login Keychain that only Perch can read is added on
+  top. Same-user processes are not a boundary Perch can fully enforce, but no agent answers a card with a file it can
+  read or a command it can run.
+- **No keyboard shortcuts for consent cards.** The card's own buttons, and the person's own key for Stop, answer it.
+- **The browser consent card and the agent bar are host-owned** (the browser plan's D5): the same card computer use
+  shows, never a stock screen a mod can clone.
+- **Pictures of pages Perch cannot fully check.** A picture or PDF of a page that is not local, with a part Perch's
+  script cannot look inside (a closed shadow root), is refused by default. The consent card can allow pictures of
+  that one site anyway, saying that Perch cannot check everything on it. Local pages are unchanged.
+- **The phone** (the browser plan's D4) gets a read-only "browsing" card (which agent uses which page, with its
+  latest picture), and can answer consent cards. Browser tabs stay off the phone (2026-11-18 holds).
+- **Everyday browsing** (D7): popups, load failures, find and zoom, and downloads are built in the browser plan's
+  phase 8. The passkey phases stay in their own plan.
+- **Diagrams and math are built into perch-core.** Mermaid diagrams and display math (`$$…$$` and fenced `math`)
+  are turned into safe, path-only pictures by the core (merman, latex-rust and a usvg rewrite, as the 2026-11-30
+  spike measured), so every client draws them the same way. This adds about 19 MB to perch-core. Diagram labels use one
+  pinned OFL font. Inline `$…$` math waits.
+- **GPUI's SVG drawing reads no local file.** A `PERCH:` patch to `vendor/gpui-pre` makes GPUI's own SVG renderer
+  (mod icons, text views) refuse file and remote references, as `files::media::sealed_svg` already does.
+- **HTML visuals** (the visuals plan's phase 3, amending 2026-11-15 and 2026-11-28): an agent's HTML page shows as a
+  card in its chat, and Open shows it beside the chat (a WebKit view on native, released when it closes; a sandboxed
+  iframe on the web and the phone). The page has no network at all: Perch ships the chart, diagram and math libraries
+  it may use. Its own scripts may run, only inside an opaque-origin sandbox with no network and no access to Perch,
+  files or logins; scripts only, no forms or popups.
+- **Unchanged.** Program-written HTML opened from a terminal link still opens as a file, not a browser tab
+  (2026-11-28). Browser panes keep the person's own storage; agent-opened pages keep their own.
+
 ## 2026-11-30 — A project's worktree setup command runs in a Run terminal; agents' checkouts need a per-Project switch (owner)
 
 - **The command is the person's.** A project's setup command is written in the worktree menu's "Setup command…" view

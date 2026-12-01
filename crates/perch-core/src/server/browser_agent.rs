@@ -3,7 +3,8 @@
 //!
 //! A window sends `browser.pages` whole on every change; the core keeps them under that connection and forgets them
 //! when it closes. An agent's command goes to exactly one connection: the one showing the page on screen, else the one
-//! that showed it most recently. It is answered through a oneshot channel (agents run several verbs in a row, so no
+//! that showed it most recently; `console`, `network` and `pdf` only to a window that said it records pages
+//! (`browser.capture.v1` in its `browser.pages`), else to none. It is answered through a oneshot channel (agents run several verbs in a row, so no
 //! polling), and after `COMMAND_TIMEOUT` it is `unconfirmed` and never sent again: unknown is not success. An agent
 //! sees only its own workspace's pages, and reads or acts on one only with the person's consent (`agent_consent`).
 //!
@@ -46,8 +47,11 @@ struct Page {
 struct Window {
     out: Outbox,
     pages: Vec<Page>,
-    /// The window carries out agents' actions with their safeguards (`browser.pages` `acts`); an older one only reads.
+    /// The window carries out agents' actions with their safeguards (`browser.act.v1`); an older one only reads.
     acts: bool,
+    /// The window records its pages' console and requests and makes PDFs (`browser.capture.v1`); an older one
+    /// is sent none of those commands.
+    capture: bool,
 }
 
 struct Waiting {
@@ -135,15 +139,30 @@ fn acceptable(report: &BrowserPageReport) -> bool {
 }
 
 impl Registry {
-    /// `window`'s pages are now `pages`.
+    /// `window`'s pages are now `pages`, from a window that records them and acts.
     #[cfg(test)]
     fn report(&self, window: &str, out: &Outbox, pages: Vec<BrowserPageReport>) {
-        self.report_window(window, out, pages, true);
+        self.report_from(
+            window,
+            out,
+            pages,
+            &[
+                rules::capture::CAPABILITY.to_string(),
+                rules::ACT_CAPABILITY.to_string(),
+            ],
+        );
     }
 
-    /// A window's pages. A window that acts and reports for the first time is told of the pages agents opened, so a
-    /// tab it shows later starts at the agent's address.
-    fn report_window(&self, window: &str, out: &Outbox, pages: Vec<BrowserPageReport>, acts: bool) {
+    /// `window`'s pages are now `pages`; `capabilities` say what it does beyond reading them. A window that acts
+    /// and reports for the first time is told of the pages agents opened, so a tab it shows later starts at the
+    /// agent's address.
+    fn report_from(
+        &self,
+        window: &str,
+        out: &Outbox,
+        pages: Vec<BrowserPageReport>,
+        capabilities: &[String],
+    ) {
         let pages: Vec<Page> = pages
             .into_iter()
             .filter(acceptable)
@@ -157,6 +176,8 @@ impl Registry {
                 }
             })
             .collect();
+        let has = |capability: &str| capabilities.iter().any(|c| c == capability);
+        let acts = has(rules::ACT_CAPABILITY);
         let mut inner = self.0.lock().unwrap();
         let new = inner
             .windows
@@ -166,6 +187,7 @@ impl Registry {
                     out: out.clone(),
                     pages,
                     acts,
+                    capture: has(rules::capture::CAPABILITY),
                 },
             )
             .is_none();
@@ -239,8 +261,14 @@ impl Registry {
     }
 
     /// Which page and which window a command for `workspace` goes to: `page` when named, else the one page on
-    /// screen, else the only one. With two windows on it, the one showing it on screen, then the latest to show it.
-    fn target(&self, workspace: &str, page: Option<&str>) -> Result<Target, Refusal> {
+    /// screen, else the only one. With two windows on it, the one showing it on screen, then the latest to show it;
+    /// with `capture`, only among the windows that record pages.
+    fn target(
+        &self,
+        workspace: &str,
+        page: Option<&str>,
+        capture: bool,
+    ) -> Result<Target, Refusal> {
         let inner = self.0.lock().unwrap();
         let all = || {
             inner
@@ -299,9 +327,18 @@ impl Registry {
             }
         };
         let (conn, window, page) = mine()
-            .filter(|(_, _, p)| p.id == id)
+            .filter(|(_, w, p)| p.id == id && (w.capture || !capture))
             .max_by_key(|(_, _, p)| (p.report.on_screen, p.report.focused_at.unwrap_or(0)))
-            .ok_or_else(|| Refusal::new("no_page", "no window has that page"))?;
+            .ok_or_else(|| {
+                if capture {
+                    Refusal::new(
+                        "no_capture",
+                        "only an older Perch window has this page, and it keeps no console or requests and makes no PDF: update Perch",
+                    )
+                } else {
+                    Refusal::new("no_page", "no window has that page")
+                }
+            })?;
         Ok(Target {
             page: id,
             key: page.report.key.clone(),
@@ -543,7 +580,11 @@ impl Registry {
 }
 
 /// A window's `browser.pages`. A phone shows no pages and is not asked.
-pub(super) fn handle_pages(state: &Arc<ConnState>, pages: Vec<BrowserPageReport>, acts: bool) {
+pub(super) fn handle_pages(
+    state: &Arc<ConnState>,
+    pages: Vec<BrowserPageReport>,
+    capabilities: Vec<String>,
+) {
     if state.phone {
         return;
     }
@@ -553,7 +594,7 @@ pub(super) fn handle_pages(state: &Arc<ConnState>, pages: Vec<BrowserPageReport>
     state
         .app
         .browser_agent
-        .report_window(&state.conn_id, &state.out_tx, pages, acts);
+        .report_from(&state.conn_id, &state.out_tx, pages, &capabilities);
 }
 
 /// A window's `browser.result`.
@@ -899,9 +940,10 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         Verb::Wait => return wait_shown(ctx, identity, &request).await,
         _ => {}
     }
-    let mut target = ctx
-        .registry
-        .target(&identity.workspace_id, request.page.as_deref())?;
+    let capture = matches!(verb, Verb::Console | Verb::Network | Verb::Pdf);
+    let mut target =
+        ctx.registry
+            .target(&identity.workspace_id, request.page.as_deref(), capture)?;
     target.session = Some(identity.session_id.clone());
     ctx.registry
         .touch(&identity.incarnation, &target.key, now_millis());
@@ -1288,7 +1330,9 @@ async fn open(
         url: url.clone(),
     };
     if reused {
-        let mut target = ctx.registry.target(&identity.workspace_id, Some(&page))?;
+        let mut target = ctx
+            .registry
+            .target(&identity.workspace_id, Some(&page), false)?;
         target.session = Some(identity.session_id.clone());
         let goto = rules::Request {
             verb: Some(Verb::Goto),
@@ -1350,7 +1394,7 @@ async fn wait_shown(
     loop {
         match ctx
             .registry
-            .target(&identity.workspace_id, request.page.as_deref())
+            .target(&identity.workspace_id, request.page.as_deref(), false)
         {
             Ok(target) if target.on_screen => {
                 activity(ctx, identity, &target.page, Verb::Wait);
@@ -1552,7 +1596,7 @@ mod tests {
                 None,
             )],
         );
-        let target = registry.target("w1", None).unwrap();
+        let target = registry.target("w1", None, false).unwrap();
         assert_eq!(target.window, "B", "on screen wins over shown later");
         assert_eq!(target.page, rules::page_id(TAB));
         registry.report(
@@ -1561,21 +1605,27 @@ mod tests {
             vec![report(TAB, "w1", "http://localhost:3000/", false, Some(10))],
         );
         assert_eq!(
-            registry.target("w1", None).unwrap().window,
+            registry.target("w1", None, false).unwrap().window,
             "A",
             "then the latest shown"
         );
         // Another workspace's page is refused by id, and never chosen by default.
         let other = rules::page_id("drawer\nd1");
         assert_eq!(
-            registry.target("w1", Some(&other)).unwrap_err().code,
+            registry.target("w1", Some(&other), false).unwrap_err().code,
             "not_your_workspace"
         );
         assert_eq!(
-            registry.target("w1", Some("p00000000")).unwrap_err().code,
+            registry
+                .target("w1", Some("p00000000"), false)
+                .unwrap_err()
+                .code,
             "no_page"
         );
-        assert_eq!(registry.target("w3", None).unwrap_err().code, "no_page");
+        assert_eq!(
+            registry.target("w3", None, false).unwrap_err().code,
+            "no_page"
+        );
         registry.report(
             "A",
             &a,
@@ -1591,7 +1641,10 @@ mod tests {
             ],
         );
         registry.forget("B");
-        assert_eq!(registry.target("w1", None).unwrap_err().code, "which_page");
+        assert_eq!(
+            registry.target("w1", None, false).unwrap_err().code,
+            "which_page"
+        );
         assert_eq!(registry.listed("w1").len(), 2);
         registry.forget("A");
         assert!(
@@ -1609,7 +1662,7 @@ mod tests {
             &out,
             vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
         );
-        let target = registry.target("w1", None).unwrap();
+        let target = registry.target("w1", None, false).unwrap();
         let refused = registry
             .ask(
                 &target,
@@ -1635,7 +1688,7 @@ mod tests {
             &out,
             vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
         );
-        let target = registry.target("w1", None).unwrap();
+        let target = registry.target("w1", None, false).unwrap();
         let asking = {
             let registry = registry.clone();
             tokio::spawn(async move {
@@ -1662,7 +1715,7 @@ mod tests {
             &out,
             vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
         );
-        let target = registry.target("w1", None).unwrap();
+        let target = registry.target("w1", None, false).unwrap();
         let asking = {
             let registry = registry.clone();
             tokio::spawn(async move {
@@ -2190,7 +2243,7 @@ mod tests {
         let (fx, _heard, sent) = fixture(true);
         fx.saw("d1");
         let pages = fx.host.pages.lock().unwrap().clone();
-        fx.registry.report_window("A", &fx.host.out, pages, false);
+        fx.registry.report_from("A", &fx.host.out, pages, &[]);
         let frames = window(fx.registry.clone(), sent, |_, _| {
             Ok(
                 json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "text": "hi" }),
@@ -2373,7 +2426,7 @@ mod tests {
             .unwrap()
             .unwrap_err();
         let (b, mut told) = crate::ws_outbox::channel();
-        fx.registry.report_window("B", &b, Vec::new(), true);
+        fx.registry.report("B", &b, Vec::new());
         let mut urls = Vec::new();
         while let Ok((frame, _)) = told.try_recv() {
             let frame: Value = serde_json::from_str(&frame).unwrap();
@@ -2616,7 +2669,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let (b, mut told) = crate::ws_outbox::channel();
-        fx.registry.report_window("B", &b, Vec::new(), true);
+        fx.registry.report("B", &b, Vec::new());
         let (frame, _) = told.try_recv().expect("told");
         let frame: Value = serde_json::from_str(&frame).unwrap();
         assert_eq!(
@@ -2624,10 +2677,10 @@ mod tests {
             (Some("browser.agent.open"), Some("http://localhost:3000/a"))
         );
         // Once: a window's later reports tell it nothing again; an older window is never told.
-        fx.registry.report_window("B", &b, Vec::new(), true);
+        fx.registry.report("B", &b, Vec::new());
         assert!(told.try_recv().is_err());
         let (c, mut old) = crate::ws_outbox::channel();
-        fx.registry.report_window("C", &c, Vec::new(), false);
+        fx.registry.report_from("C", &c, Vec::new(), &[]);
         assert!(old.try_recv().is_err());
     }
 
@@ -2915,7 +2968,7 @@ mod tests {
             "{text}"
         );
 
-        // An older window keeps nothing, and says so.
+        // A page with no recorder in it says so.
         let asking = ask("console");
         window_answers(
             &registry,
@@ -2931,7 +2984,7 @@ mod tests {
             (pdf.clone(), json!(1), json!(0), "needs_consent"),
             (pdf.clone(), json!(0), json!(2), "secret_field"),
             (pdf.clone(), Value::Null, json!(0), "needs_consent"),
-            // What is not a PDF, or none (an older window answers the box alone), is not saved.
+            // What is not a PDF, or none, is not saved.
             (html, json!(0), json!(0), "no_pdf"),
             (String::new(), json!(0), json!(0), "no_pdf"),
         ] {
@@ -2947,6 +3000,75 @@ mod tests {
                 refused.message
             );
         }
+        // A clean one is staged as a .pdf, where Perch stages them, and removed here.
+        let asking = ask("pdf");
+        window_answers(
+            &registry,
+            &mut sent,
+            json!({ "pdf": pdf, "url": "http://localhost:3000/", "foreign": 0, "secrets": 0 }),
+        )
+        .await;
+        let path = asking.await.unwrap().unwrap()["path"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let staged = std::fs::read(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            path.ends_with(".pdf") && path.contains("browser-pdfs"),
+            "{path}"
+        );
+        assert_eq!(staged.unwrap(), b"%PDF-1.7 rest");
+    }
+
+    #[test]
+    fn console_network_and_pdf_go_only_to_a_window_that_records_pages() {
+        let registry = Registry::default();
+        let (old, _ro) = crate::ws_outbox::channel();
+        let (new, _rn) = crate::ws_outbox::channel();
+        // An older window shows the page; a current one has it too, off screen.
+        registry.report_from(
+            "OLD",
+            &old,
+            vec![report(TAB, "w1", "http://localhost:3000/", true, Some(50))],
+            &[],
+        );
+        registry.report(
+            "NEW",
+            &new,
+            vec![report(TAB, "w1", "http://localhost:3000/", false, Some(10))],
+        );
+        assert_eq!(registry.target("w1", None, false).unwrap().window, "OLD");
+        assert_eq!(
+            registry.target("w1", None, true).unwrap().window,
+            "NEW",
+            "the window that records the page, though another shows it"
+        );
+        registry.forget("NEW");
+        assert_eq!(
+            registry.target("w1", None, true).unwrap_err().code,
+            "no_capture",
+            "an older window alone is sent none of them"
+        );
+        let page = rules::page_id(TAB);
+        assert_eq!(
+            registry.target("w1", Some(&page), true).unwrap_err().code,
+            "no_capture"
+        );
+        assert_eq!(registry.target("w1", None, false).unwrap().window, "OLD");
+        // A window says so in `browser.pages`; one that does not is older.
+        let said: ClientMessage = serde_json::from_value(json!({
+            "type": "browser.pages", "pages": [], "capabilities": ["browser.capture.v1"],
+        }))
+        .unwrap();
+        assert!(
+            matches!(said, ClientMessage::BrowserPages { capabilities, .. } if capabilities == [rules::capture::CAPABILITY])
+        );
+        let older: ClientMessage =
+            serde_json::from_value(json!({ "type": "browser.pages", "pages": [] })).unwrap();
+        assert!(
+            matches!(older, ClientMessage::BrowserPages { capabilities, .. } if capabilities.is_empty())
+        );
     }
 
     #[test]

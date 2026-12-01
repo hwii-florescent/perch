@@ -330,6 +330,11 @@ path = "tests/context_bridge_window.rs"
 harness = false
 
 [[test]]
+name = "browser_notes_window"
+path = "tests/browser_notes_window.rs"
+harness = false
+
+[[test]]
 name = "tab_rename_window"
 path = "tests/tab_rename_window.rs"
 harness = false

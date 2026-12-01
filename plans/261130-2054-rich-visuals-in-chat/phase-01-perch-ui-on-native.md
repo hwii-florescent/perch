@@ -1,6 +1,7 @@
 # Phase 1: `perch-ui` blocks drawn natively
 
 Status: done, reviewed by Claude code-review at high effort (REQUEST_CHANGES, round 3; its two important findings and one nit fixed after it), 2026-12-01
+Post-merge fixes: the pi retro's findings (`plans/reports/review-261201-visuals-p1-pi-retro.md`) fixed on visuals-phase-1-review-fixes, reviewed by Claude code-review at high effort because pi was out of usage (REQUEST_CHANGES, round 3; its findings fixed after it), 2026-12-01
 
 The web draws `perch-ui` blocks; the native chat shows them as code, because its `Markdown` hands the whole message
 to the `chat-markdown` engine. This phase draws them natively from the same source as the web, so the native app

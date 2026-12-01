@@ -9,7 +9,10 @@
 // ref from an earlier one answers `navigated`.
 //
 // The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network", doc?, within?,
-// depth?, interactive?, element?, whole? }, { verb: "where" } or { verb: "act", action, ref?, ... } (`action_script`). The answer is a JSON string: { ok, doc, url, title, ... } or { ok: false, error }.
+// depth?, interactive?, element?, whole? }, { verb: "where" }, { verb: "act", action, ref?, ... } (`action_script`), or
+// for the person's own Design mode picker (`browser_notes::picker_script`, never an agent's verb)
+// { verb: "point", x, y } | { verb: "focusable", element?, back? } | { verb: "details", element }.
+// The answer is a JSON string: { ok, doc, url, title, ... } or { ok: false, error }.
 (function (request) {
   "use strict";
   const MAX_NODES = 20000;
@@ -68,9 +71,9 @@
     return found;
   }
 
-  const clip = (text) => {
+  const clip = (text, max = CLIP) => {
     const flat = String(text).replace(/\s+/g, " ").trim();
-    return flat.length > CLIP ? flat.slice(0, CLIP - 1) + "\u2026" : flat;
+    return flat.length > max ? flat.slice(0, max - 1) + "\u2026" : flat;
   };
 
   const SKIP = new Set(["script", "style", "noscript", "template", "head", "meta", "link", "title", "base"]);
@@ -360,10 +363,12 @@
       for (const el of root.querySelectorAll("*")) {
         if (el.shadowRoot) visit(el.shadowRoot);
         const frame = ["iframe", "frame", "object"].includes(el.localName);
-        if (!frame && (!secret(el) || (el.localName === "input" && ["password", "hidden"].includes(el.type)))) continue;
+        if (!frame && !secret(el)) continue;
         const b = el.getBoundingClientRect();
         const style = el.ownerDocument.defaultView.getComputedStyle(el);
         if (b.width < 1 || b.height < 1 || style.visibility !== "visible") continue;
+        // A password field shows dots, unless the page unmasked it.
+        if (!frame && el.localName === "input" && el.type === "password" && (style.webkitTextSecurity || "disc") !== "none") continue;
         if (area && !overlaps(b, area)) continue;
         if (!frame) { count += 1; continue; }
         let inner = null;
@@ -681,7 +686,9 @@
   if (request.verb === "box") {
     const viewport = [innerWidth, innerHeight];
     let area = [0, 0, innerWidth, innerHeight];
-    if (request.element) {
+    // `area`: a window counting again over the box it pictured.
+    if (Array.isArray(request.area)) area = request.area.slice(0, 4).map(Number);
+    else if (request.element) {
       const found = lookup(String(request.element));
       if (found.error) return fail(found.error);
       area = box(found.node);
@@ -689,6 +696,147 @@
     return reply({ ok: true, box: area, viewport, foreign: foreignFrames(document, area),
       secrets: secretFields(document, area), closed: closedShadows(document, area) });
   }
+  // Design mode (browser notes): the person points at the page's still picture while the page view is hidden, so the
+  // page gets no event at all. The window asks which element is at a point (`point`), walks focusable elements with
+  // Tab (`focusable`), and reads what a note keeps of the picked one (`details`). The core checks it all again
+  // (`browser_notes::check_element`).
+  const NOTE_STYLES = ["display", "position", "width", "height", "margin", "padding", "color", "background-color",
+    "font-family", "font-size", "font-weight", "line-height", "text-align", "border", "border-radius", "box-shadow",
+    "opacity", "z-index", "gap", "flex-direction", "justify-content", "align-items"];
+  const NOTE_ATTRIBUTES = new Set(["id", "class", "name", "type", "role", "href", "src", "alt", "title", "placeholder",
+    "for", "rel", "target", "lang", "dir", "tabindex", "width", "height", "colspan", "rowspan", "disabled", "checked",
+    "selected", "readonly", "required", "autocomplete", "data-testid", "data-test", "data-cy",
+    "data-inspector-relative-path", "data-inspector-line", "data-inspector-column", "data-v-inspector"]);
+  // A first pass only: the core's `secret_name` (browser_notes.rs) is the authority, with a longer word list.
+  const SECRET_NAME = /token|secret|passw|auth|session|csrf|xsrf|nonce|api.?key|signature|credential/;
+
+  const SECRET_KEEPS = new Set(["id", "name", "type", "autocomplete", "data-testid", "data-test", "data-cy"]);
+  function noteAttributes(el) {
+    const out = {};
+    for (const attribute of el.attributes) {
+      const name = attribute.name.toLowerCase();
+      if (!(NOTE_ATTRIBUTES.has(name) || /^aria-[a-z-]+$/.test(name)) || SECRET_NAME.test(name)) continue;
+      if (name === "value") continue;
+      // A secret field keeps only what names it: any other attribute can mirror its value (aria-valuetext).
+      if (secret(el) && !SECRET_KEEPS.has(name)) continue;
+      out[name] = attribute.value.slice(0, 300);
+    }
+    return out;
+  }
+
+  // A selector a person (or agent) can find the element by: its id when that is unique, else up to five steps of
+  // tag and position.
+  function selectorOf(el) {
+    const steps = [];
+    for (let at = el; at && at.nodeType === 1 && steps.length < 5; at = at.parentElement) {
+      if (at.id && /^[A-Za-z][\w-]*$/.test(at.id) && document.querySelectorAll("#" + at.id).length === 1) {
+        steps.unshift("#" + at.id);
+        break;
+      }
+      let step = at.localName;
+      const same = at.parentElement ? [...at.parentElement.children].filter((c) => c.localName === at.localName) : [];
+      if (same.length > 1) step += ":nth-of-type(" + (same.indexOf(at) + 1) + ")";
+      steps.unshift(step);
+    }
+    return steps.join(" > ").slice(0, 300);
+  }
+
+  // The element's HTML with only note attributes, three levels deep and 2 KiB at most; a secret field's contents,
+  // scripts and styles are left out.
+  function noteHtml(el) {
+    let out = "";
+    const quote = (text) => String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    const visit = (node, depth) => {
+      if (out.length > 2048) return;
+      if (node.nodeType === 3) { out += quote(clip(node.data)); return; }
+      if (node.nodeType !== 1 || SKIP.has(node.localName)) return;
+      const attributes = noteAttributes(node);
+      out += "<" + node.localName;
+      for (const name in attributes) out += " " + name + '="' + quote(attributes[name]) + '"';
+      out += ">";
+      if (depth < 3 && !secret(node) && node.localName !== "textarea") {
+        for (const child of node.childNodes) visit(child, depth + 1);
+      } else if (node.childNodes.length) {
+        out += "\u2026";
+      }
+      out += "</" + node.localName + ">";
+    };
+    visit(el, 0);
+    return out.length > 2048 ? out.slice(0, 2047) + "\u2026" : out;
+  }
+
+  // The element under a viewport point, inside open shadow roots; a text node's parent.
+  function elementAt(x, y) {
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el;
+  }
+
+  // Elements Tab reaches, in document order (open shadow roots too), that show.
+  // ponytail: document order, not the tab order positive tabindex values make; the picker only needs to reach them.
+  function focusables() {
+    const found = [];
+    const query = 'a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=""],[contenteditable="true"]';
+    const visit = (root) => {
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+        if (!el.matches(query) || el.disabled || el.getAttribute("tabindex") === "-1" || gone(el)) continue;
+        const b = el.getBoundingClientRect();
+        if (b.width < 1 || b.height < 1 || getComputedStyle(el).visibility !== "visible") continue;
+        found.push(el);
+        if (found.length >= 5000) return;
+      }
+    };
+    visit(document);
+    return found;
+  }
+
+  function picked(el) {
+    const role = roleOf(el) || "";
+    const hidden = secret(el);
+    return { ref: refOf(el), box: box(el), tag: el.localName, role, secret: hidden,
+      name: hidden ? "" : clip(nameOf(el, role) || "") };
+  }
+
+  if (request.verb === "point") {
+    const el = elementAt(Number(request.x), Number(request.y));
+    if (!el || el === document.documentElement) return reply({ ok: true, element: null });
+    return reply({ ok: true, element: picked(el) });
+  }
+  if (request.verb === "focusable") {
+    const all = focusables();
+    if (!all.length) return reply({ ok: true, element: null });
+    let at = -1;
+    if (request.element) {
+      const found = lookup(String(request.element));
+      if (!found.error) at = all.indexOf(found.node);
+    }
+    const step = request.back ? -1 : 1;
+    const next = at < 0 ? (request.back ? all.length - 1 : 0) : (at + step + all.length) % all.length;
+    return reply({ ok: true, element: picked(all[next]) });
+  }
+  if (request.verb === "details") {
+    const found = lookup(String(request.element || ""));
+    if (found.error) return fail(found.error);
+    const el = found.node.nodeType === 1 ? found.node : found.node.parentElement;
+    if (!el) return fail("stale_ref");
+    const role = roleOf(el) || "";
+    const hidden = secret(el);
+    const style = getComputedStyle(el);
+    const styles = {};
+    for (const name of NOTE_STYLES) styles[name] = style.getPropertyValue(name).slice(0, 200);
+    // `ref`: the element the picker pictures next (`box`).
+    return reply({ ok: true, element: { ref: String(request.element), tag: el.localName, role, secret: hidden,
+      name: hidden ? "" : clip(nameOf(el, role) || ""),
+      text: hidden ? "" : clip(shownText(el), 500),
+      selector: selectorOf(el), html: hidden ? "" : noteHtml(el), styles,
+      attributes: noteAttributes(el), box: box(el) } });
+  }
+
   const start = root();
   if (start.error) return fail(start.error);
   if (request.verb === "snapshot") return snapshot(start.node);

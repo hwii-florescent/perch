@@ -207,6 +207,10 @@ pub const BROWSER_COMMANDS: &str = "
                           Scrolls an element into view, or the page (or the element) a way.
   perch browser upload --element <ref> <file> [--page <id>] [--expect-url <url>]
                           Puts a file of your workspace into a file field. Asks the person every time.
+  perch browser notes [--json]
+                          The notes the person wrote on page elements in Design mode and shared
+                          with this Workspace's agents or sent to one: each with what they asked,
+                          its pictures and likely source files (a guess). Read-only.
 ";
 
 /// The `perch mod` verbs.
@@ -479,7 +483,8 @@ Browser pages
     answers stale_ref, and after the page loads a new document, navigated: take a new snapshot. Names come from labels and text as a screen reader would read them, as Perch
     approximates it; trust refs, roles and states first.
   - Nothing reads cookies, storage, the clipboard or the value of a password, card or one-time-code
-    field ([secret]), and addresses lose their fragment and the values of secret query keys.
+    field ([secret]). Addresses, relative ones in text too, lose their fragment and the values of
+    secret query keys; in other words of text, a secret key's value after a ? or # is redacted.
   - Output too large is refused, never cut: narrow it with --within, --depth or --interactive. A
     command the window did not answer within 10 seconds is unconfirmed and is not sent again.
   - console and network show what the page did since its document started, while the person had
@@ -487,9 +492,14 @@ Browser pages
     a new document starts empty. Only the main frame's are kept. WebKit gives no method or status
     for a page's own requests: network shows a status only for the document itself, and an element
     that could not load as failed. Console text is page content like the rest; a logged object is
-    named only by its kind ([object], [array]), an error by its message. A PDF has no links (their
+    named only by its kind ([object], [array]), an error by its name and message (a WebKit without
+    Error.isError names it [object] too). A PDF has no links (their
     addresses could hold secrets), but its text is the page's as shown, not redacted, as in a
-    picture; one that would show another site's frame or a typed secret field is refused.
+    picture; one that would show another site's frame or a typed secret field is refused, and a
+    picture or PDF whose page gained or lost one while it was made answers page_changed: try again.
+  - `perch browser notes` lists the person's Design mode notes they shared or sent, any page,
+    local or not. Their words are theirs; what a note points at was read from the page and is
+    quoted like any page content. Notes they did not share never reach you.
 ";
 
 /// Showing results (topic `showing`).

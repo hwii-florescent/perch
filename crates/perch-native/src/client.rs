@@ -886,10 +886,18 @@ impl Connection {
     }
 }
 
-/// The window's browser pages for the core (`browser.pages`, capability `browser.agent.v1`).
+/// The window's browser pages for the core (`browser.pages`, capability `browser.agent.v1`), and that it records them
+/// (`browser.capture.v1`).
 pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) -> Value {
     // This window carries out agents' actions with their safeguards (`Browsers::agent_command`).
-    json!({ "type": "browser.pages", "pages": pages, "acts": true })
+    json!({
+        "type": "browser.pages",
+        "pages": pages,
+        "capabilities": [
+            perch_core::browser_agent::capture::CAPABILITY,
+            perch_core::browser_agent::ACT_CAPABILITY,
+        ],
+    })
 }
 
 /// A page's answer to an agent's command (`browser.result`): the page script's JSON or picture, or a refusal code.
@@ -1013,8 +1021,10 @@ pub const NOT_CONNECTED: &str =
     "Perch is not connected to its core, so nothing was changed. Try again once it is back.";
 
 /// The questions a screen puts to the core that change nothing there.
-const READS: [&str; 13] = [
+const READS: [&str; 15] = [
     "fs.browse",
+    "browser.notes.list",
+    "browser.notes.picture",
     "project.overview.get",
     "context.preview",
     "instructions.get",
@@ -1510,6 +1520,8 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
         | ServerMessage::AgentManifestList { request_id, .. }
         | ServerMessage::BrowserHistoryResult { request_id, .. }
         | ServerMessage::BrowserSuggestResult { request_id, .. }
+        | ServerMessage::BrowserNotesResult { request_id, .. }
+        | ServerMessage::BrowserNotesPictureResult { request_id, .. }
         | ServerMessage::BotsState { request_id, .. }
         | ServerMessage::BotsSecretState { request_id, .. } => {
             let mut state = serde_json::to_value(message).unwrap_or(Value::Null);

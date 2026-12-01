@@ -9,6 +9,8 @@ file into the conversation and draw it. Pictures, SVG and Perch's own structured
 with what the client already has. Only interactive HTML (a Claude.ai-style artifact with scripts) needs a web view;
 the plan keeps that last, on demand and behind the owner's approval.
 
+**Owner answers, 2026-12-01:** phase 3 approved as planned (no network, Perch's own libraries, agent scripts in the sandbox, scripts only, a WebKit view on native while open); phase 4 built in perch-core (about +19 MB), display math only for now, one pinned OFL label font. See DECISIONS 2026-12-01.
+
 ## Outcome
 
 A person using Chat (UI) mode, on the native app, the web or a phone, sees charts, diagrams, tables and pictures an
