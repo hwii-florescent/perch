@@ -104,10 +104,16 @@ export function WorktreeMenu({ hostId, cwd, projectKey, className }: WorktreeMen
       takeRequest: () => store().clearWorktreeMenuRequest(),
     };
   }, [hostId, cwd, background, deleteSupported, setupSupported, projectId]);
+  // The setup command is Perch's own screen's to show, save and run, as on the native client: a package chosen for this
+  // screen gets none of it.
+  const forChosen = useMemo(() => ({
+    setupSupported: false,
+    actions: { ...actions, saveSetup: undefined, create: (options: Parameters<typeof actions.create>[0]) => actions.create({ ...options, runSetup: undefined, setupFolder: undefined }) },
+  }), [actions]);
   const props = {
     hostId, cwd, projectKey, className, worktrees, background, deleteSupported, parentChoices, emptyAgent, actions, setupSupported, setup,
     startFromSupported: hostCaps?.includes("worktree.startFrom") === true,
     request: menuRequest && menuRequest.projectKey === projectKey ? menuRequest : null,
   };
-  return <StockRoute name="worktree" props={props} stock={WorktreeScreen} />;
+  return <StockRoute name="worktree" props={props} stock={WorktreeScreen} forChosen={forChosen} />;
 }

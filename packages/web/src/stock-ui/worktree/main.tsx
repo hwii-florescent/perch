@@ -219,11 +219,13 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
     const trimmed = branch.trim();
     if (!canCreate || creating) return;
     const ranSetup = shownSetup && runSetup ? shownSetup : undefined;
-    // Setup runs only in the folder the form shows: with it ticked, the checkout is made in that folder (or the create
-    // says why it cannot), never in one the server picks instead. No folder to show yet: nothing is created.
+    // Setup runs only in the folder the form shows: the core runs none in a checkout the server put elsewhere (a taken
+    // name gets `-2`), and its answer says where it went. No folder to show yet: nothing is created.
     const setupFolder = customPath.trim();
     if (ranSetup && !setupFolder) {
-      setError("Name the branch or the folder so the form can show where setup runs, or untick setup.");
+      setError(defaultRoot
+        ? "Name the branch or set the folder so the form can show where setup runs, or untick setup."
+        : "The default folder for new worktrees is not known yet. Set the folder so the form can show where setup runs, or untick setup.");
       return;
     }
     setCreating(true);
@@ -237,7 +239,7 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
       : undefined;
     // A path the user never touched is left to the server, which knows the
     // final (possibly suffixed) branch name.
-    const path = ranSetup ? setupFolder : pathTouched ? customPath.trim() || undefined : undefined;
+    const path = pathTouched ? customPath.trim() || undefined : undefined;
     const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined, ...(ranSetup ? { runSetup: ranSetup, ...(setupFolder ? { setupFolder } : {}) } : {}) });
     setCreating(false);
     if (reply.error) {

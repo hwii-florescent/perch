@@ -41,7 +41,7 @@ async function render(overrides: Record<string, unknown> = {}, given?: ReturnTyp
 function makeActions() {
   const actions = {
     list: vi.fn(async () => ({})),
-    create: vi.fn(async (_options: { runSetup?: string; setupFolder?: string }) => ({ setup: { state: "started" as const, sessionId: "run-1" } })),
+    create: vi.fn(async (_options: { runSetup?: string; setupFolder?: string; path?: string }) => ({ setup: { state: "started" as const, sessionId: "run-1" } })),
     remove: vi.fn(async () => ({})),
     deleteBranch: vi.fn(async () => ({})),
     open: vi.fn(),
@@ -64,8 +64,9 @@ it("create sends the shown setup command while ticked, reports its terminal, and
   await act(async () => { type(get<HTMLInputElement>("worktree-branch-input")!, "feat/x"); });
   expect(get("worktree-setup-folder")!.textContent).toBe("on this computer, in /wt/feat-x");
   await click("worktree-create-submit");
-  // Ticked, the checkout goes to the folder shown: the server never picks another one for it.
-  expect(actions.create.mock.calls[0]![0]).toMatchObject({ runSetup: "pnpm i", setupFolder: "/wt/feat-x", path: "/wt/feat-x" });
+  // The server still picks a free folder (an untouched path is not sent); the core runs setup only if it is this one.
+  expect(actions.create.mock.calls[0]![0]).toMatchObject({ runSetup: "pnpm i", setupFolder: "/wt/feat-x" });
+  expect(actions.create.mock.calls[0]![0]).not.toHaveProperty("path", "/wt/feat-x");
   expect(get("worktree-setup-result")!.textContent).toContain("Setup started in a new terminal.");
   await click("worktree-setup-open");
   expect(actions.openSession).toHaveBeenCalledWith("run-1");
@@ -117,7 +118,7 @@ it("with no folder to show, a ticked create creates nothing and says why", async
   const actions = await render({ worktrees: { worktrees: [], defaultRoot: "" } });
   await create("b");
   expect(actions.create).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain("so the form can show where setup runs");
+  expect(document.body.textContent).toContain("The default folder for new worktrees is not known yet.");
   // Unticked, it creates as before.
   await act(async () => { get<HTMLInputElement>("worktree-run-setup")!.click(); });
   await click("worktree-create-submit");

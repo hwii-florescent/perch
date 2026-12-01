@@ -312,12 +312,13 @@ export function StockView({ name, props, className = "contents", instance, exact
  * or nested, renders this, so choosing a package for `stock:<name>` changes them all. Stock is its source compiled into
  * this page (the same source its exported package is made of, so nothing waits for a load while a dialog opens); a
  * chosen package runs from its own files, with `props` as they are at each render (callbacks included) and no reload
- * when they change. A chosen package that cannot run gives way to stock with a notice (`useStockChoice`).
+ * when they change, and `forChosen` over them (what only Perch's own screen may do, withheld). A chosen package that
+ * cannot run gives way to stock with a notice (`useStockChoice`).
  */
-export function StockRoute<P extends object>({ name, props, stock: Stock, exact }: { name: string; props: P; stock: ComponentType<P>; exact?: boolean }) {
+export function StockRoute<P extends object>({ name, props, stock: Stock, exact, forChosen }: { name: string; props: P; stock: ComponentType<P>; exact?: boolean; forChosen?: Record<string, unknown> }) {
   // `exact`: Perch's own whatever was chosen (a phone, which keeps its own screens).
   const { chosen, failed, notice } = useStockChoice(name, exact);
   const place = useId();
-  if (chosen) return <ModRoot mod={chosen} live={props as Record<string, unknown>} className="contents" instance={`stock:${name}:${place}`} onFailed={failed} forScreen={name} />;
+  if (chosen) return <ModRoot mod={chosen} live={{ ...props, ...forChosen }} className="contents" instance={`stock:${name}:${place}`} onFailed={failed} forScreen={name} />;
   return <>{notice}<Stock {...props} /></>;
 }

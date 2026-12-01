@@ -424,8 +424,8 @@ pub fn first_message(parent_session: &str, task: &str, setup: Option<&str>) -> S
     let setup = setup
         .map(|command| {
             format!(
-                "\nThe Project's setup command ({command}) is running in its own terminal in this \
-                 checkout and may still be changing files."
+                "\nThe Project's setup command ({command}) is starting in its own terminal in this \
+                 checkout and may be changing files while you work."
             )
         })
         .unwrap_or_default();
@@ -818,7 +818,7 @@ mod tests {
         // A worktree whose setup started: one line in the header says so, the task stays last.
         let set_up = first_message("lead-1", "fix it", Some("pnpm install"));
         assert!(set_up.contains(
-            "\nThe Project's setup command (pnpm install) is running in its own terminal in this checkout"
+            "\nThe Project's setup command (pnpm install) is starting in its own terminal in this checkout"
         ));
         assert!(set_up.ends_with("Task: fix it"));
     }
