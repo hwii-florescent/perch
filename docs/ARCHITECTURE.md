@@ -1111,8 +1111,9 @@ opens empty), a page in the desktop's child browser can go itself only to http(s
 kept pages (`browser::navigable`). A popup (`window.open`, `target=_blank`) goes only where its page may, may open
 one more and no deeper, and keeps `window.opener`: in the native client it is a new tab of its opener's workspace;
 the desktop app gets a window, not a webview, from Tauri for it, so there it is a bounded window of its own with no
-IPC (`perch-desktop/src/everyday.rs`). A download goes only directly into Downloads under a new name, keeps or gets
-the quarantine attribute and is never opened. Evidence:
+IPC that closes with the tab that opened it (`perch-desktop/src/everyday.rs`). A download goes only directly into
+Downloads under a new name, keeps or gets the quarantine attribute and is never opened (the desktop app does this on
+macOS; elsewhere it leaves downloads to its engine, as before). Evidence:
 [security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.
