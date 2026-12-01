@@ -5,7 +5,7 @@
 //! when it closes. An agent's command goes to exactly one connection: the one showing the page on screen, else the one
 //! that showed it most recently. It is answered through a oneshot channel (agents run several verbs in a row, so no
 //! polling), and after `COMMAND_TIMEOUT` it is `unconfirmed` and never sent again: unknown is not success. An agent
-//! sees only its own workspace's pages, and until the consent phase lands, reads only loopback pages.
+//! sees only its own workspace's pages, and until Perch can ask the person's consent, reads only loopback pages.
 
 use super::*;
 use crate::agent_identity::AgentIdentity;
@@ -16,6 +16,18 @@ use axum::Json;
 use base64::Engine as _;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
+
+/// A command's waiting entry, removed when this is dropped: when `ask` ends, or when the agent's request goes away
+/// first and its future is dropped mid-wait.
+struct Forget<'a>(&'a Registry, &'a str);
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut inner) = self.0 .0.lock() {
+            inner.waiting.remove(self.1);
+        }
+    }
+}
 
 /// One reported page, with the id agents use for it.
 #[derive(Clone, Debug)]
@@ -261,6 +273,8 @@ impl Registry {
                 reply,
             },
         );
+        // However this ends (an answer, the timeout, or the agent's request dropped first), the entry goes.
+        let _forget = Forget(self, &request_id);
         let sent = target.out.send(ServerMessage::BrowserCommand {
             request_id: request_id.clone(),
             page_id: target.page.clone(),
@@ -270,7 +284,6 @@ impl Registry {
             script,
         });
         if sent.is_err() {
-            self.0.lock().unwrap().waiting.remove(&request_id);
             return Err(Refusal::new(
                 "window_gone",
                 "the window showing the page closed before Perch could ask it; nothing was done",
@@ -286,13 +299,10 @@ impl Registry {
             Ok(Ok(Ok(value))) => Ok(value),
             Ok(Ok(Err(code))) => Err(rules::window_refusal(&code, None)),
             Ok(Err(_)) => Err(unconfirmed("the window closed before it answered")),
-            Err(_) => {
-                self.0.lock().unwrap().waiting.remove(&request_id);
-                Err(unconfirmed(&format!(
-                    "the window did not answer within {} seconds",
-                    timeout.as_secs()
-                )))
-            }
+            Err(_) => Err(unconfirmed(&format!(
+                "the window did not answer within {} seconds",
+                timeout.as_secs()
+            ))),
         }
     }
 
@@ -399,7 +409,7 @@ fn status(code: &str) -> StatusCode {
         "bad_request" | "bad_selector" => StatusCode::BAD_REQUEST,
         "not_your_workspace" | "needs_consent" | "secret_field" => StatusCode::FORBIDDEN,
         "no_page" => StatusCode::NOT_FOUND,
-        "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+        "too_large" | "picture_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
         "unconfirmed" => StatusCode::GATEWAY_TIMEOUT,
         "window_gone" => StatusCode::SERVICE_UNAVAILABLE,
         "engine_unavailable" | "engine_error" | "no_picture" => StatusCode::BAD_GATEWAY,
@@ -430,7 +440,7 @@ pub(super) async fn agent_browser(
     }
 }
 
-/// Until the consent phase lands, an agent reads only loopback pages.
+/// Until Perch can ask the person's consent, an agent reads only loopback pages.
 fn loopback_only(url: &str) -> Result<(), Refusal> {
     if rules::is_loopback(url) {
         Ok(())
@@ -724,6 +734,31 @@ mod tests {
         registry.answer("B", &id, Ok(json!("forged")));
         registry.answer("A", &id, Err("page_not_shown".into()));
         assert_eq!(asking.await.unwrap().unwrap_err().code, "page_not_shown");
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_agent_went_away_leaves_nothing_waiting() {
+        let registry = Arc::new(Registry::default());
+        let (out, mut sent) = crate::ws_outbox::channel();
+        registry.report(
+            "A",
+            &out,
+            vec![report(TAB, "w1", "http://localhost:3000/", true, None)],
+        );
+        let target = registry.target("w1", None).unwrap();
+        let asking = {
+            let registry = registry.clone();
+            tokio::spawn(async move {
+                registry
+                    .ask(&target, Verb::Text, json!({}), None, rules::COMMAND_TIMEOUT)
+                    .await
+            })
+        };
+        let _command = sent.recv().await.unwrap();
+        assert_eq!(registry.0.lock().unwrap().waiting.len(), 1);
+        asking.abort();
+        let _ = asking.await;
+        assert!(registry.0.lock().unwrap().waiting.is_empty());
     }
 
     #[test]

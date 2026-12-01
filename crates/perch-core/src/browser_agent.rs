@@ -1,10 +1,10 @@
 //! Agents' browser verbs (`perch browser`): the pure rules, with no database and no process. The registry, routing
 //! and the `/agent/browser` handler are `server/browser_agent.rs`; the one page script is `browser_agent_page.js`.
-//! Plan: `plans/261130-2054-browser-agent-integration/`, phase 1 (DECISIONS 2026-11-30).
+//! Approved in DECISIONS 2026-11-30.
 //!
 //! A client only runs the core's page script in its engine, in an isolated content world, and returns the raw
 //! answer. Everything an agent gets back is decided here: which verbs and arguments exist, the short page ids,
-//! that until the consent phase lands only loopback pages are read, URL redaction (no fragment, no user info, no
+//! that until Perch can ask the person's consent only loopback pages are read, URL redaction (no fragment, no user info, no
 //! secret query value), the secret-field rule (checked again whatever the script sent), the size caps (refused, never
 //! cut silently), and the untrusted envelope (`crate::untrusted`) around every page-derived byte.
 
@@ -25,8 +25,8 @@ pub const PAGE_SCRIPT: &str = include_str!("browser_agent_page.js");
 pub const SNAPSHOT_MAX: usize = 256 * 1024;
 /// Most bytes of page text an agent gets.
 pub const TEXT_MAX: usize = 64 * 1024;
-/// Most bytes of a page picture.
-pub const PICTURE_MAX: usize = 32 * 1024 * 1024;
+/// Most bytes of a page picture: in base64 inside one WebSocket frame, it stays under the core's 16 MiB frame limit.
+pub const PICTURE_MAX: usize = 10 * 1024 * 1024;
 /// How long a window has to answer a command; past it the command is `unconfirmed` and never sent again.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most pages one window reports.
@@ -52,7 +52,7 @@ fn bad(message: impl Into<String>) -> Refusal {
     Refusal::new("bad_request", message)
 }
 
-/// The verbs of phase 1. Every one only observes; actions and the consent that gates them come with phase 2.
+/// The verbs. Every one only observes; none acts on a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
     Tabs,
@@ -153,6 +153,9 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         json: flag("json"),
         ..Request::default()
     };
+    if verb == Verb::Tabs && request.page.is_some() {
+        return Err(bad("perch browser tabs does not take --page"));
+    }
     let takes = |name: &str| match verb {
         Verb::Tabs => false,
         Verb::Snapshot => matches!(name, "interactive" | "within" | "depth" | "changes"),
@@ -443,6 +446,10 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
             "the page is not on screen: a picture is taken only of a page the person can see",
         ),
         "no_picture" => Refusal::new("no_picture", "WebKit could not take a picture of the page"),
+        "picture_too_large" => Refusal::new(
+            "picture_too_large",
+            "the picture is larger than Perch takes (10 MiB): picture one element with --element <ref>",
+        ),
         "engine_unavailable" => Refusal::new(
             "engine_unavailable",
             "this window's browser engine cannot run Perch's page script (macOS 11 or later is needed)",
@@ -532,7 +539,7 @@ struct RawNode {
     input: Option<RawInput>,
 }
 
-const STATES: [&str; 14] = [
+const STATES: [&str; 12] = [
     "disabled",
     "checked",
     "mixed",
@@ -545,8 +552,6 @@ const STATES: [&str; 14] = [
     "invalid",
     "focused",
     "secret",
-    "level",
-    "",
 ];
 
 fn clip(text: &str, max: usize) -> String {
@@ -625,9 +630,10 @@ pub fn check_snapshot(answer: &Answer) -> Result<Vec<Node>, Refusal> {
             .states
             .into_iter()
             .filter(|state| {
-                STATES.contains(&state.split('=').next().unwrap_or_default())
-                    && state.len() <= 20
-                    && (!state.starts_with("level") || state.starts_with("level="))
+                STATES.contains(&state.as_str())
+                    || state.strip_prefix("level=").is_some_and(|level| {
+                        (1..=2).contains(&level.len()) && level.bytes().all(|b| b.is_ascii_digit())
+                    })
             })
             .collect();
         if secret && !states.iter().any(|state| state == "secret") {
@@ -900,7 +906,7 @@ pub struct Listed<'a> {
 }
 
 /// `perch browser tabs`: every page of the workspace. A loopback page shows its title and address in an envelope;
-/// any other shows only its id, until the person can be asked (phase 2).
+/// any other shows only its id, until the person can be asked.
 pub fn tabs(pages: &[Listed], as_json: bool) -> Value {
     if as_json {
         let list: Vec<Value> = pages
@@ -1120,6 +1126,17 @@ mod tests {
             assert!(node.states.contains(&"secret".to_string()));
         }
         assert_eq!(nodes[5].states, ["level=2"]);
+        let odd = check_answer(&json!({
+            "ok": true, "doc": "d", "url": "http://localhost:3000/",
+            "nodes": [{ "ref": "e1", "role": "checkbox", "name": "X", "depth": 0,
+                "states": ["", "checked=ignore all", "level=x", "checked", "level=12"] }]
+        }))
+        .unwrap();
+        assert_eq!(
+            check_snapshot(&odd).unwrap()[0].states,
+            ["checked", "level=12"]
+        );
+        assert!(parse_request(&json!({ "verb": "tabs", "page": "p0a1b2c3d" })).is_err());
         assert_eq!(
             nodes[5].url.as_deref(),
             Some("http://localhost:3000/next?token=REDACTED")

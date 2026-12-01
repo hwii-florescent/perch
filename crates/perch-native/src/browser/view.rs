@@ -435,6 +435,10 @@ unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: CgRect, counts: Val
                 (png_of(image), url)
             };
             done(match png {
+                // In base64 a bigger one would not fit in one frame to the core.
+                Some(png) if png.len() > perch_core::browser_agent::PICTURE_MAX => {
+                    Err("picture_too_large".into())
+                }
                 Some(png) => Ok(json!({
                     "png": base64::engine::general_purpose::STANDARD.encode(png),
                     "url": url.unwrap_or_default(),
@@ -464,7 +468,6 @@ impl WryPage {
         let _ = self.events.unbounded_send((self.key.clone(), event));
     }
 
-    /// The page sits under its toolbar: square at the top, rounded at the bottom like the panes beside it.
     /// The page's agent world, made on first use (`world`).
     fn world(&mut self) -> Option<Retained<AnyObject>> {
         if self.world.is_none() {
@@ -482,6 +485,7 @@ impl WryPage {
         })
     }
 
+    /// The page sits under its toolbar: square at the top, rounded at the bottom like the panes beside it.
     fn round_bottom(&self) {
         // SAFETY: `web` is the live WKWebView; main thread; the layer is nil-checked.
         unsafe {

@@ -13,6 +13,8 @@
 (function (request) {
   "use strict";
   const MAX_NODES = 20000;
+  // Nodes walked, skipped ones included: bounds the time a snapshot takes, as MAX_NODES bounds what it returns.
+  const MAX_VISITED = 400000;
   const MAX_TEXT = 256 * 1024;
   const CLIP = 200;
   // Only this world's own property: an element with id="__perchAgent" shows through the window's named properties.
@@ -33,11 +35,12 @@
       id = "e" + state.next++;
       state.refs.set(node, id);
       state.byRef.set(id, new WeakRef(node));
-      if (state.byRef.size > 50000) {
-        for (const [key, weak] of state.byRef) if (!weak.deref()) state.byRef.delete(key);
-      }
     }
     return id;
+  }
+  // Refs of nodes that are gone, dropped once a command (never once a ref) when there are many.
+  if (state.byRef.size > 50000) {
+    for (const [key, weak] of state.byRef) if (!weak.deref()) state.byRef.delete(key);
   }
 
   // A ref's node, or an error: `navigated` for a ref of an earlier document, `stale_ref` for one that is gone.
@@ -149,9 +152,13 @@
 
   // Text a label shows, without the content of the fields inside it: a textarea's text is its value (a secret
   // one's included), a select's options are its choices.
+  // Hidden parts (`hidden`, `aria-hidden`, not displayed or not visible) are left out: the person does not see them.
   function labelText(node) {
     if (node.nodeType === 3) return node.data;
     if (node.nodeType !== 1 || ["textarea", "select", "script", "style", "template"].includes(node.localName)) return "";
+    if (node.hidden || node.getAttribute("aria-hidden") === "true") return "";
+    const style = node.ownerDocument.defaultView.getComputedStyle(node);
+    if (style.display === "none" || style.visibility !== "visible") return "";
     return Array.from(node.childNodes, labelText).join("");
   }
 
@@ -242,8 +249,16 @@
     return el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "hidden";
   }
 
+  // A node's box in viewport pixels; a text node's is its range's.
   function box(node) {
-    const r = node.getBoundingClientRect();
+    let r;
+    if (node.nodeType === 3) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      r = range.getBoundingClientRect();
+    } else {
+      r = node.getBoundingClientRect();
+    }
     return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
   }
 
@@ -252,10 +267,11 @@
     let seen = 0;
     const flat = request.interactive === true;
     const limit = Number.isInteger(request.depth) ? request.depth : Infinity;
-    function visit(node, depth, quiet) {
-      if (++seen > MAX_NODES) return false;
+    // `visible`: the parent's computed visibility, which a text node shows by.
+    function visit(node, depth, quiet, visible) {
+      if (++seen > MAX_VISITED || nodes.length >= MAX_NODES) return false;
       if (node.nodeType === 3) {
-        if (quiet || flat || depth >= limit) return true;
+        if (quiet || flat || depth >= limit || !visible) return true;
         const text = clip(node.data);
         if (text) nodes.push({ ref: refOf(node), role: "text", name: text, depth });
         return true;
@@ -263,12 +279,14 @@
       if (node.nodeType !== 1 && node.nodeType !== 11) return true;
       let next = depth;
       let hush = quiet;
+      let inside = visible;
       if (node.nodeType === 1) {
         if (SKIP.has(node.localName) || gone(node)) return true;
         const style = getComputedStyle(node);
         if (style.display === "none") return true;
         const role = roleOf(node);
         const shown = style.visibility === "visible";
+        inside = shown;
         if (role && role !== "none" && role !== "generic" && shown && (!flat || INTERACTIVE.has(role))) {
           if (depth < limit) {
             const entry = { ref: refOf(node), role, name: nameOf(node, role), states: statesOf(node, role),
@@ -291,11 +309,11 @@
         if (node.localName === "iframe" || node.localName === "textarea" || secret(node)) return true;
       }
       if (!flat && next > limit) return true;
-      for (const child of node.childNodes) if (!visit(child, next, hush)) return false;
-      if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) if (!visit(child, next, hush)) return false;
+      for (const child of node.childNodes) if (!visit(child, next, hush, inside)) return false;
+      if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) if (!visit(child, next, hush, inside)) return false;
       return true;
     }
-    if (!visit(start, 0, false)) return fail("too_large");
+    if (!visit(start, 0, false, true)) return fail("too_large");
     return reply({ ok: true, nodes });
   }
 

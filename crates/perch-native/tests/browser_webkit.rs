@@ -152,7 +152,7 @@ mod probe {
         <label>Code <input autocomplete='one-time-code' value='424242'></label>\
         <label>Recovery <textarea autocomplete='one-time-code'>555777</textarea></label>\
         <div id=later style='display:none'>Backup <textarea autocomplete='one-time-code'>818181</textarea></div>\
-        <div id='__perchAgent' role='Dialog'>Odd roles</div><span role='menu_item'>item</span>\
+        <div id='__perchAgent' role='Dialog'>Odd roles</div><p style='visibility:hidden'>Hidden note</p><span role='menu_item'>item</span>\
         <label>Month <select autocomplete='cc-exp-month'><option>01</option><option selected>07</option></select></label>\
         <iframe srcdoc='<input autocomplete=cc-number value=4111>' width=200 height=40></iframe>\
         <button type=submit>Go</button></form>\
@@ -438,6 +438,10 @@ mod probe {
                             "an odd role is read in lower case, or as the element's own",
                             lines1.iter().any(|l| l.split_whitespace().nth(1) == Some("dialog")),
                         );
+                        check(
+                            "text the person cannot see is not read",
+                            !lines1.iter().any(|l| l.contains("Hidden note")),
+                        );
                         let field = lines1
                             .iter()
                             .find(|l| l.contains("textbox \"Recovery\""))
@@ -507,6 +511,22 @@ mod probe {
                         check(
                             "and shows no other origin's frame or secret field",
                             part["foreign"] == json!(0) && part["secrets"] == json!(0),
+                        );
+                        let words = lines1
+                            .iter()
+                            .find(|l| l.split_whitespace().nth(1) == Some("text"))
+                            .and_then(|l| l.split_whitespace().next())
+                            .unwrap()
+                            .to_string();
+                        let words = script(json!({ "verb": "shot", "element": words }), Some(&answer1.doc));
+                        pages
+                            .borrow_mut()
+                            .command(&key, "p3", "shot", words.as_deref())
+                            .unwrap();
+                        let words = answer(&mut rx, &pages, &exec, "p3").await;
+                        check(
+                            "a text's picture is its words' box",
+                            words.is_ok_and(|w| png(&w).starts_with(b"\x89PNG")),
                         );
                         pages.borrow_mut().close(&key);
                         check(
