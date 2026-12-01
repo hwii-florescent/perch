@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
-import { splitMarkdown } from "../../markdown";
+import { closedCode, splitMarkdown } from "../../markdown";
 import { clickLinkOnKey, focusableLink, localDocumentLink, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
 import { usePerchStore } from "../../store";
 import { workspaceRecord } from "../../terminalScope";
@@ -10,6 +10,8 @@ import { CodeBlock } from "./CodeBlock";
 import { SafeHtml } from "./SafeHtml";
 import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "./UiBlocksView";
 import { MAX_UI_FENCES, parseUi } from "./uiBlocks";
+import { ChatDiagram } from "./ChatDiagram";
+import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, diagramFits, fenceDisplayMath, hasDiagramFence, isDiagramLang } from "./displayMath";
 import { anchorTarget, couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
 import { openFileLink } from "./openFileLink";
 
@@ -24,10 +26,18 @@ const FILE_LINK = "cursor-pointer rounded-ui bg-surface-1 px-1 font-mono text-[0
  * (Cmd/Ctrl: shown in Finder, local desktop only; never its default app), any other local link of a local session takes
  * a terminal's route in the desktop app: the core resolves it as written against the workspace (`~/` is the home folder)
  * and names the one file for the tab and for Finder (a folder or a file in no workspace is shown there, `openLocalFileLink`),
- * and anything else, a middle click and an SVG link included, does nothing.
+ * and anything else, a middle click and an SVG link included, does nothing. When the core draws them
+ * (`chat.diagrams.v1`), a Mermaid fence and display math (`$$…$$` and `math` fences, `displayMath.ts`) are pictures
+ * the core made (`ChatDiagram`), each once its fence closes.
  */
 export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }) {
-  const segments = useMemo(() => splitMarkdown(text, streaming), [text, streaming]);
+  const diagrams = usePerchStore((state) => !!state.serverInfo?.capabilities?.includes(DIAGRAMS_CAPABILITY));
+  const source = useMemo(() => (diagrams ? fenceDisplayMath(text) : text), [diagrams, text]);
+  const segments = useMemo(() => splitMarkdown(source, streaming), [source, streaming]);
+  // Only a closed fence is drawn, and only as written: one still open (streaming, or left so) stays code until it
+  // closes, as natively. While a message streams `splitMarkdown` reads it repaired for display (`repairMarkdown` shuts
+  // the last backtick fence, and knows no tilde one), so a block it reads otherwise than as written waits as code.
+  const closed = useMemo(() => (diagrams && hasDiagramFence(source) ? closedCode(source) : []), [diagrams, source]);
   const html = useMemo(() => segments.map((segment) => (segment.kind === "html" ? segment.html : "")).join(""), [segments]);
   const body = useRef<HTMLDivElement>(null);
   const { workspaceId, hostId } = fileLinks ?? {};
@@ -81,10 +91,17 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
   // `MAX_UI_FENCES` fences are drawn as blocks.
   let budget = MAX_UI_ELEMENTS;
   let fences = 0;
+  let drawn = 0;
+  let code = -1; // the code segment's place among the message's code blocks
   return <>
     <div ref={body} onClick={open} onAuxClick={aux} onKeyDown={clickLinkOnKey} className="message__markdown whitespace-normal" data-testid="chat-markdown">
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
+        code += 1;
+        if (isDiagramLang(segment.lang) && closed[code] === segment.text && diagramFits(segment.text) && drawn < MAX_DIAGRAMS) {
+          drawn += 1;
+          return <ChatDiagram key={index} lang={segment.lang} source={segment.text} />;
+        }
         const ui = segment.lang === "perch-ui" && fences < MAX_UI_FENCES ? parseUi(segment.text) : null;
         if (!ui) return <CodeBlock key={index} lang={segment.lang} text={segment.text} />;
         fences += 1;

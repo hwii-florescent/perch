@@ -275,6 +275,22 @@ Terminal-specific contracts:
   `visuals` out of the snapshots it passes on: their copies are served only by that core. The native client draws an SVG
   (a visual, or a file in the Files viewer) through `files::media::sealed_svg`: usvg reading no
   file or URL the SVG names, only inline raster `data:` pictures.
+- **Chat diagrams** (capability `chat.diagrams.v1`; `diagrams.rs`, `server/diagrams.rs`). `GET
+  diagram?lang=mermaid|math&theme=light|dark&source=` (a person's token, never an agent's; relayed for the phone)
+  draws a Mermaid fenced block (merman, 11 common types, no ELK) or a TeX display formula (LaTeX-Rust, STIX Two Math)
+  as a path-only SVG, labels measured and drawn with the pinned Inter. The sanitizer is the rewrite: usvg parses the
+  converter's SVG with a resolver that refuses every image and file and writes it back with text as paths, and the
+  core refuses any output that still holds script, links, `foreignObject`, images, text, styles or event handlers.
+  Sources over 16 KiB, a layout past 2 s, a picture over 16,384 pt a side or over 2 MiB, and an unknown diagram type
+  are refused with 422 and a reason; one conversion runs at a time, the last 64 answers (at most 8 MiB), refusals
+  included (one that ran out of time for 10 minutes only), are cached by source hash. A label with a character the
+  bundled Inter lacks (CJK, emoji) is refused, so the block stays code. The same workspace-file headers as a visual. Every client sends only the fence's text: the web
+  (`ChatDiagram`) and the native chat (`ChatDiagram` in `@perch/sdk`, the `chat-diagram` engine, decoded
+  through `sealed_svg` at most 2 MP a picture) draw a Mermaid fence and `$$` or `math` display math
+  (`displayMath.ts`) as the core's picture once its fence closes (one left open stays code), and a block the core
+  refuses (any final 4xx) as the code it is; neither asks for a block over 16 KiB, which stays code. A load that failed is asked
+  again after 10 s (native by itself, the web once), and the web draws for the side of the look the diagram sits in. A request waits
+  its turn for the converter without holding a thread; a cached answer is served at once. Inline math is text. A core without the capability gets the old Markdown.
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support

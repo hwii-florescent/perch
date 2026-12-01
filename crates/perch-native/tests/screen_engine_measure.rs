@@ -12,7 +12,7 @@
 //! a streamed update, each script render under 50 ms; then a press (a run summary opened and folded) in a window of
 //! 120 rich blocks (runs, subagent rosters, code blocks, tables), each script render under 30 ms (`chat_press`).
 //! The largest `perch-ui` blocks (a 200 by 20 table; 200 tiles, steps and bars) draw within the same 50 ms
-//! (`chat_perch_ui_budget`).
+//! (`chat_perch_ui_budget`), and so do twenty diagrams and formulas in one reply (`chat_diagram_budget`).
 //! `PERCH_MEASURE=chat` measures only that, `PERCH_MEASURE=chat-press` only the press.
 
 use futures::channel::mpsc::unbounded;
@@ -191,7 +191,7 @@ fn chat_open(rig: &mut Rig, sessions: usize) {
     let mut state = state(sessions, 0);
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
-        "capabilities": ["workspace.snapshot", "agent.ui.get"]})));
+        "capabilities": ["workspace.snapshot", "agent.ui.get", "chat.diagrams.v1"]})));
     state.apply(&message(
         json!({"type": "settings.current", "settings": {"defaultCwd": null, "chatMode": "ui"}}),
     ));
@@ -277,6 +277,87 @@ fn chat_budget(rig: &mut Rig, sessions: usize) {
     rig.ws(|ws, _, cx| ws.show_session("s5", cx)).unwrap();
     rig.settle();
     chat_perch_ui_budget(rig, "s5", &transcript(TURNS, LINES, 6, Some(6)));
+    rig.ws(|ws, _, cx| ws.show_session("s7", cx)).unwrap();
+    rig.settle();
+    chat_diagram_budget(rig, "s7", &transcript(TURNS, LINES, 6, Some(6)));
+}
+
+/// The most diagrams a message draws (`MAX_DIAGRAMS`): ten Mermaid diagrams and ten display formulas in one reply, as a
+/// new turn at the end of `base` in `session`'s chat. The first draw and a streamed line after it each render in script
+/// under 50 ms, every block is an engine slot (none left as code), and the engine stops neither. The pictures are drawn
+/// by the core and decoded off the UI thread (`chat_visuals::decode_diagram`, bounded and tested there); with no core
+/// here, the slots stay empty.
+fn chat_diagram_budget(rig: &mut Rig, session: &str, base: &Value) {
+    let set = |rig: &mut Rig, snapshot: Value| {
+        rig.cx.update(|cx| {
+            let perch = cx.global::<WindowMods>().perch.clone();
+            perch.set_chat(session, "claude", snapshot);
+            perch.flush(cx);
+        });
+        rig.settle();
+    };
+    set(rig, base.clone());
+    let reply: String = (0..10)
+        .map(|i| {
+            format!(
+                "Step {i}:\n\n```mermaid\nflowchart LR\n  A{i}[Agent] --> B{i}{{Ready?}}\n  B{i} -->|yes| C{i}[Picture]\n```\n\n$$\nx_{i} = \\frac{{-b \\pm \\sqrt{{b^2 - 4ac}}}}{{2a}}\n$$\n\n"
+            )
+        })
+        .collect();
+    let mut slowest = vec![];
+    for tail in ["", " And one more line."] {
+        let mut snapshot = base.clone();
+        snapshot["messages"].as_array_mut().unwrap().extend([
+            json!({"id": "u-dg", "role": "user", "text": "Draw it", "thinking": "", "tools": []}),
+            json!({"id": "a-dg", "role": "assistant", "text": format!("{reply}That is all.{tail}"), "thinking": "", "tools": []}),
+        ]);
+        snapshot["transcript"]["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"kind": "message", "id": "u-dg", "turn": "u-dg"}),
+                json!({"kind": "message", "id": "a-dg", "turn": "u-dg"}),
+            ]);
+        let before = rig.metrics();
+        let t = Instant::now();
+        set(rig, snapshot);
+        let spent = rig.metrics().since(&before);
+        let when = if tail.is_empty() {
+            "first draw"
+        } else {
+            "a line streamed after it"
+        };
+        println!(
+            "chat diagrams, 10 Mermaid diagrams and 10 formulas, {when}: {} (script render {}, slowest in the run {})",
+            ms(t.elapsed()),
+            ms(spent.script_render_time()),
+            ms(spent.slowest_script_render())
+        );
+        slowest.push((when, spent.slowest_script_render()));
+    }
+    let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
+    assert_eq!(
+        error, None,
+        "the chat draws diagrams within the shipped budgets"
+    );
+    let held = perch_native::files::markdown::documents();
+    assert!(
+        held.iter().any(|d| d.starts_with("\nThat is all."))
+            && held
+                .iter()
+                .all(|d| !d.contains("mermaid") && !d.contains("$$")),
+        "every diagram and formula is an engine slot, not code: {:?}",
+        held.iter()
+            .map(|d| d.chars().take(40).collect::<String>())
+            .collect::<Vec<_>>()
+    );
+    for (when, slowest) in slowest {
+        assert!(
+            slowest <= Duration::from_millis(50),
+            "a script render of 20 diagrams, {when}, took {} (budget 50 ms)",
+            ms(slowest)
+        );
+    }
 }
 
 /// The largest `perch-ui` blocks a message holds (`uiBlocks.ts`), drawn by the web's `PerchUi` on the runtime (up to its

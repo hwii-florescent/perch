@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { marked } from "marked";
 import { uiSegments } from "../markdown.mjs";
+import { diagramFits, fenceClosed, fenceDisplayMath, isDiagramLang } from "../../../../../packages/web/src/views/nativeChat/displayMath.ts";
 import { querySelectorAll } from "../selector.mjs";
 import { loadSidebar, stubHostModules, tree } from "./support.mjs";
 
@@ -295,4 +296,159 @@ test("the native Markdown draws a block with the web's PerchUi between engine sl
     handle.unmount();
   }
   assert.equal(shown.size, 0, "every slot's document is let go");
+});
+
+// ---- diagrams and display math (when the core draws them, `chat.diagrams.v1`) ---------------------------------------
+
+const mermaid = "```mermaid\nflowchart LR\n  A --> B\n```";
+const diagramsOf = (segments) => segments.filter((s) => s.kind === "diagram").map((s) => [s.lang, s.source]);
+/** The diagrams the web's `ChatMarkdown` draws: the top-level `mermaid` and `math` code `marked` finds after the same
+ * display math rewrite whose fence closed, at most twenty. */
+const webDiagrams = (text) => marked.lexer(fenceDisplayMath(text))
+  .filter((t) => t.type === "code" && fenceClosed(t.raw))
+  .map((t) => [(t.lang ?? "").trim().split(/\s+/)[0], t.text])
+  .filter(([lang, source]) => isDiagramLang(lang) && diagramFits(source))
+  .slice(0, 20);
+
+test("a diagram longer than the core draws stays in the Markdown as code, and does not count", () => {
+  const long = "```mermaid\nflowchart LR\n" + "  A --> B\n".repeat(2000) + "```";
+  assert.deepEqual(uiSegments(long, false, true).map((s) => s.kind), ["markdown"]);
+  assert.deepEqual(uiSegments(`${long}\n\n$$x$$`, false, true).map((s) => [s.kind, s.source]), [["markdown", undefined], ["diagram", "x"]]);
+  assert.deepEqual(webDiagrams(`${long}\n\n$$x$$`), [["math", "x"]]);
+});
+
+test("a Mermaid fence and display math are lifted only when the core draws them", () => {
+  const text = `Intro.\n\n${mermaid}\n\nThe formula:\n$$\nx^2\n$$\nDone.`;
+  assert.deepEqual(uiSegments(text), [{ kind: "markdown", text }]);
+  const segments = uiSegments(text, false, true);
+  assert.deepEqual(kinds(segments), ["markdown", "diagram", "markdown", "diagram", "markdown"]);
+  assert.deepEqual(diagramsOf(segments), [["mermaid", "flowchart LR\n  A --> B"], ["math", "x^2"]]);
+  assert.equal(segments[2].text, "\nThe formula:");
+  assert.equal(segments[4].text, "Done.");
+  // A `math` fence and a one-line `$$` block too; a `$$` inside a line or indented stays text.
+  assert.deepEqual(diagramsOf(uiSegments("```math\n\\frac{a}{b}\n```\n$$y$$\nInline $$z$$ here.\n  $$w$$", false, true)), [["math", "\\frac{a}{b}"], ["math", "y"]]);
+  // A top-level fence indented up to three spaces is one too, its lines de-indented; in a list item it is the item's.
+  assert.deepEqual(diagramsOf(uiSegments("Intro\n\n  ```mermaid\n  flowchart LR\n    A --> B\n  ```", false, true)), [["mermaid", "flowchart LR\n  A --> B"]]);
+  assert.deepEqual(diagramsOf(uiSegments("- a\n  ```mermaid\n  flowchart LR\n  ```", false, true)), []);
+  // With a perch-ui block in the same message, each is lifted in its place.
+  assert.deepEqual(kinds(uiSegments("```perch-ui\n" + callout + "\n```\n" + mermaid, false, true)), ["ui", "diagram"]);
+});
+
+test("a diagram is lifted once its fence closes, while streaming or not; at most twenty are", () => {
+  const open = "Drawing:\n```mermaid\nflowchart LR\n  A -->";
+  assert.deepEqual(kinds(uiSegments(open, true, true)), ["markdown"]);
+  assert.deepEqual(kinds(uiSegments(open, false, true)), ["markdown"], "a fence left open stays code");
+  assert.deepEqual(kinds(uiSegments(open + "\n```", true, true)), ["markdown", "diagram"]);
+  assert.deepEqual(kinds(uiSegments("$$\nx^2", true, true)), ["markdown"]);
+  const many = Array.from({ length: 22 }, (_, i) => `$$x_{${i}}$$`).join("\n\n");
+  const segments = uiSegments(many, false, true);
+  assert.equal(segments.filter((s) => s.kind === "diagram").length, 20);
+  assert.match(segments.at(-1).text, /```math\nx_\{21\}/);
+});
+
+test("on random messages, lifts the diagrams the web's marked finds, but for a rare few", () => {
+  const pool = ["", "", "text", "- a", "1. a", "  ```text", "```", "```js", mermaid, mermaid, "```math\na+b\n```", "```mermaid", "flowchart TD",
+    "$$", "$$", "$$x^2$$", "x = 1", "$$ a", "b $$", "  $$y$$", "> $$q$$", "<div>", "</div>", "# H", "---", "    code", "~~~",
+    "Inline $$z$$.", "\\frac{1}{2}", "- $$m$$", "<!-- c -->", "Title", "===", "  ```mermaid", " ```math", "   ```", "  - b", "    x"];
+  let seed = 88172645;
+  const random = (n) => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; };
+  let checked = 0;
+  const differ = [];
+  while (checked < 2000) {
+    const text = Array.from({ length: 2 + random(7) }, () => pool[random(pool.length)]).join("\n");
+    if (!/mermaid|math|\$\$/.test(text)) continue;
+    checked += 1;
+    if (JSON.stringify(diagramsOf(uiSegments(text, false, true))) !== JSON.stringify(webDiagrams(text))) differ.push(text);
+  }
+  assert.ok(differ.length <= checked / 100, `${differ.length} of ${checked} differ, the first: ${JSON.stringify(differ[0])}`);
+});
+
+test("the native Markdown draws a diagram as a chat-diagram engine slot when the core draws them, and lets it go", async () => {
+  stubHostModules();
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const shown = new Map();
+  // The engine reads a block from its key, `lang:source`.
+  const block = (key) => [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+  const released = [];
+  let can = true;
+  const perch = {
+    isMac: true, render() {}, error: (e) => { throw e; },
+    coreCan: (capability) => can && capability === "chat.diagrams.v1",
+    markdown: { show: (key, text) => shown.set(key, text), release: (key) => shown.delete(key) },
+    engines: { release: (kind, key) => released.push([kind, key]) },
+  };
+  runtime.sdk.bindHost(perch);
+  const text = "Before.\n\n" + mermaid + "\n\n$$x^2$$\nAfter.";
+  const handle = runtime.mount(perch, () => h(runtime.sdk.Markdown, { text }), { container: { width: 700, height: 800 } });
+  let keys;
+  try {
+    const doc = handle.globals.document;
+    const slots = [...doc.querySelectorAll('[data-perch-engine="chat-diagram"]')];
+    keys = slots.map((s) => s.getAttribute("data-perch-key"));
+    assert.deepEqual(keys.map(block), [["mermaid", "flowchart LR\n  A --> B"], ["math", "x^2"]]);
+    assert.equal(new Set(keys).size, 2);
+    assert.equal(slots[0].getAttribute("aria-label"), "flowchart LR\n  A --> B");
+    assert.deepEqual([...shown.values()], ["Before.\n", "After."], "no slot for the blank line between them");
+  } finally {
+    handle.unmount();
+  }
+  assert.deepEqual(released.filter(([kind]) => kind === "chat-diagram").map(([, key]) => key).sort(), [...keys].sort());
+  // Two formulas of the same length whose 32-bit FNV-1a hashes collide are two keys: the key is the source itself.
+  const pair = runtime.mount(perch, () => h(runtime.sdk.Markdown, { text: "$$x_{0316999075}$$\n\n$$x_{0884910328}$$" }), { container: { width: 700, height: 800 } });
+  try {
+    const shownPair = [...pair.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]')].map((s) => block(s.getAttribute("data-perch-key")));
+    assert.deepEqual(shownPair, [["math", "x_{0316999075}"], ["math", "x_{0884910328}"]]);
+  } finally {
+    pair.unmount();
+  }
+  // The same formula twice in a window is one key: removing one copy keeps it for the other; the last lets it go.
+  released.length = 0;
+  let setText = null;
+  const Twice = () => {
+    const [shown, set] = runtime.React.useState("$$x^2$$\n\nAnd again:\n\n$$x^2$$");
+    setText = set;
+    return h(runtime.sdk.Markdown, { text: shown });
+  };
+  const twice = runtime.mount(perch, Twice, { container: { width: 700, height: 800 } });
+  try {
+    const slots = [...twice.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]')];
+    assert.equal(slots.length, 2);
+    assert.equal(slots[0].getAttribute("data-perch-key"), slots[1].getAttribute("data-perch-key"));
+    setText("$$x^2$$");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(twice.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]').length, 1);
+    assert.deepEqual(released, [], "the other copy still shows it");
+  } finally {
+    twice.unmount();
+  }
+  assert.equal(released.filter(([kind]) => kind === "chat-diagram").length, 1, "let go once, by the last copy");
+  // A block that moves (a paragraph comes before it, so its slot is mounted anew) keeps its source and picture.
+  released.length = 0;
+  let move = null;
+  const Moves = () => {
+    const [text, set] = runtime.React.useState("$$x^2$$");
+    move = set;
+    return h(runtime.sdk.Markdown, { text });
+  };
+  const moving = runtime.mount(perch, Moves, { container: { width: 700, height: 800 } });
+  try {
+    move("Intro.\n\n$$x^2$$");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(moving.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]').length, 1);
+    assert.deepEqual(released, [], "the moved block still shows it");
+  } finally {
+    moving.unmount();
+  }
+  assert.equal(released.filter(([kind]) => kind === "chat-diagram").length, 1, "let go once it is gone");
+  // An older core: the message is one Markdown slot, its fences the code they are.
+  can = false;
+  shown.clear();
+  const old = runtime.mount(perch, () => h(runtime.sdk.Markdown, { text }), { container: { width: 700, height: 800 } });
+  try {
+    assert.equal(old.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]').length, 0);
+    assert.deepEqual([...shown.values()], [text]);
+  } finally {
+    old.unmount();
+  }
 });

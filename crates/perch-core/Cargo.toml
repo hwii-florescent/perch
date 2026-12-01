@@ -60,12 +60,37 @@ webpki-roots = "0.26"
 # The Slack source's Socket Mode, a blocking WebSocket on its own thread: the tungstenite under tokio-tungstenite.
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 
+# Diagrams and display math as path-only pictures (`diagrams.rs`, DECISIONS 2026-12-01): merman lays out Mermaid's
+# common diagram types (no ELK), latex-rust typesets TeX, and usvg (the version perch-native draws with) rewrites both
+# with their text as paths, measured with one bundled font through rustybuzz. Pinned exactly: a bump can change pictures.
+merman = { version = "=0.11.0", default-features = false, features = [
+    "svg",
+    "system-timing",
+    "layout-cytoscape",
+    "diagram-flowchart",
+    "diagram-sequence",
+    "diagram-class",
+    "diagram-state",
+    "diagram-er",
+    "diagram-gantt",
+    "diagram-pie",
+    "diagram-mindmap",
+    "diagram-git-graph",
+    "diagram-journey",
+    "diagram-timeline",
+] }
+latex-rust = "=2.1.1"
+usvg = { version = "=0.46.0", default-features = false, features = ["text"] }
+rustybuzz = "=0.20.1"
+
 # The bots' secret store (`secrets.rs`) keeps tokens in the login Keychain without passing them on
 # a command line, where `ps` would show them.
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
 [dev-dependencies]
+# Draws the diagrams' pictures with no fonts in `diagrams.rs`'s tests (the version perch-native uses).
+resvg = { version = "=0.46.0", default-features = false }
 # Paused-clock tests of the hub's reply timeouts.
 tokio = { version = "1", features = ["test-util"] }
 log = "0.4"

@@ -45,6 +45,12 @@ export function getVisualUrl(id: string): string {
   return `${window.location.origin}${getBasePath()}visual?id=${encodeURIComponent(id)}`;
 }
 
+/** `GET {base}diagram?lang=&theme=&source=`: a Mermaid diagram or a display formula, drawn by the core as a path-only SVG
+ * for the light or dark side of the theme (capability `chat.diagrams.v1`). */
+export function getDiagramUrl(lang: string, theme: "light" | "dark", source: string): string {
+  return `${window.location.origin}${getBasePath()}diagram?lang=${encodeURIComponent(lang)}&theme=${theme}&source=${encodeURIComponent(source)}`;
+}
+
 /** `GET {base}upload?path=`: a picture the core staged, by the absolute path it gave back (a sent message's attachment). */
 export function getAttachmentPreviewUrl(path: string): string {
   return `${window.location.origin}${getBasePath()}upload?path=${encodeURIComponent(path)}`;

@@ -263,6 +263,24 @@ SIL OFL 1.1, MIT and Apache-2.0). The license text is next to the font, in
 `crates/perch-native/assets/fonts/LICENSE-SymbolsNerdFont.txt`. The file was copied
 from herdr (commit `4c8c622d7965a6f6787f55b1896b70795fc68918`).
 
+## Diagrams and math in perch-core: Inter, merman, LaTeX-Rust (STIX Two Math) and usvg
+
+`crates/perch-core/src/diagrams.rs` draws a chat's Mermaid diagrams and display math as path-only SVG.
+
+- `crates/perch-core/assets/fonts/Inter-Regular.ttf` is [Inter](https://github.com/rsms/inter) 4.1, compiled into
+  perch-core to measure and draw diagram labels. SIL Open Font License 1.1, Copyright (c) 2016 The Inter Project
+  Authors; the license text is next to the font, in `crates/perch-core/assets/fonts/Inter-OFL.txt`.
+- [merman](https://github.com/Latias94/merman) 0.11.0 and its crates (`merman-*`, `dugong`, `manatee`), a Rust
+  port of Mermaid's parsing and layout, MIT OR Apache-2.0 (`merman-unicode-linebreak`: Apache-2.0).
+- [LaTeX-Rust](https://github.com/jscarr64/LaTeX-Rust) 2.1.1, MIT OR Apache-2.0, Copyright 2026 Jeffrey S Carr. It
+  embeds STIX Two Math 2.13, SIL Open Font License 1.1, Copyright 2001-2021 The STIX Fonts Project Authors (STIX
+  Fonts is a trademark of The Institute of Electrical and Electronics Engineers, Inc.); the license text is in
+  `crates/perch-core/assets/fonts/STIXTwoMath-OFL.txt`. It also includes a modified copy of the dvips color names
+  (`dvipsnam.def`, Copyright 1994-2026 David Carlisle, Sebastian Rahtz and The LaTeX Project) under the LaTeX Project
+  Public License 1.3c or later.
+- [usvg](https://github.com/linebender/resvg) 0.46.0 (Apache-2.0 OR MIT) and
+  [rustybuzz](https://github.com/harfbuzz/rustybuzz) 0.20.1 (MIT) turn the SVG's text into paths and measure labels.
+
 ## Native mod engine: gpui-kit's shell, quickjs-jit-runtime and two GPUI crates
 
 `vendor/` holds the native client's JavaScript mod engine, copied from herdr
