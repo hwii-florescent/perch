@@ -170,3 +170,37 @@ Open for the owner:
 - In-app Tab traversal to the card (round 7, finding 7), weighed against anything that posts real keys answering.
 - Only the signed app answers, so the web UI, the Tauri app, remote cores reached through the hub, development builds
   and an ad hoc clone cannot answer a card. The phone answering cards is future work.
+
+## Rounds 9 and 10 (2026-12-01)
+
+Round 9 (the [lead's review](review-261201-browser-p2-round-9-lead.md), REQUEST_CHANGES) showed that the consent gate
+could be bypassed: `lsof` named who held the socket, not who sent on it, and the release app honoured test mode. Its
+seven fixes are in 8952fa9d..731c3b47:
+
+- Consent now goes only over `consent.sock` in the core's daemon directory. Each connection is checked once, as it
+  connects, by the audit token of the process that connected. The check is pinned to the cdhash of the bundle's main
+  executable.
+- No WebSocket, and so no relay, carries consent.
+- Release builds ignore test mode, unless built with the `test-mode` feature.
+- Every picture or PDF of a page that is not local asks the Pictures card first.
+- A card's buttons ignore clicks for a second.
+- The claims in DECISIONS, ARCHITECTURE and `peer_signature.rs` now say honestly what the gate stops.
+
+Round 10 ([record](review-261201-browser-p2-round-10.md)) was code-review at high effort, the fallback after pi hit
+its usage limit. Its 2 important findings and 5 nits are fixed in the commit after 731c3b47:
+
+- A Stop is answered with `browser.stopped` on the channel the commands use, under the lock each send's last check
+  holds.
+- The core takes a new build signed the same way after an update.
+- The window reopens a closed consent link and drops its stale cards.
+- A card that was covered settles again.
+- The core leaves a live socket alone, refuses a socket path that is too long, and rate-limits its log line.
+
+Checks after round 10:
+
+- perch-core: 1384 passed. perchd passed.
+- perch-native: the lib tests (384) and the binary tests (11) passed.
+- The consent, tabs and signature window tests and the WebKit probe passed.
+- The release check `cargo test -p perch-native --release --bin perch-native test_mode` passed after round 9's fixes.
+- clippy reported no new warnings, and fmt was clean.
+- `npm run build` passed, and `npm test` showed only the 4 known `chromeViews` failures.

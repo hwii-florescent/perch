@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 2: Consent and action verbs
 
-Status: done, reviewed by Claude code-review at high effort as the fallback after pi hit its usage limit (changes requested, round 8; its confirmed findings were fixed after it, each with a test, and not re-reviewed; round 7 was pi gpt-6.2-sol, REQUEST_CHANGES, fixed in f02cd779), 2026-12-01
+Status: done. Reviewed in round 10 by Claude code-review at high effort, the fallback after pi hit its usage limit. Its 2 important findings and 5 nits are fixed, each with a test, and were not re-reviewed. Round 9 was the lead's review (REQUEST_CHANGES), fixed in 8952fa9d..731c3b47. 2026-12-01
 
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.
@@ -122,8 +122,10 @@ reports what it changed.
   is pictured before the Allow. A run that ended or was stopped meanwhile, or a page that moved to another site, is
   given nothing. Local pages are pictured as before.
 - **Agent pages are not saved** in the window's state file, which an older client restores.
-- **A window's Stop holds commands** of those sessions only until the core's grants answer it: the core always answers
-  a Stop with the grants, behind every command it sent before, so a session allowed again runs its first command.
+- **A window's Stop holds commands** of those sessions only until the core answers it with `browser.stopped` on the
+  WebSocket the commands come on, under the lock each send's last check holds: every command sent before comes first,
+  none goes after, and a session allowed again runs its first command. Grants come over the consent socket, in no
+  order with commands, so they release nothing.
 - **Origins are written as WebKit writes them** (no default port); an international host is given in its `xn--` form.
 - **A key to a secret field** through the agent's focus is refused on a page that is not local, except Tab.
 - **Stop comes from the person's key or the bar's button** (`Workspace::run_key`); `run_command`, which mods' screens,
@@ -136,7 +138,7 @@ reports what it changed.
   bundle's designated requirement pinned to the main executable's cdhash; the WebSocket carries no consent. A
   development build, a remote core, the web or Tauri app and the clone app answer nothing. A release build ignores
   test mode (the `test-mode` feature is for measurements), and the card's buttons ignore clicks for a second after it
-  appears or moves. `consent_signature` proves it with a real core in an ad hoc signed bundle: the bundle's executable
+  appears, moves or was covered where the pointer is. `consent_signature` proves it with a real core in an ad hoc signed bundle: the bundle's executable
   answers; this test's executable, the same program in a second bundle signed the same way, a connection that never
   watched and the WebSocket do not. It stops an agent that has the token and runs ordinary commands, not one that
   re-signs or reinstalls Perch or clicks through Accessibility; the Keychain secret after notarization is defence in

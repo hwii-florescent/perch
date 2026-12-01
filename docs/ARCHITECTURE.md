@@ -1088,8 +1088,10 @@ on the agent bar's Stop (`agent.consent.revoke`, for every run that may use that
 core checks the run's token, its Stops and its grants again right before each send (ahead of the sweep), so an action
 that waited for the person's quiet or for a card, an upload's included, is never sent after a Stop, and an approval
 given before a Stop never counts after it; `open` checks them again after its card. A window that pressed Stop
-runs no command of those sessions still on its way (`stopped`) until the grants that answer it arrive: the core
-answers every Stop with the grants, behind each command it sent before, and checks every later one itself.
+runs no command of those sessions still on its way (`stopped`) until `browser.stopped` for them arrives: the core
+tells it to every window that acts, on the WebSocket the commands come on, under the lock each send's last check
+holds, so every command sent before the Stop comes first and none is sent after it (grants come over the consent
+socket, in no order with the commands).
 An answer after a card's time is up grants nothing.
 The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. Only the card's
 own buttons answer a card; Stop is also the person's own key, `agent.consent.stop` (`run_key`, no default key), which
@@ -1141,9 +1143,15 @@ identifier has another cdhash. The bundled `perch` CLI and `perch-core` have ide
 main executable is its launcher (so its window answers nothing), and a development build has no bundle. A viewer is a
 socket connection that sent `agent.consent.watch`; only a viewer answers or stops, in the order it sent them. A window
 opens its socket connection once its WebSocket hears that the core takes consent; a card needed in that moment is
-refused `no_window_to_ask`. A release build ignores every test-mode variable (`PERCH_NATIVE_TEST`), so the signed app
+refused `no_window_to_ask`. When the link closes while the WebSocket stays, the window drops its cards and grants
+(commands it holds since a Stop stay held) and opens it again after a second, waiting twice as long each time the
+core closed it at once (at most a minute). The core reads its requirement again once the bundle's signature on disk
+changed (an update installed while it runs) and takes the new build only when it is signed as the one before;
+otherwise the build it started with stays the only one. It never removes a socket another core still listens on,
+removes its own when it stops, and logs a refused connection at most once a minute. A release build ignores every test-mode variable (`PERCH_NATIVE_TEST`), so the signed app
 cannot be started hidden and scripted; measurement builds opt in with the `test-mode` feature. The card's buttons
-ignore clicks for a second after it appears or moves, as browsers' permission prompts do. What this stops: an agent
+ignore clicks for a second after it appears, moves or was covered where the pointer is (a menu over it), as
+browsers' permission prompts do. What this stops: an agent
 that has the token and can run ordinary commands. What it cannot stop: one that rebuilds or re-signs Perch itself and
 installs it (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After
 notarization a per-launch secret in the login Keychain goes on top as defence in depth; it rests on the same
