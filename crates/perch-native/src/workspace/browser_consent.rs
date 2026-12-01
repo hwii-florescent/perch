@@ -136,12 +136,13 @@ pub(super) struct Consent {
 
 impl Consent {
     /// The consent link closed while the connection stays: its cards and grants are no longer this window's to answer
-    /// or stop until the link opens again and is told them anew. Commands held since a Stop stay held. Whether
-    /// anything shown changed.
+    /// or stop until the link opens again and is told them anew. What it held since a Stop goes too: no command of
+    /// the closed link comes on the next, nor the Stop's marker queued on it. Whether anything shown changed.
     pub fn lost(&mut self) -> bool {
         let had = !self.cards.is_empty() || !self.grants.is_empty() || self.linked;
         self.cards.clear();
         self.grants.clear();
+        self.stopped.clear();
         // Stop can't reach the core: nothing acts on this window's pages until the link is back.
         self.given.clear();
         self.linked = false;

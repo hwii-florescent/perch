@@ -370,6 +370,40 @@ fn main() {
     assert!(rig
         .ws(|ws, window, cx| ws.run_key("agent.consent.stop", None, window, cx))
         .is_err_and(|e| e.contains("can't reach the core")));
+
+    // Stop, then the link drops before Stop's marker comes: on the next link a new Allow lets the run act again.
+    let allow = |rig: &mut Rig, id: &str| {
+        rig.hear(card(id));
+        rig.settle();
+        rig.click("consent-allow");
+        rig.hear(json!({"type": "agent.consent.closed", "requestId": id, "outcome": "allowed"}));
+    };
+    rig.ws(|ws, _, cx| ws.on_consent_linked(cx));
+    allow(&mut rig, "c7");
+    rig.hear(
+        json!({"type": "agent.consent.grants", "grants": [{"sessionId": "s1", "agent": "claude",
+        "workspaceId": "w", "target": {"kind": "local_pages"}, "since": 1}]}),
+    );
+    rig.sent();
+    rig.click("agent-bar-stop");
+    assert_eq!(
+        rig.sent(),
+        vec![json!({"type": "agent.consent.revoke", "sessionId": "s1"})]
+    );
+    rig.ws(|ws, _, cx| ws.on_consent_lost(cx));
+    rig.ws(|ws, _, cx| ws.on_consent_linked(cx));
+    allow(&mut rig, "c8");
+    rig.hear(command(
+        "x7",
+        "s1",
+        "click",
+        json!({"verb": "act", "action": "click", "ref": "e1"}),
+    ));
+    assert_eq!(
+        std::mem::take(&mut calls.borrow_mut().scripts).len(),
+        1,
+        "the run allowed again on the new link acts"
+    );
     let _ = std::fs::remove_dir_all(&scratch);
     println!("browser_consent_window: ok");
 }
