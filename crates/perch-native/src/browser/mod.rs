@@ -284,8 +284,6 @@ pub struct Browsers {
     keep_out: HashMap<String, std::time::Instant>,
 }
 
-/// How long after an agent's action a page that took the window's keyboard gives it back.
-
 /// Milliseconds since the epoch.
 fn now_ms() -> Option<u64> {
     std::time::SystemTime::now()
