@@ -996,8 +996,10 @@ async fn settle(
         }
     }
     let Some(now) = after.clone() else {
-        let mut effects = rules::Effects::default();
-        effects.unsettled = true;
+        let effects = rules::Effects {
+            unsettled: true,
+            ..rules::Effects::default()
+        };
         return (None, effects);
     };
     let grants = ctx.consent.table.grants(&identity.incarnation);
