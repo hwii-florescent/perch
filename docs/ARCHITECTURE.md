@@ -282,13 +282,13 @@ Terminal-specific contracts:
   converter's SVG with a resolver that refuses every image and file and writes it back with text as paths, and the
   core refuses any output that still holds script, links, `foreignObject`, images, text, styles or event handlers.
   Sources over 16 KiB, a layout past 2 s, a picture over 16,384 pt a side or over 2 MiB, and an unknown diagram type
-  are refused with 422 and a reason; one conversion runs at a time, the last 64 (at most 8 MiB) are cached by
-  source hash. The same workspace-file headers as a visual. Every client sends only the fence's text: the web
+  are refused with 422 and a reason; one conversion runs at a time, the last 64 answers (at most 8 MiB), refusals
+  included, are cached by source hash. The same workspace-file headers as a visual. Every client sends only the fence's text: the web
   (`ChatDiagram`) and the native chat (`ChatDiagram` in `@perch/sdk`, the `chat-diagram` engine, decoded
   through `sealed_svg` at most 2 MP a picture) draw a Mermaid fence and `$$` or `math` display math
   (`displayMath.ts`) as the core's picture once its fence closes (one left open stays code), and a block the core
-  refuses as the code it is. A request waits its turn for the converter without holding a thread; a cached picture
-  is served at once. Inline math is text. A core without the capability gets the old Markdown.
+  refuses (any final 4xx) as the code it is; neither asks for a block over 16 KiB, which stays code. A request waits
+  its turn for the converter without holding a thread; a cached answer is served at once. Inline math is text. A core without the capability gets the old Markdown.
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support

@@ -54,7 +54,8 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
   - Limits: source at most 16 KiB; merman's deadline 2 s; a side over 16,384 or an output over 2 MiB
     (`visuals::MAX_SVG_BYTES`) is refused; conversions run one at a time off the async runtime.
   - Theme: `light` uses Mermaid's `default` theme and dark glyphs for math; `dark` uses Mermaid's `dark` theme and
-    light glyphs. Results are cached by a hash of language, theme and source (at most 64 entries or 8 MiB).
+    light glyphs. Answers, refusals included, are cached by a hash of language, theme and source (at most 64 entries or
+    8 MiB), so a block that failed, even by running out of time, is not converted again while it is cached.
 - **Which blocks:** a closed fence whose info word is `mermaid` or `math`, at the start of a line or, outside a list
   item, indented up to three spaces (its lines de-indented, as `marked` reads it), and a display math block: a line
   starting `$$` at column 0 outside a fence (one opened on a list item's line included, which ends with its item), through the next line ending `$$`, with no blank line between (`$$x$$`
@@ -68,10 +69,11 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
 - **Clients:** both draw the core's SVG as a picture, fitted to the message's width and never larger than its own
   size, and show the source as a code block when the core refuses it.
   - Native: `uiSegments` (`markdown.mjs`) lifts `{ kind: "diagram", lang, source }`; `Markdown` (`sdk.mjs`)
-    places a `chat-diagram` engine slot and hands the source over with `perch-diagrams` `show(key, lang,
-    source)`, as `perch-markdown` does. The engine fetches the route for the window theme's light or dark side
+    places a `chat-diagram` engine slot keyed by the block itself (`lang:source`), which the engine reads, so
+    nothing is handed over before a draw. The engine fetches the route for the window theme's light or dark side
     and decodes through `files::media::sealed_svg` (`chat_visuals::decode`), one at a time, at display size; it
-    frees the picture when the slot is released. A refused source draws as the message's code card.
+    frees the picture when the slot is released. A refused source (any final 4xx), or one longer than the core draws, which no client asks for (`diagramFits`,
+    16 KiB in UTF-8), draws as the message's code card.
   - Web and phone: `ChatMarkdown` draws a `mermaid` or `math` code segment as `ChatDiagram`: an `<img>` of the
     route (an object URL through the relay), so no script runs and nothing it names loads; on error, `CodeBlock`.
 
@@ -81,8 +83,8 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
   `src/server/mod.rs` (route, capability), `src/relay/host.rs`, `assets/fonts/Inter-Regular.ttf` and its
   `OFL.txt` (new).
 - Native: `mods-runtime/react/markdown.mjs`, `mods-runtime/react/sdk.mjs`, `src/mods/chat_visuals.rs` (the
-  `chat-diagram` engine), `src/client.rs` (`fetch_diagram`), `src/files/media.rs` (`Fetch`), the
-  `perch-diagrams` module's registration, `tests/screen_engine_measure.rs`, `mods-runtime/react/test/`.
+  `chat-diagram` engine), `src/client.rs` (`fetch_diagram`), `src/files/media.rs` (`Fetch`),
+  `tests/screen_engine_measure.rs`, `mods-runtime/react/test/`.
 - Web: `views/nativeChat/displayMath.ts` (new), `views/nativeChat/ChatDiagram.tsx` (new), `ChatMarkdown.tsx`,
   `base.ts` (`getDiagramUrl`), their tests.
 - Guide (`crates/perchd/src/guide.rs` `showing`), docs (ARCHITECTURE, TESTING, THIRD_PARTY_NOTICES), and the size
