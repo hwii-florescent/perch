@@ -85,7 +85,8 @@ pub enum Draft {
     Empty,
     Text(String),
     /// An input box this reader does not recognise, or a draft it cannot read whole (several lines,
-    /// soft-wrapped, an overlay over it). Never cleared and never picked up.
+    /// soft-wrapped, an overlay over it) or clear whole (the cursor moved back into it). Never cleared and
+    /// never picked up, and never empty.
     Unreadable,
 }
 
@@ -101,6 +102,9 @@ fn is_rule(row: &str) -> bool {
 /// [`Draft::Unreadable`] rather than as one of its lines. The whole line is the draft, wherever the cursor
 /// is on it; only a placeholder the CLI draws itself ([`placeholder`]) is told from one.
 /// Claude's cursor is not a reliable guide (see `claude::prompt_row`), so its box is found by its rules.
+// ponytail: Codex's blank spacer row looks like an empty line inside a draft, so a draft whose second line is
+// empty, with the cursor moved up to its first, reads as that first line (and `› ` over `\n\nbar` as empty).
+// The upgrade is a per-CLI editor API.
 pub fn read_draft(agent: &str, screen: &str, cursor_row: usize, cursor_col: usize) -> Draft {
     let rows: Vec<&str> = screen.lines().collect();
     let boxed = |i: usize| {
@@ -134,8 +138,13 @@ pub fn read_draft(agent: &str, screen: &str, cursor_row: usize, cursor_col: usiz
     };
     if drawn || text.is_empty() {
         Draft::Empty
+    } else if agent != "claude" && cursor_col != text_col + text.chars().count() {
+        // Ctrl-U, which clears a picked-up draft (`clear_pickup`), deletes only what stands before the cursor.
+        // ponytail: columns are counted in chars, so a draft with wide characters or typed trailing spaces is
+        // unreadable too (refused, never picked up); the upgrade is a display-width count.
+        Draft::Unreadable
     } else {
-        Draft::Text(line.trim().to_string())
+        Draft::Text(text.to_string())
     }
 }
 
@@ -356,8 +365,14 @@ mod tests {
                     !input_is_empty(agent, screen, 1, cursor),
                     "{agent} at {cursor}"
                 );
-                assert_eq!(read_draft(agent, screen, 1, cursor), text("hello world"));
             }
+            // Picked up (and so cleared with Ctrl-U, which deletes only what is before the cursor) only whole.
+            assert_eq!(
+                read_draft(agent, screen, 1, start + 11),
+                text("hello world")
+            );
+            assert_eq!(read_draft(agent, screen, 1, start), Draft::Unreadable);
+            assert_eq!(read_draft(agent, screen, 1, start + 6), Draft::Unreadable);
         }
         // Leading spaces typed before the words, cursor in them.
         assert!(!input_is_empty(
