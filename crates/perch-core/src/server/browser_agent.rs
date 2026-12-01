@@ -965,6 +965,11 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         .registry
         .ask(&target, verb.name(), args, script, rules::COMMAND_TIMEOUT)
         .await?;
+    // A run that ended meanwhile (its token revoked, ahead of the 2 s sweep) is given nothing, and nothing is kept.
+    let ended = || !ctx.host.run_live(&identity.incarnation);
+    if ended() {
+        return Err(consent::Outcome::Stopped.refusal());
+    }
     let grants = ctx.consent.table.grants(&identity.incarnation);
     let mut value = finish(
         ctx.registry,
@@ -980,6 +985,9 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     if let (Err(refusal), Some(url)) = (&value, raw["url"].as_str()) {
         if refusal.code == "hidden_content" {
             consent_for(ctx, identity, Class::Pictures, url, None).await?;
+            if ended() {
+                return Err(consent::Outcome::Stopped.refusal());
+            }
             let grants = ctx.consent.table.grants(&identity.incarnation);
             value = finish(
                 ctx.registry,
@@ -2600,6 +2608,7 @@ mod tests {
         let (fx, mut heard, mut sent) = fixture(true);
         fx.consent.add_viewer();
         fx.grant("https://example.com/");
+        fx.grant("https://other.test/");
         let registry = fx.registry.clone();
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
         let shot = |url: &str, closed: Value| json!({ "png": png, "url": url, "foreign": 0, "secrets": 0, "closed": closed });
@@ -2641,6 +2650,27 @@ mod tests {
                 false => assert_eq!(got.unwrap_err().code, "not_allowed"),
             }
         }
+        // A run that ended while its card waited is given nothing, Allow or not.
+        let asking = fx.run(json!({ "verb": "shot" }));
+        window_answers(&registry, &mut sent, shot("https://other.test/", json!(1))).await;
+        let card = loop {
+            if let ServerMessage::AgentConsentRequest { request_id, .. } =
+                &*tokio::time::timeout(std::time::Duration::from_secs(5), heard.recv())
+                    .await
+                    .expect("a card for the site")
+                    .unwrap()
+            {
+                break request_id.clone();
+            }
+        };
+        fx.host
+            .ended
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        fx.consent.table.answer(&card, true, 2);
+        assert_eq!(asking.await.unwrap().unwrap_err().code, "stopped");
+        fx.host
+            .ended
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         // For the rest of the run that site's pictures ask nothing.
         let asking = fx.run(json!({ "verb": "shot" }));
         window_answers(&registry, &mut sent, shot("https://example.com/", json!(1))).await;

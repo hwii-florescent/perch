@@ -2456,8 +2456,10 @@ struct ConnState {
     /// Where the connection came from: the core checks which process holds its other end before it takes a consent
     /// answer (`crate::peer_signature`).
     peer: SocketAddr,
-    /// Whether that process is the signed Perch app, once the core has checked (`agent_consent::signed_app`).
-    consent_signed: std::sync::OnceLock<bool>,
+    /// The core told its log once that this connection's process is not the signed Perch app (`agent_consent`).
+    consent_refused: std::sync::atomic::AtomicBool,
+    /// The connection closed: a consent watch still being checked makes it no viewer (`agent_consent::forget`).
+    consent_gone: Mutex<bool>,
     /// The end of the consent message this connection sent last, which the next one waits for, so they are carried
     /// out in order (`agent_consent::heard`).
     consent_turn: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
@@ -2661,7 +2663,8 @@ async fn handle_socket(
         browser_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         consent_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         peer,
-        consent_signed: std::sync::OnceLock::new(),
+        consent_refused: std::sync::atomic::AtomicBool::new(false),
+        consent_gone: Mutex::new(false),
         consent_turn: Mutex::new(None),
     });
 

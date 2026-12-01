@@ -1125,14 +1125,18 @@ saved state, so a client that restores it does not open them with the person's l
 a picture or PDF in which an element that may hold a closed shadow root meets the area (a custom element without an
 open one, or a shown box none of whose children has a layout) cannot be checked for secrets or frames: it waits on a
 card for that site saying so, and reaches the agent only after an Allow, which covers that site's pictures and PDFs
-for the rest of the run (grant `pictures`, which reaches no page by itself). Local pages are pictured as before. What changed after an action is filtered by the run's grants at that moment.
+for the rest of the run (grant `pictures`, which reaches no page by itself); a run that ended meanwhile is given
+nothing. Local pages are pictured as before. The window counts these elements again once the picture is made and
+answers `page_changed` if the count moved. The count is a heuristic: a closed root on a built-in element that has
+no children, or slots its children, is not seen (only WebKit's own trees would show it). What changed after an action is filtered by the run's grants at that moment.
 
 **Who may answer a card** (`peer_signature.rs`, `server/agent_consent.rs`; [DECISIONS](DECISIONS.md) 2026-12-01). Only
 the signed Perch app: before a connection is shown a card or its Allow, Not now or Stop counts, the core finds the
 processes holding the connection's other end (`lsof`, loopback only) and checks each one's running code against the
 designated requirement of the app bundle the core runs from (`perch.app`: the app's identifier and signing identity;
-the bundled `perch` CLI and `perch-core` have identifiers of their own and do not pass). It checks once per
-connection and carries out its consent messages in order. Anything it cannot tell is a no: a core outside a signed
+the bundled `perch` CLI and `perch-core` have identifiers of their own and do not pass). It checks for every consent
+message, confirms the same processes still hold the connection once their signatures were checked, and carries out
+a connection's consent messages in order; a connection that closes while it is checked is no viewer. Anything it cannot tell is a no: a core outside a signed
 bundle (a development build), a remote core reached through the hub or a tunnel, a phone, the web UI in a browser or
 the Tauri app (its page's requests come from WebKit's own process). A token alone, from `core.json` or
 `devices.json`, is not enough, so no agent answers its own card with a file it can read or a command it can run; nor

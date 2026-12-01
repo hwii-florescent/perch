@@ -84,12 +84,10 @@ pub(super) fn heard(state: &Arc<ConnState>, said: Said) {
     });
 }
 
-/// Whether the process at the other end of `state` is the signed Perch app (`crate::peer_signature`), checked once per
-/// connection. A core outside a signed app bundle has no requirement, and nobody passes.
+/// Whether the process at the other end of `state` is the signed Perch app (`crate::peer_signature`), checked for
+/// every message: the processes holding a connection can change. A core outside a signed app bundle has no
+/// requirement, and nobody passes.
 async fn signed_app(state: &Arc<ConnState>) -> bool {
-    if let Some(known) = state.consent_signed.get() {
-        return *known;
-    }
     let (app, peer) = (state.app.clone(), state.peer);
     let signed = tokio::task::spawn_blocking(move || {
         app.consent
@@ -98,20 +96,25 @@ async fn signed_app(state: &Arc<ConnState>) -> bool {
     })
     .await
     .unwrap_or(false);
-    if !signed {
+    if !signed && !state.consent_refused.swap(true, Ordering::SeqCst) {
         eprintln!(
             "perch-core: the connection from {peer} is not the signed Perch app, so it is shown no consent card and \
              its answers are ignored"
         );
     }
-    let _ = state.consent_signed.set(signed);
     signed
 }
 
 fn watch(state: &Arc<ConnState>) {
+    // A connection that closed while it was checked is no viewer (`forget` ran first).
+    let gone = state.consent_gone.lock().unwrap();
+    if *gone {
+        return;
+    }
     if !state.consent_subscribed.swap(true, Ordering::SeqCst) {
         state.app.consent.viewers.fetch_add(1, Ordering::SeqCst);
     }
+    drop(gone);
     for message in state.app.consent.table.current() {
         let _ = state.out_tx.send(message);
     }
@@ -152,6 +155,7 @@ pub(super) fn held_back(msg: &ServerMessage, subscribed: bool) -> bool {
 
 /// The connection closed.
 pub(super) fn forget(state: &ConnState) {
+    *state.consent_gone.lock().unwrap() = true;
     if state.consent_subscribed.swap(false, Ordering::SeqCst) {
         state.app.consent.viewers.fetch_sub(1, Ordering::SeqCst);
     }

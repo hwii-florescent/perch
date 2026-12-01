@@ -100,7 +100,9 @@ reports what it changed.
 - **Older windows** (`browser.pages` without `acts`) are sent no action and no agent page (`window_too_old`, `no_window`).
 - **No keyboard shortcut answers a card** (DECISIONS 2026-12-01): only its own buttons. Stop is also the person's own
   key, `agent.consent.stop`, unbound by default; a mod's `run` refuses it, and the palette does not list it (it is a
-  screen a mod can clone). The native app has no Tab traversal.
+  screen a mod can clone). The native app has no Tab traversal; the buttons are named buttons in the accessibility
+  tree, which VoiceOver and Full Keyboard Access reach. **Open for the owner:** in-app Tab traversal to the card
+  (round 7 asked for it); anything that posts real keys could then answer, as with a shortcut.
 - **`tabs` posts no activity:** it reads no page (titles only), and activity belongs to a page.
 - **A page that focuses something itself** after an agent's action gets the keyboard from WebKit; the key monitor
   sends the next key to the window instead (`keys::may_hold`; the WebKit probe proves it with in-process keys, also
@@ -116,7 +118,10 @@ reports what it changed.
 - **`back` and `forward`** ask about the history entry they go to, which the window reads from WebKit (`no_history`).
 - **Closed shadow roots:** a picture or PDF of a page that is not local that may show one waits on a card for that site
   saying Perch cannot check everything on it; an Allow covers that site's pictures for the run (grant `pictures`, which
-  reaches no page by itself). Local pages are pictured as before.
+  reaches no page by itself), and a run that ended meanwhile is given nothing. Local pages are pictured as before. The
+  window recounts them after the capture (`page_changed`). **Open for the owner:** the count is a heuristic and does
+  not see a closed root on a built-in element with no children, or one that slots its children; flagging every empty
+  box would ask on nearly every site, and a sound count needs WebKit's own trees.
 - **Agent pages are not saved** in the window's state file, which an older client restores.
 - **A window's Stop holds commands** of those sessions only until the core's grants answer it: the core always answers
   a Stop with the grants, behind every command it sent before, so a session allowed again runs its first command.

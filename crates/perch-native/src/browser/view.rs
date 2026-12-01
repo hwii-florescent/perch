@@ -497,14 +497,16 @@ fn recount_script(script: &str, made: &Value) -> String {
     }
 }
 
-/// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames and
-/// secret fields it was made with, in the same document; `page_changed` otherwise.
+/// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames, secret
+/// fields and elements that may hold a closed shadow root it was made with, in the same document; `page_changed`
+/// otherwise.
 fn counted_alike(made: Value, again: Result<Value, String>) -> Result<Value, String> {
     match again {
         Ok(again)
             if again["ok"] == json!(true)
                 && again["foreign"] == made["foreign"]
                 && again["secrets"] == made["secrets"]
+                && again["closed"] == made["closed"]
                 && again["doc"] == made["doc"] =>
         {
             Ok(made)
@@ -947,11 +949,17 @@ mod tests {
 
     #[test]
     fn a_picture_or_pdf_is_kept_only_when_the_second_count_matches() {
-        let made = json!({ "pdf": "JVBERi0=", "foreign": 0, "secrets": 0 });
+        let made = json!({ "pdf": "JVBERi0=", "foreign": 0, "secrets": 0, "closed": 0 });
         let again = |foreign: u64, secrets: u64| {
-            Ok(json!({ "ok": true, "foreign": foreign, "secrets": secrets }))
+            Ok(json!({ "ok": true, "foreign": foreign, "secrets": secrets, "closed": 0 }))
         };
         assert_eq!(counted_alike(made.clone(), again(0, 0)), Ok(made.clone()));
+        let closed_since = Ok(json!({ "ok": true, "foreign": 0, "secrets": 0, "closed": 1 }));
+        assert_eq!(
+            counted_alike(made.clone(), closed_since).unwrap_err(),
+            "page_changed",
+            "a part Perch cannot look inside that appeared meanwhile"
+        );
         assert_eq!(
             counted_alike(made.clone(), again(0, 1)).unwrap_err(),
             "page_changed"
@@ -960,9 +968,9 @@ mod tests {
             counted_alike(made.clone(), again(1, 0)).unwrap_err(),
             "page_changed"
         );
-        let pictured = json!({ "png": "iVBO", "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d1" });
+        let pictured = json!({ "png": "iVBO", "foreign": 0, "secrets": 0, "closed": 0, "box": [0, 40, 100, 20], "doc": "d1" });
         let navigated = Ok(
-            json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d2" }),
+            json!({ "ok": true, "foreign": 0, "secrets": 0, "closed": 0, "box": [0, 40, 100, 20], "doc": "d2" }),
         );
         assert_eq!(
             counted_alike(pictured.clone(), navigated).unwrap_err(),
@@ -970,7 +978,7 @@ mod tests {
             "a page that loaded another document meanwhile"
         );
         let still = Ok(
-            json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d1" }),
+            json!({ "ok": true, "foreign": 0, "secrets": 0, "closed": 0, "box": [0, 40, 100, 20], "doc": "d1" }),
         );
         assert_eq!(counted_alike(pictured.clone(), still), Ok(pictured.clone()));
         // The second count of a picture is over the box it was taken of, not the element's box now.

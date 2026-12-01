@@ -8,8 +8,9 @@
 //!
 //! Same-user processes are not a boundary Perch can fully enforce (one that can rewrite the bundle or restart the core
 //! gets past this); what it ensures is that no agent answers a card with a file it can read or a command it can run.
-//! ponytail: a pid can be reused between `lsof` and the check, and `lsof` takes about half a second, once per
-//! connection; a Unix socket's peer audit token would close both. After notarization, a per-launch secret in the login
+//! It checks again for every consent message, and confirms the same processes still hold the connection after their
+//! signatures were checked. ponytail: `lsof` takes about half a second each time, and a pid is only rechecked, not
+//! pinned; a Unix socket's peer audit token would close both. After notarization, a per-launch secret in the login
 //! Keychain that only Perch can read goes on top (DECISIONS 2026-12-01).
 
 use std::net::SocketAddr;
@@ -91,23 +92,34 @@ mod imp {
         let Ok(requirement) = requirement.parse::<SecRequirement>() else {
             return false;
         };
-        let Ok(out) = std::process::Command::new("/usr/sbin/lsof")
+        let Some(before) = holders(peer) else {
+            return false;
+        };
+        let meets = |pid: i32| {
+            let mut guest = GuestAttributes::new();
+            guest.set_pid(pid);
+            SecCode::copy_guest_with_attribues(None, &guest, Flags::NONE)
+                .and_then(|code| code.check_validity(Flags::NONE, &requirement))
+                .is_ok()
+        };
+        // The same processes still hold it once they were checked: a pid is not a process, and one that ended and was
+        // reused meanwhile would not hold this connection.
+        before.iter().all(|&pid| meets(pid)) && holders(peer).as_ref() == Some(&before)
+    }
+
+    /// The processes holding `peer`'s end, by `lsof`; `None` when `lsof` failed or names none.
+    fn holders(peer: SocketAddr) -> Option<Vec<i32>> {
+        let out = std::process::Command::new("/usr/sbin/lsof")
             .args(["-n", "-P", "-b", "-w", "-F", "pn"])
             .arg(format!("-iTCP@{peer}"))
             .output()
-        else {
-            return false;
-        };
-        let listing = String::from_utf8_lossy(&out.stdout);
-        super::holders(&listing, peer, std::process::id() as i32).is_some_and(|pids| {
-            pids.iter().all(|&pid| {
-                let mut guest = GuestAttributes::new();
-                guest.set_pid(pid);
-                SecCode::copy_guest_with_attribues(None, &guest, Flags::NONE)
-                    .and_then(|code| code.check_validity(Flags::NONE, &requirement))
-                    .is_ok()
-            })
-        })
+            .ok()
+            .filter(|out| out.status.success())?;
+        super::holders(
+            &String::from_utf8_lossy(&out.stdout),
+            peer,
+            std::process::id() as i32,
+        )
     }
 }
 
