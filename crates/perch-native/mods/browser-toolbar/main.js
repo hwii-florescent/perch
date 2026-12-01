@@ -2,7 +2,8 @@
 // `packages/web/src/stock-ui/browser-toolbar`), on the native React runtime: the window draws one copy over each
 // browser page on screen (`browser-toolbar#<page key>`). The page, its address, the dropdown's rows and the keys that
 // walk them are the window's (as the web's `WorkspaceBrowser`): `perch.props()` holds `key`, `native`, `started`,
-// `icon`, the address `value`, its `rows`, the `picked` row and `design` (Design mode, where offered), and every action is a window command (`browser.*`,
+// `icon`, the address `value`, its `rows`, the `picked` row, `design` (Design mode, where offered), and a failed load
+// (`failure`), Find (`find`), the page's `zoom` and the workspace's `downloads`; every action is a window command (`browser.*`,
 // with the page's `key`). The field keeps what is typed while it has the keyboard, so typing never waits for the
 // window; the window's value comes back when the page moves on its own.
 //
@@ -23,9 +24,15 @@ const BAR = { display: "flex", flexDirection: "column", width: "100%", height: "
 /** Keys the window's address bar answers (the web's `onKeyDown`); any other key types. */
 const BAR_KEYS = new Set(["ArrowDown", "ArrowUp", "Escape", "Enter"]);
 
-function Toolbar({ pageKey, native, started, icon, value, rows, picked, design }) {
+function Toolbar({ pageKey, native, started, icon, value, rows, picked, design, failure, find, zoom, downloads }) {
   const run = (command, args = {}) => runningHost().command(command, { key: pageKey, ...args });
   const [draft, setDraft] = useState(value);
+  // What is typed in Find stays here, as the address does: typing never waits for the window.
+  const [query, setQuery] = useState("");
+  const finding = find !== null;
+  useEffect(() => {
+    if (!finding) setQuery("");
+  }, [finding]);
   const editing = useRef(false);
   // The page moved on its own (a link, a redirect, Back): the bar follows unless someone is typing in it.
   useEffect(() => {
@@ -73,8 +80,32 @@ function Toolbar({ pageKey, native, started, icon, value, rows, picked, design }
     onReload: () => run("browser.reload"),
     onOpenExternal: () => run("browser.openExternal"),
     design: design ? { on: design.on, onToggle: () => run("browser.design") } : undefined,
+    failure: failure ? { ...failure, onRetry: () => run("browser.retry") } : null,
+    find: finding
+      ? {
+          query,
+          found: query === find.query ? find.found : null,
+          onChange: (next) => {
+            setQuery(next);
+            run("browser.find", { query: next });
+          },
+          onNext: () => run("browser.find", { query }),
+          onPrevious: () => run("browser.find", { query, backwards: true }),
+          onClose: () => run("browser.findClose"),
+        }
+      : null,
+    zoom: { level: zoom, onReset: () => run("browser.zoom", { step: "reset" }) },
+    downloads: {
+      items: downloads,
+      onCancel: (id) => run("browser.download.cancel", { id }),
+      onReveal: (id) => run("browser.download.reveal", { id }),
+      onClear: () => run("browser.downloads.clear"),
+    },
   });
 }
+
+const STATES = new Set(["active", "done", "failed", "cancelled"]);
+const number = (value, otherwise) => (Number.isFinite(value) ? value : otherwise);
 
 function props(raw) {
   const rows = Array.isArray(raw.rows)
@@ -89,6 +120,28 @@ function props(raw) {
     rows,
     picked: Number.isInteger(raw.picked) ? raw.picked : -1,
     design: raw.design && typeof raw.design === "object" ? { on: raw.design.on === true } : null,
+    failure:
+      raw.failure && typeof raw.failure.reason === "string"
+        ? { url: String(raw.failure.url ?? ""), reason: raw.failure.reason }
+        : null,
+    find:
+      raw.find && typeof raw.find === "object"
+        ? { query: String(raw.find.query ?? ""), found: typeof raw.find.found === "boolean" ? raw.find.found : null }
+        : null,
+    zoom: number(raw.zoom, 1),
+    downloads: Array.isArray(raw.downloads)
+      ? raw.downloads
+          .filter((d) => d && Number.isInteger(d.id) && typeof d.name === "string" && STATES.has(d.state))
+          .map((d) => ({
+            id: d.id,
+            name: d.name,
+            received: number(d.received, 0),
+            total: number(d.total, -1),
+            state: d.state,
+            reason: String(d.reason ?? ""),
+            quarantined: d.quarantined === true,
+          }))
+      : [],
   };
 }
 

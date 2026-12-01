@@ -18,11 +18,15 @@ pub mod address;
 #[cfg(target_os = "macos")]
 mod capture;
 pub mod design;
+pub mod everyday;
 #[cfg(target_os = "macos")]
 pub mod keys;
+pub mod shelf;
 pub mod slot;
 #[cfg(target_os = "macos")]
 pub mod view;
+#[cfg(target_os = "macos")]
+mod webkit;
 
 use address::{address_rows, browser_address, AddressRow, HistoryEntry};
 use perch_core::protocol::BrowserPageReport;
@@ -65,6 +69,17 @@ pub enum PageEvent {
         request: String,
         result: Result<Value, String>,
     },
+    /// The page opened a popup (`everyday.rs`): its view waits in the factory as `key` ([`PageFactory::adopt`]), at
+    /// `url`.
+    Popup { key: String, url: String },
+    /// The page, a popup, closed itself (`window.close()`).
+    Closed,
+    /// A load of the page failed, or (None) another load started.
+    Load(Option<everyday::Failure>),
+    /// What Find found for `query`.
+    Found { query: String, found: bool },
+    /// A download the page started.
+    Download(everyday::DownloadNews),
 }
 
 /// One native page view. Calls never block on the page.
@@ -107,6 +122,10 @@ pub trait PageView {
     }
     /// Whether Safari's Web Inspector may attach to the page (Settings > General > Browser, macOS 13.3 and later).
     fn set_inspectable(&mut self, _on: bool) {}
+    /// Find `query` in the page, the next match or (`backwards`) the one before; answers [`PageEvent::Found`].
+    fn find(&mut self, _query: &str, _backwards: bool) {}
+    /// The page is called `key` from now on (a popup adopted as a tab).
+    fn rename(&mut self, _key: &str) {}
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -114,6 +133,16 @@ pub trait PageView {
 /// Makes views; `url` is where the new page starts (always one [`navigable`] allows).
 pub trait PageFactory {
     fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView>;
+    /// The view WebKit made for popup `key` ([`PageEvent::Popup`]), handed over once.
+    fn adopt(&mut self, _key: &str) -> Option<Box<dyn PageView>> {
+        None
+    }
+    /// Ask each active download how far it is ([`PageEvent::Download`]).
+    fn poll_downloads(&mut self) {}
+    /// Cancel download `id`.
+    fn cancel_download(&mut self, _id: u64) {}
+    /// Show a downloaded file in Finder.
+    fn reveal(&mut self, _path: &std::path::Path) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +247,8 @@ struct Page {
     shown_at: Option<u64>,
     /// It had the keyboard when hidden: give it back on return.
     focus_back: bool,
+    /// Its failed load, Find and own zoom (`everyday.rs`).
+    everyday: everyday::PageState,
 }
 
 impl Page {
@@ -239,6 +270,7 @@ impl Page {
             focus_pending: false,
             shown_at: None,
             focus_back: false,
+            everyday: everyday::PageState::default(),
         }
     }
     fn started(&self) -> bool {
@@ -281,6 +313,8 @@ pub struct Browsers {
     /// Design mode's latest request number, for every page of the window: an answer meant for an earlier Design mode
     /// on a page (turned off and on again) never matches a new request.
     requests: u64,
+    /// The window's downloads shelf (`everyday.rs`).
+    downloads: shelf::Shelf,
 }
 
 /// Milliseconds since the epoch.
@@ -304,6 +338,7 @@ impl Browsers {
             window_is_active: false,
             designs: HashMap::new(),
             requests: 0,
+            downloads: shelf::Shelf::default(),
         }
     }
 
@@ -486,6 +521,8 @@ impl Browsers {
         let mut changed = false;
         let inspectable = self.prefs.inspectable;
         for (key, page) in self.pages.iter_mut() {
+            // The page's own zoom on top of the window's (`everyday.rs`).
+            let zoom = zoom * page.everyday.zoom();
             let was = page.visible;
             let covered = cover || page.address.open;
             let frame = page.painted.filter(|f| !f.tiny());
@@ -541,6 +578,8 @@ impl Browsers {
     /// A view's later answer.
     pub fn on_event(&mut self, key: &str, event: PageEvent) {
         let Some(page) = self.pages.get_mut(key) else {
+            // A download of a page closed since.
+            self.everyday_event(key, &event);
             return;
         };
         match event {
@@ -577,6 +616,9 @@ impl Browsers {
                     }
                     self.save();
                 }
+            }
+            event => {
+                self.everyday_event(key, &event);
             }
         }
     }
@@ -888,6 +930,8 @@ pub mod fake {
     pub struct Calls {
         pub log: Vec<String>,
         pub focused: Option<String>,
+        /// Popups WebKit made, waiting to be adopted.
+        pub popups: Vec<String>,
     }
 
     pub struct FakePage {
@@ -966,6 +1010,14 @@ pub mod fake {
         fn set_inspectable(&mut self, on: bool) {
             self.note(format!("inspectable {on}"));
         }
+        fn find(&mut self, query: &str, backwards: bool) {
+            let way = if backwards { "backwards" } else { "forward" };
+            self.note(format!("find {query} {way}"));
+        }
+        fn rename(&mut self, key: &str) {
+            self.note(format!("rename {key}"));
+            self.key = key.into();
+        }
         fn close(self: Box<Self>) {
             self.note("close".into());
         }
@@ -983,6 +1035,30 @@ pub mod fake {
                 key: key.into(),
                 calls: self.0.clone(),
             })
+        }
+        fn adopt(&mut self, key: &str) -> Option<Box<dyn PageView>> {
+            let mut calls = self.0.borrow_mut();
+            let at = calls.popups.iter().position(|made| made == key)?;
+            calls.popups.remove(at);
+            Some(Box::new(FakePage {
+                key: key.into(),
+                calls: self.0.clone(),
+            }))
+        }
+        fn poll_downloads(&mut self) {
+            self.0.borrow_mut().log.push("poll downloads".into());
+        }
+        fn cancel_download(&mut self, id: u64) {
+            self.0
+                .borrow_mut()
+                .log
+                .push(format!("cancel download {id}"));
+        }
+        fn reveal(&mut self, path: &std::path::Path) {
+            self.0
+                .borrow_mut()
+                .log
+                .push(format!("reveal {}", path.display()));
         }
     }
 

@@ -65,6 +65,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod browser_everyday;
 mod browser_notes;
 mod browsing;
 mod chat;

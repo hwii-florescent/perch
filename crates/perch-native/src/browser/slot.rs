@@ -75,7 +75,11 @@ pub fn page_with_toolbar(
         .size_full()
         .flex()
         .flex_col()
-        .children(toolbar.map(|view| div().flex_none().h(gpui::px(43.)).w_full().child(view)))
+        // Its own row, and one for each of a failed load, Find and the downloads shelf (`everyday.rs`).
+        .children(toolbar.map(|view| {
+            let height = pages.borrow().toolbar_height(key);
+            div().flex_none().h(gpui::px(height)).w_full().child(view)
+        }))
         .child(page)
         .into_any_element()
 }
