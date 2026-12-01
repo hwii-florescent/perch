@@ -17,8 +17,9 @@
 #
 # Needs Zig 0.16.x (ZIG=..., else Homebrew's zig@0.16) and the ghostty submodule.
 # `--quit` stops the running app and does nothing else; `--relay-only` only redeploys the relay
-# (scripts/deploy-relay.sh, which a full install also runs; PERCH_SKIP_RELAY=1 skips it). scripts/reinstall-desktop.sh still builds the
-# Tauri app, if it is ever needed back.
+# (scripts/deploy-relay.sh, which a full install also runs; PERCH_SKIP_RELAY=1 skips it). `--bundle DIR` builds
+# and signs DIR/perch.app and stops there: no quit, no install, no relay (the release workflow).
+# scripts/reinstall-desktop.sh still builds the Tauri app, if it is ever needed back.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -44,6 +45,10 @@ if [ "${1:-}" = --quit ]; then
   quit_app
   echo "Perch is not running."
   exit 0
+fi
+BUNDLE_DIR=
+if [ "${1:-}" = --bundle ]; then
+  BUNDLE_DIR="${2:?--bundle needs a folder}"
 fi
 # `--relay-only` redeploys the phone's web app from the current build and does nothing else.
 if [ "${1:-}" = --relay-only ]; then
@@ -100,6 +105,15 @@ for exe in perch-core perch; do
 done
 codesign --force --options runtime --entitlements crates/perch-desktop/Entitlements.plist \
   --sign "$identity" --identifier "$ID" "$stage"
+
+if [ -n "$BUNDLE_DIR" ]; then
+  mkdir -p "$BUNDLE_DIR"
+  rm -rf "$BUNDLE_DIR/perch.app"
+  ditto "$stage" "$BUNDLE_DIR/perch.app"
+  rm -rf "$(dirname "$stage")"
+  echo "Built $BUNDLE_DIR/perch.app"
+  exit 0
+fi
 
 requirement() { codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p'; }
 if [ -d "$APP" ] && [ "${PERCH_ALLOW_IDENTITY_CHANGE:-}" != 1 ]; then
