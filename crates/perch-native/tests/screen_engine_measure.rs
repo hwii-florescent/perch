@@ -298,7 +298,10 @@ fn chat_perch_ui_budget(rig: &mut Rig, base: &Value) {
         {"type": "bars", "title": "Every bar", "items": items(&|i| json!({"label": format!("Bar {i}"), "value": i}))},
     ]);
     let mut slowest = vec![];
-    for (what, block) in [("a table of 200 rows of 20 columns", table), ("200 tiles, 200 steps and 200 bars", lists)] {
+    for (what, block) in [
+        ("a table of 200 rows of 20 columns", table),
+        ("200 tiles, 200 steps and 200 bars", lists),
+    ] {
         slowest.extend(chat_perch_ui_block(rig, base, what, &block));
     }
     for (what, slowest) in slowest {
@@ -311,17 +314,25 @@ fn chat_perch_ui_budget(rig: &mut Rig, base: &Value) {
 }
 
 /// `base` with a new turn whose reply holds `block`, then a line streamed after it; the slowest script render of each.
-fn chat_perch_ui_block(rig: &mut Rig, base: &Value, what: &str, block: &Value) -> Vec<(String, Duration)> {
+fn chat_perch_ui_block(
+    rig: &mut Rig,
+    base: &Value,
+    what: &str,
+    block: &Value,
+) -> Vec<(String, Duration)> {
     let snapshot = |tail: &str| {
         let mut snapshot = base.clone();
         snapshot["messages"].as_array_mut().unwrap().extend([
             json!({"id": "u-ui", "role": "user", "text": "Show every cell", "thinking": "", "tools": []}),
             json!({"id": "a-ui", "role": "assistant", "text": format!("Here:\n\n```perch-ui\n{block}\n```\n\nThat is all.{tail}"), "thinking": "", "tools": []}),
         ]);
-        snapshot["transcript"]["blocks"].as_array_mut().unwrap().extend([
-            json!({"kind": "message", "id": "u-ui", "turn": "u-ui"}),
-            json!({"kind": "message", "id": "a-ui", "turn": "u-ui"}),
-        ]);
+        snapshot["transcript"]["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"kind": "message", "id": "u-ui", "turn": "u-ui"}),
+                json!({"kind": "message", "id": "a-ui", "turn": "u-ui"}),
+            ]);
         snapshot
     };
     let mut slowest = vec![];
@@ -336,7 +347,11 @@ fn chat_perch_ui_block(rig: &mut Rig, base: &Value, what: &str, block: &Value) -
         });
         rig.settle();
         let spent = rig.metrics().since(&before);
-        let when = if tail.is_empty() { "first draw" } else { "a line streamed after it" };
+        let when = if tail.is_empty() {
+            "first draw"
+        } else {
+            "a line streamed after it"
+        };
         println!(
             "chat perch-ui, {what}, {when}: {} (script render {}, slowest in the run {})",
             ms(t.elapsed()),
@@ -346,12 +361,18 @@ fn chat_perch_ui_block(rig: &mut Rig, base: &Value, what: &str, block: &Value) -
         slowest.push((format!("{what}, {when}"), spent.slowest_script_render()));
     }
     let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
-    assert_eq!(error, None, "the chat draws {what} within the shipped budgets");
+    assert_eq!(
+        error, None,
+        "the chat draws {what} within the shipped budgets"
+    );
     let held = perch_native::files::markdown::documents();
     assert!(
-        held.iter().any(|d| d.starts_with("\nThat is all.")) && held.iter().all(|d| !d.contains("perch-ui")),
+        held.iter().any(|d| d.starts_with("\nThat is all."))
+            && held.iter().all(|d| !d.contains("perch-ui")),
         "the block is drawn as elements, not as code: {:?}",
-        held.iter().map(|d| d.chars().take(40).collect::<String>()).collect::<Vec<_>>()
+        held.iter()
+            .map(|d| d.chars().take(40).collect::<String>())
+            .collect::<Vec<_>>()
     );
     slowest
 }
@@ -618,6 +639,12 @@ fn wheel_bursts(rig: &mut Rig) {
     assert!(
         most <= 150,
         "the drawn window stays bounded ({most} messages drawn)"
+    );
+    // Checked here, or a render cut while paging is reported by the next step that checks.
+    let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
+    assert_eq!(
+        error, None,
+        "paging through the history stays within the shipped budgets"
     );
 }
 

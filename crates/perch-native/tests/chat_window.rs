@@ -293,8 +293,14 @@ fn main() {
 fn perch_ui_blocks(rig: &mut Rig) {
     let held = perch_native::files::markdown::documents;
     let stats = r#"{"type":"stats","items":[{"label":"Tests","value":"42"}]}"#;
-    rig.feed(transcript(&format!("\n\n```perch-ui\n{stats}\n```\n\nAll green.")));
-    assert_eq!(rig.error(), None, "the block draws within the chat's budgets");
+    rig.feed(transcript(&format!(
+        "\n\n```perch-ui\n{stats}\n```\n\nAll green."
+    )));
+    assert_eq!(
+        rig.error(),
+        None,
+        "the block draws within the chat's budgets"
+    );
     rig.shot("chat-perch-ui");
     // `chat-ui` and `chat-ui-stat` are the block's and a tile's parity names (`named-elements.json`).
     assert_eq!(rig.count("chat-ui"), 1, "the block is drawn as elements");
@@ -310,11 +316,23 @@ fn perch_ui_blocks(rig: &mut Rig) {
             let fill = background.to_rgb();
             let fill = [fill.r, fill.g, fill.b].map(|c| (c * 255.).round() as i32);
             // Inside its rounded corners, so only what is drawn on the fill counts.
-            let inset = tile.corner_radii.iter().map(|r| f32::from(*r)).fold(0., f32::max) * scale + 2.;
+            let inset = tile
+                .corner_radii
+                .iter()
+                .map(|r| f32::from(*r))
+                .fold(0., f32::max)
+                * scale
+                + 2.;
             let b = tile.bounds;
             let device = |v: gpui::Pixels| f32::from(v) * scale;
-            let (x0, x1) = ((device(b.origin.x) + inset) as u32, (device(b.right()) - inset) as u32);
-            let (y0, y1) = ((device(b.origin.y) + inset) as u32, (device(b.bottom()) - inset) as u32);
+            let (x0, x1) = (
+                (device(b.origin.x) + inset) as u32,
+                (device(b.right()) - inset) as u32,
+            );
+            let (y0, y1) = (
+                (device(b.origin.y) + inset) as u32,
+                (device(b.bottom()) - inset) as u32,
+            );
             let mut rows = std::collections::BTreeSet::new();
             for y in y0..y1 {
                 for x in x0..x1 {
@@ -328,14 +346,20 @@ fn perch_ui_blocks(rig: &mut Rig) {
         })
         .unwrap();
     // About 28 rows for the value alone and 16 for the label, at the test's scale.
-    assert!(ink > 32, "the tile's label and value are drawn as text ({ink} pixel rows of ink)");
+    assert!(
+        ink > 32,
+        "the tile's label and value are drawn as text ({ink} pixel rows of ink)"
+    );
     let documents = held();
     assert!(
-        documents.iter().all(|d| !d.contains("perch-ui") && !d.contains("Tests")),
+        documents
+            .iter()
+            .all(|d| !d.contains("perch-ui") && !d.contains("Tests")),
         "no code card holds the block: {documents:?}"
     );
     assert!(
-        documents.iter().any(|d| d.contains("Two files")) && documents.iter().any(|d| d.trim() == "All green."),
+        documents.iter().any(|d| d.contains("Two files"))
+            && documents.iter().any(|d| d.trim() == "All green."),
         "the Markdown before and after the block is in the engine: {documents:?}"
     );
 
@@ -343,10 +367,16 @@ fn perch_ui_blocks(rig: &mut Rig) {
     let invalid = "\n\n```perch-ui\n{\"type\":\n```";
     rig.feed(transcript(invalid));
     assert_eq!(rig.error(), None);
-    assert_eq!(rig.count("chat-ui"), 0, "an invalid block is not drawn as one");
+    assert_eq!(
+        rig.count("chat-ui"),
+        0,
+        "an invalid block is not drawn as one"
+    );
     let documents = held();
     assert!(
-        documents.iter().any(|d| d.contains("Two files") && d.contains("```perch-ui\n{\"type\":")),
+        documents
+            .iter()
+            .any(|d| d.contains("Two files") && d.contains("```perch-ui\n{\"type\":")),
         "an invalid block stays in the Markdown as its code card: {documents:?}"
     );
     rig.feed(transcript(" And a README."));
