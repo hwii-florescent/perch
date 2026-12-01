@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 2: Consent and action verbs
 
-Status: done. Round 11 was the lead's review (REQUEST_CHANGES), fixed in d80b3e66 and 2ab27348. Round 12 was pi at high effort (REQUEST_CHANGES: 3 blockers, 5 important), fixed in 0c68f942 and not re-reviewed. 2026-12-01
+Status: done. Round 11 was the lead's review (REQUEST_CHANGES), fixed in d80b3e66 and 2ab27348. Round 12 was pi at high effort (REQUEST_CHANGES: 3 blockers, 5 important), fixed in 0c68f942. Round 13 was the lead's review (REQUEST_CHANGES: 1 blocker, 2 important, 2 nits), fixed in the round 13 commits; typing in a mod's address field stays a follow-up. 2026-12-01
 
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.
@@ -143,6 +143,19 @@ reports what it changed.
   the site the window shows. On `no_window_grant` the core forgets the run's grants for that page, so the next try
   asks again. `browser_consent_window` sends an action and
   code from a fake core for a run with no Allow there: nothing runs.
+- **Agents' browser channel rides the checked consent link only** (round 13): the window reports its pages and
+  answers over it, and takes commands, Stop's marker, opens and activity only from it, never its WebSocket. Its own
+  disconnect clears its Allows before the next connection says anything; while the link is down nothing acts and an
+  Allow records nothing. A card about a page shows only in the window holding it. `no_window_grant_destination` makes
+  the core forget the destination's grant (goto, back, forward); each window answers an `open`, and when none makes
+  it nothing opens and the site's grant is forgotten. The window opens only agent-form keys and takes no picture or
+  PDF of a page showing another site's frame or a secret field. A mod's `run` loads no address in the person's pages
+  (`browser.open` with an address, `browser.addressKey`, `browser.choose`) outside the person's own click or key
+  it is handling.
+- **Follow-up: typing in a mod's address field.** `browser.addressChange` comes from the text input's change event,
+  which gpui-kit dispatches without a gesture, so a mod can still set an address field's draft on its own (Enter,
+  which loads it, is gated). Closing it means gpui-kit holding the key gesture through the input's change; that is a
+  change to the vendored engine, so it waits for the owner.
 - **Only this build of the signed Perch app answers a card**, over the consent socket (`peer_signature.rs`,
   `agent_consent::listen`): as it accepts, the core checks the audit token of the process that connected against its
   bundle's designated requirement, the core's own signer and the main executable's cdhash, read once at start and never

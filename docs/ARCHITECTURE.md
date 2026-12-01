@@ -1048,7 +1048,7 @@ says so and that it is not checked.
 **Reading browser pages** (`browser_agent.rs` rules, `browser_agent_page.js` page script, `server/browser_agent.rs`
 registry and route `/agent/browser`, `perch browser tabs|snapshot|text|shot`; capability `browser.agent.v1`;
 [DECISIONS](DECISIONS.md) 2026-11-30). A native window reports its live pages (`browser.pages`, whole on every
-change and again on reconnect, only to a core that advertises the capability); the core names each page by a short
+change and again each time its checked consent link opens, over that link only); the core names each page by a short
 id derived from its key and lists and targets only the calling agent's Workspace. A command goes to one connection
 (`browser.command`: the view on screen, else the latest focused), is answered through a oneshot channel
 (`browser.result`), and after 10 s is `unconfirmed` and never resent. The window runs the page script in the
@@ -1091,14 +1091,18 @@ core checks the run's token, its Stops and its grants again right before each se
 that waited for the person's quiet or for a card, an upload's included, is never sent after a Stop, and an approval
 given before a Stop never counts after it; `open` checks them again after its card. A window that pressed Stop
 runs no command of those sessions still on its way (`stopped`) until `browser.stopped` for them arrives: the core
-tells it to every window that acts, on the WebSocket the commands come on, under the lock each send's last check
-holds, so every command sent before the Stop comes first and none is sent after it (grants come over the consent
-socket, in no order with the commands).
+tells it to every window that acts, on the link the commands come on, under the lock each send's last check
+holds, so every command sent before the Stop comes first and none is sent after it (grants come on the same link as
+the core's events, in no order with the commands).
 An answer after a card's time is up grants nothing.
 The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. Only the card's
 own buttons answer a card; Stop is also the person's own key, `agent.consent.stop` (`run_key`, no default key), which
 a mod's `run`, its screens' results and its notifications' actions cannot reach (`run_command` refuses every
-`agent.consent.*`) ([DECISIONS](DECISIONS.md) 2026-12-01). An agent's `open` counts every page it opened
+`agent.consent.*`) ([DECISIONS](DECISIONS.md) 2026-12-01). Nor does a mod load an address in the person's own pages
+on its own, since an agent can write a user mod: its `run` of `browser.open` with an address, `browser.addressKey`
+or `browser.choose` is refused outside the person's own click or key that mod is handling, as browsers' user
+activation (the stock toolbar acts on those). ponytail: typing in the address field (`browser.addressChange`) comes
+as the text input's change, which carries no gesture yet; it only sets the draft that Enter loads. An agent's `open` counts every page it opened
 until the person closes it, whether or not a window has made it yet. Actions go only to a window that says it `acts` (`browser.pages`); an
 older window only reads, and an action for its page answers `window_too_old`. Before acting the core asks the page
 `where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `mayHaveStarted: false`;
@@ -1160,14 +1164,25 @@ answers nothing, as browsers' permission prompts do.
 The window checks its side too (`client::listener_is_core`, `workspace/browser_consent.rs`), since `core.json`,
 `~/.perch` and the app bundle belong to the user and an agent can point the window at a core of its own. Before it
 watches, it reads the listener's audit token: it must be the process `core.json` names, running the bundle's own
-`perch-core` signed by the window's signer with the cdhash the window found at launch. It takes cards and grants
-only from that link, never from its WebSocket. It keeps the grants the person
+`perch-core` signed by the window's signer with the cdhash the window found at launch. Everything of agents' browser
+channel rides that link, never its WebSocket: it takes cards, grants, agents' commands, Stop's marker, the pages
+agents open and what they did only from it, and sends its pages and answers only over it, so a process relaying the
+WebSocket port can neither send commands nor hide them (`agent_consent::link` on the core's side, which keeps the
+link's window as the registry's). It keeps the grants the person
 gave in it by Allow (per run and site, as the card's target says; an upload's is one upload) until the core no
 longer lists one it listed, the card closes otherwise, Stop, or the link goes, and refuses `no_window_grant` any
 action, any read or picture of a site that is not local, and any upload without one; a page an agent opens loads only
-on one for its site. A new WebSocket connection, which may be another core, clears them. When a window refuses
-`no_window_grant`, the core forgets the run's grants for that page, so the agent's next try asks the person again on
-a card. A read is pinned to the site the window shows (`at`), so a page that moved on before the window saw it is
+on one for its site. Its own disconnect clears them, with its cards and grants, before the next connection says
+anything (that may be another core), and so does a new connection's `server.info`; while the link is down an Allow
+records nothing and nothing acts, not even a read of a local page. When a window refuses `no_window_grant`, the core
+forgets the run's grants for that page (`no_window_grant_destination`: for where a navigation goes, the goto's
+address or the history entry), so the agent's next try asks the person again on a card. A card about a page shows
+only in the window holding it, so the Allow is given where the page is. Each window that acts answers an agent's
+`open` (`browser.agent.open` carries a request id): it makes only a page of the agent form
+(`{workspace}\n\0browser\nblank:agent-<hex>`, so never one of the person's own in their logged-in store), at an
+address the person allowed that run in it, and otherwise says why; when no window will, nothing opens and the run's
+grant for the site is forgotten. It takes no picture or PDF of a page, local or not, that shows another site's frame
+or a secret field (`needs_consent`, `secret_field`), as the core refuses them. A read is pinned to the site the window shows (`at`), so a page that moved on before the window saw it is
 not read. It sets an action's site, its
 destination and whether a secret field may take keys (local pages only) from the page it shows, and checks where
 Back and Forward go in WebKit's history. Stop clears these grants before the core hears it. While the link to a
