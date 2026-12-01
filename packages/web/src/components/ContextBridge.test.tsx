@@ -3,9 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ContextAgent, ContextSendMessage, ContextPreviewMessage } from "@perch/shared";
-const transport = vi.hoisted(() => ({ send: vi.fn(), connection: (_: boolean) => {} }));
+const transport = vi.hoisted(() => {
+  const connections: Array<(value: boolean) => void> = [];
+  return { send: vi.fn(), connections, connection: (value: boolean) => { for (const handler of connections) handler(value); }, messages: [] as Array<(message: unknown) => void> };
+});
 const state = vi.hoisted(() => ({ connected: true, serverInfo: { capabilities: ["context.bridge.v1"] }, workspaces: [{ id: "w", hostId: "local" }], sessions: [{ id: "claude" }], switchSession: vi.fn() }));
-vi.mock("../ws", () => ({ socket: { connected: true, send: transport.send, onConnectionChange: (handler: (value: boolean) => void) => { transport.connection = handler; } } }));
+vi.mock("../ws", () => ({ socket: { connected: true, send: transport.send, onMessage: (handler: (message: unknown) => void) => { transport.messages.push(handler); }, onConnectionChange: (handler: (value: boolean) => void) => { transport.connections.push(handler); } } }));
 vi.mock("../store", () => ({ usePerchStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state, subscribe: () => () => {}, setState: () => {} }) }));
 vi.mock("../workspaceTabs", () => ({ activateTab: (entry: { session: { id: string } }) => state.switchSession(entry.session.id) }));
 vi.mock("../filesystemStore", () => ({ useWorkspaceFilesStore: { getState: () => ({ documents: {} }), subscribe: () => () => {} } }));
@@ -96,6 +99,24 @@ it("keeps context visible but refuses another send after uncertain delivery", as
   await click("Copy context");
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(packet.markdown);
   expect(transport.send.mock.calls.filter(([request]) => request.type === "context.send")).toHaveLength(1);
+});
+
+it("shows a browser source's notes and pictures before Send, and sends that source", async () => {
+  for (const handler of transport.messages) handler({ type: "server.info", capabilities: ["browser.notes.v1"] });
+  await act(async () => { askAgent("w", { kind: "browser", pageId: "p1234abcd", noteIds: ["n1"] }); });
+  const ask = transport.send.mock.calls.map(([request]) => request).find((request) => request.type === "browser.notes.picture");
+  expect(ask).toMatchObject({ workspaceId: "w", noteId: "n1" });
+  await act(async () => { for (const handler of transport.messages) handler({ type: "browser.notes.picture.result", requestId: ask.requestId, noteId: "n1", picture: "AAAA", drawing: "BBBB" }); });
+  await respond();
+  expect(document.body.textContent).toContain("Notes on a browser page (1)");
+  // The drawing (the picture with the person's marks) is what is shown.
+  expect([...document.querySelectorAll('[aria-label="Pictures of the notes"] img')].map((img) => img.getAttribute("src"))).toEqual(["data:image/png;base64,BBBB"]);
+  expect(document.body.textContent).toContain("Claude, Codex, Pi or OMP");
+  await chooseDropdown(document.querySelector('[role="combobox"]')!, agent.sessionId);
+  await click("Send to agent");
+  const sends = transport.send.mock.calls.map(([request]) => request).filter((request) => request.type === "context.send") as ContextSendMessage[];
+  expect(sends).toHaveLength(1);
+  expect(sends[0]!.source).toEqual({ kind: "browser", pageId: "p1234abcd", noteIds: ["n1"] });
 });
 
 it("keeps the one send of a capture in Perch: a second call is refused, and another copy of the screen shows the send as made", async () => {

@@ -1,0 +1,6 @@
+{
+  "name": "Browser notes",
+  "description": "Design mode's tray beside a browser page: notes on its elements, drawing on their pictures, Share and Ask agent",
+  "version": "1.0.0",
+  "api": "^1.17"
+}

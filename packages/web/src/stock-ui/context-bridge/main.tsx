@@ -1,6 +1,6 @@
 //! Ask agent, the stock screen `stock:context-bridge`: Context Bridge's UI. The terminal selection's small menu ("Ask
 //! agent about selection…") and the dialog that prepares context (a file, an editor selection, a terminal selection,
-//! a review comment) and sends it to an agent of the workspace only when the person clicks Send
+//! a review comment, Design mode's notes on a browser page with their pictures) and sends it to an agent of the workspace only when the person clicks Send
 //! (docs/CONTEXT-BRIDGE.md). Perch opens them; or the person's package chosen for it
 //! (`perch mod use stock:context-bridge <id>`) with the same props.
 //!
@@ -21,10 +21,10 @@ import { Dialog, ghostButton as GHOST_BUTTON, menuItemClass as menuItem, menuPan
 const CONTROL = "min-h-11 w-full rounded-ui bg-surface-0 px-2 py-2 text-[0.8rem] text-fg [font-family:inherit] focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg";
 const BUTTON = `${GHOST_BUTTON} min-h-11 px-3 text-[0.8rem] disabled:cursor-not-allowed disabled:opacity-40`;
 
-export default function ContextBridge({ menu, capture, connected, sendState, actions }: ContextBridgeScreenProps) {
+export default function ContextBridge({ menu, capture, connected, sendState, pictures, actions }: ContextBridgeScreenProps) {
   return <>
     {menu && <TerminalMenu key={`${menu.x}:${menu.y}`} menu={menu} actions={actions} />}
-    {capture && <ContextDialog key={capture.id} capture={capture} connected={connected} sendState={sendState} actions={actions} />}
+    {capture && <ContextDialog key={capture.id} capture={capture} connected={connected} sendState={sendState} pictures={pictures} actions={actions} />}
   </>;
 }
 
@@ -51,7 +51,7 @@ function TerminalMenu({ menu, actions }: Pick<ContextBridgeScreenProps, "actions
   </div>, document.body);
 }
 
-function ContextDialog({ capture, connected, sendState, actions }: Omit<ContextBridgeScreenProps, "menu" | "capture"> & { capture: NonNullable<ContextBridgeScreenProps["capture"]> }) {
+function ContextDialog({ capture, connected, sendState, pictures, actions }: Omit<ContextBridgeScreenProps, "menu" | "capture"> & { capture: NonNullable<ContextBridgeScreenProps["capture"]> }) {
   const { source } = capture;
   // A send already made for this capture (this or an earlier copy of the screen) is shown as it was made.
   const sent = sendState.sent;
@@ -115,7 +115,7 @@ function ContextDialog({ capture, connected, sendState, actions }: Omit<ContextB
   const sensitive = path && /(^|\/)(\.env(?:\..*)?|id_(rsa|ed25519)|.*\.(pem|key))$/i.test(path);
   return <Dialog title="Ask agent about this" onClose={close} testId="context-bridge">
     <div ref={form} className="grid min-w-0 gap-3">
-      <p className="m-0 break-words text-[0.78rem] text-subtext-0">{path ?? "Terminal selection"}{source.kind === "editor" ? ` · lines ${source.startLine}–${source.endLine}${source.dirty ? " · unsaved draft" : ""}` : ""}. Captured context stays unchanged; no files are saved.</p>
+      <p className="m-0 break-words text-[0.78rem] text-subtext-0">{path ?? (source.kind === "browser" ? `Notes on a browser page (${source.noteIds.length})` : "Terminal selection")}{source.kind === "editor" ? ` · lines ${source.startLine}–${source.endLine}${source.dirty ? " · unsaved draft" : ""}` : ""}. Captured context stays unchanged; no files are saved.</p>
       <label className="grid gap-1 text-[0.78rem] text-fg">Question <span className="text-subtext-0">Optional — defaults to explaining and suggesting next steps.</span>
         <textarea className={`${CONTROL} min-h-20 resize-y`} aria-label="Question for agent" value={instruction} maxLength={4096} disabled={attempted} onChange={(event) => setInstruction(event.target.value)} />
       </label>
@@ -123,11 +123,14 @@ function ContextDialog({ capture, connected, sendState, actions }: Omit<ContextB
       <label className="grid gap-1 text-[0.78rem] text-fg">Prepared context
         <textarea className={`${CONTROL} min-h-40 resize-y whitespace-pre [tab-size:2]`} aria-label="Prepared context" readOnly value={current ? preview.packet.markdown : ""} placeholder={error ? "Context unavailable" : "Preparing context…"} />
       </label>
+      {source.kind === "browser" && (pictures?.length ? <div className="grid gap-1 text-[0.78rem] text-fg">Pictures the agent can open
+        <div className="flex gap-2 overflow-x-auto" aria-label="Pictures of the notes">{pictures.map((src, i) => <img key={i} src={src} alt={`Note picture ${i + 1}`} className="h-20 shrink-0 rounded-ui object-contain" />)}</div>
+      </div> : <p className="m-0 text-[0.75rem] text-subtext-0">The notes have no pictures, or they are still loading.</p>)}
       <label className="grid gap-1 text-[0.78rem] text-fg">Agent in this workspace
         <Select className={CONTROL} ariaLabel="Agent in this workspace" value={targetId} disabled={attempted || !ready} onChange={setTargetId}
           options={[{ value: "", label: "Choose an agent…" }, ...(preview?.agents.map((agent) => ({ value: agent.sessionId, label: `${agent.title} · ${agent.providerId}${agent.canSend ? "" : " · copy only"}` })) ?? [])]} />
       </label>
-      <p className="m-0 text-[0.75rem] text-subtext-0">{target?.reason || (ready && !preview.agents.length ? "No agents in this nest. Close this dialog and start one from +, then try again. Nothing is started here." : "Send starts a turn in an existing Claude CLI with an empty prompt. Other agents support Copy context. Nothing is sent until you click Send.")}</p>
+      <p className="m-0 text-[0.75rem] text-subtext-0">{target?.reason || (ready && !preview.agents.length ? "No agents in this nest. Close this dialog and start one from +, then try again. Nothing is started here." : "Send gives the context to an existing Claude, Codex, Pi or OMP CLI and starts its turn; a draft typed there is kept. Other agents support Copy context. Nothing is sent until you click Send.")}</p>
       {!connected && <p className="m-0 text-[0.78rem] text-subtext-0" role="status">Disconnected. Prepared context can still be copied; reconnect before sending.</p>}
       {notice && <p className="m-0 text-[0.78rem] text-fg" role="status">{notice}</p>}
       {error && <p className="m-0 break-words text-[0.78rem] text-red" role="alert">{error}</p>}

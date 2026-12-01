@@ -803,7 +803,9 @@ declare module "@perch/sdk" {
     | { kind: "file"; path: string }
     | { kind: "editor"; path: string; text: string; startLine: number; endLine: number; dirty: boolean }
     | { kind: "diff"; path: string; text: string; revision: string; comparison: string }
-    | { kind: "terminal"; sessionId: string; text: string };
+    | { kind: "terminal"; sessionId: string; text: string }
+    /** Design mode notes on one browser page (1.17): `pageId` as agents know it, the notes in the order sent. */
+    | { kind: "browser"; pageId: string; noteIds: string[] };
 
   // The Git and review models are the core's own (Rust `git.rs`, `review.rs`); a screen shows them, never derives
   // paths, line numbers, revisions or anchors of its own.
@@ -2108,6 +2110,9 @@ declare module "@perch/sdk" {
     connected: boolean;
     /** This capture's send, as Perch has it: `sent` holds what was sent (a copy shown later shows it). */
     sendState: { attempted: boolean; sending: boolean; delivered: boolean; error?: string; sent?: { instruction: string; preview: ContextPreview; targetSessionId: string } };
+    /** A browser source's pictures (each note's drawing, else its picture) as `<img>` sources, shown before Send: the
+     * packet names their files, which the agent can open (1.17). */
+    pictures?: string[];
     actions: {
       /** From the menu: open the dialog on the selection. */
       ask(): void;
@@ -2870,5 +2875,64 @@ declare module "@perch/sdk" {
     onForward(): void;
     onReload(): void;
     onOpenExternal(): void;
+    /** Design mode (1.17), where this Perch has it for the page: `on` while its notes tray is open. */
+    design?: { on: boolean; onToggle(): void };
+  }
+
+  export type BrowserNoteIntent = "fix" | "change" | "question";
+  /** One stroke on a note's picture: `pen` through `points`, `arrow` or `box` from the first point to the second;
+   * points are `[x, y]` between 0 and 1 of the picture's size. */
+  export interface BrowserNoteStroke {
+    tool: "pen" | "arrow" | "box";
+    points: [number, number][];
+  }
+  /** A note the person wrote on one element of a browser page (the core's, `browser.notes.v1`). `comment`, `intent`
+   * and `strokes` are the person's; `url`, `title` and `element` came from the page. */
+  export interface BrowserNote {
+    id: string;
+    /** The page's id, as agents know it. */
+    pageId: string;
+    /** The page's address when picked, redacted. */
+    url: string;
+    title: string;
+    element: { tag: string; role: string; name: string; selector: string; text: string; box: [number, number, number, number]; secret: boolean };
+    comment: string;
+    intent: BrowserNoteIntent;
+    strokes: BrowserNoteStroke[];
+    /** Likely source files, from a workspace search: a guess. */
+    hints: { path: string; line: number }[];
+    hasPicture: boolean;
+    hasDrawing: boolean;
+    /** Readable by the workspace's agents (`perch browser notes`). */
+    shared: boolean;
+    /** Sent to an agent through Ask agent. */
+    sent: boolean;
+  }
+  /** `stock:browser-notes` (1.17): Design mode's notes on one browser page, beside it (docs/CONTEXT-BRIDGE.md). The notes
+   * and every action are Perch's; nothing reaches an agent but by Ask agent's Send (`actions.send` opens it) or by
+   * `actions.share`. */
+  export interface BrowserNotesProps {
+    /** The page's notes, oldest first. */
+    notes: BrowserNote[];
+    /** The window is picking an element (the desktop app): Esc stops, Tab and Shift-Tab walk, Enter picks. */
+    picking: boolean;
+    /** The note a pick just made, to open for its comment, or null. */
+    picked: string | null;
+    /** Notes' pictures as `<img>` sources, once `actions.loadPictures` brought them (null: none). */
+    pictures: Record<string, { picture: string | null; drawing: string | null }>;
+    /** Why the last action failed, or "". */
+    error: string;
+    actions: {
+      loadPictures(noteId: string): void;
+      /** Keeps the person's part of a note; the core draws the strokes on its picture. */
+      save(note: { id: string; comment: string; intent: BrowserNoteIntent; strokes: BrowserNoteStroke[] }): void;
+      delete(noteIds: string[]): void;
+      share(noteIds: string[], shared: boolean): void;
+      /** Ask agent about these notes (one page's): the dialog shows the packet and pictures before its Send. */
+      send(noteIds: string[]): void;
+      /** Pick an element; null where this Perch has no picker (the web). */
+      pick: (() => void) | null;
+      close(): void;
+    };
   }
 }
