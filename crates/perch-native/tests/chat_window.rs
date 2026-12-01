@@ -381,8 +381,108 @@ fn perch_ui_blocks(rig: &mut Rig) {
             .any(|d| d.contains("Two files") && d.contains("```perch-ui\n{\"type\":")),
         "an invalid block stays in the Markdown as its code card: {documents:?}"
     );
+    wide_table_and_bars(rig);
+    streamed_block(rig);
     rig.feed(transcript(" And a README."));
     println!("chat perch-ui blocks: ok");
+}
+
+/// Every element named `test_id` (the first is `test_id`, the next `test_id@1` and on), laid out, in the order they
+/// are drawn on the screen (top to bottom, left to right).
+fn boxes(rig: &mut Rig, test_id: &str) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let next = format!("{test_id}@");
+    let mut boxes: Vec<_> = rig
+        .draw()
+        .into_iter()
+        .filter(|r| r.name == test_id || r.name.starts_with(&next))
+        .map(|r| r.bounds)
+        .collect();
+    boxes.sort_by(|a, b| {
+        (f32::from(a.origin.y), f32::from(a.origin.x))
+            .partial_cmp(&(f32::from(b.origin.y), f32::from(b.origin.x)))
+            .unwrap()
+    });
+    boxes
+}
+
+/// A table wider than the message keeps every column readable and scrolls sideways inside its block, as on the web
+/// (20 columns need more than a phone's width for their padding alone); a bar's fill is as wide as its value's share.
+fn wide_table_and_bars(rig: &mut Rig) {
+    let columns: Vec<String> = (0..20).map(|c| format!("Column {c}")).collect();
+    let row: Vec<String> = (0..20).map(|c| format!("cell {c}")).collect();
+    let blocks = json!([
+        {"type": "table", "columns": columns, "rows": [row]},
+        {"type": "bars", "items": [{"label": "a", "value": 2}, {"label": "b", "value": 1}]},
+    ]);
+    rig.feed(transcript(&format!("\n\n```perch-ui\n{blocks}\n```")));
+    assert_eq!(rig.error(), None);
+    let cells = boxes(rig, "chat-ui-cell");
+    assert_eq!(cells.len(), 20, "one row of 20 cells");
+    // A column's least width is 4.8em of its text and 1.5rem of padding: about 80 px here, never its padding alone.
+    for (c, cell) in cells.iter().enumerate() {
+        assert!(
+            f32::from(cell.size.width) >= 60.,
+            "column {c} is readable: {cell:?}"
+        );
+    }
+    let table = rig.find("chat-ui-table").expect("the table's block").bounds;
+    let (first, last) = (cells[0], *cells.last().unwrap());
+    assert!(
+        last.right() > table.right() && f32::from(table.right()) <= 1000.,
+        "the row is wider than its block, which stays in the window: {table:?}, last cell {last:?}"
+    );
+    // A wheel step sideways over the table scrolls it, and only it.
+    rig.input(PlatformInput::Scroll(gpui::ScrollEvent {
+        position: table.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-300.), px(0.))),
+        ..Default::default()
+    }));
+    let scrolled = boxes(rig, "chat-ui-cell");
+    let moved = f32::from(first.origin.x) - f32::from(scrolled[0].origin.x);
+    assert!(
+        moved > 100.,
+        "the table scrolled sideways inside its block ({moved} px)"
+    );
+    assert_eq!(
+        rig.find("chat-ui-table").unwrap().bounds,
+        table,
+        "the block itself stays where it was"
+    );
+    let fills = boxes(rig, "chat-ui-bar-fill");
+    assert_eq!(fills.len(), 2, "a fill per bar");
+    let (a, b) = (f32::from(fills[0].size.width), f32::from(fills[1].size.width));
+    assert!(
+        a > 50. && (b - a / 2.).abs() <= 1.,
+        "each fill is its value's share of the largest: {a} and {b}"
+    );
+}
+
+/// While the message streams (its block is `live`), a fence whose JSON already parses stays the code it is until it
+/// closes, as the web shows it; then it is drawn as the block.
+fn streamed_block(rig: &mut Rig) {
+    let held = perch_native::files::markdown::documents;
+    let live = |tail: &str| {
+        let mut snapshot = transcript(tail);
+        snapshot["running"] = json!(true);
+        let blocks = snapshot["transcript"]["blocks"].as_array_mut().unwrap();
+        blocks.last_mut().unwrap()["live"] = json!(true);
+        snapshot
+    };
+    let open = "\n\n```perch-ui\n{\"type\":\"callout\",\"text\":\"Saved\"}";
+    rig.feed(live(open));
+    assert_eq!(rig.error(), None);
+    assert_eq!(
+        rig.count("chat-ui"),
+        0,
+        "an open fence is not drawn as a block while it streams"
+    );
+    assert!(
+        held().iter().any(|d| d.contains("```perch-ui\n{\"type\":\"callout\"")),
+        "it is the code it is: {:?}",
+        held()
+    );
+    rig.feed(live(&format!("{open}\n```")));
+    assert_eq!(rig.count("chat-ui"), 1, "drawn once its fence closes");
 }
 
 /// Cmd+V of a picture and a file dropped on the transcript become attachment chips; Enter sends their staged paths

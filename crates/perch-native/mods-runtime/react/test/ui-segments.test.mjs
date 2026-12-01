@@ -2,6 +2,7 @@
 //! `Markdown` draws each block with the web's `PerchUi` and the Markdown around it in the window's engine.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { marked } from "marked";
 import { uiSegments } from "../markdown.mjs";
 import { querySelectorAll } from "../selector.mjs";
 import { loadSidebar, stubHostModules, tree } from "./support.mjs";
@@ -85,6 +86,58 @@ test("each run carries the message's link definitions, so a link before a block 
   assert.equal(open[2].refs, undefined);
   const inline = uiSegments(`Text line\n[d]: https://x\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\nSee [d].`);
   assert.equal(inline[2].refs, undefined);
+});
+
+test("a definition right after a block's closing fence, or after a heading, is carried to the run before it", () => {
+  // `marked` reads a definition that starts right after a fence or a heading, with no blank line, as the web does.
+  const afterFence = uiSegments(`See [docs].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n[docs]: https://example.com`);
+  assert.deepEqual(kinds(afterFence), ["markdown", "ui", "markdown"]);
+  assert.equal(afterFence[0].refs, "\n\n[docs]: https://example.com");
+  const afterHeading = uiSegments(`See [docs].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\n# Links\n[docs]: https://example.com`);
+  assert.equal(afterHeading[0].refs, "\n\n[docs]: https://example.com");
+  // After a paragraph's line it is that paragraph's text.
+  assert.equal(uiSegments(`See [docs].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\nText\n[docs]: https://example.com`)[0].refs, undefined);
+});
+
+test("an unclosed fence in a list item ends with the item, so a top-level block after it is lifted", () => {
+  const block = `\`\`\`perch-ui\n${callout}\n\`\`\``;
+  for (const list of [
+    "1. Steps:\n   \`\`\`text\n   foo\n\n", // a blank line, then the block
+    "- a\n  \`\`\`text\n  foo\n", // the block's fence right after the code
+    "1. a\n   \`\`\`text\n   foo\nbar\n", // a line the item takes lazily, into its code
+    "- a\n   \`\`\`text\n   foo\n  \`\`\`\n", // closed by a fence less indented than its opening, still in the item
+  ]) {
+    const segments = uiSegments(list + block);
+    assert.deepEqual(kinds(segments), ["markdown", "ui"], list);
+    assert.equal(segments[0].text, list.slice(0, -1));
+  }
+  // A fence indented at the top level, with no list, holds a less indented line as its code, as in CommonMark.
+  const top = `  \`\`\`text\n${block}`;
+  assert.deepEqual(kinds(uiSegments(top)), ["markdown"]);
+  // After a blank line in the item, a less indented line ends it: a definition there is the message's.
+  const after = uiSegments(`See [d].\n\n${block}\n\n1. a\n\n   \`\`\`text\n   foo\n\n[d]: https://x`);
+  assert.equal(after[0].refs, "\n\n[d]: https://x");
+});
+
+test("lifts exactly the top-level perch-ui code blocks the web's marked finds", () => {
+  const block = `\`\`\`perch-ui\n${callout}\n\`\`\``;
+  const messages = [
+    `Intro\n\n${block}\n\nOutro`,
+    `1. Steps:\n   \`\`\`text\n   foo\n\n${block}`,
+    `- a\n  \`\`\`text\n  foo\n${block}`,
+    `1. a\n   \`\`\`text\n   foo\nbar\n${block}`,
+    `- a\n   \`\`\`text\n   foo\n  \`\`\`\n${block}`,
+    `1. a\n\n   \`\`\`text\n   foo\n\nbar\n\n${block}`,
+    `- a\n  - b\n    \`\`\`text\n    foo\n${block}`,
+    `  \`\`\`text\n${block}`,
+    `1. a\n   ${block.replaceAll("\n", "\n   ")}\n\n${block}`,
+    `\`\`\`\`md\n${block}\n\`\`\`\`\n\n${block}`,
+    `~~~text\n\`\`\`\n~~~\n${block}`,
+  ];
+  for (const text of messages) {
+    const web = marked.lexer(text).filter((t) => t.type === "code" && t.lang === "perch-ui").length;
+    assert.equal(uiSegments(text).filter((s) => s.kind === "ui").length, web, text);
+  }
 });
 
 test("a message lifts at most MAX_UI_FENCES blocks; a later fence stays the code it is", () => {

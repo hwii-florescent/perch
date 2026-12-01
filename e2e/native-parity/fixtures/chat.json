@@ -3200,6 +3200,66 @@
       }
     },
     {
+      "id": "perch-ui-phone",
+      "title": "A perch-ui table of 20 columns in a phone's width (375 px): every column keeps a readable width and the table scrolls sideways inside its block, on both clients.",
+      "size": {
+        "width": 375,
+        "height": 667
+      },
+      "window": {
+        "width": 375,
+        "height": 667
+      },
+      "snapshot": {
+        "version": 1,
+        "revision": 1,
+        "pid": 4242,
+        "providerSessionId": "p-chat",
+        "cwd": "/Users/dev/code/perch",
+        "model": "claude-haiku-4-5",
+        "running": false,
+        "truncated": false,
+        "options": {
+          "model": "Haiku 4.5",
+          "permissionMode": "Accept edits"
+        },
+        "context": {
+          "usedTokens": 84000,
+          "windowTokens": 200000
+        },
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "text": "Every run of the suites?",
+            "thinking": "",
+            "tools": []
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "text": "Here are the last 19 runs:\n\n```perch-ui\n[{\"type\":\"table\",\"caption\":\"Time per run\",\"columns\":[\"Suite\",\"Run 1\",\"Run 2\",\"Run 3\",\"Run 4\",\"Run 5\",\"Run 6\",\"Run 7\",\"Run 8\",\"Run 9\",\"Run 10\",\"Run 11\",\"Run 12\",\"Run 13\",\"Run 14\",\"Run 15\",\"Run 16\",\"Run 17\",\"Run 18\",\"Run 19\"],\"rows\":[[\"perch-core\",\"3s\",\"4s\",\"5s\",\"6s\",\"7s\",\"8s\",\"9s\",\"10s\",\"11s\",\"12s\",\"13s\",\"14s\",\"15s\",\"16s\",\"17s\",\"18s\",\"19s\",\"20s\",\"21s\"],[\"perch-native\",\"6s\",\"8s\",\"10s\",\"12s\",\"14s\",\"16s\",\"18s\",\"20s\",\"22s\",\"24s\",\"26s\",\"28s\",\"30s\",\"32s\",\"34s\",\"36s\",\"38s\",\"40s\",\"42s\"],[\"web\",\"9s\",\"12s\",\"15s\",\"18s\",\"21s\",\"24s\",\"27s\",\"30s\",\"33s\",\"36s\",\"39s\",\"42s\",\"45s\",\"48s\",\"51s\",\"54s\",\"57s\",\"60s\",\"63s\"]]},{\"type\":\"bars\",\"title\":\"Tests by crate\",\"items\":[{\"label\":\"perch-core\",\"value\":188},{\"label\":\"web\",\"value\":94}]}]\n```\n\nThe slowest is perch-native.",
+            "thinking": "",
+            "tools": []
+          }
+        ],
+        "transcript": {
+          "blocks": [
+            {
+              "kind": "message",
+              "id": "u1",
+              "turn": "u1"
+            },
+            {
+              "kind": "message",
+              "id": "a1",
+              "turn": "u1"
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "inbound",
       "title": "The session holds two messages from other sessions: counted in the Pending decisions (2) chip.",
       "snapshot": {

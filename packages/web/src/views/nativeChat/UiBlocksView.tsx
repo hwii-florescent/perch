@@ -6,7 +6,12 @@ const TONE_EDGE: Record<Tone, string> = { info: "border-l-accent", success: "bor
 const STEP_MARK = { todo: "○", doing: "◐", done: "✓", failed: "✕" } as const;
 const STEP_TEXT = { todo: "text-subtext-0", doing: "text-accent", done: "text-green", failed: "text-red" } as const;
 /** A cell's text wraps anywhere, so a long word stays in its column. */
-const CELL = "min-w-0 basis-0 px-3 py-[0.35em] [overflow-wrap:anywhere]";
+const CELL = "basis-0 px-3 py-[0.35em] [overflow-wrap:anywhere]";
+/** A column's least width, in ems of its text: about 0.6em a character of its share, up to 8 (the cell's 1.5rem of
+ * padding comes on top). A table whose columns do not fit at that width is wider than its block, which scrolls it
+ * sideways, so a wide table on a phone stays readable instead of crushing its columns to their padding. */
+const MIN_COLUMN_CHARS = 8;
+const columnEms = (shares: number[]) => shares.reduce((sum, share) => sum + Math.min(share, MIN_COLUMN_CHARS), 0) * 6 / 10;
 /** The elements a message's `perch-ui` blocks share (`uiShown`), spent block by block in order: a block draws its
  * first items and says how many it leaves out, and a block that does not fit is left out with the ones after it. The
  * native client describes every element in script, and a table of 200 rows of 20 columns, or 200 tiles, steps and bars,
@@ -86,10 +91,12 @@ export function PerchUi({ blocks, budget = MAX_UI_ELEMENTS }: { blocks: UiBlock[
           const shares = columnShares(b.columns, b.rows);
           const rows = b.rows.slice(0, shown[index] ?? 0);
           const wider = Math.max(b.columns.length, ...b.rows.map((row) => row.length)) - shares.length;
-          const cells = (texts: string[], role: string) => shares.map((share, c) => <div key={c} role={role} className={CELL} style={{ flexGrow: share }}>{texts[c] ?? ""}</div>);
-          // The lines saying what is left out sit under the table, not in it, where only rows belong.
-          return <div key={index} data-ui="table" className="overflow-hidden rounded-soft bg-surface-0 text-[0.92em]">
-            <div role="table" aria-label={b.caption}>
+          const widths = shares.map((share) => `calc(${columnEms([share])}em + 1.5rem)`);
+          const cells = (texts: string[], role: string) => shares.map((share, c) => <div key={c} role={role} className={CELL} style={{ flexGrow: share, minWidth: widths[c] }}>{texts[c] ?? ""}</div>);
+          // The rows are as wide as their cells' least widths, so a row's fill and line reach its last cell when the block
+          // scrolls. The lines saying what is left out sit under the table, not in it, where only rows belong.
+          return <div key={index} data-ui="table" className="overflow-x-auto rounded-soft bg-surface-0 text-[0.92em]">
+            <div role="table" aria-label={b.caption} style={{ minWidth: `calc(${columnEms(shares)}em + ${shares.length * 1.5}rem)` }}>
               {b.caption && <div aria-hidden className="px-3 py-[0.4em] text-subtext-0">{b.caption}</div>}
               <div role="row" className="flex bg-surface-1 font-semibold text-subtext-0">{cells(b.columns, "columnheader")}</div>
               {rows.map((row, r) => <div key={r} role="row" className="flex border-b border-surface-1 last:border-b-0 hover:bg-surface-1">{cells(row, "cell")}</div>)}
