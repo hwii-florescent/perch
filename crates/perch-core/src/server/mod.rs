@@ -2460,6 +2460,8 @@ struct ConnState {
     consent_refused: std::sync::atomic::AtomicBool,
     /// The connection closed: a consent watch still being checked makes it no viewer (`agent_consent::forget`).
     consent_gone: Mutex<bool>,
+    /// Consent messages waiting for their check (`agent_consent::heard`), which caps them.
+    consent_queued: std::sync::atomic::AtomicUsize,
     /// The end of the consent message this connection sent last, which the next one waits for, so they are carried
     /// out in order (`agent_consent::heard`).
     consent_turn: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
@@ -2665,6 +2667,7 @@ async fn handle_socket(
         peer,
         consent_refused: std::sync::atomic::AtomicBool::new(false),
         consent_gone: Mutex::new(false),
+        consent_queued: std::sync::atomic::AtomicUsize::new(0),
         consent_turn: Mutex::new(None),
     });
 

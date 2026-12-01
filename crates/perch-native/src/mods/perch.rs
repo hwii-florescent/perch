@@ -4381,16 +4381,15 @@ mod tests {
             !perch.known("leader.navigator"),
             "a leader follow-up is a key, not a command"
         );
-        for id in [
-            "agent.consent.allow",
-            "agent.consent.notNow",
-            "agent.consent.stop",
-        ] {
-            assert!(
-                !perch.known(id) && !ids.contains(&id),
-                "a mod never answers an agent for the person: {id}"
-            );
-        }
+        // Stop is the only consent command; no command answers a card (DECISIONS 2026-12-01).
+        assert!(
+            !perch.known("agent.consent.stop") && !ids.contains(&"agent.consent.stop"),
+            "a mod never stops an agent for the person"
+        );
+        assert!(
+            !ids.iter().any(|id| id.starts_with("agent.consent.")),
+            "no consent command reaches a mod"
+        );
     }
 
     #[test]

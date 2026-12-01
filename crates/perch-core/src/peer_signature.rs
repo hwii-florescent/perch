@@ -32,7 +32,8 @@ pub fn bundle_requirement(exe: &Path) -> Option<String> {
         .args(["-d", "-r-"])
         .arg(bundle)
         .output()
-        .ok()?;
+        .ok()
+        .filter(|out| out.status.success())?;
     designated(&String::from_utf8_lossy(&out.stdout))
 }
 

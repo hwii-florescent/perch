@@ -30,8 +30,8 @@ Nothing was pushed, merged into main or reinstalled.
 - **Host-owned consent card and agent bar** in the native client, plus matching web components:
   - Stop ends every run with a grant covering the page, whichever agent the bar names.
   - "N earlier" shows past actions.
-  - `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop` are bindable shortcuts with no
-    default keys. A mod's `run` refuses them and the palette does not list them.
+  - No keyboard shortcut answers a card (DECISIONS 2026-12-01). `agent.consent.stop` is the person's own key, unbound
+    by default. A mod's `run` refuses it and the palette does not list it.
 - **Agent addresses** with a user name, backslash or escaped host are refused, and the page script checks that the
   destination origin is the one consent was asked for.
 - Docs: ARCHITECTURE "Agents acting on pages, and consent", the guide, DECISIONS 2026-11-30, and the phase notes.
@@ -116,10 +116,9 @@ the gate allows 3 rounds:
      Claude, and that Stop ended the grant.
   4. Repeat with a Codex session on `gpt-5.6-luna`.
   5. Stop the server (`kill %1`) and remove `$T`.
-- **Default keys** for `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop` are not set.
-  Without them, a keyboard-only person cannot reach the card or Stop until they bind keys (the native app has no
-  Tab traversal). A default chord for Allow would let anything that posts real keys, as computer use will, answer its
-  own card. This is the owner's choice.
+- **Keyboard access to the card:** the owner ruled out consent shortcuts (DECISIONS 2026-12-01). The card's buttons
+  are named buttons in the accessibility tree, which VoiceOver and Full Keyboard Access reach, but the native app has
+  no Tab traversal of its own.
 - **The trusted-input spike** was not done. Actions use DOM events and report `synthetic: true`.
 - **A `viewport` verb** is deferred.
 - **The memory budget** was not measured.
@@ -138,3 +137,36 @@ Open for decisions:
 - Who may answer a card. The local UI token in `core.json` lets a same-user agent answer its own card. The options are (A) a consent secret in the login Keychain readable only by the signed app, or (B) the core checking the code signature of the peer process (ARCHITECTURE, "Who may answer a card").
 - The closed shadow root rule fails closed, so pictures and PDFs of most non-local sites that use light-DOM custom elements are refused (round 6, finding 2).
 - Two nits are deferred: a stale card after a watch race, and `target()` choosing an older window.
+
+## Rounds 7 and 8, and the owner's decisions (2026-12-01)
+
+Main was merged (34ffdfc8), keeping both DECISIONS entries. The owner's three decisions are built:
+
+- **Only the signed Perch app answers a card** (409909d5). The core finds the process at the other end of a loopback
+  connection with `lsof` and checks its running code against the designated requirement of the app bundle the core
+  runs from. It checks again for every consent message, confirms the same processes still hold the connection, and
+  fails closed. `consent_signature` proves both sides with a real core in an ad hoc signed bundle: the bundle's
+  executable watches and stops, while a process outside it, and a signed connection that never watched, are ignored.
+  Option A, a Keychain secret, comes after notarization (`ponytail` note in `peer_signature.rs`).
+- **Closed shadow roots** (514f5a87): a picture or PDF of a non-local page that may show one waits on a card for that
+  site. An Allow covers that site's pictures for the run (grant `pictures`). Local pages are unchanged.
+- **No keyboard shortcuts for consent cards** (dd267684): only the card's buttons answer, and Stop keeps the person's
+  own key.
+
+Round 7 (pi `gpt-6.2-sol`, REQUEST_CHANGES) findings 2 to 6 and 8 are fixed in f02cd779. Round 8 (the code-review
+fallback, because pi was out of usage) is fixed in the commit after it, with tests; no reviewer saw those fixes.
+Details are in [round 7](review-261201-browser-p2-round-7.md) and [round 8](review-261201-browser-p2-round-8.md).
+
+Checks after round 8: `cargo fmt --check` clean; perch-core 1381 passed; perchd passed; perch-native lib 382 passed;
+`browser_consent_window`, `browser_tabs_window`, `consent_signature` and the WebKit probe ok (the probe ran after
+round 7; round 8 did not touch the page or view code). Clippy has no warnings in changed files. `npm test` still has the
+4 pre-existing `chromeViews.test.tsx` failures that main has.
+
+Open for the owner:
+
+- The closed shadow root count is a heuristic. It does not see a closed root on a built-in element with no children,
+  or one that slots its children (round 7, finding 1). Flagging every empty box would ask on nearly every site, and a
+  sound count needs WebKit's own trees.
+- In-app Tab traversal to the card (round 7, finding 7), weighed against anything that posts real keys answering.
+- Only the signed app answers, so the web UI, the Tauri app, remote cores reached through the hub, development builds
+  and an ad hoc clone cannot answer a card. The phone answering cards is future work.

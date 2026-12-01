@@ -152,8 +152,10 @@ impl Consent {
                 grant.workspace_id == workspace
                     && target.as_ref().is_some_and(|target| match target {
                         perch_core::agent_consent::Target::Page { origin, local } => {
+                            // A `pictures` grant reaches no page by itself.
                             (grant.target.kind == "local_pages" && *local)
-                                || grant.target.origin.as_deref() == Some(origin.as_str())
+                                || (grant.target.kind == "origin"
+                                    && grant.target.origin.as_deref() == Some(origin.as_str()))
                         }
                     })
             })
@@ -602,6 +604,8 @@ mod tests {
                 grant("s1", "claude", "local_pages", None),
                 grant("s2", "codex", "origin", Some("http://localhost:3000")),
                 grant("s3", "pi", "origin", Some("https://example.com")),
+                // Pictures of a site reach no page by themselves.
+                grant("s4", "omp", "pictures", Some("http://localhost:3000")),
             ],
         });
         consent.apply(&ServerMessage::BrowserActivity {

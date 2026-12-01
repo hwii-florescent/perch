@@ -4,7 +4,8 @@
 //! window's consent frames (`client::consent_watch_frame`, `consent_revoke_frame`) sent from the bundle's executable
 //! are a viewer's: it is told the grants, and its Stop is answered. The same frames from this test's own executable,
 //! outside the bundle, are ignored: it is told nothing, and the signed viewer hears no Stop from it (a Stop the core
-//! took would reach every viewer). Answers pass the same check as Stop (`server/agent_consent.rs`, `heard`). No window
+//! took would reach every viewer). A Stop from the bundle's executable on a connection that never watched is ignored
+//! too: only a viewer answers. Answers pass the same check as Stop (`server/agent_consent.rs`, `heard`). No window
 //! is created; the core and its daemon are stopped by PID (`common`).
 
 mod common;
@@ -21,7 +22,8 @@ const IDENTIFIER: &str = "dev.perch.consent-probe";
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("__client") => return client(&args[2]),
+        Some("__client") => return client(&args[2], true),
+        Some("__stop_only") => return client(&args[2], false),
         Some("__viewer") => return viewer(&args[2]),
         _ => {}
     }
@@ -50,15 +52,16 @@ fn main() {
 
         let (base, code) = rig.start_core_from(&app);
         let token = sign_in(&base, &code);
-        let heard = |exe: &Path| {
+        let heard_as = |exe: &Path, mode: &str| {
             let out = Command::new(exe)
-                .arg("__client")
+                .arg(mode)
                 .arg(&base)
                 .env("PROBE_TOKEN", &token)
                 .output()
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
+        let heard = |exe: &Path| heard_as(exe, "__client");
         assert_eq!(
             heard(&app),
             "2",
@@ -86,6 +89,11 @@ fn main() {
             heard(&exe),
             "0",
             "a process outside the signed app is shown no card and its Stop is not answered"
+        );
+        assert_eq!(
+            heard_as(&app, "__stop_only"),
+            "0",
+            "the signed app's Stop from a connection that does not watch is not answered either"
         );
         writeln!(viewer.stdin.take().unwrap(), "stop").unwrap();
         line.clear();
@@ -193,15 +201,16 @@ fn viewer(base: &str) {
     println!("{after}");
 }
 
-/// Watch consent and press Stop over the core's WebSocket, then print how many `agent.consent.grants` came back
-/// within a few seconds.
-fn client(base: &str) {
+/// Watch consent (when `watch`) and press Stop over the core's WebSocket, then print how many
+/// `agent.consent.grants` came back within a few seconds.
+fn client(base: &str, watch: bool) {
     let grants = runtime().block_on(async {
         let mut socket = connect(base).await;
-        for frame in [
+        let frames = [
             perch_native::client::consent_watch_frame(),
             perch_native::client::consent_revoke_frame(None),
-        ] {
+        ];
+        for frame in &frames[usize::from(!watch)..] {
             socket.send(Message::text(frame.to_string())).await.unwrap();
         }
         grants_heard(&mut socket, Duration::from_secs(4), 2).await

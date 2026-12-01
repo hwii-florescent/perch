@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 2: Consent and action verbs
 
-Status: done, reviewed by Claude code-review at high effort as the fallback after pi hit its usage limit (REQUEST_CHANGES, round 6; its confirmed findings were fixed after it and not re-reviewed; the closed shadow root rule and who may answer a card wait for decisions), 2026-12-01
+Status: done, reviewed by Claude code-review at high effort as the fallback after pi hit its usage limit (changes requested, round 8; its confirmed findings were fixed after it, each with a test, and not re-reviewed; round 7 was pi gpt-6.2-sol, REQUEST_CHANGES, fixed in f02cd779), 2026-12-01
 
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.
@@ -136,7 +136,9 @@ reports what it changed.
   processes at the other end of a connection against its own app bundle's designated requirement before it shows a
   card or takes an answer or a Stop, so the token in `core.json` is not enough. A development build, a remote core
   and the web or Tauri app answer nothing. `consent_signature` proves both sides with a real core in an ad hoc signed
-  bundle. Option A, a Keychain secret, comes after notarization (`ponytail` note in `peer_signature.rs`).
+  bundle. Option A, a Keychain secret, comes after notarization (`ponytail` note in `peer_signature.rs`). Only a
+  connection that watches answers or stops, and the core checks again for every message. The clone app signs its
+  window with the bundle's identifier so that it can answer.
 - **`type` stops** (`navigated`, `mayHaveStarted: true`) when a key it typed moved the page or removed the field.
 - **A reused agent page** is announced at its new address to later windows only once the `goto` succeeded.
 - **The CLI waits 5 minutes** for a browser verb: a `goto` can ask twice.

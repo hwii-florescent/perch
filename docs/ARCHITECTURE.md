@@ -1135,10 +1135,15 @@ the signed Perch app: before a connection is shown a card or its Allow, Not now 
 processes holding the connection's other end (`lsof`, loopback only) and checks each one's running code against the
 designated requirement of the app bundle the core runs from (`perch.app`: the app's identifier and signing identity;
 the bundled `perch` CLI and `perch-core` have identifiers of their own and do not pass). It checks for every consent
-message, confirms the same processes still hold the connection once their signatures were checked, and carries out
-a connection's consent messages in order; a connection that closes while it is checked is no viewer. Anything it cannot tell is a no: a core outside a signed
-bundle (a development build), a remote core reached through the hub or a tunnel, a phone, the web UI in a browser or
-the Tauri app (its page's requests come from WebKit's own process). A token alone, from `core.json` or
+message, confirms the same processes still hold the connection once their signatures were checked, and carries out a
+connection's consent messages in order, at most 8 waiting (more are dropped); a connection that closes while it is
+checked is no viewer, and only a viewer (one that sent `agent.consent.watch`) answers or stops. An answer counts from
+when it came, not from when the check ended. A window counts as a viewer only once its check ends, about a second
+after it connects; a card needed meanwhile is refused `no_window_to_ask`. The clone app
+(`scripts/install-desktop-native-clone.sh`) signs its window with the bundle's identifier so that it passes; an ad hoc
+clone does not. Anything it cannot tell is a no: a core outside a signed bundle (a development build), a remote core
+reached through the hub or a tunnel, a phone, the web UI in a browser or the Tauri app (its page's requests come from
+WebKit's own process). A token alone, from `core.json` or
 `devices.json`, is not enough, so no agent answers its own card with a file it can read or a command it can run; nor
 can the signed app's test mode, whose scripted commands go through `run_command`. Same-user processes are still not
 a boundary Perch can fully enforce: one that rewrites the app bundle before the core starts, restarts the core with its

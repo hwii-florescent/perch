@@ -5,6 +5,8 @@
 //! answers (DECISIONS 2026-12-01): the core checks the code signature of the process at the other end of a connection
 //! (`crate::peer_signature`) before it shows it a card or takes its Allow, Not now or Stop; a token is not enough. A
 //! phone neither watches nor answers yet (DECISIONS 2026-12-01 lets it answer; that is the phone's own phase).
+//! ponytail: a window counts as a viewer only once its check ends (about a second after it connects); a verb that
+//! needs a card meanwhile is refused `no_window_to_ask`, and the agent asks again.
 
 use super::*;
 use crate::agent_consent::{self as rules, Decision, Outcome, Question, Who};
@@ -17,20 +19,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub(super) struct Consent {
     pub(super) table: rules::Consents,
     viewers: AtomicUsize,
-    requirement: std::sync::OnceLock<Option<String>>,
+    requirement: std::sync::OnceLock<String>,
 }
 
 impl Consent {
-    /// The designated requirement of the app bundle this core runs from (`crate::peer_signature`), read once: at boot,
-    /// so a bundle changed later does not change it.
+    /// The designated requirement of the app bundle this core runs from (`crate::peer_signature`), kept once read: at
+    /// boot, so a bundle changed later does not change it. A read that failed is tried again on the next message.
     pub(super) fn requirement(&self) -> Option<String> {
-        self.requirement
-            .get_or_init(|| {
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|exe| crate::peer_signature::bundle_requirement(&exe))
-            })
-            .clone()
+        if let Some(known) = self.requirement.get() {
+            return Some(known.clone());
+        }
+        let read = std::env::current_exe()
+            .ok()
+            .and_then(|exe| crate::peer_signature::bundle_requirement(&exe))?;
+        Some(self.requirement.get_or_init(|| read).clone())
     }
 
     /// Whether any viewer can show a card now.
@@ -66,6 +68,13 @@ pub(super) fn heard(state: &Arc<ConnState>, said: Said) {
     if state.phone {
         return;
     }
+    // Each message is checked in turn (two `lsof` runs): past a few waiting, more are dropped, not queued.
+    if state.consent_queued.fetch_add(1, Ordering::SeqCst) >= QUEUED {
+        state.consent_queued.fetch_sub(1, Ordering::SeqCst);
+        return;
+    }
+    // An answer counts from when it came, not from when its sender was checked.
+    let at = now_millis();
     let (done, turn) = tokio::sync::oneshot::channel::<()>();
     let before = state.consent_turn.lock().unwrap().replace(turn);
     let state = state.clone();
@@ -76,13 +85,19 @@ pub(super) fn heard(state: &Arc<ConnState>, said: Said) {
         if signed_app(&state).await {
             match said {
                 Said::Watch => watch(&state),
-                Said::Answer { request_id, answer } => answer_card(&state, &request_id, &answer),
+                Said::Answer { request_id, answer } => {
+                    answer_card(&state, &request_id, &answer, at)
+                }
                 Said::Revoke { session_id } => revoke(&state, session_id.as_deref()),
             }
         }
+        state.consent_queued.fetch_sub(1, Ordering::SeqCst);
         drop(done);
     });
 }
+
+/// Consent messages one connection may have waiting for their check.
+const QUEUED: usize = 8;
 
 /// Whether the process at the other end of `state` is the signed Perch app (`crate::peer_signature`), checked for
 /// every message: the processes holding a connection can change. A core outside a signed app bundle has no
@@ -120,23 +135,27 @@ fn watch(state: &Arc<ConnState>) {
     }
 }
 
-fn answer_card(state: &Arc<ConnState>, request_id: &str, answer: &str) {
+/// The person answered a card on a viewer (one that watches).
+fn answer_card(state: &Arc<ConnState>, request_id: &str, answer: &str, at: u64) {
+    if !state.consent_subscribed.load(Ordering::SeqCst) {
+        return;
+    }
     let allow = match answer {
         "allow" => true,
         "not_now" => false,
         _ => return,
     };
     let waiting = state.app.consent.table.waiting_sessions();
-    let told = state
-        .app
-        .consent
-        .table
-        .answer(request_id, allow, now_millis());
+    let told = state.app.consent.table.answer(request_id, allow, at);
     tell(&state.app.hub.hub_events_tx, told);
     sessions_changed(&state.app, &waiting);
 }
 
+/// Stop on a viewer's agent bar.
 fn revoke(state: &Arc<ConnState>, session_id: Option<&str>) {
+    if !state.consent_subscribed.load(Ordering::SeqCst) {
+        return;
+    }
     let waiting = state.app.consent.table.waiting_sessions();
     let told = state.app.consent.table.stop(session_id);
     tell(&state.app.hub.hub_events_tx, told);

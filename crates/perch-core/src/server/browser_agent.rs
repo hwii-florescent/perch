@@ -952,6 +952,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         activity(ctx, identity, &target.page, verb);
         return Ok(value);
     }
+    let stops = ctx.consent.table.stops(&identity.incarnation);
     consent_for(ctx, identity, Class::Observe, &target.url, None).await?;
     let doc = ctx.registry.seen_doc(&identity.incarnation, &target.page);
     let script = rules::script_for(&request, doc.as_deref());
@@ -965,8 +966,12 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         .registry
         .ask(&target, verb.name(), args, script, rules::COMMAND_TIMEOUT)
         .await?;
-    // A run that ended meanwhile (its token revoked, ahead of the 2 s sweep) is given nothing, and nothing is kept.
-    let ended = || !ctx.host.run_live(&identity.incarnation);
+    // A run that ended (its token revoked, ahead of the 2 s sweep) or was stopped meanwhile is given nothing, and
+    // nothing is kept: an approval given before a Stop never counts after it, nor one given after it for this read.
+    let ended = || {
+        !ctx.host.run_live(&identity.incarnation)
+            || ctx.consent.table.stops(&identity.incarnation) != stops
+    };
     if ended() {
         return Err(consent::Outcome::Stopped.refusal());
     }
@@ -2681,6 +2686,15 @@ mod tests {
                 "no second card"
             );
         }
+        // A picture taken across a Stop is given nothing, though the run was granted the site again before it came.
+        let asking = fx.run(json!({ "verb": "shot" }));
+        let (frame, _) = sent.recv().await.unwrap();
+        fx.consent.table.stop(Some("s1"));
+        fx.grant("https://example.com/");
+        let frame: Value = serde_json::from_str(&frame).unwrap();
+        let answer = shot("https://example.com/", json!(0));
+        registry.answer("A", frame["requestId"].as_str().unwrap(), Ok(answer));
+        assert_eq!(asking.await.unwrap().unwrap_err().code, "stopped");
     }
 
     #[tokio::test(start_paused = true)]
