@@ -292,8 +292,33 @@ const SECRET_KEYS: [&str; 17] = [
 ];
 
 fn secret_key(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
+    let key = decoded(key).to_ascii_lowercase();
     SECRET_KEYS.contains(&key.as_str()) || key.starts_with("x-amz-")
+}
+
+/// `key` with its %XX escapes and `+` decoded, as a server reads it (`to%6Ben` is `token`).
+fn decoded(key: &str) -> String {
+    let bytes = key.as_bytes();
+    let hex = |at: usize| bytes.get(at).and_then(|b| (*b as char).to_digit(16));
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        match (bytes[at], hex(at + 1), hex(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                at += 3;
+            }
+            (b'+', ..) => {
+                out.push(b' ');
+                at += 1;
+            }
+            (byte, ..) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Longest URL an agent is shown; a longer one ends in `…`.
@@ -363,7 +388,8 @@ pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
             "depth": request.depth,
         }),
         Verb::Text => json!({ "verb": "text", "within": request.within }),
-        Verb::Shot => json!({ "verb": "box", "element": request.element.as_ref()? }),
+        // The box pictured (an element's, else the viewport) and how many frames of another origin it shows.
+        Verb::Shot => json!({ "verb": "box", "element": request.element }),
     };
     if let Some(doc) = doc {
         call["doc"] = json!(doc);
@@ -532,54 +558,60 @@ pub fn check_snapshot(answer: &Answer) -> Result<Vec<Node>, Refusal> {
                 "the window sent a snapshot Perch could not read",
             )
         })?;
-    raw.into_iter()
-        .map(|node| {
-            if !is_ref(&node.reference)
-                || node.role.is_empty()
-                || node.role.len() > 40
-                || !node.role.bytes().all(|b| b.is_ascii_lowercase())
-                || node.depth > 1000
-            {
-                return Err(Refusal::new(
-                    "engine_error",
-                    "the window sent a snapshot Perch could not read",
-                ));
-            }
-            let secret = node.states.iter().any(|state| state == "secret")
-                || node
-                    .input
-                    .as_ref()
-                    .is_some_and(|input| is_secret_field(&input.kind, &input.autocomplete));
-            let mut states: Vec<String> = node
-                .states
-                .into_iter()
-                .filter(|state| {
-                    STATES.contains(&state.split('=').next().unwrap_or_default())
-                        && state.len() <= 20
-                        && (!state.starts_with("level") || state.starts_with("level="))
-                })
-                .collect();
-            if secret && !states.iter().any(|state| state == "secret") {
-                states.push("secret".into());
-            }
-            Ok(Node {
-                reference: node.reference,
-                role: node.role,
-                name: clip(&node.name, 300),
-                value: node
-                    .value
-                    .filter(|_| !secret)
-                    .map(|value| clip(&value, 300)),
-                states,
-                bounds: node.bounds.map(|b| b.map(|v| v.round() as i64)),
-                depth: node.depth,
-                url: node
-                    .url
-                    .map(|url| redact_url(&url))
-                    .filter(|url| !url.is_empty()),
+    // A secret field's own content (a textarea's text) is its value: nothing inside one is kept.
+    let mut inside_secret = None;
+    let mut nodes = Vec::with_capacity(raw.len());
+    for node in raw {
+        if !is_ref(&node.reference)
+            || node.role.is_empty()
+            || node.role.len() > 40
+            || !node.role.bytes().all(|b| b.is_ascii_lowercase())
+            || node.depth > 1000
+        {
+            return Err(Refusal::new(
+                "engine_error",
+                "the window sent a snapshot Perch could not read",
+            ));
+        }
+        if inside_secret.is_some_and(|depth| node.depth > depth) {
+            continue;
+        }
+        let secret = node.states.iter().any(|state| state == "secret")
+            || node
+                .input
+                .as_ref()
+                .is_some_and(|input| is_secret_field(&input.kind, &input.autocomplete));
+        let mut states: Vec<String> = node
+            .states
+            .into_iter()
+            .filter(|state| {
+                STATES.contains(&state.split('=').next().unwrap_or_default())
+                    && state.len() <= 20
+                    && (!state.starts_with("level") || state.starts_with("level="))
             })
-        })
-        .collect()
+            .collect();
+        if secret && !states.iter().any(|state| state == "secret") {
+            states.push("secret".into());
+        }
+        inside_secret = secret.then_some(node.depth);
+        nodes.push(Node {
+            reference: node.reference,
+            role: node.role,
+            name: clip(&node.name, 300),
+            value: node
+                .value
+                .filter(|_| !secret)
+                .map(|value| clip(&value, 300)),
+            states,
+            bounds: node.bounds.map(|b| b.map(|v| v.round() as i64)),
+            depth: node.depth,
+            url: node
+                .url
+                .map(|url| redact_url(&url))
+                .filter(|url| !url.is_empty()),
+        });
+    }
+    Ok(nodes)
 }
 
 /// `text` in double quotes, with what would end the line or the quote escaped.
@@ -751,11 +783,11 @@ impl Reply<'_> {
                 "--within <ref|css>, --depth or --interactive",
             ));
         }
-        if as_json && content.to_string().len() > 4 * SNAPSHOT_MAX {
+        if as_json && content.to_string().len() > SNAPSHOT_MAX {
             return Err(too_large(
                 "the snapshot as JSON",
                 content.to_string().len(),
-                4 * SNAPSHOT_MAX,
+                SNAPSHOT_MAX,
                 "--within <ref|css>, --depth or --interactive",
             ));
         }
@@ -902,6 +934,10 @@ mod tests {
                 "https://bucket.s3.amazonaws.com/f?X-Amz-Signature=REDACTED&X-Amz-Credential=REDACTED&v=1",
             ),
             ("https://e.com/?tokenish=1", "https://e.com/?tokenish=1"),
+            (
+                "http://localhost:3000/cb?to%6Ben=abc&Access%5Ftoken=d&x%2Damz%2Dsignature=e&api+key=f&q=%74oken",
+                "http://localhost:3000/cb?to%6Ben=REDACTED&Access%5Ftoken=REDACTED&x%2Damz%2Dsignature=REDACTED&api+key=f&q=%74oken",
+            ),
             ("javascript:alert(document.cookie)", "javascript:"),
             ("data:text/html,<script>x</script>", "data:"),
             ("about:blank", "about:"),
@@ -1024,8 +1060,12 @@ mod tests {
                 { "ref": "e4", "role": "textbox", "name": "Code", "value": "123456", "states": [], "depth": 0,
                   "input": { "type": "text", "autocomplete": "one-time-code" } },
                 { "ref": "e5", "role": "textbox", "name": "Hidden", "value": "csrf", "states": ["secret"], "depth": 0 },
-                { "ref": "e6", "role": "link", "name": "Next", "states": ["bogus", "level=2"], "depth": 1,
+                { "ref": "e6", "role": "link", "name": "Next", "states": ["bogus", "level=2"], "depth": 0,
                   "url": "http://localhost:3000/next?token=abc#top" },
+                { "ref": "e7", "role": "textbox", "name": "Recovery", "states": [], "depth": 0,
+                  "input": { "type": "", "autocomplete": "one-time-code" } },
+                { "ref": "e8", "role": "text", "name": "555777", "states": [], "depth": 1 },
+                { "ref": "e9", "role": "button", "name": "Go", "states": [], "depth": 0 },
             ]
         }));
         let nodes = check_snapshot(&answer).unwrap();
@@ -1043,10 +1083,14 @@ mod tests {
         assert_eq!(lines[1], "e2 textbox \"Password\" [secret]");
         assert_eq!(
             lines[5],
-            "  e6 link \"Next\" [level=2] -> http://localhost:3000/next?token=REDACTED"
+            "e6 link \"Next\" [level=2] -> http://localhost:3000/next?token=REDACTED"
+        );
+        assert_eq!(
+            lines[6..],
+            ["e7 textbox \"Recovery\" [secret]", "e9 button \"Go\""]
         );
         let all = lines.join("\n");
-        for secret in ["hunter2", "4111", "123456", "csrf", "abc"] {
+        for secret in ["hunter2", "4111", "123456", "csrf", "abc", "555777"] {
             assert!(!all.contains(secret), "{secret}");
         }
     }

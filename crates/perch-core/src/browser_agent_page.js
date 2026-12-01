@@ -144,6 +144,14 @@
     return el.isContentEditable && el.getAttribute("contenteditable") !== null ? "textbox" : "";
   }
 
+  // Text a label shows, without the content of the fields inside it: a textarea's text is its value (a secret
+  // one's included), a select's options are its choices.
+  function labelText(node) {
+    if (node.nodeType === 3) return node.data;
+    if (node.nodeType !== 1 || ["textarea", "select", "script", "style", "template"].includes(node.localName)) return "";
+    return Array.from(node.childNodes, labelText).join("");
+  }
+
   function nameOf(el, role) {
     const by = el.getAttribute("aria-labelledby");
     if (by) {
@@ -151,7 +159,7 @@
         .split(/\s+/)
         .map((id) => document.getElementById(id))
         .filter(Boolean)
-        .map((node) => node.textContent)
+        .map(labelText)
         .join(" ");
       if (text.trim()) return clip(text);
     }
@@ -159,7 +167,7 @@
     if (label && label.trim()) return clip(label);
     const tag = el.localName;
     if (el.labels && el.labels.length) {
-      const text = Array.from(el.labels, (node) => node.textContent).join(" ");
+      const text = Array.from(el.labels, labelText).join(" ");
       if (text.trim()) return clip(text);
     }
     if (tag === "img" || tag === "area" || (tag === "input" && el.type === "image")) {
@@ -269,7 +277,8 @@
           next = depth + 1;
           hush = quiet || FROM_CONTENT.has(role);
         }
-        if (node.localName === "iframe") return true;
+        // A frame is another document; a textarea's text is its value, read above (or not, for a secret one).
+        if (node.localName === "iframe" || node.localName === "textarea") return true;
       }
       if (!flat && next > limit) return true;
       for (const child of node.childNodes) if (!visit(child, next, hush)) return false;
@@ -280,10 +289,37 @@
     return reply({ ok: true, nodes });
   }
 
+  // Frames whose document this page cannot read (another origin, or none at all) that show inside `area`: a
+  // picture of them would show another site. Readable frames are searched in turn, whatever their position.
+  function foreignFrames(doc, area) {
+    let count = 0;
+    const visit = (root) => {
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+        if (!["iframe", "frame", "object", "embed"].includes(el.localName)) continue;
+        const b = el.getBoundingClientRect();
+        if (b.width < 1 || b.height < 1 || getComputedStyle(el).visibility !== "visible") continue;
+        let inner = null;
+        try { inner = el.contentDocument; } catch (e) { inner = null; }
+        if (inner) { count += foreignFrames(inner, null); continue; }
+        if (area && (b.right <= area[0] || b.bottom <= area[1] || b.left >= area[0] + area[2] ||
+          b.top >= area[1] + area[3])) continue;
+        count += 1;
+      }
+    };
+    visit(doc);
+    return count;
+  }
+
   if (request.verb === "box") {
-    const found = lookup(String(request.element || ""));
-    if (found.error) return fail(found.error);
-    return reply({ ok: true, box: box(found.node), viewport: [innerWidth, innerHeight] });
+    const viewport = [innerWidth, innerHeight];
+    let area = [0, 0, innerWidth, innerHeight];
+    if (request.element) {
+      const found = lookup(String(request.element));
+      if (found.error) return fail(found.error);
+      area = box(found.node);
+    }
+    return reply({ ok: true, box: area, viewport, foreign: foreignFrames(document, area) });
   }
   const start = root();
   if (start.error) return fail(start.error);

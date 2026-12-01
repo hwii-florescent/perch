@@ -170,7 +170,7 @@ impl PageView for Gone {
     fn evaluate(&mut self, request: &str, _: &str) {
         self.refuse(request);
     }
-    fn picture(&mut self, request: &str, _: Option<&str>, _: f64) {
+    fn picture(&mut self, request: &str, _: &str, _: f64) {
         self.refuse(request);
     }
     fn set_frame(&mut self, _: Frame) {}
@@ -403,21 +403,23 @@ fn element_rect(answer: &Value, zoom: f64) -> Result<CgRect, String> {
     })
 }
 
-/// WebKit's picture of `web` (of `rect` only, when given) as `{png, url}`, the URL read when the picture is taken.
+/// WebKit's picture of `rect` of `web` as `{png, url, foreign}`, the URL read when the picture is taken and
+/// `foreign` passed on from the page script (absent when it did not say, which the core refuses).
 ///
 /// # Safety
 /// Main thread.
-unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: Option<CgRect>, done: Done) {
+unsafe fn take_picture(
+    web: Retained<wry::WryWebView>,
+    rect: CgRect,
+    foreign: Option<u64>,
+    done: Done,
+) {
     use base64::Engine as _;
     unsafe {
-        let config: Option<Retained<AnyObject>> = rect.and_then(|rect| {
-            let config: Option<Retained<AnyObject>> =
-                msg_send![class!(WKSnapshotConfiguration), new];
-            if let Some(config) = &config {
-                let _: () = msg_send![&**config, setRect: rect];
-            }
-            config
-        });
+        let config: Option<Retained<AnyObject>> = msg_send![class!(WKSnapshotConfiguration), new];
+        if let Some(config) = &config {
+            let _: () = msg_send![&**config, setRect: rect];
+        }
         let config_ptr: *mut AnyObject = config.as_deref().map_or(std::ptr::null_mut(), |c| {
             c as *const AnyObject as *mut AnyObject
         });
@@ -440,6 +442,7 @@ unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: Option<CgRect>, don
                 Some(png) => Ok(json!({
                     "png": base64::engine::general_purpose::STANDARD.encode(png),
                     "url": url.unwrap_or_default(),
+                    "foreign": foreign,
                 })),
                 None => Err("no_picture".into()),
             });
@@ -625,24 +628,22 @@ impl PageView for WryPage {
         unsafe { evaluate_in_world(self.web(), world, script, done) }
     }
 
-    fn picture(&mut self, request: &str, script: Option<&str>, zoom: f64) {
+    fn picture(&mut self, request: &str, script: &str, zoom: f64) {
         let (done, world) = (self.answer(request), self.world());
         let web = self.web.clone();
-        match script {
-            // SAFETY: main thread.
-            None => unsafe { take_picture(web, None, done) },
-            Some(script) => {
-                let found: Done = Box::new(move |answer| {
-                    match answer.and_then(|answer| element_rect(&answer, zoom)) {
-                        // SAFETY: WebKit answers the script on the main thread.
-                        Ok(rect) => unsafe { take_picture(web, Some(rect), done) },
-                        Err(code) => done(Err(code)),
-                    }
-                });
-                // SAFETY: main thread, live WKWebView.
-                unsafe { evaluate_in_world(self.web(), world, script, found) }
+        let found: Done = Box::new(move |answer| {
+            let found = answer.and_then(|answer| {
+                let foreign = answer["foreign"].as_u64();
+                element_rect(&answer, zoom).map(|rect| (rect, foreign))
+            });
+            match found {
+                // SAFETY: WebKit answers the script on the main thread.
+                Ok((rect, foreign)) => unsafe { take_picture(web, rect, foreign, done) },
+                Err(code) => done(Err(code)),
             }
-        }
+        });
+        // SAFETY: main thread, live WKWebView.
+        unsafe { evaluate_in_world(self.web(), world, script, found) }
     }
 
     fn close(mut self: Box<Self>) {

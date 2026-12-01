@@ -182,6 +182,7 @@ impl Workspace {
             return;
         };
         pages.borrow_mut().begin_frame();
+        pages.borrow_mut().window_active(window.is_window_active());
         self.report_pages(&pages, cx);
         *self.browsing.keys.borrow_mut() = Some((
             self.keymap(cx),
@@ -195,7 +196,13 @@ impl Workspace {
     /// Tells the core the window's pages when they changed (`browser.pages`): which an agent may read, and which are
     /// on screen. What the last frame drew decides, so a change is told one frame late.
     fn report_pages(&mut self, pages: &Shared, cx: &mut Context<Self>) {
-        let report = pages.borrow().report();
+        let tabs: Vec<String> = self
+            .every_tabs()
+            .flat_map(|tabs| tabs.strip())
+            .filter(|id| is_browser_tab(id))
+            .map(|id| id.to_string())
+            .collect();
+        let report = pages.borrow().report(&tabs);
         if self.browsing.reported.as_ref() == Some(&report) {
             return;
         }
