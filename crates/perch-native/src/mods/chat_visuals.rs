@@ -677,8 +677,30 @@ mod tests {
         }
     }
 
-    /// A slot draws the core's picture, or the formula's code when the core refuses it, asks the core once either way,
-    /// and lets go of all of it when its last holder does.
+    /// A window whose root draws one diagram slot in a 600 px wide message, and keeps where the slot was laid out.
+    struct Slot {
+        engine: std::rc::Rc<ChatDiagramEngine>,
+        key: String,
+        laid: std::rc::Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
+    }
+
+    impl gpui::Render for Slot {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            use crate::mods::engines::EngineKind;
+            let seen = self.laid.clone();
+            div()
+                .w(px(600.))
+                .on_children_prepainted(move |bounds, _, _| *seen.borrow_mut() = bounds)
+                .child(self.engine.draw(&self.key, window, cx))
+        }
+    }
+
+    /// A slot draws the core's picture at its own size, or the formula's code when the core refuses it, never nothing;
+    /// asks the core once either way; and lets go of all of it when its last holder does.
     #[gpui::test]
     fn a_diagram_slot_draws_the_cores_picture_or_its_code_and_asks_once(
         cx: &mut gpui::TestAppContext,
@@ -691,20 +713,22 @@ mod tests {
                 asked: Default::default(),
             });
             let core: Arc<dyn crate::files::media::Fetch> = drawer.clone();
-            let engine = ChatDiagramEngine {
+            let engine = std::rc::Rc::new(ChatDiagramEngine {
                 source: std::rc::Rc::new(move |_: &App| Some(core.clone())),
                 held: RefCell::default(),
-            };
-            let key = format!("math:3:slot-{refuse}");
+            });
+            let key = format!("math:slot-{refuse}");
             DIAGRAM_SOURCES.with(|s| {
                 s.borrow_mut()
                     .insert(key.clone(), ("math".into(), "x^2".into()))
             });
-            let window = cx.add_empty_window();
+            let laid = std::rc::Rc::new(RefCell::new(Vec::new()));
+            let (_, window) = cx.add_window_view({
+                let (engine, key, laid) = (engine.clone(), key.clone(), laid.clone());
+                move |_, _| Slot { engine, key, laid }
+            });
             for _ in 0..3 {
-                window.update(|window, cx| {
-                    engine.draw(&key, window, cx);
-                });
+                window.update(|window, _| window.refresh());
                 window.run_until_parked();
             }
             assert_eq!(drawer.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -713,6 +737,23 @@ mod tests {
                 .iter()
                 .any(|d| d == "```math\nx^2\n```");
             assert_eq!(code, refuse, "a refused formula is shown as its code");
+            let slot = laid
+                .borrow()
+                .first()
+                .copied()
+                .expect("the slot is laid out");
+            let height = f32::from(slot.size.height);
+            assert!(height > 8., "refused: {refuse}: {slot:?}");
+            if !refuse {
+                let natural = DIAGRAMS.with(|d| {
+                    d.borrow().iter().find_map(|((k, _), drawn)| match drawn {
+                        Drawn::Ready(_, natural) if *k == key => Some(*natural),
+                        _ => None,
+                    })
+                });
+                let (_, h) = natural.expect("a picture");
+                assert!((height - h).abs() < 1., "drawn {height} px high for {h} pt");
+            }
             window.update(|_, cx| engine.release(&key, cx));
             assert!(!diagram_ready(&key));
             assert!(DIAGRAM_SOURCES.with(|s| !s.borrow().contains_key(&key)));
