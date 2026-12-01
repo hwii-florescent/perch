@@ -36,60 +36,11 @@ fn download_allowed(event: DownloadEvent<'_>) -> bool {
     }
 }
 
-/// Where a page and its popups may download (macOS: elsewhere the engine keeps its own downloads, with no shelf). A
-/// finished download gets the quarantine attribute here too, for one the page's watch did not see (a tab's first load
-/// can start before its watch is in); wry says where a download goes when it starts but not when it ends, so the place
-/// is kept by address until then.
+/// Where a page and its popups may download (macOS: elsewhere the engine keeps its own downloads, with no shelf). Each
+/// page's watch, in before its first load (`browser::browser_show`, [`popup`]), shelves and quarantines them.
 #[cfg(target_os = "macos")]
 pub fn on_download<R: tauri::Runtime>(_: tauri::Webview<R>, event: DownloadEvent<'_>) -> bool {
-    match event {
-        DownloadEvent::Requested { url, destination } => {
-            let place = destination.clone();
-            let source = url.to_string();
-            let allowed = download_allowed(DownloadEvent::Requested { url, destination });
-            if allowed {
-                destinations(&source, Some(place));
-            }
-            allowed
-        }
-        DownloadEvent::Finished { url, success, .. } => {
-            if success {
-                for path in destinations(url.as_str(), None) {
-                    // SAFETY: wry calls this on the main thread.
-                    unsafe { webkit::quarantine(&path, url.as_str()) };
-                }
-            }
-            true
-        }
-        other => download_allowed(other),
-    }
-}
-
-/// The places of downloads from each address, kept (`put`) as each starts. When one of them finishes, which one wry
-/// does not say: every place of that address now holding a file is taken, to be marked (marking one still being
-/// written, or marked already, does no harm), and the rest wait.
-// ponytail: the place of a download that failed stays until its address downloads again (wry names neither).
-#[cfg(target_os = "macos")]
-fn destinations(url: &str, put: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
-    type Places = std::collections::HashMap<String, Vec<std::path::PathBuf>>;
-    static PLACES: std::sync::Mutex<Option<Places>> = std::sync::Mutex::new(None);
-    let mut places = PLACES.lock().unwrap_or_else(|e| e.into_inner());
-    let places = places.get_or_insert_default();
-    if let Some(path) = put {
-        places.entry(url.to_string()).or_default().push(path);
-        return Vec::new();
-    }
-    let Some(kept) = places.get_mut(url) else {
-        return Vec::new();
-    };
-    let (done, waiting) = std::mem::take(kept)
-        .into_iter()
-        .partition(|path| path.exists());
-    *kept = waiting;
-    if kept.is_empty() {
-        places.remove(url);
-    }
-    done
+    download_allowed(event)
 }
 
 /// Whether a page may get a popup window now (`webkit::may_make_popup`: making a window brings the app forward).
@@ -189,10 +140,9 @@ fn opener_has_keyboard(app: &AppHandle, opener: &str, features: &NewWindowFeatur
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = features;
-        app.get_webview(opener)
-            .and_then(|view| view.window().is_focused().ok())
-            .unwrap_or(false)
+        // Whether the opener's own view, not just its window, has the keyboard is not asked here: never forward.
+        let _ = (app, opener, features);
+        false
     }
 }
 
@@ -248,7 +198,9 @@ pub fn popup(
         .window_features(features)
         .inner_size(width, height)
         .focused(forward)
-        .title(popup_title(&url))
+        // The document on screen: none of its own yet (never the address asked for, which may not be what it shows).
+        .title("about:blank")
+        .initialization_script_for_all_frames(BLANK_POPUP)
         // It has no address bar: the title follows each document it shows, by host.
         .on_page_load(|window, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
@@ -394,11 +346,9 @@ mod heard {
                 webkit::Heard::Load(None) => {
                     heard.failures.remove(label);
                 }
-                webkit::Heard::Closed => {}
+                webkit::Heard::Closed | webkit::Heard::Shown => {}
                 webkit::Heard::Download(news) => {
-                    // ponytail: a tab's workspace is known from its first `browser_status` poll (within a second of
-                    // showing); a download it starts before then shows on every shelf. Passing the workspace to
-                    // `browser_show` would lift it.
+                    // A tab's workspace is known from `browser_show`, before its first load; a popup's is its opener's.
                     let workspace = heard.workspaces.get(label).cloned();
                     heard.shelf.news(workspace, news);
                 }
@@ -613,31 +563,6 @@ mod tests {
         assert!(!crate::browser::page_may_open(
             &"file:///etc/hosts".parse().unwrap()
         ));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_downloads_place_is_kept_by_address_until_its_file_is_there() {
-        let folder = std::env::temp_dir().join(format!("perch-places-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let (a, b) = (folder.join("a.zip"), folder.join("a (1).zip"));
-        let url = "https://kept.test/a.zip";
-        assert!(destinations(url, Some(a.clone())).is_empty());
-        assert!(destinations(url, Some(b.clone())).is_empty());
-        assert!(
-            destinations(url, None).is_empty(),
-            "neither file is there yet"
-        );
-        std::fs::write(&b, "b").unwrap();
-        assert_eq!(
-            destinations(url, None),
-            std::slice::from_ref(&b),
-            "the one that is there, whichever started first"
-        );
-        std::fs::write(&a, "a").unwrap();
-        assert_eq!(destinations(url, None), [a]);
-        assert!(destinations(url, None).is_empty(), "nothing left");
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

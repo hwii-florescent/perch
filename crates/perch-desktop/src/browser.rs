@@ -379,12 +379,10 @@ pub async fn browser_show(
     let window = app.get_window("main").ok_or("no main window")?;
     let (handle, own_label, nav_label) = (app.clone(), label.clone(), label.clone());
     let target = web_url(&url)?;
-    let first = if target.scheme() == "file" {
-        "about:blank".parse().map_err(|e| format!("{e}"))?
-    } else {
-        target.clone()
-    };
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
+    // Made at about:blank, which Tauri does not load: the first load starts below, once the page's watch is in (popups
+    // only from a click, downloads on the shelf), and leaves nothing behind it in Back.
+    let blank = "about:blank".parse().map_err(|e| format!("{e}"))?;
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
         .initialization_script_for_all_frames(crate::everyday::BLANK_POPUP)
         // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
         // this tab instead of vanishing, if the tab may go there.
@@ -421,9 +419,13 @@ pub async fn browser_show(
     if let Some(zoom) = zoom {
         view.set_zoom(zoom).map_err(|e| e.to_string())?;
     }
+    // In order after the watch: both wait their turn on the main thread.
     #[cfg(target_os = "macos")]
     if target.scheme() == "file" {
         load_file(&view, &target)?;
+    }
+    if target.scheme() != "file" {
+        view.navigate(target).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
