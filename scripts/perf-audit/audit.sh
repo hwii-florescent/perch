@@ -5,6 +5,9 @@
 #   audit.sh native <hidden> <scriptfile> <logname>  -> launches the client, prints pid
 #   audit.sh stream <n> on|off
 #   audit.sh teardown
+# Needs target/release built with: cargo build --release -p perch-core && cargo build --release -p perch-native
+#   --features test-mode --example measure_setup && cargo build --release -p perch-native --features test-mode
+# (a release perch-native without that feature ignores PERCH_NATIVE_TEST and opens a normal window).
 set -u -o pipefail
 WT=${WT:-$(cd "$(dirname "$0")/../.." && pwd)}
 BIN=$WT/target/release

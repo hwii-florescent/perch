@@ -9,6 +9,11 @@ description = "Native GPUI desktop client for a running perch-core."
 name = "perch_native"
 path = "src/lib.rs"
 
+[features]
+# Honour the test-mode variables (`PERCH_NATIVE_TEST` and the rest, `src/test_mode.rs`) in a release build, for the
+# measurement and probe scripts. Debug builds always do; the shipped app is built without it and ignores them.
+test-mode = []
+
 [[bin]]
 name = "perch-native"
 path = "src/main.rs"

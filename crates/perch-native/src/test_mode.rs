@@ -1,6 +1,7 @@
 //! Test mode (`PERCH_NATIVE_TEST=1`): the window opens without taking the keyboard or activating
 //! the app, and a script from the environment sets up what it shows, so a state can be reached
-//! and measured with no input event.
+//! and measured with no input event. Only a debug build, or a release build with the `test-mode`
+//! feature, honours any of it ([`ENABLED`]); the shipped app ignores every variable below.
 //!
 //! - `PERCH_NATIVE_SIZE=1280x800`: the window's size in points.
 //! - `PERCH_NATIVE_HIDDEN=1`: the window is created but never ordered in.
@@ -81,14 +82,19 @@ pub struct TestMode {
     pub steps: Vec<Step>,
 }
 
+/// Whether this build honours test mode at all: a debug build, or a release build with the `test-mode` feature (the
+/// measurement and probe scripts). The shipped app is neither, so a launch with any test-mode variable is a normal one:
+/// no hidden window, no script, no size, so no agent can start the signed app hidden and drive it.
+pub const ENABLED: bool = cfg!(any(debug_assertions, feature = "test-mode"));
+
 impl TestMode {
-    /// `None` unless `PERCH_NATIVE_TEST=1`.
+    /// `None` unless `PERCH_NATIVE_TEST=1` in a build that honours it ([`ENABLED`]).
     pub fn from_env() -> Result<Option<Self>, String> {
         Self::from_vars(|name| std::env::var(name).ok())
     }
 
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, String> {
-        if get("PERCH_NATIVE_TEST").as_deref() != Some("1") {
+        if !ENABLED || get("PERCH_NATIVE_TEST").as_deref() != Some("1") {
             return Ok(None);
         }
         let text = match (get("PERCH_NATIVE_SCRIPT"), get("PERCH_NATIVE_SCRIPT_FILE")) {
@@ -613,6 +619,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(debug_assertions, feature = "test-mode"))]
     #[test]
     fn test_mode_needs_the_switch() {
         assert_eq!(
@@ -632,6 +639,7 @@ mod tests {
         assert_eq!(mode.steps, [Step::Open("a".into())]);
     }
 
+    #[cfg(any(debug_assertions, feature = "test-mode"))]
     #[test]
     fn a_bad_size_or_script_stops_the_start() {
         for size in ["1280", "axb", "10x10", "-5x800"] {
@@ -648,6 +656,7 @@ mod tests {
         .is_err());
     }
 
+    #[cfg(any(debug_assertions, feature = "test-mode"))]
     #[test]
     fn the_script_can_come_from_a_file() {
         let path = std::env::temp_dir().join(format!("perch-native-script-{}", std::process::id()));
@@ -660,5 +669,20 @@ mod tests {
         .unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(mode.steps.len(), 2);
+    }
+
+    /// The shipped app is a release build without `test-mode`: every test-mode variable is ignored, so a launch with
+    /// them is a normal launch (`cargo test -p perch-native --release --bin perch-native test_mode`).
+    #[cfg(not(any(debug_assertions, feature = "test-mode")))]
+    #[test]
+    fn a_release_build_ignores_every_test_mode_variable() {
+        assert!(!ENABLED);
+        let mode = TestMode::from_vars(vars(&[
+            ("PERCH_NATIVE_TEST", "1"),
+            ("PERCH_NATIVE_HIDDEN", "1"),
+            ("PERCH_NATIVE_SIZE", "1280x800"),
+            ("PERCH_NATIVE_SCRIPT", "open a"),
+        ]));
+        assert_eq!(mode.unwrap(), None);
     }
 }

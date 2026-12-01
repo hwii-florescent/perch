@@ -72,7 +72,8 @@ npm run build                               # after any stock-ui change, re-expo
   `PERCH_SETTINGS` and `HOME`, strips `perch-native-*.shell/bin` from `PATH`, and unsets
   `PERCH_SESSION`, `PERCH_SHELL`, `PERCH_TOKEN`, `PERCH_USER_ZDOTDIR`, `TERM_PROGRAM`.
 - Never steal focus: no window activation, no posted key or mouse events, no `open -a`.
-  `PERCH_NATIVE_TEST=1` orders a window in without the keyboard (`src/test_mode.rs`).
+  `PERCH_NATIVE_TEST=1` orders a window in without the keyboard (`src/test_mode.rs`), in a debug build or a
+  release build with `--features test-mode`; the shipped app ignores it.
 - Parity gate (look matches the web): `node e2e/native-parity/compare.mjs` after the capture
   tests.
 
