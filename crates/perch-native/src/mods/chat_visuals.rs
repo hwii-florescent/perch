@@ -15,7 +15,6 @@
 
 use crate::files::media::FetchSource;
 use gpui::{div, img, prelude::*, px, AnyElement, App, ObjectFit, RenderImage, Window};
-use gpui_shell::{HostModule, HostValue};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -306,8 +305,6 @@ enum Drawn {
 }
 
 thread_local! {
-    /// Each diagram key's language and source (`perch-diagrams` `show`).
-    static DIAGRAM_SOURCES: RefCell<HashMap<String, (String, String)>> = RefCell::default();
     /// Each key's picture for the light (true) or dark side of the theme.
     static DIAGRAMS: RefCell<HashMap<(String, bool), Drawn>> = RefCell::default();
     /// How many windows draw each diagram key.
@@ -324,11 +321,11 @@ pub fn diagram_ready(key: &str) -> bool {
 }
 
 /// The `chat-diagram` engine of one window: a Mermaid diagram or a display formula of an assistant message, placed
-/// by the stock chat's `ChatDiagram` (`@perch/sdk`), its source handed over with `perch-diagrams` `show(key, lang,
-/// source)` (the key names the source, so windows showing the same block share it). The first draw for the window
-/// theme's side fetches the core's picture and decodes it off the UI thread; the picture fills the message's width,
-/// never larger than its own size, and a formula is centred. A source the core refuses, or one that cannot be fetched,
-/// draws as the message's code card.
+/// by the stock chat's `ChatDiagram` (`@perch/sdk`). The key is the block itself, `lang:source`, so windows showing the
+/// same block share it and nothing is handed over before a draw. The first draw for the window theme's side fetches
+/// the core's picture and decodes it off the UI thread; the picture fills the message's width, never larger than its
+/// own size, and a formula is centred. A source the core refuses, one longer than it draws, or one that cannot be
+/// fetched draws as the message's code card.
 pub struct ChatDiagramEngine {
     source: FetchSource,
     held: RefCell<HashSet<String>>,
@@ -368,10 +365,17 @@ impl ChatDiagramEngine {
     }
 }
 
-/// Whether the core itself refused to draw the source (`GET diagram` answers 422, which `client::Core::get` ends its
-/// reason with), rather than the fetch failing: only a refusal is final.
+/// Whether the core refused the request for good (`client::Core::get` ends its reason with the status), rather than the
+/// fetch failing: any 4xx (422, it cannot draw the source; 414, the request line was too long for the server) but 408
+/// and 429, which ask to try again. Only a refusal is final.
 pub(crate) fn refused(error: &anyhow::Error) -> bool {
-    crate::client::is_refusal(error) && error.to_string().ends_with("(422)")
+    let said = error.to_string();
+    let status = said
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once('('))
+        .and_then(|(_, status)| status.parse::<u16>().ok());
+    crate::client::is_refusal(error)
+        && status.is_some_and(|s| (400..500).contains(&s) && s != 408 && s != 429)
 }
 
 /// `source` as a fenced code block of `lang`, behind a fence longer than any run of backticks in it.
@@ -386,15 +390,24 @@ impl crate::mods::engines::EngineKind for ChatDiagramEngine {
         if self.held.borrow_mut().insert(key.to_string()) {
             DIAGRAM_HOLDERS.with(|h| *h.borrow_mut().entry(key.to_string()).or_default() += 1);
         }
-        let Some((lang, text)) = DIAGRAM_SOURCES.with(|s| s.borrow().get(key).cloned()) else {
+        // The key is the block itself, `lang:source` (`ChatDiagram`).
+        let Some((lang, text)) = key
+            .split_once(':')
+            .filter(|(lang, _)| matches!(*lang, "mermaid" | "math"))
+        else {
             return div().w_full().into_any_element();
         };
         let light = gpui_base::Theme::global(cx).appearance == gpui_base::ThemeAppearance::Light;
-        let drawn = DIAGRAMS.with(|d| d.borrow().get(&(key.to_string(), light)).cloned());
+        // A source longer than the core draws (or a request line may carry) is its code, never asked for.
+        let drawn = if text.len() > perch_core::diagrams::MAX_SOURCE_BYTES {
+            Some(Drawn::Refused)
+        } else {
+            DIAGRAMS.with(|d| d.borrow().get(&(key.to_string(), light)).cloned())
+        };
         let code = |window: &mut Window, cx: &mut App| {
             crate::files::markdown::chat_text(
                 &format!("{key}#code"),
-                &as_code(&lang, &text),
+                &as_code(lang, text),
                 window,
                 cx,
             )
@@ -417,7 +430,7 @@ impl crate::mods::engines::EngineKind for ChatDiagramEngine {
             Some(Drawn::Failed(at)) if at.elapsed() < RETRY_AFTER => code(window, cx),
             Some(Drawn::Loading) => div().w_full().into_any_element(),
             None | Some(Drawn::Failed(_)) => {
-                self.start(key, light, lang.clone(), text.clone(), cx);
+                self.start(key, light, lang.to_string(), text.to_string(), cx);
                 div().w_full().into_any_element()
             }
         }
@@ -441,7 +454,6 @@ impl crate::mods::engines::EngineKind for ChatDiagramEngine {
         if !last {
             return;
         }
-        DIAGRAM_SOURCES.with(|s| s.borrow_mut().remove(key));
         crate::files::markdown::forget(&format!("{key}#code"));
         for light in [true, false] {
             if let Some(Drawn::Ready(image, _)) =
@@ -453,45 +465,8 @@ impl crate::mods::engines::EngineKind for ChatDiagramEngine {
     }
 }
 
-/// `perch-diagrams`: `show(key, lang, source)` hands a diagram slot its source before it is drawn.
-fn diagrams_module() -> HostModule {
-    HostModule::new("perch-diagrams")
-        .declarations("export function show(key: string, lang: string, source: string): void;")
-        .function("show", |args| {
-            let key = args.string(0)?.to_string();
-            let lang = args.string(1)?.to_string();
-            let source = args.string(2)?.to_string();
-            let changed = DIAGRAM_SOURCES.with(|s| {
-                let mut sources = s.borrow_mut();
-                let next = (lang, source);
-                let changed = sources.get(&key) != Some(&next);
-                sources.insert(key.clone(), next);
-                changed
-            });
-            if changed {
-                // A new source for a key that had one: its pictures are stale.
-                let stale: Vec<_> = DIAGRAMS.with(|d| {
-                    let mut drawn = d.borrow_mut();
-                    [true, false]
-                        .into_iter()
-                        .filter_map(|light| drawn.remove(&(key.clone(), light)))
-                        .collect()
-                });
-                gpui_shell::with_current(|window, cx| {
-                    for drawn in stale {
-                        if let Drawn::Ready(image, _) = drawn {
-                            cx.drop_image(image, Some(window));
-                        }
-                    }
-                    window.refresh();
-                });
-            }
-            Ok(HostValue::Null)
-        })
-}
-
-/// Places pictures as the `chat-visual` engine, and diagrams as the `chat-diagram` engine with `perch-diagrams`, for
-/// every mod `host` loads.
+/// Places pictures as the `chat-visual` engine, and diagrams as the `chat-diagram` engine, for every mod `host`
+/// loads.
 pub fn register(host: &crate::mods::ModHost, source: FetchSource) {
     host.engines().register(
         "chat-visual",
@@ -507,7 +482,6 @@ pub fn register(host: &crate::mods::ModHost, source: FetchSource) {
             held: RefCell::default(),
         },
     );
-    host.register_module(|_| diagrams_module());
 }
 
 #[cfg(test)]
@@ -741,11 +715,8 @@ mod tests {
                 source: std::rc::Rc::new(move |_: &App| Some(core.clone())),
                 held: RefCell::default(),
             });
-            let key = format!("math:slot-{refuse}");
-            DIAGRAM_SOURCES.with(|s| {
-                s.borrow_mut()
-                    .insert(key.clone(), ("math".into(), "x^2".into()))
-            });
+            let formula = if refuse { "y^2" } else { "x^2" };
+            let key = format!("math:{formula}");
             let laid = std::rc::Rc::new(RefCell::new(Vec::new()));
             let (_, window) = cx.add_window_view({
                 let (engine, key, laid) = (engine.clone(), key.clone(), laid.clone());
@@ -759,7 +730,7 @@ mod tests {
             assert_eq!(diagram_ready(&key), !refuse, "refused: {refuse}");
             let code = crate::files::markdown::documents()
                 .iter()
-                .any(|d| d == "```math\nx^2\n```");
+                .any(|d| d == &format!("```math\n{formula}\n```"));
             assert_eq!(code, refuse, "a refused formula is shown as its code");
             let slot = laid
                 .borrow()
@@ -790,11 +761,94 @@ mod tests {
             }
             window.update(|_, cx| engine.release(&key, cx));
             assert!(!diagram_ready(&key));
-            assert!(DIAGRAM_SOURCES.with(|s| !s.borrow().contains_key(&key)));
             assert!(!crate::files::markdown::documents()
                 .iter()
-                .any(|d| d == "```math\nx^2\n```"));
+                .any(|d| d == &format!("```math\n{formula}\n```")));
         }
+    }
+
+    /// A stand-in core's engine for one window.
+    fn engine_over(drawer: &Arc<Drawer>) -> std::rc::Rc<ChatDiagramEngine> {
+        let core: Arc<dyn crate::files::media::Fetch> = drawer.clone();
+        std::rc::Rc::new(ChatDiagramEngine {
+            source: std::rc::Rc::new(move |_: &App| Some(core.clone())),
+            held: RefCell::default(),
+        })
+    }
+
+    type Laid = std::rc::Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>;
+
+    /// A window drawing one slot of `key`, and where the slot was laid out.
+    fn slot_window(
+        cx: &mut gpui::TestAppContext,
+        engine: &std::rc::Rc<ChatDiagramEngine>,
+        key: &str,
+    ) -> (gpui::WindowHandle<Slot>, Laid) {
+        let laid: Laid = Default::default();
+        let (engine, key, seen) = (engine.clone(), key.to_string(), laid.clone());
+        let window = cx.add_window(move |_, _| Slot {
+            engine,
+            key,
+            laid: seen,
+        });
+        (window, laid)
+    }
+
+    /// Draws `window` until nothing is left to fetch.
+    fn settle(cx: &mut gpui::TestAppContext, window: gpui::AnyWindowHandle) {
+        for _ in 0..3 {
+            cx.update_window(window, |_, window, _| window.refresh())
+                .unwrap();
+            cx.run_until_parked();
+        }
+    }
+
+    /// When the last window drawing a block lets it go, another window showing the same block still draws it, from
+    /// the key alone: nothing it needs went with the first window.
+    #[gpui::test]
+    fn a_block_one_window_lets_go_is_still_drawn_in_another(cx: &mut gpui::TestAppContext) {
+        use crate::mods::engines::EngineKind;
+        cx.update(gpui_base::init);
+        let drawer = Arc::new(Drawer {
+            refuse: false,
+            asked: Default::default(),
+        });
+        let key = "math:a+b";
+        let (first, second) = (engine_over(&drawer), engine_over(&drawer));
+        let (a, _) = slot_window(cx, &first, key);
+        settle(cx, a.into());
+        assert!(diagram_ready(key));
+        // The first window lets the block go (its message unmounted) and closes before the second draws.
+        cx.update(|cx| first.release(key, cx));
+        a.update(cx, |_, window, _| window.remove_window()).unwrap();
+        cx.run_until_parked();
+        let (b, laid) = slot_window(cx, &second, key);
+        settle(cx, b.into());
+        assert!(diagram_ready(key), "the second window draws the picture");
+        let height = laid.borrow().first().map(|b| f32::from(b.size.height));
+        assert!(height.is_some_and(|h| h > 8.), "{height:?}");
+    }
+
+    /// A block longer than the core draws (its request line could not carry it either) is its code, never asked for.
+    #[gpui::test]
+    fn a_block_longer_than_the_core_draws_is_its_code_without_asking(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_base::init);
+        let drawer = Arc::new(Drawer {
+            refuse: false,
+            asked: Default::default(),
+        });
+        let key = format!(
+            "math:{}",
+            "x+".repeat(perch_core::diagrams::MAX_SOURCE_BYTES / 2 + 1)
+        );
+        let (window, laid) = slot_window(cx, &engine_over(&drawer), &key);
+        settle(cx, window.into());
+        assert_eq!(drawer.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!diagram_ready(&key));
+        let height = laid.borrow().first().map(|b| f32::from(b.size.height));
+        assert!(height.is_some_and(|h| h > 8.), "the code card: {height:?}");
     }
 
     #[test]

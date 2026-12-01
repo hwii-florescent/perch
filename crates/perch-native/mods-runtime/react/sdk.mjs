@@ -461,8 +461,8 @@ function MarkdownSlot({ text, refs = "", outer, after }) {
 /** A Mermaid diagram or a display formula of an assistant message, as the web's `ChatDiagram` draws it: the window's
  * `chat-diagram` engine fetches the core's path-only picture for the theme's side (`diagram?lang=&theme=&source=`),
  * decodes it off the script, fits it to the message's width and draws a source the core refuses as its code. The key
- * is the language and the source itself (no hash two sources could share), so a re-render hands over nothing new and
- * windows share the picture. */
+ * is the block itself, `lang:source` (no hash two sources could share): the engine reads the block from it, so nothing
+ * is handed over and windows share the picture. */
 const diagramSlots = new Map(); // key -> how many ChatDiagrams of this window show it
 function ChatDiagram({ lang, source }) {
   const key = `${lang}:${source}`;
@@ -470,10 +470,9 @@ function ChatDiagram({ lang, source }) {
   // counted in the layout phase and let go in the passive one, after every layout effect of the commit, so a block
   // that moves (its old slot unmounted, a new one mounted with its key) is counted again before the old slot looks.
   useLayoutEffect(() => {
-    host().diagrams?.show(key, lang, source);
     diagramSlots.set(key, (diagramSlots.get(key) ?? 0) + 1);
     return () => void diagramSlots.set(key, (diagramSlots.get(key) ?? 1) - 1);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key]);
   useEffect(() => () => {
     if (diagramSlots.get(key) !== 0) return;
     diagramSlots.delete(key);

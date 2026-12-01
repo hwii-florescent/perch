@@ -42,9 +42,6 @@ pub const MAX_UPLOAD_BYTES: u64 = 1 << 30;
 const UPLOAD_WAIT: Duration = Duration::from_secs(3700);
 
 /// `text` for a URL query: unreserved characters stay, every other byte is `%XX`.
-/// The largest diagram fetched: the core's own cap on what it draws (`perch_core::visuals::MAX_SVG_BYTES`).
-const DIAGRAM_MAX_BYTES: u64 = 2 * 1024 * 1024;
-
 fn percent_encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
@@ -309,7 +306,7 @@ impl Core {
 
     /// A Mermaid diagram or a display formula (`lang`), drawn by the core as a path-only SVG for the light or dark
     /// side of the theme (`GET diagram`, capability `chat.diagrams.v1`). A source the core cannot draw is refused
-    /// with its reason and status 422.
+    /// with its reason and status 422 (`chat_visuals::refused`).
     pub fn fetch_diagram(&self, lang: &str, light: bool, source: &str) -> Result<Vec<u8>> {
         let theme = if light { "light" } else { "dark" };
         self.get(
@@ -318,7 +315,8 @@ impl Core {
                 percent_encode(lang),
                 percent_encode(source)
             ),
-            DIAGRAM_MAX_BYTES,
+            // No more than the core draws.
+            perch_core::visuals::MAX_SVG_BYTES,
         )
     }
 
@@ -3369,14 +3367,24 @@ mod fetch_file_tests {
 
     #[test]
     fn a_diagram_the_core_refuses_is_told_from_one_it_could_not_serve() {
-        let (core, served) = stub(answer("422 Unprocessable Entity", br#"{"error":"no"}"#));
-        let refused = core.fetch_diagram("math", true, "x").unwrap_err();
-        served.join().unwrap();
-        assert!(crate::mods::chat_visuals::refused(&refused), "{refused}");
-        let (core, served) = stub(answer("500 Internal Server Error", b""));
-        let failed = core.fetch_diagram("math", true, "x").unwrap_err();
-        served.join().unwrap();
-        assert!(!crate::mods::chat_visuals::refused(&failed), "{failed}");
+        // Any 4xx is final (422: it cannot be drawn; 414: the request line is too long for the server), but for the
+        // two that ask to try again; a 5xx is not.
+        for (status, is_final) in [
+            ("422 Unprocessable Entity", true),
+            ("414 URI Too Long", true),
+            ("408 Request Timeout", false),
+            ("429 Too Many Requests", false),
+            ("500 Internal Server Error", false),
+        ] {
+            let (core, served) = stub(answer(status, br#"{"error":"no"}"#));
+            let error = core.fetch_diagram("math", true, "x").unwrap_err();
+            served.join().unwrap();
+            assert_eq!(
+                crate::mods::chat_visuals::refused(&error),
+                is_final,
+                "{status}: {error}"
+            );
+        }
     }
 
     #[test]
