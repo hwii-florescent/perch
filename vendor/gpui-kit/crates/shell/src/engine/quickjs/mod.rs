@@ -2110,6 +2110,15 @@ impl ShellRuntime {
         (usage.memory_used_size, usage.obj_count)
     }
 
+    /// PERCH: resolves `true` once script has run (the next entry from outside has ended), or `false`
+    /// when the runtime is gone first or a later call took over the wait. A host that has work to do
+    /// after script, as the collection between frames does, waits on this rather than a timer, so it
+    /// costs nothing while no script runs.
+    pub fn next_script_call(&self) -> impl std::future::Future<Output = bool> + use<> {
+        let ran = self.metrics.watch_next_script();
+        async move { ran.recv().await.is_ok() }
+    }
+
     /// PERCH: collects the script heap between frames once it has grown by half since the last
     /// time, and moves QuickJS's own trigger past that, so a collection (tens of milliseconds on a
     /// heap of 50 MB) lands here rather than inside a render, whose time budget it used up: the
