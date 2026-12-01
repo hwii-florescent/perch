@@ -133,6 +133,8 @@ mod probe {
                     ("200 OK", "<p>another origin's frame</p>".to_string())
                 } else if path.starts_with("/missing") {
                     ("404 Not Found", "<title>Missing</title>missing".to_string())
+                } else if path.starts_with("/flood") {
+                    ("200 OK", FLOOD.to_string())
                 } else {
                     ("200 OK", PROBE.to_string())
                 };
@@ -147,6 +149,17 @@ mod probe {
     }
 
     const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key)</script>";
+
+    /// A page that floods its console: one message with a Proxy that counts what reads it (the title says how many
+    /// did), 300 more in one burst, then, 2.5 seconds later, 600 uncaught errors.
+    const FLOOD: &str = "<!doctype html><title>Flood</title><script>\
+        let read = 0; const counted = () => { read += 1; };\
+        const watched = new Proxy({ a: 1 }, { get(t, k) { counted(); return t[k]; },\
+          ownKeys(t) { counted(); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor(t, k) { counted(); return Reflect.getOwnPropertyDescriptor(t, k); } });\
+        console.log('watched', watched, new Uint8Array(8000000));\
+        for (let i = 0; i < 300; i++) console.log('flood ' + i);\
+        for (let i = 0; i < 600; i++) setTimeout(() => { throw new Error('thrown ' + i); }, 2500);\
+        document.title = 'Flood ' + read;</script>";
 
     /// The agent fixture: a form with secrets (one a textarea's text), an injection, a line that says what the page's
     /// own world sees of Perch's scripts, a frame from another origin (`localhost` is not `127.0.0.1`), and a script
@@ -597,6 +610,11 @@ mod probe {
                             .unwrap_or_default();
                         println!("browser_webkit: PDF {} bytes", bytes.len());
                         check("the PDF file starts with %PDF", bytes.starts_with(b"%PDF"));
+                        let holds = |what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
+                        check(
+                            "and carries no link's address (the fixture links to /next?token=abc#frag)",
+                            !holds(b"/URI") && !holds(b"token=abc") && !holds(b"/next"),
+                        );
                         check(
                             "and the whole page's other-site frame and typed secret fields are counted",
                             pdf["foreign"] == json!(1) && pdf["secrets"] == json!(4) && pdf["url"] == json!(form),
@@ -623,6 +641,60 @@ mod probe {
                         check(
                             "a load that never came is listed as failed",
                             text.contains("document failed http://127.0.0.1:1/"),
+                        );
+                        // A flood: the hook's rate, the ring's bounds and what is said to be dropped.
+                        pages.borrow_mut().go(&key, &form.replace("/form", "/flood"));
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !pages.borrow().meta(&key).title.starts_with("Flood") && Instant::now() < deadline {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(100).await;
+                        }
+                        let title = pages.borrow().meta(&key).title.clone();
+                        check("the hook reads nothing of a logged object (no getter or trap ran)", title == "Flood 0");
+                        // Past the hook's second, so what it dropped has been said.
+                        pause(1500).await;
+                        let flood = |request: &'static str| {
+                            pages
+                                .borrow_mut()
+                                .command(&key, request, "console", script(json!({ "verb": "console" }), None).as_deref())
+                                .unwrap();
+                            request
+                        };
+                        let read = |value: serde_json::Value| {
+                            let entries = value["entries"].as_array().cloned().unwrap_or_default();
+                            let dropped = value["dropped"].as_u64().unwrap_or_default() as usize;
+                            let chars: usize = entries.iter().map(|e| e.to_string().len()).sum();
+                            println!(
+                                "browser_webkit: flood kept {} entries ({chars} characters), dropped {dropped}",
+                                entries.len()
+                            );
+                            (entries, dropped, chars)
+                        };
+                        let (entries, dropped, _) = read(answer(&mut rx, &pages, &exec, flood("c2")).await.expect("a console"));
+                        check(
+                            "a burst keeps 100 messages a second, the first naming objects only by kind",
+                            entries.len() == 100
+                                && entries.iter().all(|e| e["level"] == "log")
+                                && entries[0]["text"] == "watched [object] [object]",
+                        );
+                        check(
+                            "and says how many it dropped once the second ends",
+                            dropped == 201,
+                        );
+                        pause(2500).await;
+                        let (entries, dropped, chars) = read(answer(&mut rx, &pages, &exec, flood("c3")).await.expect("a console"));
+                        check(
+                            "the ring keeps at most 500 entries and 64 Ki characters, the newest",
+                            entries.len() <= 500
+                                && chars <= 64 * 1024
+                                && entries.last().is_some_and(|e| e["text"].as_str().is_some_and(|t| t.contains("thrown 599"))),
+                        );
+                        check(
+                            "and every message it did not keep is counted",
+                            entries.len() + dropped == 301 + 600,
                         );
                         pages.borrow_mut().close(&key);
                         check(

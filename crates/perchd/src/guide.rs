@@ -444,8 +444,10 @@ Browser pages
     it open in Perch: the last 500 entries of each (and at most 100 console messages a second);
     a new document starts empty. Only the main frame's are kept. WebKit gives no method or status
     for a page's own requests: network shows a status only for the document itself, and an element
-    that could not load as failed. Console text is page content like the rest. A PDF that would
-    show another site's frame or a typed secret field is refused, as a picture is.
+    that could not load as failed. Console text is page content like the rest; a logged object is
+    named only by its kind ([object], [array]), an error by its message. A PDF has no links (their
+    addresses could hold secrets); one that would show another site's frame or a typed secret field
+    is refused, as a picture is.
 ";
 
 /// Showing results (topic `showing`).

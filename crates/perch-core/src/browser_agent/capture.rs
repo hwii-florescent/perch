@@ -642,6 +642,17 @@ mod tests {
             "the isolated world only listens"
         );
         assert!(CONSOLE_HOOK.contains(r#"["error", "warn", "log"]"#));
+        for walk in [
+            "Object.keys",
+            "getOwnPropertyNames",
+            "Object.entries",
+            " in value",
+        ] {
+            assert!(
+                !CONSOLE_HOOK.contains(walk),
+                "the hook walks no page object: {walk}"
+            );
+        }
         assert!(
             CONSOLE_HOOK.contains("const RATE = 100;")
                 && CONSOLE_HOOK.contains("const MAX_TEXT = 2048;")

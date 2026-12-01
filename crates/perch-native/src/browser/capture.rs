@@ -9,6 +9,9 @@
 //! wry's navigation delegate is wrapped by [`NavigationWatch`], which notes the main document's HTTP status and the
 //! loads of it that failed before a document came, then passes the call on to wry's; every other call goes straight
 //! to wry's. A committed document clears the failures, as the recorder starts empty with each document.
+//!
+//! A PDF is WebKit's with its annotations taken out (PDFKit): WebKit makes each link one, holding its whole address,
+//! which every other read redacts.
 
 use super::view::{nsstring, Done};
 use objc2::rc::{Allocated, Retained};
@@ -33,6 +36,17 @@ struct Navigation {
 }
 
 impl Navigation {
+    /// A document came at `url`: the status noted for its response becomes the document's, unless it was another
+    /// address's (a response that became a download, then a page from the back-forward cache, which brings none).
+    fn commit(&mut self, url: &str) {
+        let page = |url: &str| url.split('#').next().unwrap_or_default().to_string();
+        self.document = self
+            .pending
+            .take()
+            .filter(|(seen, _)| page(seen) == page(url));
+        self.failures.clear();
+    }
+
     fn failed(&mut self, url: String, reason: String) {
         if self.failures.len() >= MAX_FAILURES {
             self.failures.pop_front();
@@ -108,11 +122,9 @@ define_class!(
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn committed(&self, web: &AnyObject, navigation: *mut AnyObject) {
-            {
-                let mut seen = self.ivars().seen.borrow_mut();
-                seen.document = seen.pending.take();
-                seen.failures.clear();
-            }
+            // SAFETY: the WKWebView WebKit passed, main thread.
+            let url = unsafe { absolute(msg_send![web, URL]) };
+            self.ivars().seen.borrow_mut().commit(&url);
             if self.inner_responds(sel!(webView:didCommitNavigation:)) {
                 // SAFETY: passed on as WebKit gave it, main thread.
                 let _: () = unsafe { msg_send![&*self.ivars().inner, webView: web, didCommitNavigation: navigation] };
@@ -279,40 +291,103 @@ pub unsafe fn make_pdf(web: Retained<wry::WryWebView>, counts: Value, done: Done
         let block = block2::RcBlock::new(move |data: *mut AnyObject, _error: *mut AnyObject| {
             let Some(done) = done.take() else { return };
             // SAFETY: WebKit calls this once on the main thread with NSData or nil; the view is retained.
-            let (bytes, url) = {
-                let url: *mut AnyObject = msg_send![&*page, URL];
-                let bytes = (!data.is_null()).then(|| {
-                    let length: usize = msg_send![data, length];
-                    let start: *const u8 = msg_send![data, bytes];
-                    if start.is_null() {
-                        Vec::new()
-                    } else {
-                        std::slice::from_raw_parts(start, length).to_vec()
-                    }
-                });
-                (bytes, absolute(url))
-            };
-            done(match bytes {
-                // In base64 a bigger one would not fit in one frame to the core.
-                Some(pdf) if pdf.len() > perch_core::browser_agent::PICTURE_MAX => {
-                    Err("pdf_too_large".into())
-                }
-                Some(pdf) if !pdf.is_empty() => Ok(json!({
+            let (pdf, url) = (
+                if data.is_null() {
+                    Err("no_pdf")
+                } else {
+                    unlinked(data)
+                },
+                absolute(msg_send![&*page, URL]),
+            );
+            done(match pdf {
+                Ok(pdf) => Ok(json!({
                     "pdf": base64::engine::general_purpose::STANDARD.encode(pdf),
                     "url": url,
                     "foreign": counts["foreign"],
                     "secrets": counts["secrets"],
                 })),
-                _ => Err("no_pdf".into()),
+                Err(code) => Err(code.into()),
             });
         });
         let _: () = msg_send![target, createPDFWithConfiguration: std::ptr::null_mut::<AnyObject>(), completionHandler: &*block];
     }
 }
 
+#[link(name = "PDFKit", kind = "framework")]
+unsafe extern "C" {}
+
+/// WebKit's PDF without its annotations, copied out, or why not. Its size is checked before anything is copied: in
+/// base64 a PDF bigger than a picture may be would not fit in one frame to the core.
+///
+/// # Safety
+/// `data` is a live NSData; main thread.
+unsafe fn unlinked(data: *mut AnyObject) -> Result<Vec<u8>, &'static str> {
+    let fits = |data: *mut AnyObject| {
+        // SAFETY: a live NSData.
+        let length: usize = unsafe { msg_send![data, length] };
+        length <= perch_core::browser_agent::PICTURE_MAX
+    };
+    if !fits(data) {
+        return Err("pdf_too_large");
+    }
+    unsafe {
+        let made: Allocated<AnyObject> =
+            msg_send![AnyClass::get(c"PDFDocument").ok_or("no_pdf")?, alloc];
+        let document: Option<Retained<AnyObject>> = msg_send![made, initWithData: data];
+        let document = document.ok_or("no_pdf")?;
+        let pages: usize = msg_send![&*document, pageCount];
+        for n in 0..pages {
+            let page: *mut AnyObject = msg_send![&*document, pageAtIndex: n];
+            let annotations: Option<Retained<AnyObject>> = if page.is_null() {
+                None
+            } else {
+                msg_send![page, annotations]
+            };
+            let Some(annotations) = annotations else {
+                continue;
+            };
+            // A copy, as removing one changes the page's own list.
+            let annotations: Retained<AnyObject> = msg_send![&*annotations, copy];
+            let count: usize = msg_send![&*annotations, count];
+            for i in 0..count {
+                let annotation: *mut AnyObject = msg_send![&*annotations, objectAtIndex: i];
+                let _: () = msg_send![page, removeAnnotation: annotation];
+            }
+        }
+        let out: Option<Retained<AnyObject>> = msg_send![&*document, dataRepresentation];
+        let out = out.ok_or("no_pdf")?;
+        let out = Retained::as_ptr(&out) as *mut AnyObject;
+        if !fits(out) {
+            return Err("pdf_too_large");
+        }
+        let length: usize = msg_send![out, length];
+        let start: *const u8 = msg_send![out, bytes];
+        if start.is_null() || length == 0 {
+            return Err("no_pdf");
+        }
+        Ok(std::slice::from_raw_parts(start, length).to_vec())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_is_the_documents_only_when_it_came_for_its_address() {
+        let mut seen = Navigation {
+            pending: Some(("http://localhost:3000/a".into(), 404)),
+            ..Navigation::default()
+        };
+        seen.failed("http://localhost:9/".into(), "down".into());
+        seen.commit("http://localhost:3000/a#top");
+        assert_eq!(seen.document, Some(("http://localhost:3000/a".into(), 404)));
+        assert!(seen.failures.is_empty());
+        seen.pending = Some(("http://localhost:3000/report.zip".into(), 200));
+        seen.commit("http://localhost:3000/a");
+        assert_eq!(seen.document, None, "a download's status is not the page's");
+        assert_eq!(seen.pending, None);
+    }
 
     #[test]
     fn only_the_newest_failures_are_kept() {

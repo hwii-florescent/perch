@@ -78,12 +78,20 @@
   addEventListener("__perch_console", (event) => {
     let message = null;
     try {
-      if (typeof event.detail === "string" && event.detail.length <= 4 * MAX_TEXT) message = JSON.parse(event.detail);
+      if (typeof event.detail === "string" && event.detail.length > 4 * MAX_TEXT) {
+        // Too long to read (a hook's message of control characters, say): counted, not kept.
+        capture.console.dropped += 1;
+        return;
+      }
+      if (typeof event.detail === "string") message = JSON.parse(event.detail);
     } catch (e) { message = null; }
     if (!message || typeof message !== "object") return;
+    // What the hook dropped past its rate, alone at the end of a second or with the next message.
+    if (Number.isInteger(message.dropped) && message.dropped > 0) {
+      capture.console.dropped += Math.min(message.dropped, 1e9);
+    }
+    if (typeof message.text !== "string") return;
     const level = ["error", "warn", "log"].includes(message.level) ? message.level : "log";
-    // What the hook dropped past its rate.
-    if (Number.isInteger(message.dropped) && message.dropped > 0) capture.console.dropped += message.dropped;
     push(capture.console, { level, text: clip(message.text, MAX_TEXT), at: at() });
   });
 

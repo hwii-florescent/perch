@@ -2,8 +2,10 @@
 // document start in the page's own world, main frame only. It wraps `console.error`, `console.warn` and `console.log`
 // and hands each message, as text of at most 2048 characters, to Perch's isolated world (`capture.js`) in a
 // `__perch_console` event, which that world only appends to the page's ring. It calls nothing of Perch's and answers
-// nothing; past 100 messages a second it only counts what it drops. The page can see and undo it, and can send such
-// events itself: what arrives is the page's own console, untrusted like the rest of the page.
+// nothing; past 100 messages a second it only counts what it drops, and hands the count over when the second ends.
+// It reads nothing of the page's objects (a read may run the page's getters or a Proxy's traps), except an Error's
+// name and message. The page can see and undo it, and can send such events itself: what arrives is the page's own
+// console, untrusted like the rest of the page.
 (function () {
   "use strict";
   const MAX_TEXT = 2048;
@@ -13,31 +15,39 @@
   const dispatch = EventTarget.prototype.dispatchEvent;
   const Custom = CustomEvent;
   const stringify = JSON.stringify;
-  const keys = Object.keys;
   const isArray = Array.isArray;
   const ErrorType = Error;
   const now = Date.now;
+  const later = setTimeout;
   const toText = String;
   let second = 0;
   let sent = 0;
   let dropped = 0;
+  let counting = false;
   let busy = false;
 
-  // A short form of one value: an object shows at most ten of its own keys, one level deep.
-  function short(value, deep) {
+  // A short form of one value: an object is named only by its kind.
+  function short(value) {
     if (typeof value === "string") return value;
-    if (typeof value === "function") return "function " + (value.name || "");
+    if (typeof value === "function") return "[function]";
     if (value === null || typeof value !== "object") return toText(value);
-    if (value instanceof ErrorType) return value.name + ": " + value.message;
-    if (isArray(value)) return "Array(" + value.length + ")";
-    if (!deep) return "{\u2026}";
-    const names = keys(value);
-    const shown = [];
-    for (let i = 0; i < names.length && i < 10; i++) {
-      const inner = value[names[i]];
-      shown.push(names[i] + ": " + (typeof inner === "string" ? stringify(inner.slice(0, 100)) : short(inner, false)));
+    if (isArray(value)) return "[array]";
+    if (value instanceof ErrorType) return toText(value.name) + ": " + toText(value.message);
+    return "[object]";
+  }
+
+  function send(detail) {
+    apply(dispatch, window, [new Custom("__perch_console", { detail: stringify(detail) })]);
+  }
+
+  // What was dropped this second, said when it ends even if the page logs nothing more.
+  function flush() {
+    counting = false;
+    if (dropped > 0) {
+      const count = dropped;
+      dropped = 0;
+      send({ dropped: count });
     }
-    return "{" + shown.join(", ") + (names.length > 10 ? ", \u2026" : "") + "}";
   }
 
   function hand(level, args) {
@@ -48,18 +58,21 @@
     }
     if (sent >= RATE) {
       dropped += 1;
+      if (!counting) {
+        counting = true;
+        apply(later, window, [flush, 1000 - (time - second)]);
+      }
       return;
     }
     sent += 1;
     let text = "";
     for (let i = 0; i < args.length && text.length <= MAX_TEXT; i++) {
       let part;
-      try { part = short(args[i], true); } catch (e) { part = "(a value Perch could not read)"; }
+      try { part = short(args[i]); } catch (e) { part = "(a value Perch could not read)"; }
       text += (i ? " " : "") + part;
     }
-    const detail = stringify({ level, text: text.slice(0, MAX_TEXT), dropped });
+    send({ level, text: text.slice(0, MAX_TEXT), dropped });
     dropped = 0;
-    apply(dispatch, window, [new Custom("__perch_console", { detail })]);
   }
 
   for (const level of ["error", "warn", "log"]) {

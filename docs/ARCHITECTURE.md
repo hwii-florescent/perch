@@ -1068,8 +1068,10 @@ in the page's own world that hands bounded, rate-limited text to the recorder as
 reachable from the page. The rings (500 entries and 64 Ki characters each, main frame only) live in the page and go with
 its document. A wrapper around wry's navigation delegate adds the main document's HTTP status and its failed loads;
 WebKit gives no method or status for a page's own requests. Answers are checked, redacted (console text included),
-capped at 256 KiB and refused rather than cut, and labelled like reads; a PDF, like a picture, is refused when it would
-show another site's frame or a typed secret field, and is made only of a page on screen. Safari's Web Inspector attaches
+capped at 256 KiB and refused rather than cut, and labelled like reads. The hook reads nothing of a logged object (a
+read may run the page's getters or a Proxy's traps) and counts what its rate drops. A PDF loses its link annotations
+(PDFKit), whose addresses no read may show unredacted; like a picture it is refused when it would show another site's
+frame or a typed secret field, and is made only of a page on screen. Safari's Web Inspector attaches
 only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
 
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
