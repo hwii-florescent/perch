@@ -547,7 +547,10 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
         #[cfg(feature = "render-test-support")]
         let (budget, scaled) = match crate::probe::budget() {
             Some(set) => (set, 1),
-            None => (budget * crate::probe::budget_scale(), crate::probe::budget_scale()),
+            None => {
+                let scale = crate::probe::budget_scale();
+                (budget * scale, scale)
+            }
         };
         #[cfg(not(feature = "render-test-support"))]
         let scaled = 1;

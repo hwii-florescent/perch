@@ -357,7 +357,10 @@ impl Harness {
             let pumped = self.pump();
             self.cx.run_until_parked();
             self.draw();
-            self.cx.advance_clock(Duration::from_millis(25));
+            // The test clock moves the old 400 ms at most: waiting longer for quiet must not fire timers.
+            if start.elapsed() < Duration::from_millis(400) {
+                self.cx.advance_clock(Duration::from_millis(25));
+            }
             std::thread::sleep(Duration::from_millis(25));
             let now = self.script_renders();
             quiet_ticks = if pumped == 0 && now == renders {

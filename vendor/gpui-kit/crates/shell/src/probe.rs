@@ -73,8 +73,10 @@ thread_local! {
 /// screens the app draws); the budgets themselves in a release build and under
 /// `PERCH_BUDGET_STRICT=1` (docs/TESTING.md).
 pub(crate) fn budget_scale() -> u32 {
+    static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     SCALE.with(std::cell::Cell::get).unwrap_or_else(|| {
-        let strict = std::env::var("PERCH_BUDGET_STRICT").as_deref() == Ok("1");
+        let strict =
+            *STRICT.get_or_init(|| std::env::var("PERCH_BUDGET_STRICT").as_deref() == Ok("1"));
         if cfg!(debug_assertions) && !strict {
             2
         } else {
