@@ -501,7 +501,14 @@
         if (!editable(target)) return refuse("not_editable");
         if (secret(target) && !request.secretOk) return refuse("secret_field");
         let emulated;
+        const at = location.href;
+        let typed = 0;
         for (const ch of String(request.text)) {
+          // A key the page answered by going elsewhere (a single-page route, the field gone): the rest is not typed there.
+          if (typed > 0 && (location.href !== at || !target.isConnected)) {
+            return reply({ ok: false, error: "navigated", mayHaveStarted: true, typed });
+          }
+          typed++;
           const name = ch === "\n" ? "Enter" : ch;
           if (!key(target, "keydown", name, {})) continue;
           if (ch === "\n" && target.localName === "input") {

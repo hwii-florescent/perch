@@ -442,7 +442,6 @@ impl Registry {
         if let (count, Some(oldest)) = lru {
             if count >= rules::OPEN_MAX {
                 oldest.used_at = now;
-                oldest.told = told(&oldest.key);
                 return (oldest.key.clone(), true);
             }
         }
@@ -459,6 +458,14 @@ impl Registry {
             added_at: now,
         });
         (key, false)
+    }
+
+    /// A reused page an agent opened went to its new address: a window that reports later starts it there.
+    fn retell(&self, key: &str, told: ServerMessage) {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(opened) = inner.opened.iter_mut().find(|o| o.key == key) {
+            opened.told = told;
+        }
     }
 
     /// `run` used the page with `key` (an opened page's use decides which one a further `open` reuses).
@@ -595,6 +602,9 @@ pub(super) trait Host: Sync {
         workspace_id: &str,
         path: &str,
     ) -> Result<(String, String, Vec<u8>), Refusal>;
+    /// Whether run `incarnation`'s token is still good: checked before each action is sent, so a run that ended acts
+    /// no more even before the sweep ends its grants.
+    fn run_live(&self, incarnation: &str) -> bool;
 }
 
 /// Everything one `perch browser` command uses.
@@ -608,6 +618,14 @@ pub(super) struct Ctx<'a> {
 struct AppHost<'a>(&'a AppState);
 
 impl Host for AppHost<'_> {
+    fn run_live(&self, incarnation: &str) -> bool {
+        // An identity table that cannot be read is no proof the run lives: nothing is sent.
+        self.0
+            .db
+            .active_agent_identities()
+            .is_ok_and(|live| live.iter().any(|run| run.incarnation == incarnation))
+    }
+
     fn workspace_name(&self, workspace_id: &str) -> String {
         self.0
             .db
@@ -1023,7 +1041,7 @@ async fn act(
     let quiet_until = tokio::time::Instant::now() + rules::QUIET_WAIT;
     let raw = loop {
         // Stop (or the run's end) while it waited for the person's quiet: nothing is sent.
-        if !allowed() {
+        if !allowed() || !ctx.host.run_live(&identity.incarnation) {
             return Err(nothing(consent::Outcome::Stopped.refusal()));
         }
         match ctx
@@ -1196,6 +1214,12 @@ async fn open(
     }
     let (key, reused) = ctx.registry.open_slot(identity, &url, now_millis());
     let page = rules::page_id(&key);
+    let told = ServerMessage::BrowserAgentOpen {
+        key: key.clone(),
+        workspace_id: identity.workspace_id.clone(),
+        session_id: identity.session_id.clone(),
+        url: url.clone(),
+    };
     if reused {
         let target = ctx.registry.target(&identity.workspace_id, Some(&page))?;
         let goto = rules::Request {
@@ -1206,17 +1230,13 @@ async fn open(
             ..rules::Request::default()
         };
         let value = act(ctx, identity, &goto, Verb::Goto, &target).await?;
+        // Only once it went there: a refused goto leaves the page, and what later windows are told, as they were.
+        ctx.registry.retell(&key, told);
         activity(ctx, identity, &page, Verb::Open);
         return Ok(value);
     }
     // Each window that acts learns the address before the tab appears, so it makes the page there, in its own
     // store; an older window is never told.
-    let told = ServerMessage::BrowserAgentOpen {
-        key: key.clone(),
-        workspace_id: identity.workspace_id.clone(),
-        session_id: identity.session_id.clone(),
-        url: url.clone(),
-    };
     for out in windows {
         let _ = out.send(told.clone());
     }
@@ -1656,9 +1676,14 @@ mod tests {
         pages: Mutex<Vec<BrowserPageReport>>,
         added: Mutex<Vec<String>>,
         shown: bool,
+        /// The run's token was revoked (the sweep has not run yet).
+        ended: std::sync::atomic::AtomicBool,
     }
 
     impl Host for TestHost {
+        fn run_live(&self, _: &str) -> bool {
+            !self.ended.load(std::sync::atomic::Ordering::SeqCst)
+        }
         fn workspace_name(&self, _: &str) -> String {
             "perch".into()
         }
@@ -1710,6 +1735,7 @@ mod tests {
                 pages: Mutex::new(pages),
                 added: Mutex::new(Vec::new()),
                 shown: true,
+                ended: Default::default(),
             },
         });
         if granted {
@@ -2134,6 +2160,65 @@ mod tests {
             .filter(|f| f["verb"] == "click")
             .count();
         assert_eq!(clicks, 1, "nothing was sent after Stop");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_whose_token_ended_sends_no_waiting_action_before_the_sweep() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let fxs = fx.clone();
+        let frames = window(fx.registry.clone(), sent, move |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => {
+                fxs.host
+                    .ended
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                Err("person_is_using_page".into())
+            }
+        });
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("stopped", Some(false))
+        );
+        let clicks = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["verb"] == "click")
+            .count();
+        assert_eq!(clicks, 1, "nothing was sent once the token ended");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_reuse_leaves_where_later_windows_start_the_page() {
+        let (fx, _heard, sent) = fixture(true);
+        window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => Err("bad_request".into()),
+        });
+        for _ in 0..2 {
+            fx.run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        fx.run(json!({ "verb": "open", "url": "http://localhost:3000/c" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        let (b, mut told) = crate::ws_outbox::channel();
+        fx.registry.report_window("B", &b, Vec::new(), true);
+        let mut urls = Vec::new();
+        while let Ok((frame, _)) = told.try_recv() {
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            urls.push(frame["url"].as_str().unwrap().to_string());
+        }
+        assert_eq!(urls, ["http://localhost:3000/a", "http://localhost:3000/a"]);
     }
 
     #[tokio::test(start_paused = true)]

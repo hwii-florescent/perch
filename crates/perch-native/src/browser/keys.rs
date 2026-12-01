@@ -16,8 +16,8 @@
 //! agent's action waits until the person has been quiet for `perch_core::browser_agent::QUIET` ([`input_at`]).
 //!
 //! A page whose own script focuses something in answer to an agent's action takes the window's keyboard (WebKit
-//! makes it first responder). For `KEEP_OUT` after an action ([`agent_acted`]), a key that would reach such a page,
-//! the person not having pressed in it or typed into it since, is the window's: the monitor hands the keyboard back
+//! makes it first responder), however long after the action ([`agent_acted`]). Until the person presses in that page or
+//! gives it the keyboard, a key that would reach it is the window's: the monitor hands the keyboard back
 //! before AppKit delivers the key, so nothing typed in that gap reaches the page.
 
 use crate::keymap::Hit;
@@ -41,15 +41,14 @@ pub fn agent_acted(web: *mut AnyObject) {
     ACTED.with(|acted| acted.borrow_mut().insert(web as usize, Instant::now()));
 }
 
-/// Whether a key for a page goes to the window instead: an agent acted on it within `KEEP_OUT` (`acted`) and the
-/// person gave it no input since, so the page took the keyboard on its own.
-fn kept_out(acted: Option<Instant>, input: Option<Instant>, now: Instant) -> bool {
-    acted.is_some_and(|acted| {
-        now.duration_since(acted) < super::KEEP_OUT && input.is_none_or(|input| input < acted)
-    })
+/// Whether a key for a page goes to the window instead: an agent acted on it (`acted`) and the person has not used it
+/// since, so the page took the keyboard on its own.
+fn kept_out(acted: Option<Instant>, input: Option<Instant>) -> bool {
+    acted.is_some_and(|acted| input.is_none_or(|input| input < acted))
 }
 
-fn stamp(page: *mut AnyObject) {
+/// The person used the page (or gave it the keyboard).
+pub(super) fn stamp(page: *mut AnyObject) {
     INPUT.with(|input| input.borrow_mut().insert(page as usize, Instant::now()));
 }
 
@@ -237,7 +236,7 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
                 return event;
             };
             let acted = ACTED.with(|acted| acted.borrow().get(&(page as usize)).copied());
-            if kept_out(acted, input_at(page), Instant::now()) {
+            if kept_out(acted, input_at(page)) {
                 // AppKit sends the key to the first responder after the monitor returns: now the window's own view.
                 let _: Bool = msg_send![window, makeFirstResponder: parent];
                 return event;
@@ -311,17 +310,17 @@ mod tests {
     fn a_page_that_took_the_keyboard_after_an_agents_action_gets_no_key() {
         let now = Instant::now();
         let ago = |ms| now - std::time::Duration::from_millis(ms);
-        assert!(kept_out(Some(ago(100)), None, now));
+        assert!(kept_out(Some(ago(100)), None));
         assert!(
-            kept_out(Some(ago(100)), Some(ago(5_000)), now),
+            kept_out(Some(ago(100)), Some(ago(5_000))),
             "input before the action"
         );
+        assert!(kept_out(Some(ago(600_000)), None), "however long after");
         assert!(
-            !kept_out(Some(ago(100)), Some(ago(50)), now),
-            "the person pressed in it since"
+            !kept_out(Some(ago(100)), Some(ago(50))),
+            "the person used it since"
         );
-        assert!(!kept_out(Some(ago(4_000)), None, now), "long after");
-        assert!(!kept_out(None, None, now), "no agent acted");
+        assert!(!kept_out(None, None), "no agent acted");
     }
 
     #[test]

@@ -92,7 +92,8 @@ reports what it changed.
   WebKit probe measured that a script's `focus()` makes the page the window's first responder, so nothing calls it:
   `focus` and Tab move an agent focus kept in the isolated world (with focus events), which `type` and `press` use.
   A page's own script that focuses something in answer to an action is undone by the window
-  (`Browsers::keep_keyboard_out`, within 3 s, unless the person used the page since).
+  (`Browsers::keep_keyboard_out` on the next page event or frame, and the key monitor before any key reaches it),
+  until the person presses in that page or gives it the keyboard.
 - **Navigations run in the page script**, so the `--expect-url` and origin checks and going elsewhere are one step.
 - **Older windows** (`browser.pages` without `acts`) are sent no action and no agent page (`window_too_old`, `no_window`).
 - **Keyboard reach** of the card and bar is the shortcuts `agent.consent.allow`, `agent.consent.notNow` and
@@ -104,6 +105,13 @@ reports what it changed.
 - **Stop on a page's bar** ends every run with a grant covering that page, not only the one the bar names.
 - **Agent addresses** with a user name, backslash or escaped host are refused, and the page script checks the
   destination origin, so the site asked about is the site WebKit goes to.
+- **A run whose token ended** sends nothing more: each send checks the identity table, ahead of the 2 s sweep.
+- **A late Allow** (after the card's 2 minutes, before its timer closed it) grants nothing.
+- **`type` stops** (`navigated`, `mayHaveStarted: true`) when a key it typed moved the page or removed the field.
+- **A reused agent page** is announced at its new address to later windows only once the `goto` succeeded.
+- **The CLI waits 5 minutes** for a browser verb: a `goto` can ask twice.
+- **Default keys for the consent shortcuts are not set** (the owner's choice): a default chord for Allow would let
+  anything that posts real keys, as computer use will, answer its own card.
 - **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; mounting them and watching consent from the
   web and the Tauri app is phase 5.
 - **Deferred:** a `viewport` verb; the live haiku and luna runs need a shown window, so they go back to the owner.

@@ -575,6 +575,8 @@ impl PageView for WryPage {
             let window: *mut AnyObject = msg_send![self.web(), window];
             if !hidden.as_bool() && !window.is_null() {
                 let _: Bool = msg_send![window, makeFirstResponder: self.web()];
+                // Only the person gives a page the keyboard (picking it, Enter in its bar): it counts as their use.
+                super::keys::stamp(self.web());
             }
         }
     }

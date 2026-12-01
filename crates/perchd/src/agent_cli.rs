@@ -56,8 +56,9 @@ const RESPONSE_LIMIT: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// For `steer` and `interrupt`, whose answer waits for the receiver's confirmation.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
-/// For `browser`: a consent card waits up to 2 minutes for the person, and `wait --shown` as long; then the action.
-const BROWSER_TIMEOUT: Duration = Duration::from_secs(180);
+/// For `browser`: a `goto` may ask the person twice (the page's site and the destination's), each card waiting up to
+/// 2 minutes, and `wait --shown` as long; then the action.
+const BROWSER_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Where a running core listens. Written by the core once it is bound.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

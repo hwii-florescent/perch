@@ -340,13 +340,16 @@ impl Consents {
         let Some(waiting) = inner.cards.remove(request_id) else {
             return Vec::new();
         };
-        let outcome = if allow {
+        // An answer after the card's time is up (before its timer closed it) grants nothing.
+        let outcome = if now >= waiting.expires_at {
+            Outcome::NotAnswered
+        } else if allow {
             Outcome::Allowed
         } else {
             Outcome::NotNow
         };
         let mut out = vec![closed(request_id, outcome)];
-        if let (true, Some(grant)) = (allow, waiting.card.grant.clone()) {
+        if let (Outcome::Allowed, Some(grant)) = (outcome, waiting.card.grant.clone()) {
             inner
                 .runs
                 .entry(waiting.incarnation.clone())
@@ -761,6 +764,21 @@ mod tests {
         );
         assert!(consents.grants("run1").is_empty());
         assert!(consents.waiting_sessions().is_empty());
+
+        // An Allow after its time, before the timer closed the card, grants nothing either.
+        let late = consents.ask(
+            &identity("s1", "run1"),
+            Class::Observe,
+            card(Some(Grant::LocalPages)),
+            0,
+        );
+        let told = consents.answer(&late.request_id, true, 120_000);
+        assert!(
+            matches!(&told[..], [ServerMessage::AgentConsentClosed { outcome, .. }] if outcome == "not_answered"),
+            "{told:?}"
+        );
+        assert_eq!(late.answer.await.unwrap(), Outcome::NotAnswered);
+        assert!(consents.grants("run1").is_empty());
     }
 
     #[tokio::test]

@@ -107,8 +107,8 @@ pub trait PageView {
     fn person_input_at(&self) -> Option<std::time::Instant> {
         None
     }
-    /// An agent is about to act on the page, which does not have the keyboard: for `KEEP_OUT`, keys it takes the
-    /// keyboard for on its own are the window's (`keys.rs`).
+    /// An agent is about to act on the page, which does not have the keyboard: until the person uses the page, keys it
+    /// takes the keyboard for on its own are the window's (`keys.rs`).
     fn agent_acted(&mut self) {}
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
@@ -279,12 +279,12 @@ pub struct Browsers {
     new_id: Box<dyn FnMut() -> String>,
     /// The window is active ([`Browsers::window_active`]).
     window_is_active: bool,
-    /// Pages an agent acted on lately without the keyboard, from when ([`Browsers::keep_keyboard_out`]).
+    /// Pages an agent acted on without the keyboard and the person has not used since, from when
+    /// ([`Browsers::keep_keyboard_out`]).
     keep_out: HashMap<String, std::time::Instant>,
 }
 
 /// How long after an agent's action a page that took the window's keyboard gives it back.
-const KEEP_OUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Milliseconds since the epoch.
 fn now_ms() -> Option<u64> {
@@ -720,13 +720,17 @@ impl Browsers {
         self.command(key, request, verb, script)
     }
 
-    /// An agent's action may hand its page the window's keyboard (WebKit does when a script focuses an element, as
-    /// `focus` and Tab do): for `KEEP_OUT` after it, a page that has the keyboard with no input of the person's since
-    /// gives it back. Called on every page event and frame.
+    /// An agent's action may hand its page the window's keyboard (WebKit does when a page's script focuses an element):
+    /// until the person uses the page, a page an agent acted on that has the keyboard gives it back. Called on every
+    /// page event and frame; the key monitor (`keys.rs`) also keeps keys from it meanwhile.
     pub fn keep_keyboard_out(&mut self) {
-        let now = std::time::Instant::now();
-        self.keep_out
-            .retain(|_, since| now.duration_since(*since) < KEEP_OUT);
+        let pages = &self.pages;
+        self.keep_out.retain(|key, since| {
+            pages
+                .get(key)
+                .and_then(|page| page.view.as_ref())
+                .is_some_and(|view| view.person_input_at().is_none_or(|at| at < *since))
+        });
         for (key, since) in &self.keep_out {
             let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) else {
                 continue;

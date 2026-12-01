@@ -218,6 +218,10 @@ impl Workspace {
             "agent.consent.allow" => true,
             "agent.consent.notNow" => false,
             "agent.consent.stop" => {
+                // Grants and cards come only from a core that speaks `agent.consent.v1`: with none, nothing to stop.
+                if self.consent.grants.is_empty() && self.consent.cards.is_empty() {
+                    return Some(Err("No agent may use pages now.".into()));
+                }
                 self.send_to_core(crate::client::consent_revoke_frame(None), cx);
                 return Some(Ok(()));
             }

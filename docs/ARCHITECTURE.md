@@ -1085,7 +1085,8 @@ first answer wins and closes it everywhere, an unanswered card ends after 2 minu
 window to ask the verb answers `no_window_to_ask` at once. A waiting card counts as the session being blocked in the
 sidebar's By status view. Grants end when the run's token is revoked (a 2 s sweep of the identity table) and at once
 on the agent bar's Stop (`agent.consent.revoke`, for every run that may use that page, whichever the bar names); an
-action still waiting for the person's quiet is then never sent.
+action still waiting for the person's quiet is then never sent, nor one of a run whose token ended (checked before each
+send, ahead of the sweep). An answer after a card's time is up grants nothing.
 The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. From the
 keyboard they are the shortcuts `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`, which the
 person binds; a mod's `run` refuses them. Actions go only to a window that says it `acts` (`browser.pages`); an
@@ -1100,8 +1101,9 @@ checks the address and origin in the same step; actions use the DOM's own events
 checks `isTrusted` may ignore them). Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
 (measured): `focus` and Tab move an agent focus kept in `perch-agent` with the events a real move fires, and `type` and
 `press` without a ref go to it. If a page's own script focuses something in answer to an action, WebKit gives it the
-keyboard; for 3 s, unless the person used the page since, the key monitor hands a key meant for it to the window before
-AppKit delivers it, and the window takes the keyboard back on its next page event or frame. After an action the
+keyboard; until the person presses in that page or gives it the keyboard, the key monitor hands a key
+meant for it to the window before AppKit delivers it, and the window takes the keyboard back on its next page event or
+frame. `type` stops, saying `navigated` and `mayHaveStarted: true`, if a key it typed sent the page elsewhere. After an action the
 core waits at most 1 s, its snapshot included, for the page to settle and reports what changed (address, title, a download the window counted,
 new console errors, changed snapshot lines). `open` adds a browser tab through the shared tabs, split beside the
 agent's session when that is on screen, in a WebKit data store of its own that holds none of the person's logins; only
