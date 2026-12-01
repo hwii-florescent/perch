@@ -99,10 +99,10 @@ remain open.
 - A secret field (password, one-time code, card) is never pictured, and its
   name, text and markup are not kept. A picture that would show another
   origin's frame or a secret field as typed (a password field the page
-  unmasked) is not kept either, nor one over 4 MiB (the note is kept without
-  it). Attribute values pass an allowlist and a secret check, read as the page
-  holds them (not their escaped HTML); a secret field keeps only the attributes
-  that name it. URLs, also those in text and titles, lose tokens and fragments.
+  unmasked) is not kept either, nor one over 4 MiB or 40 million pixels (the
+  note is kept without it). Attribute values pass an allowlist and a secret check, read as the page
+  holds them (not their escaped HTML); a secret field, picked or inside the
+  picked element, keeps only the attributes that name it. URLs, also those in text and titles, lose tokens and fragments.
   The picture check cannot see inside a closed shadow root (the same limit as
   agents' `perch browser shot` and `pdf`); the person sees every picture before
   an agent can.

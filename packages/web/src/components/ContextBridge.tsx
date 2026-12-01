@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ContextAgent, ContextPacket } from "@perch/shared";
 import { askAgent, requestContext, useContextBridge } from "../contextBridge";
-import { reloadPictures, useBrowserNotes } from "../browserNotes";
+import { loadPictures, reloadPictures, useBrowserNotes } from "../browserNotes";
 import { usePerchStore } from "../store";
 import { activateTab } from "../workspaceTabs";
 import { newId } from "../ids";
@@ -44,6 +44,8 @@ export function ContextBridge() {
     closeMenu: () => useContextBridge.setState({ menu: null }),
     preview: async (instruction: string): Promise<Preview> => {
       if (!capture) throw new Error("Nothing is being asked about.");
+      // A picture whose fetch failed is asked for again with each preview (a refresh, a reconnect): Send waits for it.
+      if (capture.source.kind === "browser") for (const id of capture.source.noteIds) loadPictures(capture.workspaceId, id);
       const reply = await requestContext({ type: "context.preview", requestId: newId(), workspaceId: capture.workspaceId, source: capture.source, instruction });
       if (reply.type !== "context.preview.result" || reply.packet.workspaceId !== capture.workspaceId) throw new Error("Perch did not prepare this context.");
       return { packet: reply.packet, agents: reply.agents };

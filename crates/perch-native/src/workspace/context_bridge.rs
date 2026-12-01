@@ -179,7 +179,7 @@ impl Workspace {
         self.bridge.menu = None;
         self.bridge.send = SendState::default();
         if let Some(capture) = self.bridge.capture.as_ref().map(|c| c.source.clone()) {
-            self.bridge_fetch_pictures(workspace_id, &capture, cx);
+            self.bridge_fetch_pictures(workspace_id, &capture, true, cx);
         }
         self.show_bridge(cx);
         Ok(())
@@ -305,8 +305,11 @@ impl Workspace {
             return settled(Err("Nothing is being asked about.".into()));
         };
         let workspace_id = capture.workspace_id.clone();
+        let source = capture.source.clone();
+        // A picture whose fetch failed is asked for again with each preview (a refresh, a reconnect): Send waits for it.
+        self.bridge_fetch_pictures(&workspace_id, &source, false, cx);
         let frame = json!({
-            "type": "context.preview", "workspaceId": workspace_id, "source": capture.source,
+            "type": "context.preview", "workspaceId": workspace_id, "source": source,
             "instruction": instruction,
         });
         let answer = self.ask(frame, cx);

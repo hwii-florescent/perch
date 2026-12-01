@@ -95,7 +95,11 @@ function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote
   const [intent, setIntent] = useState(start.intent);
   const [strokes, setStrokes] = useState(start.strokes);
   const [tool, setTool] = useState<BrowserNoteStroke["tool"]>("box");
-  const changed = comment !== note.comment || intent !== note.intent || JSON.stringify(strokes) !== JSON.stringify(note.strokes);
+  // Changed by the person: unlike the note as it opened (an edit in another window meanwhile is not theirs to save
+  // over) and as it is now (a save that landed is done).
+  const [opened] = useState(note);
+  const differs = (from: BrowserNote) => comment !== from.comment || intent !== from.intent || JSON.stringify(strokes) !== JSON.stringify(from.strokes);
+  const changed = differs(opened) && differs(note);
   const load = actions.loadPictures;
   useEffect(() => { if (note.hasPicture && !pictures) load(note.id); }, [note.id, note.hasPicture, pictures, load]);
   // Leaving keeps what was written, however the editor goes (Done, the tray closing, a new pick, Design mode off): a

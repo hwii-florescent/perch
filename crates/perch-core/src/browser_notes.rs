@@ -26,6 +26,8 @@ pub const MAX_PER_WORKSPACE: usize = 200;
 pub const COMMENT_MAX: usize = 4096;
 /// Most bytes of one picture (the element's, or the flattened drawing) as PNG.
 pub const PICTURE_MAX: usize = 4 * 1024 * 1024;
+/// A note picture's pixels at most: a crop of a 6K window at 2x is about 20 million.
+pub const PICTURE_PIXELS_MAX: u64 = 40_000_000;
 /// Most strokes on a picture, and points in one stroke.
 pub const STROKES_MAX: usize = 100;
 pub const POINTS_MAX: usize = 1000;
@@ -193,6 +195,34 @@ pub fn secret_value(value: &str) -> bool {
 
 /// An attribute as a note keeps it, or `None`: only allowlisted names, never a secret-looking value, addresses
 /// redacted, at most 300 characters.
+/// The attributes a secret field keeps: what names it. Any other can mirror its value (`aria-valuetext`, `title`).
+const SECRET_FIELD_KEEPS: [&str; 7] = [
+    "id",
+    "name",
+    "type",
+    "autocomplete",
+    "data-testid",
+    "data-test",
+    "data-cy",
+];
+
+/// Whether a tag with these attributes is a secret field, as the page script's `secret` tells: a password, hidden,
+/// card or one-time-code field.
+fn secret_field(tag: &str, attributes: &[(String, String)]) -> bool {
+    let value = |wanted: &str| {
+        attributes
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map_or(String::new(), |(_, value)| value.to_ascii_lowercase())
+    };
+    matches!(tag, "input" | "textarea" | "select")
+        && (matches!(value("type").as_str(), "password" | "hidden")
+            || value("autocomplete").split_ascii_whitespace().any(|token| {
+                token.starts_with("cc-")
+                    || matches!(token, "one-time-code" | "current-password" | "new-password")
+            }))
+}
+
 pub fn safe_attribute(name: &str, value: &str) -> Option<String> {
     let name = name.to_ascii_lowercase();
     let allowed = ATTRIBUTES.contains(&name.as_str())
@@ -266,8 +296,17 @@ pub fn sanitize_html(html: &str) -> String {
             continue;
         }
         out += &format!("<{name}");
-        for (key, value) in attributes(&body[name.len()..]) {
-            if let Some(value) = safe_attribute(&key, &unescape(&value)) {
+        let found: Vec<(String, String)> = attributes(&body[name.len()..])
+            .into_iter()
+            .map(|(key, value)| (key, unescape(&value)))
+            .collect();
+        // A secret field inside the picked element keeps only what names it, as a picked one does.
+        let secret = secret_field(&name, &found);
+        for (key, value) in &found {
+            if secret && !SECRET_FIELD_KEEPS.contains(&key.to_ascii_lowercase().as_str()) {
+                continue;
+            }
+            if let Some(value) = safe_attribute(key, value) {
                 out += &format!(" {key}=\"{}\"", escape(&value));
             }
         }
@@ -402,14 +441,8 @@ pub fn check_element(raw: &Value) -> Result<BrowserNoteElement, Refusal> {
             }
         }
     }
-    // A secret field keeps only what names it: any other attribute can mirror its value (`aria-valuetext`, `title`).
     if secret {
-        attributes.retain(|name, _| {
-            matches!(
-                name.as_str(),
-                "id" | "name" | "type" | "autocomplete" | "data-testid" | "data-test" | "data-cy"
-            )
-        });
+        attributes.retain(|name, _| SECRET_FIELD_KEEPS.contains(&name.as_str()));
     }
     let mut styles = BTreeMap::new();
     if let Some(all) = raw["styles"].as_object() {
@@ -523,7 +556,18 @@ pub fn check_picture(base64_png: &str) -> Result<Vec<u8>, Refusal> {
         .decode(base64_png)
         .ok()
         .filter(|png| png.len() <= PICTURE_MAX && png.starts_with(b"\x89PNG\r\n\x1a\n"))
-        .ok_or_else(|| bad("a note's picture is a PNG of at most 4 MiB"))
+        // Its header's size (IHDR, first): a small file can still decode to a huge image, and each edit draws on it.
+        .filter(|png| {
+            let side = |at: usize| {
+                png.get(at..at + 4)
+                    .map(|b| u64::from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])))
+            };
+            png.get(12..16) == Some(b"IHDR")
+                && side(16)
+                    .zip(side(20))
+                    .is_some_and(|(width, height)| width * height <= PICTURE_PIXELS_MAX)
+        })
+        .ok_or_else(|| bad("a note's picture is a PNG of at most 4 MiB and 40 million pixels"))
 }
 
 /// The page script call for the person's Design mode picker in their window: `{verb: "point", x, y}`,
@@ -874,6 +918,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_secret_field_inside_a_picked_element_keeps_only_what_names_it() {
+        let html = sanitize_html(
+            r#"<form><input autocomplete="cc-number" aria-valuetext="4111 1111 1111 1111" id="card"><button title="Pay">Pay</button></form>"#,
+        );
+        assert!(
+            html.contains(r#"<input id="card" autocomplete="cc-number">"#)
+                || html.contains(r#"<input autocomplete="cc-number" id="card">"#),
+            "{html}"
+        );
+        assert!(!html.contains("4111"), "{html}");
+        assert!(html.contains(r#"<button title="Pay">"#), "{html}");
+    }
+
+    #[test]
     fn a_secret_field_keeps_only_the_attributes_that_name_it() {
         let element = check_element(&serde_json::json!({
             "tag": "input", "box": [0, 0, 10, 10], "secret": true,
@@ -1116,8 +1174,21 @@ pub(crate) mod tests {
         assert!(check_strokes(&[stroke("pen", vec![[1.5, 0.1]])]).is_err());
         assert!(check_strokes(&[stroke("laser", vec![[0.1, 0.1], [0.2, 0.2]])]).is_err());
         use base64::Engine as _;
-        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
-        assert!(check_picture(&png).is_ok());
+        let header = |width: u32, height: u32| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            png.extend(width.to_be_bytes());
+            png.extend(height.to_be_bytes());
+            base64::engine::general_purpose::STANDARD.encode(png)
+        };
+        assert!(check_picture(&header(640, 480)).is_ok());
+        assert!(
+            check_picture(&header(6000, 7000)).is_err(),
+            "a small file of a huge image"
+        );
+        assert!(check_picture(
+            &base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest")
+        )
+        .is_err());
         assert!(
             check_picture(&base64::engine::general_purpose::STANDARD.encode(b"GIF89a")).is_err()
         );

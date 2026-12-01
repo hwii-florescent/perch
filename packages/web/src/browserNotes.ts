@@ -47,7 +47,7 @@ socket.onMessage((message: ServerMessage) => {
     if (!item) return;
     const shown = noteId !== undefined && useBrowserNotes.getState().pictures[noteId] !== undefined;
     if (noteId) useBrowserNotes.setState((state) => ({ pictures: Object.fromEntries(Object.entries(state.pictures).filter(([id]) => id !== noteId)) }));
-    if (shown) loadPictures(message.workspaceId, noteId!);
+    if (shown) loadPictures(message.workspaceId, noteId!, true);
     useBrowserNotes.setState((state) => {
       const pages = item.pageKey && message.pageId ? { ...state.pages, [item.pageKey]: message.pageId } : state.pages;
       // A page's answer replaces that page's notes; a workspace's answer replaces them all.
@@ -55,7 +55,8 @@ socket.onMessage((message: ServerMessage) => {
       return { pages, notes: { ...state.notes, [message.workspaceId]: [...kept, ...message.notes] }, errors: { ...state.errors, [message.workspaceId]: "" } };
     });
   } else if (message.type === "browser.notes.picture.result") {
-    if (!finish(message.requestId)) return;
+    // Only the note's latest request counts: an earlier one's late answer can be of an older drawing.
+    if (!finish(message.requestId) || asked.get(message.noteId) !== message.requestId) return;
     const src = (base64?: string) => (base64 ? `data:image/png;base64,${base64}` : null);
     useBrowserNotes.setState((state) => ({ pictures: { ...state.pictures, [message.noteId]: { picture: src(message.picture), drawing: src(message.drawing) } } }));
   } else if (message.type === "error" && message.requestId) {
@@ -104,15 +105,21 @@ export const deleteNotes = (workspaceId: string, noteIds: string[]) =>
 export const shareNotes = (workspaceId: string, noteIds: string[], shared: boolean) =>
   ask(workspaceId, { type: "browser.notes.share", requestId: newId(), workspaceId, noteIds, shared });
 
-export function loadPictures(workspaceId: string, noteId: string) {
-  if (useBrowserNotes.getState().pictures[noteId]) return;
-  ask(workspaceId, { type: "browser.notes.picture", requestId: newId(), workspaceId, noteId });
+/** Each note's latest picture request. */
+const asked = new Map<string, string>();
+
+/** A note's pictures unless here or on their way; `afresh` asks again whatever is here or asked (a copy may be old). */
+export function loadPictures(workspaceId: string, noteId: string, afresh = false) {
+  if (!afresh && (useBrowserNotes.getState().pictures[noteId] || pending.has(asked.get(noteId) ?? ""))) return;
+  const requestId = newId();
+  asked.set(noteId, requestId);
+  ask(workspaceId, { type: "browser.notes.picture", requestId, workspaceId, noteId });
 }
 
 /** Asks for notes' pictures afresh: Ask agent shows what the core has now, not a copy from before an edit elsewhere. */
 export function reloadPictures(workspaceId: string, noteIds: string[]) {
   useBrowserNotes.setState((state) => ({ pictures: Object.fromEntries(Object.entries(state.pictures).filter(([id]) => !noteIds.includes(id))) }));
-  for (const id of noteIds) loadPictures(workspaceId, id);
+  for (const id of noteIds) loadPictures(workspaceId, id, true);
 }
 
 /** Ask agent about these notes: Context Bridge's dialog, whose Send is the only way they reach an agent. */

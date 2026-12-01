@@ -416,12 +416,15 @@
   // A first pass only: the core's `secret_name` (browser_notes.rs) is the authority, with a longer word list.
   const SECRET_NAME = /token|secret|passw|auth|session|csrf|xsrf|nonce|api.?key|signature|credential/;
 
+  const SECRET_KEEPS = new Set(["id", "name", "type", "autocomplete", "data-testid", "data-test", "data-cy"]);
   function noteAttributes(el) {
     const out = {};
     for (const attribute of el.attributes) {
       const name = attribute.name.toLowerCase();
       if (!(NOTE_ATTRIBUTES.has(name) || /^aria-[a-z-]+$/.test(name)) || SECRET_NAME.test(name)) continue;
       if (name === "value") continue;
+      // A secret field keeps only what names it: any other attribute can mirror its value (aria-valuetext).
+      if (secret(el) && !SECRET_KEEPS.has(name)) continue;
       out[name] = attribute.value.slice(0, 300);
     }
     return out;

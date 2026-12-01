@@ -144,6 +144,7 @@ fn main() {
                 });
                 cx.on_app_quit(|workspace, cx| {
                     workspace.flush_drafts(cx);
+                    workspace.forget_note_pictures();
                     // The client's task sends the frames: give it a moment before the app goes.
                     cx.background_executor().timer(Duration::from_millis(100))
                 })

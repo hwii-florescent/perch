@@ -38,26 +38,29 @@ pub(super) struct Notes {
     files: u64,
 }
 
+static PICTURES_DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+
 /// This run's private folder for copies of note pictures: made new (0700) with an unguessable name, so no other account
-/// can have made it first in a shared temporary folder; `None` when it cannot be made.
+/// can have made it first in a shared temporary folder; `None` when it cannot be made. Removed when the app quits.
 fn pictures_dir() -> Option<&'static std::path::Path> {
-    static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        use std::hash::{BuildHasher, Hasher};
-        let mut name = std::collections::hash_map::RandomState::new().build_hasher();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?;
-        name.write_u128(now.as_nanos());
-        let dir = std::env::temp_dir().join(format!("perch-browser-notes-{:016x}", name.finish()));
-        let mut folder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-        // Not recursive: a folder that is already there is refused, not reused.
-        folder.create(&dir).ok()?;
-        Some(dir)
-    })
-    .as_deref()
+    PICTURES_DIR
+        .get_or_init(|| {
+            use std::hash::{BuildHasher, Hasher};
+            let mut name = std::collections::hash_map::RandomState::new().build_hasher();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            name.write_u128(now.as_nanos());
+            let dir =
+                std::env::temp_dir().join(format!("perch-browser-notes-{:016x}", name.finish()));
+            let mut folder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+            // Not recursive: a folder that is already there is refused, not reused.
+            folder.create(&dir).ok()?;
+            Some(dir)
+        })
+        .as_deref()
 }
 
 /// Writes one picture privately (folder 0700, file 0600); its path.
@@ -130,7 +133,7 @@ impl Workspace {
             .iter()
             .filter_map(|note| {
                 let id = note["id"].as_str()?;
-                let found = self.notes.pictures.get(id).filter(|p| !p.is_null())?;
+                let found = self.notes.pictures.get(id).filter(|p| p.is_object())?;
                 Some((id.to_string(), found.clone()))
             })
             .collect();
@@ -282,8 +285,11 @@ impl Workspace {
         if self.notes.pictures.contains_key(id) {
             return;
         }
-        self.notes.pictures.insert(id.to_string(), Value::Null);
         self.notes.files += 1;
+        // Loading: the latest request's number, so an earlier request's late answer is not taken for this one.
+        self.notes
+            .pictures
+            .insert(id.to_string(), json!(self.notes.files));
         let (answer, id, n) = (
             self.ask(
                 json!({ "type": "browser.notes.picture", "workspaceId": workspace, "noteId": id }),
@@ -295,7 +301,11 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let reply = answer.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |ws, cx| {
+                if ws.notes.pictures.get(&id) != Some(&json!(n)) {
+                    return;
+                }
                 let Some(reply) = reply else {
+                    // Asked again with the next preview (a refresh, a reconnect) or the next time the note opens.
                     ws.notes.pictures.remove(&id);
                     return;
                 };
@@ -324,7 +334,7 @@ impl Workspace {
                 .iter()
                 .map(|id| {
                     // Not here yet (or still being fetched): the dialog's Send waits.
-                    let found = self.notes.pictures.get(id).filter(|p| !p.is_null())?;
+                    let found = self.notes.pictures.get(id).filter(|p| p.is_object())?;
                     Some(
                         found["drawing"]
                             .as_str()
@@ -339,20 +349,30 @@ impl Workspace {
         )
     }
 
-    /// Ask agent was opened on a browser source: its pictures are fetched.
+    /// A browser source's pictures for Ask agent: `afresh` when it opens (not a copy from before an edit in another
+    /// window: the preview's digest is the core's now), else only those not here (a fetch failed or was lost).
     pub(super) fn bridge_fetch_pictures(
         &mut self,
         workspace: &str,
         source: &ContextSource,
+        afresh: bool,
         cx: &mut Context<Self>,
     ) {
         if let ContextSource::Browser { note_ids, .. } = source {
             for id in note_ids.clone() {
-                // Afresh, not a copy from before an edit in another window: the preview's digest is the core's now.
-                self.notes.pictures.remove(&id);
-                forget_pictures(&id);
+                if afresh {
+                    self.notes.pictures.remove(&id);
+                    forget_pictures(&id);
+                }
                 self.fetch_pictures(workspace, &id, cx);
             }
+        }
+    }
+
+    /// The app is quitting: this run's copies of note pictures go with it.
+    pub fn forget_note_pictures(&self) {
+        if let Some(Some(dir)) = PICTURES_DIR.get() {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 

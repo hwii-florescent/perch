@@ -17,7 +17,7 @@ vi.mock("./ws", () => ({ socket: fake }));
 const bridge = vi.hoisted(() => ({ askAgent: vi.fn(), available: true }));
 vi.mock("./contextBridge", () => ({ askAgent: bridge.askAgent, contextBridgeAvailable: () => bridge.available }));
 vi.mock("@perch/sdk", async () => ({ cn: (await import("./lib/cn")).cn, ghostButton: "" }));
-const { deleteNotes, listNotes, loadPictures, notesWorkspace, saveNote, sendNotes, shareNotes, useBrowserNotes } = await import("./browserNotes");
+const { deleteNotes, listNotes, loadPictures, notesWorkspace, reloadPictures, saveNote, sendNotes, shareNotes, useBrowserNotes } = await import("./browserNotes");
 const { default: BrowserNotes } = await import("./stock-ui/browser-notes/main");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -84,6 +84,21 @@ it("loads pictures once, asks again after a save (the core redraws), and saves o
   emit({ type: "browser.notes.result", requestId: save.requestId, workspaceId: "w", pageId: "p1234abcd", notes: [note("a")] });
   expect(useBrowserNotes.getState().pictures.a).toBeUndefined();
   expect(last()).toMatchObject({ type: "browser.notes.picture", noteId: "a" });
+});
+
+it("a picture request already on its way is not asked again, and only a note's latest request counts", () => {
+  loadPictures("w", "z");
+  const first = last();
+  loadPictures("w", "z");
+  expect(last()).toBe(first);
+  // Ask agent asks afresh: the earlier answer, perhaps of an older drawing, is not taken.
+  reloadPictures("w", ["z"]);
+  const second = last();
+  expect(second.requestId).not.toBe(first.requestId);
+  emit({ type: "browser.notes.picture.result", requestId: first.requestId, noteId: "z", picture: "OLD" });
+  expect(useBrowserNotes.getState().pictures.z).toBeUndefined();
+  emit({ type: "browser.notes.picture.result", requestId: second.requestId, noteId: "z", picture: "NEW" });
+  expect(useBrowserNotes.getState().pictures.z?.picture).toBe("data:image/png;base64,NEW");
 });
 
 it("opens Ask agent on one page's notes only, and only where Context Bridge takes them", () => {
@@ -197,6 +212,15 @@ it("writing whose save did not land reopens with its note", async () => {
   await show({ actions: act5, notes: [note("g", undefined, { comment: "unsaved words" })] });
   await act(async () => button("Done").click());
   expect(act5.save).toHaveBeenCalledTimes(1);
+});
+
+it("an edit in another window while a note is open is not saved over", async () => {
+  const act6 = actions();
+  await show({ actions: act6, notes: [note("h", undefined, { comment: "x" })], picked: "h" });
+  await show({ actions: act6, notes: [note("h", undefined, { comment: "y" })] });
+  expect(button("Done")).toBeTruthy();
+  await act(async () => button("Done").click());
+  expect(act6.save).not.toHaveBeenCalled();
 });
 
 it("leaving a note any way keeps its writing, a pick opens once, and Stop picking stops", async () => {

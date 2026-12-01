@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 4: Design mode and notes
 
-Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3; 11 of 14 findings fixed, 2 answered in the docs, 1 deferred; not re-reviewed), 2026-12-01
+Status: done, reviewed in five rounds (rounds 1 to 4 by pi openai-codex/gpt-6.2-sol; round 5 by Claude code-review at high effort because pi was out of usage). Round 4 asked for changes: 7 of 9 findings fixed, 2 documented. Round 5 asked for changes: all 6 findings fixed, not re-reviewed. 2026-12-01
 
 The person points at elements on a page, writes several notes, draws on their pictures, and sends them to an agent
 through Context Bridge. The picker is invisible to the page.
