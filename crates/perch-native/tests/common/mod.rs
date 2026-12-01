@@ -220,7 +220,12 @@ fn scratch_dir() -> PathBuf {
         .as_nanos();
     // Canonical, so paths compare equal to what the core and the shell report (/var -> /private/var).
     let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    let dir = base.join(format!("perch-native-test-{}-{nanos}", std::process::id()));
+    // Short: the core's consent socket is `daemon/consent.sock` under it, and a Unix socket's path fits in 103 bytes.
+    let dir = base.join(format!(
+        "pnt-{}-{}",
+        std::process::id(),
+        nanos % 1_000_000_000
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

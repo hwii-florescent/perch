@@ -84,6 +84,8 @@ pub struct Core {
     /// Connect as a phone (`?viewer=phone`): the core lends a phone the size of the terminal it
     /// shows and gives it back to the desktop view it took it from ([`Self::phone`]).
     phone: bool,
+    /// The consent socket of a core found through `core.json` ([`ConsentLink`]); none for any other.
+    consent: Option<std::path::PathBuf>,
 }
 
 impl Core {
@@ -105,6 +107,7 @@ impl Core {
             base_path,
             token: token.to_string(),
             phone: false,
+            consent: None,
         })
     }
 
@@ -146,10 +149,12 @@ impl Core {
             .local_token
             .as_deref()
             .ok_or_else(|| anyhow!("the core publishes no token; sign in with a code instead"))?;
-        Self::with_token(
+        let mut core = Self::with_token(
             &format!("http://127.0.0.1:{}{}", address.port, address.base_path),
             token,
-        )
+        )?;
+        core.consent = Some(dir.join(perch_core::agent_consent::SOCKET));
+        Ok(core)
     }
 
     /// The core's address as the browser UI uses it: `http://host:port/base/`.
@@ -432,6 +437,55 @@ impl Core {
             queued: VecDeque::new(),
             next_request: 0,
         })
+    }
+}
+
+/// The window's consent channel to its local core (`perch_core::agent_consent::SOCKET`): the only way it shows and
+/// answers agents' consent cards. As the core accepts it, it checks that the process that connected is this build of
+/// the signed Perch app, and closes it otherwise. One JSON message per line each way, as the WebSocket's frames.
+struct ConsentLink {
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
+    write: tokio::net::unix::OwnedWriteHalf,
+}
+
+impl ConsentLink {
+    /// Connect and watch.
+    async fn open(path: &std::path::Path) -> Result<Self> {
+        use tokio::io::AsyncBufReadExt;
+        let stream = tokio::net::UnixStream::connect(path)
+            .await
+            .with_context(|| format!("could not reach the consent socket {}", path.display()))?;
+        let (read, write) = stream.into_split();
+        let mut link = Self {
+            lines: tokio::io::BufReader::new(read).lines(),
+            write,
+        };
+        link.send(&consent_watch_frame()).await?;
+        Ok(link)
+    }
+
+    async fn send(&mut self, frame: &Value) -> Result<()> {
+        let mut line = frame.to_string();
+        line.push('\n');
+        self.write.write_all(line.as_bytes()).await?;
+        Ok(())
+    }
+
+    /// The next message from the core, `None` once the link closed; never ready without a link.
+    async fn next(link: &mut Option<Self>) -> Option<ServerMessage> {
+        let Some(link) = link else {
+            return std::future::pending().await;
+        };
+        loop {
+            match link.lines.next_line().await {
+                Ok(Some(line)) => {
+                    if let Ok(message) = serde_json::from_str(&line) {
+                        return Some(message);
+                    }
+                }
+                _ => return None,
+            }
+        }
     }
 }
 
@@ -1800,7 +1854,16 @@ async fn attempt(
     let connection = core.connect().await?;
     state.core_url = Some(core.base_url());
     let mut launch = None;
-    let ended = live(connection, state, shown, commands, updates, &mut launch).await;
+    let ended = live(
+        connection,
+        core.consent.as_deref(),
+        state,
+        shown,
+        commands,
+        updates,
+        &mut launch,
+    )
+    .await;
     if launch.is_some() && ended.is_err() {
         // The core may or may not have made the session; it is never started again.
         let lost = Update::LaunchFailed("the connection to the core dropped".into());
@@ -1835,6 +1898,7 @@ async fn next_command(
 /// as everything else, so the sidebar keeps following the core while one is in flight.
 async fn live(
     mut connection: Connection,
+    consent_socket: Option<&std::path::Path>,
     state: &mut State,
     shown: &mut Option<Model>,
     commands: &mut UnboundedReceiver<Command>,
@@ -1858,6 +1922,8 @@ async fn live(
     let mut exchanges: HashMap<String, Answer> = HashMap::new();
     // This core said it takes `browser.pages` (`server.info`); an older one is never sent them.
     let mut browser_pages_taken = false;
+    // The window's consent link, open while this core takes consent and lets this process answer.
+    let mut consent: Option<ConsentLink> = None;
     connection.send(json!({"type": "session.list"})).await?;
     connection.request(&Request::Projects(LOCAL.into())).await?;
     let providers = Request::Providers(LOCAL.into());
@@ -1935,9 +2001,16 @@ async fn live(
                             .unwrap_or_else(|| browser_pages_frame(&[]));
                         connection.send(frame).await?;
                     }
-                    // This window shows agents' consent cards (`browser_consent.rs`) on every connection.
+                    // This window shows agents' consent cards (`browser_consent.rs`) on every connection, over the
+                    // consent socket of a core it found in `core.json`.
                     if capabilities.iter().any(|c| c == perch_core::agent_consent::CAPABILITY) {
-                        connection.send(consent_watch_frame()).await?;
+                        consent = match consent_socket {
+                            Some(path) => ConsentLink::open(path)
+                                .await
+                                .map_err(|error| eprintln!("perch-native: no consent cards: {error:#}"))
+                                .ok(),
+                            None => None,
+                        };
                     }
                 }
                 if let Some((id, outcome)) = answer_of(&message) {
@@ -1978,6 +2051,15 @@ async fn live(
                     }
                 }
             }
+            message = ConsentLink::next(&mut consent) => match message {
+                Some(message) => {
+                    if updates.unbounded_send(Update::Browser(Box::new(message))).is_err() {
+                        return Ok(());
+                    }
+                }
+                // The core closed it: this process may not answer, or the core is going.
+                None => consent = None,
+            },
             command = next_command(&mut carried, commands) => match command {
                 None => return Ok(()),
                 Some(Command::ShowTerminals(show)) => state.show_terminals = show,
@@ -2045,6 +2127,16 @@ async fn live(
                 }
                 Some(Command::UsageGet { force }) => {
                     connection.send(json!({"type": "usage.get", "force": force})).await?;
+                }
+                // Consent goes only over the consent link; without one, this window answers nothing.
+                Some(Command::Send(frame))
+                    if frame["type"].as_str().is_some_and(|t| t.starts_with("agent.consent.")) =>
+                {
+                    if let Some(link) = consent.as_mut() {
+                        if link.send(&frame).await.is_err() {
+                            consent = None;
+                        }
+                    }
                 }
                 Some(Command::Send(frame)) => {
                     connection.send(frame).await?;

@@ -1158,6 +1158,8 @@ pub async fn run(
         &base_path,
         state_for_login.local_ui.token_for_core_file(),
     );
+    // Windows show and answer agents' consent cards over the consent socket beside it.
+    agent_consent::listen(state_for_login.clone(), &crate::daemon::dir());
     // A person running a headless core in a terminal needs a way into the UI. The code is
     // single-use and expires; the token itself is never printed.
     if state_for_login.local_ui.token_for_core_file().is_some()
@@ -2249,7 +2251,7 @@ async fn ws_upgrade(
             // A phone says so as it connects (`?viewer=phone`): it takes a terminal's size while it
             // shows it and gives it back after (`AgentRuntimeAdapter::give_size_back`).
             let phone = params.get("viewer").is_some_and(|viewer| viewer == "phone");
-            ws.on_upgrade(move |socket| handle_socket(socket, state, device_id, phone, peer))
+            ws.on_upgrade(move |socket| handle_socket(socket, state, device_id, phone))
         }
         .into_response(),
         Err(status) => (status, "device access denied").into_response(),
@@ -2451,20 +2453,6 @@ struct ConnState {
     /// This connection reported its browser pages (`browser.pages`), so it is sent `browser.activity`;
     /// an older client never did and is sent nothing new (capability `browser.agent.v1`).
     browser_subscribed: Arc<std::sync::atomic::AtomicBool>,
-    /// This connection shows consent cards (`agent.consent.watch`), so it is sent `agent.consent.*`.
-    consent_subscribed: Arc<std::sync::atomic::AtomicBool>,
-    /// Where the connection came from: the core checks which process holds its other end before it takes a consent
-    /// answer (`crate::peer_signature`).
-    peer: SocketAddr,
-    /// The core told its log once that this connection's process is not the signed Perch app (`agent_consent`).
-    consent_refused: std::sync::atomic::AtomicBool,
-    /// The connection closed: a consent watch still being checked makes it no viewer (`agent_consent::forget`).
-    consent_gone: Mutex<bool>,
-    /// Consent messages waiting for their check (`agent_consent::heard`), which caps them.
-    consent_queued: std::sync::atomic::AtomicUsize,
-    /// The end of the consent message this connection sent last, which the next one waits for, so they are carried
-    /// out in order (`agent_consent::heard`).
-    consent_turn: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2489,13 +2477,7 @@ fn held_back(msg: &ServerMessage, bots_subscribed: bool, browser_subscribed: boo
     }
 }
 
-async fn handle_socket(
-    socket: WebSocket,
-    app: AppState,
-    device_id: Option<String>,
-    phone: bool,
-    peer: SocketAddr,
-) {
+async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<String>, phone: bool) {
     let mut revoked = app.devices.subscribe_revocations();
     if device_id
         .as_ref()
@@ -2663,12 +2645,6 @@ async fn handle_socket(
         run_asks: Mutex::new(Default::default()),
         bots_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         browser_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        consent_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        peer,
-        consent_refused: std::sync::atomic::AtomicBool::new(false),
-        consent_gone: Mutex::new(false),
-        consent_queued: std::sync::atomic::AtomicUsize::new(0),
-        consent_turn: Mutex::new(None),
     });
 
     // Subscribed before the snapshots below are read: a change made between the
@@ -2834,7 +2810,6 @@ async fn handle_socket(
     let hub_out_tx = state.out_tx.clone();
     let hub_bots = state.bots_subscribed.clone();
     let hub_browser = state.browser_subscribed.clone();
-    let hub_consent = state.consent_subscribed.clone();
     let hub_app = app.clone();
     let hub_conn_id = conn_id.clone();
     let hub_task = tokio::spawn(async move {
@@ -2864,10 +2839,7 @@ async fn handle_socket(
                             hub_bots.load(std::sync::atomic::Ordering::Relaxed),
                             hub_browser.load(std::sync::atomic::Ordering::Relaxed),
                         )
-                        || agent_consent::held_back(
-                            &msg,
-                            hub_consent.load(std::sync::atomic::Ordering::Relaxed),
-                        )
+                        || agent_consent::is_consent(&msg)
                     {
                         continue;
                     }
@@ -2950,7 +2922,6 @@ async fn handle_socket(
         .unwrap()
         .drop_viewer(&state.conn_id);
     browser_agent::forget(&state.app, &state.conn_id);
-    agent_consent::forget(&state);
     state
         .app
         .workspace_terminals

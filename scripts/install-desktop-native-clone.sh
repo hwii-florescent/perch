@@ -13,9 +13,8 @@
 # (claude, codex) work as usual, and ~/.perch/worktrees, uploads and bot-files are shared with the real app.
 #
 # It has its own bundle id, so macOS asks for its permissions once more, and it does not register the
-# perch:// link, so links keep opening the real app. The window (perch-native-bin) is signed with the bundle's id,
-# so the clone's core takes its consent answers (it checks the window's signature against the bundle's
-# requirement); an ad-hoc clone answers no consent card.
+# perch:// link, so links keep opening the real app. It answers no agent's consent card: the core takes answers
+# only from its bundle's main executable, and the clone's is the launcher, not the window.
 #
 # Usage:  sh scripts/install-desktop-native-clone.sh          build, install, open without taking focus
 #         sh scripts/install-desktop-native-clone.sh --quit   stop the clone's window and core only
@@ -117,10 +116,8 @@ cat > "$stage/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 
-# Inner executables first, then the bundle, with the hardened runtime as the real app has. The window gets the
-# bundle's id: the core answers consent only to a process that meets the bundle's designated requirement.
-codesign --force --options runtime --sign "$identity" --identifier "$ID" "$stage/Contents/MacOS/perch-native-bin"
-for exe in perch-core perch; do
+# Inner executables first, then the bundle, with the hardened runtime as the real app has.
+for exe in perch-native-bin perch-core perch; do
   codesign --force --options runtime --sign "$identity" "$stage/Contents/MacOS/$exe"
 done
 codesign --force --options runtime --entitlements crates/perch-desktop/Entitlements.plist \

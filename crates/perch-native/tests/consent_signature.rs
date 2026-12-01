@@ -1,20 +1,27 @@
-//! Only the signed Perch app answers agents' consent cards (DECISIONS 2026-12-01), against a real core in a real app
-//! bundle. The test copies itself into `Perch Probe.app`, signs the bundle ad hoc with an identifier of its own, and
-//! runs the core from it, so the core reads the bundle's designated requirement as the installed app's core does. The
-//! window's consent frames (`client::consent_watch_frame`, `consent_revoke_frame`) sent from the bundle's executable
-//! are a viewer's: it is told the grants, and its Stop is answered. The same frames from this test's own executable,
-//! outside the bundle, are ignored: it is told nothing, and the signed viewer hears no Stop from it (a Stop the core
-//! took would reach every viewer). A Stop from the bundle's executable on a connection that never watched is ignored
-//! too: only a viewer answers. Answers pass the same check as Stop (`server/agent_consent.rs`, `heard`). No window
-//! is created; the core and its daemon are stopped by PID (`common`).
+//! Only this exact build of the signed Perch app answers agents' consent cards (DECISIONS 2026-12-01), against a real
+//! core in a real app bundle. The test copies itself into `Perch Probe.app`, signs the bundle ad hoc with an identifier
+//! of its own and an explicit designated requirement (that identifier alone, as a signing identity's would be), and
+//! runs the core from it, so the core reads the bundle's requirement and pins it to the bundle's cdhash as the installed
+//! app's core does. Clients speak to the consent socket (`daemon/consent.sock`) as the window's `ConsentLink` does:
+//! - the bundle's executable watches and is told the grants, and its Stop is answered;
+//! - this test's own executable, outside the bundle, is closed at once and told nothing;
+//! - the same executable in a second bundle signed the same way (same identifier, same requirement; another
+//!   `Info.plist`, so another cdhash) is closed too, so signing a binary again with Perch's identity does not pass;
+//! - the bundle's executable on a connection that never watched is not answered;
+//! - the bundle's executable on the WebSocket, with the token, is told nothing: no consent goes that way.
+//!
+//! A signed viewer watching all along hears only its own Stop: a Stop the core took from any other would reach it.
+//! No window is created; the core and its daemon are stopped by PID (`common`).
 
 mod common;
 
 use futures::{SinkExt, StreamExt};
+use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
 const IDENTIFIER: &str = "dev.perch.consent-probe";
@@ -22,57 +29,54 @@ const IDENTIFIER: &str = "dev.perch.consent-probe";
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("__client") => return client(&args[2], true),
-        Some("__stop_only") => return client(&args[2], false),
-        Some("__viewer") => return viewer(&args[2]),
+        Some("__client") => return client(Path::new(&args[2]), true),
+        Some("__stop_only") => return client(Path::new(&args[2]), false),
+        Some("__viewer") => return viewer(Path::new(&args[2])),
+        Some("__ws") => return web_socket(&args[2]),
         _ => {}
     }
     common::run("consent_signature", |rig| {
         let exe = std::env::current_exe().unwrap();
-        let bundle = rig.scratch.join("Perch Probe.app");
-        let app = bundle.join("Contents/MacOS/consent_signature");
-        std::fs::create_dir_all(app.parent().unwrap()).unwrap();
-        std::fs::copy(&exe, &app).unwrap();
-        std::fs::write(
-            bundle.join("Contents/Info.plist"),
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
-                 <key>CFBundleIdentifier</key><string>{IDENTIFIER}</string>\
-                 <key>CFBundleExecutable</key><string>consent_signature</string>\
-                 <key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n"
-            ),
-        )
-        .unwrap();
-        let signed = Command::new("/usr/bin/codesign")
-            .args(["--force", "--sign", "-", "--identifier", IDENTIFIER])
-            .arg(&bundle)
-            .status()
-            .unwrap();
-        assert!(signed.success(), "codesign the probe bundle");
-
+        let app = bundle(&rig.scratch.join("Perch Probe.app"), &exe, "1");
+        let copy = bundle(&rig.scratch.join("Perch Probe Copy.app"), &exe, "2");
         let (base, code) = rig.start_core_from(&app);
         let token = sign_in(&base, &code);
+        let socket = rig
+            .scratch
+            .join("daemon")
+            .join(perch_core::agent_consent::SOCKET);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !socket.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no consent socket at {}",
+                socket.display()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let heard_as = |exe: &Path, mode: &str| {
+            let to = match mode {
+                "__ws" => base.clone(),
+                _ => socket.display().to_string(),
+            };
             let out = Command::new(exe)
                 .arg(mode)
-                .arg(&base)
+                .arg(to)
                 .env("PROBE_TOKEN", &token)
                 .output()
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
-        let heard = |exe: &Path| heard_as(exe, "__client");
         assert_eq!(
-            heard(&app),
+            heard_as(&app, "__client"),
             "2",
             "the signed app is told the grants when it watches, and again for its Stop"
         );
 
-        // A signed viewer watches while a process outside the app watches and presses Stop, then presses its own.
+        // A signed viewer watches while the others try, then presses its own Stop.
         let mut viewer = Command::new(&app)
             .arg("__viewer")
-            .arg(&base)
-            .env("PROBE_TOKEN", &token)
+            .arg(&socket)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -86,14 +90,24 @@ fn main() {
             "the signed viewer is told the grants"
         );
         assert_eq!(
-            heard(&exe),
+            heard_as(&exe, "__client"),
             "0",
             "a process outside the signed app is shown no card and its Stop is not answered"
         );
         assert_eq!(
+            heard_as(&copy, "__client"),
+            "0",
+            "the same program signed the same way in another bundle is not this build"
+        );
+        assert_eq!(
             heard_as(&app, "__stop_only"),
             "0",
-            "the signed app's Stop from a connection that does not watch is not answered either"
+            "the signed app's Stop on a connection that does not watch is not answered"
+        );
+        assert_eq!(
+            heard_as(&app, "__ws"),
+            "0",
+            "the WebSocket carries no consent, token or not"
         );
         writeln!(viewer.stdin.take().unwrap(), "stop").unwrap();
         line.clear();
@@ -102,9 +116,36 @@ fn main() {
         assert_eq!(
             line.trim(),
             "1",
-            "the viewer heard only its own Stop: none from the process outside the app"
+            "the viewer heard only its own Stop: none from any of the others"
         );
     });
+}
+
+/// `exe` copied into an app bundle at `bundle`, signed ad hoc with [`IDENTIFIER`] and a designated requirement of that
+/// identifier alone; `version` goes in its `Info.plist`, which the signature covers. Returns the copy's path.
+fn bundle(bundle: &Path, exe: &Path, version: &str) -> PathBuf {
+    let app = bundle.join("Contents/MacOS/consent_signature");
+    std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+    std::fs::copy(exe, &app).unwrap();
+    std::fs::write(
+        bundle.join("Contents/Info.plist"),
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+             <key>CFBundleIdentifier</key><string>{IDENTIFIER}</string>\
+             <key>CFBundleExecutable</key><string>consent_signature</string>\
+             <key>CFBundleVersion</key><string>{version}</string>\
+             <key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n"
+        ),
+    )
+    .unwrap();
+    let signed = Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-", "--identifier", IDENTIFIER])
+        .arg(format!("-r=designated => identifier \"{IDENTIFIER}\""))
+        .arg(bundle)
+        .status()
+        .unwrap();
+    assert!(signed.success(), "codesign {}", bundle.display());
+    app
 }
 
 /// Spend the core's sign-in code (`GET local-login`) for its local token, as the desktop app does.
@@ -128,36 +169,6 @@ fn sign_in(base: &str, code: &str) -> String {
         .to_string()
 }
 
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-/// The core's WebSocket, signed in with the token the test handed over.
-async fn connect(base: &str) -> Socket {
-    let token = std::env::var("PROBE_TOKEN").unwrap();
-    let mut request = format!("{}ws", base.replacen("http://", "ws://", 1))
-        .into_client_request()
-        .unwrap();
-    request
-        .headers_mut()
-        .insert("authorization", format!("Bearer {token}").parse().unwrap());
-    tokio_tungstenite::connect_async(request).await.unwrap().0
-}
-
-/// How many `agent.consent.grants` come on `socket` before `quiet` passes with none (at most `most`).
-async fn grants_heard(socket: &mut Socket, quiet: Duration, most: usize) -> usize {
-    let mut grants = 0;
-    while grants < most {
-        match tokio::time::timeout(quiet, socket.next()).await {
-            Ok(Some(Ok(Message::Text(text)))) if text.contains("\"agent.consent.grants\"") => {
-                grants += 1
-            }
-            Ok(Some(Ok(_))) => {}
-            _ => break,
-        }
-    }
-    grants
-}
-
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -165,9 +176,38 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
+type Lines = tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>;
+
+/// A connection to the consent socket, as the window's `ConsentLink` opens one.
+async fn open(socket: &Path) -> (Lines, tokio::net::unix::OwnedWriteHalf) {
+    let (read, write) = tokio::net::UnixStream::connect(socket)
+        .await
+        .unwrap()
+        .into_split();
+    (tokio::io::BufReader::new(read).lines(), write)
+}
+
+/// Send `frame` as one line; a socket the core closed takes nothing, which is no failure here.
+async fn say(write: &mut tokio::net::unix::OwnedWriteHalf, frame: Value) {
+    let _ = write.write_all(format!("{frame}\n").as_bytes()).await;
+}
+
+/// How many `agent.consent.grants` come on `lines` before `quiet` passes with none (at most `most`).
+async fn grants_heard(lines: &mut Lines, quiet: Duration, most: usize) -> usize {
+    let mut grants = 0;
+    while grants < most {
+        match tokio::time::timeout(quiet, lines.next_line()).await {
+            Ok(Ok(Some(line))) if line.contains("\"agent.consent.grants\"") => grants += 1,
+            Ok(Ok(Some(_))) => {}
+            _ => break,
+        }
+    }
+    grants
+}
+
 /// Watch consent, say `watching` once told the grants, and on `stop` from the test press Stop; then print how many
 /// grants came after the first, its own Stop's answer included.
-fn viewer(base: &str) {
+fn viewer(socket: &Path) {
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -175,45 +215,74 @@ fn viewer(base: &str) {
         let _ = stop_tx.send(());
     });
     let after = runtime().block_on(async {
-        let mut socket = connect(base).await;
-        let watch = perch_native::client::consent_watch_frame().to_string();
-        socket.send(Message::text(watch)).await.unwrap();
-        assert_eq!(grants_heard(&mut socket, Duration::from_secs(10), 1).await, 1);
+        let (mut lines, mut write) = open(socket).await;
+        say(&mut write, perch_native::client::consent_watch_frame()).await;
+        assert_eq!(
+            grants_heard(&mut lines, Duration::from_secs(10), 1).await,
+            1
+        );
         println!("watching");
         std::io::stdout().flush().unwrap();
-        // What comes while the other process tries.
+        // What comes while the others try.
         let mut after = 0;
         tokio::pin!(stop_rx);
         loop {
             tokio::select! {
                 _ = &mut stop_rx => break,
-                frame = socket.next() => match frame {
-                    Some(Ok(Message::Text(text))) if text.contains("\"agent.consent.grants\"") => after += 1,
-                    Some(Ok(_)) => {}
+                line = lines.next_line() => match line {
+                    Ok(Some(line)) if line.contains("\"agent.consent.grants\"") => after += 1,
+                    Ok(Some(_)) => {}
                     _ => break,
                 },
             }
         }
-        let stop = perch_native::client::consent_revoke_frame(None).to_string();
-        socket.send(Message::text(stop)).await.unwrap();
-        after + grants_heard(&mut socket, Duration::from_secs(4), 10).await
+        say(&mut write, perch_native::client::consent_revoke_frame(None)).await;
+        after + grants_heard(&mut lines, Duration::from_secs(4), 10).await
     });
     println!("{after}");
 }
 
-/// Watch consent (when `watch`) and press Stop over the core's WebSocket, then print how many
-/// `agent.consent.grants` came back within a few seconds.
-fn client(base: &str, watch: bool) {
+/// Watch consent (when `watch`) and press Stop over the consent socket, then print how many `agent.consent.grants`
+/// came back within a few seconds.
+fn client(socket: &Path, watch: bool) {
     let grants = runtime().block_on(async {
-        let mut socket = connect(base).await;
-        let frames = [
+        let (mut lines, mut write) = open(socket).await;
+        if watch {
+            say(&mut write, perch_native::client::consent_watch_frame()).await;
+        }
+        say(&mut write, perch_native::client::consent_revoke_frame(None)).await;
+        grants_heard(&mut lines, Duration::from_secs(4), 2).await
+    });
+    println!("{grants}");
+}
+
+/// Watch consent and press Stop over the core's WebSocket with the token, then print how many `agent.consent.grants`
+/// came back within a few seconds.
+fn web_socket(base: &str) {
+    let grants = runtime().block_on(async {
+        let token = std::env::var("PROBE_TOKEN").unwrap();
+        let mut request = format!("{}ws", base.replacen("http://", "ws://", 1))
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        for frame in [
             perch_native::client::consent_watch_frame(),
             perch_native::client::consent_revoke_frame(None),
-        ];
-        for frame in &frames[usize::from(!watch)..] {
+        ] {
             socket.send(Message::text(frame.to_string())).await.unwrap();
         }
-        grants_heard(&mut socket, Duration::from_secs(4), 2).await
+        let mut grants = 0;
+        while let Ok(Some(Ok(frame))) =
+            tokio::time::timeout(Duration::from_secs(4), socket.next()).await
+        {
+            if matches!(&frame, Message::Text(text) if text.contains("\"agent.consent.grants\"")) {
+                grants += 1;
+            }
+        }
+        grants
     });
     println!("{grants}");
 }

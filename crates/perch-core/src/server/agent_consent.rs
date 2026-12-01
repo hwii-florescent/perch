@@ -1,12 +1,16 @@
 //! The person's side of agent consent (`crate::agent_consent`, capability `agent.consent.v1`): which connections
 //! show cards and bars, their answers and Stop, the cards' expiry, and the end of a run's grants when its token ends
 //! (exit or relaunch, `agent_identity.rs`). A verb that needs the person waits here ([`ensure`]) for at most
-//! `CARD_TTL`, and never when no viewer can show the card (`no_window_to_ask`). Only the signed Perch app watches and
-//! answers (DECISIONS 2026-12-01): the core checks the code signature of the process at the other end of a connection
-//! (`crate::peer_signature`) before it shows it a card or takes its Allow, Not now or Stop; a token is not enough. A
-//! phone neither watches nor answers yet (DECISIONS 2026-12-01 lets it answer; that is the phone's own phase).
-//! ponytail: a window counts as a viewer only once its check ends (about a second after it connects); a verb that
-//! needs a card meanwhile is refused `no_window_to_ask`, and the agent asks again.
+//! `CARD_TTL`, and never when no viewer can show the card (`no_window_to_ask`).
+//!
+//! Who may answer (DECISIONS 2026-12-01): only this exact build of the signed Perch app, over the consent socket
+//! ([`listen`]: `consent.sock` in the core's private directory beside `core.json`). As the core accepts a connection
+//! there it checks the code of the process that connected (`crate::peer_signature`), and closes it unless it passes; a
+//! token is not enough. The WebSocket carries no consent message at all: watch, answer and Stop sent on it are ignored
+//! and it is sent no card, so neither the web UI, the Tauri app, a remote core nor a relay connection answers (the
+//! phone's path waits for its own phase). ponytail: a window is a viewer only once it has connected to the socket,
+//! just after its WebSocket opens; a verb that needs a card in that moment is refused `no_window_to_ask`, and the
+//! agent asks again.
 
 use super::*;
 use crate::agent_consent::{self as rules, Decision, Outcome, Question, Who};
@@ -14,7 +18,7 @@ use crate::agent_identity::AgentIdentity;
 use crate::browser_agent::Refusal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The grants and cards, how many connections show them, and the signature a connection's process needs to.
+/// The grants and cards, how many consent socket connections show them, and the requirement their process must meet.
 #[derive(Default)]
 pub(super) struct Consent {
     pub(super) table: rules::Consents,
@@ -52,132 +56,161 @@ fn tell(events: &tokio::sync::broadcast::Sender<Arc<ServerMessage>>, messages: V
     }
 }
 
-/// What a viewer said of agent consent.
-pub(super) enum Said {
-    /// `agent.consent.watch`: it shows cards; it is told what waits and what is granted.
-    Watch,
-    /// The person answered a card on it.
-    Answer { request_id: String, answer: String },
-    /// Stop on an agent bar: the run's grants end at once (every run's, without a session).
-    Revoke { session_id: Option<String> },
-}
-
-/// Carry out what `state` said, in the order it said it, once the core knows its process is the signed Perch app
-/// ([`signed_app`]); from anything else, a phone included, it is ignored (DECISIONS 2026-12-01).
-pub(super) fn heard(state: &Arc<ConnState>, said: Said) {
-    if state.phone {
-        return;
-    }
-    // Each message is checked in turn (two `lsof` runs): past a few waiting, more are dropped, not queued.
-    if state.consent_queued.fetch_add(1, Ordering::SeqCst) >= QUEUED {
-        state.consent_queued.fetch_sub(1, Ordering::SeqCst);
-        return;
-    }
-    // An answer counts from when it came, not from when its sender was checked.
-    let at = now_millis();
-    let (done, turn) = tokio::sync::oneshot::channel::<()>();
-    let before = state.consent_turn.lock().unwrap().replace(turn);
-    let state = state.clone();
-    tokio::spawn(async move {
-        if let Some(before) = before {
-            let _ = before.await;
+/// Serve the consent socket in `dir` (the daemon directory beside `core.json`, kept 0700) for the core's life. A path
+/// too long for a socket, or something other than a socket already there, leaves consent off: no window can show a
+/// card, and verbs that need one are refused `no_window_to_ask`.
+pub(super) fn listen(app: AppState, dir: &std::path::Path) {
+    let path = dir.join(rules::SOCKET);
+    let listener = match bind(&path) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!(
+                "perch-core: no consent socket at {} ({error}), so no window can answer an agent's consent card",
+                path.display()
+            );
+            return;
         }
-        if signed_app(&state).await {
-            match said {
-                Said::Watch => watch(&state),
-                Said::Answer { request_id, answer } => {
-                    answer_card(&state, &request_id, &answer, at)
+    };
+    tokio::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(viewer(app.clone(), stream));
                 }
-                Said::Revoke { session_id } => revoke(&state, session_id.as_deref()),
+                Err(error) => {
+                    tracing::warn!(%error, "the consent socket could not accept a connection");
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
             }
         }
-        state.consent_queued.fetch_sub(1, Ordering::SeqCst);
-        drop(done);
     });
 }
 
-/// Consent messages one connection may have waiting for their check.
-const QUEUED: usize = 8;
+fn bind(path: &std::path::Path) -> std::io::Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    // An older core's socket goes, as a newer core replaces `core.json`; anything else at that path stays.
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(path)?,
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "something that is not a socket is there",
+            ))
+        }
+        Err(_) => {}
+    }
+    let listener = tokio::net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
 
-/// Whether the process at the other end of `state` is the signed Perch app (`crate::peer_signature`), checked for
-/// every message: the processes holding a connection can change. A core outside a signed app bundle has no
-/// requirement, and nobody passes.
-async fn signed_app(state: &Arc<ConnState>) -> bool {
-    let (app, peer) = (state.app.clone(), state.peer);
+/// One connection to the consent socket. It is closed at once unless the process that connected is this build of the
+/// signed Perch app (`crate::peer_signature`). Otherwise it is a viewer once it watches: it is told every card and
+/// grant, and its answers and Stop are carried out in the order it sent them. One JSON message per line each way, as
+/// the WebSocket's frames.
+async fn viewer(app: AppState, stream: tokio::net::UnixStream) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::sync::broadcast::error::RecvError;
+    let token = crate::peer_signature::peer_token(&stream);
+    let consent = app.consent.clone();
     let signed = tokio::task::spawn_blocking(move || {
-        app.consent
-            .requirement()
-            .is_some_and(|requirement| crate::peer_signature::signed(peer, &requirement))
+        token.is_some_and(|token| {
+            consent
+                .requirement()
+                .is_some_and(|requirement| crate::peer_signature::signed(&token, &requirement))
+        })
     })
     .await
     .unwrap_or(false);
-    if !signed && !state.consent_refused.swap(true, Ordering::SeqCst) {
+    if !signed {
         eprintln!(
-            "perch-core: the connection from {peer} is not the signed Perch app, so it is shown no consent card and \
-             its answers are ignored"
+            "perch-core: a process that is not this build of the signed Perch app connected to the consent socket; \
+             it is shown no card and was closed"
         );
-    }
-    signed
-}
-
-fn watch(state: &Arc<ConnState>) {
-    // A connection that closed while it was checked is no viewer (`forget` ran first).
-    let gone = state.consent_gone.lock().unwrap();
-    if *gone {
         return;
     }
-    if !state.consent_subscribed.swap(true, Ordering::SeqCst) {
-        state.app.consent.viewers.fetch_add(1, Ordering::SeqCst);
+    let (read, mut write) = stream.into_split();
+    let mut lines = tokio::io::BufReader::new(read).lines();
+    let mut events = app.hub.hub_events_tx.subscribe();
+    let mut watching = false;
+    'connection: loop {
+        let out: Vec<ServerMessage> = tokio::select! {
+            line = lines.next_line() => {
+                let Ok(Some(line)) = line else { break };
+                match serde_json::from_str::<ClientMessage>(&line) {
+                    Ok(ClientMessage::AgentConsentWatch {}) => {
+                        if !watching {
+                            watching = true;
+                            app.consent.viewers.fetch_add(1, Ordering::SeqCst);
+                        }
+                        app.consent.table.current()
+                    }
+                    Ok(ClientMessage::AgentConsentAnswer { request_id, answer }) if watching => {
+                        answer_card(&app, &request_id, &answer);
+                        Vec::new()
+                    }
+                    Ok(ClientMessage::AgentConsentRevoke { session_id }) if watching => {
+                        revoke(&app, session_id.as_deref());
+                        Vec::new()
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            event = events.recv() => match event {
+                Ok(message) if watching && is_consent(&message) => vec![(*message).clone()],
+                // Behind: everything as it stands now.
+                Err(RecvError::Lagged(_)) if watching => app.consent.table.current(),
+                Err(RecvError::Closed) => break,
+                _ => Vec::new(),
+            },
+        };
+        for message in out {
+            let Ok(mut line) = serde_json::to_string(&message) else {
+                continue;
+            };
+            line.push('\n');
+            if write.write_all(line.as_bytes()).await.is_err() {
+                break 'connection;
+            }
+        }
     }
-    drop(gone);
-    for message in state.app.consent.table.current() {
-        let _ = state.out_tx.send(message);
+    if watching {
+        app.consent.viewers.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-/// The person answered a card on a viewer (one that watches).
-fn answer_card(state: &Arc<ConnState>, request_id: &str, answer: &str, at: u64) {
-    if !state.consent_subscribed.load(Ordering::SeqCst) {
-        return;
-    }
+/// The person answered a card on a viewer.
+fn answer_card(app: &AppState, request_id: &str, answer: &str) {
     let allow = match answer {
         "allow" => true,
         "not_now" => false,
         _ => return,
     };
-    let waiting = state.app.consent.table.waiting_sessions();
-    let told = state.app.consent.table.answer(request_id, allow, at);
-    tell(&state.app.hub.hub_events_tx, told);
-    sessions_changed(&state.app, &waiting);
+    let waiting = app.consent.table.waiting_sessions();
+    let told = app.consent.table.answer(request_id, allow, now_millis());
+    tell(&app.hub.hub_events_tx, told);
+    sessions_changed(app, &waiting);
 }
 
 /// Stop on a viewer's agent bar.
-fn revoke(state: &Arc<ConnState>, session_id: Option<&str>) {
-    if !state.consent_subscribed.load(Ordering::SeqCst) {
-        return;
-    }
-    let waiting = state.app.consent.table.waiting_sessions();
-    let told = state.app.consent.table.stop(session_id);
-    tell(&state.app.hub.hub_events_tx, told);
-    sessions_changed(&state.app, &waiting);
+fn revoke(app: &AppState, session_id: Option<&str>) {
+    let waiting = app.consent.table.waiting_sessions();
+    let told = app.consent.table.stop(session_id);
+    tell(&app.hub.hub_events_tx, told);
+    sessions_changed(app, &waiting);
 }
 
-/// `agent.consent.*` goes only to a connection that shows cards; an older client never asked and is sent nothing new.
-pub(super) fn held_back(msg: &ServerMessage, subscribed: bool) -> bool {
+/// `agent.consent.*` goes only over the consent socket, never on a WebSocket.
+pub(super) fn is_consent(msg: &ServerMessage) -> bool {
     matches!(
         msg,
         ServerMessage::AgentConsentRequest { .. }
             | ServerMessage::AgentConsentClosed { .. }
             | ServerMessage::AgentConsentGrants { .. }
-    ) && !subscribed
-}
-
-/// The connection closed.
-pub(super) fn forget(state: &ConnState) {
-    *state.consent_gone.lock().unwrap() = true;
-    if state.consent_subscribed.swap(false, Ordering::SeqCst) {
-        state.app.consent.viewers.fetch_sub(1, Ordering::SeqCst);
-    }
+    )
 }
 
 /// A session's agent started or stopped waiting on a card: its sidebar status shows it (By status).
