@@ -3,12 +3,13 @@
 //! Approved in DECISIONS 2026-11-30.
 //!
 //! A client only runs the core's page script in its engine, in an isolated content world, and returns the raw
-//! answer. Everything an agent gets back is decided here: which verbs and arguments exist, the short page ids,
-//! that until Perch can ask the person's consent only loopback pages are read, URL redaction (no fragment, no user info, no
+//! answer. Everything an agent gets back is decided here: which verbs and arguments exist, the short page ids, each
+//! verb's consent class (`crate::agent_consent` decides who may do what), URL redaction (no fragment, no user info, no
 //! secret query value), the secret-field rule (checked again whatever the script sent), the size caps (refused, never
-//! cut silently), and the untrusted envelope (`crate::untrusted`) around every page-derived byte. A page's console,
-//! requests and PDF are [`capture`].
+//! cut silently), what an action changed ([`Effects`]), and the untrusted envelope (`crate::untrusted`) around every
+//! page-derived byte. A page's console, requests and PDF are [`capture`].
 
+use crate::agent_consent::Class;
 use crate::untrusted::{self, Source};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -34,12 +35,36 @@ pub const PICTURE_MAX: usize = 10 * 1024 * 1024;
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most pages one window reports.
 pub const MAX_PAGES: usize = 256;
+/// How long an action waits for the person to stop using its page (their last input to it less than
+/// [`QUIET`] ago, which the window measures) before it answers `person_is_using_page`; as agent mail's quiet window.
+pub const QUIET_WAIT: Duration = Duration::from_secs(5);
+/// The quiet the window asks for after the person's last input to a page, in milliseconds.
+pub const QUIET: Duration = Duration::from_secs(2);
+/// How long an action waits for its page to settle before reporting what changed.
+pub const SETTLE: Duration = Duration::from_secs(1);
+/// Most live pages one run opened with `open`; a further `open` navigates the least recently used.
+pub const OPEN_MAX: usize = 2;
+/// The longest `wait --shown` (and its default).
+pub const WAIT_MAX: Duration = Duration::from_secs(120);
+pub const WAIT_DEFAULT: Duration = Duration::from_secs(30);
+/// Most bytes `fill` and `type` put into a field (`type` sends events per character, so it is smaller).
+pub const FILL_MAX: usize = 64 * 1024;
+pub const TYPE_MAX: usize = 4096;
+/// The largest file `upload` puts into a page: in base64 inside one command it stays well under the WebSocket frame.
+pub const UPLOAD_MAX: usize = 5 * 1024 * 1024;
+/// Most lines of a snapshot an action's effects list, each way.
+pub const EFFECT_LINES: usize = 100;
+/// What follows `<workspace>\n\0browser\n` in the tab id of a page an agent opened: the window gives such a page a
+/// WebKit data store of its own that keeps nothing.
+pub const AGENT_TAB: &str = "blank:agent-";
 
 /// A refusal: a stable code an agent can act on, and the words that explain it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub code: &'static str,
     pub message: String,
+    /// For an action: whether it may have begun before it stopped (`false`: nothing was done; `true`: unknown).
+    pub may_have_started: Option<bool>,
 }
 
 impl Refusal {
@@ -47,7 +72,14 @@ impl Refusal {
         Refusal {
             code,
             message: message.into(),
+            may_have_started: None,
         }
+    }
+
+    /// The same refusal, saying whether the action may have begun.
+    pub fn started(mut self, may_have: bool) -> Self {
+        self.may_have_started = Some(may_have);
+        self
     }
 }
 
@@ -55,7 +87,7 @@ fn bad(message: impl Into<String>) -> Refusal {
     Refusal::new("bad_request", message)
 }
 
-/// The verbs. Every one only observes; none acts on a page.
+/// The verbs: reads, waiting for a page to show, and actions, which change a page and report what changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
     Tabs,
@@ -66,10 +98,29 @@ pub enum Verb {
     Console,
     Network,
     Pdf,
+    /// `wait --shown`: until the person shows the page.
+    Wait,
+    /// A new page beside the agent's tab, in a data store of its own.
+    Open,
+    Goto,
+    Back,
+    Forward,
+    Reload,
+    Click,
+    Fill,
+    Type,
+    Press,
+    Select,
+    Check,
+    Uncheck,
+    Hover,
+    Scroll,
+    Focus,
+    Upload,
 }
 
 impl Verb {
-    pub const ALL: [Verb; 7] = [
+    pub const ALL: [Verb; 24] = [
         Verb::Tabs,
         Verb::Snapshot,
         Verb::Text,
@@ -77,6 +128,23 @@ impl Verb {
         Verb::Console,
         Verb::Network,
         Verb::Pdf,
+        Verb::Wait,
+        Verb::Open,
+        Verb::Goto,
+        Verb::Back,
+        Verb::Forward,
+        Verb::Reload,
+        Verb::Click,
+        Verb::Fill,
+        Verb::Type,
+        Verb::Press,
+        Verb::Select,
+        Verb::Check,
+        Verb::Uncheck,
+        Verb::Hover,
+        Verb::Scroll,
+        Verb::Focus,
+        Verb::Upload,
     ];
 
     pub fn name(self) -> &'static str {
@@ -88,6 +156,23 @@ impl Verb {
             Verb::Console => "console",
             Verb::Network => "network",
             Verb::Pdf => "pdf",
+            Verb::Wait => "wait",
+            Verb::Open => "open",
+            Verb::Goto => "goto",
+            Verb::Back => "back",
+            Verb::Forward => "forward",
+            Verb::Reload => "reload",
+            Verb::Click => "click",
+            Verb::Fill => "fill",
+            Verb::Type => "type",
+            Verb::Press => "press",
+            Verb::Select => "select",
+            Verb::Check => "check",
+            Verb::Uncheck => "uncheck",
+            Verb::Hover => "hover",
+            Verb::Scroll => "scroll",
+            Verb::Focus => "focus",
+            Verb::Upload => "upload",
         }
     }
 
@@ -95,7 +180,7 @@ impl Verb {
         Verb::ALL.into_iter().find(|verb| verb.name() == name)
     }
 
-    /// What the person's activity line says the agent did.
+    /// What the person's activity line says the agent did. Never what it typed.
     pub fn summary(self) -> &'static str {
         match self {
             Verb::Tabs => "listed the pages",
@@ -105,7 +190,50 @@ impl Verb {
             Verb::Console => "read the page's console",
             Verb::Network => "read the page's requests",
             Verb::Pdf => "saved the page as a PDF",
+            Verb::Wait => "waited for the page to show",
+            Verb::Open => "opened a page",
+            Verb::Goto => "went to an address",
+            Verb::Back => "went back",
+            Verb::Forward => "went forward",
+            Verb::Reload => "reloaded the page",
+            Verb::Click => "clicked an element",
+            Verb::Fill => "filled in a field",
+            Verb::Type => "typed into a field",
+            Verb::Press => "pressed a key",
+            Verb::Select => "chose an option",
+            Verb::Check => "checked a box",
+            Verb::Uncheck => "unchecked a box",
+            Verb::Hover => "pointed at an element",
+            Verb::Scroll => "scrolled",
+            Verb::Focus => "focused an element",
+            Verb::Upload => "uploaded a file",
         }
+    }
+
+    /// What consent asks for it (`agent_consent`); `None` for verbs that read nothing of a page (`tabs` lists only
+    /// what this run may already read, `wait --shown` only whether a page shows).
+    pub fn class(self) -> Option<Class> {
+        match self {
+            Verb::Tabs | Verb::Wait => None,
+            Verb::Snapshot
+            | Verb::Text
+            | Verb::Shot
+            | Verb::Console
+            | Verb::Network
+            | Verb::Pdf => Some(Class::Observe),
+            Verb::Upload => Some(Class::Upload),
+            _ => Some(Class::Act),
+        }
+    }
+
+    /// Whether it changes a page: it waits out the person's use of the page and reports its effects.
+    pub fn acts(self) -> bool {
+        matches!(self.class(), Some(Class::Act | Class::Upload))
+    }
+
+    /// Whether the window runs it with `PageView::navigate` and `act` instead of the page script.
+    pub fn navigates(self) -> bool {
+        matches!(self, Verb::Goto | Verb::Back | Verb::Forward | Verb::Reload)
     }
 }
 
@@ -120,6 +248,26 @@ pub struct Request {
     pub changes: bool,
     pub element: Option<String>,
     pub json: bool,
+    /// The element an action is for (`click e12`).
+    pub reference: Option<String>,
+    /// What `fill` and `type` put in.
+    pub text: Option<String>,
+    /// What `press` presses: a key name or one character, after modifiers (`Shift+Tab`).
+    pub key: Option<String>,
+    /// The options `select` chooses, by value or label.
+    pub values: Vec<String>,
+    /// `scroll`'s way and distance.
+    pub direction: Option<String>,
+    pub pixels: Option<u32>,
+    /// Where `goto` and `open` go.
+    pub url: Option<String>,
+    /// The page's address the agent expects before acting (`--expect-url`), as it saw it (redacted).
+    pub expect_url: Option<String>,
+    /// The workspace file `upload` puts into the page.
+    pub file: Option<String>,
+    /// `wait --shown`, and for how long.
+    pub shown: bool,
+    pub timeout_ms: Option<u64>,
 }
 
 /// Whether `text` is a ref the page script hands out (`e12`).
@@ -137,6 +285,56 @@ pub fn is_page_id(text: &str) -> bool {
             hex.bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         })
+}
+
+/// The keys `press` takes besides one character, after any of `Shift+`, `Control+`, `Alt+` and `Meta+`.
+pub const KEYS: [&str; 26] = [
+    "Enter", "Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+    "Home", "End", "PageUp", "PageDown", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+];
+
+/// Whether `key` is one `press` takes: modifiers, then a name from [`KEYS`] or one printable character.
+pub fn is_key(key: &str) -> bool {
+    let mut parts: Vec<&str> = key.split('+').collect();
+    // `+` itself, alone or after modifiers (`Shift++`).
+    if key.ends_with("++") || key == "+" {
+        parts.truncate(parts.len().saturating_sub(2));
+        parts.push("+");
+    }
+    let Some(name) = parts.pop() else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    parts
+        .iter()
+        .all(|m| matches!(*m, "Shift" | "Control" | "Alt" | "Meta") && seen.insert(*m))
+        && (KEYS.contains(&name)
+            || (name.chars().count() == 1 && name.chars().all(|c| !c.is_control())))
+}
+
+/// An address a page may be sent to by an agent: http(s) with a host (as the window's `navigable`), at most 8 KiB.
+pub fn web_address(url: &str) -> Option<String> {
+    let url = url.trim();
+    (url.len() <= 8192 && !url.chars().any(|c| c.is_control() || c.is_whitespace()))
+        .then_some(())
+        .and_then(|_| origin(url))
+        .map(|_| url.to_string())
+}
+
+/// Whether the page's `actual` address is the one the agent expected (`--expect-url`), compared as the agent saw it:
+/// redacted, without a fragment, a bare host reading as its `/`.
+pub fn same_address(expected: &str, actual: &str) -> bool {
+    let shown = |url: &str| {
+        let url = redact_url(url);
+        match split_url(&url) {
+            Some((scheme, authority, "")) => format!("{scheme}://{}/", authority.to_ascii_lowercase()),
+            Some((scheme, authority, rest)) => {
+                format!("{scheme}://{}{rest}", authority.to_ascii_lowercase())
+            }
+            None => url,
+        }
+    };
+    !expected.trim().is_empty() && shown(expected) == shown(actual)
 }
 
 /// The request in a `/agent/browser` body, checked: the verb, and only the options that verb takes.
@@ -174,19 +372,56 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         json: flag("json"),
         ..Request::default()
     };
-    if verb == Verb::Tabs && request.page.is_some() {
-        return Err(bad("perch browser tabs does not take --page"));
+    if matches!(verb, Verb::Tabs | Verb::Open) && request.page.is_some() {
+        return Err(bad(format!(
+            "perch browser {} does not take --page",
+            verb.name()
+        )));
     }
     let takes = |name: &str| match verb {
         Verb::Tabs | Verb::Console | Verb::Network | Verb::Pdf => false,
         Verb::Snapshot => matches!(name, "interactive" | "within" | "depth" | "changes"),
         Verb::Text => name == "within",
         Verb::Shot => name == "element",
+        Verb::Wait => matches!(name, "shown" | "timeout"),
+        Verb::Open => name == "url",
+        Verb::Goto => matches!(name, "url" | "expectUrl"),
+        Verb::Back | Verb::Forward | Verb::Reload => name == "expectUrl",
+        Verb::Click | Verb::Hover | Verb::Focus | Verb::Check | Verb::Uncheck => {
+            matches!(name, "ref" | "expectUrl")
+        }
+        Verb::Fill | Verb::Type => matches!(name, "ref" | "text" | "expectUrl"),
+        Verb::Press => matches!(name, "ref" | "key" | "expectUrl"),
+        Verb::Select => matches!(name, "ref" | "values" | "expectUrl"),
+        Verb::Scroll => matches!(name, "ref" | "direction" | "pixels" | "expectUrl"),
+        Verb::Upload => matches!(name, "element" | "file" | "expectUrl"),
     };
-    for name in ["interactive", "within", "depth", "changes", "element"] {
+    for name in [
+        "interactive",
+        "within",
+        "depth",
+        "changes",
+        "element",
+        "ref",
+        "text",
+        "key",
+        "values",
+        "direction",
+        "pixels",
+        "url",
+        "expectUrl",
+        "file",
+        "shown",
+        "timeout",
+    ] {
         if !body[name].is_null() && !takes(name) {
+            let flag = match name {
+                "expectUrl" => "expect-url".to_string(),
+                "ref" | "text" | "key" | "values" | "url" | "file" => format!("a {name}"),
+                _ => format!("--{name}"),
+            };
             return Err(bad(format!(
-                "perch browser {} does not take --{name}",
+                "perch browser {} does not take {flag}",
                 verb.name()
             )));
         }
@@ -224,6 +459,155 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
             "--element takes a ref from perch browser snapshot (like e12)",
         ));
     }
+    request.reference = text("ref")?;
+    if request
+        .reference
+        .as_deref()
+        .is_some_and(|reference| !is_ref(reference))
+    {
+        return Err(bad(format!(
+            "perch browser {} takes a ref from perch browser snapshot (like e12)",
+            verb.name()
+        )));
+    }
+    let needs_ref = matches!(
+        verb,
+        Verb::Click | Verb::Hover | Verb::Focus | Verb::Check | Verb::Uncheck | Verb::Fill | Verb::Select
+    );
+    if needs_ref && request.reference.is_none() {
+        return Err(bad(format!(
+            "say which element: perch browser {} <ref> (a ref from perch browser snapshot)",
+            verb.name()
+        )));
+    }
+    if verb == Verb::Upload && request.element.is_none() {
+        return Err(bad(
+            "say which file field: perch browser upload --element <ref> <file>",
+        ));
+    }
+    // What goes into a field may be anything the agent means to type, newlines included; never more than the caps.
+    request.text = match &body["text"] {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        _ => return Err(bad("the text to type is a string")),
+    };
+    match (verb, request.text.as_deref()) {
+        (Verb::Fill, None) => {
+            return Err(bad(
+                "say what to fill in: perch browser fill <ref> <text> (\"\" empties the field)",
+            ))
+        }
+        (Verb::Type, None | Some("")) => {
+            return Err(bad("say what to type: perch browser type [<ref>] <text>"))
+        }
+        (Verb::Fill, Some(text)) if text.len() > FILL_MAX => {
+            return Err(bad(format!("fill takes at most {} KiB", FILL_MAX / 1024)))
+        }
+        (Verb::Type, Some(text)) if text.len() > TYPE_MAX => {
+            return Err(bad(format!(
+                "type takes at most {TYPE_MAX} bytes: use fill for longer text"
+            )))
+        }
+        _ => {}
+    }
+    request.key = text("key")?;
+    if verb == Verb::Press && !request.key.as_deref().is_some_and(is_key) {
+        return Err(bad(format!(
+            "say which key: perch browser press [<ref>] <key>, a character or one of {} after Shift+, Control+, Alt+ or Meta+",
+            KEYS.join(", ")
+        )));
+    }
+    request.values = match &body["values"] {
+        Value::Null => Vec::new(),
+        Value::Array(values)
+            if (1..=50).contains(&values.len())
+                && values.iter().all(|v| {
+                    v.as_str()
+                        .is_some_and(|v| v.len() <= 500 && !v.chars().any(char::is_control))
+                }) =>
+        {
+            values
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        }
+        _ => return Err(bad("select takes 1 to 50 option values or labels")),
+    };
+    if verb == Verb::Select && request.values.is_empty() {
+        return Err(bad(
+            "say which option: perch browser select <ref> <value or label>...",
+        ));
+    }
+    request.direction = text("direction")?;
+    if request
+        .direction
+        .as_deref()
+        .is_some_and(|d| !matches!(d, "up" | "down" | "left" | "right"))
+    {
+        return Err(bad("--direction takes up, down, left or right"));
+    }
+    request.pixels = match &body["pixels"] {
+        Value::Null => None,
+        value => Some(
+            value
+                .as_u64()
+                .filter(|pixels| (1..=100_000).contains(pixels))
+                .ok_or_else(|| bad("--pixels takes a number from 1 to 100000"))? as u32,
+        ),
+    };
+    if verb == Verb::Scroll && request.reference.is_none() && request.direction.is_none() {
+        return Err(bad(
+            "say where: perch browser scroll <ref> (into view) or --direction up|down|left|right",
+        ));
+    }
+    if request.pixels.is_some() && request.direction.is_none() {
+        return Err(bad("--pixels goes with --direction"));
+    }
+    request.url = match &body["url"] {
+        Value::Null => None,
+        Value::String(url) => Some(web_address(url).ok_or_else(|| {
+            bad("the address must be a web page: http:// or https:// with a host")
+        })?),
+        _ => return Err(bad("the address is a string")),
+    };
+    if matches!(verb, Verb::Goto | Verb::Open) && request.url.is_none() {
+        return Err(bad(format!(
+            "say where: perch browser {} <url>",
+            verb.name()
+        )));
+    }
+    request.expect_url = match &body["expectUrl"] {
+        Value::Null => None,
+        Value::String(url) if !url.trim().is_empty() && url.len() <= 8192 => Some(url.trim().into()),
+        _ => return Err(bad("--expect-url takes the address perch browser showed you")),
+    };
+    request.file = match &body["file"] {
+        Value::Null => None,
+        Value::String(path)
+            if !path.trim().is_empty() && path.len() <= 4096 && !path.contains('\0') =>
+        {
+            Some(path.clone())
+        }
+        _ => return Err(bad("the file is a path inside your workspace")),
+    };
+    if verb == Verb::Upload && request.file.is_none() {
+        return Err(bad(
+            "say which file: perch browser upload --element <ref> <file>",
+        ));
+    }
+    request.shown = flag("shown");
+    if verb == Verb::Wait && !request.shown {
+        return Err(bad("say what to wait for: perch browser wait --shown"));
+    }
+    request.timeout_ms = match &body["timeout"] {
+        Value::Null => None,
+        value => Some(
+            value
+                .as_u64()
+                .filter(|ms| (1..=WAIT_MAX.as_millis() as u64).contains(ms))
+                .ok_or_else(|| bad("--timeout takes milliseconds, at most 120000"))?,
+        ),
+    };
     Ok(request)
 }
 
@@ -437,7 +821,7 @@ pub fn is_secret_field(input_type: &str, autocomplete: &str) -> bool {
 /// document of this run's last snapshot of the page, so a ref from an earlier document answers `navigated`.
 pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
     let mut call = match request.verb? {
-        Verb::Tabs => return None,
+        Verb::Tabs | Verb::Wait | Verb::Open => return None,
         Verb::Snapshot => json!({
             "verb": "snapshot",
             "interactive": request.interactive,
@@ -451,10 +835,52 @@ pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
         Verb::Network => json!({ "verb": "network" }),
         // What a PDF of the whole page would show of other sites' frames and typed secret fields.
         Verb::Pdf => json!({ "verb": "box", "whole": true }),
+        // Actions run [`action_script`]; navigation runs the window's own calls.
+        _ => return None,
     };
     if let Some(doc) = doc {
         call["doc"] = json!(doc);
     }
+    Some(format!("{PAGE_SCRIPT}({call})"))
+}
+
+/// The script that says where a page is now: its document, address, title, load state and the console errors its
+/// recorder has counted (`where`).
+pub fn where_script() -> String {
+    format!("{PAGE_SCRIPT}({})", json!({ "verb": "where" }))
+}
+
+/// The page script for one action by ref (`request.verb` must act and not navigate). `origin`: what consent was given
+/// for; a page that left it does nothing (`origin_changed`). `expect_href`: the address the window reported when the
+/// core matched `--expect-url` to it; a page elsewhere does nothing (`expected_url_mismatch`). `secret_ok`: a password,
+/// card or one-time-code field may be typed into (a local page). `file`: an upload's `{name, type, data}`, in base64.
+pub fn action_script(
+    request: &Request,
+    doc: Option<&str>,
+    origin: &str,
+    expect_href: Option<&str>,
+    secret_ok: bool,
+    file: Option<Value>,
+) -> Option<String> {
+    let verb = request.verb?;
+    if !verb.acts() || verb.navigates() || verb == Verb::Open {
+        return None;
+    }
+    let call = json!({
+        "verb": "act",
+        "action": verb.name(),
+        "doc": doc,
+        "ref": request.reference.as_deref().or(request.element.as_deref()),
+        "text": request.text,
+        "key": request.key,
+        "values": request.values,
+        "direction": request.direction,
+        "pixels": request.pixels,
+        "origin": origin,
+        "expectHref": expect_href,
+        "secretOk": secret_ok,
+        "file": file,
+    });
     Some(format!("{PAGE_SCRIPT}({call})"))
 }
 
@@ -497,6 +923,45 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
         "not_in_view" => Refusal::new(
             "not_in_view",
             "that element is outside the visible part of the page",
+        ),
+        "person_is_using_page" => Refusal::new(
+            "person_is_using_page",
+            "the person is using the page (their input reached it in the last 2 seconds) and was still at it 5 seconds later: nothing was done; try again in a moment",
+        ),
+        "expected_url_mismatch" => Refusal::new(
+            "expected_url_mismatch",
+            "the page is not at the address you expected (--expect-url): nothing was done; take a new snapshot",
+        ),
+        "origin_changed" => Refusal::new(
+            "origin_changed",
+            "the page moved to another site since Perch checked it: nothing was done; run the verb again (it may ask the person first)",
+        ),
+        "not_editable" => Refusal::new(
+            "not_editable",
+            "that element does not take text: it is not a text field, or it is disabled or read-only",
+        ),
+        "file_chooser" => Refusal::new(
+            "file_chooser",
+            "that opens a file chooser, which Perch never shows for an agent: use perch browser upload --element <ref> <file>",
+        ),
+        "not_a_file_input" => Refusal::new("not_a_file_input", "that element is not a file field"),
+        "not_a_select" => Refusal::new(
+            "not_a_select",
+            "that element is not a select: click it, then click what it opens",
+        ),
+        "no_option" => Refusal::new(
+            "no_option",
+            "that select has no option with that value or label (a select that is not multiple takes one)",
+        ),
+        "not_checkable" => Refusal::new(
+            "not_checkable",
+            "that element is not a checkbox, switch or radio button (and a radio button is not unchecked)",
+        ),
+        "disabled" => Refusal::new("disabled", "that element is disabled"),
+        "not_focusable" => Refusal::new("not_focusable", "that element cannot take focus"),
+        "nothing_focused" => Refusal::new(
+            "nothing_focused",
+            "nothing in the page has focus: say which element with a ref",
         ),
         "too_large" => match size {
             Some(size) => too_large("the page's text", size as usize, TEXT_MAX, "--within <ref>"),
@@ -923,6 +1388,243 @@ fn nodes_json(nodes: &[Node]) -> Vec<Value> {
         .collect()
 }
 
+/// Where a page is, as `where` (or an action's `before`) told it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub doc: String,
+    pub url: String,
+    pub title: String,
+    /// `document.readyState`.
+    pub ready: String,
+    /// Console errors the page's recorder counted since the document started; `None` without a recorder.
+    pub errors: Option<u64>,
+    /// Downloads the window saw the page start; `None` from a window that does not count them.
+    pub downloads: Option<u64>,
+}
+
+/// A `where` answer (or an action's `before`), or the window's refusal.
+pub fn check_place(raw: &Value) -> Result<Place, Refusal> {
+    if raw["ok"] == Value::Bool(false) {
+        let code = raw["error"].as_str().unwrap_or("engine_error");
+        return Err(window_refusal(code, None).started(false));
+    }
+    let field = |name: &str| raw[name].as_str().unwrap_or_default().to_string();
+    Ok(Place {
+        doc: clip(&field("doc"), 40),
+        url: field("url"),
+        title: field("title"),
+        ready: clip(&field("ready"), 20),
+        errors: raw["errors"].as_u64(),
+        downloads: raw["downloads"].as_u64(),
+    })
+}
+
+/// What an action's page script answered: whether it began, that its events were the DOM's own (`synthetic`), what
+/// default the script did in the page's place (`emulated`: a form submitted on Enter, say), and where the page was just
+/// before it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Acted {
+    pub synthetic: bool,
+    pub emulated: Option<String>,
+    pub before: Place,
+    pub value: Value,
+}
+
+/// An action's answer; a refusal before it began says so (`mayHaveStarted: false`).
+pub fn check_acted(raw: &Value) -> Result<Acted, Refusal> {
+    if raw["ok"] != Value::Bool(true) {
+        let code = raw["error"].as_str().unwrap_or("engine_error");
+        let started = raw["mayHaveStarted"].as_bool().unwrap_or(false);
+        return Err(window_refusal(code, None).started(started));
+    }
+    Ok(Acted {
+        // Anything a window does not say is synthetic is reported as synthetic: never a claim it cannot back.
+        synthetic: raw["synthetic"] != Value::Bool(false),
+        emulated: raw["emulated"]
+            .as_str()
+            .filter(|e| matches!(*e, "submit" | "click" | "focus" | "insert" | "delete"))
+            .map(String::from),
+        before: check_place(&raw["before"]).unwrap_or_else(|_| Place {
+            url: raw["url"].as_str().unwrap_or_default().into(),
+            doc: raw["doc"].as_str().unwrap_or_default().into(),
+            ..Place::default()
+        }),
+        value: raw.clone(),
+    })
+}
+
+/// What an action changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Effects {
+    /// The address before and after, as the page had them (redacted when shown).
+    pub address: Option<(String, String)>,
+    pub title: Option<(String, String)>,
+    /// A new document loaded: every ref of the old one is gone.
+    pub new_document: bool,
+    pub downloads: u64,
+    pub console_errors: u64,
+    /// The page was still loading after [`SETTLE`].
+    pub unsettled: bool,
+    /// Snapshot lines gone and new since this run's last snapshot of the same document; `None` without one.
+    pub lines: Option<(Vec<String>, Vec<String>)>,
+}
+
+impl Effects {
+    /// From where the page was before the action and after it settled.
+    pub fn between(before: &Place, after: &Place) -> Effects {
+        let more = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (Some(a), Some(b)) => b.saturating_sub(a),
+            _ => 0,
+        };
+        Effects {
+            address: (before.url.split('#').next() != after.url.split('#').next())
+                .then(|| (before.url.clone(), after.url.clone())),
+            title: (before.title != after.title).then(|| (before.title.clone(), after.title.clone())),
+            new_document: !before.doc.is_empty() && before.doc != after.doc,
+            downloads: more(before.downloads, after.downloads),
+            console_errors: more(before.errors, after.errors),
+            unsettled: after.ready != "complete",
+            lines: None,
+        }
+    }
+
+    fn lines_text(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some((from, to)) = &self.address {
+            out.push(format!(
+                "The address changed: {} -> {}",
+                redact_url(from),
+                redact_url(to)
+            ));
+        }
+        if let Some((from, to)) = &self.title {
+            out.push(format!(
+                "The title changed: {} -> {}",
+                quote(&clip(&redact_urls_in(from), 300)),
+                quote(&clip(&redact_urls_in(to), 300))
+            ));
+        }
+        if self.new_document {
+            out.push("A new document loaded: its refs are new, so take a new snapshot.".into());
+        }
+        if self.downloads > 0 {
+            out.push(format!(
+                "{} download{} started (into the person's Downloads).",
+                self.downloads,
+                if self.downloads == 1 { "" } else { "s" }
+            ));
+        }
+        if self.console_errors > 0 {
+            out.push(format!(
+                "{} new console error{}: perch browser console.",
+                self.console_errors,
+                if self.console_errors == 1 { "" } else { "s" }
+            ));
+        }
+        if self.unsettled {
+            out.push("The page was still loading after 1 second.".into());
+        }
+        match &self.lines {
+            Some((gone, new)) if gone.is_empty() && new.is_empty() => {
+                out.push("No line of your last snapshot changed.".into())
+            }
+            Some((gone, new)) => {
+                out.push("Lines changed since your last snapshot:".into());
+                let shown = |lines: &[String], sign: &str, out: &mut Vec<String>| {
+                    for line in lines.iter().take(EFFECT_LINES) {
+                        out.push(format!("{sign} {line}"));
+                    }
+                    if lines.len() > EFFECT_LINES {
+                        out.push(format!(
+                            "{sign} ... and {} more (take a snapshot)",
+                            lines.len() - EFFECT_LINES
+                        ));
+                    }
+                };
+                shown(gone, "-", &mut out);
+                shown(new, "+", &mut out);
+            }
+            None => {}
+        }
+        if out.is_empty() {
+            out.push("Nothing Perch watches changed (address, title, document, downloads, console errors).".into());
+        }
+        out
+    }
+
+    fn json(&self) -> Value {
+        let mut out = json!({
+            "newDocument": self.new_document,
+            "downloads": self.downloads,
+            "consoleErrors": self.console_errors,
+            "settled": !self.unsettled,
+        });
+        if let Some((from, to)) = &self.address {
+            out["address"] = json!({ "from": redact_url(from), "to": redact_url(to) });
+        }
+        if let Some((from, to)) = &self.title {
+            out["title"] = json!({ "from": clip(&redact_urls_in(from), 300), "to": clip(&redact_urls_in(to), 300) });
+        }
+        if let Some((gone, new)) = &self.lines {
+            out["removed"] = json!(gone.iter().take(EFFECT_LINES).collect::<Vec<_>>());
+            out["added"] = json!(new.iter().take(EFFECT_LINES).collect::<Vec<_>>());
+            out["moreLines"] = json!(
+                gone.len().saturating_sub(EFFECT_LINES) + new.len().saturating_sub(EFFECT_LINES)
+            );
+        }
+        out
+    }
+}
+
+impl Reply<'_> {
+    /// What an action did: the verb and its element (Perch's words), then what changed, which is page content.
+    pub fn acted(
+        &self,
+        verb: Verb,
+        element: Option<&str>,
+        acted: Option<&Acted>,
+        effects: &Effects,
+        as_json: bool,
+    ) -> Value {
+        let synthetic = acted.is_none_or(|acted| acted.synthetic);
+        let emulated = acted.and_then(|acted| acted.emulated.as_deref());
+        if as_json {
+            let mut content = json!({
+                "url": redact_url(self.url),
+                "title": clip(&redact_urls_in(self.title), 300),
+                "effects": effects.json(),
+            });
+            if let Some(emulated) = emulated {
+                content["emulated"] = json!(emulated);
+            }
+            let mut out = self.json(content);
+            out["verb"] = json!(verb.name());
+            if let Some(element) = element {
+                out["ref"] = json!(element);
+            }
+            out["synthetic"] = json!(synthetic && !verb.navigates());
+            return out;
+        }
+        let mut intro = match element {
+            Some(element) => format!("Done: {} ({}).", verb.name(), element),
+            None => format!("Done: {}.", verb.name()),
+        };
+        if synthetic && !verb.navigates() {
+            intro += " It used the page's own DOM events (synthetic: a page that checks isTrusted may ignore them).";
+        }
+        match emulated {
+            Some("submit") => intro += " Enter submitted the field's form, as a browser does.",
+            Some("click") => intro += " The key activated the element, as a browser does.",
+            Some("focus") => intro += " Tab moved the focus, as a browser does.",
+            _ => {}
+        }
+        self.text(
+            Some(&intro),
+            &self.content(&effects.lines_text().join("\n")),
+        )
+    }
+}
+
 /// One page of the workspace, as `perch browser tabs` lists it.
 pub struct Listed<'a> {
     pub page: &'a str,
@@ -931,14 +1633,14 @@ pub struct Listed<'a> {
     pub on_screen: bool,
 }
 
-/// `perch browser tabs`: every page of the workspace. A loopback page shows its title and address in an envelope;
-/// any other shows only its id, until the person can be asked.
-pub fn tabs(pages: &[Listed], as_json: bool) -> Value {
+/// `perch browser tabs`: every page of the workspace. A page of an origin this run may read (`readable`, its grants)
+/// shows its title and address in an envelope; any other shows only its id: a verb on it asks the person first.
+pub fn tabs(pages: &[Listed], readable: &dyn Fn(&str) -> bool, as_json: bool) -> Value {
     if as_json {
         let list: Vec<Value> = pages
             .iter()
             .map(|page| {
-                if is_loopback(page.url) {
+                if readable(page.url) {
                     let origin = origin(page.url).unwrap_or_default();
                     let mut out = untrusted::wrap_json(
                         Source::Page { origin: &origin },
@@ -946,10 +1648,11 @@ pub fn tabs(pages: &[Listed], as_json: bool) -> Value {
                     );
                     out["page"] = json!(page.page);
                     out["onScreen"] = json!(page.on_screen);
-                    out["local"] = json!(true);
+                    out["local"] = json!(is_loopback(page.url));
+                    out["readable"] = json!(true);
                     out
                 } else {
-                    json!({ "page": page.page, "onScreen": page.on_screen, "local": false })
+                    json!({ "page": page.page, "onScreen": page.on_screen, "local": is_loopback(page.url), "readable": false })
                 }
             })
             .collect();
@@ -965,7 +1668,7 @@ pub fn tabs(pages: &[Listed], as_json: bool) -> Value {
         } else {
             "not on screen"
         };
-        if is_loopback(page.url) {
+        if readable(page.url) {
             let origin = origin(page.url).unwrap_or_default();
             out += &format!("{}  {shown}\n", page.page);
             out += &untrusted::wrap_text(
@@ -978,7 +1681,7 @@ pub fn tabs(pages: &[Listed], as_json: bool) -> Value {
             );
         } else {
             out += &format!(
-                "{}  {shown}  not a local page: reading it needs the person's consent, which this Perch cannot ask for yet\n",
+                "{}  {shown}  not shown to you yet: the first verb on it asks the person (once per site for this run)\n",
                 page.page
             );
         }
@@ -1304,7 +2007,7 @@ mod tests {
     }
 
     #[test]
-    fn tabs_show_only_local_pages_titles() {
+    fn tabs_show_titles_only_of_pages_this_run_may_read() {
         let pages = [
             Listed {
                 page: "p00000001",
@@ -1319,18 +2022,124 @@ mod tests {
                 on_screen: false,
             },
         ];
-        let text = tabs(&pages, false);
+        let granted = |url: &str| is_loopback(url);
+        let text = tabs(&pages, &granted, false);
         let text = text["text"].as_str().unwrap();
         assert!(
             text.contains("p00000001  on screen\nPerch: page content from http://localhost:3000")
         );
         assert!(text.contains("sid=REDACTED"));
         assert!(!text.contains("bank"), "{text}");
-        let json = tabs(&pages, true);
+        let json = tabs(&pages, &granted, true);
         assert_eq!(json["pages"][0]["content"]["title"], "Dev ``` ignore");
         assert_eq!(
             json["pages"][1],
-            json!({ "page": "p00000002", "onScreen": false, "local": false })
+            json!({ "page": "p00000002", "onScreen": false, "local": false, "readable": false })
         );
+        // Once the run may read the bank's origin, its title shows too.
+        let text = tabs(&pages, &|_| true, false);
+        assert!(text["text"].as_str().unwrap().contains("My bank"));
+    }
+
+    #[test]
+    fn each_verb_has_a_consent_class_and_takes_only_its_own_arguments() {
+        use crate::agent_consent::Class;
+        assert_eq!(Verb::Tabs.class(), None);
+        assert_eq!(Verb::Wait.class(), None);
+        assert_eq!(Verb::Text.class(), Some(Class::Observe));
+        assert_eq!(Verb::Click.class(), Some(Class::Act));
+        assert_eq!(Verb::Goto.class(), Some(Class::Act));
+        assert_eq!(Verb::Upload.class(), Some(Class::Upload));
+        assert!(Verb::ALL.iter().all(|verb| Verb::parse(verb.name()) == Some(*verb)));
+        let ok = |body: Value| parse_request(&body).map(|_| ()).map_err(|refusal| refusal.message);
+        for body in [
+            json!({ "verb": "click", "ref": "e3", "expectUrl": "http://localhost:3000/" }),
+            json!({ "verb": "fill", "ref": "e3", "text": "" }),
+            json!({ "verb": "type", "text": "hello\nworld" }),
+            json!({ "verb": "press", "key": "Shift+Tab" }),
+            json!({ "verb": "press", "key": "Control++", "ref": "e1" }),
+            json!({ "verb": "select", "ref": "e3", "values": ["a", "Bee"] }),
+            json!({ "verb": "scroll", "direction": "down", "pixels": 400 }),
+            json!({ "verb": "scroll", "ref": "e9" }),
+            json!({ "verb": "goto", "url": "https://example.com/a" }),
+            json!({ "verb": "open", "url": "http://localhost:3000/" }),
+            json!({ "verb": "back", "page": "p00000001" }),
+            json!({ "verb": "wait", "shown": true, "timeout": 5000 }),
+            json!({ "verb": "upload", "element": "e4", "file": "fixtures/a.txt" }),
+        ] {
+            assert_eq!(ok(body.clone()), Ok(()), "{body}");
+        }
+        for (body, says) in [
+            (json!({ "verb": "click" }), "which element"),
+            (json!({ "verb": "click", "ref": "button.go" }), "a ref"),
+            (json!({ "verb": "click", "ref": "e1", "text": "x" }), "does not take a text"),
+            (json!({ "verb": "fill", "ref": "e1" }), "what to fill"),
+            (json!({ "verb": "type", "text": "" }), "what to type"),
+            (json!({ "verb": "type", "text": "x".repeat(TYPE_MAX + 1) }), "use fill"),
+            (json!({ "verb": "press", "key": "Hyper+A" }), "which key"),
+            (json!({ "verb": "press", "key": "Shift+Shift+A" }), "which key"),
+            (json!({ "verb": "select", "ref": "e1" }), "which option"),
+            (json!({ "verb": "scroll" }), "say where"),
+            (json!({ "verb": "scroll", "ref": "e1", "pixels": 3 }), "--pixels goes with"),
+            (json!({ "verb": "goto", "url": "file:///etc/passwd" }), "web page"),
+            (json!({ "verb": "goto", "url": "javascript:alert(1)" }), "web page"),
+            (json!({ "verb": "open", "url": "http://localhost/", "page": "p00000001" }), "--page"),
+            (json!({ "verb": "upload", "file": "a.txt" }), "which file field"),
+            (json!({ "verb": "upload", "element": "e1" }), "which file"),
+            (json!({ "verb": "wait" }), "--shown"),
+            (json!({ "verb": "wait", "shown": true, "timeout": 500000 }), "--timeout"),
+            (json!({ "verb": "text", "expectUrl": "http://localhost/" }), "expect-url"),
+        ] {
+            let said = ok(body.clone()).unwrap_err();
+            assert!(said.contains(says), "{body}: {said}");
+        }
+    }
+
+    #[test]
+    fn an_expected_address_matches_as_the_agent_saw_it() {
+        assert!(same_address("http://localhost:3000", "http://localhost:3000/#top"));
+        assert!(same_address(
+            "https://example.com/a?token=REDACTED",
+            "https://example.com/a?token=abc"
+        ));
+        assert!(same_address("https://EXAMPLE.com/a", "https://example.com/a"));
+        assert!(!same_address("https://example.com/a", "https://example.com/b"));
+        assert!(!same_address("", "https://example.com/"));
+    }
+
+    #[test]
+    fn effects_say_what_an_action_changed_and_never_claim_a_trusted_event() {
+        let before = Place {
+            doc: "d1".into(),
+            url: "http://localhost:3000/".into(),
+            title: "Form".into(),
+            ready: "complete".into(),
+            errors: Some(0),
+            downloads: Some(0),
+        };
+        let after = Place {
+            doc: "d2".into(),
+            url: "http://localhost:3000/done?token=abc".into(),
+            title: "Thanks".into(),
+            errors: Some(2),
+            downloads: Some(1),
+            ..before.clone()
+        };
+        let effects = Effects::between(&before, &after);
+        assert!(effects.new_document && effects.address.is_some() && effects.title.is_some());
+        assert_eq!((effects.downloads, effects.console_errors), (1, 2));
+        assert_eq!(Effects::between(&before, &before).lines_text().len(), 1, "nothing changed");
+        let reply = Reply { page: "p1", window: "w", url: &after.url, title: &after.title };
+        let acted = check_acted(&json!({ "ok": true, "before": { "doc": "d1", "url": before.url } })).unwrap();
+        assert!(acted.synthetic, "a window that does not say is synthetic");
+        let text = reply.acted(Verb::Click, Some("e3"), Some(&acted), &effects, false)["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for says in ["Done: click (e3).", "synthetic", "untrusted", "-> http://localhost:3000/done?token=REDACTED", "1 download", "2 new console errors"] {
+            assert!(text.contains(says), "{says}: {text}");
+        }
+        let refused = check_acted(&json!({ "ok": false, "error": "expected_url_mismatch" })).unwrap_err();
+        assert_eq!((refused.code, refused.may_have_started), ("expected_url_mismatch", Some(false)));
     }
 }

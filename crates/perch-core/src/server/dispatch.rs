@@ -385,6 +385,13 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             value,
             error,
         } => super::browser_agent::handle_result(state, request_id, ok, value, error),
+        ClientMessage::AgentConsentWatch {} => super::agent_consent::handle_watch(state),
+        ClientMessage::AgentConsentAnswer { request_id, answer } => {
+            super::agent_consent::handle_answer(state, request_id, answer)
+        }
+        ClientMessage::AgentConsentRevoke { session_id } => {
+            super::agent_consent::handle_revoke(state, session_id)
+        }
         ClientMessage::ModsSet {
             request_id,
             id,

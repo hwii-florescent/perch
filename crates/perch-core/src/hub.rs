@@ -1707,6 +1707,10 @@ impl HubManager {
             | ServerMessage::BotsChanged { .. }
             | ServerMessage::BrowserCommand { .. }
             | ServerMessage::BrowserActivity { .. }
+            | ServerMessage::BrowserAgentOpen { .. }
+            | ServerMessage::AgentConsentRequest { .. }
+            | ServerMessage::AgentConsentClosed { .. }
+            | ServerMessage::AgentConsentGrants { .. }
             | ServerMessage::StorageState { .. }
             | ServerMessage::FsError { .. } => {
                 // Settings/pairing/attention remain host-private. Workspace

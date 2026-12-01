@@ -86,6 +86,7 @@ mod agents;
 mod attention;
 mod bot_engine;
 mod bots;
+mod agent_consent;
 mod browser_agent;
 mod browser_history;
 mod browser_suggest;
@@ -317,6 +318,8 @@ struct AppState {
     /// The browser pages each window reports and the agent commands waiting on a window
     /// (`browser_agent::Registry`, capability `browser.agent.v1`).
     browser_agent: Arc<browser_agent::Registry>,
+    /// The person's consent to agents' browser verbs (`agent.consent.v1`), shared with computer use.
+    consent: Arc<agent_consent::Consent>,
     /// Local session ids that finished a turn while unviewed (herdr's `done`
     /// state). Cleared the moment any connection views the session again.
     unseen_sessions: Arc<Mutex<HashSet<String>>>,
@@ -653,6 +656,7 @@ pub async fn run(
         session_viewers: Arc::new(Mutex::new(HashMap::new())),
         mod_diagnostics: Arc::new(Mutex::new(mods::ModDiagnostics::default())),
         browser_agent: Arc::new(browser_agent::Registry::default()),
+        consent: Arc::new(agent_consent::Consent::default()),
         unseen_sessions: Arc::new(Mutex::new(HashSet::new())),
         blocked_sessions: Arc::new(Mutex::new(HashSet::new())),
         stale_sessions: Arc::new(Mutex::new(HashSet::new())),
@@ -878,6 +882,7 @@ pub async fn run(
     spawn_agent_hibernation_task(state.clone());
     spawn_filesystem_watch_task(state.clone());
     mods::spawn_watch(state.clone());
+    agent_consent::spawn_sweep(state.clone());
 
     let phone_saved = options.phone_access_port.is_some() || state.settings.get().phone_access;
     {
@@ -2436,6 +2441,8 @@ struct ConnState {
     /// This connection reported its browser pages (`browser.pages`), so it is sent `browser.activity`;
     /// an older client never did and is sent nothing new (capability `browser.agent.v1`).
     browser_subscribed: Arc<std::sync::atomic::AtomicBool>,
+    /// This connection shows consent cards (`agent.consent.watch`), so it is sent `agent.consent.*`.
+    consent_subscribed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2455,7 +2462,9 @@ impl Drop for ConnCountGuard {
 fn held_back(msg: &ServerMessage, bots_subscribed: bool, browser_subscribed: bool) -> bool {
     match msg {
         ServerMessage::BotsChanged {} => !bots_subscribed,
-        ServerMessage::BrowserActivity { .. } => !browser_subscribed,
+        ServerMessage::BrowserActivity { .. } | ServerMessage::BrowserAgentOpen { .. } => {
+            !browser_subscribed
+        }
         _ => false,
     }
 }
@@ -2628,6 +2637,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         run_asks: Mutex::new(Default::default()),
         bots_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         browser_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        consent_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     // Subscribed before the snapshots below are read: a change made between the
@@ -2790,6 +2800,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     let hub_out_tx = state.out_tx.clone();
     let hub_bots = state.bots_subscribed.clone();
     let hub_browser = state.browser_subscribed.clone();
+    let hub_consent = state.consent_subscribed.clone();
     let hub_app = app.clone();
     let hub_conn_id = conn_id.clone();
     let hub_task = tokio::spawn(async move {
@@ -2818,6 +2829,10 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                             &msg,
                             hub_bots.load(std::sync::atomic::Ordering::Relaxed),
                             hub_browser.load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                        || agent_consent::held_back(
+                            &msg,
+                            hub_consent.load(std::sync::atomic::Ordering::Relaxed),
                         )
                     {
                         continue;
@@ -2901,6 +2916,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         .unwrap()
         .drop_viewer(&state.conn_id);
     browser_agent::forget(&state.app, &state.conn_id);
+    agent_consent::forget(&state);
     state
         .app
         .workspace_terminals
@@ -3009,6 +3025,7 @@ fn foundation_capabilities() -> Vec<String> {
         crate::browser_agent::CAPABILITY,
         // `perch browser console`, `network` and `pdf`, riding `browser.command`.
         crate::browser_agent::capture::CAPABILITY,
+        crate::agent_consent::CAPABILITY,
         "instructions.v1",
         "memory.v1",
         "memory.off.v1",

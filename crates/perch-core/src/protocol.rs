@@ -546,6 +546,31 @@ pub struct BrowserPageReport {
     pub engine: Option<String>,
 }
 
+/// What an agent's consent card or grant reaches (capability `agent.consent.v1`): `local_pages` (every loopback page of
+/// the run's workspace), `origin` (one site's pages of the workspace), or `upload` (one file of the workspace into a
+/// page of `origin`, asked every time). Computer use adds its own kinds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentTarget {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+/// One live grant of one agent run (`agent.consent.grants`): it ends with the run, or on Stop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentGrant {
+    pub session_id: String,
+    pub agent: String,
+    pub workspace_id: String,
+    pub target: ConsentTarget,
+    /// When the person allowed it, in milliseconds since the epoch.
+    pub since: u64,
+}
+
 /// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
 /// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1878,6 +1903,25 @@ pub enum ClientMessage {
         value: Option<serde_json::Value>,
         #[serde(default)]
         error: Option<String>,
+    },
+
+    /// This viewer shows agents' consent cards and bars (capability `agent.consent.v1`: a client sends it only to a
+    /// core that advertises it). The core answers with every waiting `agent.consent.request` and the
+    /// `agent.consent.grants`, and from then on sends this connection the consent family. A phone's is ignored.
+    #[serde(rename = "agent.consent.watch")]
+    AgentConsentWatch {},
+
+    /// The person's answer to a consent card: `allow` or `not_now`. The first answer from a watching viewer wins;
+    /// a later one, or one for a card that has closed, does nothing.
+    #[serde(rename = "agent.consent.answer", rename_all = "camelCase")]
+    AgentConsentAnswer { request_id: String, answer: String },
+
+    /// Stop on an agent bar: every grant of `sessionId`'s run ends at once and its waiting cards close (no id: every
+    /// run's).
+    #[serde(rename = "agent.consent.revoke", rename_all = "camelCase")]
+    AgentConsentRevoke {
+        #[serde(default)]
+        session_id: Option<String>,
     },
 
     /// The index of a Project's memory files on this core (capability `memory.v1`). Answered
@@ -3590,6 +3634,43 @@ pub enum ServerMessage {
         summary: String,
         at: u64,
     },
+
+    /// An agent's `perch browser open` made browser tab `key` in its workspace (capability `browser.agent.v1`, only to
+    /// connections that sent `browser.pages`, before the tab reaches the shared tabs): the window starts it at `url`, in
+    /// a WebKit data store that keeps nothing and shares nothing with the person's logins.
+    #[serde(rename = "browser.agent.open", rename_all = "camelCase")]
+    BrowserAgentOpen {
+        key: String,
+        workspace_id: String,
+        session_id: String,
+        url: String,
+    },
+
+    /// A card asking the person to let an agent go on (capability `agent.consent.v1`, only to viewers that sent
+    /// `agent.consent.watch`). The core wrote its words; a viewer draws them as they are, with `allowLabel` and Not now,
+    /// and answers `agent.consent.answer` once. It closes by `agent.consent.closed`, at `expiresAt` at the latest.
+    #[serde(rename = "agent.consent.request", rename_all = "camelCase")]
+    AgentConsentRequest {
+        request_id: String,
+        session_id: String,
+        agent: String,
+        workspace_id: String,
+        target: ConsentTarget,
+        /// `observe`, `act` or `upload`.
+        class: String,
+        title: String,
+        detail: String,
+        allow_label: String,
+        expires_at: u64,
+    },
+
+    /// A card closed everywhere: `allowed`, `not_now`, `not_answered` or `stopped`.
+    #[serde(rename = "agent.consent.closed", rename_all = "camelCase")]
+    AgentConsentClosed { request_id: String, outcome: String },
+
+    /// Every live grant, whole on every change: what the agent bars show (with Stop).
+    #[serde(rename = "agent.consent.grants", rename_all = "camelCase")]
+    AgentConsentGrants { grants: Vec<ConsentGrant> },
 
     /// Reply to `browser.history.search`, best match first.
     #[serde(rename = "browser.history.result", rename_all = "camelCase")]

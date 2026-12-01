@@ -1,4 +1,5 @@
 pub mod agent_catalog;
+pub mod agent_consent;
 pub mod agent_fleet;
 pub mod agent_identity;
 pub mod agent_mail;
