@@ -4272,7 +4272,7 @@ mod boot_smoke_tests {
         let marker = root.join("ran");
         let touch = format!("#!/bin/sh\necho \"$0\" >> '{}'\n", marker.display());
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::source_control::git_command()
                 .current_dir(&project)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)

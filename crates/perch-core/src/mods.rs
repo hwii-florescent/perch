@@ -1070,7 +1070,7 @@ fn install_from_url(
     let repo = url.trim_start_matches("https://");
     let work = std::env::temp_dir().join(format!("perch-install-{}", uuid::Uuid::new_v4()));
     let result = (|| {
-        let mut clone = std::process::Command::new("git");
+        let mut clone = crate::source_control::git_command();
         clone.args(["clone", "--depth", "1", "--quiet"]);
         if let Some(branch) = branch {
             clone.args(["--branch", branch]);
@@ -1085,7 +1085,7 @@ fn install_from_url(
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
-        let commit = std::process::Command::new("git")
+        let commit = crate::source_control::git_command()
             .arg("-C")
             .arg(&work)
             .args(["rev-parse", "HEAD"])
@@ -1868,7 +1868,7 @@ mod tests {
     #[test]
     fn install_clones_a_real_repo_and_takes_one_folder_of_it() {
         let git = |dir: &Path, args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::source_control::git_command()
                 .current_dir(dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
@@ -1902,7 +1902,7 @@ mod tests {
         let done = install_from_url(&all.0, url, None, &[]).unwrap();
         assert_eq!(done.mods, vec!["clock"]);
         // The git source is recorded with the commit it held.
-        let head = std::process::Command::new("git")
+        let head = crate::source_control::git_command()
             .current_dir(&repo)
             .args(["rev-parse", "HEAD"])
             .output()

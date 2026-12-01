@@ -195,7 +195,7 @@ fn is_not_working_tree_error(message: &str) -> bool {
 /// decides to prompt gets EOF instead of hanging (perch's counterpart to
 /// herdr's `noninteractive_process::command`).
 async fn run_git(args: &[&str], timeout: Duration) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::from(crate::source_control::git_command());
     // As `GitService`: a repository's own `core.fsmonitor` must not run because Perch listed its
     // worktrees, and a status refresh must not write the index (that runs `post-index-change`).
     cmd.args(["-c", "core.fsmonitor=false"])
@@ -658,11 +658,20 @@ pub async fn prepare_create(req: &CreateRequest) -> Result<CreatePlan, WorktreeO
     let mut reuse = false;
     if target_existed {
         let listing = list(&primary).await.map_err(WorktreeOpError::plain)?;
-        reuse = listing.worktrees.iter().any(|entry| {
-            !entry.is_primary
-                && canonical_or_original(Path::new(&entry.path)) == canonical_or_original(&target)
-                && entry.branch.as_deref() == Some(branch.as_str())
+        let taken = listing.worktrees.iter().find(|entry| {
+            canonical_or_original(Path::new(&entry.path)) == canonical_or_original(&target)
         });
+        reuse = taken.is_some_and(|entry| {
+            !entry.is_primary && entry.branch.as_deref() == Some(branch.as_str())
+        });
+        // Another checkout already there is refused here: git would refuse the add, and the cleanup after a failed
+        // create removes the checkout registered at its path.
+        if taken.is_some() && !reuse {
+            return Err(WorktreeOpError::plain(format!(
+                "{} is already a checkout of this repository",
+                target.display()
+            )));
+        }
     }
     let branch_existed = local_branch_exists(&primary, &branch).await;
     // A derived name is new by construction; only an explicit branch can be
@@ -951,6 +960,14 @@ pub async fn discard_create(plan: &CreatePlan) {
             tracing::warn!(target = %plan.target, %err, "discard: worktree remove failed");
         }
     }
+    // A cancel inside git's own setup leaves this create's entry locked "initializing" with no `.git` in the
+    // checkout yet: `remove` above refuses it and `prune` below skips a locked entry. Unlocked, it is pruned
+    // with the rest, whether or not the folder was there before. Not locked: git refuses, which is fine.
+    let _ = run_git(
+        &["-C", &plan.primary, "worktree", "unlock", &plan.target],
+        GIT_QUICK_TIMEOUT,
+    )
+    .await;
     if !plan.target_existed && target.exists() {
         if let Err(err) = tokio::fs::remove_dir_all(target).await {
             tracing::warn!(target = %plan.target, %err, "discard: could not delete checkout");
@@ -1225,7 +1242,7 @@ fn copy_tree(from: &Path, to: &Path, stop: &std::sync::atomic::AtomicBool) -> st
 /// Append `/<path>` for each link to `<common-dir>/info/exclude` unless an
 /// identical line is already there.
 fn exclude_links(primary: &str, links: &[String]) -> Result<(), String> {
-    let out = std::process::Command::new("git")
+    let out = crate::source_control::git_command()
         .args([
             "-C",
             primary,
@@ -1644,7 +1661,7 @@ prunable stale
     }
 
     fn git(cwd: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::source_control::git_command()
             .current_dir(cwd)
             .args(args)
             .output()
@@ -1697,7 +1714,7 @@ prunable stale
     }
 
     fn branch_exists(repo: &Path, branch: &str) -> bool {
-        std::process::Command::new("git")
+        crate::source_control::git_command()
             .current_dir(repo)
             .args([
                 "show-ref",
@@ -1778,6 +1795,42 @@ prunable stale
         assert!(!target.exists());
         assert!(!branch_exists(&repo, "slow"));
         assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn discard_prunes_a_half_made_entry_in_a_folder_that_was_there() {
+        let (root, repo) = repo("half");
+        let target = root.join("empty");
+        std::fs::create_dir_all(&target).unwrap();
+        let plan = prepare_create(&req(&repo, "half", true, &target))
+            .await
+            .unwrap();
+        assert!(plan.target_existed);
+        // What a cancel inside git's setup leaves: the entry registered and locked, the checkout without its `.git`.
+        git(
+            &repo,
+            &["worktree", "add", "--lock", "-b", &plan.branch, s(&target)],
+        );
+        std::fs::remove_file(target.join(".git")).unwrap();
+        discard_create(&plan).await;
+        assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
+        assert!(target.exists(), "the folder that was there stays");
+        assert!(!branch_exists(&repo, &plan.branch));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_create_at_another_checkout_is_refused_before_it_can_be_cleaned_up() {
+        let (root, repo) = repo("taken");
+        let target = root.join("other");
+        git(&repo, &["worktree", "add", "-q", "-b", "other", s(&target)]);
+        std::fs::write(target.join("work"), "unsaved").unwrap();
+        assert!(prepare_create(&req(&repo, "mine", true, &target))
+            .await
+            .is_err());
+        assert!(target.join("work").exists());
+        assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains(s(&target)));
         std::fs::remove_dir_all(root).unwrap();
     }
 
