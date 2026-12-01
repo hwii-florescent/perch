@@ -461,14 +461,11 @@ function MarkdownSlot({ text, refs = "", outer, after }) {
 /** A Mermaid diagram or a display formula of an assistant message, as the web's `ChatDiagram` draws it: the window's
  * `chat-diagram` engine fetches the core's path-only picture for the theme's side (`diagram?lang=&theme=&source=`),
  * decodes it off the script, fits it to the message's width and draws a source the core refuses as its code. The key
- * names the source (its length and a hash), so a re-render hands over nothing new and windows share the picture. */
+ * is the language and the source itself (no hash two sources could share), so a re-render hands over nothing new and
+ * windows share the picture. */
 const diagramSlots = new Map(); // key -> how many ChatDiagrams of this window show it
 function ChatDiagram({ lang, source }) {
-  const key = useMemo(() => {
-    let hash = 0x811c9dc5; // FNV-1a
-    for (let i = 0; i < source.length; i++) hash = Math.imul(hash ^ source.charCodeAt(i), 0x01000193) >>> 0;
-    return `${lang}:${source.length}:${hash.toString(16)}`;
-  }, [lang, source]);
+  const key = `${lang}:${source}`;
   useLayoutEffect(() => { host().diagrams?.show(key, lang, source); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // The same block twice in this window is one key: the engine lets it go when the last of them goes.

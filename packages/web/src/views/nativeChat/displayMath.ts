@@ -33,20 +33,19 @@ const closes = (fence: { char: string; length: number }, line: { char: string; l
   line.char === fence.char && line.length >= fence.length && !line.info.trim();
 /** Whether `line`, a fence line, opens one: a backtick fence's info string has no backtick. */
 const opens = (line: { char: string; info: string }) => !(line.char === "`" && line.info.includes("`"));
-/** One line `$$x$$`. */
-const ONE_LINE = /^\$\$(.*\S.*)\$\$\s*$/;
+/** Whether `line`, trailing spaces aside, ends with `$$` (no regex: a long unclosed line costs one pass). */
+const endsWithDollars = (line: string) => line.trimEnd().endsWith("$$");
 
 /** `text` with each display math block rewritten as a `math` fence; a text with none comes back unchanged. */
 export function fenceDisplayMath(text: string): string {
   if (!text.includes("$$")) return text;
   const lines = text.split(/\r?\n/);
-  // Where a block opened above each line would end: the first line from it on that is blank or ends with `$$`. Found in
-  // one pass, so a message of unclosed openers costs no rescans.
-  const ends = /\$\$\s*$/;
+  // Where a block opened above each line would end: the first line from it on that is blank, a fence or ends with `$$`
+  // (only the last closes it). Found in one pass, so a message of unclosed openers costs no rescans.
   const stop: number[] = new Array<number>(lines.length + 1).fill(lines.length);
   for (let j = lines.length - 1; j >= 0; j--) {
     const line = lines[j] ?? "";
-    stop[j] = !line.trim() || ends.test(line) ? j : (stop[j + 1] ?? lines.length);
+    stop[j] = !line.trim() || fenceOf(line) || endsWithDollars(line) ? j : (stop[j + 1] ?? lines.length);
   }
   const out: string[] = [];
   let fence: { char: string; length: number } | null = null;
@@ -68,16 +67,16 @@ export function fenceDisplayMath(text: string): string {
       out.push(line);
       continue;
     }
-    const single = ONE_LINE.exec(line);
+    const trimmed = line.trimEnd();
     let body: string[] | null = null;
     let end = i;
-    if (single?.[1] !== undefined && !single[1].includes("$$")) body = [single[1].trim()];
+    if (trimmed.length >= 4 && trimmed.endsWith("$$") && !trimmed.slice(2, -2).includes("$$")) body = [trimmed.slice(2, -2).trim()];
     else if (!line.slice(2).includes("$$")) {
-      // Opened here: closed by the next line that ends with `$$`, before any blank line.
+      // Opened here: closed by the next line that ends with `$$`, before any blank line or fence.
       const j = stop[i + 1] ?? lines.length;
       const closing = lines[j] ?? "";
-      const last = closing.replace(ends, "");
-      if (closing.trim() && !last.includes("$$")) {
+      const last = closing.trimEnd().slice(0, -2);
+      if (closing.trim() && !fenceOf(closing) && !last.includes("$$")) {
         body = [line.slice(2), ...lines.slice(i + 1, j), last].filter((part, k, all) => part.trim() || (k > 0 && k < all.length - 1));
         end = j;
       }
@@ -97,28 +96,15 @@ export function fenceDisplayMath(text: string): string {
 }
 
 /**
- * The `lang\ntext` of each closed `mermaid` or `math` fence of `text`, its lines de-indented as `marked` gives its
- * code. The web draws a code segment as a diagram only when its fence closed, as the native chat does: a fence left
- * open, or one `repairMarkdown` shut for display while the message streams, stays code.
+ * Whether a code block's source as `marked` read it (a token's `raw`, from its opening line) ends with the line that
+ * closes its fence; indented code, which has no fence, counts as closed. The web draws a code segment as a diagram
+ * only when its fence closed in the message as written, as the native chat does: one left open, or shut by
+ * `repairMarkdown` for display while the message streams, stays code.
  */
-export function closedDiagrams(text: string): Set<string> {
-  const found = new Set<string>();
-  const lines = text.split(/\r?\n/);
-  let open: (NonNullable<ReturnType<typeof fenceOf>> & { at: number }) | null = null;
-  for (let i = 0; i < lines.length; i++) {
-    const m = fenceOf(lines[i] ?? "");
-    if (!m) continue;
-    if (!open) {
-      if (opens(m)) open = { ...m, at: i };
-      continue;
-    }
-    if (!closes(open, m)) continue;
-    const lang = open.info.trim().split(/\s+/)[0] ?? "";
-    if (isDiagramLang(lang)) {
-      const lead = new RegExp(`^ {0,${open.indent}}`);
-      found.add(`${lang}\n${lines.slice(open.at + 1, i).map((line) => line.replace(lead, "")).join("\n")}`);
-    }
-    open = null;
-  }
-  return found;
+export function fenceClosed(raw: string): boolean {
+  const lines = raw.trimEnd().split(/\r?\n/);
+  const open = fenceOf(lines[0] ?? "");
+  if (!open) return true;
+  const last = lines.length > 1 ? fenceOf(lines[lines.length - 1] ?? "") : null;
+  return last !== null && closes(open, last);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FsLink } from "@perch/shared";
-import { splitMarkdown } from "../../markdown";
+import { codeClosed, splitMarkdown } from "../../markdown";
 import { clickLinkOnKey, focusableLink, localDocumentLink, openLocalFileLink, openTerminalLink, tauriInvoke, webUrl } from "../../links";
 import { usePerchStore } from "../../store";
 import { workspaceRecord } from "../../terminalScope";
@@ -11,7 +11,7 @@ import { SafeHtml } from "./SafeHtml";
 import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "./UiBlocksView";
 import { MAX_UI_FENCES, parseUi } from "./uiBlocks";
 import { ChatDiagram } from "./ChatDiagram";
-import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, closedDiagrams, fenceDisplayMath, isDiagramLang } from "./displayMath";
+import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, fenceDisplayMath, isDiagramLang } from "./displayMath";
 import { anchorTarget, couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
 import { openFileLink } from "./openFileLink";
 
@@ -34,8 +34,9 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
   const diagrams = usePerchStore((state) => !!state.serverInfo?.capabilities?.includes(DIAGRAMS_CAPABILITY));
   const source = useMemo(() => (diagrams ? fenceDisplayMath(text) : text), [diagrams, text]);
   const segments = useMemo(() => splitMarkdown(source, streaming), [source, streaming]);
-  // Only a closed fence is drawn: one still open (streaming, or left so) stays code until it closes, as natively.
-  const closed = useMemo(() => (diagrams ? closedDiagrams(source) : null), [diagrams, source]);
+  // Only a closed fence is drawn: one still open (streaming, or left so) stays code until it closes, as natively. Read
+  // from the message as written, as `splitMarkdown` reads a streaming one with its last fence shut for display.
+  const closed = useMemo(() => (diagrams && /mermaid|math/.test(source) ? codeClosed(source) : []), [diagrams, source]);
   const html = useMemo(() => segments.map((segment) => (segment.kind === "html" ? segment.html : "")).join(""), [segments]);
   const body = useRef<HTMLDivElement>(null);
   const { workspaceId, hostId } = fileLinks ?? {};
@@ -90,11 +91,13 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
   let budget = MAX_UI_ELEMENTS;
   let fences = 0;
   let drawn = 0;
+  let code = -1; // the code segment's place among the message's code blocks
   return <>
     <div ref={body} onClick={open} onAuxClick={aux} onKeyDown={clickLinkOnKey} className="message__markdown whitespace-normal" data-testid="chat-markdown">
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
-        if (isDiagramLang(segment.lang) && closed?.has(`${segment.lang}\n${segment.text}`) && drawn < MAX_DIAGRAMS) {
+        code += 1;
+        if (isDiagramLang(segment.lang) && closed[code] && drawn < MAX_DIAGRAMS) {
           drawn += 1;
           return <ChatDiagram key={index} lang={segment.lang} source={segment.text} />;
         }

@@ -72,6 +72,10 @@ it("draws only a closed fence: one left open in a finished message is code, and 
   // The open fence after a paragraph line is text to marked, so the closed diagram before it is the last code.
   act(() => root.render(<ChatMarkdown text={message + "\nThen\n```mermaid\nflowchart TD"} />));
   expect(sources().map((q) => q.get("lang"))).toEqual(["mermaid", "math"]);
+  // The same diagram again, left open: the closed copy draws, the open one stays code.
+  act(() => root.render(<ChatMarkdown text={"```mermaid\n" + flowchart + "\n```\n\n```mermaid\n" + flowchart} />));
+  expect(host.querySelectorAll("img")).toHaveLength(1);
+  expect(host.querySelector("pre")?.textContent).toContain("A --> B");
 });
 
 it("draws at most twenty blocks of one message", () => {

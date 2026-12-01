@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { marked } from "marked";
 import { uiSegments } from "../markdown.mjs";
-import { closedDiagrams, fenceDisplayMath, isDiagramLang } from "../../../../../packages/web/src/views/nativeChat/displayMath.ts";
+import { fenceClosed, fenceDisplayMath, isDiagramLang } from "../../../../../packages/web/src/views/nativeChat/displayMath.ts";
 import { querySelectorAll } from "../selector.mjs";
 import { loadSidebar, stubHostModules, tree } from "./support.mjs";
 
@@ -304,15 +304,11 @@ const mermaid = "```mermaid\nflowchart LR\n  A --> B\n```";
 const diagramsOf = (segments) => segments.filter((s) => s.kind === "diagram").map((s) => [s.lang, s.source]);
 /** The diagrams the web's `ChatMarkdown` draws: the top-level `mermaid` and `math` code `marked` finds after the same
  * display math rewrite whose fence closed, at most twenty. */
-const webDiagrams = (text) => {
-  const source = fenceDisplayMath(text);
-  const closed = closedDiagrams(source);
-  return marked.lexer(source)
-    .filter((t) => t.type === "code")
-    .map((t) => [(t.lang ?? "").trim().split(/\s+/)[0], t.text])
-    .filter(([lang, code]) => isDiagramLang(lang) && closed.has(`${lang}\n${code}`))
-    .slice(0, 20);
-};
+const webDiagrams = (text) => marked.lexer(fenceDisplayMath(text))
+  .filter((t) => t.type === "code" && fenceClosed(t.raw))
+  .map((t) => [(t.lang ?? "").trim().split(/\s+/)[0], t.text])
+  .filter(([lang]) => isDiagramLang(lang))
+  .slice(0, 20);
 
 test("a Mermaid fence and display math are lifted only when the core draws them", () => {
   const text = `Intro.\n\n${mermaid}\n\nThe formula:\n$$\nx^2\n$$\nDone.`;
@@ -391,6 +387,15 @@ test("the native Markdown draws a diagram as a chat-diagram engine slot when the
     handle.unmount();
   }
   assert.deepEqual(released.filter(([kind]) => kind === "chat-diagram").map(([, key]) => key).sort(), [...keys].sort());
+  // Two formulas of the same length whose 32-bit FNV-1a hashes collide are two keys: the key is the source itself.
+  diagrams.clear();
+  const pair = runtime.mount(perch, () => h(runtime.sdk.Markdown, { text: "$$x_{0316999075}$$\n\n$$x_{0884910328}$$" }), { container: { width: 700, height: 800 } });
+  try {
+    const shownPair = [...pair.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]')].map((s) => diagrams.get(s.getAttribute("data-perch-key")));
+    assert.deepEqual(shownPair, [["math", "x_{0316999075}"], ["math", "x_{0884910328}"]]);
+  } finally {
+    pair.unmount();
+  }
   // The same formula twice in a window is one key: removing one copy keeps it for the other; the last lets it go.
   released.length = 0;
   let setText = null;

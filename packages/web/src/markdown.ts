@@ -11,6 +11,7 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { repairMarkdown } from "./markdownRepair";
+import { fenceClosed } from "./views/nativeChat/displayMath";
 
 /** The chat sanitizer's config, also applied again where the HTML is inserted (`SafeHtml`): DOMPurify's defaults (no
  * scripts, handlers or unsafe URLs) plus no forms or controls, whose submit would navigate the app away, and nothing that
@@ -114,6 +115,12 @@ export function splitMarkdown(text: string, streaming: boolean): Segment[] {
   }
   flush();
   return out;
+}
+
+/** Whether each top-level code block of `text`, in order (the code segments `splitMarkdown(text, false)` gives), was
+ * closed as written (`fenceClosed`): a chat draws a diagram only from a closed fence. */
+export function codeClosed(text: string): boolean[] {
+  return marked.lexer(text).flatMap((token) => (token.type === "code" ? [fenceClosed(token.raw)] : []));
 }
 
 /** The rendered preview of a file stays bounded: past this many characters only the head is rendered. */

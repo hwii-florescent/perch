@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DIAGRAMS, closedDiagrams, fenceDisplayMath, isDiagramLang } from "./displayMath";
+import { MAX_DIAGRAMS, fenceClosed, fenceDisplayMath, isDiagramLang } from "./displayMath";
 
 describe("fenceDisplayMath", () => {
   it("rewrites a display block, multi-line or on one line, as a math fence", () => {
@@ -41,18 +41,33 @@ describe("fenceDisplayMath", () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 
-  it("picks a fence no line of the formula can close", () => {
-    expect(fenceDisplayMath("$$\n```\n$$")).toBe("````math\n```\n````");
+  it("reads a long unclosed line in one pass", () => {
+    const line = `$$${"a ".repeat(20_000)}`;
+    const started = performance.now();
+    expect(fenceDisplayMath(line)).toBe(line);
+    expect(fenceDisplayMath(`${line}$$`)).toBe(`\`\`\`math\n${line.slice(2).trim()}\n\`\`\``);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 
-  it("knows the languages it draws, and which of a message's diagram fences closed", () => {
+  it("does not reach into a fenced example for a closing $$", () => {
+    const text = "$$ a\n```tex\nx $$\n```";
+    expect(fenceDisplayMath(text)).toBe(text);
+    expect(fenceDisplayMath("$$ a\n```tex $$\nb $$")).toBe("$$ a\n```tex $$\nb $$");
+  });
+
+  it("picks a fence no line of the formula can close", () => {
+    expect(fenceDisplayMath("$$\na ``` b\n$$")).toBe("````math\na ``` b\n````");
+  });
+
+  it("knows the languages it draws, and whether a code block's fence closed", () => {
     expect(["mermaid", "math", "perch-ui", "js", ""].map(isDiagramLang)).toEqual([true, true, false, false, false]);
     expect(MAX_DIAGRAMS).toBe(20);
-    // The closed diagram fences, de-indented as marked gives them; one left open is not among them.
-    expect([...closedDiagrams("```mermaid\nflowchart LR\n```\n  ```math\n  x\n   y\n  ```\n```js\na\n```\n```mermaid\nopen")]).toEqual([
-      "mermaid\nflowchart LR",
-      "math\nx\n y",
-    ]);
-    expect([...closedDiagrams("````mermaid\n```\n~~~\n````")]).toEqual(["mermaid\n```\n~~~"]);
+    // A code block as marked read it is closed when its last line closes its fence; indented code has none.
+    expect(fenceClosed("```mermaid\nflowchart LR\n```\n")).toBe(true);
+    expect(fenceClosed("  ```math\n  x\n  ```")).toBe(true);
+    expect(fenceClosed("````mermaid\n```\n~~~")).toBe(false);
+    expect(fenceClosed("```mermaid\nflowchart LR")).toBe(false);
+    expect(fenceClosed("```mermaid")).toBe(false);
+    expect(fenceClosed("    indented code\n")).toBe(true);
   });
 });
