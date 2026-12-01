@@ -66,7 +66,7 @@ reports what it changed.
 
 ## Validation
 
-- `cargo test -p perch-core browser_agent::consent`: the grant matrix, refusals, revoke, end of run, the 2 minute
+- `cargo test -p perch-core agent_consent`: the grant matrix, refusals, revoke, end of run, the 2 minute
   expiry, first answer wins, `no_window_to_ask`.
 - `cargo test -p perch-core browser_agent`: quiet window, `--expect-url` mismatch with `mayHaveStarted: false`,
   `open` reuse after the cap.
@@ -89,11 +89,16 @@ reports what it changed.
   origin, and for the current one unless the page is blank. Effects of an action that moved to an origin the run may
   not read name the origin only.
 - **Trusted input: not done.** The spike was not run; actions use DOM events and answer `synthetic: true`. The
-  WebKit probe measured that a script's `focus()` makes the page the window's first responder, so no action but
-  `focus` and Tab focuses an element, and the native window gives the keyboard back after an agent's action
+  WebKit probe measured that a script's `focus()` makes the page the window's first responder, so nothing calls it:
+  `focus` and Tab move an agent focus kept in the isolated world (with focus events), which `type` and `press` use.
+  A page's own script that focuses something in answer to an action is undone by the window
   (`Browsers::keep_keyboard_out`, within 3 s, unless the person used the page since).
-- **Keyboard reach** of the card and bar is the commands `agent.consent.allow`, `agent.consent.notNow` and
-  `agent.consent.stop`; the card is an alert and never takes focus.
+- **Navigations run in the page script**, so the `--expect-url` and origin checks and going elsewhere are one step.
+- **Older windows** (`browser.pages` without `acts`) are sent no action and no agent page (`window_too_old`, `no_window`).
+- **Keyboard reach** of the card and bar is the shortcuts `agent.consent.allow`, `agent.consent.notNow` and
+  `agent.consent.stop`, unbound by default; a mod's `run` refuses them, and the palette does not list them (it is a
+  screen a mod can clone). The native app has no Tab traversal. **Open for the owner:** default keys for them.
+- **`tabs` posts no activity:** it reads no page (titles only), and activity belongs to a page.
 - **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; mounting them and watching consent from the
   web and the Tauri app is phase 5.
 - **Deferred:** a `viewport` verb; the live haiku and luna runs need a shown window, so they go back to the owner.

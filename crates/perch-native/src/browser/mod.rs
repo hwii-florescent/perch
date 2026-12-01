@@ -675,11 +675,11 @@ impl Browsers {
         Ok(())
     }
 
-    /// An agent's command as the window runs it. An action (any verb that is not a read) within
-    /// `perch_core::browser_agent::QUIET` of the person's own input to the page is refused (`person_is_using_page`;
-    /// the core asks again). A navigation (`goto`, `back`, `forward`, `reload`) runs at once and is answered with
-    /// `Some`, after checking the address the core matched (`expectHref`) and the origin it has consent for; the rest
-    /// go to [`Browsers::command`] and are answered later.
+    /// An agent's command as the window runs it, through [`Browsers::command`] (answered when the page answers). An
+    /// action (any verb that is not a read) within `perch_core::browser_agent::QUIET` of the person's own input to the
+    /// page is refused (`person_is_using_page`; the core asks again). A navigation runs in the page's script too, so
+    /// its check of where the page is and going elsewhere are one step; `goto` must still name an address the window
+    /// would open itself.
     pub fn agent_command(
         &mut self,
         key: &str,
@@ -687,7 +687,7 @@ impl Browsers {
         verb: &str,
         script: Option<&str>,
         args: &Value,
-    ) -> Result<Option<Value>, &'static str> {
+    ) -> Result<(), &'static str> {
         let reads = matches!(
             verb,
             "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where"
@@ -701,45 +701,19 @@ impl Browsers {
             {
                 return Err("person_is_using_page");
             }
+            if verb == "goto"
+                && !args["url"]
+                    .as_str()
+                    .is_some_and(|url| navigable(url) && url != "about:blank")
+            {
+                return Err("bad_request");
+            }
             if !view.has_focus() {
                 self.keep_out
                     .insert(key.to_string(), std::time::Instant::now());
             }
         }
-        let action = match verb {
-            "back" => Some(Action::Back),
-            "forward" => Some(Action::Forward),
-            "reload" => Some(Action::Reload),
-            "goto" => None,
-            _ => return self.command(key, request, verb, script).map(|()| None),
-        };
-        let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
-        let bare = |url: &str| url.split('#').next().unwrap_or_default().to_string();
-        let now = page.meta.url.clone();
-        if args["expectHref"]
-            .as_str()
-            .is_some_and(|expected| bare(expected) != bare(&now))
-        {
-            return Err("expected_url_mismatch");
-        }
-        if args["origin"]
-            .as_str()
-            .is_some_and(|origin| now != origin && !now.starts_with(&format!("{origin}/")))
-        {
-            return Err("origin_changed");
-        }
-        let view = page.view.as_mut().ok_or("page_not_shown")?;
-        match action {
-            Some(action) => view.act(action),
-            None => {
-                let url = args["url"]
-                    .as_str()
-                    .filter(|url| navigable(url) && *url != "about:blank")
-                    .ok_or("bad_request")?;
-                view.navigate(url);
-            }
-        }
-        Ok(Some(serde_json::json!({ "ok": true })))
+        self.command(key, request, verb, script)
     }
 
     /// An agent's action may hand its page the window's keyboard (WebKit does when a script focuses an element, as
@@ -1162,52 +1136,34 @@ mod tests {
         // Reading never waits.
         assert_eq!(
             b.agent_command(key, "r3", "where", Some("s"), &none),
-            Ok(None)
+            Ok(())
         );
         calls.borrow_mut().input_at =
             Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
         assert_eq!(
             b.agent_command(key, "r4", "click", Some("s"), &none),
-            Ok(None)
+            Ok(())
         );
-        let at = |url: &str| serde_json::json!({ "url": url, "expectHref": "http://localhost:3000/#x", "origin": "http://localhost:3000" });
+        // A navigation runs in the page's script, which checks where the page is; the window takes only an address
+        // it would open itself.
+        let at = |url: &str| serde_json::json!({ "url": url });
         assert_eq!(
-            b.agent_command(key, "r5", "goto", None, &at("https://a.test/")),
-            Ok(Some(serde_json::json!({ "ok": true })))
+            b.agent_command(key, "r5", "goto", Some("s"), &at("https://a.test/")),
+            Ok(())
         );
         for url in ["file:///etc/passwd", "javascript:alert(1)", "about:blank"] {
             assert_eq!(
-                b.agent_command(key, "r6", "goto", None, &at(url)),
+                b.agent_command(key, "r6", "goto", Some("s"), &at(url)),
                 Err("bad_request")
             );
         }
-        assert_eq!(
-            b.agent_command(
-                key,
-                "r7",
-                "back",
-                None,
-                &serde_json::json!({ "expectHref": "http://localhost:3000/other" })
-            ),
-            Err("expected_url_mismatch")
-        );
-        assert_eq!(
-            b.agent_command(
-                key,
-                "r8",
-                "reload",
-                None,
-                &serde_json::json!({ "origin": "https://bank.test" })
-            ),
-            Err("origin_changed")
-        );
         let page = |what: &str| format!("{key} {what}");
         assert_eq!(
             take(&calls),
             [
                 page("evaluate r3"),
                 page("evaluate r4"),
-                page("go https://a.test/")
+                page("evaluate r5")
             ]
         );
         // The page took the keyboard during an agent's action: it is given back, unless the person used the page.
@@ -1216,7 +1172,7 @@ mod tests {
         assert_eq!(take(&calls), [page("release")]);
         assert_eq!(
             b.agent_command(key, "r9", "focus", Some("s"), &none),
-            Ok(None)
+            Ok(())
         );
         calls.borrow_mut().focused = Some(key.into());
         calls.borrow_mut().input_at = Some(std::time::Instant::now());

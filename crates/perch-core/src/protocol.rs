@@ -1889,6 +1889,10 @@ pub enum ClientMessage {
     BrowserPages {
         #[serde(default)]
         pages: Vec<BrowserPageReport>,
+        /// The window carries out agents' actions with their safeguards (the person's quiet, the keyboard kept out of
+        /// the page, agents' own pages). An older window only reads, and is sent no action.
+        #[serde(default)]
+        acts: bool,
     },
 
     /// The window's answer to `browser.command`: the page script's answer (`value`), or a refusal code
@@ -3670,7 +3674,10 @@ pub enum ServerMessage {
 
     /// Every live grant, whole on every change: what the agent bars show (with Stop).
     #[serde(rename = "agent.consent.grants", rename_all = "camelCase")]
-    AgentConsentGrants { grants: Vec<ConsentGrant> },
+    AgentConsentGrants {
+        #[serde(default)]
+        grants: Vec<ConsentGrant>,
+    },
 
     /// Reply to `browser.history.search`, best match first.
     #[serde(rename = "browser.history.result", rename_all = "camelCase")]

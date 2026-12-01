@@ -2462,9 +2462,7 @@ impl Drop for ConnCountGuard {
 fn held_back(msg: &ServerMessage, bots_subscribed: bool, browser_subscribed: bool) -> bool {
     match msg {
         ServerMessage::BotsChanged {} => !bots_subscribed,
-        ServerMessage::BrowserActivity { .. } | ServerMessage::BrowserAgentOpen { .. } => {
-            !browser_subscribed
-        }
+        ServerMessage::BrowserActivity { .. } => !browser_subscribed,
         _ => false,
     }
 }

@@ -1636,7 +1636,7 @@ impl Perch {
             push(id, title, Some(args));
         }
         for shortcut in all_shortcuts() {
-            if shortcut.scope != Scope::Leader {
+            if shortcut.scope != Scope::Leader && self.known(shortcut.id) {
                 push(shortcut.id, shortcut.title, None);
             }
         }
@@ -1657,6 +1657,10 @@ impl Perch {
     }
 
     fn known(&self, id: &str) -> bool {
+        // The person's answer to an agent: only their own keys and clicks give it, never a mod (DECISIONS 2026-11-30).
+        if id.starts_with("agent.consent.") {
+            return false;
+        }
         OWN.iter()
             .chain(&WINDOW_COMMANDS)
             .chain(&USAGE_COMMANDS)
@@ -4377,6 +4381,16 @@ mod tests {
             !perch.known("leader.navigator"),
             "a leader follow-up is a key, not a command"
         );
+        for id in [
+            "agent.consent.allow",
+            "agent.consent.notNow",
+            "agent.consent.stop",
+        ] {
+            assert!(
+                !perch.known(id) && !ids.contains(&id),
+                "a mod never answers an agent for the person: {id}"
+            );
+        }
     }
 
     #[test]

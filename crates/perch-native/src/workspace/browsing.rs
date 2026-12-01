@@ -244,17 +244,12 @@ impl Workspace {
                 .map_err(String::from),
             None => Err("no_page".into()),
         };
-        // A refusal, or a navigation the page started, is answered at once; the rest when the page answers.
-        match now {
-            Ok(None) => {}
-            Ok(Some(value)) => self.send_to_core(
-                crate::client::browser_result_frame(request_id, Ok(value)),
-                cx,
-            ),
-            Err(code) => self.send_to_core(
+        // A refusal is answered at once; the rest when the page answers.
+        if let Err(code) = now {
+            self.send_to_core(
                 crate::client::browser_result_frame(request_id, Err(code)),
                 cx,
-            ),
+            );
         }
     }
 
@@ -444,7 +439,24 @@ impl Workspace {
                 .unwrap_or_else(|| b.drawer_open(&workspace));
             drawer_key(&id)
         };
-        Some(self.page_with_toolbar(&pages, &key, cx))
+        // The agent bar sits above the page in the flow, as on a tab's page.
+        let url = pages.borrow().meta(&key).url;
+        let tokens = self.tokens(cx);
+        let bar = self.agent_bar_view(&key, &workspace, &url, &tokens, cx);
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, &key, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn look(&self, cx: &App) -> Look {
@@ -553,7 +565,8 @@ impl Workspace {
         let url = pages.borrow().meta(id).url;
         let tokens = self.tokens(cx);
         // The agent bar sits above the page in the flow: the page's native view never covers it.
-        let bar = self.agent_bar_view(id, &url, &tokens, cx);
+        let workspace = id.split_once('\n').map_or("", |(w, _)| w);
+        let bar = self.agent_bar_view(id, workspace, &url, &tokens, cx);
         Some(
             div()
                 .id(format!("pane-{id}"))

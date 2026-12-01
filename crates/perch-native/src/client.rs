@@ -888,7 +888,8 @@ impl Connection {
 
 /// The window's browser pages for the core (`browser.pages`, capability `browser.agent.v1`).
 pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) -> Value {
-    json!({ "type": "browser.pages", "pages": pages })
+    // This window carries out agents' actions with their safeguards (`Browsers::agent_command`).
+    json!({ "type": "browser.pages", "pages": pages, "acts": true })
 }
 
 /// A page's answer to an agent's command (`browser.result`): the page script's JSON or picture, or a refusal code.
@@ -1913,7 +1914,12 @@ async fn live(
                 if let ServerMessage::ServerInfo { capabilities, .. } = &message {
                     browser_pages_taken =
                         capabilities.iter().any(|c| c == perch_core::browser_agent::CAPABILITY);
-                    if let (true, Some(frame)) = (browser_pages_taken, state.browser_pages.clone()) {
+                    // Before it has a page too: an agent's `open` is told only to windows that reported.
+                    if browser_pages_taken {
+                        let frame = state
+                            .browser_pages
+                            .clone()
+                            .unwrap_or_else(|| browser_pages_frame(&[]));
                         connection.send(frame).await?;
                     }
                     // This window shows agents' consent cards (`browser_consent.rs`) on every connection.

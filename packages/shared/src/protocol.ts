@@ -3718,6 +3718,8 @@ export interface BrowserPageReport {
 export interface BrowserPagesMessage {
   type: "browser.pages";
   pages?: BrowserPageReport[];
+  /** The window carries out agents' actions with their safeguards; an older window only reads and is sent none. */
+  acts?: boolean;
 }
 
 /** The window's answer to `browser.command`: the page script's answer (`value`) or a refusal code (`error`). */

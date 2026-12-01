@@ -1078,23 +1078,30 @@ only when the person turns on Settings > General > Browser (`browserWebInspector
 viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|
 click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|wait`; capability `agent.consent.v1`, shared
 with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait` needs a grant held by the
-agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` asks every time, naming
-the file and the origin. Without a grant the core holds a card for the run and target and sends it to every
-connection that watches consent (a window, never a phone); the first answer wins and closes it everywhere, an
-unanswered card ends after 2 minutes (`not_answered`), and with no window to ask the verb answers `no_window_to_ask`
-at once. A waiting card counts as the session being blocked in the sidebar's By status view. Grants end when the
-run's token is revoked (a 2 s sweep of the identity table) and at once on the agent bar's Stop
-(`agent.consent.revoke`). The card and the bar are host-owned: the native client draws them itself and neither ever
-takes focus (keyboard reach is the commands `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`).
-Before acting the core asks the page `where` it is and refuses `expected_url_mismatch` (`--expect-url`) or
-`origin_changed` with `mayHaveStarted: false`; `goto` needs a grant for the destination too. The window refuses an
-action within 2 s of the person's own input to that page (`person_is_using_page`) and the core retries for up to
-5 s. Actions run in `perch-agent` as the DOM's own events and say `synthetic: true` (a page that checks `isTrusted`
-may ignore them); only `focus` and Tab focus an element, and when WebKit then hands the page the window's keyboard
-the window takes it back within 3 s unless the person used the page since. After an action the core waits up to 1 s
-for the page to settle and reports what changed (address, title, a download, new console errors, changed snapshot
-lines). `open` adds a browser tab through the shared tabs, split beside the agent's session when that is on screen,
-in a WebKit data store of its own that holds none of the person's logins; a run keeps at most 2 such pages and a
+agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` needs that grant and asks
+every time too, naming the file and the origin, and the file goes only to that origin. Without a grant the core holds
+a card for the run and target and sends it to every connection that watches consent (a window, never a phone); the
+first answer wins and closes it everywhere, an unanswered card ends after 2 minutes (`not_answered`), and with no
+window to ask the verb answers `no_window_to_ask` at once. A waiting card counts as the session being blocked in the
+sidebar's By status view. Grants end when the run's token is revoked (a 2 s sweep of the identity table) and at once
+on the agent bar's Stop (`agent.consent.revoke`); an action still waiting for the person's quiet is then never sent.
+The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. From the
+keyboard they are the shortcuts `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`, which the
+person binds; a mod's `run` refuses them. Actions go only to a window that says it `acts` (`browser.pages`); an
+older window only reads, and an action for its page answers `window_too_old`. Before acting the core asks the page
+`where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `mayHaveStarted: false`;
+`goto` needs a grant for the destination too. A ref names an element of the run's own last snapshot, of that document
+only (`stale_ref`, `navigated`). The window refuses an action within 2 s of the person's own input to that page
+(`person_is_using_page`) and the core retries for up to 5 s. Actions, navigations included, run in `perch-agent`, which
+checks the address and origin in the same step; actions use the DOM's own events and say `synthetic: true` (a page that
+checks `isTrusted` may ignore them). Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
+(measured): `focus` and Tab move an agent focus kept in `perch-agent` with the events a real move fires, and `type` and
+`press` without a ref go to it. If a page's own script focuses something in answer to an action, the window takes the
+keyboard back on its next page event or frame within 3 s, unless the person used the page since. After an action the
+core waits at most 1 s for the page to settle and reports what changed (address, title, a download the window counted,
+new console errors, changed snapshot lines). `open` adds a browser tab through the shared tabs, split beside the
+agent's session when that is on screen, in a WebKit data store of its own that holds none of the person's logins; only
+windows that act are told its address, so with none `open` answers `no_window`. A run keeps at most 2 such pages and a
 further `open` reuses the least recently used. `upload` reads the file through FileService inside the agent's
 Workspace (at most 5 MiB).
 

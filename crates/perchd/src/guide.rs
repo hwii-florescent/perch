@@ -467,9 +467,11 @@ Browser pages
     Perch waits up to a second and says what changed: address, title, a new document, downloads,
     new console errors, and the lines of your last snapshot that changed. A click on a file field
     is refused (file_chooser): use upload. Pages you open keep none of the person's logins.
-  - A ref (e12) names one element of one document. It stays the same while the element exists;
-    one that is gone answers stale_ref, and after the page loads a new document, navigated: take a
-    new snapshot. Names come from labels and text as a screen reader would read them, as Perch
+    focus and Tab move your own focus in the page (type and press without --element go to it), not
+    the page's. An older Perch window cannot act (window_too_old); open needs a window (no_window).
+  - A ref (e12) names one element of one document, from your own last snapshot of the page. It
+    stays the same while the element exists; one that is gone (or with no snapshot of yours yet)
+    answers stale_ref, and after the page loads a new document, navigated: take a new snapshot. Names come from labels and text as a screen reader would read them, as Perch
     approximates it; trust refs, roles and states first.
   - Nothing reads cookies, storage, the clipboard or the value of a password, card or one-time-code
     field ([secret]), and addresses lose their fragment and the values of secret query keys.

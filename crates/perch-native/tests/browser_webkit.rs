@@ -696,22 +696,29 @@ mod probe {
                             "fill answers ok and says its events were synthetic",
                             filled["ok"] == json!(true) && filled["synthetic"] == json!(true) && filled["before"]["url"] == json!(act),
                         );
-                        // `focus` focuses inside the page, which hands the page the window's keyboard: the window takes it
-                        // back (`keep_keyboard_out`, run on every page event and frame).
+                        // `focus` moves only the agent's own focus, with the events a real move fires: nothing calls
+                        // `focus()`, so the page never takes the window's keyboard.
                         pages
                             .borrow_mut()
                             .agent_command(&key, "x4", "focus", acting(json!({ "verb": "focus", "ref": field })).as_deref(), &none)
                             .unwrap();
                         let focused = answer(&mut rx, &pages, &exec, "x4").await.expect("focused");
-                        for _ in 0..10 {
-                            pages.borrow_mut().keep_keyboard_out();
-                            pause(50).await;
-                        }
                         let after_focus = responder(cx);
+                        pages
+                            .borrow_mut()
+                            .command(&key, "x5", "text", Some("JSON.stringify({ ok: true, active: document.activeElement.localName })"))
+                            .unwrap();
+                        let active = answer(&mut rx, &pages, &exec, "x5").await.expect("the focused element");
                         check(
-                            "focus answers ok and the window gets its keyboard back",
-                            focused["ok"] == json!(true) && after_focus == before,
+                            "focus answers ok, focuses nothing for real and leaves the window's first responder",
+                            focused["ok"] == json!(true) && active["active"] == json!("body") && after_focus == before,
                         );
+                        pages
+                            .borrow_mut()
+                            .agent_command(&key, "x6", "type", acting(json!({ "verb": "type", "text": "!" })).as_deref(), &none)
+                            .unwrap();
+                        let typed = answer(&mut rx, &pages, &exec, "x6").await.expect("typed");
+                        check("type with no ref goes to the agent's focus", typed["ok"] == json!(true) && responder(cx) == before);
                         pages
                             .borrow_mut()
                             .agent_command(&key, "x3", "click", acting(json!({ "verb": "click", "ref": send })).as_deref(), &none)
@@ -729,9 +736,39 @@ mod probe {
                             pause(100).await;
                         }
                         check(
-                            "the form was sent with what fill typed",
-                            done(&key) && pages.borrow().meta(&key).url.contains("q=agent"),
+                            "the form was sent with what fill and type put in it",
+                            done(&key) && pages.borrow().meta(&key).url.contains("q=agent%21"),
                         );
+                        // A navigation runs in the page, checking where it is in the same step.
+                        let now = pages.borrow().meta(&key).url;
+                        let nav = |verb: &str, expect: &str| {
+                            rules::action_script(&rules::parse_request(&json!({ "verb": verb })).unwrap(), None, &origin, Some(expect), true, None)
+                        };
+                        pages
+                            .borrow_mut()
+                            .agent_command(&key, "n1", "back", nav("back", &act).as_deref(), &none)
+                            .unwrap();
+                        let refused = answer(&mut rx, &pages, &exec, "n1").await.expect("refused");
+                        pause(300).await;
+                        check(
+                            "a navigation where the page no longer is does nothing",
+                            refused["error"] == json!("expected_url_mismatch") && pages.borrow().meta(&key).url == now,
+                        );
+                        pages
+                            .borrow_mut()
+                            .agent_command(&key, "n2", "back", nav("back", &now).as_deref(), &none)
+                            .unwrap();
+                        let went = answer(&mut rx, &pages, &exec, "n2").await.expect("went back");
+                        let back = until("Act");
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !back(&key) && Instant::now() < deadline {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(100).await;
+                        }
+                        check("and where it is, it goes back", went["ok"] == json!(true) && back(&key));
                         let after_load = responder(cx);
                         println!("browser_webkit: first responder {before:#x} fill {after_fill:#x} click {after_click:#x} load {after_load:#x}");
                         check("the window's first responder never moved", after_load == before && after_fill == before && after_click == before);

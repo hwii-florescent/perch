@@ -32,6 +32,16 @@ it("says who may use the page and what it did last, and Stop ends that run's gra
   expect(onStop).toHaveBeenCalledWith("s1");
 });
 
+it("keeps the agent's earlier actions a press away", async () => {
+  await draw({ grant, latest, earlier: ["filled Email", "read the page"], onStop: () => {} });
+  const earlier = q("agent-bar-earlier") as HTMLDetailsElement;
+  expect(earlier.open).toBe(false);
+  expect(earlier.querySelector("summary")!.textContent).toBe("2 earlier");
+  expect([...earlier.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["filled Email", "read the page"]);
+  await draw({ grant, latest, onStop: () => {} });
+  expect(q("agent-bar-earlier")).toBeNull();
+});
+
 it("names a page an agent opened, offers no Stop without a grant, and draws nothing for an untouched page", async () => {
   await draw({ opened: true, onStop: () => {} });
   expect(q("agent-bar")!.textContent).toBe("Opened by An agent, without your logins");

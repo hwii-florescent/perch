@@ -387,9 +387,10 @@
   if (request.verb === "where") return reply(Object.assign({ ok: true }, where()));
 
   // One action by ref, with the DOM's own events (`synthetic`: a page that checks `isTrusted` may ignore them).
-  // Only `focus` and Tab move the page's focus: WebKit hands the page the window's keyboard when a script focuses an
-  // element (measured), so the window takes it back at once (`Browsers::keep_keyboard_out`), and no other action
-  // focuses anything: fields are filled and typed into where they are.
+  // Nothing here calls `focus()`: WebKit hands the page the window's keyboard when a script focuses an element
+  // (measured), and the person's keyboard stays where it is. `focus` and Tab move an agent's own focus, kept in this
+  // world for the document, with the focus events a real move fires; `type` and `press` without a ref go to it.
+  // A navigation checks where the page is and goes in the same step.
   function act() {
     const before = where();
     const refuse = (error) => reply({ ok: false, error, mayHaveStarted: false });
@@ -450,7 +451,19 @@
     const focusable = () => Array.from(document.querySelectorAll(
       "a[href],button,input,select,textarea,[tabindex],[contenteditable='true']"))
       .filter((n) => !disabled(n) && n.tabIndex >= 0 && n.getClientRects().length);
-    const target = el || document.activeElement;
+    const kept = state.agentFocus && state.agentFocus.deref();
+    const focused = kept && kept.isConnected ? kept : document.activeElement;
+    const target = el || focused;
+    const moveFocus = (next) => {
+      if (focused && focused !== next && focused !== document.body) {
+        focused.dispatchEvent(new view.FocusEvent("blur", { relatedTarget: next }));
+        focused.dispatchEvent(new view.FocusEvent("focusout", { bubbles: true, relatedTarget: next }));
+      }
+      state.agentFocus = new WeakRef(next);
+      next.dispatchEvent(new view.FocusEvent("focus", { relatedTarget: focused }));
+      next.dispatchEvent(new view.FocusEvent("focusin", { bubbles: true, relatedTarget: focused }));
+    };
+    const went = () => reply({ ok: true, synthetic: false, before });
 
     switch (request.action) {
       case "click": {
@@ -466,8 +479,10 @@
         for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"]) mouse(el, type);
         return done();
       case "focus":
-        el.focus({ preventScroll: false });
-        return document.activeElement === el || (el.shadowRoot && el.shadowRoot.activeElement) ? done() : refuse("not_focusable");
+        if (disabled(el) || !(el.tabIndex >= 0 || editable(el))) return refuse("not_focusable");
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+        moveFocus(el);
+        return done("focus");
       case "fill": {
         if (!editable(el)) return refuse("not_editable");
         if (secret(el) && !request.secretOk) return refuse("secret_field");
@@ -519,7 +534,7 @@
           } else if (plain && name === "Tab") {
             const all = focusable();
             const next = all[(all.indexOf(node) + (mods.shiftKey ? all.length - 1 : 1)) % all.length];
-            if (next) { next.focus(); emulated = "focus"; }
+            if (next) { moveFocus(next); emulated = "focus"; }
           } else if (plain && name === "Backspace" && editable(node) && !node.isContentEditable && node.value) {
             setValue(node, node.value.slice(0, -1)); fire(node, "input", { inputType: "deleteContentBackward" });
             emulated = "delete";
@@ -562,6 +577,16 @@
         scroller.scrollBy(across ? { left: sign * step } : { top: sign * step });
         return done();
       }
+      case "goto": {
+        let url;
+        try { url = new URL(String(request.url)); } catch (e) { return refuse("bad_request"); }
+        if (url.protocol !== "http:" && url.protocol !== "https:") return refuse("bad_request");
+        location.assign(url.href);
+        return went();
+      }
+      case "back": history.back(); return went();
+      case "forward": history.forward(); return went();
+      case "reload": location.reload(); return went();
       case "upload": {
         if (!fileInput(el)) return refuse("not_a_file_input");
         if (disabled(el)) return refuse("disabled");

@@ -2,9 +2,9 @@
 //! question waits on, and each page's agent bar with Stop. The window draws both itself, never a mod's screen (as the
 //! Run question, `run_ask.rs`): a screen any mod could clone must not be able to answer for the person. Both sit in
 //! the layout's flow (the card at the foot of the main area, the bar above its page), so no native page view ever
-//! covers them, and neither takes the keyboard: a click answers, and the commands `agent.consent.allow`,
-//! `agent.consent.notNow` and `agent.consent.stop` reach them from the keyboard (the palette, or a binding).
-//! Each button names what it does for VoiceOver.
+//! covers them, and neither takes the keyboard: a click answers, and the shortcuts `agent.consent.allow`,
+//! `agent.consent.notNow` and `agent.consent.stop` (keys the person binds) reach them from the keyboard; no mod may
+//! run them. Each button names what it does for VoiceOver.
 //!
 //! The core decides everything: this keeps the cards and grants it broadcast, sends the person's answer, and draws.
 
@@ -36,6 +36,8 @@ pub(super) struct Consent {
     activity: HashMap<String, VecDeque<(String, String, String)>>,
     /// Pages agents opened (`browser.agent.open`): key to (session, address it opened at).
     pub opened: HashMap<String, (String, String)>,
+    /// Pages whose agent bar shows its earlier actions too.
+    expanded: HashSet<String>,
 }
 
 impl Consent {
@@ -109,9 +111,21 @@ impl Consent {
         self.cards.iter().find(|card| card.expires_at > now)
     }
 
-    /// What the agent bar of page `key` (at `url`) says, and whose session Stop ends; `None` when no agent uses it.
-    pub fn bar(&self, key: &str, url: &str) -> Option<(String, Option<String>)> {
-        let workspace = key.split_once('\n').map(|(w, _)| w)?;
+    /// The agent's actions on page `key` before its latest, newest first.
+    pub fn earlier(&self, key: &str) -> Vec<String> {
+        let page = perch_core::browser_agent::page_id(key);
+        self.activity.get(&page).map_or_else(Vec::new, |kept| {
+            kept.iter()
+                .rev()
+                .skip(1)
+                .map(|(_, _, summary)| summary.clone())
+                .collect()
+        })
+    }
+
+    /// What the agent bar of page `key` (of `workspace`, at `url`) says, and whose session Stop ends; `None` when no
+    /// agent uses it.
+    pub fn bar(&self, key: &str, workspace: &str, url: &str) -> Option<(String, Option<String>)> {
         let page = perch_core::browser_agent::page_id(key);
         let latest = self.activity.get(&page).and_then(|kept| kept.back());
         let target = perch_core::agent_consent::Target::page(url);
@@ -314,15 +328,46 @@ impl Workspace {
         )
     }
 
-    /// The bar above page `key` while an agent may use it or did: who, what it did last, and Stop.
+    /// The bar above page `key` (of `workspace`) while an agent may use it or did: who, what it did last (and before,
+    /// on a press), and Stop.
     pub(super) fn agent_bar_view(
         &self,
         key: &str,
+        workspace: &str,
         url: &str,
         tokens: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (text, session) = self.consent.bar(key, url)?;
+        let (text, session) = self.consent.bar(key, workspace, url)?;
+        let earlier = self.consent.earlier(key);
+        let open = self.consent.expanded.contains(key);
+        let toggle = (!earlier.is_empty()).then(|| {
+            let page = key.to_string();
+            let label = if open {
+                "Hide earlier".to_string()
+            } else {
+                format!("{} earlier", earlier.len())
+            };
+            div()
+                .id(gpui::ElementId::Name(format!("agent-earlier-{key}").into()))
+                .role(gpui::Role::Button)
+                .aria_label(if open {
+                    "Hide the agent's earlier actions".to_string()
+                } else {
+                    format!("Show the agent's {} earlier actions", earlier.len())
+                })
+                .px_2()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(|b| b.bg(tokens.surface_1))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.consent.expanded.remove(&page) {
+                        this.consent.expanded.insert(page.clone());
+                    }
+                    cx.notify();
+                }))
+        });
         let stop = session.map(|session| {
             gpui_shell::probe_wrap(
                 "agent-bar-stop".into(),
@@ -342,22 +387,34 @@ impl Workspace {
                     .into_any_element(),
             )
         });
+        let row = div()
+            .id(gpui::ElementId::Name(format!("agent-bar-{key}").into()))
+            .role(gpui::Role::Status)
+            .aria_label(text.clone())
+            .h(px(24.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().overflow_hidden().child(text))
+            .children(toggle)
+            .children(stop);
         Some(
             div()
-                .id(gpui::ElementId::Name(format!("agent-bar-{key}").into()))
-                .role(gpui::Role::Status)
-                .aria_label(text.clone())
                 .flex_none()
-                .h(px(24.))
-                .px_2()
                 .flex()
-                .items_center()
-                .gap_2()
+                .flex_col()
                 .bg(tokens.surface_0)
                 .text_xs()
                 .text_color(tokens.subtext)
-                .child(div().flex_1().min_w_0().overflow_hidden().child(text))
-                .children(stop)
+                .child(row)
+                .when(open, |d| {
+                    d.children(
+                        earlier
+                            .into_iter()
+                            .map(|summary| div().px_2().pb_1().child(summary)),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -406,7 +463,7 @@ mod tests {
         assert!(consent.shown(150).is_none());
 
         let key = "w1\n\0browser\nhttp://localhost:3000/";
-        assert_eq!(consent.bar(key, "http://localhost:3000/"), None);
+        assert_eq!(consent.bar(key, "w1", "http://localhost:3000/"), None);
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![ConsentGrant {
                 session_id: "s1".into(),
@@ -420,19 +477,20 @@ mod tests {
                 since: 1,
             }],
         });
-        let (text, stop) = consent.bar(key, "http://localhost:3000/").unwrap();
+        let (text, stop) = consent.bar(key, "w1", "http://localhost:3000/").unwrap();
         assert_eq!(
             (text.as_str(), stop.as_deref()),
             ("Claude may use this page", Some("s1"))
         );
         assert_eq!(
-            consent.bar(key, "https://bank.test/"),
+            consent.bar(key, "w1", "https://bank.test/"),
             None,
             "a grant for local pages covers no other site"
         );
         assert_eq!(
             consent.bar(
                 "w2\n\0browser\nhttp://localhost:3000/",
+                "w2",
                 "http://localhost:3000/"
             ),
             None
@@ -446,13 +504,44 @@ mod tests {
             at: 2,
         });
         assert_eq!(
-            consent.bar(key, "http://localhost:3000/").unwrap().0,
+            consent.bar(key, "w1", "http://localhost:3000/").unwrap().0,
             "Claude may use this page: clicked an element"
+        );
+        consent.apply(&ServerMessage::BrowserActivity {
+            page_id: perch_core::browser_agent::page_id(key),
+            session_id: "s1".into(),
+            agent: "claude".into(),
+            verb: "click".into(),
+            summary: "clicked another element".into(),
+            at: 3,
+        });
+        assert_eq!(consent.earlier(key), vec!["clicked an element".to_string()]);
+        // A drawer page's key names no workspace: the bar is told it.
+        let drawer = "drawer\nd1";
+        consent.apply(&ServerMessage::BrowserActivity {
+            page_id: perch_core::browser_agent::page_id(drawer),
+            session_id: "s1".into(),
+            agent: "claude".into(),
+            verb: "click".into(),
+            summary: "clicked".into(),
+            at: 4,
+        });
+        assert_eq!(
+            consent
+                .bar(drawer, "w1", "http://localhost:3000/")
+                .unwrap()
+                .1
+                .as_deref(),
+            Some("s1"),
+            "Stop is offered on a drawer page too"
         );
         consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
         assert_eq!(
-            consent.bar(key, "http://localhost:3000/"),
-            Some(("Claude used this page: clicked an element".into(), None)),
+            consent.bar(key, "w1", "http://localhost:3000/"),
+            Some((
+                "Claude used this page: clicked another element".into(),
+                None
+            )),
             "after Stop the bar says what happened, with nothing left to stop"
         );
         let opened = "w1\n\0browser\nblank:agent-1a2b3c4d";
@@ -463,7 +552,7 @@ mod tests {
             url: "https://example.com/".into(),
         });
         assert!(consent
-            .bar(opened, "https://example.com/")
+            .bar(opened, "w1", "https://example.com/")
             .unwrap()
             .0
             .starts_with("Opened by An agent, without your logins"));

@@ -239,13 +239,28 @@ fn job_route(route: &str, names_a_project: bool) -> String {
 
 /// Ask the core as this agent. The core's own refusal text is what the agent should read.
 fn ask(route: &str, extra: Value) -> Result<Value, String> {
+    let (status, answer) = ask_status(route, extra)?;
+    read_answer(route, status, answer)
+}
+
+/// The core's status and answer to this agent's request.
+fn ask_status(route: &str, extra: Value) -> Result<(u16, Value), String> {
     let env = environment()?;
     let core = read_core_file(&crate::server::default_dir())?;
     let mut body = json!({ "session": env.session });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
         body.extend(extra.clone());
     }
-    let (status, answer) = post(&core, route, &env.token, &body)?;
+    post(&core, route, &env.token, &body)
+}
+
+/// A refusal of `perch browser --json` as the core sent it, its `code` and `mayHaveStarted` with it.
+fn browser_refusal_json(status: u16, answer: &Value) -> Option<String> {
+    (status != 200 && answer["code"].is_string()).then(|| answer.to_string())
+}
+
+/// The answer, or the refusal it is.
+fn read_answer(route: &str, status: u16, answer: Value) -> Result<Value, String> {
     if route == "browser" && older_than_browser(status, &answer) {
         return Err(
             "this Perch is older than `perch browser`, so nothing was read: update Perch".into(),
@@ -2150,7 +2165,13 @@ fn browser(args: &[String]) -> Result<(), String> {
     let (body, file) = parse_browser(args)?;
     let as_json = body["json"] == json!(true);
     let verb = body["verb"].as_str().unwrap_or_default().to_string();
-    let answer = ask("browser", body).map_err(|error| older_browser_verb(&verb, error))?;
+    let (status, answer) = ask_status("browser", body)?;
+    if let Some(refusal) = browser_refusal_json(status, &answer).filter(|_| as_json) {
+        println!("{refusal}");
+        return Err(answer["error"].as_str().unwrap_or("refused").to_string());
+    }
+    let answer =
+        read_answer("browser", status, answer).map_err(|error| older_browser_verb(&verb, error))?;
     if let Some(file) = file {
         let staged = answer["path"]
             .as_str()
@@ -3374,6 +3395,18 @@ mod tests {
         }
         assert!(VERBS.contains(&"browser"));
         assert!(verb_help("browser").is_some_and(|help| help.contains("perch browser snapshot")));
+    }
+
+    #[test]
+    fn a_browser_refusal_in_json_keeps_its_code_and_whether_it_may_have_started() {
+        let refused = json!({ "error": "the page moved", "code": "expected_url_mismatch", "mayHaveStarted": false });
+        let printed: Value =
+            serde_json::from_str(&browser_refusal_json(409, &refused).unwrap()).unwrap();
+        assert_eq!(printed["code"], "expected_url_mismatch");
+        assert_eq!(printed["mayHaveStarted"], false);
+        assert_eq!(browser_refusal_json(200, &json!({ "code": "x" })), None);
+        // An older core's bare refusal has no code: the text is what is said.
+        assert_eq!(browser_refusal_json(404, &Value::Null), None);
     }
 
     #[test]

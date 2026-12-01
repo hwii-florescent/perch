@@ -888,7 +888,8 @@ pub fn where_script() -> String {
     format!("{PAGE_SCRIPT}({})", json!({ "verb": "where" }))
 }
 
-/// The page script for one action by ref (`request.verb` must act and not navigate). `origin`: what consent was given
+/// The page script for one action (by ref, or a navigation: the check of where the page is and going elsewhere are
+/// one step in the page). `doc`: the document of the run's last snapshot, which refs name. `origin`: what consent was given
 /// for; a page that left it does nothing (`origin_changed`). `expect_href`: the address the window reported when the
 /// core matched `--expect-url` to it; a page elsewhere does nothing (`expected_url_mismatch`). `secret_ok`: a password,
 /// card or one-time-code field may be typed into (a local page). `file`: an upload's `{name, type, data}`, in base64.
@@ -901,7 +902,7 @@ pub fn action_script(
     file: Option<Value>,
 ) -> Option<String> {
     let verb = request.verb?;
-    if !verb.acts() || verb.navigates() || verb == Verb::Open {
+    if !verb.acts() || verb == Verb::Open {
         return None;
     }
     let call = json!({
@@ -918,6 +919,7 @@ pub fn action_script(
         "expectHref": expect_href,
         "secretOk": secret_ok,
         "file": file,
+        "url": request.url,
     });
     Some(format!("{PAGE_SCRIPT}({call})"))
 }

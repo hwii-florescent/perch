@@ -46,6 +46,8 @@ struct Page {
 struct Window {
     out: Outbox,
     pages: Vec<Page>,
+    /// The window carries out agents' actions with their safeguards (`browser.pages` `acts`); an older one only reads.
+    acts: bool,
 }
 
 struct Waiting {
@@ -95,6 +97,7 @@ struct Target {
     title: String,
     on_screen: bool,
     out: Outbox,
+    acts: bool,
 }
 
 impl std::fmt::Debug for Target {
@@ -128,7 +131,12 @@ fn acceptable(report: &BrowserPageReport) -> bool {
 
 impl Registry {
     /// `window`'s pages are now `pages`.
+    #[cfg(test)]
     fn report(&self, window: &str, out: &Outbox, pages: Vec<BrowserPageReport>) {
+        self.report_window(window, out, pages, true);
+    }
+
+    fn report_window(&self, window: &str, out: &Outbox, pages: Vec<BrowserPageReport>, acts: bool) {
         let pages: Vec<Page> = pages
             .into_iter()
             .filter(acceptable)
@@ -147,8 +155,20 @@ impl Registry {
             Window {
                 out: out.clone(),
                 pages,
+                acts,
             },
         );
+    }
+
+    /// The windows that carry out agents' actions.
+    fn acting(&self) -> Vec<Outbox> {
+        let inner = self.0.lock().unwrap();
+        inner
+            .windows
+            .values()
+            .filter(|w| w.acts)
+            .map(|w| w.out.clone())
+            .collect()
     }
 
     /// The window closed: its pages go, and every command waiting on it ends `unconfirmed`.
@@ -274,6 +294,7 @@ impl Registry {
             title: page.report.title.clone(),
             on_screen: page.report.on_screen,
             out: window.out.clone(),
+            acts: window.acts,
         })
     }
 
@@ -465,7 +486,7 @@ impl Registry {
 }
 
 /// A window's `browser.pages`. A phone shows no pages and is not asked.
-pub(super) fn handle_pages(state: &Arc<ConnState>, pages: Vec<BrowserPageReport>) {
+pub(super) fn handle_pages(state: &Arc<ConnState>, pages: Vec<BrowserPageReport>, acts: bool) {
     if state.phone {
         return;
     }
@@ -475,7 +496,7 @@ pub(super) fn handle_pages(state: &Arc<ConnState>, pages: Vec<BrowserPageReport>
     state
         .app
         .browser_agent
-        .report(&state.conn_id, &state.out_tx, pages);
+        .report_window(&state.conn_id, &state.out_tx, pages, acts);
 }
 
 /// A window's `browser.result`.
@@ -753,6 +774,14 @@ fn origin_changed() -> Refusal {
     rules::window_refusal("origin_changed", None)
 }
 
+/// The window is an older Perch, without the quiet window, the keyboard guard or agents' pages.
+fn too_old() -> Refusal {
+    Refusal::new(
+        "window_too_old",
+        "the window showing this page is an older Perch that cannot act on pages safely, so nothing was done: update Perch",
+    )
+}
+
 fn activity(ctx: &Ctx<'_>, identity: &AgentIdentity, page: &str, verb: Verb) {
     let _ = ctx.events.send(Arc::new(ServerMessage::BrowserActivity {
         page_id: page.to_string(),
@@ -829,7 +858,11 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
 }
 
 /// Where the page is now (`where`).
-async fn place(ctx: &Ctx<'_>, target: &Target) -> Result<rules::Place, Refusal> {
+async fn place(
+    ctx: &Ctx<'_>,
+    target: &Target,
+    timeout: std::time::Duration,
+) -> Result<rules::Place, Refusal> {
     let raw = ctx
         .registry
         .ask(
@@ -837,7 +870,7 @@ async fn place(ctx: &Ctx<'_>, target: &Target) -> Result<rules::Place, Refusal> 
             "where",
             json!({}),
             Some(rules::where_script()),
-            rules::COMMAND_TIMEOUT,
+            timeout,
         )
         .await?;
     rules::check_place(&raw)
@@ -852,6 +885,9 @@ async fn act(
     target: &Target,
 ) -> Result<Value, Refusal> {
     let nothing = |refusal: Refusal| refusal.started(false);
+    if !target.acts {
+        return Err(nothing(too_old()));
+    }
     let file = match (verb, request.file.as_deref()) {
         (Verb::Upload, Some(path)) => Some(
             ctx.host
@@ -861,6 +897,12 @@ async fn act(
         _ => None,
     };
     let class = verb.class().unwrap_or(Class::Act);
+    // An upload needs the run's grant for the site, then the person's yes for this file to it.
+    if verb == Verb::Upload {
+        consent_for(ctx, identity, Class::Act, &target.url, None)
+            .await
+            .map_err(nothing)?;
+    }
     // A blank page has nothing of anyone's to act on: going somewhere asks only about the destination.
     if !(verb == Verb::Goto && rules::origin(&target.url).is_none()) {
         consent_for(
@@ -878,12 +920,41 @@ async fn act(
             .await
             .map_err(nothing)?;
     }
-    let before = place(ctx, target).await.map_err(nothing)?;
-    let grants = ctx.consent.table.grants(&identity.incarnation);
+    let before = place(ctx, target, rules::COMMAND_TIMEOUT)
+        .await
+        .map_err(nothing)?;
     let blank = rules::origin(&before.url).is_none();
-    if !consent::covers(&grants, &before.url) && !(verb == Verb::Goto && blank) {
+    // What the run must still hold to act: the page's site (a blank page's goto needs none) and the destination's.
+    let allowed = || {
+        let grants = ctx.consent.table.grants(&identity.incarnation);
+        ((verb == Verb::Goto && blank) || consent::covers(&grants, &before.url))
+            && request
+                .url
+                .as_deref()
+                .is_none_or(|url| consent::covers(&grants, url))
+    };
+    if !allowed() {
         return Err(nothing(origin_changed()));
     }
+    // The file goes only to the site the person said yes to.
+    if verb == Verb::Upload && rules::origin(&before.url) != rules::origin(&target.url) {
+        return Err(nothing(origin_changed()));
+    }
+    // A ref names an element of this run's own last snapshot, of that document only.
+    let element = request.reference.as_deref().or(request.element.as_deref());
+    let doc = match element {
+        Some(_) => Some(
+            ctx.registry
+                .seen_doc(&identity.incarnation, &target.page)
+                .ok_or_else(|| {
+                    nothing(Refusal::new(
+                        "stale_ref",
+                        "take a snapshot of this page first: a ref names an element of your own last snapshot",
+                    ))
+                })?,
+        ),
+        None => None,
+    };
     if let Some(expected) = request.expect_url.as_deref() {
         if !rules::same_address(expected, &before.url) {
             return Err(nothing(rules::window_refusal(
@@ -894,33 +965,27 @@ async fn act(
     }
     let origin = rules::origin(&before.url).unwrap_or_default();
     let expect_href = request.expect_url.as_ref().map(|_| before.url.as_str());
-    let (args, script) = if verb.navigates() {
-        (
-            json!({ "url": request.url, "expectHref": expect_href, "origin": (!blank).then_some(&origin) }),
-            None,
-        )
-    } else {
-        let file = file.map(|(name, kind, bytes)| {
-            json!({ "name": name, "type": kind, "data": base64::engine::general_purpose::STANDARD.encode(bytes) })
-        });
-        let secret_ok = rules::is_loopback(&before.url);
-        let script = rules::action_script(
-            request,
-            Some(&before.doc),
-            &origin,
-            expect_href,
-            secret_ok,
-            file,
-        );
-        (
-            json!({ "ref": request.reference.as_deref().or(request.element.as_deref()) }),
-            script,
-        )
-    };
+    let file = file.map(|(name, kind, bytes)| {
+        json!({ "name": name, "type": kind, "data": base64::engine::general_purpose::STANDARD.encode(bytes) })
+    });
+    // Navigations too run in the page, so where it is and going elsewhere are one step.
+    let script = rules::action_script(
+        request,
+        doc.as_deref(),
+        &origin,
+        expect_href,
+        rules::is_loopback(&before.url),
+        file,
+    );
+    let args = json!({ "ref": element, "url": request.url });
     // The window refuses an action within `QUIET` of the person's input to the page; it is asked again until they
     // have been quiet, for at most `QUIET_WAIT`.
     let quiet_until = tokio::time::Instant::now() + rules::QUIET_WAIT;
     let raw = loop {
+        // Stop (or the run's end) while it waited for the person's quiet: nothing is sent.
+        if !allowed() {
+            return Err(nothing(consent::Outcome::Stopped.refusal()));
+        }
         match ctx
             .registry
             .ask(
@@ -943,19 +1008,16 @@ async fn act(
             Ok(raw) => break raw,
         }
     };
-    // A navigation answers once the window started it; an action's script says what it did.
-    let acted = if verb.navigates() {
-        None
+    let acted = rules::check_acted(&raw)?;
+    // Where the page was as the script began; downloads only the window counts, from just before.
+    let before = if acted.before.url.is_empty() {
+        before
     } else {
-        Some(rules::check_acted(&raw)?)
-    };
-    let before = acted.as_ref().map_or(before.clone(), |acted| {
-        if acted.before.url.is_empty() {
-            before.clone()
-        } else {
-            acted.before.clone()
+        rules::Place {
+            downloads: before.downloads,
+            ..acted.before.clone()
         }
-    });
+    };
     let (after, effects) = settle(ctx, identity, target, &before).await;
     let after = after.unwrap_or_else(|| before.clone());
     let window = window_name(&target.window);
@@ -967,7 +1029,7 @@ async fn act(
         title: if shown { &after.title } else { "" },
     };
     let element = request.reference.as_deref().or(request.element.as_deref());
-    Ok(reply.acted(verb, element, acted.as_ref(), &effects, request.json))
+    Ok(reply.acted(verb, element, Some(&acted), &effects, request.json))
 }
 
 /// Waits up to `SETTLE` for the page to settle after an action and says what changed. Snapshot lines are compared
@@ -983,7 +1045,11 @@ async fn settle(
     let started = tokio::time::Instant::now();
     for step in [250u64, 250, 500] {
         tokio::time::sleep(std::time::Duration::from_millis(step)).await;
-        if let Ok(place) = place(ctx, target).await {
+        let left = rules::SETTLE.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        if let Ok(place) = place(ctx, target, left).await {
             let moved = place.doc != before.doc || place.url != before.url;
             let done = place.ready == "complete";
             after = Some(place);
@@ -1071,6 +1137,13 @@ async fn open(
     consent_for(ctx, identity, Class::Act, &url, None)
         .await
         .map_err(nothing)?;
+    let windows = ctx.registry.acting();
+    if windows.is_empty() {
+        return Err(nothing(Refusal::new(
+            "no_window",
+            "no Perch window that can show an agent's page is open, so nothing was opened",
+        )));
+    }
     let (key, reused) =
         ctx.registry
             .open_slot(&identity.incarnation, &identity.workspace_id, now_millis());
@@ -1088,13 +1161,17 @@ async fn open(
         activity(ctx, identity, &page, Verb::Open);
         return Ok(value);
     }
-    // The window learns the address before the tab appears, so it makes the page there, in its own store.
-    let _ = ctx.events.send(Arc::new(ServerMessage::BrowserAgentOpen {
+    // Each window that acts learns the address before the tab appears, so it makes the page there, in its own
+    // store; an older window is never told.
+    let told = ServerMessage::BrowserAgentOpen {
         key: key.clone(),
         workspace_id: identity.workspace_id.clone(),
         session_id: identity.session_id.clone(),
         url: url.clone(),
-    }));
+    };
+    for out in windows {
+        let _ = out.send(told.clone());
+    }
     let shown = ctx
         .host
         .add_tab(&identity.workspace_id, &identity.session_id, &key)
@@ -1607,6 +1684,13 @@ mod tests {
             })
         }
 
+        /// This run took a snapshot of `TAB` showing document `doc`: its refs name that document's elements.
+        fn saw(&self, doc: &str) {
+            let page = rules::page_id(TAB);
+            self.registry
+                .remember("run", &page, doc, "o".into(), Vec::new());
+        }
+
         /// The person allowed this run the origin of `url`.
         fn grant(&self, url: &str) {
             let target = consent::Target::page(url).unwrap();
@@ -1641,16 +1725,23 @@ mod tests {
             while let Some((frame, _)) = sent.recv().await {
                 let frame: Value = serde_json::from_str(&frame).unwrap();
                 if frame["type"] != "browser.command" {
+                    kept.lock().unwrap().push(frame);
                     continue;
                 }
                 let verb = frame["verb"].as_str().unwrap_or_default().to_string();
                 let result = answer(&verb, &frame);
                 kept.lock().unwrap().push(frame.clone());
+                // A window that never answers.
+                if result == Err(SILENT.into()) {
+                    continue;
+                }
                 registry.answer("A", frame["requestId"].as_str().unwrap(), result);
             }
         });
         frames
     }
+
+    const SILENT: &str = "silent";
 
     fn place(doc: &str, url: &str, title: &str) -> Value {
         json!({ "doc": doc, "url": url, "title": title, "ready": "complete", "errors": 0, "downloads": 0 })
@@ -1711,6 +1802,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_action_waits_out_the_persons_use_of_the_page_then_says_so() {
         let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
         let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
             "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
             _ => Err("person_is_using_page".into()),
@@ -1737,10 +1829,12 @@ mod tests {
 
         // Once the person is quiet, it runs once.
         let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
         let tries = Arc::new(Mutex::new(0));
         let counted = tries.clone();
         let frames = window(fx.registry.clone(), sent, move |verb, _| match verb {
             "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            "snapshot" => Ok(json!({ "ok": true, "doc": "d1", "lines": [] })),
             _ => {
                 let mut tries = counted.lock().unwrap();
                 *tries += 1;
@@ -1771,6 +1865,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_unexpected_address_does_nothing() {
         let (fx, mut heard, sent) = fixture(true);
+        fx.saw("d1");
         let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
             "where" => Ok(place("d1", "http://localhost:3000/settings", "Dev")),
             _ => Ok(json!({ "ok": true })),
@@ -1814,6 +1909,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_action_reports_what_it_changed() {
         let (fx, mut heard, sent) = fixture(true);
+        fx.saw("d1");
         let clicked = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let after = clicked.clone();
         window(fx.registry.clone(), sent, move |verb, _| match verb {
@@ -1876,16 +1972,22 @@ mod tests {
                 .all(|key| key.starts_with("w1\n\0browser\nblank:agent-")),
             "{added:?}"
         );
-        let announced: Vec<String> = std::iter::from_fn(|| heard.try_recv().ok())
-            .filter_map(|m| match &*m {
-                ServerMessage::BrowserAgentOpen { key, url, .. } => Some(format!("{key} {url}")),
-                _ => None,
-            })
-            .collect();
+        let announced = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["type"] == "browser.agent.open")
+            .count();
         assert_eq!(
-            announced.len(),
-            2,
-            "the window hears of each new page before its tab"
+            announced, 2,
+            "the window that acts hears of each new page before its tab"
+        );
+        assert!(
+            heard.try_recv().map_or(true, |m| !matches!(
+                &*m,
+                ServerMessage::BrowserAgentOpen { .. }
+            )),
+            "it is not broadcast"
         );
         // The second page was used last: a third open goes to the first, by navigating it.
         fx.run(json!({ "verb": "text", "page": pages[1] }));
@@ -1910,6 +2012,180 @@ mod tests {
             .unwrap();
         assert_eq!(goto["key"], added[0]);
         assert_eq!(goto["args"]["url"], "http://localhost:3000/b");
+        assert!(
+            goto["script"]
+                .as_str()
+                .unwrap()
+                .contains("\"action\":\"goto\""),
+            "a navigation runs in the page, with its check of where the page is"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_older_window_is_sent_no_action_and_told_of_no_agent_page() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let pages = fx.host.pages.lock().unwrap().clone();
+        fx.registry.report_window("A", &fx.host.out, pages, false);
+        let frames = window(fx.registry.clone(), sent, |_, _| {
+            Ok(
+                json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "text": "hi" }),
+            )
+        });
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("window_too_old", Some(false))
+        );
+        let refused = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "no_window");
+        assert!(fx.host.added.lock().unwrap().is_empty(), "no tab was added");
+        // Reads still work.
+        fx.run(json!({ "verb": "text" })).await.unwrap().unwrap();
+        assert_eq!(frames.lock().unwrap().len(), 1, "only the read was sent");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_while_an_action_waits_for_the_persons_quiet_sends_it_no_more() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let fxs = fx.clone();
+        let frames = window(fx.registry.clone(), sent, move |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => {
+                fxs.consent.table.stop(Some("s1"));
+                Err("person_is_using_page".into())
+            }
+        });
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("stopped", Some(false))
+        );
+        let clicks = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["verb"] == "click")
+            .count();
+        assert_eq!(clicks, 1, "nothing was sent after Stop");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_ref_names_only_this_runs_own_snapshot_of_its_document() {
+        let (fx, _heard, sent) = fixture(true);
+        let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d2", "http://localhost:3000/", "Dev")),
+            _ => Ok(json!({ "ok": true, "synthetic": true })),
+        });
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "stale_ref");
+        assert!(
+            !frames.lock().unwrap().iter().any(|f| f["verb"] == "click"),
+            "no click was sent"
+        );
+        // Its snapshot was of d1; the page shows d2 now (say, another run's snapshot gave e3 there): the script is
+        // told d1, so the page answers `navigated` rather than clicking d2's e3.
+        fx.saw("d1");
+        fx.run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap();
+        let click = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|f| f["verb"] == "click")
+            .cloned()
+            .unwrap();
+        assert!(click["script"].as_str().unwrap().contains("\"doc\":\"d1\""));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_goes_only_to_the_site_the_person_said_yes_to() {
+        let (fx, mut heard, sent) = fixture(true);
+        fx.saw("d1");
+        fx.consent.add_viewer();
+        // The window last reported localhost:3000 (the card names it); the page is at another local site now, which
+        // the run's local grant covers.
+        let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://127.0.0.1:4000/", "Other")),
+            _ => Ok(json!({ "ok": true, "synthetic": true })),
+        });
+        let asking = fx.run(json!({ "verb": "upload", "element": "e3", "file": "a.txt" }));
+        let card = loop {
+            if let ServerMessage::AgentConsentRequest {
+                request_id, target, ..
+            } = &*heard.recv().await.unwrap()
+            {
+                assert_eq!(target.kind, "upload");
+                assert_eq!(target.origin.as_deref(), Some("http://localhost:3000"));
+                break request_id.clone();
+            }
+        };
+        fx.consent.table.answer(&card, true, 2);
+        let refused = asking.await.unwrap().unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("origin_changed", Some(false))
+        );
+        assert!(
+            !frames.lock().unwrap().iter().any(|f| f["verb"] == "upload"),
+            "the file was never sent"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn settling_after_an_action_takes_at_most_a_second_and_counts_only_new_downloads() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let clicked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let after = clicked.clone();
+        window(fx.registry.clone(), sent, move |verb, _| match verb {
+            // The window never answers once the click ran.
+            "where" if after.load(std::sync::atomic::Ordering::SeqCst) => Err(SILENT.into()),
+            "where" => Ok(json!({
+                "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "ready": "complete", "errors": 0, "downloads": 1
+            })),
+            _ => {
+                after.store(true, std::sync::atomic::Ordering::SeqCst);
+                // The script's own `before` has no download count: only the window counts them.
+                Ok(json!({ "ok": true, "synthetic": true, "before": {
+                    "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "ready": "complete", "errors": 0
+                } }))
+            }
+        });
+        let started = tokio::time::Instant::now();
+        let text = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            started.elapsed() <= std::time::Duration::from_millis(1100),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(!text.contains("download"), "{text}");
     }
 
     #[tokio::test]
