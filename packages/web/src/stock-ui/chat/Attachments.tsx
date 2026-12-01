@@ -91,7 +91,8 @@ export function visualBox({ width, height }: { width?: number; height?: number }
 
 /** A picture an agent showed (`perch show`), after the step that showed it: bounded, its title beneath, and a press opens
  * it full size. A kind this chat does not know is a quiet row. */
-export function VisualRow({ visual }: { visual: NativeUiVisual }) {
+/** A picture an agent showed (`perch show`). `openSource` opens the Workspace file it was shown from, when it was one. */
+export function VisualRow({ visual, openSource }: { visual: NativeUiVisual; openSource?: (path: string) => void }) {
   const [open, setOpen] = useState(false);
   if (!VISUAL_KINDS.has(visual.kind)) {
     return <div className="flex min-h-6 items-center px-1 text-[12px] text-subtext-0" role="note" title={visual.title} data-testid="chat-visual-unknown">This app cannot show this visual.</div>;
@@ -101,7 +102,10 @@ export function VisualRow({ visual }: { visual: NativeUiVisual }) {
     <button type="button" className="flex max-w-full cursor-pointer overflow-hidden rounded-ui bg-surface-1 p-0 [border:0]" style={{ width: box.width, height: box.height }} title={`${visual.title}, click to enlarge`} aria-label={`Enlarge ${visual.title}`} data-testid="chat-visual-open" onClick={() => setOpen(true)}>
       <ChatVisual visual={visual} />
     </button>
-    <div className="max-w-full truncate px-1 text-[12px] text-subtext-0" title={visual.path ?? visual.title}>{visual.title}</div>
+    <div className="flex max-w-full items-center gap-2 px-1 text-[12px] text-subtext-0">
+      <span className="min-w-0 truncate" title={visual.path ?? visual.title}>{visual.title}</span>
+      {visual.path && openSource && <button type="button" className="shrink-0 cursor-pointer bg-transparent p-0 text-subtext-0 underline-offset-2 [border:0] hover:text-text hover:underline" title={`Open ${visual.path}`} data-testid="chat-visual-source" onClick={() => openSource(visual.path!)}>Open file</button>}
+    </div>
     {open && <Lightbox name={visual.title} onClose={() => setOpen(false)}><ChatVisual visual={visual} full /></Lightbox>}
   </div>;
 }

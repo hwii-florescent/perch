@@ -11,7 +11,7 @@ import { jsx as _jsx, Fragment as _Fragment, jsxs as _jsxs } from "react/jsx-run
 //! What is this view's own (the caret, recall, find, the scroll position, the full-access confirmation) starts
 //! over when it is remounted.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, SlashPopover, useNativeChat } from "@perch/sdk";
+import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, openFileTab, SlashPopover, useNativeChat } from "@perch/sdk";
 import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look.js";
 import { sentPrompts, stepRecall } from "./recall.js";
 import { sendState } from "./sendState.js";
@@ -174,6 +174,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
             after.set(visual.after, [...(after.get(visual.after) ?? []), visual]);
         return after;
     }, [snapshot]);
+    const workspaceId = chat.fileLinks?.workspaceId;
+    const openSource = useMemo(() => (workspaceId ? (path) => openFileTab(workspaceId, path) : undefined), [workspaceId]);
     const hits = chat.findHits;
     const current = hits.length ? hits[((findIndex % hits.length) + hits.length) % hits.length] : undefined;
     const mark = (id) => (id === current ? "current" : hits.includes(id) ? "hit" : undefined);
@@ -349,7 +351,10 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     const groups = rosters.get(block.id);
                                     const posted = placed.after.get(block.id);
                                     const shown = visuals.get(block.id);
-                                    return diffs?.length || groups?.length || posted?.length || shown?.length ? _jsxs(Fragment, { children: [row, shown?.map((visual) => _jsx(VisualRow, { visual: visual }, visual.id)), groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
+                                    return diffs?.length || groups?.length || posted?.length || shown?.length ? _jsxs(Fragment, { children: [row, shown?.map((visual) => _jsx(VisualRow, {
+                                                visual: visual,
+                                                openSource: openSource
+                                            }, visual.id)), groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
                                                 diff: diff,
                                                 cards: rollups.card
                                             }, `${diff.turn}:rollup`)), posted?.map(postRow)] }, block.id) : row;
@@ -368,7 +373,10 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     turn: lastTurn,
                                     load: chat.loadTurnDiff
                                 }),
-                                atEnd && visuals.get("")?.map((visual) => _jsx(VisualRow, { visual: visual }, visual.id)),
+                                atEnd && visuals.get("")?.map((visual) => _jsx(VisualRow, {
+                                    visual: visual,
+                                    openSource: openSource
+                                }, visual.id)),
                                 atEnd && placed.end.map(postRow),
                                 _jsx(Receipts, { items: receipts }),
                                 chat.ranCommand && !error && _jsxs("div", {

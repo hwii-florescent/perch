@@ -178,7 +178,8 @@ export function visualBox({ width, height }) {
 }
 /** A picture an agent showed (`perch show`), after the step that showed it: bounded, its title beneath, and a press opens
  * it full size. A kind this chat does not know is a quiet row. */
-export function VisualRow({ visual }) {
+/** A picture an agent showed (`perch show`). `openSource` opens the Workspace file it was shown from, when it was one. */
+export function VisualRow({ visual, openSource }) {
     const [open, setOpen] = useState(false);
     if (!VISUAL_KINDS.has(visual.kind)) {
         return _jsx("div", {
@@ -204,10 +205,23 @@ export function VisualRow({ visual }) {
                 onClick: () => setOpen(true),
                 children: _jsx(ChatVisual, { visual: visual })
             }),
-            _jsx("div", {
-                className: "max-w-full truncate px-1 text-[12px] text-subtext-0",
-                title: visual.path ?? visual.title,
-                children: visual.title
+            _jsxs("div", {
+                className: "flex max-w-full items-center gap-2 px-1 text-[12px] text-subtext-0",
+                children: [
+                    _jsx("span", {
+                        className: "min-w-0 truncate",
+                        title: visual.path ?? visual.title,
+                        children: visual.title
+                    }),
+                    visual.path && openSource && _jsx("button", {
+                        type: "button",
+                        className: "shrink-0 cursor-pointer bg-transparent p-0 text-subtext-0 underline-offset-2 [border:0] hover:text-text hover:underline",
+                        title: `Open ${visual.path}`,
+                        "data-testid": "chat-visual-source",
+                        onClick: () => openSource(visual.path),
+                        children: "Open file"
+                    })
+                ]
             }),
             open && _jsx(Lightbox, {
                 name: visual.title,

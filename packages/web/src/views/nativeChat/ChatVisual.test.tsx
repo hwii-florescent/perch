@@ -43,6 +43,16 @@ it("bounds the row, opens the picture full size on a press, and Escape closes it
   expect(dialog?.querySelector("img")?.getAttribute("loading")).toBe("eager");
   act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(document.body.querySelector("[role=dialog]")).toBeNull();
+  expect(host.querySelector("[data-testid=chat-visual-source]")).toBeNull();
+});
+
+it("opens the Workspace file a picture was shown from, and offers nothing for one from the notes folder", () => {
+  const opened: string[] = [];
+  act(() => root.render(<VisualRow visual={{ ...chart, path: "out/chart.svg" }} openSource={(path) => opened.push(path)} />));
+  act(() => host.querySelector<HTMLButtonElement>("[data-testid=chat-visual-source]")!.click());
+  expect(opened).toEqual(["out/chart.svg"]);
+  act(() => root.render(<VisualRow visual={chart} openSource={(path) => opened.push(path)} />));
+  expect(host.querySelector("[data-testid=chat-visual-source]")).toBeNull();
 });
 
 it("draws a kind it does not know as a quiet row, with nothing fetched", () => {
