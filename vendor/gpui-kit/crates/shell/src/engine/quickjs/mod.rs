@@ -2142,7 +2142,11 @@ impl ShellRuntime {
         self.js_runtime.run_gc();
         let after = self.js_runtime.memory_usage().malloc_size.max(0) as usize;
         self.collected.set(after);
-        self.js_runtime.set_gc_threshold(after * 3);
+        // Never past three quarters of the heap's hard limit (as before, twice the heap at least), so an
+        // allocation does not fail at the limit before QuickJS has collected.
+        let cap = sandbox::memory_limit_bytes() / 4 * 3;
+        self.js_runtime
+            .set_gc_threshold((after * 3).min(cap).max(after * 2));
     }
 
     /// PERCH: runs `source` in this runtime's context as one entry into script from outside, as a
