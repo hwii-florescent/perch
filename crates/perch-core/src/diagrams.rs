@@ -19,7 +19,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use merman::svg::{
     DeterministicTextMeasurer, MeasurementProfileId, TextMeasurementPolicy, TextMeasurementProfile,
@@ -37,6 +37,12 @@ const FONT_FAMILY: &str = "Inter";
 pub const MAX_SOURCE_BYTES: usize = 16 * 1024;
 /// How long merman may lay one diagram out.
 pub const DEADLINE: Duration = Duration::from_secs(2);
+/// What a diagram that ran out of [`DEADLINE`] is refused with. Unlike other refusals it is cached only for
+/// [`TIMED_OUT_FOR`], since a busy machine may have caused it.
+pub const TIMED_OUT: &str = "this diagram took too long to lay out";
+/// How long a [`TIMED_OUT`] refusal is cached. ponytail: ten minutes is a guess at how long a busy machine stays busy;
+/// a status the clients ask again on (503) would replace it.
+pub const TIMED_OUT_FOR: Duration = Duration::from_secs(600);
 /// The longest side a picture may have: what the native client decodes (`files/media.rs` `MAX_SIDE`).
 pub const MAX_SIDE: f32 = 16_384.;
 /// Answers kept (pictures and refusals), and their bytes.
@@ -111,8 +117,13 @@ pub fn render(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String
     cache()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .put(key, answer.clone());
+        .put(key, answer.clone(), kept_until(&answer));
     answer
+}
+
+/// Until when an answer is cached: a [`TIMED_OUT`] refusal for [`TIMED_OUT_FOR`], anything else while it fits.
+fn kept_until(answer: &Answer) -> Option<Instant> {
+    matches!(answer, Err(why) if why == TIMED_OUT).then(|| Instant::now() + TIMED_OUT_FOR)
 }
 
 /// One conversion: merman or latex-rust, the rewrite, then [`offence`].
@@ -124,7 +135,7 @@ fn convert(lang: Lang, theme: Theme, source: &str) -> Result<Arc<str>, String> {
     let svg: Arc<str> = {
         let converter = converter().lock().unwrap_or_else(|p| p.into_inner());
         let raw = match lang {
-            Lang::Mermaid => converter.mermaid(theme, source)?,
+            Lang::Mermaid => converter.mermaid(theme, source, DEADLINE)?,
             Lang::Math => converter.math(theme, source)?,
         };
         converter.rewrite(&raw)?.into()
@@ -188,16 +199,20 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(Mutex::default)
 }
 
-/// The most recent answers (pictures and refusals), oldest first, within [`CACHE_ENTRIES`] and [`CACHE_BYTES`].
+/// What [`render`] answers: a path-only SVG, or why it cannot be drawn.
+type Answer = Result<Arc<str>, String>;
+
+/// The most recent answers (pictures and refusals), oldest first, within [`CACHE_ENTRIES`] and [`CACHE_BYTES`], each
+/// with when it stops being served ([`kept_until`]).
 #[derive(Default)]
 struct Cache {
     order: VecDeque<String>,
-    answers: HashMap<String, Result<Arc<str>, String>>,
+    answers: HashMap<String, (Answer, Option<Instant>)>,
     bytes: usize,
 }
 
 /// What an answer weighs in the cache.
-fn weight(answer: &Result<Arc<str>, String>) -> usize {
+fn weight(answer: &Answer) -> usize {
     match answer {
         Ok(svg) => svg.len(),
         Err(why) => why.len(),
@@ -205,26 +220,31 @@ fn weight(answer: &Result<Arc<str>, String>) -> usize {
 }
 
 impl Cache {
-    fn get(&mut self, key: &str) -> Option<Result<Arc<str>, String>> {
-        let answer = self.answers.get(key)?.clone();
+    fn get(&mut self, key: &str) -> Option<Answer> {
+        let (answer, until) = self.answers.get(key)?.clone();
         self.order.retain(|k| k != key);
+        if until.is_some_and(|until| until <= Instant::now()) {
+            self.answers.remove(key);
+            self.bytes -= weight(&answer);
+            return None;
+        }
         self.order.push_back(key.to_string());
         Some(answer)
     }
 
-    fn put(&mut self, key: String, answer: Result<Arc<str>, String>) {
+    fn put(&mut self, key: String, answer: Answer, until: Option<Instant>) {
         let size = weight(&answer);
         if size > CACHE_BYTES || self.answers.contains_key(&key) {
             return;
         }
         self.bytes += size;
-        self.answers.insert(key.clone(), answer);
+        self.answers.insert(key.clone(), (answer, until));
         self.order.push_back(key);
         while self.order.len() > CACHE_ENTRIES || self.bytes > CACHE_BYTES {
             let Some(old) = self.order.pop_front() else {
                 break;
             };
-            if let Some(gone) = self.answers.remove(&old) {
+            if let Some((gone, _)) = self.answers.remove(&old) {
                 self.bytes -= weight(&gone);
             }
         }
@@ -314,16 +334,21 @@ impl Converter {
         }
     }
 
-    fn mermaid(&self, theme: Theme, source: &str) -> Result<String, String> {
+    fn mermaid(&self, theme: Theme, source: &str, deadline: Duration) -> Result<String, String> {
         let renderer = match theme {
             Theme::Light => &self.light,
             Theme::Dark => &self.dark,
         };
-        let control = OperationControl::new().with_deadline(DEADLINE);
+        let control = OperationControl::new().with_deadline(deadline);
         let request = RenderRequest::svg(source, control, self.request.clone());
         match renderer.render(request) {
             Ok(RenderOutput::Svg(Some(svg))) => Ok(svg.svg().to_string()),
             Ok(_) => Err("this is not a diagram Perch can draw".into()),
+            Err(merman::RenderError::Cancelled(cancelled))
+                if cancelled.reason == merman::CancelReason::DeadlineExceeded =>
+            {
+                Err(TIMED_OUT.into())
+            }
             Err(error) => Err(first_line(&error.to_string())),
         }
     }
@@ -347,6 +372,16 @@ impl Converter {
     fn rewrite(&self, svg: &str) -> Result<String, String> {
         let tree = usvg::Tree::from_str(svg, &self.rewrite)
             .map_err(|error| format!("this picture could not be read ({error})"))?;
+        // ponytail: one bundled font, so text in a script Inter lacks (CJK, emoji) is refused and shown as its code
+        // rather than drawn as boxes. The upgrade is fontdb's system fonts for outline glyphs; emoji stays refused (its
+        // glyphs are colour bitmaps or layers, not outlines).
+        if let Ok(face) = rustybuzz::ttf_parser::Face::parse(FONT, 0) {
+            if let Some(missing) = missing_glyph(tree.root(), &face) {
+                return Err(format!(
+                    "this block has text the diagram font cannot draw ({missing})"
+                ));
+            }
+        }
         let size = tree.size();
         if size.width() > MAX_SIDE || size.height() > MAX_SIDE {
             return Err(format!(
@@ -372,6 +407,19 @@ impl Converter {
     }
 }
 
+/// The first character of `group`'s text that `face` has no glyph for, if any (spaces and controls aside).
+fn missing_glyph(group: &usvg::Group, face: &rustybuzz::ttf_parser::Face) -> Option<char> {
+    group.children().iter().find_map(|node| match node {
+        usvg::Node::Group(group) => missing_glyph(group, face),
+        usvg::Node::Text(text) => text
+            .chunks()
+            .iter()
+            .flat_map(|chunk| chunk.text().chars())
+            .find(|&c| !c.is_whitespace() && !c.is_control() && face.glyph_index(c).is_none()),
+        _ => None,
+    })
+}
+
 /// An error's first line, at most 200 characters: what the person is told.
 fn first_line(error: &str) -> String {
     error
@@ -390,6 +438,46 @@ mod tests {
     thread_local! {
         /// Conversions run on this thread (`render` converts on its caller's).
         pub(super) static CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_label_the_font_cannot_draw_is_refused_not_drawn_as_boxes() {
+        for label in ["开始", "launch 🚀"] {
+            let source = format!("flowchart LR\n  A[{label}] --> B[end]");
+            let why = render(Lang::Mermaid, Theme::Light, &source).unwrap_err();
+            assert!(why.contains("font cannot draw"), "{label}: {why}");
+        }
+        // Inter's own scripts draw.
+        assert!(render(
+            Lang::Mermaid,
+            Theme::Light,
+            "flowchart LR\n  A[Café] --> B[Ωμέγα] --> C[Привет]"
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_diagram_out_of_time_is_refused_for_a_while_only() {
+        let converter = Converter::new();
+        assert_eq!(
+            converter.mermaid(Theme::Light, "flowchart LR\n  A --> B", Duration::ZERO),
+            Err(TIMED_OUT.to_string())
+        );
+        let until = kept_until(&Err(TIMED_OUT.into())).expect("a timed-out refusal expires");
+        assert!(until > Instant::now() + TIMED_OUT_FOR - Duration::from_secs(5));
+        assert_eq!(kept_until(&Err("not a diagram".into())), None);
+        assert_eq!(kept_until(&Ok(Arc::from("<svg/>"))), None);
+        let mut cache = Cache::default();
+        cache.put("slow".into(), Err(TIMED_OUT.into()), Some(Instant::now()));
+        cache.put("wrong".into(), Err("not a diagram".into()), None);
+        assert_eq!(
+            cache.get("slow"),
+            None,
+            "served no longer once its time is up"
+        );
+        assert_eq!(cache.bytes, "not a diagram".len());
+        assert_eq!(cache.order, ["wrong"]);
+        assert_eq!(cache.get("wrong"), Some(Err("not a diagram".into())));
     }
 
     #[test]
@@ -541,7 +629,7 @@ mod tests {
     fn the_rewrite_is_what_makes_a_hostile_diagram_safe() {
         let converter = Converter::new();
         let source = corpus("hostile-quoted.mmd");
-        let raw = converter.mermaid(Theme::Light, &source).unwrap();
+        let raw = converter.mermaid(Theme::Light, &source, DEADLINE).unwrap();
         assert!(offence(&raw).is_some(), "merman alone keeps the click link");
         let flat = converter.rewrite(&raw).unwrap();
         assert_eq!(offence(&flat), None);
@@ -563,7 +651,7 @@ mod tests {
         }
         let converter = Converter::new();
         let raw = converter
-            .mermaid(Theme::Light, &corpus("01-flowchart.mmd"))
+            .mermaid(Theme::Light, &corpus("01-flowchart.mmd"), DEADLINE)
             .unwrap();
         let mut boxes = vec![];
         walk(
@@ -650,22 +738,30 @@ mod tests {
     fn the_cache_keeps_the_most_recent_within_its_bounds() {
         let mut cache = Cache::default();
         for i in 0..CACHE_ENTRIES + 10 {
-            cache.put(format!("k{i}"), Ok(Arc::from("x".repeat(100))));
+            cache.put(format!("k{i}"), Ok(Arc::from("x".repeat(100))), None);
         }
         assert_eq!(cache.answers.len(), CACHE_ENTRIES);
         assert!(cache.get("k0").is_none(), "the oldest went first");
         assert!(cache.get(&format!("k{}", CACHE_ENTRIES + 9)).is_some());
         let big = "y".repeat(CACHE_BYTES / 3);
         for i in 0..5 {
-            cache.put(format!("big{i}"), Ok(Arc::from(big.as_str())));
+            cache.put(format!("big{i}"), Ok(Arc::from(big.as_str())), None);
         }
         assert!(cache.bytes <= CACHE_BYTES);
         assert_eq!(
             cache.bytes,
-            cache.answers.values().map(weight).sum::<usize>()
+            cache
+                .answers
+                .values()
+                .map(|(answer, _)| weight(answer))
+                .sum::<usize>()
         );
         // A picture larger than the whole cache is not kept.
-        cache.put("huge".into(), Ok(Arc::from("z".repeat(CACHE_BYTES + 1))));
+        cache.put(
+            "huge".into(),
+            Ok(Arc::from("z".repeat(CACHE_BYTES + 1))),
+            None,
+        );
         assert!(cache.get("huge").is_none());
     }
     /// `PERCH_DIAGRAM_SHOTS=<dir>` saves each corpus picture, both themes, drawn with no fonts on the theme's
