@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { getVisualPageUrl } from "../../base";
+import { getVisualPageUrl, getVisualUrl } from "../../base";
 import { openTerminalLink } from "../../links";
-import { useRelayUrl } from "../../relay/transport";
+import { isRelayMode, useRelayUrl } from "../../relay/transport";
 import { useVisualSheet, type OpenVisual } from "../../visualTabs";
 
 /**
@@ -71,7 +71,11 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
   const [height, setHeight] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [retired, setRetired] = useState(false);
-  const src = useRelayUrl(getVisualPageUrl(visual.id), useCallback(() => setFailed(true), []));
+  // Through the relay the page becomes a `blob:` copy (framed as `blob:`), fetched by the route the relay carries.
+  const src = useRelayUrl(isRelayMode() ? getVisualUrl(visual.id) : getVisualPageUrl(visual.id), useCallback(() => setFailed(true), []));
+  // Made once for the frame: a new document would reload the page and lose what the person did in it. It takes the
+  // app's colour scheme as it opens.
+  const doc = useMemo(() => (src ? frameDocument(src, visual.title, appScheme()) : null), [src, visual.title]);
   useEffect(() => {
     // A press in the frame moves the app's focus into it: the app's window blurs with the frame active, the pointer on it.
     const pointed = () => over.current || window.matchMedia?.("(hover: none)").matches === true;
@@ -96,11 +100,11 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
   }, []);
   if (failed) return <p className="m-auto p-4 text-center text-[12px] text-subtext-0" data-testid="chat-visual-missing">This page is no longer available.</p>;
   if (retired) return <p className="m-auto p-4 text-center text-[12px] text-subtext-0" role="status" data-testid="chat-visual-retired">This page tried to open another address, so it was closed.</p>;
-  if (!src) return null;
+  if (!src || !doc) return null;
   return <iframe
     ref={outer}
     key={src}
-    srcDoc={frameDocument(src, visual.title, appScheme())}
+    srcDoc={doc}
     title={visual.title}
     className="block w-full bg-transparent [border:0]"
     style={fit || height === null ? { height: fit ? "100%" : MIN_HEIGHT * 3 } : { height }}

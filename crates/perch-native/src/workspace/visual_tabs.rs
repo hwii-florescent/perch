@@ -152,7 +152,7 @@ impl Workspace {
             .retain(|id, _| open.contains(id));
         if let Some(visuals) = self.browsing.visuals.borrow_mut().as_mut() {
             visuals.retain(|id| open.contains(id));
-            visuals.light = light;
+            visuals.set_light(light);
             visuals.begin_frame();
         }
         !open.is_empty()

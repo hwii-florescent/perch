@@ -385,7 +385,7 @@ function ResourceTab({ tab, tabShape, dragging, separated }: {
         )}
         data-pane-state={state}
         data-testid={testId}
-        title={review ? "Changes" : browser ? tab.url || (tab.blank ? "New browser" : tab.path) : tab.path}
+        title={review ? "Changes" : browser ? tab.url || (tab.blank ? "New browser" : tab.path) : kind === "visual" ? tab.label : tab.path}
         onPointerDown={(e) => beginTabDrag(e, id, tab.label)}
         onClick={() => runCommand("tab.select", { id })}
         onDoubleClick={() => runCommand("tab.pin", { id })}
@@ -402,7 +402,7 @@ function ResourceTab({ tab, tabShape, dragging, separated }: {
       <button
         type="button"
         className={closeButton(state)}
-        data-testid={review ? `review-tab-close-${tab.workspaceId}` : browser ? "browser-tab-close" : `file-tab-close-${tab.path}`}
+        data-testid={review ? `review-tab-close-${tab.workspaceId}` : browser ? "browser-tab-close" : kind === "visual" ? `visual-tab-close-${tab.path}` : `file-tab-close-${tab.path}`}
         aria-label={`Close ${tab.label}`}
         onClick={() => runCommand("tab.close", { id })}
       >

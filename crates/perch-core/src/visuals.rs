@@ -73,11 +73,11 @@ let last=0;const size=()=>{const h=Math.ceil(document.documentElement.scrollHeig
 if(h!==last){last=h;post({perch:\"size\",height:h})}};\
 try{new ResizeObserver(size).observe(document.documentElement)}catch(e){}\
 addEventListener(\"load\",size);\
-addEventListener(\"click\",(e)=>{if(e.defaultPrevented||e.button!==0)return;\
-const a=e.target instanceof Element?e.target.closest(\"a[href]\"):null;if(!a)return;let u;\
+addEventListener(\"click\",(e)=>{if(e.button!==0)return;\
+const a=e.target instanceof Element?e.target.closest(\"a[href],area[href]\"):null;if(!a)return;let u;\
 try{u=new URL(a.getAttribute(\"href\"),document.baseURI)}catch(x){return}\
 if(u.hash&&u.href.split(\"#\")[0]===location.href.split(\"#\")[0])return;e.preventDefault();\
-if(u.protocol===\"http:\"||u.protocol===\"https:\")post({perch:\"link\",href:u.href})})})();</script>",
+if(u.protocol===\"http:\"||u.protocol===\"https:\")post({perch:\"link\",href:u.href})},true)})();</script>",
 );
 
 /// Perch's libraries a page may name, `<script src="perch:<name>"></script>`, each put in its place when the page is
@@ -181,8 +181,9 @@ fn opens(text: &str, word: &str) -> bool {
 
 /// An HTML page's kind, or why it cannot be shown; None for bytes that are no HTML page.
 fn html(bytes: &[u8]) -> Option<Result<Sniffed, String>> {
-    let head = &bytes[..bytes.len().min(4096)];
-    // The start alone decides (it may end inside a character): `<!doctype html` or `<html` after comments.
+    let head = &bytes[..bytes.len().min(MAX_HTML_BYTES as usize)];
+    // The start decides (a page's worth, which may end inside a character): `<!doctype html` or `<html` after comments,
+    // however long they are.
     let start = String::from_utf8_lossy(head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head));
     let start = past_comments(&start);
     if !opens(start, "<!doctype html") && !opens(start, "<html") {
@@ -207,23 +208,23 @@ fn html(bytes: &[u8]) -> Option<Result<Sniffed, String>> {
 }
 
 /// `<script src=...>`, with the address and whether the tag is a whole `<script src="..."></script>` with nothing
-/// else in it (the one form Perch replaces).
+/// else in it (the one form Perch replaces); or an HTML comment (group 5), whose tags are not the page's.
 fn script_sources() -> &'static regex::Regex {
     static SOURCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SOURCES.get_or_init(|| {
         regex::Regex::new(
-            r#"(?is)<script\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(\s*</script\s*>)?"#,
+            r#"(?is)<script\b[^>]*?[\s/]src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(\s*</script\s*>)?|(<!--(?:-?>|.*?--!?>))"#,
         )
         .expect("a valid pattern")
     })
 }
 
-/// `<link ... href=...>` of a stylesheet, with its address.
+/// `<link ... href=...>` of a stylesheet, with its address; or an HTML comment (group 4).
 fn stylesheets() -> &'static regex::Regex {
     static SHEETS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SHEETS.get_or_init(|| {
         regex::Regex::new(
-            r#"(?is)<link\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>"#,
+            r#"(?is)<link\b[^>]*?[\s/]href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>|(<!--(?:-?>|.*?--!?>))"#,
         )
         .expect("a valid pattern")
     })
@@ -242,6 +243,9 @@ fn loads_nothing(text: &str) -> Result<(), String> {
     let offline = "a page shown in the chat has no network: put the script or stylesheet inline, or name one of \
 Perch's libraries, <script src=\"perch:chart.js\"></script> (or perch:mermaid.js, perch:katex.js)";
     for found in script_sources().captures_iter(text) {
+        if found.get(5).is_some() {
+            continue; // a comment
+        }
         let src = address(&found);
         let shown: String = src.chars().take(80).collect();
         match src.strip_prefix("perch:") {
@@ -261,6 +265,9 @@ Perch's libraries, <script src=\"perch:chart.js\"></script> (or perch:mermaid.js
         }
     }
     for found in stylesheets().captures_iter(text) {
+        if found.get(4).is_some() {
+            continue; // a comment
+        }
         let tag = found.get(0).map_or("", |m| m.as_str()).to_ascii_lowercase();
         if tag.contains("stylesheet") && !address(&found).to_ascii_lowercase().starts_with("data:")
         {
@@ -315,7 +322,11 @@ pub fn served_page(page: &[u8]) -> Vec<u8> {
     let mut inlined = std::collections::HashSet::new();
     let markup = script_sources().replace_all(&text, |found: &regex::Captures| {
         let whole = found.get(0).map_or("", |m| m.as_str()).to_string();
-        let Some(name) = address(found).strip_prefix("perch:") else {
+        // A comment stays as it is: a tag in it is not the page's, and its library goes where the page names it.
+        let Some(name) = address(found)
+            .strip_prefix("perch:")
+            .filter(|_| found.get(5).is_none())
+        else {
             return whole;
         };
         match (found.get(4), library(name)) {
@@ -929,9 +940,44 @@ mod tests {
             "perch:\"size\"",
             "perch:\"link\"",
             "window.ipc",
+            // Links of any kind, before a handler of the page's can stop the click and let the frame navigate.
+            "a[href],area[href]",
+            "},true)",
         ] {
             assert!(BOOTSTRAP.contains(word), "{word}");
         }
+    }
+
+    /// A tag in a comment is not the page's: neither refused nor given the library; the page's own tag is. A script
+    /// tag with `/` before `src` is a tag too, and a long comment before the doctype still opens a page.
+    #[test]
+    fn tags_in_comments_are_not_the_pages() {
+        let page = "<!doctype html><!-- <script src=\"perch:chart.js\"></script> <script src=\"https://cdn.example/x.js\"></script> -->\
+<script src=\"perch:chart.js\"></script><script>new Chart()</script>";
+        assert_eq!(sniff(page.as_bytes()).unwrap().kind, "html");
+        let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
+        assert!(
+            out.contains("<!-- <script src=\"perch:chart.js\"></script>"),
+            "the comment is as it was"
+        );
+        assert!(out.ends_with(&format!(
+            "--><script>{}</script><script>new Chart()</script>",
+            library("chart.js").unwrap()
+        )));
+        // A comment a browser ends at once (`<!-->`) hides nothing after it.
+        let early = "<!doctype html><!--><script src=\"https://cdn.example/x.js\"></script>-->";
+        assert!(sniff(early.as_bytes())
+            .unwrap_err()
+            .contains("loads the script"));
+        let slash = "<!doctype html><script/src=\"https://cdn.example/x.js\"></script>";
+        assert!(sniff(slash.as_bytes())
+            .unwrap_err()
+            .contains("loads the script"));
+        let banner = format!(
+            "<!-- {} -->\n<!doctype html><p>x</p>",
+            "licence ".repeat(1000)
+        );
+        assert_eq!(sniff(banner.as_bytes()).unwrap().kind, "html");
     }
 
     /// A page names Mermaid (5.8 MB) ten thousand times within its 512 KiB: it is served the library once.

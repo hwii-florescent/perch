@@ -197,6 +197,8 @@ This page is no longer available.</p>"
 pub trait VisualView {
     fn set_frame(&mut self, frame: Frame);
     fn set_visible(&mut self, visible: bool);
+    /// The colour scheme its page's `prefers-color-scheme` follows.
+    fn set_light(&mut self, light: bool);
 }
 
 /// Makes views: the window's real WebKit views (`view_for`, macOS), or a test's.
@@ -215,8 +217,8 @@ pub struct Visuals {
     shown: Vec<(String, Frame)>,
     /// The last press in each view.
     pressed: HashMap<String, Instant>,
-    /// The colour scheme new views take.
-    pub light: bool,
+    /// The theme's colour scheme, which every view follows ([`Visuals::set_light`]).
+    light: bool,
 }
 
 impl Visuals {
@@ -228,6 +230,16 @@ impl Visuals {
             shown: Vec::new(),
             pressed: HashMap::new(),
             light: false,
+        }
+    }
+
+    /// The theme is light (or dark): every view, and each one made later, follows it.
+    pub fn set_light(&mut self, light: bool) {
+        if light != self.light {
+            self.light = light;
+            self.views
+                .values_mut()
+                .for_each(|view| view.set_light(light));
         }
     }
 
@@ -501,6 +513,11 @@ mod view {
         fn set_visible(&mut self, visible: bool) {
             let _ = self.view.set_visible(visible);
         }
+        fn set_light(&mut self, light: bool) {
+            let web = self.view.webview();
+            // SAFETY: main thread, the live WKWebView.
+            unsafe { set_scheme(Retained::as_ptr(&web) as *mut AnyObject, light) };
+        }
     }
 
     /// A view that could not be made.
@@ -509,6 +526,7 @@ mod view {
     impl VisualView for Gone {
         fn set_frame(&mut self, _: Frame) {}
         fn set_visible(&mut self, _: bool) {}
+        fn set_light(&mut self, _: bool) {}
     }
 }
 
@@ -523,6 +541,7 @@ mod tests {
         made: Vec<(String, String)>,
         visible: HashMap<String, bool>,
         frames: HashMap<String, Frame>,
+        light: HashMap<String, bool>,
     }
 
     struct Fake(String, Rc<RefCell<Calls>>);
@@ -532,6 +551,9 @@ mod tests {
         }
         fn set_visible(&mut self, visible: bool) {
             self.1.borrow_mut().visible.insert(self.0.clone(), visible);
+        }
+        fn set_light(&mut self, light: bool) {
+            self.1.borrow_mut().light.insert(self.0.clone(), light);
         }
     }
     impl Drop for Fake {
@@ -586,6 +608,10 @@ mod tests {
         assert_eq!(calls.borrow().made, vec![(tab.clone(), "v1".to_string())]);
         assert!(calls.borrow().visible[&tab]);
         assert_eq!(calls.borrow().frames[&tab], AT);
+        // The theme turns light: the open view follows it, once.
+        visuals.set_light(true);
+        visuals.set_light(true);
+        assert_eq!(calls.borrow().light.get(&tab), Some(&true));
         // A menu over the window hides it; another frame without it hides it; drawn again, it is the same view.
         visuals.begin_frame();
         visuals.painted(&tab, AT);

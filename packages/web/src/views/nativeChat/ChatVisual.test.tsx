@@ -6,13 +6,21 @@ import type { NativeUiVisual } from "@perch/shared";
 import { VisualRow, visualBox } from "../../stock-ui/chat/Attachments";
 import { ChatVisual, RETRY_MS } from "./ChatVisual";
 import { frameDocument, MAX_HEIGHT, MIN_HEIGHT, pageMessage, PRESS_MS, VisualFrame, VisualSheet } from "./VisualFrame";
-import { openVisual } from "../../visualTabs";
+import { openVisual, useVisualSheet } from "../../visualTabs";
+import { showOnPhone } from "../../components/MobileTabRow";
 import { useFileTabs } from "../../fileTabs";
 
 const opened = vi.hoisted(() => [] as string[]);
 vi.mock(import("../../links"), async (original) => ({ ...(await original()), openTerminalLink: (_: unknown, href: string) => void opened.push(href) }));
 const phone = vi.hoisted(() => ({ value: false }));
 vi.mock(import("../../responsive"), async (original) => ({ ...(await original()), isPhoneDevice: () => phone.value }));
+// The relay: a page comes as a blob: copy of what the relay was asked for.
+const relay = vi.hoisted(() => ({ value: false }));
+vi.mock(import("../../relay/transport"), async (original) => ({
+  ...(await original()),
+  isRelayMode: () => relay.value,
+  useRelayUrl: (url: string) => (relay.value ? `blob:http://perch.test/${encodeURIComponent(url)}` : url),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -202,4 +210,38 @@ it("opens a page over the whole phone screen, not as a tab, with its title and C
   } finally {
     phone.value = false;
   }
+});
+
+it("asks the relay for a page by the route it carries, and frames the blob: copy", () => {
+  relay.value = true;
+  try {
+    act(() => root.render(<VisualFrame visual={{ id: "p 1", title: "t" }} />));
+    const doc = host.querySelector<HTMLIFrameElement>("[data-testid=chat-visual-frame]")!.getAttribute("srcdoc")!;
+    expect(doc).toContain(`src="blob:http://perch.test/${encodeURIComponent(`${window.location.origin}/visual?id=p%201`)}"`);
+    expect(doc).toContain("frame-src blob:\"");
+  } finally {
+    relay.value = false;
+  }
+});
+
+it("keeps the frame's document for its life: another render, even after a theme change, does not reload the page", () => {
+  act(() => root.render(<VisualFrame visual={{ id: "p 1", title: "t" }} />));
+  const outer = host.querySelector<HTMLIFrameElement>("[data-testid=chat-visual-frame]")!;
+  const first = outer.getAttribute("srcdoc");
+  document.documentElement.style.colorScheme = "light";
+  try {
+    act(() => root.render(<VisualFrame visual={{ id: "p 1", title: "t" }} fit={false} />));
+    expect(host.querySelector("[data-testid=chat-visual-frame]")).toBe(outer);
+    expect(outer.getAttribute("srcdoc")).toBe(first);
+  } finally {
+    document.documentElement.style.colorScheme = "";
+  }
+});
+
+it("shows a page tab kept from a wider window in the phone's sheet, not in Files", () => {
+  const onPane = vi.fn();
+  act(() => showOnPhone({ id: "t", kind: "resource", tab: { workspaceId: "w1", path: "p 1", kind: "visual", title: "Report" } }, onPane));
+  expect(useVisualSheet.getState().visual).toEqual({ id: "p 1", title: "Report" });
+  expect(onPane).not.toHaveBeenCalled();
+  act(() => useVisualSheet.setState({ visual: null }));
 });

@@ -299,10 +299,13 @@ Agent scripts run, so the defence is where they run, not what they contain.
   CORP and `private, no-store`. The same policy, less `sandbox` and `frame-ancestors`, is also a `<meta>` before any byte
   of the page (after a doctype of Perch's own: a comment a browser ends early, `<!-->`, cannot put markup before it),
   so a copy that travels without headers (the relay's `blob:`) keeps it. Each library is inlined once however often
-  a page names it, so a page is served at most its own 512 KiB and the libraries' 6.5 MB.
+  a page names it (a tag in an HTML comment is not the page's), so a page is served at most its own 512 KiB and the
+  libraries' 6.5 MB. The bootstrap takes every link click (`a`, `area`) in the capture phase, so a page's own handler
+  cannot let the frame navigate instead.
 - Web and phone (`VisualFrame.tsx`): the chat shows a card; Open shows the page in a document with no script whose
   own policy lets it frame only the page's own address, `visual/<id>` (a policy matches a path, not a query, so the
-  route of every page is not in it), or the relay's `blob:`, in an `<iframe sandbox="allow-scripts">` with
+  route of every page is not in it), or, through the relay (which carries `visual?id=`), the `blob:` copy it made, in
+  an `<iframe sandbox="allow-scripts">` with
   `referrerpolicy="no-referrer"`. The page has an opaque origin; a navigation of its own, to Perch or elsewhere, is
   refused by the framing document's `frame-src` before any request, and the frame is then retired (reloading itself is
   the one load it can still cause). Messages are read only from that frame's window: a size (clamped 80 to 2000) and
