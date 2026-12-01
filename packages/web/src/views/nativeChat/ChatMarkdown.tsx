@@ -11,7 +11,7 @@ import { SafeHtml } from "./SafeHtml";
 import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "./UiBlocksView";
 import { MAX_UI_FENCES, parseUi } from "./uiBlocks";
 import { ChatDiagram } from "./ChatDiagram";
-import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, diagramFits, fenceDisplayMath, isDiagramLang } from "./displayMath";
+import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, diagramFits, fenceDisplayMath, hasDiagramFence, isDiagramLang } from "./displayMath";
 import { anchorTarget, couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
 import { openFileLink } from "./openFileLink";
 
@@ -37,7 +37,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
   // Only a closed fence is drawn, and only as written: one still open (streaming, or left so) stays code until it
   // closes, as natively. While a message streams `splitMarkdown` reads it repaired for display (`repairMarkdown` shuts
   // the last backtick fence, and knows no tilde one), so a block it reads otherwise than as written waits as code.
-  const closed = useMemo(() => (diagrams && /mermaid|math/.test(source) ? closedCode(source) : []), [diagrams, source]);
+  const closed = useMemo(() => (diagrams && hasDiagramFence(source) ? closedCode(source) : []), [diagrams, source]);
   const html = useMemo(() => segments.map((segment) => (segment.kind === "html" ? segment.html : "")).join(""), [segments]);
   const body = useRef<HTMLDivElement>(null);
   const { workspaceId, hostId } = fileLinks ?? {};

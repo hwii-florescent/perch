@@ -20,6 +20,14 @@ export const MAX_DIAGRAMS = 20;
  * code on every client and is never asked for (its request line could not carry it either). */
 export const MAX_DIAGRAM_SOURCE_BYTES = 16 * 1024;
 
+/** A fence opener whose info string is `mermaid` or `math` (a `$$` block is one after `fenceDisplayMath`), at a line's
+ * start or after a list marker or quote marks. ponytail: the prefix is matched loosely; reading a message twice is all
+ * an over-match costs. */
+const DIAGRAM_FENCE = /^[ \t>*+\-\d.)]*(?:`{3,}|~{3,})[ \t]*(?:mermaid|math)(?![\w-])/m;
+/** Whether `text` (after `fenceDisplayMath`) may hold a diagram: a message that only says "mathematics" is not read
+ * a second time for its fences. */
+export const hasDiagramFence = (text: string): boolean => DIAGRAM_FENCE.test(text);
+
 /** Whether `source` is short enough for the core to draw: at most `MAX_DIAGRAM_SOURCE_BYTES` in UTF-8. */
 export function diagramFits(source: string): boolean {
   if (source.length * 3 <= MAX_DIAGRAM_SOURCE_BYTES) return true;

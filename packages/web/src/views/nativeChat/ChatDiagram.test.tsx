@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { usePerchStore } from "../../store";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { RETRY_AFTER_MS } from "./ChatDiagram";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,6 +52,34 @@ it("follows the theme's side", async () => {
   // The theme is followed through a MutationObserver, whose callback runs after the change.
   await act(async () => { document.documentElement.style.setProperty("color-scheme", "light"); });
   expect(sources().map((q) => q.get("theme"))).toEqual(["light", "light"]);
+});
+
+it("draws for the side of the look it sits in, not the app's", async () => {
+  // The app is dark; a layout node with its own look sets the light side on itself.
+  host.style.setProperty("color-scheme", "light");
+  act(() => root.render(<ChatMarkdown text={message} />));
+  expect(sources().map((q) => q.get("theme"))).toEqual(["light", "light"]);
+  await act(async () => { host.style.setProperty("color-scheme", "dark"); });
+  expect(sources().map((q) => q.get("theme"))).toEqual(["dark", "dark"]);
+});
+
+it("tries a failed load once more after the delay, then stays code", () => {
+  vi.useFakeTimers();
+  try {
+    act(() => root.render(<ChatMarkdown text="$$x^2$$" />));
+    const fail = () => act(() => { host.querySelector("img")!.dispatchEvent(new Event("error")); });
+    fail();
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector("pre")?.textContent).toContain("x^2");
+    act(() => { vi.advanceTimersByTime(RETRY_AFTER_MS); });
+    expect(sources().map((q) => q.get("source"))).toEqual(["x^2"]);
+    fail();
+    act(() => { vi.advanceTimersByTime(RETRY_AFTER_MS * 3); });
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector("pre")?.textContent).toContain("x^2");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("draws a fence still open while the message streams as code, and an older core's messages as before", () => {

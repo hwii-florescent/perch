@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DIAGRAMS, diagramFits, fenceClosed, fenceDisplayMath, isDiagramLang } from "./displayMath";
+import { MAX_DIAGRAMS, diagramFits, fenceClosed, fenceDisplayMath, hasDiagramFence, isDiagramLang } from "./displayMath";
 
 describe("fenceDisplayMath", () => {
   it("rewrites a display block, multi-line or on one line, as a math fence", () => {
@@ -95,6 +95,9 @@ describe("fenceDisplayMath", () => {
   it("knows the languages it draws, and whether a code block's fence closed", () => {
     expect(["mermaid", "math", "perch-ui", "js", ""].map(isDiagramLang)).toEqual([true, true, false, false, false]);
     expect(MAX_DIAGRAMS).toBe(20);
+    // A message may hold a diagram only by a fence of either language (a `$$` block is one by then), not a word.
+    for (const text of ["All about mathematics and mermaids.", "```mathematica\nx\n```", "Use `math` here."]) expect(hasDiagramFence(text), text).toBe(false);
+    for (const text of ["```mermaid\nA", "Intro\n  ~~~ math\nx", "- ```math\nx", "> ````mermaid title\nA", fenceDisplayMath("$$x$$")]) expect(hasDiagramFence(text), text).toBe(true);
     // At most what the core draws, counted in UTF-8 as it counts.
     expect(diagramFits("x".repeat(16 * 1024))).toBe(true);
     expect(diagramFits("x".repeat(16 * 1024 + 1))).toBe(false);

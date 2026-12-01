@@ -1316,7 +1316,7 @@ function Pb() {
   return If || (If = 1, Wo.exports = Ib()), Wo.exports;
 }
 var B = Pb();
-const tv = /* @__PURE__ */ Zc(B), bk = /* @__PURE__ */ Kc({
+const tv = /* @__PURE__ */ Zc(B), yk = /* @__PURE__ */ Kc({
   __proto__: null,
   default: tv
 }, [B]);
@@ -10415,7 +10415,7 @@ function ia(n, a, r) {
     typeof s == "function" && s(a);
   }
 }
-function vk(n, a, r = {}) {
+function xk(n, a, r = {}) {
   const { document: i, window: s, globals: c } = Kb(n), f = new se("div", { id: "root", style: r.container ?? {} }, i);
   i.body.appendChild(f);
   const u = [];
@@ -10640,7 +10640,7 @@ function vk(n, a, r = {}) {
 }
 //! `react-dom` for a screen on the native renderer: `createPortal` (into `document.body`, the overlay layer) and
 //! `flushSync`. Nothing of the browser renderer.
-const ds = (n) => Ee.flushSyncFromReconciler(n), y1 = { createPortal: Sr, flushSync: ds }, yk = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const ds = (n) => Ee.flushSyncFromReconciler(n), y1 = { createPortal: Sr, flushSync: ds }, wk = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   createPortal: Sr,
   default: y1,
@@ -14251,8 +14251,8 @@ function Iy(n) {
   const i = r.map(Fy);
   return i.every((s) => s !== null) ? i : null;
 }
-const Py = ["mermaid", "math"], tx = "chat.diagrams.v1", ex = 20, qm = 16 * 1024;
-function nx(n) {
+const Py = ["mermaid", "math"], tx = "chat.diagrams.v1", ex = 20, qm = 16 * 1024, nx = /^[ \t>*+\-\d.)]*(?:`{3,}|~{3,})[ \t]*(?:mermaid|math)(?![\w-])/m, ax = (n) => nx.test(n);
+function lx(n) {
   if (n.length * 3 <= qm) return !0;
   let a = 0;
   for (const r of n) {
@@ -14261,34 +14261,34 @@ function nx(n) {
   }
   return a <= qm;
 }
-const ax = (n) => Py.includes(n), lx = /^( *)(`{3,}|~{3,})(.*)$/, rx = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}/;
+const rx = (n) => Py.includes(n), ix = /^( *)(`{3,}|~{3,})(.*)$/, sx = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}/;
 function sr(n, a = 3) {
-  const r = lx.exec(n), i = r?.[2] ?? "", s = (r?.[1] ?? "").length;
+  const r = ix.exec(n), i = r?.[2] ?? "", s = (r?.[1] ?? "").length;
   return r && s <= a ? { indent: s, char: i.charAt(0), length: i.length, info: r[3] ?? "" } : null;
 }
-const ix = (n, a) => a.char === n.char && a.length >= n.length && !a.info.trim(), sx = (n) => !(n.char === "`" && n.info.includes("`")), ox = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", cx = [
+const ox = (n, a) => a.char === n.char && a.length >= n.length && !a.info.trim(), cx = (n) => !(n.char === "`" && n.info.includes("`")), ux = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", dx = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
   [/^ {0,3}<!--/, /-->/],
   [/^ {0,3}<\?/, /\?>/],
   [/^ {0,3}<![A-Za-z]/, />/],
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
-  [new RegExp(`^ {0,3}</?(?:${ox})(?=[\\s/>]|$)`, "i"), ""]
-], ux = /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>\s*$/;
-function dx(n, a) {
+  [new RegExp(`^ {0,3}</?(?:${ux})(?=[\\s/>]|$)`, "i"), ""]
+], fx = /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>\s*$/;
+function mx(n, a) {
   if (!/^ {0,3}</.test(n)) return null;
-  for (const [r, i] of cx) {
+  for (const [r, i] of dx) {
     const s = r.exec(n);
     if (s) return { end: i, rest: n.slice(s[0].length) };
   }
-  return a && ux.test(n) ? { end: "", rest: "" } : null;
+  return a && fx.test(n) ? { end: "", rest: "" } : null;
 }
-const fx = (n) => n.trimEnd().endsWith("$$");
-function mx(n) {
+const px = (n) => n.trimEnd().endsWith("$$");
+function hx(n) {
   if (!n.includes("$$")) return n;
   const a = n.split(/\r?\n/), r = new Array(a.length + 1).fill(a.length);
   for (let u = a.length - 1; u >= 0; u--) {
     const p = a[u] ?? "";
-    r[u] = !p.trim() || sr(p) || fx(p) ? u : r[u + 1] ?? a.length;
+    r[u] = !p.trim() || sr(p) || px(p) ? u : r[u + 1] ?? a.length;
   }
   const i = [];
   let s = null, c = null, f = !1;
@@ -14296,19 +14296,19 @@ function mx(n) {
     const p = a[u] ?? "";
     if (s?.within && p.trim() && p.length - p.trimStart().length < s.within && (s = null), s) {
       const H = sr(p, s.within + 3);
-      H && ix(s, H) && (s = null), i.push(p);
+      H && ox(s, H) && (s = null), i.push(p);
       continue;
     }
     if (c !== null) {
       (c === "" ? !p.trim() : c.test(p)) && (c = null), i.push(p);
       continue;
     }
-    const v = rx.exec(p), b = sr(p) ?? (v ? sr(p.slice(v[0].length), 0) : null);
-    if (b && sx(b)) {
+    const v = sx.exec(p), b = sr(p) ?? (v ? sr(p.slice(v[0].length), 0) : null);
+    if (b && cx(b)) {
       s = { ...b, within: v ? v[0].length : 0 }, i.push(p);
       continue;
     }
-    const g = dx(p, !(a[u - 1] ?? "").trim());
+    const g = mx(p, !(a[u - 1] ?? "").trim());
     if (g) {
       c = g.end === "" || !g.end.test(g.rest) ? g.end : null, i.push(p);
       continue;
@@ -14344,13 +14344,13 @@ function mx(n) {
 //! The documents themselves are drawn by the window's Markdown engine
 //! (`MarkdownPreview` and `Markdown` in `sdk.mjs`, `perch-markdown`).
 const Yi = 2e5;
-function px(n) {
+function gx(n) {
   if (n.length <= Yi) return { source: n, truncated: !1 };
   const a = n.lastIndexOf(`
 `, Yi);
   return { source: n.slice(0, a > 0 ? a : Yi), truncated: !0 };
 }
-function hx(n) {
+function bx(n) {
   const a = String(n ?? "").trim().split(/\n\s*\n/), r = (i, s) => {
     if (/^\s*(```|~~~)/.test(i)) return 0;
     const c = (s === "top" ? i.split(`
@@ -14361,7 +14361,7 @@ function hx(n) {
   };
   return { top: r(a[0] ?? "", "top"), bottom: r(a[a.length - 1] ?? "", "bottom") };
 }
-const gx = /^( {0,3})(`{3,}|~{3,})(.*)$/, bx = /^ {0,3}\[[^\]]+\]:[ \t]*(?:<[^>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/, Lm = /^ {0,3}(#{1,6}(\s|$)|([-*_])(\s*\3){2,}\s*$)/, vx = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/, yx = /^ {0,3}([-*+]|1[.)])[ \t]+\S/, Gm = (n) => n.length - n.trimStart().length, Ym = /* @__PURE__ */ new Map();
+const vx = /^( {0,3})(`{3,}|~{3,})(.*)$/, yx = /^ {0,3}\[[^\]]+\]:[ \t]*(?:<[^>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/, Lm = /^ {0,3}(#{1,6}(\s|$)|([-*_])(\s*\3){2,}\s*$)/, xx = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/, wx = /^ {0,3}([-*+]|1[.)])[ \t]+\S/, Gm = (n) => n.length - n.trimStart().length, Ym = /* @__PURE__ */ new Map();
 function Km(n, a, r) {
   const i = `${a} ${r}`;
   let s = Ym.get(i);
@@ -14371,19 +14371,19 @@ function Km(n, a, r) {
   }
   return s.test(n) || !r && /^ {4,}\S/.test(n);
 }
-const gh = /^ {0,3}<(pre|script|style|textarea)(\s|>|$)/i, bh = /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(\s|\/?>|$)/i, xx = new RegExp(gh.source), wx = new RegExp(bh.source), _x = /^ {0,3}<\/?(?!script|pre|style|textarea)[a-z][\w-]*(\s[^<>]*)?\/?>\s*$/i, Tc = /^\s*$/, kx = /^ {0,3}(=+|-+) *$/;
-function Sx(n, a, r = "") {
+const gh = /^ {0,3}<(pre|script|style|textarea)(\s|>|$)/i, bh = /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(\s|\/?>|$)/i, _x = new RegExp(gh.source), kx = new RegExp(bh.source), Sx = /^ {0,3}<\/?(?!script|pre|style|textarea)[a-z][\w-]*(\s[^<>]*)?\/?>\s*$/i, Tc = /^\s*$/, Ex = /^ {0,3}(=+|-+) *$/;
+function Nx(n, a, r = "") {
   if (a) {
     if (/^ {0,3}<\?/.test(n)) return /\?>/;
     if (/^ {0,3}<!\[CDATA\[/.test(n)) return /\]\]>/;
     if (/^ {0,3}<![a-z]/i.test(n)) return />/;
-  } else if (!n.startsWith("<") || kx.test(r)) return null;
-  const i = (a ? gh : xx).exec(n);
-  return i ? new RegExp(`</${i[1]}>`, "i") : /^ {0,3}<!--/.test(n) ? /-->/ : (a ? bh : wx).test(n) || a && _x.test(n) ? Tc : null;
+  } else if (!n.startsWith("<") || Ex.test(r)) return null;
+  const i = (a ? gh : _x).exec(n);
+  return i ? new RegExp(`</${i[1]}>`, "i") : /^ {0,3}<!--/.test(n) ? /-->/ : (a ? bh : kx).test(n) || a && Sx.test(n) ? Tc : null;
 }
-function Ex(n, a = !1, r = !1) {
-  const i = r ? mx(String(n ?? "")) : String(n ?? "");
-  if (!i.includes("perch-ui") && !(r && /mermaid|math/.test(i))) return [{ kind: "markdown", text: i }];
+function zx(n, a = !1, r = !1) {
+  const i = r ? hx(String(n ?? "")) : String(n ?? "");
+  if (!i.includes("perch-ui") && !(r && ax(i))) return [{ kind: "markdown", text: i }];
   const s = i.split(/\r?\n/), c = [], f = /* @__PURE__ */ new Map();
   let u = 0, p = 0, v = 0;
   const b = (L) => {
@@ -14400,7 +14400,7 @@ function Ex(n, a = !1, r = !1) {
     if (v >= ex) return;
     const x = new RegExp(`^ {0,${h}}`), N = s.slice(L + 1, $).map((S) => S.replace(x, "")).join(`
 `);
-    nx(N) && (v += 1, b(L), c.push({ kind: "diagram", lang: w, source: N }), u = $ + 1);
+    lx(N) && (v += 1, b(L), c.push({ kind: "diagram", lang: w, source: N }), u = $ + 1);
   }, k = [];
   let z = null, T = -1, C = -1, H = null, E = null;
   for (let L = 0; L < s.length; L++) {
@@ -14410,26 +14410,26 @@ function Ex(n, a = !1, r = !1) {
       E.test($) && (E !== Tc && (T = L), E = null);
       continue;
     }
-    const N = gx.exec($);
+    const N = vx.exec($);
     if (z)
       N && N[2][0] === z.marker[0] && N[2].length >= z.marker.length && !N[3].trim() && (z.ui ? g(z.open, L) : z.diagram && y(z.open, L, z.diagram, z.indent), z = null, T = L);
     else {
       H && h(H) && (H = null, x = !0);
       const S = x || L === 0 || !s[L - 1].trim() || k.at(-1)?.[0] === L - 1 || T === L - 1 || C === L - 1 || Lm.test(s[L - 1]);
       S && !H && /^ {4,}\S/.test($) && (C = L);
-      const M = vx.exec($);
-      if (M && !Lm.test($) && (S || H || yx.test($))) {
+      const M = xx.exec($);
+      if (M && !Lm.test($) && (S || H || wx.test($))) {
         const F = M[3].replace(/\t/g, "   ").length, R = !$.slice(M[0].length).trim(), j = M[1].length + M[2].length + (F >= 1 && F <= 4 && !R ? F : 1);
         (!H || Gm($) < H.width) && (H = { width: j, blank: R, empty: R, at: L });
       }
-      const U = H ? null : Sx($, S, s[L + 1]);
+      const U = H ? null : Nx($, S, s[L + 1]);
       if (U) {
         U !== Tc && U.test($) ? T = L : E = U;
         continue;
       }
-      if (S && bx.test($) && k.push([L, $]), !N || N[2][0] === "`" && N[3].includes("`")) continue;
+      if (S && yx.test($) && k.push([L, $]), !N || N[2][0] === "`" && N[3].includes("`")) continue;
       const Z = N[3].trim().split(/\s+/)[0];
-      z = { marker: N[2], open: L, indent: N[1].length, ui: N[1] === "" && Z === "perch-ui", diagram: r && (N[1] === "" || !H) && ax(Z) ? Z : null, item: H && N[1].length >= H.width ? H : null };
+      z = { marker: N[2], open: L, indent: N[1].length, ui: N[1] === "" && Z === "perch-ui", diagram: r && (N[1] === "" || !H) && rx(Z) ? Z : null, item: H && N[1].length >= H.width ? H : null };
     }
   }
   if (z?.ui && !a && g(z.open, s.length), !c.length) return [{ kind: "markdown", text: i }];
@@ -14444,12 +14444,12 @@ ${h.join(`
   }
   return c;
 }
-const Vm = { info: "text-accent", success: "text-green", warning: "text-yellow", error: "text-red" }, Nx = { info: "border-l-accent", success: "border-l-green", warning: "border-l-yellow", error: "border-l-red" }, zx = { todo: "○", doing: "◐", done: "✓", failed: "✕" }, Tx = { todo: "text-subtext-0", doing: "text-accent", done: "text-green", failed: "text-red" }, Cx = "basis-0 px-3 py-[0.35em] [overflow-wrap:anywhere]", Mx = 8, Qm = (n) => n.reduce((a, r) => a + Math.min(r, Mx), 0) * 6 / 10, Fc = 400;
+const Vm = { info: "text-accent", success: "text-green", warning: "text-yellow", error: "text-red" }, Tx = { info: "border-l-accent", success: "border-l-green", warning: "border-l-yellow", error: "border-l-red" }, Cx = { todo: "○", doing: "◐", done: "✓", failed: "✕" }, Mx = { todo: "text-subtext-0", doing: "text-accent", done: "text-green", failed: "text-red" }, Ax = "basis-0 px-3 py-[0.35em] [overflow-wrap:anywhere]", jx = 8, Qm = (n) => n.reduce((a, r) => a + Math.min(r, jx), 0) * 6 / 10, Fc = 400;
 function vh(n, a) {
   const r = Math.min(hh, Math.max(n.length, ...a.map((i) => i.length)));
   return Array.from({ length: r }, (i, s) => Math.min(30, Math.max(4, (n[s] ?? "").length, ...a.map((c) => (c[s] ?? "").length))));
 }
-function Ax(n) {
+function Ox(n) {
   switch (n.type) {
     case "callout":
       return { fixed: 3, item: 0, count: 0 };
@@ -14468,7 +14468,7 @@ function Ax(n) {
 function yh(n, a = Fc) {
   let r = !0;
   return { shown: n.map((s) => {
-    const { fixed: c, item: f, count: u } = Ax(s);
+    const { fixed: c, item: f, count: u } = Ox(s);
     if (!r || c > a)
       return r = !1, null;
     a -= c;
@@ -14483,14 +14483,14 @@ const pl = ({ count: n, noun: a, className: r }) => n > 0 ? /* @__PURE__ */ B.js
   n === 1 ? "" : "s",
   " not shown"
 ] }) : null;
-function jx({ blocks: n, budget: a = Fc }) {
+function Rx({ blocks: n, budget: a = Fc }) {
   const { shown: r } = yh(n, a);
   return /* @__PURE__ */ B.jsxs("div", { className: "mt-[0.5em] mb-2 flex flex-col gap-2 text-[0.9em]", "data-testid": "native-cli-perch-ui", children: [
     n.map((i, s) => {
       if (r[s] === null) return null;
       switch (i.type) {
         case "callout":
-          return /* @__PURE__ */ B.jsxs("div", { "data-ui": "callout", role: "note", className: Mt("rounded-soft border-l-[3px] bg-surface-0 px-3 py-2", Nx[i.tone]), children: [
+          return /* @__PURE__ */ B.jsxs("div", { "data-ui": "callout", role: "note", className: Mt("rounded-soft border-l-[3px] bg-surface-0 px-3 py-2", Tx[i.tone]), children: [
             i.title && /* @__PURE__ */ B.jsx("strong", { className: Mt("block font-semibold", Vm[i.tone]), children: i.title }),
             /* @__PURE__ */ B.jsx("span", { className: "whitespace-pre-wrap", children: i.text })
           ] }, s);
@@ -14506,7 +14506,7 @@ function jx({ blocks: n, budget: a = Fc }) {
           ] }, s);
         }
         case "table": {
-          const c = vh(i.columns, i.rows), f = i.rows.slice(0, r[s] ?? 0), u = Math.max(i.columns.length, ...i.rows.map((b) => b.length)) - c.length, p = c.map((b) => `calc(${Qm([b])}em + 1.5rem)`), v = (b, g) => c.map((y, k) => /* @__PURE__ */ B.jsx("div", { role: g, className: Cx, style: { flexGrow: y, minWidth: p[k] }, children: b[k] ?? "" }, k));
+          const c = vh(i.columns, i.rows), f = i.rows.slice(0, r[s] ?? 0), u = Math.max(i.columns.length, ...i.rows.map((b) => b.length)) - c.length, p = c.map((b) => `calc(${Qm([b])}em + 1.5rem)`), v = (b, g) => c.map((y, k) => /* @__PURE__ */ B.jsx("div", { role: g, className: Ax, style: { flexGrow: y, minWidth: p[k] }, children: b[k] ?? "" }, k));
           return /* @__PURE__ */ B.jsxs("div", { "data-ui": "table", tabIndex: 0, role: "region", "aria-label": i.caption || "Table", className: "overflow-x-auto rounded-soft bg-surface-0 text-[0.92em]", children: [
             /* @__PURE__ */ B.jsxs("div", { role: "table", "aria-label": i.caption, style: { minWidth: `calc(${Qm(c)}em + ${c.length * 1.5}rem)` }, children: [
               i.caption && /* @__PURE__ */ B.jsx("div", { "aria-hidden": !0, className: "px-3 py-[0.4em] text-subtext-0", children: i.caption }),
@@ -14521,7 +14521,7 @@ function jx({ blocks: n, budget: a = Fc }) {
           const c = i.items.slice(0, r[s] ?? 0);
           return /* @__PURE__ */ B.jsxs("ul", { "data-ui": "steps", className: "m-0 flex list-none flex-col gap-1 rounded-soft bg-surface-0 px-3 py-2", children: [
             c.map((f, u) => /* @__PURE__ */ B.jsxs("li", { className: "flex gap-2", "data-state": f.state, children: [
-              /* @__PURE__ */ B.jsx("span", { "aria-label": f.state, className: Mt("w-4 shrink-0 text-center", Tx[f.state]), children: zx[f.state] }),
+              /* @__PURE__ */ B.jsx("span", { "aria-label": f.state, className: Mt("w-4 shrink-0 text-center", Mx[f.state]), children: Cx[f.state] }),
               /* @__PURE__ */ B.jsx("span", { className: f.state === "done" ? "text-subtext-0" : void 0, children: f.text })
             ] }, u)),
             c.length < i.items.length && /* @__PURE__ */ B.jsx("li", { children: /* @__PURE__ */ B.jsx(pl, { count: i.items.length - c.length, noun: "step" }) })
@@ -14549,7 +14549,7 @@ function jx({ blocks: n, budget: a = Fc }) {
 //! the mods share one script context: `globalThis.perch` is not this folder's. `@perch/sdk` and the web modules the
 //! native chat runs on (`chat/`) read it here.
 let Ki = null;
-const Ox = (n) => {
+const Dx = (n) => {
   Ki = n;
 };
 function ct() {
@@ -14557,8 +14557,8 @@ function ct() {
   if (!n) throw new Error("@perch/sdk: no perch host (globalThis.perch) is set");
   return n;
 }
-const Oi = 4, or = 8, Rx = "flex w-full cursor-pointer items-center justify-between gap-3 px-[0.9rem] py-[0.4rem] text-left text-[0.82rem] text-fg max-[700px]:min-h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-40", Xm = (n) => n.text ?? (typeof n.label == "string" ? n.label : n.value);
-function Dx({ value: n, onChange: a, options: r, className: i, ariaLabel: s, testId: c, id: f, title: u, disabled: p, placeholder: v, freeText: b, onKeyDown: g }) {
+const Oi = 4, or = 8, Bx = "flex w-full cursor-pointer items-center justify-between gap-3 px-[0.9rem] py-[0.4rem] text-left text-[0.82rem] text-fg max-[700px]:min-h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-40", Xm = (n) => n.text ?? (typeof n.label == "string" ? n.label : n.value);
+function Hx({ value: n, onChange: a, options: r, className: i, ariaLabel: s, testId: c, id: f, title: u, disabled: p, placeholder: v, freeText: b, onKeyDown: g }) {
   const y = D.useId(), [k, z] = D.useState(!1), [T, C] = D.useState(-1), [H, E] = D.useState(!1), X = D.useRef(null), K = D.useRef(null), [L, $] = D.useState(null), w = D.useRef({ text: "", at: 0 }), h = b && H && n ? r.filter((q) => Xm(q).toLowerCase().includes(n.toLowerCase()) || q.value.toLowerCase().includes(n.toLowerCase())) : r, x = r.find((q) => q.value === n), N = (q) => `${y}-${q}`;
   function S(q) {
     p || (C(q), z(!0));
@@ -14720,7 +14720,7 @@ function Dx({ value: n, onChange: a, options: r, className: i, ariaLabel: s, tes
                 "aria-selected": q.value === n,
                 "aria-disabled": q.disabled || void 0,
                 "data-value": q.value,
-                className: Mt(Rx, Y === T && !q.disabled && "bg-surface-0"),
+                className: Mt(Bx, Y === T && !q.disabled && "bg-surface-0"),
                 onMouseEnter: () => {
                   q.disabled || C(Y);
                 },
@@ -14739,8 +14739,8 @@ function Dx({ value: n, onChange: a, options: r, className: i, ariaLabel: s, tes
     )
   ] });
 }
-const Zm = 230, Bx = 370;
-function Hx({ x: n, y: a, readOnly: r, canUndo: i, canRedo: s, hasSelection: c, onClose: f, actions: u }) {
+const Zm = 230, Ux = 370;
+function qx({ x: n, y: a, readOnly: r, canUndo: i, canRedo: s, hasSelection: c, onClose: f, actions: u }) {
   const p = D.useRef(null);
   ht(() => {
     const y = (z) => {
@@ -14765,7 +14765,7 @@ function Hx({ x: n, y: a, readOnly: r, canUndo: i, canRedo: s, hasSelection: c, 
         "data-testid": "editor-context-menu",
         style: {
           position: "fixed",
-          top: Math.max(8, Math.min(a, window.innerHeight - Bx - 8)),
+          top: Math.max(8, Math.min(a, window.innerHeight - Ux - 8)),
           left: Math.max(8, Math.min(n, window.innerWidth - Zm - 8)),
           zIndex: 9999,
           minWidth: Zm
@@ -14793,11 +14793,11 @@ function Hx({ x: n, y: a, readOnly: r, canUndo: i, canRedo: s, hasSelection: c, 
     document.body
   );
 }
-const Ux = "box-border min-h-[44px] cursor-pointer rounded-ui bg-transparent px-[0.7rem] py-[0.45rem] text-subtext-0 no-underline [border:0] [font-family:inherit] [font-weight:inherit] [line-height:inherit] text-[0.85rem] hover:bg-surface-1 hover:text-fg focus-visible:[outline:2px_solid_var(--accent)] focus-visible:[outline-offset:2px] disabled:cursor-default disabled:opacity-[0.55]", qx = "m-0 mt-[0.4rem] text-[0.78rem] text-subtext-0", Lx = "m-0 mb-2 text-[0.82rem] text-subtext-0", xh = "rounded-ui bg-surface-1 text-fg [font-family:inherit]", Ic = `${xh} px-2 py-[0.3rem] text-[0.8rem] max-[700px]:min-h-11 focus:[outline:1px_solid_var(--accent)]`, Gx = `${Ic} min-w-[5.5rem] shrink-0`, Pc = `${xh} min-h-[1.7rem] min-w-0 px-[0.55rem] py-[0.35rem] text-[0.82rem] max-[700px]:min-h-11 focus:[outline:1px_solid_var(--accent)]`, Yx = `${Pc} flex-1 max-[700px]:flex-[1_1_100%]`, Kx = `${Pc} w-20 flex-[0_0_5rem] max-[700px]:w-24 max-[700px]:flex-[1_1_6rem]`, Vx = `${Pc} flex-[1_1_100%]`, Qx = "flex flex-wrap items-center gap-[0.4rem]", Xx = "m-0 mb-2 flex list-none flex-col gap-[0.3rem] p-0", Zx = "flex items-center gap-2 max-[700px]:flex-wrap rounded-ui bg-surface-1 px-2 py-[0.35rem] text-[0.82rem]", Jx = `settings-modal__host-row ${Zx}`, $x = "min-w-0 overflow-hidden font-semibold text-ellipsis whitespace-nowrap text-fg", Wx = "min-w-0 flex-1 max-[700px]:basis-full overflow-hidden text-[0.78rem] text-ellipsis whitespace-nowrap text-subtext-0", tu = "shrink-0 cursor-pointer rounded-ui px-[0.7rem] py-[0.35rem] max-[700px]:min-h-11 text-[0.82rem] [border:none] [font-family:inherit] [transition:opacity_0.12s_ease] hover:opacity-[0.85] disabled:cursor-default disabled:opacity-[0.55]", Fx = `${tu} bg-accent font-semibold text-panel-bg`, Ix = `${tu} bg-surface-1 text-fg`, Px = `${tu} bg-surface-1 text-red`;
+const Lx = "box-border min-h-[44px] cursor-pointer rounded-ui bg-transparent px-[0.7rem] py-[0.45rem] text-subtext-0 no-underline [border:0] [font-family:inherit] [font-weight:inherit] [line-height:inherit] text-[0.85rem] hover:bg-surface-1 hover:text-fg focus-visible:[outline:2px_solid_var(--accent)] focus-visible:[outline-offset:2px] disabled:cursor-default disabled:opacity-[0.55]", Gx = "m-0 mt-[0.4rem] text-[0.78rem] text-subtext-0", Yx = "m-0 mb-2 text-[0.82rem] text-subtext-0", xh = "rounded-ui bg-surface-1 text-fg [font-family:inherit]", Ic = `${xh} px-2 py-[0.3rem] text-[0.8rem] max-[700px]:min-h-11 focus:[outline:1px_solid_var(--accent)]`, Kx = `${Ic} min-w-[5.5rem] shrink-0`, Pc = `${xh} min-h-[1.7rem] min-w-0 px-[0.55rem] py-[0.35rem] text-[0.82rem] max-[700px]:min-h-11 focus:[outline:1px_solid_var(--accent)]`, Vx = `${Pc} flex-1 max-[700px]:flex-[1_1_100%]`, Qx = `${Pc} w-20 flex-[0_0_5rem] max-[700px]:w-24 max-[700px]:flex-[1_1_6rem]`, Xx = `${Pc} flex-[1_1_100%]`, Zx = "flex flex-wrap items-center gap-[0.4rem]", Jx = "m-0 mb-2 flex list-none flex-col gap-[0.3rem] p-0", $x = "flex items-center gap-2 max-[700px]:flex-wrap rounded-ui bg-surface-1 px-2 py-[0.35rem] text-[0.82rem]", Wx = `settings-modal__host-row ${$x}`, Fx = "min-w-0 overflow-hidden font-semibold text-ellipsis whitespace-nowrap text-fg", Ix = "min-w-0 flex-1 max-[700px]:basis-full overflow-hidden text-[0.78rem] text-ellipsis whitespace-nowrap text-subtext-0", tu = "shrink-0 cursor-pointer rounded-ui px-[0.7rem] py-[0.35rem] max-[700px]:min-h-11 text-[0.82rem] [border:none] [font-family:inherit] [transition:opacity_0.12s_ease] hover:opacity-[0.85] disabled:cursor-default disabled:opacity-[0.55]", Px = `${tu} bg-accent font-semibold text-panel-bg`, tw = `${tu} bg-surface-1 text-fg`, ew = `${tu} bg-surface-1 text-red`;
 function eu({ open: n, size: a = 12, className: r }) {
   return /* @__PURE__ */ B.jsx("svg", { className: r, width: a, height: a, viewBox: "0 0 12 12", fill: "none", stroke: "currentColor", strokeWidth: "1.3", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: /* @__PURE__ */ B.jsx("path", { d: n ? "M2.5 4.5 6 8l3.5-3.5" : "M4.5 2.5 8 6l-3.5 3.5" }) });
 }
-function tw({ label: n, items: a, testId: r, side: i = "right", up: s = !1, maxHeight: c = 320 }) {
+function nw({ label: n, items: a, testId: r, side: i = "right", up: s = !1, maxHeight: c = 320 }) {
   const [f, u] = D.useState(!1), [p, v] = D.useState(!1), b = D.useRef(null), g = D.useRef(null), y = () => [...g.current?.querySelectorAll('[role="menuitem"]') ?? []];
   ht(() => {
     f && p && (y()[0]?.focus(), v(!1));
@@ -14849,7 +14849,7 @@ function tw({ label: n, items: a, testId: r, side: i = "right", up: s = !1, maxH
     )
   ] });
 }
-function ew(n) {
+function aw(n) {
   return n.blocked && !n.stale ? "blocked" : n.status === "running" && !n.stale ? "working" : n.unseen ? "done" : "idle";
 }
 const Cc = {
@@ -14867,14 +14867,14 @@ const Cc = {
 function Mc(n, a) {
   return !!n.parentSessionId && n.parentSessionId !== n.id && a.some((r) => r.id === n.parentSessionId);
 }
-function nw(n) {
+function lw(n) {
   const a = /* @__PURE__ */ new Map();
   for (const r of n)
     Mc(r, n) && a.set(r.parentSessionId, [...a.get(r.parentSessionId) ?? [], r]);
   return a.size ? n.filter((r) => !Mc(r, n)).flatMap((r) => [r, ...a.get(r.id) ?? []]) : n;
 }
 const Ri = 6, Jm = 8;
-function aw(n, a = {}) {
+function rw(n, a = {}) {
   const { minWidth: r = 220, align: i = "right", minSpaceAbove: s = 100 } = a, c = n.getBoundingClientRect(), f = window.innerWidth, u = window.innerHeight, p = i === "right" ? { right: Math.max(0, f - c.right) } : { left: Math.max(0, c.left) }, v = c.top - Ri - Jm, b = u - c.bottom - Ri - Jm;
   return v >= s ? {
     position: "fixed",
@@ -14907,18 +14907,18 @@ function wh(n, a, r, i) {
     };
   }, [n]);
 }
-function lw({ icon: n, fallback: a }) {
+function iw({ icon: n, fallback: a }) {
   const [r, i] = D.useState(!1);
   return ht(() => i(!1), [n]), !n || r ? /* @__PURE__ */ B.jsx(B.Fragment, { children: a }) : /* @__PURE__ */ B.jsx("img", { src: n, alt: "", width: 14, height: 14, className: "size-[14px] rounded-[2px] object-contain", referrerPolicy: "no-referrer", onError: () => i(!0) });
 }
-const rw = ["application/zip", "application/x-tar", "application/gzip"];
+const sw = ["application/zip", "application/x-tar", "application/gzip"];
 function _h(n) {
   const a = n ?? "";
   if (a.startsWith("image/")) return "image";
   if (a.startsWith("video/")) return "video";
   if (a.startsWith("audio/")) return "audio";
   if (a === "application/pdf") return "pdf";
-  if (rw.includes(a)) return "archive";
+  if (sw.includes(a)) return "archive";
 }
 //! `FileAsset` for the native client: the web's `WorkspaceFileAsset` (same markup and classes, so the parity gate
 //! names the same boxes) with what a browser did natively done by the host's `perch-media` module (`perch.media`):
@@ -14929,20 +14929,20 @@ function _h(n) {
 //! From the host: `perch.media` (the module), `perch.mediaFile(workspaceId, path)` →
 //! `{ root: string | null, extraction: { state, destination?, error? } | null }` (`root` is the workspace's absolute
 //! folder on this computer, null for a remote workspace), and the command `files.extract { workspaceId, path }`.
-const iw = 50 * 1024 * 1024, $m = 1.25, sw = 0.05, ow = 16384, cw = "inline-flex items-center justify-center", Di = Mt(Er, cw, "min-h-8 min-w-8 px-2 text-[0.75rem] max-[700px]:min-h-11 max-[700px]:min-w-11"), sc = Mt(Er, "inline-flex min-h-8 items-center px-2"), uw = { pdf: "PDF document", audio: "Audio", video: "Video" };
-let dw = 0;
-function fw(n) {
+const ow = 50 * 1024 * 1024, $m = 1.25, cw = 0.05, uw = 16384, dw = "inline-flex items-center justify-center", Di = Mt(Er, dw, "min-h-8 min-w-8 px-2 text-[0.75rem] max-[700px]:min-h-11 max-[700px]:min-w-11"), sc = Mt(Er, "inline-flex min-h-8 items-center px-2"), fw = { pdf: "PDF document", audio: "Audio", video: "Video" };
+let mw = 0;
+function pw(n) {
   return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
-function mw(n, a, r) {
-  const i = a ? Math.min(8, ow / Math.max(a.width, a.height)) : 1, s = r === "in" ? n * $m : r === "out" ? n / $m : 1;
-  return Math.min(i, Math.max(Math.min(sw, i), s));
+function hw(n, a, r) {
+  const i = a ? Math.min(8, uw / Math.max(a.width, a.height)) : 1, s = r === "in" ? n * $m : r === "out" ? n / $m : 1;
+  return Math.min(i, Math.max(Math.min(cw, i), s));
 }
-function pw(n, a) {
+function gw(n, a) {
   return typeof n != "string" || !n.startsWith("/") ? null : `${n.replace(/\/+$/, "")}/${a.replace(/^\/+/, "")}`;
 }
-function hw({ media: n, workspaceId: a, metadata: r, onFail: i }) {
-  const s = D.useMemo(() => `media-${++dw}`, []), [c, f] = D.useState(null), [u, p] = D.useState("fit");
+function bw({ media: n, workspaceId: a, metadata: r, onFail: i }) {
+  const s = D.useMemo(() => `media-${++mw}`, []), [c, f] = D.useState(null), [u, p] = D.useState("fit");
   ht(() => {
     let z = !0;
     return n.open(s, { workspaceId: a, path: r.path, mediaType: r.mediaType ?? "", size: r.size }).then((T) => {
@@ -14955,7 +14955,7 @@ function hw({ media: n, workspaceId: a, metadata: r, onFail: i }) {
   }, [s]), ht(() => {
     n.setZoom(s, u === "fit" ? null : u);
   }, [s, u]);
-  const v = c !== null && c.width > 0 && c.height > 0, b = () => u !== "fit" ? u : n.fitScale(s) ?? 1, g = (z) => p(mw(b(), c, z)), y = (z) => {
+  const v = c !== null && c.width > 0 && c.height > 0, b = () => u !== "fit" ? u : n.fitScale(s) ?? 1, g = (z) => p(hw(b(), c, z)), y = (z) => {
     if (!(z.metaKey || z.ctrlKey || z.altKey || !v)) {
       if (z.key === "+" || z.key === "=") g("in");
       else if (z.key === "-") g("out");
@@ -14984,8 +14984,8 @@ function hw({ media: n, workspaceId: a, metadata: r, onFail: i }) {
     }, c === null ? D.createElement("span", { className: "m-auto text-[0.8rem] text-subtext-0", role: "status" }, "Loading…") : D.createElement("div", { className: "relative min-h-0 min-w-0 flex-1", "data-perch-engine": "image", "data-perch-key": s, "data-testid": "workspace-file-image" }))
   );
 }
-function gw({ workspaceId: n, metadata: a, perch: r }) {
-  const [i, s] = D.useState(!1), c = r.mediaFile?.(n, a.path) ?? { root: null, extraction: null }, f = c.extraction, u = _h(a.mediaType), p = pw(c.root, a.path), v = p === null, b = u === "archive", g = u === "image" && a.size > iw, y = u !== void 0 && !b && !v && !g;
+function vw({ workspaceId: n, metadata: a, perch: r }) {
+  const [i, s] = D.useState(!1), c = r.mediaFile?.(n, a.path) ?? { root: null, extraction: null }, f = c.extraction, u = _h(a.mediaType), p = gw(c.root, a.path), v = p === null, b = u === "archive", g = u === "image" && a.size > ow, y = u !== void 0 && !b && !v && !g;
   let k = "Open this file in Quick Look or its default app.";
   v ? k = "Use your SSH tools to download this file. Perch will not open a remote path on this machine." : b && (k = "Extract into a new folder beside this archive. Existing files are never overwritten.");
   let z = "No preview for this file type";
@@ -15019,16 +15019,16 @@ function gw({ workspaceId: n, metadata: a, perch: r }) {
       { className: "grid flex-1 content-center justify-items-center gap-2 p-5 text-center text-[0.8rem] text-subtext-0" },
       D.createElement("strong", { className: "text-fg" }, z),
       D.createElement("span", null, k)
-    ) : u === "image" ? D.createElement(hw, { media: r.media, workspaceId: n, metadata: a, onFail: () => s(!0) }) : C && D.createElement(
+    ) : u === "image" ? D.createElement(bw, { media: r.media, workspaceId: n, metadata: a, onFail: () => s(!0) }) : C && D.createElement(
       "div",
       { className: "grid flex-1 content-center justify-items-center gap-2 p-5 text-center text-[0.8rem] text-subtext-0", "data-testid": "workspace-file-card" },
       D.createElement("strong", { className: "text-fg" }, a.name),
-      D.createElement("span", null, `${uw[u]} · ${fw(a.size)}`),
+      D.createElement("span", null, `${fw[u]} · ${pw(a.size)}`),
       D.createElement("span", null, "Perch does not play or render this file. Open it in Quick Look or its default app.")
     )
   );
 }
-function bw(n, a = !1) {
+function yw(n, a = !1) {
   const r = n.toLowerCase();
   if (a) return { kind: /^(node_modules|packages|crates|vendor)$/.test(r) ? "package" : r === "lib" ? "library" : "folder", tone: "text-subtext-0" };
   if (/^(package\.json|cargo\.toml|go\.mod|pyproject\.toml|gemfile|composer\.json)$/.test(r)) return { kind: "package", tone: "text-peach" };
@@ -15059,7 +15059,7 @@ function bw(n, a = !1) {
   }, c = n.includes(".") && Object.hasOwn(s, i) ? s[i] : void 0;
   return c ? { kind: "language", tone: c[1], text: c[0] } : /\.(html?|vue|svelte)$/.test(r) ? { kind: "code", tone: "text-peach" } : { kind: "file", tone: "text-subtext-0" };
 }
-const vw = {
+const xw = {
   file: "M9 2H3v12h10V6zM9 2v4h4",
   folder: "M2 5V4a1 1 0 0 1 1-1h3l2 2h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5Z",
   package: "m8 1 6 3.5v7L8 15l-6-3.5v-7zM2 4.5 8 8l6-3.5M8 8v7M5 2.75l6 3.5v3",
@@ -15071,15 +15071,15 @@ const vw = {
   branch: "M4 4.5v7M4 9h4a4 4 0 0 0 4-4v-.5",
   image: "M2 2h12v12H2zM2 11l4-4 3 3 2-2 3 3"
 };
-function yw({ name: n, directory: a = !1, open: r = !1 }) {
-  const { kind: i, tone: s, text: c } = bw(n, a);
+function ww({ name: n, directory: a = !1, open: r = !1 }) {
+  const { kind: i, tone: s, text: c } = yw(n, a);
   return /* @__PURE__ */ B.jsxs("svg", { className: Mt("size-[calc(14px*var(--zoom,1))] shrink-0", s), "data-file-icon": i, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.25", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
     i === "react" ? /* @__PURE__ */ B.jsxs(B.Fragment, { children: [
       /* @__PURE__ */ B.jsx("ellipse", { cx: "8", cy: "8", rx: "7", ry: "2.5" }),
       /* @__PURE__ */ B.jsx("ellipse", { cx: "8", cy: "8", rx: "7", ry: "2.5", transform: "rotate(60 8 8)" }),
       /* @__PURE__ */ B.jsx("ellipse", { cx: "8", cy: "8", rx: "7", ry: "2.5", transform: "rotate(120 8 8)" }),
       /* @__PURE__ */ B.jsx("circle", { cx: "8", cy: "8", r: "1" })
-    ] }) : c ? /* @__PURE__ */ B.jsx("text", { x: "8", y: "11", textAnchor: "middle", fill: "currentColor", stroke: "none", fontSize: "8", fontWeight: "600", fontFamily: "var(--font-mono)", children: c }) : /* @__PURE__ */ B.jsx("path", { d: i === "folder" && r ? "M2 5V3h4l2 2h5v2M2 7h13l-2 6H2z" : vw[i] }),
+    ] }) : c ? /* @__PURE__ */ B.jsx("text", { x: "8", y: "11", textAnchor: "middle", fill: "currentColor", stroke: "none", fontSize: "8", fontWeight: "600", fontFamily: "var(--font-mono)", children: c }) : /* @__PURE__ */ B.jsx("path", { d: i === "folder" && r ? "M2 5V3h4l2 2h5v2M2 7h13l-2 6H2z" : xw[i] }),
     i === "branch" && /* @__PURE__ */ B.jsxs(B.Fragment, { children: [
       /* @__PURE__ */ B.jsx("circle", { cx: "4", cy: "3", r: "1.5" }),
       /* @__PURE__ */ B.jsx("circle", { cx: "4", cy: "13", r: "1.5" }),
@@ -15088,12 +15088,12 @@ function yw({ name: n, directory: a = !1, open: r = !1 }) {
     i === "image" && /* @__PURE__ */ B.jsx("circle", { cx: "10.5", cy: "5", r: "1" })
   ] });
 }
-const xw = { unmodified: "", modified: "M", added: "A", deleted: "D", renamed: "R", copied: "C", typeChanged: "T", untracked: "U", ignored: "I", conflicted: "!" }, Wm = (n) => typeof n == "string" ? xw[n] ?? "?" : "?", Fm = (n) => typeof n == "string" ? n === "unmodified" ? "unmodified" : n === "typeChanged" ? "type changed" : n : `unknown (${n.unknown})`;
+const _w = { unmodified: "", modified: "M", added: "A", deleted: "D", renamed: "R", copied: "C", typeChanged: "T", untracked: "U", ignored: "I", conflicted: "!" }, Wm = (n) => typeof n == "string" ? _w[n] ?? "?" : "?", Fm = (n) => typeof n == "string" ? n === "unmodified" ? "unmodified" : n === "typeChanged" ? "type changed" : n : `unknown (${n.unknown})`;
 function kh(n) {
   const a = Wm(n.index), r = Wm(n.worktree), i = a === "!" || r === "!", s = i ? "!" : n.staged && n.unstaged ? `${a || "?"}/${r || "?"}` : n.staged ? a : r || a, c = `Git · Index: ${Fm(n.index)}; working tree: ${Fm(n.worktree)}${n.originalPath ? `; from ${n.originalPath}` : ""}`, f = i || s.includes("D") ? "text-red" : s === "U" || s === "A" || s === "C" ? "text-green" : s.includes("?") || s === "I" ? "text-subtext-0" : "text-yellow";
   return { label: s, title: c, tone: f };
 }
-function ww(n) {
+function kw(n) {
   const a = /* @__PURE__ */ new Map();
   for (const r of n) {
     const i = r.path.replace(/\/+$/, "");
@@ -15110,15 +15110,15 @@ function ww(n) {
   }
   return a;
 }
-function _w({ decoration: n, directory: a = !1 }) {
+function Sw({ decoration: n, directory: a = !1 }) {
   if (!n) return null;
   if (a && n.containsChanges) return /* @__PURE__ */ B.jsx("span", { className: Mt("ml-1 size-1 shrink-0 rounded-full", n.conflicted ? "bg-red" : "bg-yellow"), role: "img", "aria-label": n.conflicted ? "Contains Git conflicts" : "Contains Git changes", title: n.conflicted ? "Contains Git conflicts" : "Contains Git changes", "data-testid": "file-git-summary" });
   if (!n.entry) return null;
   const { label: r, title: i, tone: s } = kh(n.entry);
   return r ? /* @__PURE__ */ B.jsx("span", { className: Mt("ml-1 shrink-0 text-[10px] tabular-nums [font-family:var(--font-mono)]", s), "aria-label": i, title: i, "data-testid": "file-git-marker", children: r }) : null;
 }
-const kw = "mode-switch group ml-auto flex items-center gap-[0.4rem] bg-transparent p-[0.2rem] [border:none] [font-family:inherit]", Sh = "text-[0.72rem] font-semibold tracking-[0.03em] text-overlay-1 uppercase [transition:color_0.15s_ease]", Sw = `${Sh} group-aria-[checked=false]:text-accent`, Ew = `${Sh} group-aria-checked:text-accent`, Nw = "relative h-[1.3rem] w-[2.4rem] shrink-0 rounded-[999px] border border-overlay-0 bg-surface-1 [transition:background_0.15s_ease] group-aria-checked:border-accent group-aria-checked:bg-panel-bg", zw = "absolute top-px left-px h-[1.1rem] w-[1.1rem] rounded-[50%] bg-fg [box-shadow:0_1px_2px_rgba(0,0,0,0.3)] [transition:transform_0.15s_ease,background_0.15s_ease] group-aria-checked:bg-accent group-aria-checked:[transform:translateX(1.1rem)]";
-function Tw({
+const Ew = "mode-switch group ml-auto flex items-center gap-[0.4rem] bg-transparent p-[0.2rem] [border:none] [font-family:inherit]", Sh = "text-[0.72rem] font-semibold tracking-[0.03em] text-overlay-1 uppercase [transition:color_0.15s_ease]", Nw = `${Sh} group-aria-[checked=false]:text-accent`, zw = `${Sh} group-aria-checked:text-accent`, Tw = "relative h-[1.3rem] w-[2.4rem] shrink-0 rounded-[999px] border border-overlay-0 bg-surface-1 [transition:background_0.15s_ease] group-aria-checked:border-accent group-aria-checked:bg-panel-bg", Cw = "absolute top-px left-px h-[1.1rem] w-[1.1rem] rounded-[50%] bg-fg [box-shadow:0_1px_2px_rgba(0,0,0,0.3)] [transition:transform_0.15s_ease,background_0.15s_ease] group-aria-checked:bg-accent group-aria-checked:[transform:translateX(1.1rem)]";
+function Mw({
   mode: n,
   onChange: a,
   testId: r = "mode-switch",
@@ -15129,7 +15129,7 @@ function Tw({
     "button",
     {
       type: "button",
-      className: kw,
+      className: Ew,
       "data-testid": r,
       role: "switch",
       "aria-checked": s,
@@ -15137,9 +15137,9 @@ function Tw({
       disabled: i,
       onClick: () => a(s ? "ui" : "cli"),
       children: [
-        /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__label mode-switch__label--ui", Sw), children: "UI" }),
-        /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__track", Nw), children: /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__thumb", zw) }) }),
-        /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__label mode-switch__label--cli", Ew), children: "CLI" })
+        /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__label mode-switch__label--ui", Nw), children: "UI" }),
+        /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__track", Tw), children: /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__thumb", Cw) }) }),
+        /* @__PURE__ */ B.jsx("span", { className: Mt("mode-switch__label mode-switch__label--cli", zw), children: "CLI" })
       ]
     }
   );
@@ -15272,16 +15272,16 @@ const Nl = function(n, a) {
     let x = null;
     switch (h) {
       case "Numeric":
-        x = Cw(w);
-        break;
-      case "Alphanumeric":
-        x = Mw(w);
-        break;
-      case "Byte":
         x = Aw(w);
         break;
-      case "Kanji":
+      case "Alphanumeric":
         x = jw(w);
+        break;
+      case "Byte":
+        x = Ow(w);
+        break;
+      case "Kanji":
+        x = Rw(w);
         break;
       default:
         throw "mode:" + h;
@@ -15334,7 +15334,7 @@ const Nl = function(n, a) {
   }, b.createDataURL = function(w, h) {
     w = w || 2, h = typeof h > "u" ? w * 4 : h;
     const x = b.getModuleCount() * w + h * 2, N = h, S = x - h;
-    return Bw(x, x, function(M, U) {
+    return Uw(x, x, function(M, U) {
       if (N <= M && M < S && N <= U && U < S) {
         const Z = Math.floor((M - N) / w), F = Math.floor((U - N) / w);
         return b.isDark(F, Z) ? 0 : 1;
@@ -15428,7 +15428,7 @@ Nl.stringToBytes = function(n) {
 };
 Nl.createStringToBytes = function(n, a) {
   const r = (function() {
-    const s = Rw(n), c = function() {
+    const s = Bw(n), c = function() {
       const p = s.read();
       if (p == -1) throw "eof";
       return p;
@@ -15958,7 +15958,7 @@ const we = {
     const s = Math.floor(a / 8);
     n.length <= s && n.push(0), i && (n[s] |= 128 >>> a % 8), a += 1;
   }, r;
-}, Cw = function(n) {
+}, Aw = function(n) {
   const a = we.MODE_NUMBER, r = n, i = {};
   i.getMode = function() {
     return a;
@@ -15982,7 +15982,7 @@ const we = {
     throw "illegal char :" + f;
   };
   return i;
-}, Mw = function(n) {
+}, jw = function(n) {
   const a = we.MODE_ALPHA_NUM, r = n, i = {};
   i.getMode = function() {
     return a;
@@ -16027,7 +16027,7 @@ const we = {
     }
   };
   return i;
-}, Aw = function(n) {
+}, Ow = function(n) {
   const a = we.MODE_8BIT_BYTE, r = Nl.stringToBytes(n), i = {};
   return i.getMode = function() {
     return a;
@@ -16037,7 +16037,7 @@ const we = {
     for (let c = 0; c < r.length; c += 1)
       s.put(r[c], 8);
   }, i;
-}, jw = function(n) {
+}, Rw = function(n) {
   const a = we.MODE_KANJI, r = Nl.stringToBytes;
   (function(c, f) {
     const u = r(c);
@@ -16087,7 +16087,7 @@ const we = {
       i > 0 && (r += ","), r += n[i];
     return r += "]", r;
   }, a;
-}, Ow = function() {
+}, Dw = function() {
   let n = 0, a = 0, r = 0, i = "";
   const s = {}, c = function(u) {
     i += String.fromCharCode(f(u & 63));
@@ -16118,7 +16118,7 @@ const we = {
   }, s.toString = function() {
     return i;
   }, s;
-}, Rw = function(n) {
+}, Bw = function(n) {
   const a = n;
   let r = 0, i = 0, s = 0;
   const c = {};
@@ -16153,7 +16153,7 @@ const we = {
     throw "c:" + u;
   };
   return c;
-}, Dw = function(n, a) {
+}, Hw = function(n, a) {
   const r = n, i = a, s = new Array(n * a), c = {};
   c.setPixel = function(v, b, g) {
     s[b * r + v] = g;
@@ -16211,20 +16211,20 @@ const we = {
     }, g;
   };
   return c;
-}, Bw = function(n, a, r) {
-  const i = Dw(n, a);
+}, Uw = function(n, a, r) {
+  const i = Hw(n, a);
   for (let u = 0; u < a; u += 1)
     for (let p = 0; p < n; p += 1)
       i.setPixel(p, u, r(p, u));
   const s = Eh();
   i.write(s);
-  const c = Ow(), f = s.toByteArray();
+  const c = Dw(), f = s.toByteArray();
   for (let u = 0; u < f.length; u += 1)
     c.writeByte(f[u]);
   return c.flush(), "data:image/gif;base64," + c;
 };
 Nl.stringToBytes;
-function Hw({ text: n }) {
+function qw({ text: n }) {
   const { size: a, path: r } = D.useMemo(() => {
     const i = Nl(0, "M");
     i.addData(n), i.make();
@@ -16251,7 +16251,7 @@ function Hw({ text: n }) {
   );
 }
 const wr = D.createContext(""), Ac = (n, a) => typeof n == "string" && n.toLowerCase().includes(a);
-function Uw({ title: n, description: a, children: r, testId: i, ariaLabel: s }) {
+function Lw({ title: n, description: a, children: r, testId: i, ariaLabel: s }) {
   const c = D.useContext(wr), f = c !== "" && Ac(n, c);
   return (
     // While searching, a group with no matching row (and no matching title) hides itself.
@@ -16262,22 +16262,22 @@ function Uw({ title: n, description: a, children: r, testId: i, ariaLabel: s }) 
     ] })
   );
 }
-const qw = /* @__PURE__ */ new Set(["input", "select", "textarea"]), Lw = (n, a) => {
-  if (!D.isValidElement(n) || typeof n.type != "string" || !qw.has(n.type)) return n;
+const Gw = /* @__PURE__ */ new Set(["input", "select", "textarea"]), Yw = (n, a) => {
+  if (!D.isValidElement(n) || typeof n.type != "string" || !Gw.has(n.type)) return n;
   const r = n.props;
   return r["aria-label"] || r["aria-labelledby"] ? n : D.cloneElement(n, { "aria-labelledby": a });
 };
-function Gw({ title: n, description: a, children: r, testId: i }) {
+function Kw({ title: n, description: a, children: r, testId: i }) {
   const s = D.useContext(wr), c = D.useId();
   return s && !Ac(n, s) && !Ac(a, s) ? null : /* @__PURE__ */ B.jsxs("div", { "data-setting-row": !0, "data-testid": i, className: "flex items-center justify-between gap-6 py-[0.8rem] max-[700px]:flex-wrap max-[700px]:gap-y-2", children: [
     /* @__PURE__ */ B.jsxs("div", { className: "min-w-0 max-[700px]:flex-1 max-[700px]:basis-56", children: [
       /* @__PURE__ */ B.jsx("div", { id: c, className: "text-[0.85rem] text-fg", children: n }),
       a && /* @__PURE__ */ B.jsx("div", { className: "mt-[0.15rem] text-[0.75rem] text-subtext-0", children: a })
     ] }),
-    r && /* @__PURE__ */ B.jsx("div", { className: "flex shrink-0 items-center gap-2", children: D.Children.map(r, (f) => Lw(f, c)) })
+    r && /* @__PURE__ */ B.jsx("div", { className: "flex shrink-0 items-center gap-2", children: D.Children.map(r, (f) => Yw(f, c)) })
   ] });
 }
-function Yw({ checked: n, onChange: a, testId: r, label: i, disabled: s }) {
+function Vw({ checked: n, onChange: a, testId: r, label: i, disabled: s }) {
   return /* @__PURE__ */ B.jsx(
     "input",
     {
@@ -16295,48 +16295,48 @@ function Yw({ checked: n, onChange: a, testId: r, label: i, disabled: s }) {
 //! The Settings pages' shared parts for `@perch/sdk` 1.8 (`sdk.ts` re-exports and lists them). Each wraps the host
 //! component or class string the pages are drawn with and owns no state. `SettingsGroup` and `SettingRow` are the
 //! host's own, so the Settings search (`SettingsQuery`) filters a copy's rows exactly as it filters Perch's.
-const Kw = () => D.useContext(wr), Vw = {
+const Qw = () => D.useContext(wr), Xw = {
   select: Ic,
-  selectHost: Gx,
-  input: Yx,
-  inputPort: Kx,
-  inputWide: Vx,
-  addRow: Qx,
-  list: Xx,
-  hostRow: Jx,
-  name: $x,
-  addr: Wx,
-  muted: qx,
-  empty: Lx,
-  primary: Fx,
-  secondary: Ix,
-  danger: Px,
-  catalogToggle: Ux
+  selectHost: Kx,
+  input: Vx,
+  inputPort: Qx,
+  inputWide: Xx,
+  addRow: Zx,
+  list: Jx,
+  hostRow: Wx,
+  name: Fx,
+  addr: Ix,
+  muted: Gx,
+  empty: Yx,
+  primary: Px,
+  secondary: tw,
+  danger: ew,
+  catalogToggle: Lx
 };
 //! State the host keeps for a resource rather than for one view of it (`useResourceState`, `@perch/sdk` 1.4): a
 //! review's unsent commit message and comment, its pending batch and its operation id, keyed by the screen's
 //! own name for the resource (`review:<workspace>:commit`). Every view and copy that names the same key shares the
 //! value, and it outlives a reload or swap of the screen's code, a released hidden copy and the phone/desktop
 //! layouts trading places. In memory: a page reload starts empty (durable drafts live in their own services).
-const Qw = 512, yn = globalThis.__perchResources ??= /* @__PURE__ */ new Map(), gr = /* @__PURE__ */ new Map();
+const Zw = 512, yn = globalThis.__perchResources ??= /* @__PURE__ */ new Map(), gr = /* @__PURE__ */ new Map();
 function Nh(n, a) {
   yn.delete(n), yn.set(n, a);
   for (const r of yn.keys()) {
-    if (yn.size <= Qw) break;
+    if (yn.size <= Zw) break;
     gr.get(r)?.size || yn.delete(r);
   }
 }
-function Xw(n, a) {
+function Jw(n, a) {
   return yn.has(n) ? yn.get(n) : a;
 }
-function Zw(n, a, r) {
-  const i = Xw(n, r), s = typeof a == "function" ? a(i) : a;
+function $w(n, a, r) {
+  const i = Jw(n, r), s = typeof a == "function" ? a(i) : a;
   if (!(yn.has(n) && Object.is(s, i))) {
     Nh(n, s);
     for (const c of [...gr.get(n) ?? []]) c();
   }
 }
-function Jw(n, a) {
+function Ww(n, a) {
   if (typeof n != "string" || !n) throw new Error("useResourceState needs a non-empty key.");
   yn.has(n) || Nh(n, a);
   const r = D.useCallback((c) => {
@@ -16344,11 +16344,11 @@ function Jw(n, a) {
     return gr.set(n, f), f.add(c), () => {
       f.delete(c), f.size || gr.delete(n);
     };
-  }, [n]), i = D.useSyncExternalStore(r, () => yn.get(n)), s = D.useCallback((c) => Zw(n, c, a), [n]);
+  }, [n]), i = D.useSyncExternalStore(r, () => yn.get(n)), s = D.useCallback((c) => $w(n, c, a), [n]);
   return [i, s];
 }
-const $w = "[--radius:var(--radius-pane)] rounded-soft bg-surface-1/70 shadow-[0_6px_20px_rgba(0,0,0,0.3)] backdrop-blur-xl backdrop-saturate-150", Ww = "hover:bg-transparent hover:text-subtext-0 active:bg-surface-1 active:text-fg";
-function Fw(n, a = 48, r) {
+const Fw = "[--radius:var(--radius-pane)] rounded-soft bg-surface-1/70 shadow-[0_6px_20px_rgba(0,0,0,0.3)] backdrop-blur-xl backdrop-saturate-150", Iw = "hover:bg-transparent hover:text-subtext-0 active:bg-surface-1 active:text-fg";
+function Pw(n, a = 48, r) {
   const i = r?.replace(/\/+$/, ""), s = i && n === i ? "~" : i && n.startsWith(`${i}/`) ? `~${n.slice(i.length)}` : n;
   if (s.length <= a) return s;
   const [c = "", ...f] = s.split("/"), u = [f.pop() ?? ""];
@@ -16362,7 +16362,7 @@ function Fw(n, a = 48, r) {
 //! goes to the core through the window (`perch.chatExchange`): the agent's `agent.ui.*` and any that carries an input
 //! lease (`generation`) on the agent tab's own terminal connection, which holds that lease, and the rest on the
 //! window's. The core's reply comes back to the modules' `onMessage` listeners under the request id they sent.
-const jc = /* @__PURE__ */ new Set(), tp = /* @__PURE__ */ new Set(), Iw = (n) => n.type.startsWith("agent.ui.") || Object.hasOwn(n, "generation");
+const jc = /* @__PURE__ */ new Set(), tp = /* @__PURE__ */ new Set(), t4 = (n) => n.type.startsWith("agent.ui.") || Object.hasOwn(n, "generation");
 function rs(n) {
   for (const a of [...jc])
     try {
@@ -16372,13 +16372,13 @@ function rs(n) {
     }
 }
 let ep = null;
-function Pw() {
+function e4() {
   const n = ct().chatBroadcasts(ep);
   ep = n.seq;
   for (const a of n.messages) rs(a);
 }
 async function nu(n) {
-  const a = await ct().chatExchange(n.sessionId ?? "", n, Iw(n));
+  const a = await ct().chatExchange(n.sessionId ?? "", n, t4(n));
   return a && typeof a == "object" && n.requestId !== void 0 ? { ...a, requestId: n.requestId } : a;
 }
 const Xt = {
@@ -16399,15 +16399,15 @@ const Xt = {
 //! The native `store` for the web's chat modules: the parts of the web's Zustand store they read (`usePerchStore`),
 //! from the window's own data (`perch.chatStore()`), plus the composer's commands (`commands.list`) asked here.
 let br = {};
-const oc = /* @__PURE__ */ new Set(), Oc = /* @__PURE__ */ new Set(), t4 = () => {
+const oc = /* @__PURE__ */ new Set(), Oc = /* @__PURE__ */ new Set(), n4 = () => {
   for (const n of [...Oc]) n();
 };
-function e4(n) {
+function a4(n) {
   !n || oc.has(n) || (oc.add(n), nu({ type: "commands.list", sessionId: n }).then((a) => {
-    a?.type === "commands.list" && (br = { ...br, [n]: { claude: a.claude ?? [], codex: a.codex ?? [], pi: a.pi ?? [], omp: a.omp ?? [] } }, t4());
+    a?.type === "commands.list" && (br = { ...br, [n]: { claude: a.claude ?? [], codex: a.codex ?? [], pi: a.pi ?? [], omp: a.omp ?? [] } }, n4());
   }, () => oc.delete(n)));
 }
-const n4 = (n) => {
+const l4 = (n) => {
   ct().command("session.open", { id: n });
 };
 let Bi = null;
@@ -16422,12 +16422,12 @@ function zh() {
     serverInfo: { capabilities: n.capabilities },
     workspaceCapabilitiesByHost: n.hostCapabilities,
     sessionCommands: br,
-    fetchCommands: e4,
-    switchSession: n4
+    fetchCommands: a4,
+    switchSession: l4
   };
   return Bi = { window: n, commands: br, state: a }, a;
 }
-function a4(n) {
+function r4(n) {
   Oc.add(n);
   const a = ct().subscribe(n);
   return () => {
@@ -16435,25 +16435,25 @@ function a4(n) {
   };
 }
 function Ut(n) {
-  return D.useSyncExternalStore(a4, () => n(zh()));
+  return D.useSyncExternalStore(r4, () => n(zh()));
 }
 Ut.getState = zh;
 //! The native `agentTerminals.ts`: the chat does not open a terminal of its own. It rides on the one its tab already
 //! attached (`perch.chatView`: attached, who holds the input), so switching between the tab's Chat and Terminal opens,
 //! releases and resizes nothing, and typing in either is one input lease (the window fills a frame's `generation`).
-function l4(n) {
+function i4(n) {
   return ct().chatView(n)?.controlling ? null : void 0;
 }
-function r4(n) {
+function s4(n) {
   return D.useSyncExternalStore((a) => ct().subscribe(a), () => !ct().chatView(n)?.down);
 }
-function i4(n, a, r, i, s, c, f) {
+function o4(n, a, r, i, s, c, f) {
   let u = !1, p = !1, v = null, b = !1, g;
   const y = new Promise((T) => {
     g = T;
   }), k = () => {
     if (u) return;
-    Pw();
+    e4();
     const T = ct().chatView(n);
     T !== v && (v = T, ds(() => {
       !p && T.live && (p = !0, s(n, T.lifecycle ?? {}, ""), g()), p && f(T.lifecycle, T.controlling, !1);
@@ -16494,7 +16494,7 @@ function np(n, a, r, i, s) {
   }
   return i.map(([f]) => s.get(f)?.[1]).filter((f) => f !== void 0);
 }
-function s4(n, a, r) {
+function c4(n, a, r) {
   const i = /* @__PURE__ */ new Map(), s = /* @__PURE__ */ new Map();
   let c = null, f = !1;
   const u = () => {
@@ -16509,11 +16509,11 @@ function s4(n, a, r) {
     f = !0, p();
   };
 }
-const o4 = 15e3;
+const u4 = 15e3;
 let cc = 0;
 function Gn(n) {
   return cc >= 32 ? Promise.reject(new Error("Too many pending actions. Wait for the CLI to respond.")) : (cc++, new Promise((a, r) => {
-    const i = setTimeout(() => r(new Vi("The CLI has not confirmed this action. Reconnect to inspect the conversation before sending again.", !0)), o4);
+    const i = setTimeout(() => r(new Vi("The CLI has not confirmed this action. Reconnect to inspect the conversation before sending again.", !0)), u4);
     nu(n).then((s) => {
       s?.type === "error" ? r(new Vi(s.message, s.code === "native_ui_delivery_unconfirmed")) : s?.sessionId !== n.sessionId || s.type === "agent.ui.snapshot" && s.providerId !== n.providerId ? r(new Error("Unexpected native CLI response")) : a(s);
     }, (s) => {
@@ -16524,17 +16524,17 @@ function Gn(n) {
     });
   }));
 }
-const c4 = "perch.sendWhileWorking", u4 = () => {
+const d4 = "perch.sendWhileWorking", f4 = () => {
   try {
-    return localStorage.getItem(c4) === "queue" ? "queue" : "steer";
+    return localStorage.getItem(d4) === "queue" ? "queue" : "steer";
   } catch {
     return "steer";
   }
 };
-let d4 = u4();
-const ap = /* @__PURE__ */ new Set(), f4 = () => D.useSyncExternalStore((n) => (ap.add(n), () => {
+let m4 = f4();
+const ap = /* @__PURE__ */ new Set(), p4 = () => D.useSyncExternalStore((n) => (ap.add(n), () => {
   ap.delete(n);
-}), () => d4), m4 = (n, a) => a ? n === "steer" ? "queue" : "steer" : n;
+}), () => m4), h4 = (n, a) => a ? n === "steer" ? "queue" : "steer" : n;
 function Qt() {
   if (typeof crypto < "u" && typeof crypto.randomUUID == "function")
     return crypto.randomUUID();
@@ -16543,17 +16543,17 @@ function Qt() {
   const a = Array.from(n, (r) => r.toString(16).padStart(2, "0")).join("");
   return `${a.slice(0, 8)}-${a.slice(8, 12)}-${a.slice(12, 16)}-${a.slice(16, 20)}-${a.slice(20)}`;
 }
-const p4 = "perch.viewerId";
-let h4;
-function g4() {
+const g4 = "perch.viewerId";
+let b4;
+function v4() {
   try {
-    return sessionStorage.getItem(p4) ?? void 0;
+    return sessionStorage.getItem(g4) ?? void 0;
   } catch {
     return;
   }
 }
-const b4 = () => h4 ??= g4() ?? Qt(), Th = (n) => `${n}@${b4()}`;
-function v4(n, a) {
+const y4 = () => b4 ??= v4() ?? Qt(), Th = (n) => `${n}@${y4()}`;
+function x4(n, a) {
   return `
 ${n}
 `.includes(`
@@ -16561,23 +16561,23 @@ ${a}
 `) ? n : n ? `${n}
 ${a}` : a;
 }
-const Ch = "perch.nativeDrafts", y4 = 50, x4 = 168 * 36e5;
+const Ch = "perch.nativeDrafts", w4 = 50, _4 = 168 * 36e5;
 function Mh(n) {
   try {
     const a = JSON.parse(localStorage.getItem(Th(Ch)) ?? "{}");
-    return !a || typeof a != "object" ? {} : Object.fromEntries(Object.entries(a).filter(([, r]) => typeof r?.text == "string" && n - r.at < x4));
+    return !a || typeof a != "object" ? {} : Object.fromEntries(Object.entries(a).filter(([, r]) => typeof r?.text == "string" && n - r.at < _4));
   } catch {
     return {};
   }
 }
-function w4(n, a = Date.now()) {
+function k4(n, a = Date.now()) {
   const r = Mh(a)[n];
   return { text: r?.text ?? "", ...typeof r?.operationId == "string" && r.operationId ? { operationId: r.operationId } : {} };
 }
 function Ah(n, a, r = Date.now(), i) {
   const s = Mh(r);
   a.trim() ? s[n] = { text: a, at: r, ...i ? { operationId: i } : {} } : delete s[n];
-  const c = Object.entries(s).sort((f, u) => u[1].at - f[1].at).slice(0, y4);
+  const c = Object.entries(s).sort((f, u) => u[1].at - f[1].at).slice(0, w4);
   try {
     localStorage.setItem(Th(Ch), JSON.stringify(Object.fromEntries(c)));
   } catch {
@@ -16589,40 +16589,40 @@ function lp(n, a, r) {
   const c = i.slice(s + r.length);
   return /\s/.test(c) || s > 0 && !/\s/.test(i[s - 1]) ? null : { start: s, query: c };
 }
-const _4 = 200;
-function k4(n, a) {
+const S4 = 200;
+function E4(n, a) {
   const r = a.toLowerCase(), i = [], s = [];
   for (const f of n) {
     const u = f.name.toLowerCase();
     r === "" || u.startsWith(r) ? i.push(f) : u.includes(r) && s.push(f);
   }
   const c = (f, u) => f.name.localeCompare(u.name);
-  return i.sort(c), s.sort(c), [...i, ...s].slice(0, _4);
+  return i.sort(c), s.sort(c), [...i, ...s].slice(0, S4);
 }
-function S4(n, a, r, i) {
+function N4(n, a, r, i) {
   const s = n.slice(0, a.start), c = n.slice(a.start + r.length + a.query.length), f = `${r}${i} `;
   return { text: `${s}${f}${c}`, caret: s.length + f.length };
 }
-const E4 = { claude: ["/"], codex: ["/", "$"], pi: ["/"], omp: ["/"] };
-function N4(n, a, r) {
+const z4 = { claude: ["/"], codex: ["/", "$"], pi: ["/"], omp: ["/"] };
+function T4(n, a, r) {
   return n !== "codex" ? !0 : a === "$" ? r === "skill" : r !== "skill";
 }
 function jh(n, a, r) {
   const i = lp(n, a, "@");
   let s = null;
-  for (const c of E4[r] ?? []) {
+  for (const c of z4[r] ?? []) {
     const f = lp(n, a, c);
     f && (c !== "/" || f.start === 0) && (!s || f.start > s.token.start) && (s = { kind: "command", sigil: c, token: f });
   }
   return i && (!s || i.start > s.token.start) ? { kind: "file", sigil: "@", token: i } : s;
 }
-function z4(n) {
+function C4(n) {
   return /\s/.test(n) ? `"${n}"` : n;
 }
-function T4(n, a, r) {
-  return S4(n, a.token, a.sigil, a.kind === "file" ? z4(r) : r);
+function M4(n, a, r) {
+  return N4(n, a.token, a.sigil, a.kind === "file" ? C4(r) : r);
 }
-function C4(n, a) {
+function A4(n, a) {
   return a.length ? [n.trimEnd(), ...a].filter((r) => r !== "").join(`
 `) : n;
 }
@@ -16637,12 +16637,12 @@ function C4(n, a) {
 //!   and the core dispatches one id at most once (`server/native_ui.rs`, `reserve_prompt_operation`);
 //! - an edit makes a different message, so it gets a new id;
 //! - an unconfirmed send is never replayed: its text comes back only as a new message (`restoreUnconfirmed`).
-const M4 = 128, A4 = 64 * 1024, gl = /* @__PURE__ */ new Map(), Qi = /* @__PURE__ */ new Map(), j4 = (n, a) => JSON.stringify([n, a]), rp = (n, a) => n?.messages.filter((r) => r.role === "user" && r.text.trim() === a.trim()).length ?? 0;
+const j4 = 128, O4 = 64 * 1024, gl = /* @__PURE__ */ new Map(), Qi = /* @__PURE__ */ new Map(), R4 = (n, a) => JSON.stringify([n, a]), rp = (n, a) => n?.messages.filter((r) => r.role === "user" && r.text.trim() === a.trim()).length ?? 0;
 function xn(n) {
   let a = gl.get(n);
   if (!a) {
-    const r = w4(n);
-    for (a = { draft: { text: r.text, operationId: r.operationId ?? Qt(), images: [] }, outbox: null, receipts: [], error: null }, gl.set(n, a); gl.size > M4; ) {
+    const r = k4(n);
+    for (a = { draft: { text: r.text, operationId: r.operationId ?? Qt(), images: [] }, outbox: null, receipts: [], error: null }, gl.set(n, a); gl.size > j4; ) {
       const i = [...gl].find(([, s]) => !s.outbox || s.outbox.phase !== "sending")?.[0];
       if (!i || i === n) break;
       gl.delete(i);
@@ -16654,7 +16654,7 @@ function on(n, a) {
   gl.set(n, { ...xn(n), ...a });
   for (const r of [...Qi.get(n) ?? []]) r();
 }
-function O4(n) {
+function D4(n) {
   const a = D.useCallback((r) => {
     const i = Qi.get(n) ?? /* @__PURE__ */ new Set();
     return Qi.set(n, i), i.add(r), () => {
@@ -16664,17 +16664,17 @@ function O4(n) {
   return D.useSyncExternalStore(a, () => xn(n));
 }
 function Oh(n, a, r = xn(n).draft.images) {
-  if (new TextEncoder().encode(a).length > A4) return !1;
+  if (new TextEncoder().encode(a).length > O4) return !1;
   const i = Qt();
   return on(n, { draft: { text: a, operationId: i, images: r }, error: null }), Ah(n, a, void 0, i), !0;
 }
 function ip(n, a) {
   xn(n).draft.operationId === a && (on(n, { draft: { text: "", operationId: Qt(), images: [] } }), Ah(n, ""));
 }
-async function R4(n, a) {
+async function B4(n, a) {
   const { draft: r, outbox: i } = xn(n);
   if (i?.phase === "sending" || !r.text.trim() && !r.images.length) return { kind: "busy" };
-  const s = C4(r.text, r.images.map((u) => u.path)), c = { operationId: r.operationId, text: s, draft: { text: r.text, images: r.images }, phase: "sending", baseline: a.baseline(s) };
+  const s = A4(r.text, r.images.map((u) => u.path)), c = { operationId: r.operationId, text: s, draft: { text: r.text, images: r.images }, phase: "sending", baseline: a.baseline(s) };
   on(n, { outbox: c, error: null });
   const f = () => xn(n).outbox?.operationId === c.operationId;
   try {
@@ -16700,17 +16700,17 @@ function uc(n, a) {
   const { outbox: r } = xn(n);
   r && (!a || r.operationId === a) && on(n, { outbox: null });
 }
-function D4(n) {
+function H4(n) {
   const { outbox: a } = xn(n);
   return !a || a.phase !== "unconfirmed" ? !1 : (Oh(n, a.draft.text, a.draft.images), on(n, { outbox: null, error: null }), !0);
 }
-const B4 = (n) => {
+const U4 = (n) => {
   xn(n).error !== null && on(n, { error: null });
 };
-function H4(n, a) {
+function q4(n, a) {
   on(n, { receipts: [...xn(n).receipts, a].slice(-20) });
 }
-function U4(n, a, r) {
+function L4(n, a, r) {
   const [i, s] = D.useState([]);
   return ht(() => {
     if (!r || !n || a === null) {
@@ -16727,8 +16727,8 @@ function U4(n, a, r) {
     };
   }, [n, a, r]), i;
 }
-const q4 = 20;
-function L4({ text: n, caret: a, sessionId: r, providerId: i, enabled: s }) {
+const G4 = 20;
+function Y4({ text: n, caret: a, sessionId: r, providerId: i, enabled: s }) {
   const c = s ? jh(n, a, i) : null, [f, u] = D.useState(null), [p, v] = D.useState(0);
   ht(() => {
     c || u(null);
@@ -16737,11 +16737,11 @@ function L4({ text: n, caret: a, sessionId: r, providerId: i, enabled: s }) {
   ht(() => {
     b?.kind === "command" && k(r);
   }, [b?.kind, r, k]);
-  const C = b?.token.query ?? "", H = U4(g?.workspaceId, b?.kind === "file" && C !== "" ? C : null, T?.includes("fs.search") === !0), E = D.useMemo(() => {
+  const C = b?.token.query ?? "", H = L4(g?.workspaceId, b?.kind === "file" && C !== "" ? C : null, T?.includes("fs.search") === !0), E = D.useMemo(() => {
     if (!b) return [];
-    if (b.kind === "file") return H.slice(0, q4).map((L) => ({ key: L.path, label: L.path }));
-    const K = (y?.[i] ?? []).filter((L) => N4(i, b.sigil, L.kind));
-    return k4(K, C).map((L) => {
+    if (b.kind === "file") return H.slice(0, G4).map((L) => ({ key: L.path, label: L.path }));
+    const K = (y?.[i] ?? []).filter((L) => T4(i, b.sigil, L.kind));
+    return E4(K, C).map((L) => {
       const $ = [L.argumentHint, L.description].filter(Boolean).join("  ");
       return { key: L.name, label: `${b.sigil}${L.name}`, ...$ ? { detail: $ } : {} };
     });
@@ -16759,18 +16759,18 @@ function L4({ text: n, caret: a, sessionId: r, providerId: i, enabled: s }) {
     },
     move: (K) => v((L) => (L + K + E.length) % E.length),
     /** The text after picking item `index`, or null when no menu is open. */
-    pick: (K) => b && E[K] ? T4(n, b, E[K].key) : null
+    pick: (K) => b && E[K] ? M4(n, b, E[K].key) : null
   };
 }
 //! The native `gitReviewStore.ts` for the chat: only whether a workspace's Git can be asked (`useLastTurnChanges`).
-function G4(n, a = Ut.getState()) {
+function K4(n, a = Ut.getState()) {
   const r = a.sessions.find((s) => s.workspaceId === n)?.hostId ?? "local", i = r === "local" ? a.serverInfo?.capabilities : a.workspaceCapabilitiesByHost[r];
   return a.connected && i?.includes("git.status") === !0;
 }
-function Y4(n, a, r, i) {
+function V4(n, a, r, i) {
   const [s, c] = D.useState(null);
   return ht(() => {
-    if (i || c(null), !n || !i || !G4(n)) return;
+    if (i || c(null), !n || !i || !K4(n)) return;
     const f = Qt();
     let u = !1;
     const p = Xt.onMessage((b) => {
@@ -16790,8 +16790,8 @@ function Y4(n, a, r, i) {
 function Rh(n, a) {
   return a !== "local" ? { ...n, hostId: a } : n;
 }
-const K4 = 600;
-function V4({ sessionId: n, providerId: a, available: r, list: i, revision: s }) {
+const Q4 = 600;
+function X4({ sessionId: n, providerId: a, available: r, list: i, revision: s }) {
   const [c, f] = D.useState(null), [u, p] = D.useState(!1), [v, b] = D.useState(!1), g = D.useRef(!1), y = D.useRef(null), k = D.useRef(void 0), z = `${n}:${a}`;
   ht(() => {
     b(!1);
@@ -16820,13 +16820,13 @@ function V4({ sessionId: n, providerId: a, available: r, list: i, revision: s })
     if (!E || !c || !X) return;
     const K = new IntersectionObserver((L) => {
       L.at(-1)?.isIntersecting && T();
-    }, { root: X, rootMargin: `${K4}px 0px 0px 0px` });
+    }, { root: X, rootMargin: `${Q4}px 0px 0px 0px` });
     return K.observe(c), () => K.disconnect();
   }, [E, c, i, T, s]), { sentinelRef: f, loading: u, auto: H, loadNow: () => {
     b(!1), T();
   } };
 }
-function Q4(n, a, r, i, s) {
+function Z4(n, a, r, i, s) {
   const [c, f] = D.useState([]);
   return ht(() => {
     if (!s || !r?.trim()) {
@@ -16846,7 +16846,7 @@ function Q4(n, a, r, i, s) {
     };
   }, [n, a, r, i, s]), c;
 }
-const X4 = "inbound.v1", Z4 = 5e3, J4 = 3e4, sp = { mode: "accept", held: [] }, xl = /* @__PURE__ */ new Map(), Rc = /* @__PURE__ */ new Set(), wl = /* @__PURE__ */ new Map(), Dh = { outcome: "refused", reason: "Perch did not hear back, so it cannot say what happened. Look again before trying twice." };
+const J4 = "inbound.v1", $4 = 5e3, W4 = 3e4, sp = { mode: "accept", held: [] }, xl = /* @__PURE__ */ new Map(), Rc = /* @__PURE__ */ new Set(), wl = /* @__PURE__ */ new Map(), Dh = { outcome: "refused", reason: "Perch did not hear back, so it cannot say what happened. Look again before trying twice." };
 Xt.onMessage((n) => {
   if (n.type === "inbound.state") {
     const a = n.mode === "hold" || n.mode === "refuse" ? n.mode : "accept";
@@ -16863,34 +16863,34 @@ Xt.onConnectionChange((n) => {
       wl.delete(a), r(Dh);
   }
 });
-function $4(n) {
+function F4(n) {
   const a = Qt();
   return new Promise((r) => {
     xl.set(a, r), setTimeout(() => {
       xl.delete(a) && r(null);
-    }, Z4);
+    }, $4);
     const i = Ut.getState().serverInfo?.capabilities?.includes("bots.v1") ?? !1;
     Xt.send({ type: "inbound.get", requestId: a, sessionId: n, ...i ? { bots: !0 } : {} });
   });
 }
-function W4(n) {
+function I4(n) {
   const a = Qt();
   return new Promise((r) => {
     wl.set(a, r), setTimeout(() => {
       wl.delete(a) && r(Dh);
-    }, J4), Xt.send({ type: "inbound.act", requestId: a, ...n });
+    }, W4), Xt.send({ type: "inbound.act", requestId: a, ...n });
   });
 }
-function F4() {
-  return Ut((n) => n.serverInfo?.capabilities?.includes(X4) === !0);
+function P4() {
+  return Ut((n) => n.serverInfo?.capabilities?.includes(J4) === !0);
 }
-function I4(n) {
-  const a = Ut((v) => v.connected), r = Ut((v) => (v.sessions.find((b) => b.id === n)?.hostId ?? "local") === "local"), i = F4(), [s, c] = D.useState({ sessionId: n, state: sp }), f = a && r && i, u = D.useRef(!0);
+function t2(n) {
+  const a = Ut((v) => v.connected), r = Ut((v) => (v.sessions.find((b) => b.id === n)?.hostId ?? "local") === "local"), i = P4(), [s, c] = D.useState({ sessionId: n, state: sp }), f = a && r && i, u = D.useRef(!0);
   ht(() => (u.current = !0, () => {
     u.current = !1;
   }), []);
   const p = D.useCallback(() => {
-    f && $4(n).then((v) => {
+    f && F4(n).then((v) => {
       u.current && v && c({ sessionId: n, state: v });
     });
   }, [f, n]);
@@ -16906,7 +16906,7 @@ function I4(n) {
     };
   }, [f, n, p]), { state: f && s.sessionId === n ? s.state : sp, refresh: p };
 }
-const P4 = "crew.v1", t2 = 250, e2 = 5e3, n2 = 5e3, _l = /* @__PURE__ */ new Map();
+const e2 = "crew.v1", n2 = 250, a2 = 5e3, l2 = 5e3, _l = /* @__PURE__ */ new Map();
 Xt.onMessage((n) => {
   n.type === "crew.state" && (_l.get(n.requestId)?.(n.error ? null : n.rows), _l.delete(n.requestId));
 });
@@ -16919,10 +16919,10 @@ function dc(n) {
   return new Promise((r) => {
     _l.set(a, r), setTimeout(() => {
       _l.delete(a) && r(null);
-    }, e2), Xt.send({ type: "crew.get", requestId: a, sessionId: n });
+    }, a2), Xt.send({ type: "crew.get", requestId: a, sessionId: n });
   });
 }
-const a2 = 45e3, kl = /* @__PURE__ */ new Map(), Bh = { outcome: "not_confirmed", reason: "Perch did not hear back, so it cannot say what happened" };
+const r2 = 45e3, kl = /* @__PURE__ */ new Map(), Bh = { outcome: "not_confirmed", reason: "Perch did not hear back, so it cannot say what happened" };
 Xt.onMessage((n) => {
   if (n.type !== "crew.act.result") return;
   const a = n, r = kl.get(a.requestId);
@@ -16934,21 +16934,21 @@ Xt.onConnectionChange((n) => {
   if (!n) for (const [a, r] of kl)
     kl.delete(a), r.settle(Bh);
 });
-function l2(n, a = () => {
+function i2(n, a = () => {
 }) {
   const r = Qt();
   return new Promise((i) => {
     kl.set(r, { progress: a, settle: i }), setTimeout(() => {
       kl.delete(r) && i(Bh);
-    }, a2), Xt.send({ type: "crew.act", requestId: r, ...n });
+    }, r2), Xt.send({ type: "crew.act", requestId: r, ...n });
   });
 }
-function r2(n, a) {
+function s2(n, a) {
   const i = n.find((s) => s.id === a)?.parentSessionId ?? a;
   return JSON.stringify(n.filter((s) => s.id === i || s.parentSessionId === i).map((s) => [s.id, s.status, s.blocked ?? !1, s.unseen ?? !1, s.title]));
 }
-function i2(n) {
-  const a = Ut((g) => g.connected), r = Ut((g) => (g.sessions.find((y) => y.id === n)?.hostId ?? "local") === "local"), i = Ut((g) => g.serverInfo?.capabilities?.includes(P4) === !0), s = Ut((g) => g.sessions), c = D.useMemo(() => r2(s, n), [s, n]), [f, u] = D.useState({ sessionId: n, rows: [] }), p = a && r && i, v = D.useRef(!0);
+function o2(n) {
+  const a = Ut((g) => g.connected), r = Ut((g) => (g.sessions.find((y) => y.id === n)?.hostId ?? "local") === "local"), i = Ut((g) => g.serverInfo?.capabilities?.includes(e2) === !0), s = Ut((g) => g.sessions), c = D.useMemo(() => s2(s, n), [s, n]), [f, u] = D.useState({ sessionId: n, rows: [] }), p = a && r && i, v = D.useRef(!0);
   ht(() => (v.current = !0, () => {
     v.current = !1;
   }), []);
@@ -16964,15 +16964,15 @@ function i2(n) {
       dc(n).then((z) => {
         !g || !z || (u({ sessionId: n, rows: z }), z.some((T) => T.branch && !T.pr) && (y = setTimeout(() => void dc(n).then((T) => {
           g && T && u({ sessionId: n, rows: T });
-        }), n2)));
+        }), l2)));
       });
-    }, t2);
+    }, n2);
     return () => {
       g = !1, clearTimeout(k), clearTimeout(y);
     };
   }, [p, n, c]), { rows: p && f.sessionId === n ? f.rows : [], refresh: b };
 }
-const s2 = "suggestions.v1", o2 = 150, c2 = 5e3, u2 = 12e4, Sl = /* @__PURE__ */ new Map(), Dc = /* @__PURE__ */ new Set();
+const c2 = "suggestions.v1", u2 = 150, d2 = 5e3, f2 = 12e4, Sl = /* @__PURE__ */ new Map(), Dc = /* @__PURE__ */ new Set();
 Xt.onMessage((n) => {
   if (n.type === "suggestions.state")
     Sl.get(n.requestId)?.(n.error ? null : n.cards), Sl.delete(n.requestId);
@@ -16988,7 +16988,7 @@ function op(n) {
   return new Promise((r) => {
     Sl.set(a, r), setTimeout(() => {
       Sl.delete(a) && r(null);
-    }, c2), Xt.send({ type: "suggestions.get", requestId: a, sessionId: n });
+    }, d2), Xt.send({ type: "suggestions.get", requestId: a, sessionId: n });
   });
 }
 const El = /* @__PURE__ */ new Map(), Hh = { outcome: "refused", reason: "Perch did not hear back, so it cannot say what happened. Look at the card before trying again." };
@@ -16999,16 +16999,16 @@ Xt.onConnectionChange((n) => {
   if (!n) for (const [a, r] of El)
     El.delete(a), r(Hh);
 });
-function d2(n) {
+function m2(n) {
   const a = Qt();
   return new Promise((r) => {
     El.set(a, r), setTimeout(() => {
       El.delete(a) && r(Hh);
-    }, u2), Xt.send({ type: "suggestion.act", requestId: a, ...n });
+    }, f2), Xt.send({ type: "suggestion.act", requestId: a, ...n });
   });
 }
-function f2(n) {
-  const a = Ut((b) => b.connected), r = Ut((b) => (b.sessions.find((g) => g.id === n)?.hostId ?? "local") === "local"), i = Ut((b) => b.serverInfo?.capabilities?.includes(s2) === !0), s = Ut((b) => JSON.stringify(b.sessions.filter((g) => g.parentSessionId === n).map((g) => [g.id, g.status, g.blocked ?? !1]))), [c, f] = D.useState({ sessionId: n, cards: [] }), u = a && r && i, p = D.useRef(!0);
+function p2(n) {
+  const a = Ut((b) => b.connected), r = Ut((b) => (b.sessions.find((g) => g.id === n)?.hostId ?? "local") === "local"), i = Ut((b) => b.serverInfo?.capabilities?.includes(c2) === !0), s = Ut((b) => JSON.stringify(b.sessions.filter((g) => g.parentSessionId === n).map((g) => [g.id, g.status, g.blocked ?? !1]))), [c, f] = D.useState({ sessionId: n, cards: [] }), u = a && r && i, p = D.useRef(!0);
   ht(() => (p.current = !0, () => {
     p.current = !1;
   }), []);
@@ -17024,7 +17024,7 @@ function f2(n) {
       op(n).then((y) => {
         b && y && f({ sessionId: n, cards: y });
       });
-    }, o2);
+    }, u2);
     return () => {
       b = !1, clearTimeout(g);
     };
@@ -17042,7 +17042,7 @@ function f2(n) {
 //! by the opaque `handle` the window gave it for that gesture, is staged by the window, which posts it to the core's
 //! `upload` endpoint as the web does (`perch.chatUpload`), and comes back as the absolute path `chat.send`'s prompt carries.
 const cr = /* @__PURE__ */ new Map();
-function m2(n) {
+function h2(n) {
   const [a, r] = D.useState(() => cr.get(n));
   return ht(() => {
     if (cr.has(n)) {
@@ -17060,12 +17060,12 @@ function m2(n) {
     };
   }, [n]), a;
 }
-async function p2(n, a) {
+async function g2(n, a) {
   if (typeof a?.handle != "string") throw new Error(`${a?.name ?? "This file"} cannot be attached: the window has no copy of it.`);
   const r = await ct().chatUpload(n, a.handle);
   return { path: r.path, name: r.name || a.name, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
 }
-function h2(n) {
+function b2(n) {
   return n.quickchat === !0;
 }
 //! One native chat as Perch runs it (`useNativeChat`, `@perch/sdk` 1.5), for the stock screen `stock:chat` and its
@@ -17081,16 +17081,16 @@ async function cp(n, a) {
   const r = await n;
   if (r.type !== "agent.ui.result" || !r.accepted) throw new Error(a);
 }
-function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i = 0, listRef: s, find: c = null }) {
-  const f = Ut((it) => it.connected), u = r4(n), p = f && u, v = f4(), b = j4(n, a), g = O4(b), { text: y, images: k } = g.draft, z = g.outbox, [T, C] = D.useState(0), H = D.useRef(y);
+function v2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i = 0, listRef: s, find: c = null }) {
+  const f = Ut((it) => it.connected), u = s4(n), p = f && u, v = p4(), b = R4(n, a), g = D4(b), { text: y, images: k } = g.draft, z = g.outbox, [T, C] = D.useState(0), H = D.useRef(y);
   H.current = y;
   const E = D.useRef(k);
   E.current = k;
-  const X = D.useRef(null), K = D.useRef(null), L = Ut((it) => it.sessions.find((_t) => _t.id === n)), $ = Ut((it) => it.activeHostId), w = L?.hostId ?? $, h = L?.workspaceId, x = L?.cwd, N = Ut((it) => L?.cwd ? it.workspaceProjects.some((vt) => vt.id === L.projectId && h2(vt)) ? "Quickchat" : L.cwd.replace(/\/+$/, "").split("/").pop() || L.cwd : ""), S = Ut((it) => w === "local" ? it.serverInfo?.capabilities : it.workspaceCapabilitiesByHost[w]), M = S?.includes("fs.links") === !0, U = S?.includes("agent.ui.options") === !0, { rows: Z, refresh: F } = i2(n), R = Ut((it) => it.serverInfo?.capabilities?.includes("crew.actions.v1") === !0), { cards: j } = f2(n), { state: V } = I4(n), q = D.useMemo(() => M && h ? { workspaceId: h, hostId: w } : void 0, [M, h, w]), [Y, A] = D.useState(null), [I, tt] = D.useState(null), [lt, rt] = D.useState(!1), [ft, St] = D.useState(!1), [Wt, bt] = D.useState(!1), [cn, un] = D.useState(!1), [Ne, ze] = D.useState(!1), Oe = D.useRef(null);
+  const X = D.useRef(null), K = D.useRef(null), L = Ut((it) => it.sessions.find((_t) => _t.id === n)), $ = Ut((it) => it.activeHostId), w = L?.hostId ?? $, h = L?.workspaceId, x = L?.cwd, N = Ut((it) => L?.cwd ? it.workspaceProjects.some((vt) => vt.id === L.projectId && b2(vt)) ? "Quickchat" : L.cwd.replace(/\/+$/, "").split("/").pop() || L.cwd : ""), S = Ut((it) => w === "local" ? it.serverInfo?.capabilities : it.workspaceCapabilitiesByHost[w]), M = S?.includes("fs.links") === !0, U = S?.includes("agent.ui.options") === !0, { rows: Z, refresh: F } = o2(n), R = Ut((it) => it.serverInfo?.capabilities?.includes("crew.actions.v1") === !0), { cards: j } = p2(n), { state: V } = t2(n), q = D.useMemo(() => M && h ? { workspaceId: h, hostId: w } : void 0, [M, h, w]), [Y, A] = D.useState(null), [I, tt] = D.useState(null), [lt, rt] = D.useState(!1), [ft, St] = D.useState(!1), [Wt, bt] = D.useState(!1), [cn, un] = D.useState(!1), [Ne, ze] = D.useState(!1), Oe = D.useRef(null);
   Oe.current = Y;
   const [ha, dn] = D.useState(null), Pe = ha ?? g.error, qt = D.useCallback((it) => {
-    dn(it), it === null && B4(b);
-  }, [b]), [zl, fn] = D.useState(null), [qa, wn] = D.useState(0), [Pt, ga] = D.useState(!1), ba = D.useRef(null), _n = D.useRef(null), Te = () => _n.current ? l4(_n.current) : void 0;
+    dn(it), it === null && U4(b);
+  }, [b]), [zl, fn] = D.useState(null), [qa, wn] = D.useState(0), [Pt, ga] = D.useState(!1), ba = D.useRef(null), _n = D.useRef(null), Te = () => _n.current ? i4(_n.current) : void 0;
   ht(() => {
     if (!p) {
       rt(!1);
@@ -17098,9 +17098,9 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
     }
     let it = !1, _t = !1;
     A(null), qt(null), rt(!1), St(!1), bt(!1), ga(!1);
-    const vt = s4(n, a, (Zt) => {
+    const vt = c4(n, a, (Zt) => {
       it || A(Zt);
-    }), Gt = i4(
+    }), Gt = o4(
       n,
       r,
       80,
@@ -17143,12 +17143,12 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
     !Re || K.current === b || (K.current = b, X.current = null, Gn({ type: "agent.ui.draft", requestId: Qt(), sessionId: n, providerId: a }).then((it) => {
       if (it.type !== "agent.ui.drafted" || !it.text) return;
       X.current = it.text;
-      const _t = v4(H.current, it.text);
+      const _t = x4(H.current, it.text);
       _t !== H.current && kn(_t);
     }).catch(() => {
     }));
   }, [Re, b, n, a, kn]);
-  const Yn = L4({ text: y, caret: i, sessionId: n, providerId: a, enabled: p && lt && !!Y }), Tr = !!Y && !Y.running && Y.messages.length > 0, Sn = Y4(h, n, w, Tr), Cr = D.useCallback((it) => new Promise((_t, vt) => {
+  const Yn = Y4({ text: y, caret: i, sessionId: n, providerId: a, enabled: p && lt && !!Y }), Tr = !!Y && !Y.running && Y.messages.length > 0, Sn = V4(h, n, w, Tr), Cr = D.useCallback((it) => new Promise((_t, vt) => {
     if (!Sn || !h) {
       vt(new Error("No turn to compare."));
       return;
@@ -17157,7 +17157,7 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
       !("requestId" in Zt) || Zt.requestId !== Gt || (En(), Zt.type === "git.diff.result" ? _t(Zt.files) : vt(new Error("This change could not be loaded.")));
     });
     Xt.send(Rh({ type: "git.diff", requestId: Gt, workspaceId: h, target: { kind: "compare", base: Sn.beforeRef, ...Sn.afterRef ? { head: Sn.afterRef } : {} }, path: it }, w));
-  }), [Sn, h, w]), Mr = D.useRef(null), Ar = V4({ sessionId: n, providerId: a, available: !!Y?.canLoadOlder, list: s ?? Mr, revision: Y?.revision }), ms = Q4(n, a, c, Y?.revision, !!Y?.transcript);
+  }), [Sn, h, w]), Mr = D.useRef(null), Ar = X4({ sessionId: n, providerId: a, available: !!Y?.canLoadOlder, list: s ?? Mr, revision: Y?.revision }), ms = Z4(n, a, c, Y?.revision, !!Y?.transcript);
   async function Tl(it) {
     if (it.length) {
       if (w !== "local") {
@@ -17167,7 +17167,7 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
       qt(null), C((_t) => _t + it.length);
       for (const _t of it)
         try {
-          const vt = await p2(n, _t);
+          const vt = await g2(n, _t);
           kn(H.current, [...E.current, { ...vt, file: _t }]);
         } catch (vt) {
           qt(vt.message);
@@ -17192,12 +17192,12 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
     const _t = Te();
     if (_t === void 0 || ft || z?.phase === "sending" || !p || T || !H.current.trim() && !E.current.length) return;
     qt(null), fn(null);
-    const vt = await R4(b, {
+    const vt = await B4(b, {
       sessionId: n,
       providerId: a,
       generation: _t,
       baseline: (Gt) => rp(Oe.current, Gt),
-      ...Oe.current?.running ? { delivery: m4(v, it) } : {},
+      ...Oe.current?.running ? { delivery: h4(v, it) } : {},
       ...X.current ? { replaces: X.current } : {}
     });
     (vt.kind === "sent" || vt.kind === "command" || vt.kind === "unconfirmed") && (X.current = null), vt.kind === "command" && fn(vt.command);
@@ -17217,7 +17217,7 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
     if (!(!_t || vt === void 0 || cn || !p)) {
       un(!0), qt(null);
       try {
-        await cp(Gn({ type: "agent.ui.answer", requestId: Qt(), sessionId: n, providerId: a, generation: vt, promptId: _t.id, key: it }), "The CLI did not accept this answer."), H4(b, { id: `${_t.id}:${Date.now()}`, title: _t.title, label: _t.options.find((Gt) => Gt.key === it)?.label ?? it });
+        await cp(Gn({ type: "agent.ui.answer", requestId: Qt(), sessionId: n, providerId: a, generation: vt, promptId: _t.id, key: it }), "The CLI did not accept this answer."), q4(b, { id: `${_t.id}:${Date.now()}`, title: _t.title, label: _t.options.find((Gt) => Gt.key === it)?.label ?? it });
       } catch (Gt) {
         qt(Gt.message);
       } finally {
@@ -17277,7 +17277,7 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
     edit: kn,
     send: jr,
     attach: Tl,
-    restoreUnconfirmed: () => D4(b) ? (qt(null), !0) : !1,
+    restoreUnconfirmed: () => H4(b) ? (qt(null), !0) : !1,
     dismissOutbox: (it) => uc(b, it),
     ranCommand: zl,
     dismissRanCommand: () => fn(null),
@@ -17293,7 +17293,7 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
       refresh: F,
       act: R ? (it, _t, vt, Gt) => {
         const En = Te();
-        return En === void 0 ? Promise.resolve(va) : l2({ sessionId: n, childSessionId: it, action: _t, generation: En, ...vt ? { text: vt } : {} }, Gt);
+        return En === void 0 ? Promise.resolve(va) : i2({ sessionId: n, childSessionId: it, action: _t, generation: En, ...vt ? { text: vt } : {} }, Gt);
       } : void 0
     },
     suggestions: {
@@ -17301,11 +17301,11 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
       sendHere: hs,
       act: (it, _t) => {
         const vt = Te();
-        return vt === void 0 ? Promise.resolve(va) : d2({ sessionId: n, cardId: it, generation: vt, ..._t });
+        return vt === void 0 ? Promise.resolve(va) : m2({ sessionId: n, cardId: it, generation: vt, ..._t });
       }
     },
     // Deliver and discard go under this chat's input lease, like typing in it; the mode needs none.
-    inbound: { state: V, act: (it) => W4({ sessionId: n, ...it, generation: Te() }) },
+    inbound: { state: V, act: (it) => I4({ sessionId: n, ...it, generation: Te() }) },
     lastTurn: Sn,
     loadTurnDiff: Cr,
     older: Ar,
@@ -17313,8 +17313,8 @@ function g2({ sessionId: n, providerId: a, terminalProviderId: r = a, caret: i =
     openSession: (it) => Ut.getState().switchSession(it)
   };
 }
-const b2 = 1500;
-function v2({ text: n, className: a, label: r = "Copy message", testId: i = "copy-message" }) {
+const y2 = 1500;
+function x2({ text: n, className: a, label: r = "Copy message", testId: i = "copy-message" }) {
   const [s, c] = D.useState(!1), f = D.useRef(void 0);
   ht(() => () => window.clearTimeout(f.current), []);
   const u = s ? "Copied" : r;
@@ -17327,7 +17327,7 @@ function v2({ text: n, className: a, label: r = "Copy message", testId: i = "cop
       title: u,
       onClick: () => {
         navigator.clipboard?.writeText(n).then(() => {
-          c(!0), window.clearTimeout(f.current), f.current = window.setTimeout(() => c(!1), b2);
+          c(!0), window.clearTimeout(f.current), f.current = window.setTimeout(() => c(!1), y2);
         }, () => {
         });
       },
@@ -17336,8 +17336,8 @@ function v2({ text: n, className: a, label: r = "Copy message", testId: i = "cop
     }
   );
 }
-const Uh = "flex w-full cursor-pointer flex-col items-start gap-[0.1rem] px-[0.75rem] py-[0.35rem] text-left [border:none] [transition:background_0.1s_ease] hover:bg-surface-0", y2 = `${Uh} bg-surface-0`, x2 = `${Uh} bg-transparent`, qh = "text-[0.82rem] [font-family:var(--font-mono)]", w2 = `${qh} text-accent`, _2 = `${qh} text-fg`, k2 = "text-[0.72rem] text-subtext-0";
-function S2({ items: n, active: a, label: r, optionId: i, onPick: s, onHover: c }) {
+const Uh = "flex w-full cursor-pointer flex-col items-start gap-[0.1rem] px-[0.75rem] py-[0.35rem] text-left [border:none] [transition:background_0.1s_ease] hover:bg-surface-0", w2 = `${Uh} bg-surface-0`, _2 = `${Uh} bg-transparent`, qh = "text-[0.82rem] [font-family:var(--font-mono)]", k2 = `${qh} text-accent`, S2 = `${qh} text-fg`, E2 = "text-[0.72rem] text-subtext-0";
+function N2({ items: n, active: a, label: r, optionId: i, onPick: s, onHover: c }) {
   const f = D.useRef(null);
   return ht(() => {
     f.current?.scrollIntoView({ block: "nearest" });
@@ -17349,14 +17349,14 @@ function S2({ items: n, active: a, label: r, optionId: i, onPick: s, onHover: c 
       type: "button",
       role: "option",
       "aria-selected": p === a,
-      className: p === a ? y2 : x2,
+      className: p === a ? w2 : _2,
       onMouseDown: (v) => {
         v.preventDefault(), s(p);
       },
       onMouseEnter: () => c(p),
       children: [
-        /* @__PURE__ */ B.jsx("span", { className: p === a ? w2 : _2, children: u.label }),
-        u.detail && /* @__PURE__ */ B.jsx("span", { className: k2, children: u.detail })
+        /* @__PURE__ */ B.jsx("span", { className: p === a ? k2 : S2, children: u.label }),
+        u.detail && /* @__PURE__ */ B.jsx("span", { className: E2, children: u.detail })
       ]
     },
     u.key
@@ -17369,30 +17369,30 @@ function S2({ items: n, active: a, label: r, optionId: i, onPick: s, onHover: c 
 //! (`perch.navigation(options)`, `perch.hosts()`, ...), which must return the same object until the data changes.
 //! Menus and dialogs Perch draws itself (session menu, new session menu, confirm, select, folder browser,
 //! instructions, memory) open through `perch.openOverlay(kind, props)`; their callbacks are plain functions.
-const E2 = "1.3.0", Lh = (n) => ct().subscribe?.(n) ?? (() => {
-}), N2 = aw;
-function z2() {
+const z2 = "1.3.0", Lh = (n) => ct().subscribe?.(n) ?? (() => {
+}), T2 = rw;
+function C2() {
   return typeof globalThis.crypto?.randomUUID == "function" ? globalThis.crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (n) => {
     const a = Math.floor(Math.random() * 16);
     return (n === "x" ? a : a & 3 | 8).toString(16);
   });
 }
-const Gh = globalThis.perch?.isMac !== !1, Bc = (n) => xy(n, ct().isMac !== !1), T2 = (n) => _y(n), C2 = ({ className: n, ...a } = {}) => Mt(Sy(a), n), be = Ny, Yh = (n) => zc(n), Xi = zy, M2 = Er, A2 = dh, j2 = (n) => Cc[n].color, O2 = (n, a) => ct().shortcutFor?.(n, a) ?? null, Kh = (n) => ct().shortcutLabel?.(n) ?? null, R2 = (n, a) => {
+const Gh = globalThis.perch?.isMac !== !1, Bc = (n) => xy(n, ct().isMac !== !1), M2 = (n) => _y(n), A2 = ({ className: n, ...a } = {}) => Mt(Sy(a), n), be = Ny, Yh = (n) => zc(n), Xi = zy, j2 = Er, O2 = dh, R2 = (n) => Cc[n].color, D2 = (n, a) => ct().shortcutFor?.(n, a) ?? null, Kh = (n) => ct().shortcutLabel?.(n) ?? null, B2 = (n, a) => {
   const r = Kh(a);
   return r ? `${n} (${r})` : n;
 };
-function D2(n) {
+function H2(n) {
   const a = au(), r = a?.quickchat?.path;
   return r?.startsWith("/") && (n === void 0 || n === a.hostId) ? r : void 0;
 }
-const zr = (n, a) => ct().command(n, a ?? {}) !== !1, B2 = (n, a, r) => ct().startSession?.(n, a, r), H2 = globalThis.perch?.pickFolder ? (n) => ct().pickFolder(n) : null;
+const zr = (n, a) => ct().command(n, a ?? {}) !== !1, U2 = (n, a, r) => ct().startSession?.(n, a, r), q2 = globalThis.perch?.pickFolder ? (n) => ct().pickFolder(n) : null;
 function Lt(n) {
   const a = D.useRef(n);
   return a.current = n, D.useSyncExternalStore(Lh, () => a.current(ct()));
 }
-const au = (n = {}) => Lt((a) => a.navigation({ showTerminals: !!n.showTerminals, sortByAttention: !!n.sortByAttention })), U2 = () => Lt((n) => n.hosts()), q2 = () => Lt((n) => n.sessionFolders());
-function L2() {
-  const n = Lt((a) => a.addProject?.() ?? G2);
+const au = (n = {}) => Lt((a) => a.navigation({ showTerminals: !!n.showTerminals, sortByAttention: !!n.sortByAttention })), L2 = () => Lt((n) => n.hosts()), G2 = () => Lt((n) => n.sessionFolders());
+function Y2() {
+  const n = Lt((a) => a.addProject?.() ?? K2);
   return {
     status: n.status ?? "idle",
     error: n.error,
@@ -17403,20 +17403,20 @@ function L2() {
     clear: () => ct().clearAddProject?.()
   };
 }
-const G2 = Object.freeze({ status: "idle" }), Vh = "perch.lastAgentChoice", Y2 = Object.freeze({ connected: !1, discovery: !1, state: "ready", choices: [] }), K2 = () => {
+const K2 = Object.freeze({ status: "idle" }), Vh = "perch.lastAgentChoice", V2 = Object.freeze({ connected: !1, discovery: !1, state: "ready", choices: [] }), Q2 = () => {
   const n = ct().storage?.getItem(Vh);
   return n === "claude" || n === "codex" ? n : "claude";
-}, V2 = Object.freeze({ items: [] });
-function Q2() {
-  const n = Lt((a) => a.notifications?.() ?? V2);
+}, X2 = Object.freeze({ items: [] });
+function Z2() {
+  const n = Lt((a) => a.notifications?.() ?? X2);
   return D.useMemo(() => ({
     items: n.items ?? [],
     open: (a) => ct().command("notification.open", { id: a }),
     dismiss: (a) => ct().command("notification.dismiss", { id: a })
   }), [n]);
 }
-function X2(n) {
-  const a = Lt((s) => s.agentChoices?.(n) ?? Y2), [r, i] = D.useState(K2);
+function J2(n) {
+  const a = Lt((s) => s.agentChoices?.(n) ?? V2), [r, i] = D.useState(Q2);
   return D.useMemo(() => ({
     connected: !!a.connected,
     discovery: !!a.discovery,
@@ -17430,17 +17430,17 @@ function X2(n) {
     manage: () => ct().command("agents.manage", {})
   }), [a, r]);
 }
-function Z2(n) {
+function $2(n) {
   ht(() => ct().onRequest?.("add-project", n) ?? void 0, [n]);
 }
-function J2(n) {
+function W2(n) {
   const a = n.map((r) => ({ id: r.id, parentSessionId: r.parentId, session: r }));
-  return nw(a).map((r) => ({ session: r.session, nested: Mc(r, a) }));
+  return lw(a).map((r) => ({ session: r.session, nested: Mc(r, a) }));
 }
-function $2({ id: n, plain: a, className: r }) {
+function F2({ id: n, plain: a, className: r }) {
   const i = Lt((v) => v.session(n));
   if (!i) return null;
-  const s = i.state ?? ew(i), c = Cc[s]?.color ?? Cc.unknown.color, f = i.provider, u = f === "claude" || f === "claude-agent-teams" || f === "omp", p = a ? Mt("agent-mark", "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full leading-none", r) : Mt("agent-status-dot", `agent-status-dot--${s}`, "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] bg-panel-bg leading-none", r);
+  const s = i.state ?? aw(i), c = Cc[s]?.color ?? Cc.unknown.color, f = i.provider, u = f === "claude" || f === "claude-agent-teams" || f === "omp", p = a ? Mt("agent-mark", "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full leading-none", r) : Mt("agent-status-dot", `agent-status-dot--${s}`, "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] bg-panel-bg leading-none", r);
   return D.createElement(
     "span",
     { className: p, style: a ? void 0 : { borderColor: c }, "data-provider": f ?? "unknown", title: a ? f ?? "Agent" : `${f ?? "Agent"} · ${s}`, "aria-hidden": "true" },
@@ -17451,8 +17451,8 @@ function Qh({ provider: n, size: a = 14 }) {
   const r = ct().agentIcon?.(n, a) ?? null, i = r?.markup ?? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="currentColor"/></svg>';
   return D.createElement("svg", { width: a, height: a, "aria-hidden": "true", "data-agent-icon": n ?? "unknown", "data-perch-markup": i, ...r && r.tint === !1 ? { "data-perch-image": "true" } : {} });
 }
-const W2 = ({ children: n }) => D.createElement(D.Fragment, null, n);
-function F2(n, a) {
+const I2 = ({ children: n }) => D.createElement(D.Fragment, null, n);
+function P2(n, a) {
   const r = D.useRef(a);
   return r.current = a, ht(() => {
     const i = ct();
@@ -17465,32 +17465,32 @@ function F2(n, a) {
   }, [n]), null;
 }
 const pa = (n) => function(r) {
-  return F2(n, r);
-}, I2 = pa("session-menu"), P2 = pa("new-session-menu"), t_ = pa("confirm");
+  return P2(n, r);
+}, t_ = pa("session-menu"), e_ = pa("new-session-menu"), n_ = pa("confirm");
 let Xh = null;
-const e_ = (n) => {
+const a_ = (n) => {
   Xh = n;
 };
-function n_(n) {
-  return D.createElement(Xh ?? t_, n);
+function l_(n) {
+  return D.createElement(Xh ?? n_, n);
 }
 function Hc({ className: n = Ic, ...a }) {
-  return D.createElement(Dx, { ...a, className: n });
+  return D.createElement(Hx, { ...a, className: n });
 }
 let Uc = null;
-const a_ = (n) => {
+const r_ = (n) => {
   Uc = n;
-}, l_ = pa("folder-browser");
-function r_(n) {
-  return Uc ? D.createElement(Uc, { ...n, browse: (a) => ct().browse(n.hostId, a) }) : D.createElement(l_, n);
+}, i_ = pa("folder-browser");
+function s_(n) {
+  return Uc ? D.createElement(Uc, { ...n, browse: (a) => ct().browse(n.hostId, a) }) : D.createElement(i_, n);
 }
-const i_ = pa("instructions"), s_ = pa("memory"), Zh = Ry, o_ = Xy;
+const o_ = pa("instructions"), c_ = pa("memory"), Zh = Ry, u_ = Xy;
 let lu = null;
-const c_ = (n) => {
+const d_ = (n) => {
   lu = n;
 };
-function u_(n) {
-  if (lu) return D.createElement(f_, n);
+function f_(n) {
+  if (lu) return D.createElement(p_, n);
   const { hostId: a, path: r, className: i } = n, s = D.useRef(null);
   return D.createElement(
     "button",
@@ -17511,7 +17511,7 @@ const qc = "Perch did not answer.";
 function ur(n) {
   return n ? n.type === "worktree.error" ? { error: n.message, dirty: !!n.dirty } : n.error ? { error: String(n.error) } : {} : { error: qc };
 }
-function d_(n, a, r = ct()) {
+function m_(n, a, r = ct()) {
   const i = (s) => {
     for (const c of s ?? []) {
       if (c.path === a) return c;
@@ -17537,13 +17537,13 @@ function Jh(n, a, r, i = ct()) {
   }, p = () => {
     if (!c) {
       if (Date.now() >= s) return u();
-      d_(n, a, i) && (u(), i.startSession?.(n, a, r));
+      m_(n, a, i) && (u(), i.startSession?.(n, a, r));
     }
   }, v = setTimeout(u, up);
   f = i.subscribe?.(p) ?? (() => {
   }), p();
 }
-function f_({ hostId: n, path: a, className: r, worktrees: i, request: s, parentChoices: c, emptyAgent: f, ...u }) {
+function p_({ hostId: n, path: a, className: r, worktrees: i, request: s, parentChoices: c, emptyAgent: f, ...u }) {
   const [p, v] = D.useState(i), b = (U) => !!ct().coreCan?.(U, n), g = au(), y = `${n}:${a}`, k = D.useMemo(() => {
     if (Array.isArray(c)) return c;
     if (!b("workspace.nest")) return [];
@@ -17619,50 +17619,50 @@ function f_({ hostId: n, path: a, className: r, worktrees: i, request: s, parent
     setup: H
   });
 }
-const m_ = (n, a) => {
+const h_ = (n, a) => {
   if (!ct().followPointer?.(n)) return;
   const r = a.items();
   for (const i of r) i.getBoundingClientRect();
   r[0]?.parentElement?.getBoundingClientRect(), gy(n, a);
-}, p_ = () => Lt((n) => n.workspaceTabs());
-function h_({ visual: n, full: a }) {
+}, g_ = () => Lt((n) => n.workspaceTabs());
+function b_({ visual: n, full: a }) {
   const r = a ? `${n.id}#full` : n.id;
   return ht(() => () => ct().engines?.release("chat-visual", r), [r]), D.createElement("div", { "data-perch-engine": "chat-visual", "data-perch-key": r, role: "img", "aria-label": n.title, "data-testid": "chat-visual-image", className: "size-full" });
 }
-let g_ = 0;
+let v_ = 0;
 function dp({ text: n, refs: a = "", outer: r, after: i }) {
-  const s = ct().markdown, c = D.useMemo(() => `chat-markdown-${++g_}`, []);
+  const s = ct().markdown, c = D.useMemo(() => `chat-markdown-${++v_}`, []);
   Ha(() => {
     s?.show(c, (n ?? "") + a);
   }, [c, n, a]), ht(() => () => s?.release(c), [c]);
-  let { top: f, bottom: u } = hx(n);
+  let { top: f, bottom: u } = bx(n);
   return i && (f = Math.max(f, 0.5)), D.createElement("div", { className: r ? "message__markdown min-w-0" : "min-w-0", "data-testid": r ? "chat-markdown" : void 0, "data-perch-engine": "chat-markdown", "data-perch-key": c, style: f || u ? { marginTop: `${f}em`, marginBottom: `${u}em` } : void 0 });
 }
 const hl = /* @__PURE__ */ new Map();
-function b_({ lang: n, source: a }) {
+function y_({ lang: n, source: a }) {
   const r = `${n}:${a}`;
   return Ha(() => (hl.set(r, (hl.get(r) ?? 0) + 1), () => void hl.set(r, (hl.get(r) ?? 1) - 1)), [r]), ht(() => () => {
     hl.get(r) === 0 && (hl.delete(r), ct().engines?.release("chat-diagram", r));
   }, [r]), D.createElement("div", { className: "my-2 min-w-0", "data-perch-engine": "chat-diagram", "data-perch-key": r, role: "img", "aria-label": a.slice(0, 500), "data-testid": "chat-diagram" });
 }
-function v_({ text: n, streaming: a = !1 }) {
-  const r = !!ct().coreCan?.(tx), i = D.useMemo(() => Ex(n, a, r), [n, a, r]);
+function x_({ text: n, streaming: a = !1 }) {
+  const r = !!ct().coreCan?.(tx), i = D.useMemo(() => zx(n, a, r), [n, a, r]);
   if (i.length === 1 && i[0].kind === "markdown") return D.createElement(dp, { text: i[0].text, outer: !0 });
   let s = Fc;
   return D.createElement(
     "div",
     { className: "message__markdown min-w-0", "data-testid": "chat-markdown" },
     i.map((c, f) => {
-      if (c.kind === "diagram") return D.createElement(b_, { key: `diagram-${f}`, lang: c.lang, source: c.source });
+      if (c.kind === "diagram") return D.createElement(y_, { key: `diagram-${f}`, lang: c.lang, source: c.source });
       if (c.kind !== "ui") return D.createElement(dp, { key: `markdown-${f}`, text: c.text, refs: c.refs, after: f > 0 });
       const u = s;
-      return s = yh(c.blocks, u).left, D.createElement(jx, { key: `ui-${f}`, blocks: c.blocks, budget: u });
+      return s = yh(c.blocks, u).left, D.createElement(Rx, { key: `ui-${f}`, blocks: c.blocks, budget: u });
     })
   );
 }
-let y_ = 0;
-function x_({ path: n, content: a }) {
-  const { source: r, truncated: i } = px(a ?? ""), s = ct().markdown, c = D.useMemo(() => `markdown-${++y_}`, []);
+let w_ = 0;
+function __({ path: n, content: a }) {
+  const { source: r, truncated: i } = gx(a ?? ""), s = ct().markdown, c = D.useMemo(() => `markdown-${++w_}`, []);
   return Ha(() => {
     s?.show(c, r);
   }, [c, r]), ht(() => () => s?.release(c), [c]), D.createElement(
@@ -17680,14 +17680,14 @@ function x_({ path: n, content: a }) {
     )
   );
 }
-const w_ = pa("file-menu"), __ = /* @__PURE__ */ new Map(), k_ = ["requestTree", "searchFiles", "openFile", "reloadFile", "requestPreview", "updateDraft", "saveFile", "overwriteFile", "setWrap"];
-function S_(n, a = {}) {
-  const r = Lt((y) => y.workspaceFiles(n)), i = !!a.git, s = r.git?.entries, c = D.useMemo(() => i && s?.length ? ww(s) : __, [s, i]), f = r.trees?.[""]?.state === "ready", { isGit: u, ready: p } = r.git ?? {};
+const k_ = pa("file-menu"), S_ = /* @__PURE__ */ new Map(), E_ = ["requestTree", "searchFiles", "openFile", "reloadFile", "requestPreview", "updateDraft", "saveFile", "overwriteFile", "setWrap"];
+function N_(n, a = {}) {
+  const r = Lt((y) => y.workspaceFiles(n)), i = !!a.git, s = r.git?.entries, c = D.useMemo(() => i && s?.length ? kw(s) : S_, [s, i]), f = r.trees?.[""]?.state === "ready", { isGit: u, ready: p } = r.git ?? {};
   ht(() => {
     i && u && p && f && ct().gitReview?.(n)?.statusState !== "loading" && ct().gitDo("refreshStatus", n).catch(() => {
     });
   }, [i, u, p, f, n]);
-  const v = D.useMemo(() => Object.fromEntries(k_.map((y) => [y, (...k) => (ct().filesDo(y, n, ...k), null)])), [n]), b = Lt((y) => !!y.contextBridgeAvailable?.(n)), g = D.useMemo(() => b ? (y) => {
+  const v = D.useMemo(() => Object.fromEntries(E_.map((y) => [y, (...k) => (ct().filesDo(y, n, ...k), null)])), [n]), b = Lt((y) => !!y.contextBridgeAvailable?.(n)), g = D.useMemo(() => b ? (y) => {
     if (y.kind !== "editor") return ct().askAgent(n, y);
     const k = ct().workspaceFiles(n)?.documents?.[y.path];
     return ct().askAgent(n, { ...y, dirty: k?.content !== k?.savedContent });
@@ -17705,9 +17705,9 @@ function S_(n, a = {}) {
     askAgent: g
   }), [r, c, v, g]);
 }
-const E_ = () => Lt((n) => n.statusLine()), N_ = () => Lt((n) => n.zoom()), z_ = () => Lt((n) => n.paneLook()), T_ = () => Lt((n) => n.keybindings?.() ?? []), C_ = Object.freeze({ usage: Object.freeze([]), updatedAt: 0, spend: null, redeemResult: null });
-function M_(n) {
-  const a = !!n?.keepFresh, r = Lt((s) => s.statusLine?.().connected ?? !1), i = Lt((s) => s.planUsage?.() ?? C_);
+const z_ = () => Lt((n) => n.statusLine()), T_ = () => Lt((n) => n.zoom()), C_ = () => Lt((n) => n.paneLook()), M_ = () => Lt((n) => n.keybindings?.() ?? []), A_ = Object.freeze({ usage: Object.freeze([]), updatedAt: 0, spend: null, redeemResult: null });
+function j_(n) {
+  const a = !!n?.keepFresh, r = Lt((s) => s.statusLine?.().connected ?? !1), i = Lt((s) => s.planUsage?.() ?? A_);
   return ht(() => {
     if (!a || !r) return;
     let s;
@@ -17717,15 +17717,15 @@ function M_(n) {
     return c(), () => clearTimeout(s);
   }, [a, r]), i;
 }
-const A_ = () => ct().command("usage.get", { force: !0 }), j_ = (n) => ct().command("usage.redeemReset", { accountId: n }), O_ = () => zr("app.zoom_reset"), R_ = {
+const O_ = () => ct().command("usage.get", { force: !0 }), R_ = (n) => ct().command("usage.redeemReset", { accountId: n }), D_ = () => zr("app.zoom_reset"), B_ = {
   focused: "bg-[color-mix(in_srgb,var(--text)_10%,var(--panel-bg))] hover:bg-[color-mix(in_srgb,var(--text)_10%,var(--panel-bg))] text-fg font-semibold",
   visible: "bg-transparent text-subtext-0 hover:bg-surface-0 hover:text-fg",
   hidden: "bg-transparent text-subtext-0 hover:bg-surface-0 hover:text-fg"
-}, D_ = (n, a, r) => ct().beginTabDrag?.(n, a, r);
-function B_(n) {
+}, H_ = (n, a, r) => ct().beginTabDrag?.(n, a, r);
+function U_(n) {
   ht(() => ct().onRequest?.("new-tab", n) ?? void 0, [n]);
 }
-const H_ = (n) => zr("browser.open", { workspaceId: n }), U_ = (n, a) => zr("file.open", { workspaceId: n, path: a }), q_ = () => null, L_ = () => null, G_ = pa("new-file"), Y_ = [
+const q_ = (n) => zr("browser.open", { workspaceId: n }), L_ = (n, a) => zr("file.open", { workspaceId: n, path: a }), G_ = () => null, Y_ = () => null, K_ = pa("new-file"), V_ = [
   "refreshStatus",
   "selectAgentSession",
   "loadDiff",
@@ -17743,18 +17743,18 @@ const H_ = (n) => zr("browser.open", { workspaceId: n }), U_ = (n, a) => zr("fil
   "deleteComment",
   "previewBatch",
   "sendBatch"
-], K_ = /* @__PURE__ */ new Set(["discardPreview", "commitPreview", "previewBatch", "sendBatch"]);
-function V_(n) {
+], Q_ = /* @__PURE__ */ new Set(["discardPreview", "commitPreview", "previewBatch", "sendBatch"]);
+function X_(n) {
   const a = {};
-  for (const r of Y_)
+  for (const r of V_)
     a[r] = (...i) => {
       const s = ct().gitDo(r, n, ...i);
-      return K_.has(r) ? s.then((c) => c ?? null, () => null) : (s.catch?.((c) => console.error(`perch: ${r}: ${c?.message ?? c}`)), null);
+      return Q_.has(r) ? s.then((c) => c ?? null, () => null) : (s.catch?.((c) => console.error(`perch: ${r}: ${c?.message ?? c}`)), null);
     };
   return a;
 }
-function Q_(n) {
-  const a = Lt((i) => i.gitReview(n)), r = D.useMemo(() => V_(n), [n]);
+function Z_(n) {
+  const a = Lt((i) => i.gitReview(n)), r = D.useMemo(() => X_(n), [n]);
   return D.useMemo(() => ({
     ready: a.ready,
     workspaceName: a.workspaceName ?? void 0,
@@ -17865,10 +17865,10 @@ function $h(n) {
   }, [f, r]), D.createElement("div", { "data-perch-engine": "diff", "data-perch-key": r, "data-testid": "git-diff", className: n.className ?? "min-h-0 flex-1" });
 }
 $h.splitLayout = !0;
-function X_(n) {
-  return D.createElement(gw, { ...n, perch: ct() });
+function J_(n) {
+  return D.createElement(vw, { ...n, perch: ct() });
 }
-function Z_(n, a) {
+function $_(n, a) {
   const r = n.selection(a);
   if (r) return r;
   const i = n.value(a), s = i.split(`
@@ -17876,7 +17876,7 @@ function Z_(n, a) {
 `) && i.length ? 1 : 0);
   return { text: i, startLine: 1, endLine: Math.max(1, s) };
 }
-function J_({ onGo: n, onClose: a }) {
+function W_({ onGo: n, onClose: a }) {
   const [r, i] = D.useState(""), s = (c) => {
     c?.preventDefault?.();
     const [f, u] = r.split(":").map((p) => Number.parseInt(p, 10));
@@ -17900,7 +17900,7 @@ function J_({ onGo: n, onClose: a }) {
     D.createElement("button", { type: "button", className: Er, onClick: s }, "OK")
   );
 }
-function $_({ value: n, onChange: a, onSave: r, onCaret: i, readOnly: s, wrap: c, label: f, path: u, docKey: p, onAskAgent: v, ref: b }) {
+function F_({ value: n, onChange: a, onSave: r, onCaret: i, readOnly: s, wrap: c, label: f, path: u, docKey: p, onAskAgent: v, ref: b }) {
   const g = ct().editor, y = D.useRef(null);
   y.current = { onChange: a, onSave: r, onCaret: i, onAskAgent: v };
   const [k, , z] = String(p).split("\0"), T = !!g && z !== void 0 && /^\d+$/.test(z), C = Lt((x) => T ? x.workspaceFiles(k)?.carets?.[p] ?? null : null);
@@ -17909,7 +17909,7 @@ function $_({ value: n, onChange: a, onSave: r, onCaret: i, readOnly: s, wrap: c
   }, [C?.line, C?.col]);
   const H = D.useRef(n), [E, X] = D.useState(null), [K, L] = D.useState(!1), $ = () => {
     if (!g || !y.current.onAskAgent) return;
-    const { text: x, startLine: N, endLine: S } = Z_(g, p);
+    const { text: x, startLine: N, endLine: S } = $_(g, p);
     y.current.onAskAgent(x, N, S);
   };
   if (D.useImperativeHandle(b, () => ({
@@ -17943,7 +17943,7 @@ function $_({ value: n, onChange: a, onSave: r, onCaret: i, readOnly: s, wrap: c
   return D.createElement(
     "div",
     { className: "relative flex h-full min-h-0 min-w-0 flex-1 flex-col", "aria-label": f },
-    K && D.createElement(J_, {
+    K && D.createElement(W_, {
       onGo: (x, N) => {
         L(!1), g.goTo(p, x, N), g.focus(p);
       },
@@ -17952,7 +17952,7 @@ function $_({ value: n, onChange: a, onSave: r, onCaret: i, readOnly: s, wrap: c
       }
     }),
     D.createElement("div", { "data-perch-engine": "editor", "data-perch-key": p, className: "min-h-0 min-w-0 flex-1" }),
-    E && D.createElement(Hx, {
+    E && D.createElement(qx, {
       x: E.x,
       y: E.y,
       readOnly: !!s,
@@ -17979,9 +17979,9 @@ function $_({ value: n, onChange: a, onSave: r, onCaret: i, readOnly: s, wrap: c
     })
   );
 }
-const W_ = Object.freeze({ pages: [], shownId: null, tabCount: 0 });
-function F_(n) {
-  const a = Lt((r) => r.browserPages?.(n) ?? W_);
+const I_ = Object.freeze({ pages: [], shownId: null, tabCount: 0 });
+function P_(n) {
+  const a = Lt((r) => r.browserPages?.(n) ?? I_);
   return D.useMemo(() => {
     const r = (i, s) => ct().command(i, { workspaceId: n, ...s });
     return {
@@ -18001,7 +18001,7 @@ function F_(n) {
     };
   }, [a, n]);
 }
-function I_({ pageId: n, active: a }) {
+function tk({ pageId: n, active: a }) {
   const r = `drawer
 ${n}`;
   return ht(() => {
@@ -18013,114 +18013,114 @@ ${n}`;
     style: { display: "flex", flex: "1 1 0%", minHeight: 0, minWidth: 0 }
   });
 }
-const xk = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const _k = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   AgentIcon: Qh,
-  BrowserPage: I_,
-  ChatVisual: h_,
+  BrowserPage: tk,
+  ChatVisual: b_,
   Chevron: eu,
   CloseIcon: My,
-  CodeEditor: $_,
-  ConfirmDialog: n_,
-  CopyButton: v2,
-  DecisionsDialog: o_,
+  CodeEditor: F_,
+  ConfirmDialog: l_,
+  CopyButton: x2,
+  DecisionsDialog: u_,
   Dialog: Zh,
   DiffView: $h,
   EllipsisIcon: Ty,
-  FileAsset: X_,
-  FileEntryMenu: w_,
-  FileIcon: yw,
-  FolderBrowser: r_,
+  FileAsset: J_,
+  FileEntryMenu: k_,
+  FileIcon: ww,
+  FolderBrowser: s_,
   GearIcon: Cy,
-  GitMarker: _w,
+  GitMarker: Sw,
   HostStateDot: Oy,
-  InstructionsDialog: i_,
-  Markdown: v_,
-  MarkdownPreview: x_,
-  MemoryDialog: s_,
-  ModeSwitch: Tw,
-  NewFilePrompt: G_,
-  NewSessionMenu: P2,
-  PageIcon: lw,
+  InstructionsDialog: o_,
+  Markdown: x_,
+  MarkdownPreview: __,
+  MemoryDialog: c_,
+  ModeSwitch: Mw,
+  NewFilePrompt: K_,
+  NewSessionMenu: e_,
+  PageIcon: iw,
   PlusIcon: fh,
-  QrCode: Hw,
+  QrCode: qw,
   Select: Hc,
-  SessionDot: $2,
-  SessionMenu: I2,
-  SettingRow: Gw,
-  SettingsGroup: Uw,
+  SessionDot: F2,
+  SessionMenu: t_,
+  SettingRow: Kw,
+  SettingsGroup: Lw,
   SettingsQuery: wr,
-  SlashPopover: S2,
-  Slot: W2,
-  Submenu: tw,
-  Switch: Yw,
-  TabDragLayer: L_,
-  TabMenu: q_,
-  WorktreeMenu: u_,
-  agentStateColor: j2,
-  anchoredPopoverStyle: N2,
+  SlashPopover: N2,
+  Slot: I2,
+  Submenu: nw,
+  Switch: Vw,
+  TabDragLayer: Y_,
+  TabMenu: G_,
+  WorktreeMenu: f_,
+  agentStateColor: R2,
+  anchoredPopoverStyle: T2,
   assetKind: _h,
-  beginReorderDrag: m_,
-  beginTabDrag: D_,
-  bindHost: Ox,
+  beginReorderDrag: h_,
+  beginTabDrag: H_,
+  bindHost: Dx,
   buttonClass: be,
   cn: Mt,
-  drawConfirmationsInPlace: e_,
-  drawFolderBrowserInPlace: a_,
-  drawWorktreeInPlace: c_,
-  formatPath: Fw,
-  ghostButton: M2,
-  glassClass: $w,
-  iconButton: A2,
+  drawConfirmationsInPlace: a_,
+  drawFolderBrowserInPlace: r_,
+  drawWorktreeInPlace: d_,
+  formatPath: Pw,
+  ghostButton: j2,
+  glassClass: Fw,
+  iconButton: O2,
   isMac: Gh,
   keyLabel: Bc,
   menuDividerClass: Xi,
   menuItemClass: Yh,
   menuPanel: Nr,
-  nestSessions: J2,
-  newId: z2,
-  openBrowserTab: H_,
-  openFileTab: U_,
-  pickFolder: H2,
-  redeemUsageReset: j_,
-  refreshUsage: A_,
-  resetZoom: O_,
-  rowActionClass: C2,
+  nestSessions: W2,
+  newId: C2,
+  openBrowserTab: q_,
+  openFileTab: L_,
+  pickFolder: q2,
+  redeemUsageReset: R_,
+  refreshUsage: O_,
+  resetZoom: D_,
+  rowActionClass: A2,
   runCommand: zr,
-  segmentClass: T2,
-  settingsClass: Vw,
-  shortcutFor: O2,
+  segmentClass: M2,
+  settingsClass: Xw,
+  shortcutFor: D2,
   shortcutLabel: Kh,
   startPaneWhenReady: Jh,
-  startSession: B2,
-  tabStateClass: R_,
-  tapButtonClass: Ww,
-  tip: R2,
-  useAddProject: L2,
-  useAddProjectRequest: Z2,
-  useAgentChoices: X2,
-  useAttachmentPreview: m2,
-  useBrowserPages: F_,
+  startSession: U2,
+  tabStateClass: B_,
+  tapButtonClass: Iw,
+  tip: B2,
+  useAddProject: Y2,
+  useAddProjectRequest: $2,
+  useAgentChoices: J2,
+  useAttachmentPreview: h2,
+  useBrowserPages: P_,
   useDismissOnOutsideClick: wh,
-  useGitReview: Q_,
-  useHome: D2,
+  useGitReview: Z_,
+  useHome: H2,
   useHostSnapshot: Lt,
-  useHosts: U2,
-  useKeybindings: T_,
-  useNativeChat: g2,
+  useHosts: L2,
+  useKeybindings: M_,
+  useNativeChat: v2,
   useNavigation: au,
-  useNewTabRequest: B_,
-  useNotifications: Q2,
-  usePaneLook: z_,
-  usePlanUsage: M_,
-  useResourceState: Jw,
-  useSessionFolders: q2,
-  useSettingsQuery: Kw,
-  useStatusLine: E_,
-  useWorkspaceFiles: S_,
-  useWorkspaceTabs: p_,
-  useZoom: N_,
-  version: E2
+  useNewTabRequest: U_,
+  useNotifications: Z2,
+  usePaneLook: C_,
+  usePlanUsage: j_,
+  useResourceState: Ww,
+  useSessionFolders: G2,
+  useSettingsQuery: Qw,
+  useStatusLine: z_,
+  useWorkspaceFiles: N_,
+  useWorkspaceTabs: g_,
+  useZoom: T_,
+  version: z2
 }, Symbol.toStringTag, { value: "Module" }));
 //! The description as GPUI elements: one gpui-kit builder chain per node, for a mod's `render()`. Every key the
 //! description can carry has exactly one entry in `STYLE` (a key it does not know throws, so a new key cannot be
@@ -18188,7 +18188,7 @@ const ru = {
 };
 for (const n of ["w", "h", "min_w", "min_h", "max_w", "max_h", "top", "right", "bottom", "left", "pt", "pr", "pb", "pl", "mt", "mr", "mb", "ml", "gap_x", "gap_y", "border_t", "border_r", "border_b", "border_l", "rounded_tl", "rounded_tr", "rounded_br", "rounded_bl"])
   ru[n] = (a, r) => a[n](r);
-const wk = Object.keys(ru);
+const kk = Object.keys(ru);
 function fc(n, a) {
   for (const [r, i] of Object.entries(a)) {
     const s = ru[r];
@@ -18205,22 +18205,22 @@ function fp(n, a, r) {
   const i = n.pressed, s = Da(r);
   return i && i.x === s.clientX && i.y === s.clientY ? i.id : a;
 }
-function P_(n, a, r, i) {
+function ek(n, a, r, i) {
   if (n.name) return n.name;
   if (!(a.size || n.hover || n.focus || n.active || n.track_hover && is.has(n.group) || r || i)) return null;
   const s = n.meta?.attrs["data-testid"];
   return s ? `~${n.id}:${s}` : `~${n.id}`;
 }
 const Fh = (n) => (n.children ?? []).some((a) => a.kind === "text" ? String(a.text ?? "").trim() !== "" : Fh(a));
-function tk(n) {
+function nk(n) {
   const a = n.meta?.attrs;
   return a && (a.title || (n.meta.tag === "button" && a["aria-label"] && !Fh(n) ? a["aria-label"] : "") || a["data-overflow-title"]) || "";
 }
 const Ih = (n, a = !1) => (n.children ?? []).some((r) => r.kind === "text" ? !a || /\s/.test(String(r.text ?? "").trim()) : r.kind === "div" && r.style?.flex_direction !== "row" && r.style?.whitespace !== "nowrap" && Ih(r, !0)), Qe = (n) => n.style?.display !== "hidden";
 let is = /* @__PURE__ */ new Set(), bl = null, mp = null, pp = "nearest";
-const _k = 8;
-let ek = 0;
-function nk(n, a, r) {
+const Sk = 8;
+let ak = 0;
+function lk(n, a, r) {
   const i = n.scrolls ?? (n.scroll ? [n.scroll] : []);
   if (!i.length) return null;
   const s = a.areas ??= /* @__PURE__ */ new Map();
@@ -18234,7 +18234,7 @@ function nk(n, a, r) {
     }
     c = { scroll: p, ids: [], seen: 0 }, s.set(r, c);
   }
-  c.seen = ++ek;
+  c.seen = ++ak;
   const f = a.document;
   return f.scrollArea || (f.itemBounds = (u) => {
     for (const p of s.values()) {
@@ -18270,7 +18270,7 @@ function tg(n, a = /* @__PURE__ */ new Set()) {
   return a;
 }
 let vn = null;
-const ak = (n, a, r, i, s, c, f) => `${+a}|${r}|${i.text_size}|${i.line_height}|${i.whitespace}|${i.text_ellipsis}|${+s}|${c ? `${c.group}|${c.color}` : ""}|${+Lc.has(n)}|${+Zi.has(n)}|${+Ji.has(n)}|${f.get(n)?.flex_basis ?? ""}`, lk = 64, gp = /* @__PURE__ */ new WeakMap();
+const rk = (n, a, r, i, s, c, f) => `${+a}|${r}|${i.text_size}|${i.line_height}|${i.whitespace}|${i.text_ellipsis}|${+s}|${c ? `${c.group}|${c.color}` : ""}|${+Lc.has(n)}|${+Zi.has(n)}|${+Ji.has(n)}|${f.get(n)?.flex_basis ?? ""}`, ik = 64, gp = /* @__PURE__ */ new WeakMap();
 function eg(n) {
   let a = gp.get(n);
   if (a === void 0) {
@@ -18286,12 +18286,12 @@ function ng(n) {
   return a === void 0 && (a = n.style.overflow_x === "scroll" || n.style.overflow_y === "scroll" || (n.children ?? []).some((r) => r.kind !== "text" && ng(r)), bp.set(n, a)), a;
 }
 function ag(n, a, r, i) {
-  let s = rk(a.get(n), r.get(n));
+  let s = sk(a.get(n), r.get(n));
   if (n.kind === "text") return s;
   for (const c of n.children ?? []) ag(c, a, r, i) || (s = !1);
   return s && i.add(n), s;
 }
-function rk(n, a) {
+function sk(n, a) {
   if (n === a) return !0;
   if (!n || !a) return !1;
   const r = Object.keys(n);
@@ -18301,16 +18301,16 @@ function rk(n, a) {
 }
 function Yc(n, a, r, i, s = !1, c = !1, f = null, u = {}, p = !1, v = /* @__PURE__ */ new Map(), b = null) {
   if (n.kind === "text") return v.get(n)?.text ?? n.text;
-  const g = vn && !s && !ng(n) && !bl?.has(n.id) && eg(n) <= lk ? ak(n, c, f, u, p, b, v) : null;
+  const g = vn && !s && !ng(n) && !bl?.has(n.id) && eg(n) <= ik ? rk(n, c, f, u, p, b, v) : null;
   if (g !== null && vn.clean.has(n)) {
     const k = vn.from.get(n), z = k?.key === g ? a.reuse(k.id, vn.generation) : null;
     if (z)
       return vn.next.set(n, { id: z.__id, key: g }), z;
   }
-  const y = ik(n, a, r, i, s, c, f, u, p, v, b);
+  const y = ok(n, a, r, i, s, c, f, u, p, v, b);
   return g !== null && vn.next.set(n, { id: y.__id, key: g }), y;
 }
-function ik(n, a, r, i, s, c, f, u, p, v, b) {
+function ok(n, a, r, i, s, c, f, u, p, v, b) {
   const g = Lc.has(n);
   c ||= n.style.opacity === 0 || n.style.visibility === "invisible" || n.style.display === "hidden";
   const y = c && !!n.name;
@@ -18325,7 +18325,7 @@ function ik(n, a, r, i, s, c, f, u, p, v, b) {
     const { group: j, color: V } = b, q = () => a.div().absolute().top(0).left(0).size_full();
     E = E.child(q().group_hover(j, (Y) => Y.invisible()).child(i.icon(`~icon-${n.id}`, n.markup, f))).child(q().invisible().group_hover(j, (Y) => Y.visible()).child(i.icon(`~icon-${n.id}-hover`, n.markup, V)));
   } else n.markup && (E = E.child(i.icon(`~icon-${n.id}`, n.markup, n.kind === "svg" ? f : "")));
-  const X = c ? "" : tk(n), K = P_(n, T, !!C, !!X);
+  const X = c ? "" : nk(n), K = ek(n, T, !!C, !!X);
   if (K && (E = E.id(K)), y && E.unprobed && (E = E.unprobed()), X && (E = E.tooltip(X, !n.meta.attrs.title && X === n.meta.attrs["data-overflow-title"])), n.measure && (E = E.measure(n.measure)), bl?.has(n.id) && !(n.children ?? []).some((j) => bl.has(j.id)) && (bl = null, E = E.reveal_in(mp, pp)), n.name && E.also_named) for (const j of n.also ?? []) E = E.also_named(j);
   E = fc(E, { ...n.style, ...v.get(n) });
   const L = u.whitespace !== "nowrap" && !u.text_ellipsis;
@@ -18336,7 +18336,7 @@ function ik(n, a, r, i, s, c, f, u, p, v, b) {
     const { display: q, ...Y } = V;
     Object.keys(Y).length && (E = E.group_hover(j, (A) => fc(A, Y)));
   }
-  const $ = (n.style.overflow_x === "scroll" || n.style.overflow_y === "scroll") && r.document ? nk(a, r, n.id) : null;
+  const $ = (n.style.overflow_x === "scroll" || n.style.overflow_y === "scroll") && r.document ? lk(a, r, n.id) : null;
   if ($) {
     const { scroll: j } = $, V = r.document.scrollTarget;
     (V ? (n.children ?? []).filter(Qe).findIndex((A) => ig(A, V.id)) : -1) >= 0 && (r.document.scrollTarget = null, bl = new Set(Ph(n, V.id).map((A) => A.id)), mp = j, pp = r.document.scrollBlock), E = E.track_scroll(j), $.ids = (n.children ?? []).filter(Qe).map((A) => A.id);
@@ -18417,7 +18417,7 @@ function ik(n, a, r, i, s, c, f, u, p, v, b) {
         E = E.child(tt);
       });
     } else {
-      !n.value && f && (V = V.text_color(ok(f)));
+      !n.value && f && (V = V.text_color(uk(f)));
       const Y = n.input_type === "password" && n.value ? "•".repeat([...j].length) : j;
       if (n.caret) {
         const A = a.div().w(1).flex_none().bg(f ?? "#ffffff").loop("opacity", { from: 1, to: 0, period: 800, easing: "linear" });
@@ -18436,14 +18436,14 @@ function ik(n, a, r, i, s, c, f, u, p, v, b) {
     const Y = !F && (j.kind === "text" || !j.meta), A = j.kind === "text" ? v.get(j)?.h ?? U : null, I = j.kind === "text" ? v.get(j)?.w : void 0;
     if (Y || A || I !== void 0) {
       let tt = a.div();
-      Y && (tt = tt.id(n.range_name)), Y && !Z && n.style.display === "flex" && (tt = tt[`self_${sk[u.text_align] ?? "start"}`]().max_w("100%")), A && (tt = tt.h(A)), I !== void 0 && (tt = tt.w(I).flex_none().whitespace_nowrap()), q = tt.child(q), F ||= Y;
+      Y && (tt = tt.id(n.range_name)), Y && !Z && n.style.display === "flex" && (tt = tt[`self_${ck[u.text_align] ?? "start"}`]().max_w("100%")), A && (tt = tt.h(A)), I !== void 0 && (tt = tt.w(I).flex_none().whitespace_nowrap()), q = tt.child(q), F ||= Y;
     }
     E = E.child(q);
   }
   return E;
 }
-const sk = { center: "center", right: "end", end: "end" };
-function ok(n) {
+const ck = { center: "center", right: "end", end: "end" };
+function uk(n) {
   const a = String(n);
   if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(a)) return n;
   const r = a.length === 9 ? Number.parseInt(a.slice(7), 16) : 255;
@@ -18461,14 +18461,14 @@ function Ba(n) {
   const a = n.line_height;
   return typeof a == "string" && a.endsWith("px") ? Number.parseFloat(a) : typeof a == "number" && typeof n.text_size == "number" ? a * n.text_size : null;
 }
-function kk(n, a, r, i, s = 0, c = !1) {
+function Ek(n, a, r, i, s = 0, c = !1) {
   const f = [n.root, ...n.overlays];
   is = /* @__PURE__ */ new Set(), Gc = null;
   for (const k of f) tg(k, is);
   const u = /* @__PURE__ */ new Map();
-  i.measure && dk(f, i.measure, u);
-  const p = s > 0 ? hk(f, s, u) : /* @__PURE__ */ new Map();
-  s > 0 && i.measure && ck(f, s, i.measure, p), mk(f, p), fk(f, p);
+  i.measure && mk(f, i.measure, u);
+  const p = s > 0 ? bk(f, s, u) : /* @__PURE__ */ new Map();
+  s > 0 && i.measure && dk(f, s, i.measure, p), hk(f, p), pk(f, p);
   for (const [k, z] of u) p.set(k, { ...p.get(k), ...z });
   const v = a.reuse && a.renderGeneration ? r.retained ??= { built: /* @__PURE__ */ new Map(), overrides: /* @__PURE__ */ new Map(), generation: -1 } : null, b = new Map(p);
   v && n.root && (vn = { from: v.built, generation: v.generation, clean: /* @__PURE__ */ new Set(), next: /* @__PURE__ */ new Map() }, ag(n.root, p, v.overrides, vn.clean));
@@ -18482,7 +18482,7 @@ function kk(n, a, r, i, s = 0, c = !1) {
   for (const k of n.overlays) y = y.child(Yc(k, a, r, i, !0, !1, null, {}, !1, p));
   return y === g ? g : g.child(y);
 }
-function ck(n, a, r, i) {
+function dk(n, a, r, i) {
   (Hi.scale !== a || Hi.measure !== r) && (Hi = { scale: a, measure: r, widths: /* @__PURE__ */ new WeakMap(), fonts: /* @__PURE__ */ new WeakMap(), keys: /* @__PURE__ */ new WeakMap(), visits: /* @__PURE__ */ new WeakMap() });
   const { widths: s, fonts: c, keys: f, visits: u } = Hi, p = [], v = (E, X) => i.set(E, { ...i.get(E), ...X }), b = (E, X) => {
     p.push(E, X), v(E, X);
@@ -18553,8 +18553,8 @@ function ck(n, a, r, i) {
     E && (y(E, {}, !1), H(E));
 }
 let Hi = { scale: 0, measure: null };
-const uk = /(?<= +)(?=[^ ])|(?<=[\p{L}\p{N}]-)(?=[\p{L}\p{N}])/u;
-function dk(n, a, r) {
+const fk = /(?<= +)(?=[^ ])|(?<=[\p{L}\p{N}]-)(?=[\p{L}\p{N}])/u;
+function mk(n, a, r) {
   const i = ["text_size", "font_weight", "font_family", "italic", "line_height"], s = (b) => typeof b == "number" ? b : 0, c = (b, g) => g && ss(g) && !Ie(g) && b.style.position !== "absolute" && !["start", "center", "end"].includes(b.style.self) && !["start", "center", "end"].includes(g.style.items);
   Ui.measure !== a && (Ui = { measure: a, walks: /* @__PURE__ */ new WeakMap() });
   const f = [], u = (b, g) => {
@@ -18583,7 +18583,7 @@ function dk(n, a, r) {
         for (const N of w.text.split(`
 `)) {
           let S = "";
-          for (const M of N.split(uk)) {
+          for (const M of N.split(fk)) {
             if (K(S + M)) {
               S += M;
               continue;
@@ -18606,7 +18606,7 @@ function dk(n, a, r) {
   for (const b of n) p(b, null, NaN, {});
 }
 let Ui = { measure: null };
-function fk(n, a) {
+function pk(n, a) {
   const r = (i, s) => {
     if (!i || i.kind === "text" || !Qe(i)) return;
     const c = i.style, f = c.position === "absolute" ? c.w === void 0 && (c.left === void 0 || c.right === void 0) : s && typeof c.w != "number";
@@ -18619,7 +18619,7 @@ function fk(n, a) {
   };
   for (const i of n) r(i, !1);
 }
-function mk(n, a) {
+function hk(n, a) {
   const r = a.heights ?? /* @__PURE__ */ new Map(), i = (p) => r.get(p), s = (p) => {
     const v = i(p);
     if (Number.isFinite(v)) return v;
@@ -18652,8 +18652,8 @@ function mk(n, a) {
   };
   for (const p of n) u(p, null);
 }
-const pk = ["text_size", "line_height", "whitespace", "text_ellipsis"], dt = (n) => n == null ? 0 : typeof n == "number" ? n : NaN, ss = (n) => n.style.display === "flex" ? n.style.flex_direction === "col" : !0, Ie = (n) => n.style.display === "flex" && (n.style.flex_direction ?? "row") === "row", sn = (n) => n.kind === "text" || Qe(n) && n.style.position !== "absolute";
-function hk(n, a, r = /* @__PURE__ */ new Map()) {
+const gk = ["text_size", "line_height", "whitespace", "text_ellipsis"], dt = (n) => n == null ? 0 : typeof n == "number" ? n : NaN, ss = (n) => n.style.display === "flex" ? n.style.flex_direction === "col" : !0, Ie = (n) => n.style.display === "flex" && (n.style.flex_direction ?? "row") === "row", sn = (n) => n.kind === "text" || Qe(n) && n.style.position !== "absolute";
+function bk(n, a, r = /* @__PURE__ */ new Map()) {
   const i = [...r.values()].map((h) => h.h ?? "").join(",");
   (qi.scale !== a || qi.brokenKey !== i) && (qi = { ...og(a), brokenKey: i });
   const { heights: s, texts: c, textKeys: f, visits: u, places: p } = qi, v = /* @__PURE__ */ new Map(), b = [], g = (h, x) => {
@@ -18673,7 +18673,7 @@ function hk(n, a, r = /* @__PURE__ */ new Map()) {
     const N = `${x.text_size}|${x.line_height}|${x.whitespace}|${x.text_ellipsis}`;
     if (f.get(h) === N && s.has(h)) return s.get(h);
     let S = x;
-    for (const R of pk) h.style[R] !== void 0 && h.style[R] !== S[R] && (S === x && (S = { ...x }), S[R] = h.style[R]);
+    for (const R of gk) h.style[R] !== void 0 && h.style[R] !== S[R] && (S === x && (S = { ...x }), S[R] = h.style[R]);
     f.set(h, N), c.set(h, S);
     const M = h.style, U = (h.children ?? []).filter(sn), Z = U.map((R) => z(R, S));
     let F;
@@ -18782,16 +18782,16 @@ function hk(n, a, r = /* @__PURE__ */ new Map()) {
 }
 const og = (n) => ({ scale: n, heights: /* @__PURE__ */ new WeakMap(), texts: /* @__PURE__ */ new WeakMap(), textKeys: /* @__PURE__ */ new WeakMap(), visits: /* @__PURE__ */ new WeakMap(), places: /* @__PURE__ */ new WeakMap() });
 let qi = og(0);
-const Sk = { sidebar: [{ name: "sidebar-root", selector: "aside.sidebar" }, { name: "sidebar-content", selector: "aside.sidebar > div:first-child" }, { name: "host-switcher", selector: '[data-testid="host-switcher"]' }, { name: "host-chip", selector: '[data-testid="host-switcher"] > div' }, { name: "host-badge", selector: ".sidebar__env-badge" }, { name: "host-name", selector: ".sidebar__env-host" }, { name: "host-meta", selector: '[data-testid="host-switcher"] > div > div:first-child > span:nth-child(3)' }, { name: "host-line", selector: ".sidebar__env-cwd" }, { name: "host-caret", selector: '[data-testid="host-switcher"] > span[aria-hidden="true"]' }, { name: "new-session-button", selector: 'button[data-testid^="new-session-"]', key: { self: !0, attr: "data-testid", strip: "new-session-" } }, { name: "new-session-icon", selector: 'button[data-testid^="new-session-"] > svg' }, { name: "new-session-label", selector: 'button[data-testid^="new-session-"]', textRange: !0 }, { name: "new-session-shortcut", selector: 'button[data-testid^="new-session-"] > span' }, { name: "overview", selector: '[data-testid="workspace-overview"]' }, { name: "overview-header", selector: '[data-testid="workspace-overview"] > div:first-child' }, { name: "overview-title", selector: '[data-testid="workspace-overview"] > div:first-child > div:first-child > span:first-child' }, { name: "needs-you-button", selector: '[data-testid="workspace-needs-you"]' }, { name: "organize-button", selector: '[data-testid="workspace-organize"]' }, { name: "organize-icon", selector: '[data-testid="workspace-organize"] > svg' }, { name: "add-project-button", selector: '[data-testid="workspace-add-project"]' }, { name: "add-project-icon", selector: '[data-testid="workspace-add-project"] > svg' }, { name: "add-project-label", selector: '[data-testid="workspace-add-project"]', textRange: !0 }, { name: "project-list", selector: '[data-testid="project-list"]' }, { name: "project", selector: ".workspace-project", key: { self: !0, attr: "data-testid", strip: "workspace-project-" } }, { name: "project-header", selector: ".workspace-project > div:first-child", key: { closest: ".workspace-project", attr: "data-testid", strip: "workspace-project-" } }, { name: "project-toggle", selector: '[data-testid^="project-toggle-"]', key: { self: !0, attr: "data-testid", strip: "project-toggle-" } }, { name: "project-chevron", selector: '[data-testid^="project-toggle-"] > svg:not([data-testid])', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-folder-icon", selector: '[data-testid="project-folder-icon"]', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-name", selector: '[data-testid^="project-toggle-"] strong', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-branch", selector: '[data-testid^="project-toggle-"] > span.whitespace-nowrap', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-dirty-mark", selector: '[data-testid^="project-toggle-"] > span[title="Uncommitted changes"]', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-rollup", selector: '[data-testid^="project-rollup-"]', key: { self: !0, attr: "data-testid", strip: "project-rollup-" } }, { name: "project-rollup-badge", selector: '[data-testid^="project-rollup-"] > span', key: { closest: '[data-testid^="project-rollup-"]', attr: "data-testid", strip: "project-rollup-" } }, { name: "project-menu-button", selector: '[data-testid^="workspace-project-menu-"]', key: { self: !0, attr: "data-testid", strip: "workspace-project-menu-" } }, { name: "project-add-button", selector: ".workspace-project > div:first-child .worktree-menu__btn", key: { closest: ".workspace-project", attr: "data-testid", strip: "workspace-project-" } }, { name: "project-workspaces", selector: ".workspace-project__workspaces", key: { closest: ".workspace-project", attr: "data-testid", strip: "workspace-project-" } }, { name: "workspace", selector: '[data-testid="workspace-tree-root"] [data-testid^="workspace-entry-"]', key: { self: !0, attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-button", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-icon", selector: '[data-testid="workspace-tree-root"] [data-testid="workspace-checkout-icon"]', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-name", selector: '[data-testid="workspace-tree-root"] strong[title="Double-click to rename"]', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-branch", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button > span.items-baseline > span', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-dirty-mark", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button > span[title="Uncommitted changes"]', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-pinned-label", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button > span.shrink-0:not([title])', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "hidden-worktrees-button", selector: '[data-testid^="workspace-hidden-"]', key: { self: !0, attr: "data-testid", strip: "workspace-hidden-" } }, { name: "session-row", selector: 'div[class~="group/row"]', key: { find: 'button[data-testid^="workspace-session-"]:not([data-testid^="workspace-session-close-"])', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-button", selector: 'button[data-testid^="workspace-session-"]:not([data-testid^="workspace-session-close-"])', key: { self: !0, attr: "data-testid", strip: "workspace-session-" } }, { name: "session-mark", selector: ".agent-mark", key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-mark-icon", selector: ".agent-mark > span > *", key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-title", selector: 'button[data-testid^="workspace-session-"] > span.whitespace-nowrap', key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "status-row-title", selector: "button[data-session] span.truncate:not([data-testid])", key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "status-row-detail", selector: '[data-testid="status-row-detail"]', key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-state-badge", selector: '[data-testid^="session-state-"]', key: { self: !0, attr: "data-testid", strip: "session-state-" } }, { name: "session-menu-button", selector: '[data-testid^="session-menu-button-"]', key: { self: !0, attr: "data-testid", strip: "session-menu-button-" } }, { name: "session-fold-button", selector: '[data-testid^="session-fold-"]', key: { self: !0, attr: "data-testid", strip: "session-fold-" } }, { name: "session-elbow", selector: '[data-testid^="session-elbow-"]', key: { self: !0, attr: "data-testid", strip: "session-elbow-" } }, { name: "session-rollup", selector: '[data-testid^="session-rollup-"]', key: { self: !0, attr: "data-testid", strip: "session-rollup-" } }, { name: "chats", selector: '[data-testid="workspace-chats"]' }, { name: "chats-header", selector: '[data-testid="workspace-chats"] > div:first-child' }, { name: "chats-toggle", selector: '[data-testid="workspace-chats-collapse"]' }, { name: "chats-label", selector: '[data-testid="workspace-chats-collapse"]', textRange: !0 }, { name: "chats-chevron", selector: '[data-testid="workspace-chats-collapse"] > svg' }, { name: "chats-menu-button", selector: '[data-testid="workspace-chats-menu"]' }, { name: "chats-new-button", selector: '[data-testid="workspace-chats-new"]' }, { name: "chats-new-icon", selector: '[data-testid="workspace-chats-new"] > svg' }, { name: "status-view", selector: '[data-testid="workspace-status-view"]' }, { name: "status-section", selector: '[data-testid^="status-section-"]:not([data-testid^="status-section-title-"])', key: { self: !0, attr: "data-testid", strip: "status-section-" } }, { name: "status-heading", selector: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', key: { self: !0, attr: "data-testid" } }, { name: "status-heading-dot", selector: '[data-testid^="status-section-title-"] > span:first-child, [data-testid="status-no-sessions-title"] > span:first-child', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-heading-label", selector: '[data-testid^="status-section-title-"] > span:nth-child(2), [data-testid="status-no-sessions-title"] > span:nth-child(2)', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-heading-count", selector: '[data-testid^="status-section-title-"] > span[aria-label], [data-testid="status-no-sessions-title"] > span[aria-label]', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-heading-note", selector: '[data-testid^="status-section-title-"] > span.truncate, [data-testid="status-no-sessions-title"] > span.truncate', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-project", selector: 'div[data-testid^="status-project-"]', key: { self: !0, attr: "data-testid", strip: "status-project-" } }, { name: "status-project-header", selector: 'div[data-testid^="status-project-"] > div:first-child', key: { closest: 'div[data-testid^="status-project-"]', attr: "data-testid", strip: "status-project-" } }, { name: "status-project-icon", selector: 'div[data-testid^="status-project-"] > div:first-child > svg', key: { closest: 'div[data-testid^="status-project-"]', attr: "data-testid", strip: "status-project-" } }, { name: "status-project-title", selector: '[data-testid="status-project-title"]', key: { closest: 'div[data-testid^="status-project-"]', attr: "data-testid", strip: "status-project-" } }, { name: "status-empty-project", selector: '[data-testid^="status-empty-project-"]', key: { self: !0, attr: "data-testid", strip: "status-empty-project-" } }, { name: "status-empty-project-icon", selector: '[data-testid^="status-empty-project-"] > button:first-child > svg', key: { closest: '[data-testid^="status-empty-project-"]', attr: "data-testid", strip: "status-empty-project-" } }, { name: "status-empty-project-title", selector: '[data-testid^="status-empty-project-"] > button > span.whitespace-nowrap', key: { closest: '[data-testid^="status-empty-project-"]', attr: "data-testid", strip: "status-empty-project-" } }, { name: "settings-bar", selector: "aside.sidebar > div:last-child" }, { name: "settings-gear", selector: '[data-testid="settings-gear"]' }, { name: "settings-gear-icon", selector: '[data-testid="settings-gear"] > svg' }], tabs: [{ name: "tab-strip", selector: '[data-testid="tab-bar"]' }, { name: "tab-slot", selector: "[data-tab-entry]", key: { self: !0, attr: "data-tab-entry" } }, { name: "tab-separator", selector: '[data-testid="tab-separator"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab", selector: "button.tab-bar__tab", key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-icon", selector: 'button.tab-bar__tab > span[aria-hidden="true"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-icon-glyph", selector: 'button.tab-bar__tab > span[aria-hidden="true"] > *', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-label", selector: "button.tab-bar__tab span.truncate", key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-dirty", selector: 'button.tab-bar__tab span[aria-label="unsaved changes"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-stack-count", selector: '[data-testid^="tab-stack-count-"]', key: { self: !0, attr: "data-testid", strip: "tab-stack-count-" } }, { name: "tab-close", selector: '[data-tab-entry] > button[aria-label^="Close"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-close-glyph", selector: '[data-tab-entry] > button[aria-label^="Close"] > svg', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-new", selector: '[data-testid="tab-new"]' }, { name: "tab-new-glyph", selector: '[data-testid="tab-new"] > svg' }], status: [{ name: "status-bar", selector: "footer.status-bar" }, { name: "status-location", selector: ".status-bar__location" }, { name: "status-dot", selector: ".status-bar__location > span:first-child" }, { name: "status-host", selector: '[data-testid="status-host"]' }, { name: "status-cwd", selector: ".status-item--cwd" }, { name: "status-branch", selector: ".status-bar__branch" }, { name: "status-branch-icon", selector: ".status-bar__branch > svg" }, { name: "status-branch-name", selector: ".status-bar__branch > span" }, { name: "status-details", selector: ".status-bar__details" }, { name: "zoom-indicator", selector: '[data-testid="zoom-indicator"]' }, { name: "status-detail", selector: ".status-bar__details > span" }, { name: "status-usage", selector: ".status-bar__usage" }, { name: "usage-summary", selector: '[data-testid="usage-summary"]' }, { name: "usage-unavailable", selector: '[data-testid="usage-summary"] > span:only-child' }, { name: "usage-account", selector: '[data-testid="usage-summary"] > span.flex' }, { name: "usage-account-name", selector: '[data-testid="usage-summary"] > span.flex > span:first-child' }, { name: "usage-window", selector: '[data-testid="usage-summary"] > span.flex > span:not(:first-child)' }, { name: "status-connection", selector: '[data-testid="status-connection"]' }, { name: "status-connection-glyph", selector: '[data-testid="status-connection"] > svg' }], navigator: [{ name: "navigator-scrim", selector: "body > div.fixed.inset-0" }, { name: "navigator-panel", selector: '[data-testid="navigator"]' }, { name: "navigator-input", selector: '[data-testid="navigator-input"]' }, { name: "navigator-chips", selector: '[data-testid="navigator"] > div:nth-child(2)' }, { name: "navigator-chip", selector: '[data-testid^="navigator-filter-"]', key: { self: !0, attr: "data-testid", strip: "navigator-filter-" } }, { name: "navigator-list", selector: '[data-testid="navigator"] > div:nth-child(3)' }, { name: "navigator-notice", selector: '[data-testid="navigator"] > div:nth-child(3) > p[role]' }, { name: "navigator-empty", selector: '[data-testid="navigator"] div.text-center' }, { name: "navigator-command", selector: '[data-testid^="navigator-command-"]', key: { self: !0, attr: "data-testid", strip: "navigator-command-" } }, { name: "navigator-command-title", selector: '[data-testid^="navigator-command-"] > span:first-child', key: { closest: '[data-testid^="navigator-command-"]', attr: "data-testid", strip: "navigator-command-" } }, { name: "navigator-command-detail", selector: '[data-testid^="navigator-command-"] > span:last-child', key: { closest: '[data-testid^="navigator-command-"]', attr: "data-testid", strip: "navigator-command-" } }, { name: "navigator-row", selector: '[data-testid^="navigator-row-"]', key: { self: !0, attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-row-dot", selector: '[data-testid^="navigator-row-"] > :first-child', key: { closest: '[data-testid^="navigator-row-"]', attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-row-title", selector: '[data-testid^="navigator-row-"] > span:nth-child(2)', key: { closest: '[data-testid^="navigator-row-"]', attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-row-detail", selector: '[data-testid^="navigator-row-"] > span:last-child', key: { closest: '[data-testid^="navigator-row-"]', attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-note", selector: '[data-testid="navigator"] > p:last-child' }], "pane-menu": [{ name: "pane-menu", selector: '[data-testid="pane-context-menu"]' }, { name: "pane-menu-item", selector: '[data-testid="pane-context-menu"] > button', key: { self: !0, attr: "data-testid", strip: "pane-menu-" } }, { name: "pane-menu-divider", selector: '[data-testid="pane-context-menu"] > div.h-px' }, { name: "pane-menu-rename-row", selector: '[data-testid="pane-context-menu"] > div.flex' }, { name: "pane-menu-rename-input", selector: '[data-testid="pane-menu-rename-input"]' }, { name: "pane-menu-rename-confirm", selector: '[data-testid="pane-menu-rename-confirm"]' }], confirm: [{ name: "confirm-scrim", selector: "body > div.fixed.inset-0" }, { name: "confirm-panel", selector: '[data-testid="confirm-dialog"]' }, { name: "confirm-message", selector: ".confirm-dialog__message" }, { name: "confirm-extra", selector: '[data-testid="confirm-dialog"] > :not(.confirm-dialog__message):not(div.flex)' }, { name: "confirm-buttons", selector: '[data-testid="confirm-dialog"] > div.flex' }, { name: "close-guard-stop-sub-sessions", selector: '[data-testid="close-guard-stop-sub-sessions"]' }, { name: "confirm-cancel", selector: '[data-testid="confirm-cancel"]' }, { name: "confirm-accept", selector: '[data-testid="confirm-accept"]' }], dialog: [{ name: "dialog-scrim", selector: "body > div.fixed.inset-0" }, { name: "dialog-panel", selector: '[data-testid="file-name-dialog"]' }, { name: "dialog-title", selector: '[data-testid="file-name-dialog"] > h2' }, { name: "dialog-input", selector: '[data-testid="file-name-input"]' }, { name: "dialog-hint", selector: '[data-testid="file-name-dialog"] > p:not([role])' }, { name: "dialog-error", selector: '[data-testid="file-name-dialog"] > p[role="alert"]' }, { name: "dialog-buttons", selector: '[data-testid="file-name-dialog"] > div.flex' }, { name: "dialog-cancel", selector: '[data-testid="file-name-dialog"] > div.flex > button:first-child' }, { name: "dialog-confirm", selector: '[data-testid="file-name-confirm"]' }], toast: [{ name: "toast-stack", selector: '[data-testid="toast"]' }, { name: "toast-card", selector: '[data-testid="toast"] .animate-toast-in' }, { name: "toast-open", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"])' }, { name: "toast-mark", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"]) > :first-child' }, { name: "toast-heading", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"]) > span.min-w-0 > span:first-child' }, { name: "toast-detail", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"]) > span.min-w-0 > span:nth-child(2)' }, { name: "toast-dismiss", selector: '[data-testid^="toast-dismiss-"]' }, { name: "toast-dismiss-glyph", selector: '[data-testid^="toast-dismiss-"] > svg' }], "pane-header": [{ name: "pane-header", selector: '[data-testid^="pane-header-"]', key: { self: !0, attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-icon", selector: '[data-testid^="pane-header-"] > span.shrink-0:not([data-testid])', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-icon-glyph", selector: '[data-testid^="pane-header-"] > span.shrink-0:not([data-testid]) > *', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-name", selector: '[data-testid^="pane-header-"] > span.truncate', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-state", selector: '[data-testid^="pane-header-"] > span.flex[title]', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-state-dot", selector: '[data-testid^="pane-header-"] > span.flex[title] > span.rounded-full', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-state-word", selector: '[data-testid^="pane-header-"] > span.flex[title] > span.truncate', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-controls", selector: '[data-testid^="tile-controls-"]', key: { self: !0, attr: "data-testid", strip: "tile-controls-" } }, { name: "pane-expand", selector: '[data-testid^="tile-expand-"]', key: { self: !0, attr: "data-testid", strip: "tile-expand-" } }, { name: "pane-expand-glyph", selector: '[data-testid^="tile-expand-"] > svg', key: { closest: '[data-testid^="tile-expand-"]', attr: "data-testid", strip: "tile-expand-" } }, { name: "pane-close", selector: '[data-testid^="tile-close-"]', key: { self: !0, attr: "data-testid", strip: "tile-close-" } }, { name: "pane-close-glyph", selector: '[data-testid^="tile-close-"] > svg', key: { closest: '[data-testid^="tile-close-"]', attr: "data-testid", strip: "tile-close-" } }, { name: "pane-corner", selector: "div.pointer-events-auto.absolute" }], "new-session": [{ name: "launcher", selector: ".new-session-popover" }, { name: "launcher-filter", selector: '[data-testid="new-tab-filter"]' }, { name: "launcher-list", selector: "#new-tab-launcher-list" }, { name: "launcher-option", selector: '[role="option"]', key: { self: !0, attr: "data-testid" } }, { name: "launcher-option-icon", selector: '[role="option"] > :first-child:not(span.flex-1):not(kbd)', key: { closest: '[role="option"]', attr: "data-testid" } }, { name: "launcher-option-label", selector: '[role="option"] > span.flex-1', key: { closest: '[role="option"]', attr: "data-testid" } }, { name: "launcher-option-key", selector: '[role="option"] > kbd', key: { closest: '[role="option"]', attr: "data-testid" } }, { name: "launcher-note", selector: ".new-session-popover p[role]" }, { name: "agent-select", selector: '[data-testid="new-session-popover-agent"]' }, { name: "agent-manage", selector: ".new-session-popover > div:first-child > button:not([data-testid])" }, { name: "project-option", selector: '[data-testid^="project-option-"]', key: { self: !0, attr: "data-testid", strip: "project-option-" } }, { name: "project-option-name", selector: '[data-testid^="project-option-"]', key: { closest: '[data-testid^="project-option-"]', attr: "data-testid", strip: "project-option-" }, textRange: !0 }, { name: "project-option-path", selector: '[data-testid^="project-option-"] > span', key: { closest: '[data-testid^="project-option-"]', attr: "data-testid", strip: "project-option-" } }], "tab-menu": [{ name: "tab-menu", selector: '[data-testid="tab-split-menu"]' }, { name: "tab-menu-item", selector: '[data-testid="tab-split-menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-show-beside", selector: '[data-testid="tab-menu-show-beside"]' }, { name: "tab-menu-beside-list", selector: '[data-testid="tab-split-menu"] [role="menu"]' }, { name: "tab-menu-beside-item", selector: '[data-testid="tab-split-menu"] [role="menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-item-label", selector: '[data-testid="tab-split-menu"] [role="menu"] > button > span.block', key: { closest: '[data-testid="tab-split-menu"] [role="menu"] > button', attr: "data-testid" } }, { name: "tab-menu-empty", selector: '[data-testid="tab-menu-empty"]' }, { name: "tab-menu-divider", selector: '[data-testid="tab-split-menu"] > div.h-px' }, { name: "tab-menu-rename-form", selector: '[data-testid="tab-split-menu"] > form' }, { name: "tab-menu-rename-input", selector: '[data-testid="tab-menu-rename-input"]' }, { name: "tab-menu-rename-save", selector: '[data-testid="tab-split-menu"] > form > button' }], select: [{ name: "select-field", selector: '[data-testid="select-demo"]' }, { name: "select-field-label", selector: '[data-testid="select-demo"] > span.truncate' }, { name: "select-chevron", selector: '[data-testid="select-demo"] > svg' }, { name: "select-list", selector: '[role="listbox"]' }, { name: "select-option", selector: '[role="listbox"] > [role="option"]', key: { self: !0, attr: "data-value" } }, { name: "select-option-label", selector: '[role="listbox"] > [role="option"] > span.truncate', key: { closest: '[role="option"]', attr: "data-value" } }, { name: "select-option-check", selector: '[role="listbox"] > [role="option"] > span[aria-hidden]', key: { closest: '[role="option"]', attr: "data-value" } }], "keybind-help": [{ name: "keybind-help-scrim", selector: "body > div.fixed.inset-0" }, { name: "keybind-help-panel", selector: '[data-testid="keybind-help"]' }, { name: "keybind-help-header", selector: '[data-testid="keybind-help"] > div:first-child' }, { name: "keybind-help-title", selector: '[data-testid="keybind-help"] h2' }, { name: "keybind-help-close", selector: '[aria-label="Close keybind help"]' }, { name: "keybind-help-close-glyph", selector: '[aria-label="Close keybind help"] > svg' }, { name: "keybind-help-search", selector: '[data-testid="keybind-help-search"]' }, { name: "keybind-help-list", selector: '[data-testid="keybind-help"] > div:last-child' }, { name: "keybind-help-empty", selector: '[data-testid="keybind-help"] div.text-center' }, { name: "keybind-help-group", selector: '[data-testid="keybind-help"] section' }, { name: "keybind-help-group-title", selector: '[data-testid="keybind-help"] section > h3' }, { name: "keybind-help-row", selector: '[data-testid="keybind-help"] li' }, { name: "keybind-help-keys", selector: '[data-testid="keybind-help"] li > kbd' }, { name: "keybind-help-description", selector: '[data-testid="keybind-help"] li > span' }], launcher: [{ name: "launcher-scrim", selector: "body > div.fixed.inset-0" }, { name: "launcher-panel", selector: '[data-testid="new-session-dialog"]' }, { name: "launcher-title", selector: '[data-testid="new-session-dialog"] > p' }, { name: "launcher-filter", selector: '[data-testid="new-session-filter"]' }, { name: "launcher-list", selector: "#new-session-list" }, { name: "launcher-row", selector: '[data-testid^="new-session-row-"]', key: { self: !0, attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-icon", selector: '[data-testid^="new-session-row-"] > :first-child:not(span):not(kbd)', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-label", selector: '[data-testid^="new-session-row-"] > span.shrink-0', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-detail", selector: '[data-testid^="new-session-row-"] > span.ml-auto', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-key", selector: '[data-testid^="new-session-row-"] > kbd', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-note", selector: "#new-session-list > p" }], "session-menu": [{ name: "tab-menu", selector: '[data-testid="tab-split-menu"]' }, { name: "tab-menu-item", selector: '[data-testid="tab-split-menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-show-beside", selector: '[data-testid="tab-menu-show-beside"]' }, { name: "tab-menu-beside-list", selector: '[data-testid="tab-split-menu"] [role="menu"]' }, { name: "tab-menu-beside-item", selector: '[data-testid="tab-split-menu"] [role="menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-item-label", selector: '[data-testid="tab-split-menu"] [role="menu"] > button > span.block', key: { closest: '[data-testid="tab-split-menu"] [role="menu"] > button', attr: "data-testid" } }, { name: "tab-menu-empty", selector: '[data-testid="tab-menu-empty"]' }, { name: "tab-menu-divider", selector: '[data-testid="tab-split-menu"] > div.h-px' }], "tab-drag": [{ name: "tab-drag-layer", selector: '[data-testid="tab-drag-layer"]' }, { name: "tab-drag-pane", selector: '[data-testid="tab-drag-layer"] > div.bg-surface-1\\/30' }, { name: "tab-drop-zone", selector: '[data-testid="tab-drop-zone"]', key: { self: !0, attr: "data-zone" } }, { name: "tab-drop-label", selector: '[data-testid="tab-drop-zone"] > span' }, { name: "tab-drag-ghost", selector: '[data-testid="tab-drag-ghost"]' }], start: [{ name: "start-panel", selector: '[data-testid="no-session-panel"], [data-testid="cli-start-panel"]' }, { name: "start-column", selector: '[data-testid$="-panel"] > div' }, { name: "start-logo", selector: '[data-testid="no-session-panel"] img' }, { name: "start-name", selector: '[data-testid$="-panel"] h1, [data-testid="no-session-panel"] h1, [data-testid="no-session-panel"] h2' }, { name: "start-hint", selector: '[data-testid$="-panel"] p' }, { name: "start-target", selector: '[data-testid="workspace-start-target"], [data-testid="cli-start-target"]' }, { name: "start-action", selector: '[data-testid="home-add-project"], [data-testid="no-session-create"], [data-testid^="workspace-start-"]:not([data-testid="workspace-start-target"]), [data-testid^="cli-start-agent-"]', key: { self: !0, attr: "data-testid" } }, { name: "start-status", selector: '[role="status"], [role="alert"]' }, { name: "start-status-action", selector: '[role="status"] > button, [role="alert"] > button' }, { name: "start-link", selector: '[data-testid$="-panel"] button.text-subtext-0' }, { name: "start-shortcut-row", selector: '[data-testid="no-session-panel"] dl > div' }, { name: "start-shortcut-label", selector: '[data-testid="no-session-panel"] dl dt' }, { name: "start-shortcut-key", selector: '[data-testid="no-session-panel"] dl kbd' }], "folder-browser": [{ name: "folder-browser", selector: '[data-testid="dir-browser"]' }, { name: "folder-browser-mode-toggle", selector: '[data-testid="dir-browser-mode-toggle"]' }, { name: "folder-browser-up", selector: '[data-testid="dir-browser-up"]' }, { name: "folder-browser-crumbs", selector: '[data-testid="dir-browser"] span.min-w-0.flex-1' }, { name: "folder-browser-crumb", selector: '[data-testid="dir-browser"] span.min-w-0.flex-1 button' }, { name: "folder-browser-filter", selector: '[data-testid="dir-browser-filter"]' }, { name: "folder-browser-list", selector: '[data-testid="dir-browser"] div.overflow-y-auto' }, { name: "folder-browser-entry", selector: '[data-testid^="dir-browser-entry-"]', key: { self: !0, attr: "data-testid", strip: "dir-browser-entry-" } }, { name: "folder-browser-entry-name", selector: '[data-testid^="dir-browser-entry-"] > span:first-child', key: { closest: '[data-testid^="dir-browser-entry-"]', attr: "data-testid", strip: "dir-browser-entry-" } }, { name: "folder-browser-git", selector: '[data-testid^="dir-browser-entry-"] > span:last-child:not(:first-child)', key: { closest: '[data-testid^="dir-browser-entry-"]', attr: "data-testid", strip: "dir-browser-entry-" } }, { name: "folder-browser-note", selector: '[data-testid="dir-browser"] div.overflow-y-auto > div' }, { name: "folder-browser-use", selector: '[data-testid="dir-browser-use"]' }, { name: "folder-browser-path-input", selector: '[data-testid="project-path-input"]' }], instructions: [{ name: "instructions-scrim", selector: "body > div.fixed.inset-0" }, { name: "instructions-panel", selector: '[data-testid="instructions-dialog"]' }, { name: "instructions-title", selector: '[data-testid="instructions-dialog"] > h2' }, { name: "instructions-intro", selector: '[data-testid="instructions-dialog"] > p' }, { name: "instructions-label", selector: '[data-testid="instructions-dialog"] > label > span:first-child' }, { name: "instructions-count", selector: '[data-testid="instructions-count"]' }, { name: "instructions-text", selector: '[data-testid="instructions-text"]' }, { name: "instructions-folders", selector: '[data-testid="instructions-folders"]' }, { name: "instructions-error", selector: '[data-testid="instructions-error"]' }, { name: "instructions-cancel", selector: '[data-testid="instructions-dialog"] > div.flex.justify-end > button:first-child' }, { name: "instructions-save", selector: '[data-testid="instructions-save"]' }], memory: [{ name: "memory-scrim", selector: "body > div.fixed.inset-0", key: { self: !0, attr: "data-testid" } }, { name: "memory-panel", selector: '[data-testid="memory-dialog"]' }, { name: "memory-title", selector: '[data-testid="memory-dialog"] > h2' }, { name: "memory-intro", selector: '[data-testid="memory-dialog"] > p' }, { name: "memory-caps", selector: '[data-testid="memory-caps"]' }, { name: "memory-new", selector: '[data-testid="memory-new"]' }, { name: "memory-enabled", selector: '[data-testid="memory-enabled"]' }, { name: "memory-enabled-label", selector: '[data-testid="memory-dialog"] > label.flex > span' }, { name: "memory-note", selector: '[data-testid="memory-dialog"] > span.text-subtext-0' }, { name: "memory-row", selector: '[data-testid^="memory-row-"]', key: { self: !0, attr: "data-testid", strip: "memory-row-" } }, { name: "memory-open", selector: '[data-testid^="memory-open-"]', key: { self: !0, attr: "data-testid", strip: "memory-open-" } }, { name: "memory-file-title", selector: '[data-testid^="memory-row-"] button > span:first-child', key: { closest: '[data-testid^="memory-row-"]', attr: "data-testid", strip: "memory-row-" } }, { name: "memory-file-summary", selector: '[data-testid^="memory-row-"] button > span.truncate', key: { closest: '[data-testid^="memory-row-"]', attr: "data-testid", strip: "memory-row-" } }, { name: "memory-file-meta", selector: '[data-testid^="memory-row-"] button > span:last-child', key: { closest: '[data-testid^="memory-row-"]', attr: "data-testid", strip: "memory-row-" } }, { name: "memory-delete", selector: '[data-testid^="memory-delete-"]', key: { self: !0, attr: "data-testid", strip: "memory-delete-" } }, { name: "memory-error", selector: '[data-testid="memory-error"]' }, { name: "memory-close", selector: '[data-testid="memory-dialog"] > div.flex.justify-end > button' }, { name: "memory-file-name", selector: '[data-testid="memory-file-name"]' }, { name: "memory-name", selector: '[data-testid="memory-name"]' }, { name: "memory-count", selector: '[data-testid="memory-count"]' }, { name: "memory-text", selector: '[data-testid="memory-text"]' }, { name: "memory-conflict", selector: '[data-testid="memory-conflict"]' }, { name: "memory-reload", selector: '[data-testid="memory-reload"]' }, { name: "memory-back", selector: '[data-testid="memory-back"]' }, { name: "memory-save", selector: '[data-testid="memory-save"]' }, { name: "memory-confirm", selector: '[data-testid="confirm-dialog"]' }, { name: "memory-confirm-message", selector: ".confirm-dialog__message" }], storage: [{ name: "storage-scrim", selector: "body > div.fixed.inset-0", key: { self: !0, attr: "data-testid" } }, { name: "storage-panel", selector: '[data-testid="storage-dialog"]' }, { name: "storage-title", selector: '[data-testid="storage-dialog"] > h2' }, { name: "storage-intro", selector: '[data-testid="storage-dialog"] > p' }, { name: "storage-summary", selector: '[data-testid="storage-summary"] > span' }, { name: "storage-scan", selector: '[data-testid="storage-scan"]' }, { name: "storage-cancel", selector: '[data-testid="storage-cancel"]' }, { name: "storage-list", selector: '[data-testid="storage-list"]' }, { name: "storage-group", selector: '[data-testid^="storage-group-toggle-"]', key: { self: !0, attr: "data-testid", strip: "storage-group-toggle-" } }, { name: "storage-group-tick", selector: '[data-testid^="storage-group-tick-"]', key: { self: !0, attr: "data-testid", strip: "storage-group-tick-" } }, { name: "storage-row", selector: '[data-testid^="storage-row-"]', key: { self: !0, attr: "data-testid", strip: "storage-row-" } }, { name: "storage-tick", selector: '[data-testid^="storage-tick-"]', key: { self: !0, attr: "data-testid", strip: "storage-tick-" } }, { name: "storage-row-label", selector: '[data-testid^="storage-row-"] > span > span:first-child > span:first-child', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-row-size", selector: '[data-testid^="storage-row-"] > span > span:first-child > span:last-child', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-row-path", selector: '[data-testid^="storage-row-"] > span > span:nth-child(2) > span:first-child', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-lock", selector: '[data-testid^="storage-lock-"]', key: { self: !0, attr: "data-testid", strip: "storage-lock-" } }, { name: "storage-warning", selector: '[data-testid^="storage-warning-"]', key: { self: !0, attr: "data-testid", strip: "storage-warning-" } }, { name: "storage-row-error", selector: '[data-testid^="storage-row-"] [role="alert"]', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-freed", selector: '[data-testid="storage-freed"]' }, { name: "storage-not-scanned", selector: '[data-testid="storage-not-scanned"]' }, { name: "storage-permissions", selector: '[data-testid="storage-permissions"]' }, { name: "storage-close", selector: '[data-testid="storage-dialog"] > div.flex.justify-end > button:first-child' }, { name: "storage-delete", selector: '[data-testid="storage-delete"]' }, { name: "storage-confirm", selector: '[data-testid="confirm-dialog"]' }, { name: "storage-confirm-message", selector: ".confirm-dialog__message" }, { name: "storage-confirm-paths", selector: '[data-testid="storage-confirm-paths"]' }, { name: "storage-confirm-warning", selector: '[data-testid^="storage-confirm-warning-"]', key: { self: !0, attr: "data-testid", strip: "storage-confirm-warning-" } }], worktree: [{ name: "worktree-plus", selector: '[data-testid^="worktree-menu-"]' }, { name: "worktree-popover", selector: '[role="dialog"][aria-label="Git worktrees"]' }, { name: "worktree-heading", selector: '[role="dialog"][aria-label="Git worktrees"] > div:first-child > span:first-child' }, { name: "worktree-project", selector: '[role="dialog"][aria-label="Git worktrees"] > div:first-child > span:last-child' }, { name: "worktree-list", selector: '[role="dialog"][aria-label="Git worktrees"] > div.overflow-y-auto' }, { name: "worktree-note", selector: '[role="dialog"][aria-label="Git worktrees"] > div.overflow-y-auto > div:not(.worktree-menu__entry)' }, { name: "worktree-entry", selector: '[data-testid^="worktree-entry-"]', key: { self: !0, attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-entry-branch", selector: ".worktree-menu__entry-branch", key: { closest: '[data-testid^="worktree-entry-"]', attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-badge", selector: '[data-testid^="worktree-entry-"] .worktree-menu__entry-branch > span', key: { closest: '[data-testid^="worktree-entry-"]', attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-entry-path", selector: ".worktree-menu__entry-path", key: { closest: '[data-testid^="worktree-entry-"]', attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-open", selector: '[data-testid^="worktree-open-"]', key: { self: !0, attr: "data-testid", strip: "worktree-open-" } }, { name: "worktree-remove", selector: '[data-testid^="worktree-remove-"]', key: { self: !0, attr: "data-testid", strip: "worktree-remove-" } }, { name: "worktree-error", selector: '[data-testid="worktree-error"]' }, { name: "worktree-new", selector: '[data-testid="worktree-new"]' }, { name: "worktree-name-input", selector: '[data-testid="worktree-name-input"]' }, { name: "worktree-start-input", selector: '[data-testid="worktree-start-input"]' }, { name: "worktree-branch-input", selector: '[data-testid="worktree-branch-input"]' }, { name: "worktree-parent-select", selector: '[data-testid="worktree-parent-select"]' }, { name: "worktree-new-branch", selector: '[data-testid="worktree-new-branch"]' }, { name: "worktree-path-input", selector: '[data-testid="worktree-path-input"]' }, { name: "worktree-agent-select", selector: '[data-testid="worktree-agent-select"]' }, { name: "worktree-create-cancel", selector: '[data-testid="worktree-create-cancel"]' }, { name: "worktree-create-submit", selector: '[data-testid="worktree-create-submit"]' }, { name: "worktree-setup-edit", selector: '[data-testid="worktree-setup-edit"]' }, { name: "worktree-run-setup", selector: '[data-testid="worktree-run-setup"]' }, { name: "worktree-setup-command", selector: '[data-testid="worktree-setup-command"]' }, { name: "worktree-setup-folder", selector: '[data-testid="worktree-setup-folder"]' }, { name: "worktree-setup-input", selector: '[data-testid="worktree-setup-input"]' }, { name: "worktree-setup-agents", selector: '[data-testid="worktree-setup-agents"]' }, { name: "worktree-setup-cancel", selector: '[data-testid="worktree-setup-cancel"]' }, { name: "worktree-setup-save", selector: '[data-testid="worktree-setup-save"]' }, { name: "worktree-confirm", selector: '[data-testid="confirm-dialog"]' }, { name: "worktree-confirm-message", selector: ".confirm-dialog__message" }, { name: "worktree-confirm-accept", selector: '[data-testid="confirm-accept"]' }, { name: "worktree-confirm-cancel", selector: '[data-testid="confirm-cancel"]' }], "terminal-search": [{ name: "terminal-frame", selector: '[data-testid="persistent-agent-terminal"]' }, { name: "term-search", selector: '[data-testid="term-search"]' }, { name: "term-search-input", selector: '[data-testid="term-search-input"]' }, { name: "term-search-button", selector: '[data-testid="term-search"] > button', key: { self: !0, attr: "title" } }], "agent-control": [{ name: "terminal-frame", selector: '[data-testid="persistent-agent-terminal"]' }, { name: "agent-control-chip", selector: '[data-testid="agent-control-chip"]' }, { name: "agent-control-label", selector: '[data-testid="agent-control-chip"] > span' }, { name: "agent-control-button", selector: '[data-testid="agent-control-chip"] > button' }, { name: "agent-control-error", selector: ".terminal__cli-error" }, { name: "agent-control-ended", selector: ".terminal__exited", key: { self: !0, attr: "data-testid" } }, { name: "agent-control-ended-text", selector: ".terminal__exited-text" }, { name: "agent-control-ended-button", selector: ".terminal__exited-actions > button", key: { self: !0, attr: "data-testid" } }], "phone-size": [{ name: "terminal-frame", selector: '[data-testid="persistent-agent-terminal"]' }, { name: "phone-size-notice", selector: '[data-testid="phone-size-notice"]' }, { name: "phone-size-chip", selector: '[data-testid="phone-size-chip"]' }, { name: "phone-size-heading", selector: '[data-testid="phone-size-notice"] span.font-semibold' }, { name: "phone-size-text", selector: '[data-testid="phone-size-notice"] span:not(.font-semibold)' }, { name: "phone-size-fold", selector: '[aria-label="Keep phone size and hide this"]' }, { name: "phone-size-button", selector: '[data-testid="phone-size-notice"] div.flex.flex-wrap > button, [data-testid="phone-size-chip"] > button' }], window: [{ name: "sidebar-card", selector: '[data-testid="sidebar-card"]' }, { name: "main-card", selector: '[data-testid="main-card"]' }, { name: "tools-card", selector: '[data-testid="tools-card"]' }, { name: "sidebar-toggle", selector: '[data-testid="sidebar-collapse-toggle"]' }, { name: "drawer-toggle", selector: '[data-testid="workspace-tools-toggle"]' }, { name: "resize-sidebar", selector: '[data-testid="resize-sidebar"]' }, { name: "resize-tools", selector: '[data-testid="resize-tools"]' }, { name: "tools-tab", selector: 'nav[aria-label="Files, Git and Browser"] > button' }, { name: "status-bar", selector: "footer.status-bar" }], settings: [{ name: "settings-modal", selector: '[data-testid="settings-modal"]' }, { name: "settings-nav-card", selector: '[data-testid="settings-modal"] > nav' }, { name: "settings-close", selector: '[data-testid="settings-close"]' }, { name: "settings-nav", selector: 'nav [data-testid^="settings-nav-"]', key: { self: !0, attr: "data-testid", strip: "settings-nav-" } }, { name: "settings-main-card", selector: '[data-testid="settings-modal"] > main' }, { name: "settings-search", selector: '[data-testid="settings-search"]' }, { name: "settings-title", selector: '[data-testid="settings-modal"] > main h1' }, { name: "settings-body", selector: '[data-testid="settings-modal"] .settings-modal__body' }, { name: "settings-group-title", selector: '[data-testid="settings-modal"] > main h3' }, { name: "settings-group-card", selector: '[data-testid="settings-modal"] > main section > div.rounded-ui' }, { name: "settings-row", selector: '[data-testid="settings-modal"] [data-setting-row]' }, { name: "settings-row-title", selector: '[data-testid="settings-modal"] [data-setting-row] > div:first-child > div:first-child' }, { name: "settings-row-description", selector: '[data-testid="settings-modal"] [data-setting-row] > div:first-child > div:nth-child(2)' }, { name: "settings-result-title", selector: '[data-testid^="settings-result-"] > h2' }], files: [{ name: "files-explorer", selector: '[data-testid="workspace-files-view"]' }, { name: "files-tree", selector: '[data-testid="workspace-file-tree-scroll"]' }, { name: "files-refresh", selector: '[aria-label="Refresh file tree"]' }, { name: "files-entry", selector: '[data-testid^="workspace-file-entry-"]', key: { self: !0, attr: "data-testid", strip: "workspace-file-entry-" } }, { name: "files-entry-icon", selector: '[data-testid^="workspace-file-entry-"] > svg[data-file-icon]', key: { closest: '[data-testid^="workspace-file-entry-"]', attr: "data-testid", strip: "workspace-file-entry-" } }, { name: "files-entry-name", selector: '[data-testid^="workspace-file-entry-"] > span.flex-1', key: { closest: '[data-testid^="workspace-file-entry-"]', attr: "data-testid", strip: "workspace-file-entry-" } }, { name: "files-pane", selector: '[data-testid="workspace-file-pane"]' }, { name: "files-file-title", selector: ".workspace-files__file-title > span:first-child" }, { name: "files-dirty", selector: '.workspace-files__file-title > span[title="Unsaved changes"]' }, { name: "files-ask-agent", selector: '[data-testid="workspace-file-ask-agent"]' }, { name: "files-ask-agent-label", selector: '[data-testid="workspace-file-ask-agent"]', textRange: !0 }, { name: "files-save", selector: ".workspace-files__save" }, { name: "files-markdown-view", selector: '[aria-label="Markdown view"]' }, { name: "files-markdown-preview-button", selector: '[aria-label="Markdown view"] > button:last-child' }, { name: "files-markdown-preview", selector: '[data-testid="workspace-markdown-preview"]' }, { name: "files-conflict", selector: '[data-testid="workspace-file-conflict"]' }, { name: "files-conflict-title", selector: '[data-testid="workspace-file-conflict"] > strong' }, { name: "files-conflict-action", selector: '[data-testid="workspace-file-conflict"] button' }, { name: "files-editor", selector: '[data-testid="workspace-file-editor-area"]' }, { name: "editor-text", selector: '[data-testid="workspace-file-editor-area"] .cm-scroller' }, { name: "files-asset", selector: '[data-testid="workspace-file-asset"]' }, { name: "files-asset-header", selector: '[data-testid="workspace-file-asset"] > header' }, { name: "files-asset-title", selector: '[data-testid="workspace-file-asset"] > header > strong' }, { name: "files-image-viewer", selector: '[data-testid="workspace-image-viewer"]' }, { name: "files-image-toolbar", selector: '[data-testid="workspace-image-viewer"] > [role="toolbar"]' }, { name: "files-image-status", selector: '[data-testid="workspace-image-info"]' }], review: [{ name: "review-root", selector: '[data-testid="workspace-git-review"]' }, { name: "git-refresh", selector: '[data-testid="git-refresh"]' }, { name: "git-header", selector: '[data-testid="git-header"]' }, { name: "git-status-pill", selector: '[data-testid="git-status-pill"]' }, { name: "git-open-tab", selector: '[data-testid="git-open-tab"]' }, { name: "git-toolbar", selector: '[data-testid="git-toolbar"]' }, { name: "git-diff-target", selector: '[data-testid="git-diff-target"]' }, { name: "git-turn-session", selector: '[data-testid="git-turn-session"]' }, { name: "git-status", selector: '[data-testid="git-status"]' }, { name: "git-change", selector: '[data-testid^="git-change-"]', key: { self: !0, attr: "data-testid", strip: "git-change-" } }, { name: "git-dir", selector: '[data-testid^="git-dir-"]', key: { self: !0, attr: "data-testid", strip: "git-dir-" } }, { name: "git-rail-toggle", selector: '[data-testid="git-rail-toggle"]' }, { name: "git-changes", selector: '[role="tree"][aria-label="Changed paths"]' }, { name: "git-diff", selector: '[data-testid="git-diff"]' }, { name: "git-diff-empty", selector: '[data-testid="git-diff-empty"]' }, { name: "git-file-header", selector: '[data-testid="git-diff"] article > header' }, { name: "git-hunk-header", selector: '[data-testid="git-diff"] section > div:first-child' }, { name: "git-diff-line", selector: '[data-testid="git-diff-line"]' }, { name: "git-line-comments", selector: '[data-testid="git-line-comments"]' }, { name: "git-comment-composer", selector: '[data-testid="git-comment-composer"]' }], chat: [{ name: "chat-root", selector: '[data-testid="native-cli-chat"]' }, { name: "chat-list", selector: ".chat__list" }, { name: "chat-empty", selector: ".chat__list > div > p" }, { name: "chat-user", selector: ".message--user" }, { name: "chat-assistant", selector: ".message--assistant" }, { name: "chat-markdown", selector: '[data-testid="chat-markdown"]' }, { name: "chat-ui", selector: '[data-testid="native-cli-perch-ui"]' }, { name: "chat-ui-callout", selector: '[data-ui="callout"]' }, { name: "chat-ui-stat", selector: '[data-ui="stats"] > div:not([data-ui-rest])' }, { name: "chat-ui-table", selector: '[data-ui="table"]' }, { name: "chat-ui-cell", selector: '[data-ui="table"] [role="cell"]' }, { name: "chat-ui-step", selector: '[data-ui="steps"] > li[data-state]' }, { name: "chat-ui-bar", selector: '[data-ui="bars"] > div:not([data-ui-rest])' }, { name: "chat-ui-bar-fill", selector: '[data-ui="bars"] > div:not([data-ui-rest]) > span:nth-child(2) > span' }, { name: "chat-run", selector: '[data-testid="native-cli-run"]' }, { name: "chat-run-summary", selector: '[data-testid="native-cli-run"] > summary' }, { name: "chat-run-label", selector: '[data-testid="native-cli-run"] > summary', textRange: !0 }, { name: "chat-run-step", selector: '[data-testid="native-cli-run"] [data-native-step]' }, { name: "chat-diff-card", selector: '[data-testid="native-cli-diff-card"]' }, { name: "chat-diff-toggle", selector: '[data-testid="native-cli-diff-card"] button[aria-expanded]' }, { name: "chat-diff-rows", selector: '[data-testid="native-cli-diff-rows"]' }, { name: "chat-diff-row", selector: '[data-testid="native-cli-diff-rows"] > div' }, { name: "chat-turn-rollup", selector: '[data-testid="native-cli-turn-rollup"]' }, { name: "chat-changed-files", selector: '[data-testid="native-cli-changed-files"]' }, { name: "chat-changed-file", selector: '[data-testid="native-cli-changed-files"] summary' }, { name: "chat-now", selector: '[data-testid="native-cli-now"]' }, { name: "chat-working", selector: '[data-testid="native-cli-working"]' }, { name: "chat-request", selector: '[data-testid="native-cli-request"]' }, { name: "chat-request-detail", selector: '[data-testid="native-cli-request-detail"]' }, { name: "chat-request-option", selector: '[data-testid^="native-cli-request-option-"]', key: { self: !0, attr: "data-testid", strip: "native-cli-request-option-" } }, { name: "chat-outbox", selector: "[data-native-outbox]" }, { name: "chat-sender-card", selector: '[data-testid="native-cli-sender-card"]' }, { name: "chat-sender-title", selector: '[data-testid="native-cli-sender-title"]' }, { name: "chat-sender-preview", selector: '[data-testid="native-cli-sender-preview"]' }, { name: "chat-sender-body", selector: '[data-testid="native-cli-sender-body"]' }, { name: "chat-rail", selector: '[data-testid="native-cli-rail"]' }, { name: "chat-rail-tick", selector: '[data-testid="native-cli-rail"] > button' }, { name: "chat-find", selector: '[data-testid="native-cli-find"]' }, { name: "chat-find-field", selector: '[aria-label="Find in chat"]' }, { name: "chat-find-count", selector: '[data-testid="native-cli-find-count"]' }, { name: "chat-chips", selector: '[data-testid="native-cli-chips"]' }, { name: "chat-tasks", selector: '[data-testid="native-cli-tasks"]' }, { name: "chat-tasks-chip", selector: '[data-testid="native-cli-tasks-chip"]' }, { name: "chat-decisions-chip", selector: '[data-testid="native-cli-decisions-chip"]' }, { name: "chat-control-bar", selector: '[data-testid="native-cli-control-bar"]' }, { name: "chat-composer-box", selector: ".chat__input" }, { name: "chat-composer", selector: '[data-testid="native-cli-composer"]' }, { name: "chat-add", selector: '[data-testid="native-cli-add"]' }, { name: "chat-add-menu", selector: '[role="menu"][aria-label="Add to message"]' }, { name: "chat-add-item", selector: '[role="menu"][aria-label="Add to message"] > button', key: { self: !0, attr: "data-testid", strip: "native-cli-add-" } }, { name: "chat-folder", selector: '[data-testid="native-cli-folder"]' }, { name: "chat-mode", selector: '[data-testid="native-cli-permission-mode"]' }, { name: "chat-model", selector: ".native-cli-chat__model" }, { name: "chat-context", selector: '[data-testid="native-cli-context"]' }, { name: "chat-send", selector: '.chat__input button[type="submit"]' }, { name: "chat-menu", selector: '[data-testid="native-cli-menu"]' }, { name: "chat-menu-option", selector: '[data-testid="native-cli-menu"] > [role="option"]' }] };
+const Nk = { sidebar: [{ name: "sidebar-root", selector: "aside.sidebar" }, { name: "sidebar-content", selector: "aside.sidebar > div:first-child" }, { name: "host-switcher", selector: '[data-testid="host-switcher"]' }, { name: "host-chip", selector: '[data-testid="host-switcher"] > div' }, { name: "host-badge", selector: ".sidebar__env-badge" }, { name: "host-name", selector: ".sidebar__env-host" }, { name: "host-meta", selector: '[data-testid="host-switcher"] > div > div:first-child > span:nth-child(3)' }, { name: "host-line", selector: ".sidebar__env-cwd" }, { name: "host-caret", selector: '[data-testid="host-switcher"] > span[aria-hidden="true"]' }, { name: "new-session-button", selector: 'button[data-testid^="new-session-"]', key: { self: !0, attr: "data-testid", strip: "new-session-" } }, { name: "new-session-icon", selector: 'button[data-testid^="new-session-"] > svg' }, { name: "new-session-label", selector: 'button[data-testid^="new-session-"]', textRange: !0 }, { name: "new-session-shortcut", selector: 'button[data-testid^="new-session-"] > span' }, { name: "overview", selector: '[data-testid="workspace-overview"]' }, { name: "overview-header", selector: '[data-testid="workspace-overview"] > div:first-child' }, { name: "overview-title", selector: '[data-testid="workspace-overview"] > div:first-child > div:first-child > span:first-child' }, { name: "needs-you-button", selector: '[data-testid="workspace-needs-you"]' }, { name: "organize-button", selector: '[data-testid="workspace-organize"]' }, { name: "organize-icon", selector: '[data-testid="workspace-organize"] > svg' }, { name: "add-project-button", selector: '[data-testid="workspace-add-project"]' }, { name: "add-project-icon", selector: '[data-testid="workspace-add-project"] > svg' }, { name: "add-project-label", selector: '[data-testid="workspace-add-project"]', textRange: !0 }, { name: "project-list", selector: '[data-testid="project-list"]' }, { name: "project", selector: ".workspace-project", key: { self: !0, attr: "data-testid", strip: "workspace-project-" } }, { name: "project-header", selector: ".workspace-project > div:first-child", key: { closest: ".workspace-project", attr: "data-testid", strip: "workspace-project-" } }, { name: "project-toggle", selector: '[data-testid^="project-toggle-"]', key: { self: !0, attr: "data-testid", strip: "project-toggle-" } }, { name: "project-chevron", selector: '[data-testid^="project-toggle-"] > svg:not([data-testid])', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-folder-icon", selector: '[data-testid="project-folder-icon"]', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-name", selector: '[data-testid^="project-toggle-"] strong', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-branch", selector: '[data-testid^="project-toggle-"] > span.whitespace-nowrap', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-dirty-mark", selector: '[data-testid^="project-toggle-"] > span[title="Uncommitted changes"]', key: { closest: '[data-testid^="project-toggle-"]', attr: "data-testid", strip: "project-toggle-" } }, { name: "project-rollup", selector: '[data-testid^="project-rollup-"]', key: { self: !0, attr: "data-testid", strip: "project-rollup-" } }, { name: "project-rollup-badge", selector: '[data-testid^="project-rollup-"] > span', key: { closest: '[data-testid^="project-rollup-"]', attr: "data-testid", strip: "project-rollup-" } }, { name: "project-menu-button", selector: '[data-testid^="workspace-project-menu-"]', key: { self: !0, attr: "data-testid", strip: "workspace-project-menu-" } }, { name: "project-add-button", selector: ".workspace-project > div:first-child .worktree-menu__btn", key: { closest: ".workspace-project", attr: "data-testid", strip: "workspace-project-" } }, { name: "project-workspaces", selector: ".workspace-project__workspaces", key: { closest: ".workspace-project", attr: "data-testid", strip: "workspace-project-" } }, { name: "workspace", selector: '[data-testid="workspace-tree-root"] [data-testid^="workspace-entry-"]', key: { self: !0, attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-button", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-icon", selector: '[data-testid="workspace-tree-root"] [data-testid="workspace-checkout-icon"]', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-name", selector: '[data-testid="workspace-tree-root"] strong[title="Double-click to rename"]', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-branch", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button > span.items-baseline > span', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-dirty-mark", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button > span[title="Uncommitted changes"]', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "workspace-pinned-label", selector: '[data-testid="workspace-tree-root"] button.workspace-entry__button > span.shrink-0:not([title])', key: { closest: '[data-testid^="workspace-entry-"]', attr: "data-testid", strip: "workspace-entry-" } }, { name: "hidden-worktrees-button", selector: '[data-testid^="workspace-hidden-"]', key: { self: !0, attr: "data-testid", strip: "workspace-hidden-" } }, { name: "session-row", selector: 'div[class~="group/row"]', key: { find: 'button[data-testid^="workspace-session-"]:not([data-testid^="workspace-session-close-"])', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-button", selector: 'button[data-testid^="workspace-session-"]:not([data-testid^="workspace-session-close-"])', key: { self: !0, attr: "data-testid", strip: "workspace-session-" } }, { name: "session-mark", selector: ".agent-mark", key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-mark-icon", selector: ".agent-mark > span > *", key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-title", selector: 'button[data-testid^="workspace-session-"] > span.whitespace-nowrap', key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "status-row-title", selector: "button[data-session] span.truncate:not([data-testid])", key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "status-row-detail", selector: '[data-testid="status-row-detail"]', key: { closest: 'button[data-testid^="workspace-session-"]', attr: "data-testid", strip: "workspace-session-" } }, { name: "session-state-badge", selector: '[data-testid^="session-state-"]', key: { self: !0, attr: "data-testid", strip: "session-state-" } }, { name: "session-menu-button", selector: '[data-testid^="session-menu-button-"]', key: { self: !0, attr: "data-testid", strip: "session-menu-button-" } }, { name: "session-fold-button", selector: '[data-testid^="session-fold-"]', key: { self: !0, attr: "data-testid", strip: "session-fold-" } }, { name: "session-elbow", selector: '[data-testid^="session-elbow-"]', key: { self: !0, attr: "data-testid", strip: "session-elbow-" } }, { name: "session-rollup", selector: '[data-testid^="session-rollup-"]', key: { self: !0, attr: "data-testid", strip: "session-rollup-" } }, { name: "chats", selector: '[data-testid="workspace-chats"]' }, { name: "chats-header", selector: '[data-testid="workspace-chats"] > div:first-child' }, { name: "chats-toggle", selector: '[data-testid="workspace-chats-collapse"]' }, { name: "chats-label", selector: '[data-testid="workspace-chats-collapse"]', textRange: !0 }, { name: "chats-chevron", selector: '[data-testid="workspace-chats-collapse"] > svg' }, { name: "chats-menu-button", selector: '[data-testid="workspace-chats-menu"]' }, { name: "chats-new-button", selector: '[data-testid="workspace-chats-new"]' }, { name: "chats-new-icon", selector: '[data-testid="workspace-chats-new"] > svg' }, { name: "status-view", selector: '[data-testid="workspace-status-view"]' }, { name: "status-section", selector: '[data-testid^="status-section-"]:not([data-testid^="status-section-title-"])', key: { self: !0, attr: "data-testid", strip: "status-section-" } }, { name: "status-heading", selector: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', key: { self: !0, attr: "data-testid" } }, { name: "status-heading-dot", selector: '[data-testid^="status-section-title-"] > span:first-child, [data-testid="status-no-sessions-title"] > span:first-child', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-heading-label", selector: '[data-testid^="status-section-title-"] > span:nth-child(2), [data-testid="status-no-sessions-title"] > span:nth-child(2)', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-heading-count", selector: '[data-testid^="status-section-title-"] > span[aria-label], [data-testid="status-no-sessions-title"] > span[aria-label]', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-heading-note", selector: '[data-testid^="status-section-title-"] > span.truncate, [data-testid="status-no-sessions-title"] > span.truncate', key: { closest: '[data-testid^="status-section-title-"], [data-testid="status-no-sessions-title"]', attr: "data-testid" } }, { name: "status-project", selector: 'div[data-testid^="status-project-"]', key: { self: !0, attr: "data-testid", strip: "status-project-" } }, { name: "status-project-header", selector: 'div[data-testid^="status-project-"] > div:first-child', key: { closest: 'div[data-testid^="status-project-"]', attr: "data-testid", strip: "status-project-" } }, { name: "status-project-icon", selector: 'div[data-testid^="status-project-"] > div:first-child > svg', key: { closest: 'div[data-testid^="status-project-"]', attr: "data-testid", strip: "status-project-" } }, { name: "status-project-title", selector: '[data-testid="status-project-title"]', key: { closest: 'div[data-testid^="status-project-"]', attr: "data-testid", strip: "status-project-" } }, { name: "status-empty-project", selector: '[data-testid^="status-empty-project-"]', key: { self: !0, attr: "data-testid", strip: "status-empty-project-" } }, { name: "status-empty-project-icon", selector: '[data-testid^="status-empty-project-"] > button:first-child > svg', key: { closest: '[data-testid^="status-empty-project-"]', attr: "data-testid", strip: "status-empty-project-" } }, { name: "status-empty-project-title", selector: '[data-testid^="status-empty-project-"] > button > span.whitespace-nowrap', key: { closest: '[data-testid^="status-empty-project-"]', attr: "data-testid", strip: "status-empty-project-" } }, { name: "settings-bar", selector: "aside.sidebar > div:last-child" }, { name: "settings-gear", selector: '[data-testid="settings-gear"]' }, { name: "settings-gear-icon", selector: '[data-testid="settings-gear"] > svg' }], tabs: [{ name: "tab-strip", selector: '[data-testid="tab-bar"]' }, { name: "tab-slot", selector: "[data-tab-entry]", key: { self: !0, attr: "data-tab-entry" } }, { name: "tab-separator", selector: '[data-testid="tab-separator"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab", selector: "button.tab-bar__tab", key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-icon", selector: 'button.tab-bar__tab > span[aria-hidden="true"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-icon-glyph", selector: 'button.tab-bar__tab > span[aria-hidden="true"] > *', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-label", selector: "button.tab-bar__tab span.truncate", key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-dirty", selector: 'button.tab-bar__tab span[aria-label="unsaved changes"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-stack-count", selector: '[data-testid^="tab-stack-count-"]', key: { self: !0, attr: "data-testid", strip: "tab-stack-count-" } }, { name: "tab-close", selector: '[data-tab-entry] > button[aria-label^="Close"]', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-close-glyph", selector: '[data-tab-entry] > button[aria-label^="Close"] > svg', key: { closest: "[data-tab-entry]", attr: "data-tab-entry" } }, { name: "tab-new", selector: '[data-testid="tab-new"]' }, { name: "tab-new-glyph", selector: '[data-testid="tab-new"] > svg' }], status: [{ name: "status-bar", selector: "footer.status-bar" }, { name: "status-location", selector: ".status-bar__location" }, { name: "status-dot", selector: ".status-bar__location > span:first-child" }, { name: "status-host", selector: '[data-testid="status-host"]' }, { name: "status-cwd", selector: ".status-item--cwd" }, { name: "status-branch", selector: ".status-bar__branch" }, { name: "status-branch-icon", selector: ".status-bar__branch > svg" }, { name: "status-branch-name", selector: ".status-bar__branch > span" }, { name: "status-details", selector: ".status-bar__details" }, { name: "zoom-indicator", selector: '[data-testid="zoom-indicator"]' }, { name: "status-detail", selector: ".status-bar__details > span" }, { name: "status-usage", selector: ".status-bar__usage" }, { name: "usage-summary", selector: '[data-testid="usage-summary"]' }, { name: "usage-unavailable", selector: '[data-testid="usage-summary"] > span:only-child' }, { name: "usage-account", selector: '[data-testid="usage-summary"] > span.flex' }, { name: "usage-account-name", selector: '[data-testid="usage-summary"] > span.flex > span:first-child' }, { name: "usage-window", selector: '[data-testid="usage-summary"] > span.flex > span:not(:first-child)' }, { name: "status-connection", selector: '[data-testid="status-connection"]' }, { name: "status-connection-glyph", selector: '[data-testid="status-connection"] > svg' }], navigator: [{ name: "navigator-scrim", selector: "body > div.fixed.inset-0" }, { name: "navigator-panel", selector: '[data-testid="navigator"]' }, { name: "navigator-input", selector: '[data-testid="navigator-input"]' }, { name: "navigator-chips", selector: '[data-testid="navigator"] > div:nth-child(2)' }, { name: "navigator-chip", selector: '[data-testid^="navigator-filter-"]', key: { self: !0, attr: "data-testid", strip: "navigator-filter-" } }, { name: "navigator-list", selector: '[data-testid="navigator"] > div:nth-child(3)' }, { name: "navigator-notice", selector: '[data-testid="navigator"] > div:nth-child(3) > p[role]' }, { name: "navigator-empty", selector: '[data-testid="navigator"] div.text-center' }, { name: "navigator-command", selector: '[data-testid^="navigator-command-"]', key: { self: !0, attr: "data-testid", strip: "navigator-command-" } }, { name: "navigator-command-title", selector: '[data-testid^="navigator-command-"] > span:first-child', key: { closest: '[data-testid^="navigator-command-"]', attr: "data-testid", strip: "navigator-command-" } }, { name: "navigator-command-detail", selector: '[data-testid^="navigator-command-"] > span:last-child', key: { closest: '[data-testid^="navigator-command-"]', attr: "data-testid", strip: "navigator-command-" } }, { name: "navigator-row", selector: '[data-testid^="navigator-row-"]', key: { self: !0, attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-row-dot", selector: '[data-testid^="navigator-row-"] > :first-child', key: { closest: '[data-testid^="navigator-row-"]', attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-row-title", selector: '[data-testid^="navigator-row-"] > span:nth-child(2)', key: { closest: '[data-testid^="navigator-row-"]', attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-row-detail", selector: '[data-testid^="navigator-row-"] > span:last-child', key: { closest: '[data-testid^="navigator-row-"]', attr: "data-testid", strip: "navigator-row-" } }, { name: "navigator-note", selector: '[data-testid="navigator"] > p:last-child' }], "pane-menu": [{ name: "pane-menu", selector: '[data-testid="pane-context-menu"]' }, { name: "pane-menu-item", selector: '[data-testid="pane-context-menu"] > button', key: { self: !0, attr: "data-testid", strip: "pane-menu-" } }, { name: "pane-menu-divider", selector: '[data-testid="pane-context-menu"] > div.h-px' }, { name: "pane-menu-rename-row", selector: '[data-testid="pane-context-menu"] > div.flex' }, { name: "pane-menu-rename-input", selector: '[data-testid="pane-menu-rename-input"]' }, { name: "pane-menu-rename-confirm", selector: '[data-testid="pane-menu-rename-confirm"]' }], confirm: [{ name: "confirm-scrim", selector: "body > div.fixed.inset-0" }, { name: "confirm-panel", selector: '[data-testid="confirm-dialog"]' }, { name: "confirm-message", selector: ".confirm-dialog__message" }, { name: "confirm-extra", selector: '[data-testid="confirm-dialog"] > :not(.confirm-dialog__message):not(div.flex)' }, { name: "confirm-buttons", selector: '[data-testid="confirm-dialog"] > div.flex' }, { name: "close-guard-stop-sub-sessions", selector: '[data-testid="close-guard-stop-sub-sessions"]' }, { name: "confirm-cancel", selector: '[data-testid="confirm-cancel"]' }, { name: "confirm-accept", selector: '[data-testid="confirm-accept"]' }], dialog: [{ name: "dialog-scrim", selector: "body > div.fixed.inset-0" }, { name: "dialog-panel", selector: '[data-testid="file-name-dialog"]' }, { name: "dialog-title", selector: '[data-testid="file-name-dialog"] > h2' }, { name: "dialog-input", selector: '[data-testid="file-name-input"]' }, { name: "dialog-hint", selector: '[data-testid="file-name-dialog"] > p:not([role])' }, { name: "dialog-error", selector: '[data-testid="file-name-dialog"] > p[role="alert"]' }, { name: "dialog-buttons", selector: '[data-testid="file-name-dialog"] > div.flex' }, { name: "dialog-cancel", selector: '[data-testid="file-name-dialog"] > div.flex > button:first-child' }, { name: "dialog-confirm", selector: '[data-testid="file-name-confirm"]' }], toast: [{ name: "toast-stack", selector: '[data-testid="toast"]' }, { name: "toast-card", selector: '[data-testid="toast"] .animate-toast-in' }, { name: "toast-open", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"])' }, { name: "toast-mark", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"]) > :first-child' }, { name: "toast-heading", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"]) > span.min-w-0 > span:first-child' }, { name: "toast-detail", selector: '[data-testid^="toast-"]:not([data-testid^="toast-dismiss-"]) > span.min-w-0 > span:nth-child(2)' }, { name: "toast-dismiss", selector: '[data-testid^="toast-dismiss-"]' }, { name: "toast-dismiss-glyph", selector: '[data-testid^="toast-dismiss-"] > svg' }], "pane-header": [{ name: "pane-header", selector: '[data-testid^="pane-header-"]', key: { self: !0, attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-icon", selector: '[data-testid^="pane-header-"] > span.shrink-0:not([data-testid])', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-icon-glyph", selector: '[data-testid^="pane-header-"] > span.shrink-0:not([data-testid]) > *', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-name", selector: '[data-testid^="pane-header-"] > span.truncate', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-state", selector: '[data-testid^="pane-header-"] > span.flex[title]', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-state-dot", selector: '[data-testid^="pane-header-"] > span.flex[title] > span.rounded-full', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-header-state-word", selector: '[data-testid^="pane-header-"] > span.flex[title] > span.truncate', key: { closest: '[data-testid^="pane-header-"]', attr: "data-testid", strip: "pane-header-" } }, { name: "pane-controls", selector: '[data-testid^="tile-controls-"]', key: { self: !0, attr: "data-testid", strip: "tile-controls-" } }, { name: "pane-expand", selector: '[data-testid^="tile-expand-"]', key: { self: !0, attr: "data-testid", strip: "tile-expand-" } }, { name: "pane-expand-glyph", selector: '[data-testid^="tile-expand-"] > svg', key: { closest: '[data-testid^="tile-expand-"]', attr: "data-testid", strip: "tile-expand-" } }, { name: "pane-close", selector: '[data-testid^="tile-close-"]', key: { self: !0, attr: "data-testid", strip: "tile-close-" } }, { name: "pane-close-glyph", selector: '[data-testid^="tile-close-"] > svg', key: { closest: '[data-testid^="tile-close-"]', attr: "data-testid", strip: "tile-close-" } }, { name: "pane-corner", selector: "div.pointer-events-auto.absolute" }], "new-session": [{ name: "launcher", selector: ".new-session-popover" }, { name: "launcher-filter", selector: '[data-testid="new-tab-filter"]' }, { name: "launcher-list", selector: "#new-tab-launcher-list" }, { name: "launcher-option", selector: '[role="option"]', key: { self: !0, attr: "data-testid" } }, { name: "launcher-option-icon", selector: '[role="option"] > :first-child:not(span.flex-1):not(kbd)', key: { closest: '[role="option"]', attr: "data-testid" } }, { name: "launcher-option-label", selector: '[role="option"] > span.flex-1', key: { closest: '[role="option"]', attr: "data-testid" } }, { name: "launcher-option-key", selector: '[role="option"] > kbd', key: { closest: '[role="option"]', attr: "data-testid" } }, { name: "launcher-note", selector: ".new-session-popover p[role]" }, { name: "agent-select", selector: '[data-testid="new-session-popover-agent"]' }, { name: "agent-manage", selector: ".new-session-popover > div:first-child > button:not([data-testid])" }, { name: "project-option", selector: '[data-testid^="project-option-"]', key: { self: !0, attr: "data-testid", strip: "project-option-" } }, { name: "project-option-name", selector: '[data-testid^="project-option-"]', key: { closest: '[data-testid^="project-option-"]', attr: "data-testid", strip: "project-option-" }, textRange: !0 }, { name: "project-option-path", selector: '[data-testid^="project-option-"] > span', key: { closest: '[data-testid^="project-option-"]', attr: "data-testid", strip: "project-option-" } }], "tab-menu": [{ name: "tab-menu", selector: '[data-testid="tab-split-menu"]' }, { name: "tab-menu-item", selector: '[data-testid="tab-split-menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-show-beside", selector: '[data-testid="tab-menu-show-beside"]' }, { name: "tab-menu-beside-list", selector: '[data-testid="tab-split-menu"] [role="menu"]' }, { name: "tab-menu-beside-item", selector: '[data-testid="tab-split-menu"] [role="menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-item-label", selector: '[data-testid="tab-split-menu"] [role="menu"] > button > span.block', key: { closest: '[data-testid="tab-split-menu"] [role="menu"] > button', attr: "data-testid" } }, { name: "tab-menu-empty", selector: '[data-testid="tab-menu-empty"]' }, { name: "tab-menu-divider", selector: '[data-testid="tab-split-menu"] > div.h-px' }, { name: "tab-menu-rename-form", selector: '[data-testid="tab-split-menu"] > form' }, { name: "tab-menu-rename-input", selector: '[data-testid="tab-menu-rename-input"]' }, { name: "tab-menu-rename-save", selector: '[data-testid="tab-split-menu"] > form > button' }], select: [{ name: "select-field", selector: '[data-testid="select-demo"]' }, { name: "select-field-label", selector: '[data-testid="select-demo"] > span.truncate' }, { name: "select-chevron", selector: '[data-testid="select-demo"] > svg' }, { name: "select-list", selector: '[role="listbox"]' }, { name: "select-option", selector: '[role="listbox"] > [role="option"]', key: { self: !0, attr: "data-value" } }, { name: "select-option-label", selector: '[role="listbox"] > [role="option"] > span.truncate', key: { closest: '[role="option"]', attr: "data-value" } }, { name: "select-option-check", selector: '[role="listbox"] > [role="option"] > span[aria-hidden]', key: { closest: '[role="option"]', attr: "data-value" } }], "keybind-help": [{ name: "keybind-help-scrim", selector: "body > div.fixed.inset-0" }, { name: "keybind-help-panel", selector: '[data-testid="keybind-help"]' }, { name: "keybind-help-header", selector: '[data-testid="keybind-help"] > div:first-child' }, { name: "keybind-help-title", selector: '[data-testid="keybind-help"] h2' }, { name: "keybind-help-close", selector: '[aria-label="Close keybind help"]' }, { name: "keybind-help-close-glyph", selector: '[aria-label="Close keybind help"] > svg' }, { name: "keybind-help-search", selector: '[data-testid="keybind-help-search"]' }, { name: "keybind-help-list", selector: '[data-testid="keybind-help"] > div:last-child' }, { name: "keybind-help-empty", selector: '[data-testid="keybind-help"] div.text-center' }, { name: "keybind-help-group", selector: '[data-testid="keybind-help"] section' }, { name: "keybind-help-group-title", selector: '[data-testid="keybind-help"] section > h3' }, { name: "keybind-help-row", selector: '[data-testid="keybind-help"] li' }, { name: "keybind-help-keys", selector: '[data-testid="keybind-help"] li > kbd' }, { name: "keybind-help-description", selector: '[data-testid="keybind-help"] li > span' }], launcher: [{ name: "launcher-scrim", selector: "body > div.fixed.inset-0" }, { name: "launcher-panel", selector: '[data-testid="new-session-dialog"]' }, { name: "launcher-title", selector: '[data-testid="new-session-dialog"] > p' }, { name: "launcher-filter", selector: '[data-testid="new-session-filter"]' }, { name: "launcher-list", selector: "#new-session-list" }, { name: "launcher-row", selector: '[data-testid^="new-session-row-"]', key: { self: !0, attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-icon", selector: '[data-testid^="new-session-row-"] > :first-child:not(span):not(kbd)', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-label", selector: '[data-testid^="new-session-row-"] > span.shrink-0', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-detail", selector: '[data-testid^="new-session-row-"] > span.ml-auto', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-row-key", selector: '[data-testid^="new-session-row-"] > kbd', key: { closest: '[data-testid^="new-session-row-"]', attr: "data-testid", strip: "new-session-row-" } }, { name: "launcher-note", selector: "#new-session-list > p" }], "session-menu": [{ name: "tab-menu", selector: '[data-testid="tab-split-menu"]' }, { name: "tab-menu-item", selector: '[data-testid="tab-split-menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-show-beside", selector: '[data-testid="tab-menu-show-beside"]' }, { name: "tab-menu-beside-list", selector: '[data-testid="tab-split-menu"] [role="menu"]' }, { name: "tab-menu-beside-item", selector: '[data-testid="tab-split-menu"] [role="menu"] > button', key: { self: !0, attr: "data-testid" } }, { name: "tab-menu-item-label", selector: '[data-testid="tab-split-menu"] [role="menu"] > button > span.block', key: { closest: '[data-testid="tab-split-menu"] [role="menu"] > button', attr: "data-testid" } }, { name: "tab-menu-empty", selector: '[data-testid="tab-menu-empty"]' }, { name: "tab-menu-divider", selector: '[data-testid="tab-split-menu"] > div.h-px' }], "tab-drag": [{ name: "tab-drag-layer", selector: '[data-testid="tab-drag-layer"]' }, { name: "tab-drag-pane", selector: '[data-testid="tab-drag-layer"] > div.bg-surface-1\\/30' }, { name: "tab-drop-zone", selector: '[data-testid="tab-drop-zone"]', key: { self: !0, attr: "data-zone" } }, { name: "tab-drop-label", selector: '[data-testid="tab-drop-zone"] > span' }, { name: "tab-drag-ghost", selector: '[data-testid="tab-drag-ghost"]' }], start: [{ name: "start-panel", selector: '[data-testid="no-session-panel"], [data-testid="cli-start-panel"]' }, { name: "start-column", selector: '[data-testid$="-panel"] > div' }, { name: "start-logo", selector: '[data-testid="no-session-panel"] img' }, { name: "start-name", selector: '[data-testid$="-panel"] h1, [data-testid="no-session-panel"] h1, [data-testid="no-session-panel"] h2' }, { name: "start-hint", selector: '[data-testid$="-panel"] p' }, { name: "start-target", selector: '[data-testid="workspace-start-target"], [data-testid="cli-start-target"]' }, { name: "start-action", selector: '[data-testid="home-add-project"], [data-testid="no-session-create"], [data-testid^="workspace-start-"]:not([data-testid="workspace-start-target"]), [data-testid^="cli-start-agent-"]', key: { self: !0, attr: "data-testid" } }, { name: "start-status", selector: '[role="status"], [role="alert"]' }, { name: "start-status-action", selector: '[role="status"] > button, [role="alert"] > button' }, { name: "start-link", selector: '[data-testid$="-panel"] button.text-subtext-0' }, { name: "start-shortcut-row", selector: '[data-testid="no-session-panel"] dl > div' }, { name: "start-shortcut-label", selector: '[data-testid="no-session-panel"] dl dt' }, { name: "start-shortcut-key", selector: '[data-testid="no-session-panel"] dl kbd' }], "folder-browser": [{ name: "folder-browser", selector: '[data-testid="dir-browser"]' }, { name: "folder-browser-mode-toggle", selector: '[data-testid="dir-browser-mode-toggle"]' }, { name: "folder-browser-up", selector: '[data-testid="dir-browser-up"]' }, { name: "folder-browser-crumbs", selector: '[data-testid="dir-browser"] span.min-w-0.flex-1' }, { name: "folder-browser-crumb", selector: '[data-testid="dir-browser"] span.min-w-0.flex-1 button' }, { name: "folder-browser-filter", selector: '[data-testid="dir-browser-filter"]' }, { name: "folder-browser-list", selector: '[data-testid="dir-browser"] div.overflow-y-auto' }, { name: "folder-browser-entry", selector: '[data-testid^="dir-browser-entry-"]', key: { self: !0, attr: "data-testid", strip: "dir-browser-entry-" } }, { name: "folder-browser-entry-name", selector: '[data-testid^="dir-browser-entry-"] > span:first-child', key: { closest: '[data-testid^="dir-browser-entry-"]', attr: "data-testid", strip: "dir-browser-entry-" } }, { name: "folder-browser-git", selector: '[data-testid^="dir-browser-entry-"] > span:last-child:not(:first-child)', key: { closest: '[data-testid^="dir-browser-entry-"]', attr: "data-testid", strip: "dir-browser-entry-" } }, { name: "folder-browser-note", selector: '[data-testid="dir-browser"] div.overflow-y-auto > div' }, { name: "folder-browser-use", selector: '[data-testid="dir-browser-use"]' }, { name: "folder-browser-path-input", selector: '[data-testid="project-path-input"]' }], instructions: [{ name: "instructions-scrim", selector: "body > div.fixed.inset-0" }, { name: "instructions-panel", selector: '[data-testid="instructions-dialog"]' }, { name: "instructions-title", selector: '[data-testid="instructions-dialog"] > h2' }, { name: "instructions-intro", selector: '[data-testid="instructions-dialog"] > p' }, { name: "instructions-label", selector: '[data-testid="instructions-dialog"] > label > span:first-child' }, { name: "instructions-count", selector: '[data-testid="instructions-count"]' }, { name: "instructions-text", selector: '[data-testid="instructions-text"]' }, { name: "instructions-folders", selector: '[data-testid="instructions-folders"]' }, { name: "instructions-error", selector: '[data-testid="instructions-error"]' }, { name: "instructions-cancel", selector: '[data-testid="instructions-dialog"] > div.flex.justify-end > button:first-child' }, { name: "instructions-save", selector: '[data-testid="instructions-save"]' }], memory: [{ name: "memory-scrim", selector: "body > div.fixed.inset-0", key: { self: !0, attr: "data-testid" } }, { name: "memory-panel", selector: '[data-testid="memory-dialog"]' }, { name: "memory-title", selector: '[data-testid="memory-dialog"] > h2' }, { name: "memory-intro", selector: '[data-testid="memory-dialog"] > p' }, { name: "memory-caps", selector: '[data-testid="memory-caps"]' }, { name: "memory-new", selector: '[data-testid="memory-new"]' }, { name: "memory-enabled", selector: '[data-testid="memory-enabled"]' }, { name: "memory-enabled-label", selector: '[data-testid="memory-dialog"] > label.flex > span' }, { name: "memory-note", selector: '[data-testid="memory-dialog"] > span.text-subtext-0' }, { name: "memory-row", selector: '[data-testid^="memory-row-"]', key: { self: !0, attr: "data-testid", strip: "memory-row-" } }, { name: "memory-open", selector: '[data-testid^="memory-open-"]', key: { self: !0, attr: "data-testid", strip: "memory-open-" } }, { name: "memory-file-title", selector: '[data-testid^="memory-row-"] button > span:first-child', key: { closest: '[data-testid^="memory-row-"]', attr: "data-testid", strip: "memory-row-" } }, { name: "memory-file-summary", selector: '[data-testid^="memory-row-"] button > span.truncate', key: { closest: '[data-testid^="memory-row-"]', attr: "data-testid", strip: "memory-row-" } }, { name: "memory-file-meta", selector: '[data-testid^="memory-row-"] button > span:last-child', key: { closest: '[data-testid^="memory-row-"]', attr: "data-testid", strip: "memory-row-" } }, { name: "memory-delete", selector: '[data-testid^="memory-delete-"]', key: { self: !0, attr: "data-testid", strip: "memory-delete-" } }, { name: "memory-error", selector: '[data-testid="memory-error"]' }, { name: "memory-close", selector: '[data-testid="memory-dialog"] > div.flex.justify-end > button' }, { name: "memory-file-name", selector: '[data-testid="memory-file-name"]' }, { name: "memory-name", selector: '[data-testid="memory-name"]' }, { name: "memory-count", selector: '[data-testid="memory-count"]' }, { name: "memory-text", selector: '[data-testid="memory-text"]' }, { name: "memory-conflict", selector: '[data-testid="memory-conflict"]' }, { name: "memory-reload", selector: '[data-testid="memory-reload"]' }, { name: "memory-back", selector: '[data-testid="memory-back"]' }, { name: "memory-save", selector: '[data-testid="memory-save"]' }, { name: "memory-confirm", selector: '[data-testid="confirm-dialog"]' }, { name: "memory-confirm-message", selector: ".confirm-dialog__message" }], storage: [{ name: "storage-scrim", selector: "body > div.fixed.inset-0", key: { self: !0, attr: "data-testid" } }, { name: "storage-panel", selector: '[data-testid="storage-dialog"]' }, { name: "storage-title", selector: '[data-testid="storage-dialog"] > h2' }, { name: "storage-intro", selector: '[data-testid="storage-dialog"] > p' }, { name: "storage-summary", selector: '[data-testid="storage-summary"] > span' }, { name: "storage-scan", selector: '[data-testid="storage-scan"]' }, { name: "storage-cancel", selector: '[data-testid="storage-cancel"]' }, { name: "storage-list", selector: '[data-testid="storage-list"]' }, { name: "storage-group", selector: '[data-testid^="storage-group-toggle-"]', key: { self: !0, attr: "data-testid", strip: "storage-group-toggle-" } }, { name: "storage-group-tick", selector: '[data-testid^="storage-group-tick-"]', key: { self: !0, attr: "data-testid", strip: "storage-group-tick-" } }, { name: "storage-row", selector: '[data-testid^="storage-row-"]', key: { self: !0, attr: "data-testid", strip: "storage-row-" } }, { name: "storage-tick", selector: '[data-testid^="storage-tick-"]', key: { self: !0, attr: "data-testid", strip: "storage-tick-" } }, { name: "storage-row-label", selector: '[data-testid^="storage-row-"] > span > span:first-child > span:first-child', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-row-size", selector: '[data-testid^="storage-row-"] > span > span:first-child > span:last-child', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-row-path", selector: '[data-testid^="storage-row-"] > span > span:nth-child(2) > span:first-child', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-lock", selector: '[data-testid^="storage-lock-"]', key: { self: !0, attr: "data-testid", strip: "storage-lock-" } }, { name: "storage-warning", selector: '[data-testid^="storage-warning-"]', key: { self: !0, attr: "data-testid", strip: "storage-warning-" } }, { name: "storage-row-error", selector: '[data-testid^="storage-row-"] [role="alert"]', key: { closest: '[data-testid^="storage-row-"]', attr: "data-testid", strip: "storage-row-" } }, { name: "storage-freed", selector: '[data-testid="storage-freed"]' }, { name: "storage-not-scanned", selector: '[data-testid="storage-not-scanned"]' }, { name: "storage-permissions", selector: '[data-testid="storage-permissions"]' }, { name: "storage-close", selector: '[data-testid="storage-dialog"] > div.flex.justify-end > button:first-child' }, { name: "storage-delete", selector: '[data-testid="storage-delete"]' }, { name: "storage-confirm", selector: '[data-testid="confirm-dialog"]' }, { name: "storage-confirm-message", selector: ".confirm-dialog__message" }, { name: "storage-confirm-paths", selector: '[data-testid="storage-confirm-paths"]' }, { name: "storage-confirm-warning", selector: '[data-testid^="storage-confirm-warning-"]', key: { self: !0, attr: "data-testid", strip: "storage-confirm-warning-" } }], worktree: [{ name: "worktree-plus", selector: '[data-testid^="worktree-menu-"]' }, { name: "worktree-popover", selector: '[role="dialog"][aria-label="Git worktrees"]' }, { name: "worktree-heading", selector: '[role="dialog"][aria-label="Git worktrees"] > div:first-child > span:first-child' }, { name: "worktree-project", selector: '[role="dialog"][aria-label="Git worktrees"] > div:first-child > span:last-child' }, { name: "worktree-list", selector: '[role="dialog"][aria-label="Git worktrees"] > div.overflow-y-auto' }, { name: "worktree-note", selector: '[role="dialog"][aria-label="Git worktrees"] > div.overflow-y-auto > div:not(.worktree-menu__entry)' }, { name: "worktree-entry", selector: '[data-testid^="worktree-entry-"]', key: { self: !0, attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-entry-branch", selector: ".worktree-menu__entry-branch", key: { closest: '[data-testid^="worktree-entry-"]', attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-badge", selector: '[data-testid^="worktree-entry-"] .worktree-menu__entry-branch > span', key: { closest: '[data-testid^="worktree-entry-"]', attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-entry-path", selector: ".worktree-menu__entry-path", key: { closest: '[data-testid^="worktree-entry-"]', attr: "data-testid", strip: "worktree-entry-" } }, { name: "worktree-open", selector: '[data-testid^="worktree-open-"]', key: { self: !0, attr: "data-testid", strip: "worktree-open-" } }, { name: "worktree-remove", selector: '[data-testid^="worktree-remove-"]', key: { self: !0, attr: "data-testid", strip: "worktree-remove-" } }, { name: "worktree-error", selector: '[data-testid="worktree-error"]' }, { name: "worktree-new", selector: '[data-testid="worktree-new"]' }, { name: "worktree-name-input", selector: '[data-testid="worktree-name-input"]' }, { name: "worktree-start-input", selector: '[data-testid="worktree-start-input"]' }, { name: "worktree-branch-input", selector: '[data-testid="worktree-branch-input"]' }, { name: "worktree-parent-select", selector: '[data-testid="worktree-parent-select"]' }, { name: "worktree-new-branch", selector: '[data-testid="worktree-new-branch"]' }, { name: "worktree-path-input", selector: '[data-testid="worktree-path-input"]' }, { name: "worktree-agent-select", selector: '[data-testid="worktree-agent-select"]' }, { name: "worktree-create-cancel", selector: '[data-testid="worktree-create-cancel"]' }, { name: "worktree-create-submit", selector: '[data-testid="worktree-create-submit"]' }, { name: "worktree-setup-edit", selector: '[data-testid="worktree-setup-edit"]' }, { name: "worktree-run-setup", selector: '[data-testid="worktree-run-setup"]' }, { name: "worktree-setup-command", selector: '[data-testid="worktree-setup-command"]' }, { name: "worktree-setup-folder", selector: '[data-testid="worktree-setup-folder"]' }, { name: "worktree-setup-input", selector: '[data-testid="worktree-setup-input"]' }, { name: "worktree-setup-agents", selector: '[data-testid="worktree-setup-agents"]' }, { name: "worktree-setup-cancel", selector: '[data-testid="worktree-setup-cancel"]' }, { name: "worktree-setup-save", selector: '[data-testid="worktree-setup-save"]' }, { name: "worktree-confirm", selector: '[data-testid="confirm-dialog"]' }, { name: "worktree-confirm-message", selector: ".confirm-dialog__message" }, { name: "worktree-confirm-accept", selector: '[data-testid="confirm-accept"]' }, { name: "worktree-confirm-cancel", selector: '[data-testid="confirm-cancel"]' }], "terminal-search": [{ name: "terminal-frame", selector: '[data-testid="persistent-agent-terminal"]' }, { name: "term-search", selector: '[data-testid="term-search"]' }, { name: "term-search-input", selector: '[data-testid="term-search-input"]' }, { name: "term-search-button", selector: '[data-testid="term-search"] > button', key: { self: !0, attr: "title" } }], "agent-control": [{ name: "terminal-frame", selector: '[data-testid="persistent-agent-terminal"]' }, { name: "agent-control-chip", selector: '[data-testid="agent-control-chip"]' }, { name: "agent-control-label", selector: '[data-testid="agent-control-chip"] > span' }, { name: "agent-control-button", selector: '[data-testid="agent-control-chip"] > button' }, { name: "agent-control-error", selector: ".terminal__cli-error" }, { name: "agent-control-ended", selector: ".terminal__exited", key: { self: !0, attr: "data-testid" } }, { name: "agent-control-ended-text", selector: ".terminal__exited-text" }, { name: "agent-control-ended-button", selector: ".terminal__exited-actions > button", key: { self: !0, attr: "data-testid" } }], "phone-size": [{ name: "terminal-frame", selector: '[data-testid="persistent-agent-terminal"]' }, { name: "phone-size-notice", selector: '[data-testid="phone-size-notice"]' }, { name: "phone-size-chip", selector: '[data-testid="phone-size-chip"]' }, { name: "phone-size-heading", selector: '[data-testid="phone-size-notice"] span.font-semibold' }, { name: "phone-size-text", selector: '[data-testid="phone-size-notice"] span:not(.font-semibold)' }, { name: "phone-size-fold", selector: '[aria-label="Keep phone size and hide this"]' }, { name: "phone-size-button", selector: '[data-testid="phone-size-notice"] div.flex.flex-wrap > button, [data-testid="phone-size-chip"] > button' }], window: [{ name: "sidebar-card", selector: '[data-testid="sidebar-card"]' }, { name: "main-card", selector: '[data-testid="main-card"]' }, { name: "tools-card", selector: '[data-testid="tools-card"]' }, { name: "sidebar-toggle", selector: '[data-testid="sidebar-collapse-toggle"]' }, { name: "drawer-toggle", selector: '[data-testid="workspace-tools-toggle"]' }, { name: "resize-sidebar", selector: '[data-testid="resize-sidebar"]' }, { name: "resize-tools", selector: '[data-testid="resize-tools"]' }, { name: "tools-tab", selector: 'nav[aria-label="Files, Git and Browser"] > button' }, { name: "status-bar", selector: "footer.status-bar" }], settings: [{ name: "settings-modal", selector: '[data-testid="settings-modal"]' }, { name: "settings-nav-card", selector: '[data-testid="settings-modal"] > nav' }, { name: "settings-close", selector: '[data-testid="settings-close"]' }, { name: "settings-nav", selector: 'nav [data-testid^="settings-nav-"]', key: { self: !0, attr: "data-testid", strip: "settings-nav-" } }, { name: "settings-main-card", selector: '[data-testid="settings-modal"] > main' }, { name: "settings-search", selector: '[data-testid="settings-search"]' }, { name: "settings-title", selector: '[data-testid="settings-modal"] > main h1' }, { name: "settings-body", selector: '[data-testid="settings-modal"] .settings-modal__body' }, { name: "settings-group-title", selector: '[data-testid="settings-modal"] > main h3' }, { name: "settings-group-card", selector: '[data-testid="settings-modal"] > main section > div.rounded-ui' }, { name: "settings-row", selector: '[data-testid="settings-modal"] [data-setting-row]' }, { name: "settings-row-title", selector: '[data-testid="settings-modal"] [data-setting-row] > div:first-child > div:first-child' }, { name: "settings-row-description", selector: '[data-testid="settings-modal"] [data-setting-row] > div:first-child > div:nth-child(2)' }, { name: "settings-result-title", selector: '[data-testid^="settings-result-"] > h2' }], files: [{ name: "files-explorer", selector: '[data-testid="workspace-files-view"]' }, { name: "files-tree", selector: '[data-testid="workspace-file-tree-scroll"]' }, { name: "files-refresh", selector: '[aria-label="Refresh file tree"]' }, { name: "files-entry", selector: '[data-testid^="workspace-file-entry-"]', key: { self: !0, attr: "data-testid", strip: "workspace-file-entry-" } }, { name: "files-entry-icon", selector: '[data-testid^="workspace-file-entry-"] > svg[data-file-icon]', key: { closest: '[data-testid^="workspace-file-entry-"]', attr: "data-testid", strip: "workspace-file-entry-" } }, { name: "files-entry-name", selector: '[data-testid^="workspace-file-entry-"] > span.flex-1', key: { closest: '[data-testid^="workspace-file-entry-"]', attr: "data-testid", strip: "workspace-file-entry-" } }, { name: "files-pane", selector: '[data-testid="workspace-file-pane"]' }, { name: "files-file-title", selector: ".workspace-files__file-title > span:first-child" }, { name: "files-dirty", selector: '.workspace-files__file-title > span[title="Unsaved changes"]' }, { name: "files-ask-agent", selector: '[data-testid="workspace-file-ask-agent"]' }, { name: "files-ask-agent-label", selector: '[data-testid="workspace-file-ask-agent"]', textRange: !0 }, { name: "files-save", selector: ".workspace-files__save" }, { name: "files-markdown-view", selector: '[aria-label="Markdown view"]' }, { name: "files-markdown-preview-button", selector: '[aria-label="Markdown view"] > button:last-child' }, { name: "files-markdown-preview", selector: '[data-testid="workspace-markdown-preview"]' }, { name: "files-conflict", selector: '[data-testid="workspace-file-conflict"]' }, { name: "files-conflict-title", selector: '[data-testid="workspace-file-conflict"] > strong' }, { name: "files-conflict-action", selector: '[data-testid="workspace-file-conflict"] button' }, { name: "files-editor", selector: '[data-testid="workspace-file-editor-area"]' }, { name: "editor-text", selector: '[data-testid="workspace-file-editor-area"] .cm-scroller' }, { name: "files-asset", selector: '[data-testid="workspace-file-asset"]' }, { name: "files-asset-header", selector: '[data-testid="workspace-file-asset"] > header' }, { name: "files-asset-title", selector: '[data-testid="workspace-file-asset"] > header > strong' }, { name: "files-image-viewer", selector: '[data-testid="workspace-image-viewer"]' }, { name: "files-image-toolbar", selector: '[data-testid="workspace-image-viewer"] > [role="toolbar"]' }, { name: "files-image-status", selector: '[data-testid="workspace-image-info"]' }], review: [{ name: "review-root", selector: '[data-testid="workspace-git-review"]' }, { name: "git-refresh", selector: '[data-testid="git-refresh"]' }, { name: "git-header", selector: '[data-testid="git-header"]' }, { name: "git-status-pill", selector: '[data-testid="git-status-pill"]' }, { name: "git-open-tab", selector: '[data-testid="git-open-tab"]' }, { name: "git-toolbar", selector: '[data-testid="git-toolbar"]' }, { name: "git-diff-target", selector: '[data-testid="git-diff-target"]' }, { name: "git-turn-session", selector: '[data-testid="git-turn-session"]' }, { name: "git-status", selector: '[data-testid="git-status"]' }, { name: "git-change", selector: '[data-testid^="git-change-"]', key: { self: !0, attr: "data-testid", strip: "git-change-" } }, { name: "git-dir", selector: '[data-testid^="git-dir-"]', key: { self: !0, attr: "data-testid", strip: "git-dir-" } }, { name: "git-rail-toggle", selector: '[data-testid="git-rail-toggle"]' }, { name: "git-changes", selector: '[role="tree"][aria-label="Changed paths"]' }, { name: "git-diff", selector: '[data-testid="git-diff"]' }, { name: "git-diff-empty", selector: '[data-testid="git-diff-empty"]' }, { name: "git-file-header", selector: '[data-testid="git-diff"] article > header' }, { name: "git-hunk-header", selector: '[data-testid="git-diff"] section > div:first-child' }, { name: "git-diff-line", selector: '[data-testid="git-diff-line"]' }, { name: "git-line-comments", selector: '[data-testid="git-line-comments"]' }, { name: "git-comment-composer", selector: '[data-testid="git-comment-composer"]' }], chat: [{ name: "chat-root", selector: '[data-testid="native-cli-chat"]' }, { name: "chat-list", selector: ".chat__list" }, { name: "chat-empty", selector: ".chat__list > div > p" }, { name: "chat-user", selector: ".message--user" }, { name: "chat-assistant", selector: ".message--assistant" }, { name: "chat-markdown", selector: '[data-testid="chat-markdown"]' }, { name: "chat-ui", selector: '[data-testid="native-cli-perch-ui"]' }, { name: "chat-ui-callout", selector: '[data-ui="callout"]' }, { name: "chat-ui-stat", selector: '[data-ui="stats"] > div:not([data-ui-rest])' }, { name: "chat-ui-table", selector: '[data-ui="table"]' }, { name: "chat-ui-cell", selector: '[data-ui="table"] [role="cell"]' }, { name: "chat-ui-step", selector: '[data-ui="steps"] > li[data-state]' }, { name: "chat-ui-bar", selector: '[data-ui="bars"] > div:not([data-ui-rest])' }, { name: "chat-ui-bar-fill", selector: '[data-ui="bars"] > div:not([data-ui-rest]) > span:nth-child(2) > span' }, { name: "chat-run", selector: '[data-testid="native-cli-run"]' }, { name: "chat-run-summary", selector: '[data-testid="native-cli-run"] > summary' }, { name: "chat-run-label", selector: '[data-testid="native-cli-run"] > summary', textRange: !0 }, { name: "chat-run-step", selector: '[data-testid="native-cli-run"] [data-native-step]' }, { name: "chat-diff-card", selector: '[data-testid="native-cli-diff-card"]' }, { name: "chat-diff-toggle", selector: '[data-testid="native-cli-diff-card"] button[aria-expanded]' }, { name: "chat-diff-rows", selector: '[data-testid="native-cli-diff-rows"]' }, { name: "chat-diff-row", selector: '[data-testid="native-cli-diff-rows"] > div' }, { name: "chat-turn-rollup", selector: '[data-testid="native-cli-turn-rollup"]' }, { name: "chat-changed-files", selector: '[data-testid="native-cli-changed-files"]' }, { name: "chat-changed-file", selector: '[data-testid="native-cli-changed-files"] summary' }, { name: "chat-now", selector: '[data-testid="native-cli-now"]' }, { name: "chat-working", selector: '[data-testid="native-cli-working"]' }, { name: "chat-request", selector: '[data-testid="native-cli-request"]' }, { name: "chat-request-detail", selector: '[data-testid="native-cli-request-detail"]' }, { name: "chat-request-option", selector: '[data-testid^="native-cli-request-option-"]', key: { self: !0, attr: "data-testid", strip: "native-cli-request-option-" } }, { name: "chat-outbox", selector: "[data-native-outbox]" }, { name: "chat-sender-card", selector: '[data-testid="native-cli-sender-card"]' }, { name: "chat-sender-title", selector: '[data-testid="native-cli-sender-title"]' }, { name: "chat-sender-preview", selector: '[data-testid="native-cli-sender-preview"]' }, { name: "chat-sender-body", selector: '[data-testid="native-cli-sender-body"]' }, { name: "chat-rail", selector: '[data-testid="native-cli-rail"]' }, { name: "chat-rail-tick", selector: '[data-testid="native-cli-rail"] > button' }, { name: "chat-find", selector: '[data-testid="native-cli-find"]' }, { name: "chat-find-field", selector: '[aria-label="Find in chat"]' }, { name: "chat-find-count", selector: '[data-testid="native-cli-find-count"]' }, { name: "chat-chips", selector: '[data-testid="native-cli-chips"]' }, { name: "chat-tasks", selector: '[data-testid="native-cli-tasks"]' }, { name: "chat-tasks-chip", selector: '[data-testid="native-cli-tasks-chip"]' }, { name: "chat-decisions-chip", selector: '[data-testid="native-cli-decisions-chip"]' }, { name: "chat-control-bar", selector: '[data-testid="native-cli-control-bar"]' }, { name: "chat-composer-box", selector: ".chat__input" }, { name: "chat-composer", selector: '[data-testid="native-cli-composer"]' }, { name: "chat-add", selector: '[data-testid="native-cli-add"]' }, { name: "chat-add-menu", selector: '[role="menu"][aria-label="Add to message"]' }, { name: "chat-add-item", selector: '[role="menu"][aria-label="Add to message"] > button', key: { self: !0, attr: "data-testid", strip: "native-cli-add-" } }, { name: "chat-folder", selector: '[data-testid="native-cli-folder"]' }, { name: "chat-mode", selector: '[data-testid="native-cli-permission-mode"]' }, { name: "chat-model", selector: ".native-cli-chat__model" }, { name: "chat-context", selector: '[data-testid="native-cli-context"]' }, { name: "chat-send", selector: '.chat__input button[type="submit"]' }, { name: "chat-menu", selector: '[data-testid="native-cli-menu"]' }, { name: "chat-menu-option", selector: '[data-testid="native-cli-menu"] > [role="option"]' }] };
 export {
-  Sk as NAMED_ELEMENTS,
+  Nk as NAMED_ELEMENTS,
   Fb as React,
   Rv as SCHEMA,
-  _k as SCROLL_AREAS,
-  wk as STYLE_KEYS,
-  kk as describeToGpui,
-  bk as jsxRuntime,
-  vk as mount,
-  yk as reactDom,
-  xk as sdk
+  Sk as SCROLL_AREAS,
+  kk as STYLE_KEYS,
+  Ek as describeToGpui,
+  yk as jsxRuntime,
+  xk as mount,
+  wk as reactDom,
+  _k as sdk
 };

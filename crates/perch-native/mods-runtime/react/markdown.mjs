@@ -4,7 +4,7 @@
 //! The documents themselves are drawn by the window's Markdown engine
 //! (`MarkdownPreview` and `Markdown` in `sdk.mjs`, `perch-markdown`).
 import { MAX_UI_FENCES, parseUi } from "../../../../packages/web/src/views/nativeChat/uiBlocks.ts";
-import { MAX_DIAGRAMS, diagramFits, fenceDisplayMath, isDiagramLang } from "../../../../packages/web/src/views/nativeChat/displayMath.ts";
+import { MAX_DIAGRAMS, diagramFits, fenceDisplayMath, hasDiagramFence, isDiagramLang } from "../../../../packages/web/src/views/nativeChat/displayMath.ts";
 
 /** The web renders this much of a document; the rest is left to Source. */
 export const FILE_PREVIEW_MAX_CHARS = 200_000;
@@ -122,7 +122,7 @@ function htmlEnd(line, follows, next = "") {
  */
 export function uiSegments(text, streaming = false, diagrams = false) {
   const source = diagrams ? fenceDisplayMath(String(text ?? "")) : String(text ?? "");
-  if (!source.includes("perch-ui") && !(diagrams && /mermaid|math/.test(source))) return [{ kind: "markdown", text: source }];
+  if (!source.includes("perch-ui") && !(diagrams && hasDiagramFence(source))) return [{ kind: "markdown", text: source }];
   const lines = source.split(/\r?\n/);
   const out = [];
   const spans = new Map(); // each Markdown run's lines, [from, to)

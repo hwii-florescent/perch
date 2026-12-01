@@ -272,12 +272,12 @@ export async function relayBlobUrl(url: string): Promise<string> {
 }
 
 /** `url` itself on the LAN; in relay mode an object URL once fetched (null
- * until then, and `onError` if it cannot be). */
-export function useRelayUrl(url: string, onError: () => void): string | null {
+ * until then, and `onError` if it cannot be). A null `url` asks for nothing. */
+export function useRelayUrl(url: string | null, onError: () => void): string | null {
   const relay = isRelayMode();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!relay) return;
+    if (!relay || !url) return;
     let live = true;
     let made: string | null = null;
     setBlobUrl(null);
