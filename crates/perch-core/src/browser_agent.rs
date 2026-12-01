@@ -423,6 +423,9 @@ fn redact_pairs(pairs: &str) -> String {
     out
 }
 
+/// Punctuation after an address in text (`(see /cb?code=…).`): the sentence's, not the address's.
+const AFTER_ADDRESS: [char; 8] = [',', '.', ';', ':', '!', ')', ']', '}'];
+
 /// Where an address in text ends.
 fn ends_address(c: char) -> bool {
     c.is_whitespace() || "\"'<>`".contains(c)
@@ -457,8 +460,7 @@ pub fn redact_urls_in(text: &str) -> String {
         text.split_inclusive(ends_address)
             .map(|piece| {
                 let word = piece.trim_end_matches(ends_address);
-                // Punctuation after it (`(see /cb?code=…).`) is the sentence's.
-                let bare = word.trim_end_matches([',', '.', ';', ':', '!', ')', ']', '}']);
+                let bare = word.trim_end_matches(AFTER_ADDRESS);
                 redact_relative(bare) + &piece[bare.len()..]
             })
             .collect()
@@ -475,6 +477,7 @@ pub fn redact_urls_in(text: &str) -> String {
         let end = text[start..]
             .find(ends_address)
             .map_or(text.len(), |length| start + length);
+        let end = start + text[start..end].trim_end_matches(AFTER_ADDRESS).len();
         out += &relative(&text[at..start]);
         out += &redact_url(&text[start..end]);
         at = end;
@@ -1072,8 +1075,8 @@ mod tests {
                 "back to callback?code=REDACTED, hash #access_token=REDACTED&expires_in=60 (see /cb?code=REDACTED).",
             ),
             (
-                "at http://localhost:3000/a?token=x then /b?token=y",
-                "at http://localhost:3000/a?token=REDACTED then /b?token=REDACTED",
+                "at http://localhost:3000/a?token=x then /b?token=y (see http://localhost:3000/cb?code=abc).",
+                "at http://localhost:3000/a?token=REDACTED then /b?token=REDACTED (see http://localhost:3000/cb?code=REDACTED).",
             ),
             // A hash route, secrets after a fragment, and an address inside a value.
             (

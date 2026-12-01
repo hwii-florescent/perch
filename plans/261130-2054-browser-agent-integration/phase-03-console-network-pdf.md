@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 3: Console, network, PDF and Web Inspector
 
-Status: done, reviewed by `claude -p --model opus`, the fallback since pi was out of usage every round (REQUEST_CHANGES, round 3; its one important finding, PDFs staged as `.png`, fixed and tested after it), 2026-12-01
+Status: done, reviewed by `claude -p --model opus`, the fallback since pi was out of usage every round (REQUEST_CHANGES, round 3; its one important finding, PDFs staged as `.png`, fixed and tested after it), 2026-12-01 Post-merge fixes for pi's retro review: reviewed by Claude's `code-review` skill at high effort, the fallback since pi was out of usage every round (no blocker or important finding, round 3), 2026-12-01.
 
 Agents can read a page's console errors and network requests in a bounded, redacted form, save a page as PDF, and the
 person can open Safari's Web Inspector on a page.
@@ -86,6 +86,6 @@ person can open Safari's Web Inspector on a page.
   `network` and `pdf` go only to a window whose `browser.pages` names `browser.capture.v1`. The rings count UTF-8
   bytes. The hook tells an Error by `Error.isError` and reads only its own name and message, so logging a Proxy
   runs none of its traps (a WebKit without `Error.isError` names an Error `[object]`); a DOMException is named through its own
-  interface getters. A picture is counted again over the box it was taken of. The probe checks each.
+  interface getters. A picture is counted again over the box it was taken of, and both in the same document. The probe checks each.
   - The memory probe was not run on this branch (`scripts/measure-native-memory.sh --build --apps native --states
     a,g,h`): it opens real windows.

@@ -272,7 +272,7 @@ impl Capture {
     }
 }
 
-/// WebKit's PDF of the whole page (`createPDFWithConfiguration:`, macOS 11) as `{pdf, url, foreign, secrets}`: the
+/// WebKit's PDF of the whole page (`createPDFWithConfiguration:`, macOS 11) as `{pdf, url, foreign, secrets, doc}`: the
 /// URL read when it is made, and the page script's `counts` of other sites' frames and typed secret fields in the
 /// whole page (the core refuses a PDF that would show either).
 ///
@@ -305,6 +305,7 @@ pub unsafe fn make_pdf(web: Retained<wry::WryWebView>, counts: Value, done: Done
                     "url": url,
                     "foreign": counts["foreign"],
                     "secrets": counts["secrets"],
+                    "doc": counts["doc"],
                 })),
                 Err(code) => Err(code.into()),
             });

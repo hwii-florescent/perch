@@ -429,15 +429,14 @@ fn recount_script(script: &str, made: &Value) -> String {
 }
 
 /// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames and
-/// secret fields it was made with, over the same element box (a picture's; a moved one was counted elsewhere than
-/// pictured); `page_changed` otherwise.
+/// secret fields it was made with, in the same document; `page_changed` otherwise.
 fn counted_alike(made: Value, again: Result<Value, String>) -> Result<Value, String> {
     match again {
         Ok(again)
             if again["ok"] == json!(true)
                 && again["foreign"] == made["foreign"]
                 && again["secrets"] == made["secrets"]
-                && again["box"] == made["box"] =>
+                && again["doc"] == made["doc"] =>
         {
             Ok(made)
         }
@@ -488,6 +487,7 @@ unsafe fn take_picture(web: Retained<wry::WryWebView>, rect: CgRect, counts: Val
                     "foreign": counts["foreign"],
                     "secrets": counts["secrets"],
                     "box": counts["box"],
+                    "doc": counts["doc"],
                 })),
                 None => Err("no_picture".into()),
             });
@@ -703,7 +703,7 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let found: Done = Box::new(move |answer| {
             let found = answer.and_then(|answer| {
-                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "box": answer["box"] });
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "box": answer["box"], "doc": answer["doc"] });
                 element_rect(&answer, zoom).map(|rect| (rect, counts))
             });
             match found {
@@ -731,7 +731,7 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let counted: Done = Box::new(move |answer| match answer {
             Ok(answer) if answer["ok"] == json!(true) => {
-                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"] });
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "doc": answer["doc"] });
                 // SAFETY: WebKit answers the script on the main thread.
                 unsafe { super::capture::make_pdf(web, counts, done) }
             }
@@ -800,16 +800,18 @@ mod tests {
             counted_alike(made.clone(), again(1, 0)).unwrap_err(),
             "page_changed"
         );
-        let pictured =
-            json!({ "png": "iVBO", "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20] });
-        let moved =
-            Ok(json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, -160, 100, 20] }));
-        assert_eq!(
-            counted_alike(pictured.clone(), moved).unwrap_err(),
-            "page_changed",
-            "an element that moved was counted elsewhere than pictured"
+        let pictured = json!({ "png": "iVBO", "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d1" });
+        let navigated = Ok(
+            json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d2" }),
         );
-        let still = Ok(json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20] }));
+        assert_eq!(
+            counted_alike(pictured.clone(), navigated).unwrap_err(),
+            "page_changed",
+            "a page that loaded another document meanwhile"
+        );
+        let still = Ok(
+            json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20], "doc": "d1" }),
+        );
         assert_eq!(counted_alike(pictured.clone(), still), Ok(pictured.clone()));
         // The second count of a picture is over the box it was taken of, not the element's box now.
         let script = recount_script("whole page", &pictured);
