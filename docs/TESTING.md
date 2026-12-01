@@ -295,10 +295,13 @@ Useful existing coverage (not a claim of a fresh passing run):
   `--project=chromium --grep 'claude: phone review'` for the focused Haiku case. Select changed files with
   the Diff file dropdown, which is available even when the narrow review hides the file rail.
 - `worktree-setup.spec.ts` (main config, no agent turns) saves a project's setup command from the worktree menu,
-  checks that a ticked create runs it once in the new checkout's own Run terminal (the sidebar row opens it) and
+  checks that a ticked create runs it once in the new checkout's own Run terminal (the sidebar row opens it, and the
+  terminal is a live shell in the checkout afterwards) and
   that an unticked create runs nothing. The core's rules (a changed command, agents' checkouts, a remote workspace,
-  the one-shot admission) are `cargo test -p perch-core worktree_setup`, `spawn_worktree_runs` and
-  `a_remote_is_never_asked_to_run_a_setup_command`; the native mod
+  the one-shot admission, the shown folder) are `cargo test -p perch-core worktree_setup`,
+  `a_retried_create_runs_its_setup_once` (a real create retried, setup once), `spawn_worktree_runs`,
+  `a_bots_job_runs_in_the_project_it_names` (the spawn route with setup on: the child launches before setup's
+  terminal opens) and `a_remote_is_never_asked_to_run_a_setup_command`; the native mod
   gate is `cargo test -p perch-native --lib only_the_worktree_menu`; the screen is `npm test`
   (`stock-ui/worktree/main.test.tsx`) and the parity states `worktree/create-setup` and `worktree/setup-command`.
   `cargo test -p perch-core launch_keeps_user_and_repo_hooks` pins that Perch's launches leave the person's and the

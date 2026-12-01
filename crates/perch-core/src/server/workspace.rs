@@ -719,21 +719,56 @@ fn publish_workspace_locked(
     );
 }
 
-/// A person's new checkout, registered: run the setup command their create form showed (`run_setup`),
-/// once (`terminal::start_worktree_setup`). Without one nothing runs and there is no outcome.
+/// What a person's create form showed of the Project's setup command: the command and the folder it said it
+/// runs in (`runSetup`, `setupFolder`).
+#[derive(Debug, Clone)]
+pub(super) struct ShownSetup {
+    pub command: String,
+    pub folder: Option<String>,
+}
+
+impl ShownSetup {
+    pub(super) fn of(command: Option<String>, folder: Option<String>) -> Option<Self> {
+        command.map(|command| Self { command, folder })
+    }
+}
+
+/// A person's new checkout, registered: run the setup command their create form showed, once, if the checkout is
+/// in the folder the form showed (`terminal::start_worktree_setup_with`). Without one nothing runs and there is no
+/// outcome.
 pub(super) async fn person_setup(
     app: &AppState,
     workspace: &WorkspaceSummary,
-    run_setup: Option<String>,
+    shown: Option<ShownSetup>,
 ) -> Option<crate::protocol::WorktreeSetupOutcome> {
-    let shown = run_setup?;
+    person_setup_with(app, workspace, shown, super::terminal::open_run_terminal).await
+}
+
+/// [`person_setup`] with the terminal's start given: a test admits and records the setup and starts nothing.
+pub(super) async fn person_setup_with(
+    app: &AppState,
+    workspace: &WorkspaceSummary,
+    shown: Option<ShownSetup>,
+    open: impl FnOnce(&AppState, &super::terminal::AdmittedRun) -> anyhow::Result<()> + Send + 'static,
+) -> Option<crate::protocol::WorktreeSetupOutcome> {
+    let ShownSetup { command, folder } = shown?;
+    let Some(folder) = folder else {
+        return Some(crate::protocol::WorktreeSetupOutcome {
+            state: "skipped".into(),
+            session_id: None,
+            reason: Some(
+                "The create form did not say which folder setup runs in. Nothing ran.".into(),
+            ),
+        });
+    };
     let (app, id, path) = (app.clone(), workspace.id.clone(), workspace.path.clone());
     let started = tokio::task::spawn_blocking(move || {
-        super::terminal::start_worktree_setup(
+        super::terminal::start_worktree_setup_with(
             &app,
             &id,
             &path,
-            super::terminal::SetupApproval::Person(shown),
+            super::terminal::SetupApproval::Person { command, folder },
+            open,
         )
         .0
     })
@@ -756,7 +791,7 @@ pub(super) fn handle_worktree_create(
     host_id: Option<String>,
     req: crate::worktree::CreateRequest,
     parent: Option<String>,
-    run_setup: Option<String>,
+    run_setup: Option<ShownSetup>,
 ) {
     if route_worktree_request(state, host_id.as_deref(), &request_id, raw_text) {
         return;
@@ -1847,35 +1882,36 @@ mod worktree_setup_tests {
         assert!(status.success(), "git {args:?}");
     }
 
-    /// A new checkout's setup runs only the command the person's form showed, or for an agent's
-    /// checkout only when the Project allows it; once per admission, in a Run session whose folder is
-    /// the checkout; an unconfirmed start is unknown and keeps its session; another computer's
-    /// workspace and a Project without a command run nothing.
+    /// A new checkout's setup runs only the command the person's form showed, in the folder it showed, or for an
+    /// agent's checkout only when the Project allows it; once per checkout, in a Run session whose folder is the
+    /// checkout; an unconfirmed start is unknown and keeps its session; another computer's workspace and a Project
+    /// without a command run nothing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn worktree_setup_runs_only_what_was_shown_once_and_for_agents_only_when_allowed() {
         let root = std::env::temp_dir().join(format!("perch-setup-unit-{}", Uuid::new_v4()));
-        let folder = root.join("checkout");
-        std::fs::create_dir_all(&folder).unwrap();
-        let folder = std::fs::canonicalize(&folder)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let checkout = |name: &str| {
+            let folder = root.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::canonicalize(&folder)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let folder = checkout("checkout");
         let (address, db) = boot(&root).await;
         let app = super::super::booted_state(address);
         let (project, workspace) = db
             .create_project("local", &folder, Some("p"), None)
             .unwrap();
         let opened: Opened = Arc::default();
-        let setup = |approval| {
-            let (app, id, folder, open) = (
-                app.clone(),
-                workspace.id.clone(),
-                folder.clone(),
-                recorder(&opened),
-            );
-            start_worktree_setup_with(&app, &id, &folder, approval, open)
+        let setup = |folder: &str, approval| {
+            let (app, id, open) = (app.clone(), workspace.id.clone(), recorder(&opened));
+            start_worktree_setup_with(&app, &id, folder, approval, open)
         };
-        let outcome_of = |approval| setup(approval).0;
+        let person = |command: &str, folder: &str| SetupApproval::Person {
+            command: command.into(),
+            folder: folder.into(),
+        };
         let run_sessions = || {
             db.list_sessions()
                 .unwrap()
@@ -1894,10 +1930,10 @@ mod worktree_setup_tests {
 
         // No command: nothing is admitted or recorded.
         skipped(
-            outcome_of(SetupApproval::Person("make".into())),
+            setup(&folder, person("make", &folder)).0,
             "no setup command",
         );
-        skipped(outcome_of(SetupApproval::Agent), "no setup command");
+        skipped(setup(&folder, SetupApproval::Agent).0, "no setup command");
         assert_eq!((opened.lock().unwrap().len(), run_sessions()), (0, 0));
 
         let command = "touch setup-ran".to_string();
@@ -1910,17 +1946,23 @@ mod worktree_setup_tests {
         )
         .unwrap();
         skipped(
-            outcome_of(SetupApproval::Person("touch other".into())),
+            setup(&folder, person("touch other", &folder)).0,
             "changed after the form opened",
         );
+        // The form showed another folder than the one the checkout was made in.
+        let elsewhere = checkout("elsewhere");
         skipped(
-            outcome_of(SetupApproval::Agent),
+            setup(&folder, person(&command, &elsewhere)).0,
+            "as the form showed",
+        );
+        skipped(
+            setup(&folder, SetupApproval::Agent).0,
             "only for worktrees a person creates",
         );
         assert_eq!((opened.lock().unwrap().len(), run_sessions()), (0, 0));
 
         // What the form showed: one Run session in the checkout's workspace, started in the checkout.
-        let (started, ran) = setup(SetupApproval::Person(command.clone()));
+        let (started, ran) = setup(&folder, person(&command, &folder));
         assert_eq!(started.state, "started", "{started:?}");
         assert_eq!(
             ran.as_deref(),
@@ -1944,6 +1986,15 @@ mod worktree_setup_tests {
             (folder.as_str(), Some(workspace.id.as_str()))
         );
         assert_eq!(run_sessions(), 1);
+        // Once per checkout: the same checkout again (a retried create) finds that session and runs nothing.
+        let again = setup(&folder, person(&command, &folder)).0;
+        assert_eq!(
+            (again.state.as_str(), again.session_id.as_deref()),
+            ("unknown", Some(session_id.as_str())),
+            "{again:?}"
+        );
+        assert!(again.reason.unwrap().contains("already started once"));
+        assert_eq!((opened.lock().unwrap().len(), run_sessions()), (1, 1));
 
         // The Project lets agents' checkouts run it too.
         db.set_project_setup(
@@ -1954,15 +2005,19 @@ mod worktree_setup_tests {
             }),
         )
         .unwrap();
-        assert_eq!(outcome_of(SetupApproval::Agent).state, "started");
+        assert_eq!(
+            setup(&checkout("agents"), SetupApproval::Agent).0.state,
+            "started"
+        );
         assert_eq!(run_sessions(), 2);
 
         // An admitted start that is not confirmed is unknown; its session and bookkeeping stay.
+        let unconfirmed = checkout("unconfirmed");
         let unknown = start_worktree_setup_with(
             &app,
             &workspace.id,
-            &folder,
-            SetupApproval::Person(command.clone()),
+            &unconfirmed,
+            person(&command, &unconfirmed),
             |_, _| anyhow::bail!("perchd did not answer"),
         )
         .0;
@@ -1993,8 +2048,9 @@ mod worktree_setup_tests {
         assert_eq!(opened.lock().unwrap().len(), before + 1);
 
         // Another computer's workspace runs nothing.
+        let remote_folder = checkout("remote");
         let (remote, remote_workspace) = db
-            .create_project("ssh-box", "/srv/remote", Some("r"), None)
+            .create_project("ssh-box", &remote_folder, Some("r"), None)
             .unwrap();
         db.set_project_setup(
             &remote.id,
@@ -2008,8 +2064,8 @@ mod worktree_setup_tests {
             start_worktree_setup_with(
                 &app,
                 &remote_workspace.id,
-                "/srv/remote",
-                SetupApproval::Person(command.clone()),
+                &remote_folder,
+                person(&command, &remote_folder),
                 recorder(&opened),
             )
             .0,
@@ -2025,6 +2081,73 @@ mod worktree_setup_tests {
             json!({"type": "worktree.create", "repoPath": "/r", "branch": "b", "newBranch": true})
         );
         assert_eq!(opened.lock().unwrap().len(), before + 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A create retried after its reply was lost reuses its checkout, and the setup it started is not started
+    /// again: the real create, registration and setup of a person's create, twice.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_retried_create_runs_its_setup_once() {
+        let root = std::env::temp_dir().join(format!("perch-setup-retry-{}", Uuid::new_v4()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        let repo = std::fs::canonicalize(&repo).unwrap();
+        let (address, db) = boot(&root).await;
+        let app = super::super::booted_state(address);
+        let (project, _) = db
+            .create_project("local", &repo.to_string_lossy(), Some("repo"), None)
+            .unwrap();
+        let command = "touch setup-ran".to_string();
+        db.set_project_setup(
+            &project.id,
+            Some(&crate::db::WorktreeSetup {
+                command: command.clone(),
+                for_agents: false,
+            }),
+        )
+        .unwrap();
+        let path = root
+            .join("checkouts")
+            .join("retry")
+            .to_string_lossy()
+            .into_owned();
+        let request = crate::worktree::CreateRequest {
+            repo_path: repo.to_string_lossy().into_owned(),
+            branch: "retry".into(),
+            name: None,
+            new_branch: true,
+            path: Some(path.clone()),
+            start_from: None,
+        };
+        let opened: Opened = Arc::default();
+        let mut outcomes = Vec::new();
+        for _ in 0..2 {
+            let created = crate::worktree::create(&request).await.unwrap();
+            let workspace = register_created(&app, &request.repo_path, &created, None)
+                .await
+                .unwrap();
+            let shown = ShownSetup::of(Some(command.clone()), Some(path.clone()));
+            outcomes.push(
+                person_setup_with(&app, &workspace, shown, recorder(&opened))
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert_eq!(outcomes[0].state, "started", "{outcomes:?}");
+        assert_eq!(outcomes[1].state, "unknown", "{outcomes:?}");
+        assert_eq!(outcomes[1].session_id, outcomes[0].session_id);
+        assert_eq!(opened.lock().unwrap().len(), 1, "setup started once");
+        let runs = db
+            .list_sessions()
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.id.starts_with("run-"))
+            .count();
+        assert_eq!(runs, 1);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -2131,6 +2254,7 @@ mod worktree_setup_tests {
                 "path": root.join("checkouts").join(branch).to_string_lossy()});
             if let Some(setup) = setup {
                 message["runSetup"] = json!(setup);
+                message["setupFolder"] = message["path"].clone();
             }
             message
         };

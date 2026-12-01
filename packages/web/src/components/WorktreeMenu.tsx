@@ -79,8 +79,8 @@ export function WorktreeMenu({ hostId, cwd, projectKey, className }: WorktreeMen
     const store = usePerchStore.getState;
     return {
       list: () => store().listWorktrees(hostId, cwd).then(answer),
-      create: async ({ branch, newBranch, path, extra, agent, runSetup }: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string; runSetup?: string }) => {
-        const options = setupSupported && runSetup ? { ...extra, runSetup } : extra;
+      create: async ({ branch, newBranch, path, extra, agent, runSetup, setupFolder }: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string; runSetup?: string; setupFolder?: string }) => {
+        const options = setupSupported && runSetup ? { ...extra, runSetup, setupFolder } : extra;
         const reply = background
           ? await store().startWorktreeJob(hostId, cwd, branch, newBranch, path, options)
           : await store().createWorktree(hostId, cwd, branch, newBranch, path, options);

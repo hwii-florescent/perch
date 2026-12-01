@@ -1070,7 +1070,7 @@ pub(super) struct AdmittedRun<'a> {
 }
 
 /// Start a Run in a new owned terminal: the one start of `workspace.run` and of a new checkout's setup
-/// command ([`start_worktree_setup`]). In workspace `workspace_id` (on this computer, in a listed
+/// command ([`start_worktree_setup_with`]). In workspace `workspace_id` (on this computer, in a listed
 /// Project) `admit` checks the Run and names its folder and program, under the foundation lock. Then
 /// `request_id` is admitted durably once (`claim_workspace_run`), the session `run-<request id>` is kept
 /// in the workspace with the folder as its cwd, and the program starts in a new terminal nobody views
@@ -1094,28 +1094,66 @@ pub(super) fn start_owned_run_with(
     admit: impl FnOnce(&crate::db::WorkspaceRow) -> anyhow::Result<(RunFolder, RunProgram)>,
     open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
 ) -> Result<String, RunStartError> {
+    let run =
+        admit_owned_run(app, request_id, workspace_id, admit).map_err(RunStartError::Refused)?;
+    open_owned_run(app, run, open)
+}
+
+/// A Run admitted durably once ([`admit_owned_run`]) and not started yet ([`open_owned_run`]).
+pub(super) struct OwnedRun {
+    session_id: String,
+    workspace_id: String,
+    folder: RunFolder,
+    program: RunProgram,
+}
+
+/// The admission of [`start_owned_run`]: the checks, `admit` and the one durable claim of `request_id`, all under
+/// one hold of the foundation lock, and the session kept in the workspace. Nothing has started yet.
+pub(super) fn admit_owned_run(
+    app: &AppState,
+    request_id: &str,
+    workspace_id: &str,
+    admit: impl FnOnce(&crate::db::WorkspaceRow) -> anyhow::Result<(RunFolder, RunProgram)>,
+) -> anyhow::Result<OwnedRun> {
     let session_id = format!("{}{request_id}", super::session::RUN_SESSION_PREFIX);
-    let (workspace_id, folder, program) = (|| {
-        let _foundation = app.foundation_lock.lock().unwrap();
-        let workspace = app.db.resolve_workspace(workspace_id)?;
-        anyhow::ensure!(
-            workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
-            "Run in an owned terminal is not supported on remote hosts yet"
-        );
-        anyhow::ensure!(
-            super::workspace::in_listed_project(app, &workspace),
-            "That folder is a bot's home, not a Project"
-        );
-        let (folder, program) = admit(&workspace)?;
-        anyhow::ensure!(
-            app.db.claim_workspace_run(request_id)?,
-            "This Run request was already admitted. Check its terminal; it will not be run again."
-        );
-        app.db
-            .create_session_in_workspace(&session_id, &workspace, &folder.path)?;
-        anyhow::Ok((workspace.id, folder, program))
-    })()
-    .map_err(RunStartError::Refused)?;
+    let _foundation = app.foundation_lock.lock().unwrap();
+    let workspace = app.db.resolve_workspace(workspace_id)?;
+    anyhow::ensure!(
+        workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
+        "Run in an owned terminal is not supported on remote hosts yet"
+    );
+    anyhow::ensure!(
+        super::workspace::in_listed_project(app, &workspace),
+        "That folder is a bot's home, not a Project"
+    );
+    let (folder, program) = admit(&workspace)?;
+    anyhow::ensure!(
+        app.db.claim_workspace_run(request_id)?,
+        "This Run request was already admitted. Check its terminal; it will not be run again."
+    );
+    app.db
+        .create_session_in_workspace(&session_id, &workspace, &folder.path)?;
+    Ok(OwnedRun {
+        session_id,
+        workspace_id: workspace.id,
+        folder,
+        program,
+    })
+}
+
+/// The start of an admitted Run in its new terminal. A failed start keeps the session and its bookkeeping and is
+/// unknown; nothing retries it.
+pub(super) fn open_owned_run(
+    app: &AppState,
+    run: OwnedRun,
+    open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
+) -> Result<String, RunStartError> {
+    let OwnedRun {
+        session_id,
+        workspace_id,
+        folder,
+        program,
+    } = run;
     // Even if opening fails, keep the session discoverable; never delete
     // bookkeeping or silently retry after an uncertain start.
     (|| {
@@ -1141,7 +1179,7 @@ pub(super) fn start_owned_run_with(
 
 /// A Run's program in a new terminal with nobody viewing it yet, as a sub-session's agent starts
 /// (`sub_sessions::launch_agent`): registered, named "Run: <program>", launched and let go.
-fn open_run_terminal(app: &AppState, run: &AdmittedRun) -> anyhow::Result<()> {
+pub(super) fn open_run_terminal(app: &AppState, run: &AdmittedRun) -> anyhow::Result<()> {
     let _operation = app.agent_operation_lock.lock().unwrap();
     let provider = crate::agent_fleet::TERMINAL_PROVIDER;
     let key = AgentKey::new(run.workspace_id, run.session_id, provider)?;
@@ -1205,30 +1243,45 @@ fn open_run_terminal(app: &AppState, run: &AdmittedRun) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Who a new checkout's setup command runs for: a person whose create form showed this command, or an
-/// agent (`perch spawn --worktree`).
+/// Who a new checkout's setup command runs for: a person whose create form showed this command and this folder,
+/// or an agent (`perch spawn --worktree`).
 pub(super) enum SetupApproval {
-    Person(String),
+    Person { command: String, folder: String },
     Agent,
+}
+
+/// A new checkout's setup command, admitted once ([`admit_worktree_setup`]) and not started yet.
+pub(super) struct AdmittedSetup {
+    run: OwnedRun,
+    command: String,
+}
+
+impl AdmittedSetup {
+    pub(super) fn command(&self) -> &str {
+        &self.command
+    }
+}
+
+fn setup_outcome(
+    state: &str,
+    session_id: Option<String>,
+    reason: Option<String>,
+) -> WorktreeSetupOutcome {
+    WorktreeSetupOutcome {
+        state: state.into(),
+        session_id,
+        reason,
+    }
 }
 
 /// Run the Project's setup command (`project.setup`) once in the new checkout `folder`, in a new Run
 /// terminal of workspace `workspace_id`: the checkout's own, or for an agent's checkout the Workspace its
 /// session is in. Skipped, and nothing runs, when the Project has no setup command, when it is not the
-/// one the person's form showed, when an agent made the checkout and the Project runs setup only for a
-/// person's, or when Run refuses (another computer's workspace, a folder gone). An admitted start that is
-/// not confirmed is unknown and never retried. Whatever comes of it, the checkout stays created.
-/// Also returns the command it started, when it started one. Blocking: it talks to perchd.
-pub(super) fn start_worktree_setup(
-    app: &AppState,
-    workspace_id: &str,
-    folder: &str,
-    approval: SetupApproval,
-) -> (WorktreeSetupOutcome, Option<String>) {
-    start_worktree_setup_with(app, workspace_id, folder, approval, open_run_terminal)
-}
-
-/// [`start_worktree_setup`] with the terminal's start given (`start_owned_run_with`).
+/// command or the checkout is not the folder the person's form showed, when an agent made the checkout and
+/// the Project runs setup only for a person's, or when Run refuses (another computer's workspace, a folder
+/// gone). An admitted start that is not confirmed is unknown and never retried. Whatever comes of it, the
+/// checkout stays created. Also returns the command it started, when it started one. Blocking: `open` talks
+/// to perchd; a test gives one that records the start.
 pub(super) fn start_worktree_setup_with(
     app: &AppState,
     workspace_id: &str,
@@ -1236,62 +1289,102 @@ pub(super) fn start_worktree_setup_with(
     approval: SetupApproval,
     open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
 ) -> (WorktreeSetupOutcome, Option<String>) {
-    let outcome =
-        |state: &str, session_id: Option<String>, reason: Option<String>| WorktreeSetupOutcome {
-            state: state.into(),
-            session_id,
-            reason,
-        };
-    let skipped = |reason: String| (outcome("skipped", None, Some(reason)), None);
-    let project = {
-        let _foundation = app.foundation_lock.lock().unwrap();
-        app.db
-            .resolve_workspace(workspace_id)
-            .and_then(|workspace| app.db.get_project(&workspace.project_id))
-    };
-    let setup = match project {
-        Ok(project) => project.and_then(|project| project.worktree_setup()),
-        Err(error) => {
-            return skipped(format!(
-                "The Project's setup command could not be read ({error}). Nothing ran."
-            ))
-        }
-    };
-    let Some(setup) = setup else {
-        return skipped("This Project has no setup command. Nothing ran.".into());
-    };
-    match approval {
-        SetupApproval::Person(shown) if shown != setup.command => {
-            return skipped("The setup command changed after the form opened. Nothing ran.".into())
-        }
-        SetupApproval::Agent if !setup.for_agents => {
-            return skipped(
-                "This Project runs its setup command only for worktrees a person creates.".into(),
-            )
-        }
-        _ => {}
+    match admit_worktree_setup(app, workspace_id, folder, approval) {
+        Ok(setup) => open_worktree_setup(app, setup, open),
+        Err(outcome) => (outcome, None),
     }
-    let request_id = Uuid::new_v4().to_string();
-    let admit = |_: &crate::db::WorkspaceRow| {
-        Ok((
-            RunFolder::of(folder)?,
-            RunProgram::from_wire(Some(setup.command.clone()), None)?,
-        ))
+}
+
+/// The admission of [`start_worktree_setup_with`], quick and without perchd: the Project's setting is read, checked
+/// and claimed under one hold of the foundation lock, so a save that lands first is the one it sees. `Err` is
+/// the outcome when nothing is to start.
+pub(super) fn admit_worktree_setup(
+    app: &AppState,
+    workspace_id: &str,
+    folder: &str,
+    approval: SetupApproval,
+) -> Result<AdmittedSetup, WorktreeSetupOutcome> {
+    let skipped = |reason: String| setup_outcome("skipped", None, Some(reason));
+    let checkout =
+        RunFolder::of(folder).map_err(|error| skipped(format!("{error}. Nothing ran.")))?;
+    // The checkout names its one admission: a retried create (a lost reply, a restart, a retried spawn) reuses
+    // its checkout and finds that admission, so setup never runs twice there.
+    // ponytail: a filesystem that reuses directory numbers can give a checkout remade at the same path an old
+    // admission's id, and setup is then refused as already started (never run twice). Upgrade: a setup
+    // generation kept with the workspace.
+    let request_id = format!("setup-{workspace_id}-{}-{}", checkout.dev, checkout.ino);
+    let mut command = String::new();
+    let admit = |workspace: &crate::db::WorkspaceRow| {
+        let setup = app
+            .db
+            .get_project(&workspace.project_id)?
+            .and_then(|project| project.worktree_setup())
+            .ok_or_else(|| anyhow::anyhow!("This Project has no setup command"))?;
+        match &approval {
+            SetupApproval::Person { command: shown, .. } if *shown != setup.command => {
+                anyhow::bail!("The setup command changed after the form opened")
+            }
+            SetupApproval::Person { folder: shown, .. }
+                if std::fs::canonicalize(shown).ok().as_deref()
+                    != Some(std::path::Path::new(&checkout.path)) =>
+            {
+                anyhow::bail!(
+                    "The checkout is in {}, not in {shown} as the form showed",
+                    checkout.path
+                )
+            }
+            SetupApproval::Agent if !setup.for_agents => {
+                anyhow::bail!(
+                    "This Project runs its setup command only for worktrees a person creates"
+                )
+            }
+            _ => {}
+        }
+        let program = RunProgram::from_wire(Some(setup.command.clone()), None)?;
+        command = setup.command;
+        Ok((checkout.clone(), program))
     };
-    match start_owned_run_with(app, &request_id, workspace_id, admit, open) {
-        Ok(session_id) => (
-            outcome("started", Some(session_id), None),
-            Some(setup.command),
-        ),
-        Err(RunStartError::Refused(error)) => skipped(format!("{error}. Nothing ran.")),
+    match admit_owned_run(app, &request_id, workspace_id, admit) {
+        Ok(run) => Ok(AdmittedSetup { run, command }),
+        Err(error) => {
+            let session_id = format!("{}{request_id}", super::session::RUN_SESSION_PREFIX);
+            if app.db.get_session(&session_id).ok().flatten().is_some() {
+                return Err(setup_outcome(
+                    "unknown",
+                    Some(session_id),
+                    Some(
+                        "Setup was already started once for this checkout, so it will not run again. Check its terminal."
+                            .into(),
+                    ),
+                ));
+            }
+            Err(skipped(format!("{error}. Nothing ran.")))
+        }
+    }
+}
+
+/// Start an admitted setup command in its new terminal (blocking: it talks to perchd). Also returns the command
+/// when it started.
+pub(super) fn open_worktree_setup(
+    app: &AppState,
+    setup: AdmittedSetup,
+    open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
+) -> (WorktreeSetupOutcome, Option<String>) {
+    let AdmittedSetup { run, command } = setup;
+    match open_owned_run(app, run, open) {
+        Ok(session_id) => (setup_outcome("started", Some(session_id), None), Some(command)),
         Err(RunStartError::Unknown(session_id, error)) => (
-            outcome(
+            setup_outcome(
                 "unknown",
                 Some(session_id),
                 Some(format!(
                     "{error}. Whether setup started is unknown; it will not run again. Check its terminal."
                 )),
             ),
+            None,
+        ),
+        Err(RunStartError::Refused(error)) => (
+            setup_outcome("skipped", None, Some(format!("{error}. Nothing ran."))),
             None,
         ),
     }

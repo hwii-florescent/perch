@@ -268,12 +268,16 @@ Terminal-specific contracts:
   that path, shared by Run and setup. A project's setup command is the person's: saved only by `project.setup` into
   `settings.worktreeSetup {command, forAgents}` (`project.setup.v1`, local projects only), never read from the
   repository. After `workspace::register_created` (`worktree.create`, `worktree.job.start` and
-  `perch spawn --worktree` all pass there), `start_worktree_setup` runs it once in the new checkout: for a person's
-  create only when the form sent `runSetup` equal to the saved command (the form showed it ticked, with the
-  computer and the folder), for an agent's checkout only when `forAgents` is on (off by default), and never on a
-  remote workspace. Its outcome (`started`, `skipped` or `unknown`, with the terminal or the reason) is
+  `perch spawn --worktree` all pass there), `start_worktree_setup_with` runs it once per checkout: its admission is
+  named by the workspace and the checkout folder's device and inode, so a retried create or spawn finds it and runs
+  nothing, and the setting is read, checked and claimed in one hold of the foundation lock. For a person's create it
+  runs only when the form sent `runSetup` equal to the saved command and `setupFolder` naming the checkout's folder
+  (the form showed it ticked, with the computer and the folder); for an agent's checkout only when `forAgents` is on
+  (off by default); never on a remote workspace. Its outcome (`started`, `skipped` or `unknown`, with the terminal or the reason) is
   `worktree.done.setup`, a `done` background job's `setup` and the spawn answer's `setup`. A sub-session starts at
-  once and its first message says setup is running beside it; the terminal stays like any Run tab after it exits.
+  once: its setup is admitted first (its first message names the command), the child is launched, and only then does
+  the setup terminal open. As in every Run tab, the wrapper hands the terminal to a login shell in the folder once
+  the command ends, so the tab stays running until the person closes it.
   On the native client only the worktree menu's own copies may ask `project.setup` or a create with `runSetup`
   (`mods/perch.rs` `runs_setup`), as no mod asks `workspace.run`.
 

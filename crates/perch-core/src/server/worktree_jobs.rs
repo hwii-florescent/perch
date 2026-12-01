@@ -11,7 +11,7 @@
 //! failed job created is left behind. Registration of the finished checkout
 //! is not cancellable: once `git worktree add` succeeded the job completes.
 //! A job whose form showed the project's setup command (`runSetup`) then
-//! runs it once in the new checkout (`terminal::start_worktree_setup`) and
+//! runs it once in the new checkout (`terminal::start_worktree_setup_with`) and
 //! stays as `done` with what came of it, until dismissed.
 //!
 //! A hub relays a remote host's jobs (`hub/workspace.rs`): `jobId`s are then
@@ -28,8 +28,8 @@ pub(super) struct JobEntry {
     params: CreateRequest,
     /// Nest the finished workspace under this one.
     parent: Option<String>,
-    /// The setup command the create form showed, to run once the checkout is registered.
-    run_setup: Option<String>,
+    /// The setup command and folder the create form showed, to run once the checkout is registered.
+    run_setup: Option<workspace::ShownSetup>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -82,7 +82,7 @@ pub(super) fn handle_start(
     request_id: String,
     mut params: CreateRequest,
     parent: Option<String>,
-    run_setup: Option<String>,
+    run_setup: Option<workspace::ShownSetup>,
 ) {
     let app = state.app.clone();
     let out_tx = state.out_tx.clone();

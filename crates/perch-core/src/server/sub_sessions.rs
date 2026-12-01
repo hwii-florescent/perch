@@ -270,17 +270,28 @@ pub(super) async fn start(
     caller: &AgentIdentity,
     request: SpawnRequest,
 ) -> Result<Value, Failure> {
-    start_with(app, caller, request, None, launch).await
+    start_with(
+        app,
+        caller,
+        request,
+        None,
+        launch,
+        super::terminal::open_run_terminal,
+    )
+    .await
 }
 
-/// `start`, with the checkout a job is placed in (`None`: Perch's default) and the launcher given: a test
-/// places a real checkout and launches nothing.
+/// `start`, with the checkout a job is placed in (`None`: Perch's default), the launcher and the start of a setup
+/// terminal given: a test places a real checkout and launches and opens nothing.
 pub(super) async fn start_with(
     app: &AppState,
     caller: &AgentIdentity,
     request: SpawnRequest,
     checkout: Option<String>,
     launcher: impl FnOnce(&AppState, &SubSessionRow, &str, Option<String>) -> Result<(), LaunchFailure>
+        + Send
+        + 'static,
+    open_setup: impl FnOnce(&AppState, &super::terminal::AdmittedRun) -> anyhow::Result<()>
         + Send
         + 'static,
 ) -> Result<Value, Failure> {
@@ -411,29 +422,40 @@ pub(super) async fn start_with(
     }
 
     let mut cwd = start_cwd;
+    // An agent's checkout runs the Project's setup command when the Project allows it. It is admitted here
+    // (quick, no perchd) so the child's task can name it, and its terminal starts after the child is
+    // scheduled: the child never waits on setup.
     let mut setup = None;
     if request.worktree || bot_job {
         let name = checkout_name(request.name.as_deref(), &request.task);
         cwd = place_in_worktree(app, &row, &workspace, &name, checkout).await?;
-        // The child starts at once either way; a setup that started is one line of its task.
-        setup = Some(agent_setup(app, &child_id, &cwd).await);
+        setup = Some(admit_agent_setup(app, &child_id, &cwd).await);
     }
     place_beside_lead(app, &caller.session_id, &child_id);
 
     let launch_app = app.clone();
     let launch_row = row.clone();
-    let note = setup.as_ref().and_then(|(_, command)| command.clone());
+    let note = match &setup {
+        Some(Ok(admitted)) => Some(admitted.command().to_string()),
+        _ => None,
+    };
     let launched =
         tokio::task::spawn_blocking(move || launcher(&launch_app, &launch_row, &cwd, note))
             .await
-            .map_err(|error| internal("start the sub-session", error))?;
-    match launched {
+            .map_err(|error| internal("start the sub-session", error));
+    // Admitted, so started whatever came of the launch: the checkout stays, and the admission is never retried.
+    let setup = match setup {
+        None => None,
+        Some(Err(outcome)) => Some(outcome),
+        Some(Ok(admitted)) => Some(open_agent_setup(app, admitted, open_setup).await),
+    };
+    match launched? {
         Ok(()) => {
             let _ = app
                 .db
                 .move_sub_session(&child_id, &[SubState::Starting], SubState::Running);
             let mut answer = child_json(&row, SubState::Running, false, request.effort.clone());
-            if let Some((outcome, _)) = setup {
+            if let Some(outcome) = setup {
                 answer["setup"] = json!(outcome);
             }
             Ok(answer)
@@ -449,8 +471,8 @@ pub(super) async fn start_with(
                 );
             }
             let mut message = launch_error.message;
-            // Setup started before the launch: it keeps running in the checkout, so the caller hears of it.
-            match setup.map(|(outcome, _)| outcome) {
+            // Setup started beside the launch: it keeps running in the checkout, so the caller hears of it.
+            match setup {
                 Some(outcome) if outcome.state == "started" => message.push_str(&format!(
                     " The Project's setup command is already running in its own terminal of the checkout ({}).",
                     outcome.session_id.unwrap_or_default()
@@ -649,14 +671,13 @@ async fn place_in_worktree(
     }
 }
 
-/// The Project's setup command for an agent's new checkout `cwd`, as an agent's create
-/// (`terminal::start_worktree_setup`): in a Run terminal of the Workspace the child's session is in, so it
-/// shows beside the child. With the command, when it started.
-async fn agent_setup(
+/// The admission of an agent's checkout's setup (`terminal::admit_worktree_setup`), in the Workspace the child's
+/// session is in. `Err` is the outcome when nothing is to start.
+async fn admit_agent_setup(
     app: &AppState,
     child: &str,
     cwd: &str,
-) -> (crate::protocol::WorktreeSetupOutcome, Option<String>) {
+) -> Result<super::terminal::AdmittedSetup, crate::protocol::WorktreeSetupOutcome> {
     let (app, child, cwd) = (app.clone(), child.to_string(), cwd.to_string());
     tokio::task::spawn_blocking(move || {
         let workspace = app
@@ -666,7 +687,7 @@ async fn agent_setup(
             .flatten()
             .and_then(|row| row.workspace_id)
             .unwrap_or_default();
-        super::terminal::start_worktree_setup(
+        super::terminal::admit_worktree_setup(
             &app,
             &workspace,
             &cwd,
@@ -674,18 +695,29 @@ async fn agent_setup(
         )
     })
     .await
-    .unwrap_or_else(|error| {
-        (
-            crate::protocol::WorktreeSetupOutcome {
-                state: "unknown".into(),
-                session_id: None,
-                reason: Some(format!(
-                    "Whether setup started is unknown ({error}); it will not run again."
-                )),
-            },
-            None,
-        )
-    })
+    .unwrap_or_else(|error| Err(unknown_setup(error)))
+}
+
+/// Start an agent's admitted setup in its terminal (`terminal::open_worktree_setup`).
+async fn open_agent_setup(
+    app: &AppState,
+    setup: super::terminal::AdmittedSetup,
+    open: impl FnOnce(&AppState, &super::terminal::AdmittedRun) -> anyhow::Result<()> + Send + 'static,
+) -> crate::protocol::WorktreeSetupOutcome {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || super::terminal::open_worktree_setup(&app, setup, open).0)
+        .await
+        .unwrap_or_else(unknown_setup)
+}
+
+fn unknown_setup(error: tokio::task::JoinError) -> crate::protocol::WorktreeSetupOutcome {
+    crate::protocol::WorktreeSetupOutcome {
+        state: "unknown".into(),
+        session_id: None,
+        reason: Some(format!(
+            "Whether setup started is unknown ({error}); it will not run again."
+        )),
+    }
 }
 
 /// A checkout of the lead's repository for the child, registered under the lead's Workspace.
@@ -2095,13 +2127,14 @@ pub(super) mod tests {
 
         // The Project's setup command runs for an agent's checkout only when the Project allows it; the
         // child starts either way, and its task names a setup only when one started.
-        let (skipped, note) = agent_setup(&app, &child.child_session_id, &cwd).await;
+        let Err(skipped) = admit_agent_setup(&app, &child.child_session_id, &cwd).await else {
+            panic!("no setup command: nothing to start");
+        };
         assert_eq!(
-            (skipped.state.as_str(), skipped.reason.as_deref(), note),
+            (skipped.state.as_str(), skipped.reason.as_deref()),
             (
                 "skipped",
-                Some("This Project has no setup command. Nothing ran."),
-                None
+                Some("This Project has no setup command. Nothing ran.")
             )
         );
         db.set_project_setup(
@@ -2112,13 +2145,14 @@ pub(super) mod tests {
             }),
         )
         .unwrap();
-        let (skipped, note) = agent_setup(&app, &child.child_session_id, &cwd).await;
+        let Err(skipped) = admit_agent_setup(&app, &child.child_session_id, &cwd).await else {
+            panic!("the Project runs setup only for a person's checkouts");
+        };
         assert_eq!(skipped.state, "skipped");
         assert!(skipped
             .reason
             .unwrap()
             .contains("only for worktrees a person creates"));
-        assert_eq!(note, None);
         assert!(!std::path::Path::new(&cwd).join("setup-ran").exists());
 
         // The checkout exists, is a linked worktree of the lead's repository, and is where the child starts.

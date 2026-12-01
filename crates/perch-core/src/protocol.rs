@@ -2926,6 +2926,10 @@ pub enum ClientMessage {
         /// exactly as the form showed it. A saved command that differs runs nothing.
         #[serde(default)]
         run_setup: Option<String>,
+        /// With `runSetup`: the folder the form showed it running in. A checkout made anywhere else runs
+        /// nothing.
+        #[serde(default)]
+        setup_folder: Option<String>,
     },
 
     /// Remove the worktree checked out at `path`. Refused with
@@ -2986,6 +2990,9 @@ pub enum ClientMessage {
         /// As `worktree.create`'s: the setup command the form showed (`project.setup.v1`).
         #[serde(default)]
         run_setup: Option<String>,
+        /// As `worktree.create`'s: the folder the form showed setup running in.
+        #[serde(default)]
+        setup_folder: Option<String>,
     },
 
     /// Cancel a running job: git is killed and anything the job created (the

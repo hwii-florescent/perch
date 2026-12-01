@@ -1165,6 +1165,7 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
             ("runSetup", Field::MaybeText),
+            ("setupFolder", Field::MaybeText),
         ],
     ),
     // Not `workspace.run`: it runs any program, so only the window asks it, for a project the
@@ -1181,6 +1182,7 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
             ("runSetup", Field::MaybeText),
+            ("setupFolder", Field::MaybeText),
         ],
     ),
     (

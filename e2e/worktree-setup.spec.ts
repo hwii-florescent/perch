@@ -2,8 +2,8 @@
  * worktree-setup.spec.ts: a Project's worktree setup command, end to end on an isolated core.
  *
  * The command is the person's, saved in Perch's project settings from the worktree menu's "Setup command…" view; a
- * create whose form has it ticked runs it once in the new checkout, in a Run terminal of its own, and a create with it
- * unticked runs nothing. The fixture repository and its checkouts live under the OS temp dir and the fixture home; the
+ * create whose form has it ticked runs it once in the new checkout, in a Run terminal of its own that stays a live shell
+ * there afterwards, and a create with it unticked runs nothing. The fixture repository and its checkouts live under the OS temp dir and the fixture home; the
  * command only appends a line to a file in the checkout. No agent turns.
  */
 import { test, expect, type Page, type Locator } from "@playwright/test";
@@ -101,6 +101,13 @@ test.describe("Worktree setup command", () => {
     await page.getByTestId("worktree-job-open-setup-on").click();
     await expect(page.locator(".status-item--cwd")).toHaveAttribute("title", on, { timeout: 15000 });
     await expect(page.getByText(`Run: ${COMMAND}`).first()).toBeVisible();
+    // Not Exited: as in every Run tab, once the command ends the terminal is a login shell in the checkout.
+    const terminal = page.getByTestId("persistent-agent-terminal").filter({ visible: true }).first();
+    await terminal.click();
+    await terminal.locator(".xterm-helper-textarea").pressSequentially("pwd -P > where-ran");
+    await terminal.locator(".xterm-helper-textarea").press("Enter");
+    const where = () => { try { return fs.readFileSync(path.join(on, "where-ran"), "utf8"); } catch { return null; } };
+    await expect.poll(where, { timeout: 15000 }).toBe(`${fs.realpathSync(on)}\n`);
     await page.getByTestId("worktree-job-dismiss-setup-on").click();
     await expect(page.getByTestId("worktree-job-setup-on")).toHaveCount(0);
 

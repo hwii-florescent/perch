@@ -3185,13 +3185,37 @@ pub(crate) mod tests {
         let launched = Arc::new(std::sync::Mutex::new(None));
         let seen = launched.clone();
         let checkout = core.root.join("checkouts").join("fix-it");
+        // The Project runs its setup command for agents' checkouts: admitted before the child launches, so the
+        // child's task names it, and its terminal started only after the child.
+        core.db
+            .set_project_setup(
+                &web.id,
+                Some(&crate::db::WorktreeSetup {
+                    command: "touch setup-ran".into(),
+                    for_agents: true,
+                }),
+            )
+            .unwrap();
+        let order = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (launch_order, setup_order) = (order.clone(), order.clone());
         let answer = super::super::sub_sessions::start_with(
             &app,
             &identity,
             request,
             Some(checkout.to_string_lossy().into_owned()),
-            move |_, row, cwd, _| {
+            move |_, row, cwd, note| {
                 *seen.lock().unwrap() = Some((row.child_session_id.clone(), cwd.to_string()));
+                launch_order
+                    .lock()
+                    .unwrap()
+                    .push(format!("launch, its task naming {note:?}"));
+                Ok(())
+            },
+            move |_, run| {
+                setup_order
+                    .lock()
+                    .unwrap()
+                    .push(format!("setup in {}", run.cwd));
                 Ok(())
             },
         )
@@ -3220,6 +3244,14 @@ pub(crate) mod tests {
             Some(web_workspace.id.as_str())
         );
         assert_eq!(std::fs::canonicalize(&placed.path).unwrap(), checkout);
+        assert_eq!(
+            *order.lock().unwrap(),
+            [
+                "launch, its task naming Some(\"touch setup-ran\")".to_string(),
+                format!("setup in {}", checkout.display())
+            ]
+        );
+        assert_eq!(answer["setup"]["state"], "started", "{answer}");
 
         // By id, and the default with none named.
         assert_eq!(

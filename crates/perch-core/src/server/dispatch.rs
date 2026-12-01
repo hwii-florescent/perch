@@ -1137,6 +1137,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             start_from,
             parent_workspace_id,
             run_setup,
+            setup_folder,
         } => workspace::handle_worktree_create(
             state,
             raw_text,
@@ -1151,7 +1152,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 start_from,
             },
             parent_workspace_id,
-            run_setup,
+            workspace::ShownSetup::of(run_setup, setup_folder),
         ),
         ClientMessage::WorktreeRemove {
             request_id,
@@ -1197,6 +1198,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             // A non-local host never reaches here: the hub relays or refuses it.
             host_id: _,
             run_setup,
+            setup_folder,
         } => worktree_jobs::handle_start(
             state,
             request_id,
@@ -1209,7 +1211,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 start_from,
             },
             parent_workspace_id,
-            run_setup,
+            workspace::ShownSetup::of(run_setup, setup_folder),
         ),
         ClientMessage::WorktreeJobCancel { job_id } => {
             worktree_jobs::handle_cancel(&state.app, &job_id)

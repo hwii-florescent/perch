@@ -41,7 +41,7 @@ async function render(overrides: Record<string, unknown> = {}, given?: ReturnTyp
 function makeActions() {
   const actions = {
     list: vi.fn(async () => ({})),
-    create: vi.fn(async (_options: { runSetup?: string }) => ({ setup: { state: "started" as const, sessionId: "run-1" } })),
+    create: vi.fn(async (_options: { runSetup?: string; setupFolder?: string }) => ({ setup: { state: "started" as const, sessionId: "run-1" } })),
     remove: vi.fn(async () => ({})),
     deleteBranch: vi.fn(async () => ({})),
     open: vi.fn(),
@@ -64,7 +64,7 @@ it("create sends the shown setup command while ticked, reports its terminal, and
   await act(async () => { type(get<HTMLInputElement>("worktree-branch-input")!, "feat/x"); });
   expect(get("worktree-setup-folder")!.textContent).toBe("on this computer, in /wt/feat-x");
   await click("worktree-create-submit");
-  expect(actions.create.mock.calls[0]![0].runSetup).toBe("pnpm i");
+  expect(actions.create.mock.calls[0]![0]).toMatchObject({ runSetup: "pnpm i", setupFolder: "/wt/feat-x" });
   expect(get("worktree-setup-result")!.textContent).toContain("Setup started in a new terminal.");
   await click("worktree-setup-open");
   expect(actions.openSession).toHaveBeenCalledWith("run-1");

@@ -364,10 +364,10 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
         }
         return worktreeAnswer(reply);
       },
-      create: async ({ branch, newBranch, path, extra, agent, runSetup }) => {
+      create: async ({ branch, newBranch, path, extra, agent, runSetup, setupFolder }) => {
         const { background, setupSupported } = now.current;
         const fields = { branch, newBranch: !!newBranch, path: path ?? null, name: extra?.name ?? null, startFrom: extra?.startFrom ?? null, parentWorkspaceId: extra?.parentWorkspaceId ?? null,
-          ...(setupSupported && runSetup ? { runSetup } : {}) };
+          ...(setupSupported && runSetup ? { runSetup, setupFolder: setupFolder ?? null } : {}) };
         const reply = await ask(background ? "worktree.job.start" : "worktree.create", fields);
         const made = background ? "worktree.job.started" : "worktree.done";
         // No answer, or one that is not the acceptance, is not a create: the form says so and stays.

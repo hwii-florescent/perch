@@ -231,7 +231,9 @@ export default function WorktreeMenu({ hostId, cwd, className, worktrees: cached
     // final (possibly suffixed) branch name.
     const path = pathTouched ? customPath.trim() || undefined : undefined;
     const ranSetup = shownSetup && runSetup ? shownSetup : undefined;
-    const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined, ...(ranSetup ? { runSetup: ranSetup } : {}) });
+    // With it, the folder the form showed it running in: the core runs nothing in any other.
+    const setupFolder = customPath.trim();
+    const reply = await actions.create({ branch: trimmed, newBranch, path, extra, agent: agent || undefined, ...(ranSetup ? { runSetup: ranSetup, ...(setupFolder ? { setupFolder } : {}) } : {}) });
     setCreating(false);
     if (reply.error) {
       setError(reply.error);

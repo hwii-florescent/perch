@@ -2092,9 +2092,10 @@ declare module "@perch/sdk" {
     request: { create?: boolean; remove?: { path: string; branch?: string } } | null;
     actions: {
       list(): Promise<{ error?: string }>;
-      /** `runSetup`: the setup command exactly as the form showed it; the core runs nothing when the saved one differs. A
-       * create that is not in the background answers with what came of it (`setup`). */
-      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string; runSetup?: string }): Promise<{ error?: string; background?: boolean; setup?: WorktreeSetupOutcome }>;
+      /** `runSetup`: the setup command exactly as the form showed it, and `setupFolder` the folder it showed it running in;
+       * the core runs nothing when the saved command differs or the checkout is elsewhere. A create that is not in the
+       * background answers with what came of it (`setup`). */
+      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string; runSetup?: string; setupFolder?: string }): Promise<{ error?: string; background?: boolean; setup?: WorktreeSetupOutcome }>;
       /** Sets (null clears) the project's setup command and whether worktrees agents create run it too; runs nothing. */
       saveSetup?(command: string | null, forAgents: boolean): Promise<{ error?: string }>;
       /** Opens a session (the setup terminal). */

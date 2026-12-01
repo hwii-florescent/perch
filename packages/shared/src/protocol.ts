@@ -2907,6 +2907,8 @@ export interface WorktreeCreateMessage {
   /** Run the project's setup command in the new checkout (`project.setup.v1`): the command exactly as the form
    * showed it. A saved command that differs runs nothing. */
   runSetup?: string;
+  /** With `runSetup`: the folder the form showed it running in. A checkout made anywhere else runs nothing. */
+  setupFolder?: string;
 }
 
 /** Remove the worktree checked out at `path`. Refused with
@@ -2953,6 +2955,8 @@ export interface WorktreeJobStartMessage {
   hostId?: string;
   /** As `worktree.create`'s: the setup command the form showed (`project.setup.v1`). */
   runSetup?: string;
+  /** As `worktree.create`'s: the folder the form showed setup running in. */
+  setupFolder?: string;
 }
 
 /** Cancel a running job: git is killed and anything the job created is removed. */

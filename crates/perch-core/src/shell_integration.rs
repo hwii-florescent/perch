@@ -641,14 +641,24 @@ mod tests {
             };
             words.iter().map(|word| format!("--{word}")).collect()
         };
+        // Spelled in two parts, as above.
+        let codex_home = ["CODEX", "HOME"].join("_");
+        // Every form of a flag: alone, with `=`, quoted, or inside one shell string (`sh -c "…"`); and no
+        // `CODEX_HOME=` before a command, which would move Codex away from the person's own config.
         let check = |provider: &str, argv: &[String]| {
-            for flag in banned(provider) {
+            for token in argv
+                .iter()
+                .flat_map(|arg| arg.split(|c: char| c.is_whitespace() || c == '\'' || c == '"'))
+            {
+                for flag in banned(provider) {
+                    assert!(
+                        token != flag && !token.starts_with(&format!("{flag}=")),
+                        "Perch's {provider} launch turns off its hooks with {flag}: {argv:?}"
+                    );
+                }
                 assert!(
-                    !argv.iter().any(|arg| {
-                        let arg = arg.trim_matches('\'');
-                        arg == flag || arg.starts_with(&format!("{flag}="))
-                    }),
-                    "Perch's {provider} launch turns off its hooks with {flag}: {argv:?}"
+                    !token.starts_with(&format!("{codex_home}=")),
+                    "Perch's {provider} launch sets {codex_home}: {argv:?}"
                 );
             }
         };
@@ -684,6 +694,14 @@ mod tests {
             }
             if native_ui::supported(provider) {
                 let paths = native_ui::prepare(&key, provider, true).unwrap();
+                if provider == "codex" {
+                    // The launcher script that starts Codex's app-server and TUI leaves its environment alone.
+                    let launcher = fs::read_to_string(&paths.extension).unwrap();
+                    assert!(
+                        !launcher.contains(&codex_home),
+                        "the Codex launcher sets {codex_home}"
+                    );
+                }
                 if provider == "claude" {
                     // Claude merges these hooks with the user's and the project's; nothing here turns those off.
                     let settings: serde_json::Value =
@@ -706,6 +724,10 @@ mod tests {
         let bin = directory(&tab).unwrap().join("bin");
         for provider in PROVIDERS {
             let script = fs::read_to_string(bin.join(provider)).unwrap();
+            assert!(
+                !script.contains(&codex_home),
+                "the {provider} shim sets {codex_home}"
+            );
             let exec = script
                 .lines()
                 .rfind(|line| line.starts_with("exec "))
@@ -721,48 +743,61 @@ mod tests {
         remove_files(&tab);
         native_ui::remove_files(&keys);
 
-        // What no seam above reaches (a sub-session's or a tab's extra arguments): no source outside the reporter
-        // and the usage probes names these flags, and none sets `CODEX_HOME`.
+        // What no seam above reaches (a sub-session's or a tab's extra arguments): no code of the core's or
+        // perchd's, outside the reporter and the usage probes, names these flags in any form, and none names
+        // `CODEX_HOME` except to read it. The shims' line that hands a person's own flags to the real CLI
+        // unchanged (`"$@"`) is theirs.
         let flags: Vec<String> = ["bare", "setting-sources", "no-extensions", "no-skills"]
             .iter()
-            .map(|word| format!("\"--{word}\""))
+            .map(|word| format!("--{word}"))
             .collect();
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![src.clone()];
-        while let Some(dir) = stack.pop() {
-            for entry in fs::read_dir(&dir).unwrap().flatten() {
-                let path = entry.path();
-                let rel = path
-                    .strip_prefix(&src)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
-                if path.is_dir() {
-                    if rel != "usage" {
-                        stack.push(path);
+        let names = |line: &str, flag: &str| {
+            line.match_indices(flag).any(|(at, _)| {
+                !line[at + flag.len()..]
+                    .starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_')
+            })
+        };
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for src in [manifest.join("src"), manifest.join("../perchd/src")] {
+            let mut stack = vec![src.clone()];
+            while let Some(dir) = stack.pop() {
+                for entry in fs::read_dir(&dir).unwrap().flatten() {
+                    let path = entry.path();
+                    let rel = path
+                        .strip_prefix(&src)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    if path.is_dir() {
+                        if rel != "usage" {
+                            stack.push(path);
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                if rel == "reporter.rs" || path.extension().is_none_or(|e| e != "rs") {
-                    continue;
-                }
-                let text = fs::read_to_string(&path).unwrap();
-                for (n, line) in text.lines().enumerate() {
-                    for flag in &flags {
+                    if rel == "reporter.rs" || path.extension().is_none_or(|e| e != "rs") {
+                        continue;
+                    }
+                    let text = fs::read_to_string(&path).unwrap();
+                    for (n, line) in text.lines().enumerate() {
+                        if line.trim_start().starts_with("//") {
+                            continue;
+                        }
+                        if !line.contains("exec \"$perch_executable\" \"$@\"") {
+                            for flag in &flags {
+                                assert!(!names(line, flag), "{rel}:{} names {flag}", n + 1);
+                            }
+                        }
+                        let reads = [
+                            format!("var(\"{codex_home}\")"),
+                            format!("var_os(\"{codex_home}\")"),
+                        ];
                         assert!(
-                            !line.contains(flag.as_str()),
-                            "{rel}:{} names {flag}",
+                            !line.contains(&codex_home)
+                                || reads.iter().any(|read| line.contains(read)),
+                            "{rel}:{} names {codex_home} other than to read it",
                             n + 1
                         );
                     }
-                    let sets = [".env(", "set_var(", "insert("]
-                        .iter()
-                        .any(|call| line.contains(call));
-                    assert!(
-                        !(sets && line.contains("CODEX_HOME")),
-                        "{rel}:{} sets CODEX_HOME",
-                        n + 1
-                    );
                 }
             }
         }

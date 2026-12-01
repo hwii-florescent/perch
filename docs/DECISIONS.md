@@ -13,13 +13,15 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   and kept in Perch's project settings, never read from the repository. It runs through Run's own terminal and
   one-shot admission (ARCHITECTURE "Run, and a project's worktree setup command"); it is local only and never retried.
 - **A person's create.** The create form shows the command ticked, with the computer and the new folder; it runs
-  only when the form still has it ticked and the command is the one shown.
+  only when the form still has it ticked, the command is the one shown and the checkout is in the folder shown.
+- **Once per checkout.** A retried create or spawn that reuses its checkout finds the setup already started there and
+  never runs it again.
 - **Agents' checkouts (`perch spawn --worktree`).** A standing approval the Run contract did not have before: it runs
   only when the project's "Also for worktrees agents create" switch is on, and the switch is off by default.
 - **The sub-session starts at once.** Setup runs beside it and its task says so in one line; waiting for setup needs
   a confirmed exit and a failure path, and can come later.
-- **After it finishes** the setup terminal stays like any Run tab (Exited) so its output can be read; the person
-  closes it.
+- **After it finishes** the setup tab stays like any Run tab so its output can be read: once the command ends, the
+  tab keeps a login shell in the checkout (it is not marked Exited), and the person closes it.
 - **Unchanged.** No installed skill: outside Perch every agent command refuses without a session token. Tasks and
   decision gates stay out (2026-11-06, ROADMAP). Plan: `plans/261130-2054-agent-skills-and-hooks/`.
 
