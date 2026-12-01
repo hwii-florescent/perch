@@ -1036,11 +1036,13 @@ mod tests {
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![grant("s1")],
         });
-        // The consent link closed: nothing left to answer or stop here, and held commands stay held.
-        assert!(consent.lost());
-        assert!(consent.grants.is_empty() && consent.stopped.contains("s1"));
         consent.apply(&stopped(None));
         assert!(consent.stopped.is_empty(), "a Stop of every run");
+        // The consent link closed before Stop's marker came: it never will, nor a command of that link, so nothing is
+        // held any more, and nothing is left to answer or stop here.
+        consent.stopped.insert("s1".into());
+        assert!(consent.lost());
+        assert!(consent.grants.is_empty() && consent.stopped.is_empty());
     }
 
     #[test]

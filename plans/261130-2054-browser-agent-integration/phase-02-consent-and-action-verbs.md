@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 2: Consent and action verbs
 
-Status: done. Round 11 was the lead's review (REQUEST_CHANGES), fixed in d80b3e66 and 2ab27348. Round 12 was pi at high effort (REQUEST_CHANGES: 3 blockers, 5 important), fixed in 0c68f942. Round 13 was the lead's review (REQUEST_CHANGES: 1 blocker, 2 important, 2 nits), fixed in d8705f0e, 0c89b8c9 and 38d45c61. Round 14 was the code-review skill (pi was at its usage limit): 2 important, 4 nits, 1 pre-existing, fixed in 23d5fdb5. Typing in a mod's address field stays a follow-up. 2026-12-01
+Status: done, approved by the lead's round 15 check (one nit, fixed in 7a2593cc), and main merged in f82d3d57. Rounds 11 to 14 were fixed as recorded in the report. Typing in a mod's address field stays a follow-up. 2026-12-01
 
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.
