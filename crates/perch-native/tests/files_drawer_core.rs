@@ -102,6 +102,10 @@ fn scenario(rig: &mut Rig) {
         .args(["clone", "-q", "--local"])
         .arg(&source)
         .arg(&repo)
+        // A scratch repository only, even under a git hook or bisect (which export these).
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .status()
         .unwrap();
     assert!(cloned.success());
