@@ -19,11 +19,14 @@ const TONES = ["info", "success", "warning", "error"];
 const STATES = ["todo", "doing", "done", "failed"];
 
 const str = (value: unknown): string | undefined => typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
-/** A bar's value: a number, or a string of one; anything else, an object whose `toString` is not a function included
- * (which `Number()` throws on), is 0. */
+/** A bar's value as `Number()` reads it, or 0 when that is not finite or throws (an object whose `toString` is no function). */
 const num = (value: unknown): number => {
-  const n = typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : 0;
+  try {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  } catch {
+    return 0;
+  }
 };
 const tone = (value: unknown): Tone | undefined => TONES.includes(value as string) ? value as Tone : undefined;
 const list = (value: unknown): Record<string, unknown>[] | null =>

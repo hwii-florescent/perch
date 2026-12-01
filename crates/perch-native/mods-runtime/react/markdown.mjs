@@ -45,10 +45,32 @@ const DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*(?:<[^>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^
 const NOT_PARAGRAPH = /^ {0,3}(#{1,6}(\s|$)|([-*_])(\s*\3){2,}\s*$)/;
 /** A list item's marker line: the marker, and the spaces after it that set where the item's content starts. */
 const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( +|$)/;
-/** A line that ends a list item it is not indented into even where it could continue a paragraph there (`marked`'s
- * list rule): a fence, a heading, HTML, another item's marker or a thematic break. */
-const ENDS_ITEM = /^ {0,3}(```|~~~|#{1,6}(\s|$)|<|([-*+]|\d{1,9}[.)])(\s|$)|([-*_])(\s*\5){2,}\s*$)/;
+/** A marker that may start a list in the middle of a paragraph: a bullet, or 1, with text after it. */
+const INTERRUPTS = /^ {0,3}([-*+]|1[.)])[ \t]+\S/;
 const indent = (line) => line.length - line.trimStart().length;
+
+/** Whether `text` ends a list item whose content is indented `width`, where `marked` ends it although a paragraph
+ * could go on there: as the line itself (`own`, indented less than the content), a fence, a heading, an HTML start, a
+ * marker or a rule; as the line before it (cut at the content's indent), a fence, a heading, a rule or indented code. */
+function endsItem(text, width, own) {
+  const starts = own ? "```|~~~|#|<(?:[a-z].*>|!--)|(?:[-*+]|\\d{1,9}[.)])(?:[ \\t]|$)" : "```|~~~|#";
+  return new RegExp(`^ {0,${Math.min(3, width - 1)}}(?:${starts}|([-*_])(?: *\\1){2,} *$)`, "i").test(text) || (!own && /^ {4,}\S/.test(text));
+}
+
+/** The raw HTML blocks `marked` reads (CommonMark's kinds): `pre`, `script`, `style` or `textarea` to the line with its
+ * closing tag, a comment to the line with its `-->`, and a block-level tag (which may end a paragraph), or any other tag
+ * alone on its line where no paragraph goes on, to a blank line. Their lines are HTML: no fence, item or definition. */
+const HTML_RAW = /^ {0,3}<(pre|script|style|textarea)(\s|>|$)/i;
+const HTML_BLOCK = /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(\s|\/?>|$)/i;
+const HTML_TAG_LINE = /^ {0,3}<\/?(?!script|pre|style|textarea)[a-z][\w-]*(\s[^<>]*)?\/?>\s*$/i;
+const BLANK = /^\s*$/;
+/** The line that ends the raw HTML block `line` starts (`follows`: where a paragraph could not go on), or null. */
+function htmlEnd(line, follows) {
+  const raw = HTML_RAW.exec(line);
+  if (raw) return new RegExp(`</${raw[1]}>`, "i");
+  if (/^ {0,3}<!--/.test(line)) return /-->/;
+  return HTML_BLOCK.test(line) || (follows && HTML_TAG_LINE.test(line)) ? BLANK : null;
+}
 
 /**
  * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
@@ -62,13 +84,13 @@ const indent = (line) => line.length - line.trimStart().length;
  * A fence is closed by a line of its own marker at least as long; a fence inside another is the outer one's text. While
  * a message streams only a closed fence is lifted; a finished message's last fence runs to its end, as in CommonMark.
  * ponytail: a line scan, not a parse. Only a fence at the start of a line is lifted (the web lifts only top-level code,
- * and an indented fence may be in a list item); one inside a raw HTML block, which the web leaves as HTML, is lifted too.
- * Only a definition on one line, at the start or after a blank line, another definition, a fence, a heading or a rule,
- * is carried; one in a raw HTML block is carried too, and a label defined twice resolves to a run's own definition first.
- * A fence indented into a list item (content at 2 or 3 spaces; a deeper one is not seen as a fence at all) ends where
- * `marked` ends the item: at a line indented less, after a blank line in the item, or when that line is a fence,
- * heading, HTML, marker or rule, or follows the opening line. So an unclosed fence in a list does not hold a top-level
- * block after it as its code. ponytail: one list level and spaces only, which covers the indents a fence can have here.
+ * and an indented fence may be in a list item); nothing in a raw HTML block is (`htmlEnd`). Only a definition on one
+ * line, at the start or after a blank line, another definition, a fence, a heading or a rule, is carried, and a label
+ * defined twice resolves to a run's own definition first. A list item starts where `marked` starts one (after a
+ * paragraph line only with a bullet or 1 and text), and a fence indented into it (content at 2 or 3 spaces; a deeper one
+ * is not seen as a fence at all) ends where `marked` ends the item (`endsItem`, or any less indented line after a blank
+ * line in the item). So an unclosed fence in a list does not hold a top-level block after it as its code. ponytail: one
+ * list level, spaces only, and HTML blocks only at the top level, which covers the indents a fence can have here.
  */
 export function uiSegments(text, streaming = false) {
   const source = String(text ?? "");
@@ -97,23 +119,40 @@ export function uiSegments(text, streaming = false) {
   const definitions = []; // [line index, line]
   let fence = null;
   let closed = -1; // the line that closed the last fence
-  let item = null; // the list item a fence indented 2 or 3 spaces is in: { width: its content's indent, blank: it has a blank line }
+  let item = null; // the outermost list item open: { width: its content's indent, blank: it has a blank line }
+  let html = null; // the line that ends the raw HTML block the scan is in
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const blank = !line.trim();
-    const ends = (at) => !blank && indent(line) < at.width && (at.blank || ENDS_ITEM.test(line) || FENCE.test(lines[i - 1]));
-    if (fence?.item && ends(fence.item)) fence = item = null; // the item ends here, and its fence with it
+    const ends = (at) => !blank && indent(line) < at.width && (at.blank || endsItem(line, at.width, true) || endsItem((lines[i - 1] ?? "").slice(at.width), at.width, false));
+    let ended = false; // an item ended here, so this line starts a block
+    if (fence?.item && ends(fence.item)) {
+      fence = item = null; // the item ends here, and its fence with it
+      ended = true;
+    }
     if (blank && (fence?.item ?? item)) (fence?.item ?? item).blank = true;
+    if (html) {
+      if (html.test(line)) html = null;
+      continue;
+    }
     const m = FENCE.exec(line);
     if (!fence) {
+      if (item && ends(item)) {
+        item = null;
+        ended = true;
+      }
+      const follows = ended || i === 0 || !lines[i - 1].trim() || definitions.at(-1)?.[0] === i - 1 || closed === i - 1 || NOT_PARAGRAPH.test(lines[i - 1]);
       const marker = LIST_ITEM.exec(line);
-      if (marker && !NOT_PARAGRAPH.test(line)) {
+      if (marker && !NOT_PARAGRAPH.test(line) && (follows || item || INTERRUPTS.test(line))) {
         const spaces = marker[3].length;
         const width = marker[1].length + marker[2].length + (spaces >= 1 && spaces <= 4 ? spaces : 1);
-        if (width <= 3) item = { width, blank: false };
-        else if (item && indent(line) < item.width) item = null;
-      } else if (item && ends(item)) item = null;
-      const follows = i === 0 || !lines[i - 1].trim() || definitions.at(-1)?.[0] === i - 1 || closed === i - 1 || NOT_PARAGRAPH.test(lines[i - 1]);
+        if (!item || indent(line) < item.width) item = { width, blank: false }; // a deeper one is in this item
+      }
+      const end = item ? null : htmlEnd(line, follows);
+      if (end) {
+        html = end !== BLANK && end.test(line) ? null : end;
+        continue;
+      }
       if (follows && DEFINITION.test(line)) definitions.push([i, line]);
       if (!m || (m[2][0] === "`" && m[3].includes("`"))) continue;
       fence = { marker: m[2], open: i, ui: m[1] === "" && m[3].trim().split(/\s+/)[0] === "perch-ui", item: item && m[1].length >= item.width ? item : null };

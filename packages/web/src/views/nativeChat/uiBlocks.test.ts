@@ -17,11 +17,13 @@ it("refuses what it cannot draw, so the message shows the code", () => {
   expect(parseUi("[]")).toBeNull();
 });
 
-it("reads a bar's value without running anything in it: an object or array that throws when converted is 0", () => {
+it("reads a bar's value as Number() does, and one that throws when converted as 0", () => {
   const bars = (value: string) => parseUi(`{"type":"bars","items":[{"label":"a","value":${value}}]}`);
-  for (const value of ['{"toString":1}', '{"valueOf":1,"toString":1}', '[{"toString":1}]', "{}", "null", "true", '"x"']) {
+  for (const value of ['{"toString":1}', '{"valueOf":1,"toString":1}', '[{"toString":1}]', "{}", "null", '"x"']) {
     expect(bars(value), value).toEqual([{ type: "bars", items: [{ label: "a", value: 0 }] }]);
   }
   expect(bars('"2.5"')?.[0]).toEqual({ type: "bars", items: [{ label: "a", value: 2.5 }] });
+  expect(bars("true")?.[0]).toEqual({ type: "bars", items: [{ label: "a", value: 1 }] });
+  expect(bars("[3]")?.[0]).toEqual({ type: "bars", items: [{ label: "a", value: 3 }] });
   expect(bars("1e400")?.[0]).toEqual({ type: "bars", items: [{ label: "a", value: 0 }] });
 });

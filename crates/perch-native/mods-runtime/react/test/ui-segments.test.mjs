@@ -133,11 +133,46 @@ test("lifts exactly the top-level perch-ui code blocks the web's marked finds", 
     `1. a\n   ${block.replaceAll("\n", "\n   ")}\n\n${block}`,
     `\`\`\`\`md\n${block}\n\`\`\`\`\n\n${block}`,
     `~~~text\n\`\`\`\n~~~\n${block}`,
+    // A marker that cannot start a list after a paragraph line, so the fence under it is the paragraph's.
+    `I like\n2. this\n   \`\`\`text\n   foo\n${block}`,
+    `Text\n-\n  \`\`\`text\n  x\n${block}`,
+    // A less indented code line starting with "<" that is no HTML, and one starting with "#" or after a rule.
+    `1. a\n   \`\`\`text\n   foo\n<= 5 ms\n   \`\`\`\n${block}`,
+    `1. a\n   \`\`\`text\n   foo\n<3\n   \`\`\`\n${block}`,
+    `1. Build:\n   \`\`\`c\n   int x;\n#include <stdio.h>\n   \`\`\`\n${block}`,
+    `1. a\n   \`\`\`text\n   ---\nbar\n   \`\`\`\n${block}`,
+    // Raw HTML: a block runs to a blank line, holding what looks like a list or a fence; a tag in a paragraph does not.
+    `<div>\n- a\n  \`\`\`text\n  x\n</div>\n${block}`,
+    `<div>\n${block}\n</div>\n\n${block}`,
+    `Para\n<div>\n${block}`,
+    `<b>bold</b> text\n${block}`,
+    `<!-- note -->\n${block}`,
   ];
   for (const text of messages) {
     const web = marked.lexer(text).filter((t) => t.type === "code" && t.lang === "perch-ui").length;
     assert.equal(uiSegments(text).filter((s) => s.kind === "ui").length, web, text);
   }
+});
+
+test("on random messages of tricky lines, lifts the blocks marked finds, but for a rare few", () => {
+  // Lists, indented and unclosed fences, raw HTML, headings and rules, mixed at random: main's scanner disagreed with
+  // marked on about a fifth of these messages; this one on under 1% (a setext heading, an empty item, a quote in an item).
+  const block = `\`\`\`perch-ui\n${callout}\n\`\`\``;
+  const pool = ["", "", "text", "- a", "1. a", "2. b", "-", "  \`\`\`text", "   \`\`\`text", "\`\`\`", "  \`\`\`", "\`\`\`js", block, block,
+    "<div>", "</div>", "<b>x</b> y", "<!-- c -->", "<pre>", "</pre>", "# H", "#x", "---", "   foo", "  - b", "<= 5", "[d]: https://x",
+    "    code", "> q", "~~~", "   ~~~", "<span>", "</span>", "<!--", "-->", "<p>", "<preview>", "* * *", "1) x", "+ y", " 1. d"];
+  let seed = 2463534242;
+  const random = (n) => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; };
+  let checked = 0;
+  const differ = [];
+  while (checked < 2000) {
+    const text = Array.from({ length: 2 + random(7) }, () => pool[random(pool.length)]).join("\n");
+    if (!text.includes("perch-ui")) continue;
+    checked += 1;
+    const web = marked.lexer(text).filter((t) => t.type === "code" && t.lang === "perch-ui").length;
+    if (uiSegments(text).filter((s) => s.kind === "ui").length !== web) differ.push(text);
+  }
+  assert.ok(differ.length <= checked / 100, `${differ.length} of ${checked} differ, the first: ${JSON.stringify(differ[0])}`);
 });
 
 test("a message lifts at most MAX_UI_FENCES blocks; a later fence stays the code it is", () => {
