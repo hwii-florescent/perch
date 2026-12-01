@@ -14,7 +14,7 @@ import { ModPane } from "./ModView";
 import { ProjectHomeTab } from "./ProjectHomeTab";
 import { PROJECT_HOME } from "../projectHome";
 import { StockView } from "./mod-root";
-import { VisualFrame } from "../views/nativeChat/VisualFrame";
+import { VisualTab } from "../views/nativeChat/VisualFrame";
 import { WorkspaceBrowser } from "./WorkspaceBrowser";
 
 const STEP = 0.02;
@@ -299,7 +299,7 @@ export function SplitCanvas() {
           ) : tab.kind === "browser" ? (
             <WorkspaceBrowser tabId={id} initialUrl={isBlankBrowser(tab) ? "" : tab.path} active={id === activeId} />
           ) : tab.kind === "visual" ? (
-            <VisualFrame key={tab.path} visual={{ id: tab.path, title: tab.title || "Page" }} />
+            <VisualTab key={tab.path} workspaceId={tab.workspaceId} visual={{ id: tab.path, title: tab.title || "Page" }} />
           ) : (
             <StockView name="files" props={{ layout: "editor", workspaceId: tab.scope ?? tab.workspaceId, initialPath: tab.path }} instance={`files-pane:${id}`} placeholder={<div className="terminal__notice" role="status">Loading file…</div>} />
           )}

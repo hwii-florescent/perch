@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { NativeUiVisual } from "@perch/shared";
 import { VisualRow, visualBox } from "../../stock-ui/chat/Attachments";
 import { ChatVisual, RETRY_MS } from "./ChatVisual";
-import { frameDocument, MAX_HEIGHT, MIN_HEIGHT, pageMessage, PRESS_MS, VisualFrame, VisualSheet } from "./VisualFrame";
+import { frameDocument, MAX_HEIGHT, MIN_HEIGHT, PAGE_START, pageMessage, PRESS_MS, VisualFrame, VisualSheet, VisualTab } from "./VisualFrame";
 import { openVisual, useVisualSheet } from "../../visualTabs";
 import { showOnPhone } from "../../components/MobileTabRow";
 import { useFileTabs } from "../../fileTabs";
@@ -144,7 +144,8 @@ it("trusts a size message only from its own frame's page, clamped, and nothing e
   }
   // Links: the web only.
   expect(pageMessage({ source: own, data: { perch: "link", href: "https://example.com/a" } }, own)).toEqual({ kind: "link", href: "https://example.com/a" });
-  for (const href of ["javascript:alert(1)", "file:///etc/hosts", "data:text/html,x", "perch:x", "/relative"]) {
+  // Not plain http (the Mac app opens https only), and never this app's own host (Perch, or the page itself).
+  for (const href of ["javascript:alert(1)", "file:///etc/hosts", "data:text/html,x", "perch:x", "/relative", "http://example.com/a", `${window.location.origin}/visual/p%201#`, `https://${window.location.host}/api`]) {
     expect(pageMessage({ source: own, data: { perch: "link", href } }, own)).toBeNull();
   }
   // The view: a size from another window leaves the frame as it was; its own page's sets it.
@@ -185,9 +186,18 @@ it("opens a page's link only after a press in its frame, with the pointer on it,
     expect(opened, "another window's request is never trusted").toEqual([]);
     ask(pageWindow);
     expect(opened).toEqual(["https://example.com/"]);
+    // One press opens one link: the page asking again opens nothing, and focus has left the frame.
+    ask(pageWindow);
+    expect(opened, "one press, one link").toHaveLength(1);
+    expect(document.activeElement).not.toBe(outer);
+    // Another press, another link.
+    act(() => { outer.focus(); window.dispatchEvent(new Event("blur")); });
+    ask(pageWindow);
+    expect(opened).toHaveLength(2);
+    act(() => { outer.focus(); window.dispatchEvent(new Event("blur")); });
     act(() => { vi.advanceTimersByTime(PRESS_MS + 1); });
     ask(pageWindow);
-    expect(opened, "too long after the press").toHaveLength(1);
+    expect(opened, "too long after the press").toHaveLength(2);
   } finally {
     vi.useRealTimers();
   }
@@ -223,16 +233,51 @@ it("opens a page over the whole phone screen, not as a tab, with its title and C
   }
 });
 
-it("asks the relay for a page by the route it carries, and frames the blob: copy", () => {
+/** Lets the relay copy's fetch and check finish. */
+const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+it("asks the relay for a page by the route it carries, as a page, and frames the blob: copy once it starts as a page", async () => {
   relay.value = true;
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(url); return new Response(`${PAGE_START} script-src 'unsafe-inline'"><p>page</p>`); }));
   try {
     act(() => root.render(<VisualFrame visual={{ id: "p 1", title: "t" }} />));
+    await settle();
+    const page = `${window.location.origin}/visual?id=p%201&page=1`;
+    expect(asked).toEqual([`blob:http://perch.test/${encodeURIComponent(page)}`]);
     const doc = host.querySelector<HTMLIFrameElement>("[data-testid=chat-visual-frame]")!.getAttribute("srcdoc")!;
-    expect(doc).toContain(`src="blob:http://perch.test/${encodeURIComponent(`${window.location.origin}/visual?id=p%201`)}"`);
+    expect(doc).toContain(`src="blob:http://perch.test/${encodeURIComponent(page)}"`);
     expect(doc).toContain("frame-src blob:\"");
   } finally {
     relay.value = false;
+    vi.unstubAllGlobals();
   }
+});
+
+it("never frames a relayed copy that is not a page as the core serves one: an SVG's script would run with no policy", async () => {
+  relay.value = true;
+  vi.stubGlobal("fetch", vi.fn(async () => new Response('<svg xmlns="http://www.w3.org/2000/svg"><script>fetch("https://x.example/")</script></svg>')));
+  try {
+    act(() => root.render(<VisualFrame visual={{ id: "s 1", title: "t" }} />));
+    await settle();
+    expect(host.querySelector("[data-testid=chat-visual-frame]")).toBeNull();
+    expect(host.querySelector("[data-testid=chat-visual-missing]")).not.toBeNull();
+  } finally {
+    relay.value = false;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("runs a page tab kept from an earlier visit only after Open, and one opened in this window at once", () => {
+  act(() => root.render(<VisualTab workspaceId="w1" visual={{ id: "kept", title: "Kept page" }} />));
+  expect(host.querySelector("[data-testid=chat-visual-frame]")).toBeNull();
+  expect(host.querySelector("[data-testid=visual-tab-card]")?.textContent).toContain("Kept page");
+  act(() => host.querySelector<HTMLButtonElement>("[data-testid=chat-visual-page-open]")!.click());
+  expect(host.querySelector("[data-testid=chat-visual-frame]")).not.toBeNull();
+  act(() => openVisual({ workspaceId: "w1", id: "fresh", title: "Fresh" }));
+  act(() => root.render(<VisualTab workspaceId="w1" visual={{ id: "fresh", title: "Fresh" }} />));
+  expect(host.querySelector("[data-testid=visual-tab-card]")).toBeNull();
+  expect(host.querySelector("[data-testid=chat-visual-frame]")).not.toBeNull();
 });
 
 it("keeps the frame's document for its life: another render, even after a theme change, does not reload the page", () => {

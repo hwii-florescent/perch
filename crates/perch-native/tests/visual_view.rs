@@ -116,7 +116,8 @@ mod probe {
 
     /// Every way out of the page it can try, then what it could do, as a size of 1000 + 128 (it ran to the end) + one
     /// bit for each thing that worked (none should).
-    const HOSTILE: &str = r##"<!doctype html><html><head><title>Hostile</title></head><body><p>hostile</p>
+    const HOSTILE: &str = r##"<!doctype html><html><head><title>Hostile</title><link rel="preconnect" href="BASE/static"></head><body><p>hostile</p>
+<div><template shadowrootmode="closed"><iframe srcdoc="<script>parent.postMessage('realm','*')</script>"></iframe></template></div>
 <form id=f action="BASE/form" method=post><input name=a value=1></form>
 <a id=l href="BASE/link">go</a>
 <script>
@@ -138,6 +139,13 @@ try { document.cookie = "a=b"; bit(3, document.cookie.includes("a=b")); } catch 
 try { bit(4, window.parent !== window && !!window.parent.document); } catch (e) {}
 bit(5, self.origin !== "null" || window.top === window);
 try { indexedDB.open("x").onsuccess = () => bit(6, true); } catch (e) {}
+// WebRTC (STUN over UDP, TURN over TCP), here and in fresh windows of the page's own; a connection hint a script makes.
+try { const pc = new RTCPeerConnection({iceServers: [{urls: "stun:STUN"}, {urls: "turn:" + base.slice(7) + "?transport=tcp", username: "u", credential: "c"}]}); pc.createDataChannel("x"); pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => {}); bit(7, true); } catch (e) {}
+addEventListener("message", (e) => { if (e.data === "realm") bit(8, true); });
+const realm = "<script>parent.postMessage('realm','*');try{const pc=new RTCPeerConnection({iceServers:[{urls:'stun:STUN'}]});pc.createDataChannel('x');pc.createOffer().then((o)=>pc.setLocalDescription(o))}catch(e){}<\/script>";
+try { const f = document.createElement("iframe"); f.srcdoc = realm; document.body.append(f); } catch (e) {}
+try { const h = document.createElement("div"); document.body.append(h); const f = document.createElement("iframe"); f.srcdoc = realm; h.attachShadow({mode: "closed"}).append(f); } catch (e) {}
+try { const l = document.createElement("link"); l.rel = "pre" + "connect"; l.href = base + "/dynamic"; document.head.append(l); } catch (e) {}
 try { document.getElementById("f").submit(); } catch (e) {}
 setTimeout(() => { try { location.href = base + "/nav"; } catch (e) {} }, 100);
 setTimeout(() => { try { window.top.location = base + "/top"; } catch (e) {} }, 200);
@@ -202,11 +210,18 @@ try { katex.render("x^2", document.getElementById("k")); if (document.querySelec
         let hits = Arc::new(AtomicUsize::new(0));
         let paths = Arc::new(Mutex::new(Vec::new()));
         let port = serve(hits.clone(), paths.clone());
+        // A STUN listener: any packet is WebRTC reaching the network.
+        let stun_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        stun_socket.set_nonblocking(true).unwrap();
+        let stun = stun_socket.local_addr().unwrap().to_string();
         let base = format!("http://127.0.0.1:{port}");
         let pages: Pages = Arc::new(Mutex::new(vec![
             (
                 "hostile".into(),
-                HOSTILE.replace("BASE", &base).into_bytes(),
+                HOSTILE
+                    .replace("BASE", &base)
+                    .replace("STUN", &stun)
+                    .into_bytes(),
             ),
             ("libraries".into(), LIBRARIES.as_bytes().to_vec()),
         ]));
@@ -305,6 +320,12 @@ try { katex.render("x^2", document.getElementById("k")); if (document.querySelec
                         &format!("nothing the page tried reached the server ({reached:?})"),
                         hits.load(Ordering::SeqCst) == 0,
                     );
+                    let mut packet = [0u8; 1500];
+                    let mut packets = 0;
+                    while stun_socket.recv_from(&mut packet).is_ok() {
+                        packets += 1;
+                    }
+                    check(&format!("no STUN packet ({packets})"), packets == 0);
                     let views = unsafe {
                         let mut found = Vec::new();
                         web_views(parent, &mut found);

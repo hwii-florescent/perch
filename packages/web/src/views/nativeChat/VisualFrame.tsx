@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { getVisualPageUrl, getVisualUrl } from "../../base";
 import { openTerminalLink } from "../../links";
 import { isRelayMode, useRelayUrl } from "../../relay/transport";
-import { useVisualSheet, type OpenVisual } from "../../visualTabs";
+import { fileTabKey } from "../../fileTabs";
+import { PageCard } from "../../stock-ui/chat/Attachments";
+import { markVisualOpened, useOpenedVisuals, useVisualSheet, type OpenVisual } from "../../visualTabs";
 
 /**
  * A page an agent showed in the chat (`perch show`, kind `html`), running only here, inside two frames:
@@ -11,19 +13,23 @@ import { useVisualSheet, type OpenVisual } from "../../visualTabs";
  * - The page's own frame: `sandbox="allow-scripts"` and never `allow-same-origin` (an opaque origin: no cookies,
  *   storage, Perch page or login; no forms, popups or top navigation), no referrer, its `src` the page's own address
  *   (`visual/<id>`: a frame policy matches paths, not queries, so `visual?id=` would admit every page), whose
- *   header policy (`visuals::HTML_CSP`) leaves it no network. Through the relay it is a `blob:` copy, and the
- *   core's own `<meta>` policy at the top of the page holds instead.
+ *   header policy (`visuals::HTML_CSP`) leaves it no network. Through the relay it is a `blob:` copy of what the
+ *   core answers a page's frame (`&page`: only a page), framed only if it starts as the core serves a page
+ *   ([PAGE_START]: the core's own `<meta>` policy first, which holds instead of the header).
  * - Around it, a document of Perch's with no script at all, whose frame policy lets the page's frame hold only its own
  *   address: a page that sets `location` or follows a link is refused before any request leaves (a sandbox cannot
  *   stop a frame navigating itself). A frame that loads again anyway is retired, as Orca retires one that reloads.
  *
  * The page may talk to the app in two ways (the core's bootstrap): `{perch: "size", height}`, trusted only from the
- * page's own frame and clamped to [MIN_HEIGHT, MAX_HEIGHT], and `{perch: "link", href}`, opened only for http(s) and
- * only within [PRESS_MS] of a press in the frame, with the pointer over it (`openTerminalLink`).
+ * page's own frame and clamped to [MIN_HEIGHT, MAX_HEIGHT], and `{perch: "link", href}`, opened only for https to
+ * another host than this app's, only within [PRESS_MS] of a press in the frame with the pointer over it, and once per
+ * press (`openTerminalLink`).
  */
 export const MIN_HEIGHT = 80;
 export const MAX_HEIGHT = 2000;
 export const PRESS_MS = 5000;
+/** How every page the core serves starts (`perch_core::visuals::served_page`: the doctype, then its policy). */
+export const PAGE_START = "<!DOCTYPE html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';";
 
 const attribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
@@ -50,8 +56,9 @@ export function pageMessage(event: Pick<MessageEvent, "source" | "data">, page: 
   }
   if (data.perch === "link" && typeof data.href === "string") {
     try {
+      // https only (as the Mac app's `handoff::open_link`), and never this app's own host: not Perch, nor the page.
       const url = new URL(data.href);
-      if (url.protocol === "http:" || url.protocol === "https:") return { kind: "link", href: url.href };
+      if (url.protocol === "https:" && url.host !== window.location.host) return { kind: "link", href: url.href };
     } catch { /* not an address */ }
   }
   return null;
@@ -68,26 +75,46 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
   // Whether the pointer is over the frame: focus that moves into it otherwise (Tab from the app) is not a press. A
   // touch screen has no pointer to follow, and a tap is the only way into its frame.
   const over = useRef(false);
+  // A press opens one link: used, the next one needs another press.
+  const used = useRef(false);
   const [height, setHeight] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [retired, setRetired] = useState(false);
-  // Through the relay the page becomes a `blob:` copy (framed as `blob:`), fetched by the route the relay carries.
-  const src = useRelayUrl(isRelayMode() ? getVisualUrl(visual.id) : getVisualPageUrl(visual.id), useCallback(() => setFailed(true), []));
+  // Through the relay the page becomes a `blob:` copy (framed as `blob:`), fetched by the route the relay carries, as
+  // a page's frame asks (`&page`). No header comes with it: it is framed only if it starts as a page the core serves.
+  const relayed = isRelayMode();
+  const fetched = useRelayUrl(relayed ? `${getVisualUrl(visual.id)}&page=1` : getVisualPageUrl(visual.id), useCallback(() => setFailed(true), []));
+  const [checked, setChecked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!relayed || !fetched) return;
+    let live = true;
+    fetch(fetched).then((answer) => answer.blob()).then((copy) => copy.slice(0, PAGE_START.length).text()).then(
+      (start) => { if (live) { if (start === PAGE_START) setChecked(fetched); else setFailed(true); } },
+      () => { if (live) setFailed(true); },
+    );
+    return () => { live = false; };
+  }, [relayed, fetched]);
+  const src = relayed ? (checked === fetched ? fetched : null) : fetched;
   // Made once for the frame: a new document would reload the page and lose what the person did in it. It takes the
   // app's colour scheme as it opens.
   const doc = useMemo(() => (src ? frameDocument(src, visual.title, appScheme()) : null), [src, visual.title]);
   useEffect(() => {
     // A press in the frame moves the app's focus into it: the app's window blurs with the frame active, the pointer on it.
     const pointed = () => over.current || window.matchMedia?.("(hover: none)").matches === true;
-    const onBlur = () => { if (document.activeElement === outer.current && pointed()) focusedAt.current = Date.now(); };
+    const onBlur = () => { if (document.activeElement === outer.current && pointed()) { focusedAt.current = Date.now(); used.current = false; } };
     const onMessage = (event: MessageEvent) => {
       const frame = outer.current;
       const message = pageMessage(event, frame?.contentWindow?.[0]);
       if (!frame || !message) return;
       if (message.kind === "size") return setHeight(message.height);
       const active = (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
-      const pressed = document.activeElement === frame && pointed() && (active || Date.now() - focusedAt.current < PRESS_MS);
-      if (pressed) openTerminalLink({ metaKey: false, ctrlKey: false }, message.href, undefined);
+      const pressed = document.activeElement === frame && pointed() && !used.current && (active || Date.now() - focusedAt.current < PRESS_MS);
+      if (!pressed) return;
+      // The press is used up; focus leaves the frame, so the next press into it is seen.
+      used.current = true;
+      focusedAt.current = 0;
+      frame.blur();
+      openTerminalLink({ metaKey: false, ctrlKey: false }, message.href, undefined);
     };
     window.addEventListener("blur", onBlur);
     window.addEventListener("message", onMessage);
@@ -113,6 +140,18 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
     onMouseLeave={() => { over.current = false; }}
     data-testid="chat-visual-frame"
   />;
+}
+
+/** A page's tab. One restored from an earlier visit (the tabs are kept) shows the page's card until the person presses
+ * Open: a page runs only when the person opens it, never at launch (a page that hangs would hang the app again on
+ * every launch, where frames share its thread). */
+export function VisualTab({ workspaceId, visual }: { workspaceId: string; visual: OpenVisual }) {
+  const key = fileTabKey({ workspaceId, path: visual.id, kind: "visual" });
+  const opened = useOpenedVisuals((state) => state.keys.includes(key));
+  if (opened) return <VisualFrame key={visual.id} visual={visual} />;
+  return <div className="flex h-full items-center justify-center p-4" data-testid="visual-tab-card">
+    <PageCard title={visual.title} onOpen={() => markVisualOpened(key)} />
+  </div>;
 }
 
 /** The phone's Open: the page over the whole screen, its title and Close above it. */

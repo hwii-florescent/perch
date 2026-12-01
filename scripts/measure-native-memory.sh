@@ -16,7 +16,8 @@
 # colour TUI. Native client only: t a workspace of 5,000 files shown in Files; e one 10,000-line
 # Rust file open (highlighted); f the review of 5,000 added lines; g one browser pane on a local
 # page; h the same pane closed again; v a page an agent showed (a chart with Perch's chart library, kept in the
-# core as `perch show` keeps one) open in its tab; w the same tab closed again. The files, repository and pages
+# core as `perch show` keeps one; MEASURE_PAGE_LIBRARIES=chart.js,mermaid.js,katex.js draws with each named library)
+# open in its tab; w the same tab closed again. The files, repository and pages
 # are made in the scratch directory and the browser's page is served on the loopback only.
 #
 # Budgets (native client, window hidden): a at most 120 MB; t +60, e +35 plus +15 for its tab's mod view JS, f +80, g +100 and v +100 (client
@@ -382,7 +383,7 @@ needs_work() { local s; for s in t e f g h v w; do has "$s" "$STATES" && return 
 make_work() { # dir -> the fixtures, their workspaces (WS_TREE, WS_CODE) and the page (PAGE_URL)
   local dir=$1 w=$1/work port
   mkdir -p "$w/tree" "$w/code" "$w/page"
-  python3 -I - "$w" <<'PY' || return 1
+  python3 -I - "$w" "${MEASURE_PAGE_LIBRARIES:-chart.js}" <<'PY' || return 1
 import sys, pathlib
 w = pathlib.Path(sys.argv[1])
 for i in range(5000):
@@ -391,9 +392,16 @@ line = 'fn item_{0}(x: u64) -> u64 {{ let s = "text {0}"; x.wrapping_mul({0}) + 
 (w / "code" / "big.rs").write_text("".join(line.format(i) for i in range(10000)))
 (w / "code" / "review.ts").write_text("export const head = 1;\n")
 (w / "page" / "page.html").write_text("<!doctype html><title>measure</title>" + "".join(f"<p>paragraph {i}</p>" for i in range(200)))
-(w / "page" / "visual.html").write_text('<!doctype html><html><body><canvas id="c"></canvas><script src="perch:chart.js"></script>'
-    '<script>new Chart(document.getElementById("c"), {type: "line", data: {labels: [...Array(50).keys()], '
-    'datasets: [{label: "latency", data: [...Array(50).keys()].map((i) => Math.sin(i / 5) * 40 + 50)}]}});</script></body></html>')
+uses = {
+    "chart.js": ('<canvas id="c"></canvas>', 'new Chart(document.getElementById("c"), {type: "line", data: {labels: [...Array(50).keys()], '
+                 'datasets: [{label: "latency", data: [...Array(50).keys()].map((i) => Math.sin(i / 5) * 40 + 50)}]}});'),
+    "mermaid.js": ('<div id="m"></div>', 'mermaid.initialize({startOnLoad: false}); mermaid.render("g1", "graph TD; A-->B; B-->C; C-->A")'
+                   '.then(({svg}) => { document.getElementById("m").innerHTML = svg; });'),
+    "katex.js": ('<div id="k"></div>', 'katex.render("\\\\int_0^1 x^2 \\\\, dx = \\\\frac{1}{3}", document.getElementById("k"));'),
+}
+names = sys.argv[2].split(",")
+(w / "page" / "visual.html").write_text("<!doctype html><html><body>" + "".join(uses[n][0] for n in names)
+    + "".join(f'<script src="perch:{n}"></script>' for n in names) + "<script>" + "".join(uses[n][1] for n in names) + "</script></body></html>")
 PY
   (cd "$w/code" && git init -q && git add -A && git -c user.name=measure -c user.email=measure@localhost commit -qm fixture) || return 1
   python3 -I -c "

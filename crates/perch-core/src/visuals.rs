@@ -45,25 +45,33 @@ text-align:center\">This page is no longer available.</p>";
 
 /// What an HTML page may do, as the core sends it with the page: its own inline scripts and styles in an opaque-origin
 /// sandbox (scripts only: no forms, popups, top navigation or same-origin access), pictures and fonts only from
-/// `data:` or `blob:`, and no network at all. Framed only by Perch's own page.
+/// `data:` or `blob:`, and no network at all (`webrtc 'block'` where a browser knows it; the [bootstrap](BOOTSTRAP)
+/// takes WebRTC away where it does not, and the native view turns it off). Framed only by Perch's own page.
 pub const HTML_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; \
 style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src 'none'; connect-src 'none'; frame-src 'none'; \
 child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; \
-frame-ancestors 'self'";
+webrtc 'block'; frame-ancestors 'self'";
 
 /// Perch's bootstrap, before a page's own markup: the policy again, as a `<meta>` (for a client that frames a `blob:`
 /// copy, the phone through the relay, where no header arrives; a meta policy only adds to a header's, and cannot carry
 /// `sandbox` or `frame-ancestors`, so the client's frame sets the sandbox), Perch's theme as CSS variables (dark,
 /// and light where the client's frame asks for a light colour scheme), and a script that reports the page's height
-/// (`{perch: "size", height}`) and asks for a pressed web link to be opened (`{perch: "link", href}`), to the
-/// client's frame (`top.postMessage`) or the native view (`window.ipc`). Any other link does nothing: a page never
-/// navigates. The client trusts neither message: it clamps the height and opens a link only after a press.
+/// (`{perch: "size", height}`) and asks for a pressed https link to another host to be opened (`{perch: "link",
+/// href}`), to the client's frame (`top.postMessage`) or the native view (`window.ipc`). Any other link does nothing:
+/// a page never navigates. The client trusts neither message: it clamps the height and opens a link only after a press,
+/// once. Before any byte of the page, the script also takes WebRTC's constructors out of the page's window for good
+/// (no policy governs WebRTC: neither browser knows `webrtc 'block'` yet), and removes every frame, object or embed
+/// the page adds, in its document or in any shadow root it attaches, before the frame can load (a `srcdoc` frame is a
+/// fresh window with constructors of its own, which no frame policy stops). Its watch uses the DOM's methods as they
+/// were before the page ran; the parsers that would attach a shadow root it cannot see (`document.write`,
+/// `setHTMLUnsafe` and the like) are gone, and [`served_page`] unspells the page's own declarative ones. DNS
+/// prefetching is off.
 pub const BOOTSTRAP: &str = concat!(
     r#"<meta http-equiv="Content-Security-Policy" content=""#,
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; \
 media-src 'none'; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; \
-manifest-src 'none'; form-action 'none'; base-uri 'none'",
-    r#"">"#,
+manifest-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'",
+    r#""><meta http-equiv="x-dns-prefetch-control" content="off">"#,
     "<style>:root{--background:#161616;--surface:#262626;--surface-2:#333333;--border:#3a3a3a;--foreground:#d8d8d8;\
 --muted:#9b9b9b;--accent:#c8c8c8;--red:#df8c8c;--green:#7fb685;--yellow:#d3b46a;--blue:#7aa2d7;--mauve:#a993c9;\
 --teal:#7fb8b8;--peach:#d39a6a;--font-sans:-apple-system,BlinkMacSystemFont,\"Segoe UI\",system-ui,sans-serif;\
@@ -72,6 +80,27 @@ manifest-src 'none'; form-action 'none'; base-uri 'none'",
 --border:#d4d4d4;--foreground:#1f1f1f;--muted:#666666;--accent:#3d6fb6;--red:#b3261e;--green:#2e7d32;\
 --yellow:#8a6d00;--blue:#1f5fbf;--mauve:#7b4fa8;--teal:#00796b;--peach:#b5541b}}</style>",
     "<script>(()=>{\"use strict\";\
+for(const k of[\"RTCPeerConnection\",\"webkitRTCPeerConnection\",\"mozRTCPeerConnection\",\"RTCDataChannel\",\
+\"RTCRtpSender\",\"RTCRtpReceiver\",\"RTCRtpTransceiver\",\"RTCIceCandidate\",\"RTCIceTransport\",\"RTCDtlsTransport\",\
+\"RTCSctpTransport\",\"RTCSessionDescription\",\"RTCCertificate\",\"RTCDTMFSender\",\"RTCRtpScriptTransform\",\
+\"RTCEncodedAudioFrame\",\"RTCEncodedVideoFrame\"])\
+try{Object.defineProperty(window,k,{value:undefined,writable:false,enumerable:false,configurable:false})}catch(e){}\
+const get=(p,k)=>Object.getOwnPropertyDescriptor(p,k).get,ap=Reflect.apply,blank=()=>Object.create(null),\
+added=get(MutationRecord.prototype,\"addedNodes\"),len=get(NodeList.prototype,\"length\"),item=NodeList.prototype.item,\
+typ=get(Node.prototype,\"nodeType\"),nm=get(Node.prototype,\"nodeName\"),rm=Element.prototype.remove,\
+qsa=Element.prototype.querySelectorAll,watch=MutationObserver.prototype.observe,shadow=Element.prototype.attachShadow;\
+const drop=(n)=>{if(ap(typ,n,[])!==1)return;const m=ap(nm,n,[]);\
+if(m===\"IFRAME\"||m===\"FRAME\"||m===\"OBJECT\"||m===\"EMBED\")return ap(rm,n,[]);\
+const l=ap(qsa,n,[\"iframe,frame,object,embed\"]);for(let i=ap(len,l,[])-1;i>=0;i--)ap(rm,ap(item,l,[i]),[])};\
+const all=blank();all.childList=true;all.subtree=true;\
+const frames=new MutationObserver((rs)=>{for(let i=0;i<rs.length;i++){const a=ap(added,rs[i],[]);\
+for(let j=0;j<ap(len,a,[]);j++)drop(ap(item,a,[j]))}});ap(watch,frames,[document,all]);\
+Object.defineProperty(Element.prototype,\"attachShadow\",{value:function attachShadow(o){const i=blank();\
+i.mode=o&&o.mode;i.delegatesFocus=!!(o&&o.delegatesFocus);i.slotAssignment=o&&o.slotAssignment;\
+const s=ap(shadow,this,[i]);ap(watch,frames,[s,all]);return s},writable:false,enumerable:true,configurable:false});\
+for(const[p,k]of[[Element.prototype,\"setHTMLUnsafe\"],[Element.prototype,\"setHTML\"],[ShadowRoot.prototype,\"setHTMLUnsafe\"],\
+[ShadowRoot.prototype,\"setHTML\"],[Document,\"parseHTMLUnsafe\"],[Document,\"parseHTML\"],[Document.prototype,\"write\"],\
+[Document.prototype,\"writeln\"]])delete p[k];\
 const post=(m)=>{try{const ipc=window.ipc;if(ipc&&typeof ipc.postMessage===\"function\")\
 ipc.postMessage(JSON.stringify(m));else if(window.top!==window)window.top.postMessage(m,\"*\")}catch(e){}};\
 let last=0;const size=()=>{const h=Math.ceil(document.documentElement.scrollHeight);\
@@ -82,7 +111,7 @@ addEventListener(\"click\",(e)=>{if(e.button!==0)return;\
 const a=e.target instanceof Element?e.target.closest(\"a[href],area[href]\"):null;if(!a)return;let u;\
 try{u=new URL(a.getAttribute(\"href\"),document.baseURI)}catch(x){return}\
 const here=u.href.split(\"#\")[0]===location.href.split(\"#\")[0];if(here&&u.hash)return;e.preventDefault();\
-if(!here&&u.host!==location.host&&(u.protocol===\"http:\"||u.protocol===\"https:\"))\
+if(!here&&u.host!==location.host&&u.protocol===\"https:\")\
 post({perch:\"link\",href:u.href})},true)})();</script>",
 );
 
@@ -329,6 +358,7 @@ fn library(name: &str) -> Option<&'static str> {
 /// doctype of the page's own, now after the bootstrap, is ignored, and a page without one is in standards mode too.
 pub fn served_page(page: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(page.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(page));
+    let text = unspelled(&text);
     let mut inlined = std::collections::HashSet::new();
     let markup = script_sources().replace_all(&text, |found: &regex::Captures| {
         let whole = found.get(0).map_or("", |m| m.as_str()).to_string();
@@ -353,6 +383,28 @@ pub fn served_page(page: &[u8]) -> Vec<u8> {
     ["<!DOCTYPE html>", BOOTSTRAP, &markup]
         .concat()
         .into_bytes()
+}
+
+/// `page` with a hyphen in each word that would hide markup from the bootstrap's watch or reach the network: a
+/// declarative shadow root's `shadowrootmode` (an attribute name, which no character reference can spell, so the
+/// page's markup attaches none), and the connection hints `preconnect` and `dns-prefetch`, which WebKit acts on
+/// whatever the page policy says. The hints are only the plain spelling a page means no harm by (fonts it cannot load
+/// anyway): one spelt with a character reference, or made by a script, still connects on WebKit clients that let it.
+/// The libraries go in after, as they are.
+fn unspelled(page: &str) -> std::borrow::Cow<'_, str> {
+    static WORDS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let words = WORDS.get_or_init(|| {
+        regex::Regex::new(r"(?i-u)shadowrootmode|preconnect|dns-prefetch").expect("a valid pattern")
+    });
+    words.replace_all(page, |found: &regex::Captures| {
+        let word = &found[0];
+        let cut = match word.len() {
+            14 => 10,
+            10 => 3,
+            _ => 7,
+        };
+        format!("{}-{}", &word[..cut], &word[cut..])
+    })
 }
 
 /// An SVG document's natural size, if its root says one; an error for anything that is not a whole SVG document or
@@ -956,10 +1008,59 @@ mod tests {
             "},true)",
             // A link to this page (`#`, `""`) or another of its host's is never asked for; only another host's is.
             "if(here&&u.hash)return",
-            "if(!here&&u.host!==location.host&&",
+            "if(!here&&u.host!==location.host&&u.protocol===\"https:\")",
+            // No WebRTC for the page, for good, and no DNS prefetching.
+            "Object.defineProperty(window,k,{value:undefined,writable:false,enumerable:false,configurable:false})",
+            "\"RTCPeerConnection\",\"webkitRTCPeerConnection\"",
+            "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">",
+            // Every frame the page adds goes before it loads, in a shadow root too; no parser that would hide one.
+            "if(m===\"IFRAME\"||m===\"FRAME\"||m===\"OBJECT\"||m===\"EMBED\")return ap(rm,n,[])",
+            "ap(watch,frames,[document,all])",
+            "const s=ap(shadow,this,[i]);ap(watch,frames,[s,all]);return s",
+            "[Document.prototype,\"write\"]",
+            "[Element.prototype,\"setHTMLUnsafe\"]",
         ] {
             assert!(BOOTSTRAP.contains(word), "{word}");
         }
+    }
+
+    /// The web frames a relayed copy only if it starts as a page the core serves (`PAGE_START` in VisualFrame.tsx).
+    #[test]
+    fn the_web_knows_how_a_served_page_starts() {
+        let web = include_str!("../../../packages/web/src/views/nativeChat/VisualFrame.tsx");
+        let literal = web
+            .split("export const PAGE_START = ")
+            .nth(1)
+            .and_then(|rest| rest.split(";\n").next())
+            .expect("VisualFrame.tsx names PAGE_START");
+        let start: String = serde_json::from_str(literal).expect("a plain string");
+        assert!(start.contains("Content-Security-Policy"), "{start}");
+        let served = String::from_utf8(served_page(b"<p>x</p>")).unwrap();
+        assert!(served.starts_with(&start), "{served}");
+    }
+
+    /// A page's markup attaches no declarative shadow root (a tree the bootstrap's frame watch cannot see into) and
+    /// names no connection hint, however it cases them; the libraries keep their words.
+    #[test]
+    fn a_page_spells_no_shadow_root_or_connection_hint() {
+        let page = "<div><template ShadowRootMode=\"closed\"><iframe srcdoc=\"x\"></iframe></template></div>\
+<link rel=\"PreConnect\" href=\"https://fonts.example\"><link rel=dns-prefetch href=//x.example>\
+<script src=\"perch:mermaid.js\"></script>";
+        let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
+        for word in [
+            "<template ShadowRoot-Mode=\"closed\">",
+            "rel=\"Pre-Connect\"",
+            "rel=dns-pre-fetch",
+        ] {
+            assert!(out.contains(word), "{word}");
+        }
+        let page_part = &out[out.find("<div>").unwrap()..];
+        let page_part = &page_part[..page_part.find("<script>").unwrap()];
+        assert!(!page_part.to_ascii_lowercase().contains("shadowrootmode"));
+        assert!(!page_part.to_ascii_lowercase().contains("preconnect"));
+        // Mermaid names the attribute in its own code, which goes in unchanged.
+        assert!(library("mermaid.js").unwrap().contains("shadowrootmode"));
+        assert!(out.contains(library("mermaid.js").unwrap()));
     }
 
     /// A tag in a comment is not the page's: neither refused nor given the library; the page's own tag is. A script

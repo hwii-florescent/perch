@@ -189,11 +189,15 @@ pub(super) async fn serve_at(
     Query(mut params): Query<HashMap<String, String>>,
 ) -> Response {
     params.insert("id".into(), id);
-    let served = serve(peer, state, headers, Query(params)).await;
-    if served.status() != StatusCode::NOT_FOUND {
-        return served;
-    }
-    // Only a page's frame asks here: it shows a note in the page's place, not the bare status.
+    // Only a page's frame asks here.
+    params.insert("page".into(), "1".into());
+    serve(peer, state, headers, Query(params)).await
+}
+
+/// What a page's frame is answered for anything but a page: a note in the page's place, under a page's policy, never
+/// another kind of visual (an SVG's script would run in a frame that allows scripts, with no policy of its own through
+/// the relay) nor the bare status.
+fn missing_page() -> Response {
     axum::http::Response::builder()
         .status(StatusCode::NOT_FOUND)
         .header("content-type", "text/html; charset=utf-8")
@@ -201,10 +205,11 @@ pub(super) async fn serve_at(
         .header("x-content-type-options", "nosniff")
         .header("content-security-policy", crate::visuals::HTML_CSP)
         .body(axum::body::Body::from(crate::visuals::MISSING_PAGE))
-        .unwrap_or(served)
+        .unwrap_or_else(|_| StatusCode::NOT_FOUND.into_response())
 }
 
-/// `GET {base}visual?id=`: the copy, if it is still exactly what was shown.
+/// `GET {base}visual?id=`: the copy, if it is still exactly what was shown. With `page` (a page's frame, as the relay
+/// carries it): only an HTML page, else [`missing_page`].
 pub(super) async fn serve(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<AppState>,
@@ -217,7 +222,14 @@ pub(super) async fn serve(
     let Some(id) = params.get("id").cloned() else {
         return (StatusCode::BAD_REQUEST, "a visual's id is required").into_response();
     };
-    let missing = || (StatusCode::NOT_FOUND, "no such visual").into_response();
+    let page = params.contains_key("page");
+    let missing = || {
+        if page {
+            missing_page()
+        } else {
+            (StatusCode::NOT_FOUND, "no such visual").into_response()
+        }
+    };
     let app = state.clone();
     let found = tokio::task::spawn_blocking(move || {
         let row = app.db.visual(&id).ok()??;
@@ -239,6 +251,9 @@ pub(super) async fn serve(
     let Ok(Some((row, bytes))) = found else {
         return missing();
     };
+    if page && row.kind != "html" {
+        return missing();
+    }
     if row.kind == "html" {
         let page = bytes;
         // Not `content_response`: a page is shown, never saved (no attachment), under its own single policy.
@@ -462,6 +477,20 @@ mod tests {
             "cache-control: private, no-store",
         ] {
             assert!(head.contains(header), "{header} missing from {head}");
+        }
+        // Asked for as a page (its frame's own address, or `&page` through the relay), a picture is not one: the note,
+        // under a page's policy, never the picture in a frame that runs scripts.
+        for asked in [format!("/{id}"), format!("{id}&page=1")] {
+            let (status, as_page_head, as_page) = core.get(&core.person, &asked).await;
+            assert_eq!(
+                (status, as_page),
+                (404, crate::visuals::MISSING_PAGE.as_bytes().to_vec()),
+                "{asked}"
+            );
+            assert!(
+                as_page_head.contains("content-security-policy: sandbox allow-scripts;"),
+                "{as_page_head}"
+            );
         }
         let rows = core.db.visuals_of("alpha").unwrap();
         assert_eq!(rows.len(), 1);

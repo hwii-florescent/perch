@@ -110,7 +110,7 @@ pub fn may_navigate(own: &str, url: &str, loads: &mut Vec<String>) -> bool {
 pub enum Asked {
     /// Its height in CSS pixels, clamped to [`MIN_HEIGHT`]..=[`MAX_HEIGHT`].
     Size(u32),
-    /// A web link (http or https only) the person pressed.
+    /// A web link (https only) the person pressed.
     Link(String),
 }
 
@@ -126,8 +126,11 @@ pub fn asked(body: &str) -> Option<Asked> {
         }
         "link" => {
             let href = value["href"].as_str()?;
-            let lower = href.to_ascii_lowercase();
-            let web = lower.starts_with("https://") || lower.starts_with("http://");
+            // https only, as `handoff::open_link` opens and the web asks: never the page's own address
+            // (`perch-visual:`) nor Perch's core, which this app reaches over plain http.
+            let web = href
+                .get(..8)
+                .is_some_and(|s| s.eq_ignore_ascii_case("https://"));
             let plain = !href.chars().any(|c| c.is_control() || c.is_whitespace());
             (web && plain && href.len() <= 4096).then(|| Asked::Link(href.to_string()))
         }
@@ -320,10 +323,10 @@ impl Visuals {
         }
     }
 
-    /// Whether view `key` was pressed within [`PRESS_WINDOW`].
-    pub fn pressed_recently(&self, key: &str) -> bool {
+    /// Whether view `key` was pressed within [`PRESS_WINDOW`], using the press up: one press opens one link.
+    pub fn take_press(&mut self, key: &str) -> bool {
         self.pressed
-            .get(key)
+            .remove(key)
             .is_some_and(|at| at.elapsed() < PRESS_WINDOW)
     }
 }
@@ -337,7 +340,8 @@ mod view {
     use futures::channel::mpsc::UnboundedSender;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
+    use objc2::runtime::Bool;
+    use objc2::{class, msg_send, sel};
     use raw_window_handle::{
         AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
     };
@@ -443,13 +447,25 @@ mod view {
                     if let Some(what) = asked(request.body()) {
                         let _ = asks.unbounded_send((tab.clone(), what));
                     }
-                })
-                .with_url(own);
+                });
+            // Built with nothing loaded: WebRTC, capture and connection hints go off first, then the page loads.
             match builder.build_as_child(&self.parent) {
                 Ok(view) => {
                     let web = view.webview();
+                    let raw = Retained::as_ptr(&web) as *mut AnyObject;
                     // SAFETY: main thread, the live WKWebView.
-                    unsafe { set_scheme(Retained::as_ptr(&web) as *mut AnyObject, light) };
+                    if !unsafe { no_side_channels(raw) } {
+                        eprintln!(
+                            "perch-native: WebKit would not turn WebRTC or connection hints off, so the page is not shown"
+                        );
+                        return Box::new(Gone);
+                    }
+                    // SAFETY: as above.
+                    unsafe { set_scheme(raw, light) };
+                    if let Err(error) = view.load_url(&own) {
+                        eprintln!("perch-native: a page could not be loaded: {error}");
+                        return Box::new(Gone);
+                    }
                     let page = Page { view };
                     // wry gives a new view the keyboard even when told not to.
                     page.release_focus();
@@ -460,6 +476,83 @@ mod view {
                     Box::new(Gone)
                 }
             }
+        }
+    }
+
+    /// The view's WebRTC (peer connections), media capture, connection hints (`<link rel=preconnect>`) and DNS
+    /// prefetching off, before its page loads: no page policy governs any of them, and each reaches the network (STUN,
+    /// TURN, a connection, a lookup) from a page that may reach nothing. True only when WebKit says peer connections
+    /// and connection hints are off.
+    ///
+    /// # Safety
+    /// `web` is a live `WKWebView`; main thread.
+    unsafe fn no_side_channels(web: *mut AnyObject) -> bool {
+        unsafe {
+            let configuration: *mut AnyObject = msg_send![web, configuration];
+            if configuration.is_null() {
+                return false;
+            }
+            // The view's own preferences, which a configuration's copy shares.
+            let preferences: *mut AnyObject = msg_send![configuration, preferences];
+            let can = |selector| -> bool {
+                let can: Bool = msg_send![preferences, respondsToSelector: selector];
+                can.as_bool()
+            };
+            if preferences.is_null()
+                || !can(sel!(_setPeerConnectionEnabled:))
+                || !can(sel!(_peerConnectionEnabled))
+            {
+                return false;
+            }
+            let _: () = msg_send![preferences, _setPeerConnectionEnabled: Bool::NO];
+            if can(sel!(_setMediaDevicesEnabled:)) {
+                let _: () = msg_send![preferences, _setMediaDevicesEnabled: Bool::NO];
+            }
+            if can(sel!(_setMediaStreamEnabled:)) {
+                let _: () = msg_send![preferences, _setMediaStreamEnabled: Bool::NO];
+            }
+            if can(sel!(_setDNSPrefetchingEnabled:)) {
+                let _: () = msg_send![preferences, _setDNSPrefetchingEnabled: Bool::NO];
+            }
+            let peers: Bool = msg_send![preferences, _peerConnectionEnabled];
+            !peers.as_bool() && no_hints(preferences)
+        }
+    }
+
+    /// WebKit's `LinkPreconnect` feature off in `preferences`: WebKit opens a connection for a preconnect hint without
+    /// asking the page policy. True when WebKit says it is off.
+    ///
+    /// # Safety
+    /// `preferences` is a live `WKPreferences`; main thread.
+    unsafe fn no_hints(preferences: *mut AnyObject) -> bool {
+        unsafe {
+            let class = class!(WKPreferences);
+            let listed: Bool = msg_send![class, respondsToSelector: sel!(_features)];
+            let set: Bool =
+                msg_send![preferences, respondsToSelector: sel!(_setEnabled:forFeature:)];
+            let read: Bool =
+                msg_send![preferences, respondsToSelector: sel!(_isEnabledForFeature:)];
+            if !listed.as_bool() || !set.as_bool() || !read.as_bool() {
+                return false;
+            }
+            let features: *mut AnyObject = msg_send![class, _features];
+            let name: *mut AnyObject =
+                msg_send![class!(NSString), stringWithUTF8String: c"LinkPreconnect".as_ptr()];
+            if features.is_null() || name.is_null() {
+                return false;
+            }
+            let count: usize = msg_send![features, count];
+            for at in 0..count {
+                let feature: *mut AnyObject = msg_send![features, objectAtIndex: at];
+                let key: *mut AnyObject = msg_send![feature, key];
+                let same: Bool = msg_send![key, isEqualToString: name];
+                if same.as_bool() {
+                    let _: () = msg_send![preferences, _setEnabled: Bool::NO, forFeature: feature];
+                    let on: Bool = msg_send![preferences, _isEnabledForFeature: feature];
+                    return !on.as_bool();
+                }
+            }
+            false
         }
     }
 
@@ -647,19 +740,22 @@ mod tests {
         visuals.begin_frame();
         visuals.painted(&tab, AT);
         visuals.end_frame(false);
-        assert!(!visuals.pressed_recently(&tab));
+        assert!(!visuals.take_press(&tab));
         // A press beside the view is not one in it.
         visuals.press(90., 60.);
         visuals.press(300., 400.);
-        assert!(!visuals.pressed_recently(&tab));
+        assert!(!visuals.take_press(&tab));
         visuals.press(120., 60.);
-        assert!(visuals.pressed_recently(&tab));
+        assert!(visuals.take_press(&tab));
+        // One press opens one link: it is used up.
+        assert!(!visuals.take_press(&tab));
         // Too long ago.
         let long_ago = Instant::now() - PRESS_WINDOW - Duration::from_millis(10);
         visuals.press_at(120., 60., long_ago);
-        assert!(!visuals.pressed_recently(&tab));
+        assert!(!visuals.take_press(&tab));
+        visuals.press(120., 60.);
         visuals.close(&tab);
-        assert!(!visuals.pressed_recently(&tab));
+        assert!(!visuals.take_press(&tab));
     }
 
     #[test]
@@ -781,6 +877,9 @@ mod tests {
             r#"{"perch":"link","href":"file:///etc/hosts"}"#,
             r#"{"perch":"link","href":"perch-visual://page/00"}"#,
             r#"{"perch":"link","href":"https://a b"}"#,
+            // Plain http (Perch's core is reached over it) is not opened, as on the web.
+            r#"{"perch":"link","href":"http://example.com/a"}"#,
+            r#"{"perch":"link","href":"http://127.0.0.1:7432/api/sessions"}"#,
             r#"{"perch":"size","height":"9"}"#,
             r#"{"perch":"eval","code":"1"}"#,
             "not json",

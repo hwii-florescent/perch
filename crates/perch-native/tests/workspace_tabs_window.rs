@@ -221,8 +221,10 @@ fn main() {
     // session, the file active, and a session since ended. Clicking w1's second session shows
     // every session of w1 (the owner's repro) and the rest as it was.
     let browser = "w1\n\u{0}browser\nhttps://perch.dev/";
+    // And a page an agent showed: it comes back as its card, and runs only once the person presses Open.
+    let page = perch_native::browser::visual::tab_id("w1", "v9");
     let left = json!({
-        "strip": ["alpha", "w1\nsrc/a.rs", "gone", browser, "w1\n\u{0}review"],
+        "strip": ["alpha", "w1\nsrc/a.rs", "gone", browser, "w1\n\u{0}review", page],
         "sets": [{"Split": {"dir": "Row", "kids": [{"Pane": "alpha"}, {"Pane": "w1\nsrc/a.rs"}],
                   "sizes": [0.5, 0.5]}}],
         "active": "w1\nsrc/a.rs",
@@ -265,9 +267,31 @@ fn main() {
         .unwrap();
     assert_eq!(
         strip,
-        strings(&["alpha", "w1\nsrc/a.rs", browser, "w1\n\u{0}review", "bravo"]),
+        strings(&[
+            "alpha",
+            "w1\nsrc/a.rs",
+            browser,
+            "w1\n\u{0}review",
+            &page,
+            "bravo"
+        ]),
         "every session of w1 and its kept tabs; the ended one is gone"
     );
+    let opened = |cx: &mut HeadlessAppContext| {
+        window
+            .update(cx, |ws, _, _| (ws.visual_opened(&page), ws.visual_views()))
+            .unwrap()
+    };
+    assert_eq!(
+        opened(&mut cx),
+        (false, 0),
+        "a kept page waits for Open, with no view"
+    );
+    window
+        .update(&mut cx, |ws, _, cx| ws.open_kept_visual(&page, cx))
+        .unwrap();
+    settle(&mut cx);
+    assert!(opened(&mut cx).0, "Open on its card runs it");
     assert_eq!(active.as_deref(), Some("bravo"));
     assert!(split, "the split set comes back");
 

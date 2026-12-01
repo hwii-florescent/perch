@@ -71,7 +71,24 @@ impl Workspace {
         self.after_change(cx);
     }
 
-    /// A visual tab's pane: the place its view goes over.
+    /// Whether visual tab `id` was opened in this run (`visual.open`, or Open on its card). One kept from an earlier
+    /// launch was not: it shows its card until the person presses Open, so a page never runs at launch.
+    pub fn visual_opened(&self, id: &str) -> bool {
+        self.browsing.visual_titles.contains_key(id)
+    }
+
+    /// The person pressed Open on kept visual tab `id`'s card: its page runs now.
+    pub fn open_kept_visual(&mut self, id: &str, cx: &mut Context<Self>) {
+        if is_visual_tab(id) && self.tabs.contains(id) {
+            self.browsing
+                .visual_titles
+                .entry(id.to_string())
+                .or_insert_with(|| "Page".into());
+            cx.notify();
+        }
+    }
+
+    /// A visual tab's pane: the place its view goes over, or, for one kept from an earlier launch, its card.
     pub(super) fn visual_body(
         &self,
         id: &str,
@@ -80,6 +97,9 @@ impl Workspace {
     ) -> Option<AnyElement> {
         if !is_visual_tab(id) {
             return None;
+        }
+        if !self.visual_opened(id) {
+            return Some(self.kept_visual_card(id, focused, cx));
         }
         let (visuals, key, target) = (
             self.browsing.visuals.clone(),
@@ -120,6 +140,75 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Kept visual tab `id`'s card, as the chat shows a page: its title, "Page" and Open. Nothing of the page loads.
+    fn kept_visual_card(&self, id: &str, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+        let tokens = self.tokens(cx);
+        let title = self.visual_title(id).unwrap_or_else(|| "Page".into());
+        let (open, target) = (id.to_string(), id.to_string());
+        div()
+            .id(format!("pane-{id}"))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .border_1()
+            .border_color(tokens.pane_frame(focused))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w(px(360.))
+                    .py_2()
+                    .pl_3()
+                    .pr_2()
+                    .rounded(px(6.))
+                    .bg(tokens.surface_1)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(tokens.text)
+                                    .truncate()
+                                    .child(title),
+                            )
+                            .child(div().text_xs().text_color(tokens.subtext).child("Page")),
+                    )
+                    .child(gpui_shell::probe_wrap(
+                        "visual-tab-open".into(),
+                        Default::default(),
+                        div()
+                            .id(gpui::ElementId::Name(
+                                format!("visual-tab-open-{id}").into(),
+                            ))
+                            .px_3()
+                            .py_1()
+                            .rounded(px(4.))
+                            .text_xs()
+                            .cursor_pointer()
+                            .bg(tokens.surface_0)
+                            .text_color(tokens.text)
+                            .hover(|b| b.bg(tokens.overlay_0))
+                            .child("Open")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.open_kept_visual(&open, cx)),
+                            )
+                            .into_any_element(),
+                    )),
+            )
+            .into_any_element()
     }
 
     /// Before the window draws: the views exist once a visual tab is open, follow the theme, and those whose tab
@@ -202,9 +291,9 @@ impl Workspace {
         let pressed = self
             .browsing
             .visuals
-            .borrow()
-            .as_ref()
-            .is_some_and(|visuals| visuals.pressed_recently(tab));
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|visuals| visuals.take_press(tab));
         if !pressed {
             return;
         }

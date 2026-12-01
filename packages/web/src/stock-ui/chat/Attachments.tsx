@@ -92,14 +92,14 @@ export function visualBox({ width, height }: { width?: number; height?: number }
 /** A page an agent showed (`perch show` of an HTML file), as Claude.ai shows an artifact: a card with its title, "Page"
  * and Open, which shows the page beside the chat (`openPage`). Nothing of the page runs or loads in the chat, so a long
  * chat of pages stays light. */
-function PageCard({ visual, openPage }: { visual: NativeUiVisual; openPage?: (visual: NativeUiVisual) => void }) {
+export function PageCard({ title, path, onOpen }: { title: string; path?: string; onOpen?: () => void }) {
   return <div className="flex w-[360px] max-w-full items-center gap-3 rounded-ui bg-surface-1 py-2 pr-2 pl-3" data-testid="chat-visual" data-kind="html">
     <FileIcon name="page.html" />
     <div className="flex min-w-0 flex-1 flex-col">
-      <span className="truncate text-[13px] text-fg" title={visual.path ?? visual.title}>{visual.title}</span>
+      <span className="truncate text-[13px] text-fg" title={path ?? title}>{title}</span>
       <span className="text-[12px] text-subtext-0">Page</span>
     </div>
-    {openPage && <button type="button" className="h-7 shrink-0 cursor-pointer rounded-ui bg-surface-0 px-3 text-[12px] text-fg [border:0] hover:bg-overlay-0" aria-label={`Open ${visual.title}`} data-testid="chat-visual-page-open" onClick={() => openPage(visual)}>Open</button>}
+    {onOpen && <button type="button" className="h-7 shrink-0 cursor-pointer rounded-ui bg-surface-0 px-3 text-[12px] text-fg [border:0] hover:bg-overlay-0" aria-label={`Open ${title}`} data-testid="chat-visual-page-open" onClick={onOpen}>Open</button>}
   </div>;
 }
 
@@ -108,7 +108,7 @@ function PageCard({ visual, openPage }: { visual: NativeUiVisual; openPage?: (vi
  * ({@link PageCard}). A kind this chat does not know is a quiet row. */
 export function VisualRow({ visual, openSource, openPage }: { visual: NativeUiVisual; openSource?: (path: string) => void; openPage?: (visual: NativeUiVisual) => void }) {
   const [open, setOpen] = useState(false);
-  if (visual.kind === "html") return <PageCard visual={visual} openPage={openPage} />;
+  if (visual.kind === "html") return <PageCard title={visual.title} path={visual.path} onOpen={openPage && (() => openPage(visual))} />;
   if (!VISUAL_KINDS.has(visual.kind)) {
     return <div className="flex min-h-6 items-center px-1 text-[12px] text-subtext-0" role="note" title={visual.title} data-testid="chat-visual-unknown">This app cannot show this visual.</div>;
   }

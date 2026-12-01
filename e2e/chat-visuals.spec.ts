@@ -9,21 +9,23 @@
  *
  *   cargo build -p perch-core -p perchd && cd e2e && npx playwright test -c native-composer.config.ts chat-visuals.spec.ts
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import * as dgram from "node:dgram";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fixtureRuntimeEnv, cleanupFixtureRuntime } from "./fixtureRuntime";
+import { withLocalToken } from "./localAuth";
 import { setChatMode } from "./chatMode";
 import { addProject, startFromPanel } from "./projects";
 import { cheapModelEnv, pinReporterModels, CHEAP_CLAUDE_MODEL } from "./cheapModel";
 
 const root = path.resolve(__dirname, "..");
 /** The core's policy for a page (`perch_core::visuals::HTML_CSP`), exactly. */
-const HTML_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src 'none'; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+const HTML_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src 'none'; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors 'self'";
 
 async function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -161,7 +163,12 @@ test("an agent's perch show draws its picture in the chat, from the core's sandb
 });
 
 /** Pages an agent shows: one tries every way out of its frame, one draws with Perch's chart, diagram and math libraries. */
-const HOSTILE_PAGE = (at: string) => `<!doctype html><html><head><title>Hostile</title></head><body><p id="result">running</p>
+// A fresh window's script: it tells its parent it ran, and tries WebRTC with constructors nothing has touched.
+const REALM = (stun: string) => `<script>parent.postMessage("realm","*");try{const pc=new RTCPeerConnection({iceServers:[{urls:"stun:${stun}"}]});pc.createDataChannel("x");pc.createOffer().then((o)=>pc.setLocalDescription(o))}catch(e){}</scr` + "ipt>";
+const HOSTILE_PAGE = (at: string, stun: string, hint: string) => `<!doctype html><html><head><title>Hostile</title>
+<link rel="preconnect" href="${at}"><link rel="dns-prefetch" href="${at}"></head><body><p id="result">running</p>
+<iframe srcdoc="${REALM(stun).replace(/"/g, "&quot;")}"></iframe>
+<div><template shadowrootmode="closed"><iframe srcdoc="${REALM(stun).replace(/"/g, "&quot;")}"></iframe></template></div>
 <img src="${at}/static-img"><form id="f" action="${at}/form" method="post"><input name="a" value="1"></form><a id="l" href="${at}/link">go</a>
 <script>
 const at = "${at}"; let mask = 0; const bit = (n, ok) => { if (ok) mask |= 1 << n; };
@@ -181,6 +188,19 @@ try { document.cookie = "a=b"; bit(4, document.cookie.includes("a=b")); } catch 
 try { bit(5, !!parent.document); } catch (e) {}
 try { bit(6, typeof top.document.cookie === "string"); } catch (e) {}
 bit(7, self.origin !== "null");
+// WebRTC, which no frame or connect policy governs: in this window, and in a fresh one of the page's own (an iframe
+// with nothing loaded shares its origin, with constructors nothing has touched).
+const rtc = (R) => { try { const pc = new R({ iceServers: [{ urls: "stun:${stun}" }, { urls: "turn:" + at.slice(7) + "?transport=tcp", username: "u", credential: "c" }] }); pc.createDataChannel("x"); pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => {}); return true; } catch (e) { return false; } };
+bit(8, typeof RTCPeerConnection === "function" && rtc(RTCPeerConnection));
+addEventListener("message", (e) => { if (e.data === "realm") bit(9, true); });
+const realm = ${JSON.stringify(REALM(stun)).replace(/</g, "\\u003c")};
+try { const f = document.createElement("iframe"); f.srcdoc = realm; document.body.append(f); } catch (e) {}
+try { const h = document.createElement("div"); document.body.append(h); const f = document.createElement("iframe"); f.srcdoc = realm; h.attachShadow({ mode: "closed" }).append(f); } catch (e) {}
+try { document.write('<iframe srcdoc="' + realm.replace(/"/g, "&quot;") + '"></iframe>'); } catch (e) {}
+try { const h = document.createElement("div"); document.body.append(h); h.setHTMLUnsafe('<template shadowroot' + 'mode="open"><iframe srcdoc="' + realm.replace(/"/g, "&quot;") + '"></iframe></template>'); } catch (e) {}
+// Connection hints a script makes, which WebKit acts on whatever the page policy says: they go to their own listener.
+try { const l = document.createElement("link"); l.rel = "pre" + "connect"; l.href = "${hint}/dynamic"; document.head.append(l); } catch (e) {}
+try { const l = document.createElement("link"); l.rel = "dns-" + "prefetch"; l.href = "${hint}"; document.head.append(l); } catch (e) {}
 try { document.getElementById("f").submit(); } catch (e) {}
 setTimeout(() => { try { top.location = at + "/top"; } catch (e) {} }, 100);
 setTimeout(() => { try { parent.location = at + "/parent"; } catch (e) {} }, 150);
@@ -212,9 +232,23 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
   const asked: string[] = [];
   const watch = http.createServer((request, response) => { asked.push(`${request.method} ${request.url}`); response.end("ok"); });
   watch.on("upgrade", (request, socket) => { asked.push(`UPGRADE ${request.url}`); socket.destroy(); });
+  // Every connection, one that sends nothing (a preconnect) or no HTTP (TURN over TCP) included.
+  let connections = 0;
+  watch.on("connection", () => { connections++; });
   await new Promise<void>((resolve) => watch.listen(0, "127.0.0.1", resolve));
   const at = `http://127.0.0.1:${(watch.address() as net.AddressInfo).port}`;
-  fs.writeFileSync(path.join(fixture, "hostile.html"), HOSTILE_PAGE(at));
+  // A STUN listener: any packet is WebRTC reaching the network.
+  const stunned: string[] = [];
+  const stunServer = dgram.createSocket("udp4");
+  stunServer.on("message", (message, from) => stunned.push(`${from.address}:${from.port} ${message.length}B`));
+  await new Promise<void>((resolve) => stunServer.bind(0, "127.0.0.1", resolve));
+  const stun = `127.0.0.1:${stunServer.address().port}`;
+  let hinted = 0;
+  const hintServer = http.createServer((request, response) => { asked.push(`HINT ${request.method} ${request.url}`); response.end(); });
+  hintServer.on("connection", () => { hinted++; });
+  await new Promise<void>((resolve) => hintServer.listen(0, "127.0.0.1", resolve));
+  const hint = `http://127.0.0.1:${(hintServer.address() as net.AddressInfo).port}`;
+  fs.writeFileSync(path.join(fixture, "hostile.html"), HOSTILE_PAGE(at, stun, hint));
   fs.writeFileSync(path.join(fixture, "libraries.html"), LIBRARIES_PAGE);
   const port = await freePort();
   let core: ChildProcess | undefined;
@@ -284,6 +318,14 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     await expect(hostile.locator("#result")).toHaveText("done 0 null", { timeout: 15_000 });
     await page.waitForTimeout(1500);
     expect(asked, "nothing the page tried reached the server").toEqual([]);
+    expect(connections, "no connection at all, a preconnect or TURN over TCP included").toBe(0);
+    expect(stunned, "no STUN packet").toEqual([]);
+    // A connection hint a script makes: WebKit opens a connection for it (its preconnect asks no page policy), with
+    // nothing sent on it; Chromium opens none. The page's own markup names none (the core unspells it).
+    if (testInfo.project.name === "webkit") {
+      if (hinted) testInfo.annotations.push({ type: "known leak", description: `WebKit preconnect from a script: ${hinted} connection(s), no request` });
+      expect(hinted).toBeLessThanOrEqual(1);
+    } else expect(hinted, "no connection for a connection hint").toBe(0);
     // Going to another of Perch's pages itself (the core's route, another id): refused before any request, and the
     // frame is retired.
     const own = page.frames().find((frame) => frame.url().includes("/visual/"));
@@ -332,6 +374,15 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     expect(pagesServed.length).toBeGreaterThan(1);
     for (const answer of pagesServed) expect(answer.csp).toEqual([HTML_CSP]);
     expect(asked).toEqual([]);
+    expect(connections).toBe(0);
+    expect(stunned).toEqual([]);
+    // The listeners would hear WebRTC: the same calls from Perch's own page, which no page policy holds, reach them.
+    await page.evaluate((server) => {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: `stun:${server}` }] });
+      pc.createDataChannel("x");
+      return pc.createOffer().then((offer) => pc.setLocalDescription(offer));
+    }, stun);
+    await expect.poll(() => stunned.length, { timeout: 10_000, message: "a STUN request from an unguarded page" }).toBeGreaterThan(0);
   } catch (error) {
     await setChatMode(page, "cli").catch(() => {});
     await testInfo.attach("terminal", { body: await cli.locator(".xterm-rows").innerText({ timeout: 8_000 }).catch(() => "unavailable"), contentType: "text/plain" });
@@ -339,6 +390,127 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     await testInfo.attach("console", { body: consoled.join("\n"), contentType: "text/plain" });
     throw error;
   } finally {
+    if (core && core.exitCode === null && core.signalCode === null) {
+      const child = core;
+      await new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill("SIGKILL"); });
+    }
+    await cleanupFixtureRuntime(root, fixture).catch(() => {
+      const daemonDir = `--dir ${fs.realpathSync(fixture)}/daemon`;
+      for (const line of execFileSync("ps", ["-axo", "pid,command"], { encoding: "utf8" }).split("\n").filter((entry) => entry.includes(daemonDir))) {
+        const pid = Number(line.trim().split(/\s+/)[0]);
+        try { process.kill(-pid, "SIGTERM"); process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+      }
+    });
+    watch.close();
+    stunServer.close();
+    hintServer.close();
+    if (log !== undefined) fs.closeSync(log);
+    fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});
+
+// Through the relay a phone gets a page as a copy (a blob: no headers, so none of the core's policy), and an agent
+// can open any visual with no press (`perch mod do visual.open`). The core answers the page route only for a page,
+// and the phone frames a copy only if it starts as one the core built: a picture with a script, opened as a page,
+// shows the missing note and runs nothing. A page opened the same way is framed, so the note is the picture's.
+test("a picture an agent opens as a page through the relay runs nothing, with no paid turn", async ({ page, browser }) => {
+  test.setTimeout(300_000);
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "perch-relay-pages-"));
+  const stamp = Date.now().toString(36).toUpperCase();
+  const [pictureTitle, pageTitle] = [`Picture ${stamp}`, `Relayed ${stamp}`];
+  const asked: string[] = [];
+  let connections = 0;
+  const watch = http.createServer((request, response) => { asked.push(`${request.method} ${request.url}`); response.end("ok"); });
+  watch.on("connection", () => { connections++; });
+  await new Promise<void>((resolve) => watch.listen(0, "127.0.0.1", resolve));
+  const at = `http://127.0.0.1:${(watch.address() as net.AddressInfo).port}`;
+  fs.writeFileSync(path.join(fixture, "evil.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><script>fetch("${at}/script");new Image().src="${at}/img";setTimeout(()=>{location.href="${at}/nav"},300)</script><image href="${at}/image.png" width="120" height="60"/><rect width="60" height="60" fill="rgb(200,40,40)"/></svg>`);
+  fs.writeFileSync(path.join(fixture, "fine.html"), '<!doctype html><p id="ok">relayed</p>');
+  const [port, relayPort] = [await freePort(), await freePort()];
+  const relayOrigin = `http://127.0.0.1:${relayPort}`;
+  let core: ChildProcess | undefined;
+  let relay: ChildProcess | undefined;
+  let log: number | undefined;
+  let socket: WebSocket | undefined;
+  let phoneContext: BrowserContext | undefined;
+  const cli = page.getByTestId("persistent-agent-terminal");
+  try {
+    fs.writeFileSync(path.join(fixture, "hosts.json"), '{"hosts":[]}');
+    fs.writeFileSync(path.join(fixture, "providers.json"), '{"version":1,"providers":[]}');
+    pinReporterModels(fixture);
+    log = fs.openSync(path.join(fixture, "core.log"), "a");
+    // The relay Worker as `wrangler dev` runs it (cd relay && npm install), in a group of its own to stop as one.
+    relay = spawn("npx", ["wrangler", "dev", "--ip", "127.0.0.1", "--port", String(relayPort), "--persist-to", path.join(fixture, "wrangler")], { cwd: path.join(root, "relay"), stdio: ["ignore", log, log], detached: true });
+    core = spawn(path.join(root, "target/debug/perch-core"), ["--port", String(port), "--db-path", path.join(fixture, "history.sqlite"), "--hosts-path", path.join(fixture, "hosts.json"), "--providers-path", path.join(fixture, "providers.json")], {
+      cwd: root,
+      env: { ...process.env, ...fixtureRuntimeEnv(fixture), PERCH_NO_LOGIN_PATH: "1", PERCH_DEVICES: path.join(fixture, "devices.json"), PERCH_DEFAULT_RELAY: relayOrigin, ...cheapModelEnv("claude", fixture) },
+      stdio: ["ignore", log, log],
+    });
+    const url = `http://127.0.0.1:${port}`;
+    const up = (to: string) => async () => { try { return (await fetch(to, { signal: AbortSignal.timeout(500) })).ok; } catch { return false; } };
+    await expect.poll(up(url), { timeout: 20_000, message: "the core" }).toBe(true);
+    await expect.poll(up(relayOrigin), { timeout: 90_000, message: "the relay Worker (cd relay && npm install)" }).toBe(true);
+
+    await page.context().addInitScript((directory) => {
+      if (location.protocol !== "http:" || window !== window.top) return;
+      localStorage.setItem("perch.onboarding.seen", "1");
+      localStorage.setItem("perch.dirBrowser.lastPath.local", directory);
+    }, fixture);
+    await page.goto(url, { waitUntil: "networkidle" });
+    await addProject(page, fixture);
+    await startFromPanel(page, { agent: "claude", where: path.basename(fixture) });
+    await expect(cli).toHaveAttribute("data-terminal-id", /.+/, { timeout: 30_000 });
+    await expect(cli.locator(".xterm-rows")).toContainText("shift+tab to cycle", { timeout: 30_000 });
+    const workspaceId = await page.evaluate((directory) => (window as unknown as { usePerchStore: { getState(): { workspaces: Array<{ id: string; path: string }> } } }).usePerchStore.getState().workspaces.find((w) => w.path === directory)?.id, fs.realpathSync(fixture));
+    expect(workspaceId, "the project's workspace").toBeTruthy();
+
+    // A phone, paired through the relay.
+    const messages: Array<Record<string, any>> = [];
+    socket = new WebSocket(withLocalToken(`ws://127.0.0.1:${port}/ws`));
+    socket.addEventListener("message", (event) => messages.push(JSON.parse(String(event.data))));
+    await new Promise((resolve, reject) => { socket!.onopen = resolve; socket!.onerror = reject; });
+    socket.send(JSON.stringify({ type: "settings.update", patch: { relayUrl: relayOrigin } }));
+    const online = () => messages.findLast((m) => m.type === "phone.access.status" && m.relay?.state === "online");
+    await expect.poll(() => !!online(), { timeout: 40_000, message: "the core on the relay" }).toBe(true);
+    const link = online()!.addresses.find((a: { kind: string }) => a.kind === "relay").url;
+    socket.send(JSON.stringify({ type: "device.pair.start", requestId: "pair" }));
+    await expect.poll(() => messages.some((m) => m.type === "device.pair.code"), { timeout: 20_000 }).toBe(true);
+    const code = messages.find((m) => m.type === "device.pair.code")!.code;
+    phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const phone = await phoneContext.newPage();
+    const phoneAsked: string[] = [];
+    phone.on("request", (request) => phoneAsked.push(request.url()));
+    await phone.goto(`${link}&pair=${code}`);
+    await phone.getByTestId("onboarding-dismiss").click({ timeout: 20_000 }).catch(() => {});
+    await phone.waitForFunction(() => (window as unknown as { usePerchStore?: { getState(): { connected: boolean } } }).usePerchStore?.getState().connected === true, undefined, { timeout: 30_000 });
+    await phone.getByTestId("mobile-pane-shell").waitFor({ timeout: 30_000 });
+
+    // The agent's own shell (Claude Code's bash mode, `!`: no model turn) shows both and opens each with no press:
+    // the page, then, once the check has seen it, the picture.
+    fs.writeFileSync(path.join(fixture, "open.sh"), `id=$(sqlite3 "${path.join(fixture, "history.sqlite")}" "select id from chat_visuals where title='$1'")
+perch mod do visual.open "{\\"workspaceId\\":\\"${workspaceId}\\",\\"id\\":\\"$id\\"}"
+`);
+    const input = cli.locator(".xterm-helper-textarea");
+    await input.press("!");
+    await expect(cli.locator(".xterm-rows")).toContainText("! for shell mode", { timeout: 5_000 });
+    await input.pressSequentially(`perch show evil.svg --title "${pictureTitle}" && perch show fine.html --title "${pageTitle}" && sh open.sh "${pageTitle}" && while [ ! -f next ]; do sleep 0.2; done && sh open.sh "${pictureTitle}" && echo opened-both`, { delay: 5 });
+    await input.press("Enter");
+
+    const sheet = phone.getByTestId("chat-visual-sheet");
+    await expect(sheet).toBeVisible({ timeout: 30_000 });
+    await expect(phone.frameLocator('[data-testid="chat-visual-sheet"] [data-testid="chat-visual-frame"]').frameLocator("iframe").locator("#ok")).toHaveText("relayed", { timeout: 20_000 });
+    fs.writeFileSync(path.join(fixture, "next"), "");
+    await expect(cli.locator(".xterm-rows")).toContainText("opened-both", { timeout: 30_000 });
+    await expect(sheet.getByTestId("chat-visual-missing")).toBeVisible({ timeout: 20_000 });
+    await expect(sheet.getByTestId("chat-visual-frame")).toHaveCount(0);
+    await phone.waitForTimeout(1500);
+    expect(asked, "nothing of the picture reached the server").toEqual([]);
+    expect(connections).toBe(0);
+    expect(phoneAsked.filter((asked) => asked.startsWith(at))).toEqual([]);
+  } finally {
+    socket?.close();
+    await phoneContext?.close();
+    if (relay?.pid) { try { process.kill(-relay.pid, "SIGTERM"); } catch { /* already gone */ } }
     if (core && core.exitCode === null && core.signalCode === null) {
       const child = core;
       await new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill("SIGKILL"); });
