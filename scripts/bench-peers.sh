@@ -20,7 +20,8 @@
 # scratch directory (Orca's terminal daemon runs from its profile), found again at each sample. Their
 # other descendants (shells, top, git, log) are listed, not counted, as Perch's shells are not.
 # Footprint: `footprint`, summed; median of SAMPLES samples SAMPLE_GAP apart after SETTLE. CPU: the change
-# in `ps -o time` of the counted processes over CPU_SECONDS from the first sample.
+# in `ps -o time` of the counted processes over CPU_SECONDS from the first sample. Perch's rows come from
+# measure-native-memory.sh, which also counts the children its processes reaped (the core's `ps` and `git`).
 #
 # Focus: Orca is launched with its own --orca-background-open (what `orca open` passes). T3 Code, Paradev
 # and Emdash activate themselves when their window shows, so before launching one the script waits until
@@ -380,7 +381,8 @@ if os.path.exists(sys.argv[2]):
     for line in open(sys.argv[2]):
         app, state, value = line.split()
         perch[(app, state)] = float(value)
-print(f"\nPhysical footprint (MB, median) and CPU (seconds used over about {sys.argv[3]} s)")
+print(f"\nPhysical footprint (MB, median) and CPU (seconds used over about {sys.argv[3]} s;"
+      " Perch's also counts the children it reaped, the peers' does not)")
 print(f"{'app':34}{'state':22}{'MB':>9}{'CPU s':>8}{'procs':>7}  locked")
 for s in "abcd":
     a = next((x for x in ("native-hidden0", "native-offscreen") if (x + "-core", s) in perch), None)

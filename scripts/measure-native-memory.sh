@@ -242,8 +242,8 @@ print("  display asleep=\(CGDisplayIsAsleep(CGMainDisplayID())) scale=\(CGDispla
 SWIFT
 }
 
-on_screen() { # window_report output -> true when a window is on screen and the display awake
-  grep -q 'onscreen=true' <<< "$1" && grep -q 'asleep=0' <<< "$1"
+on_screen() { # window_report output -> true when the client's window (layer 0) is on screen, display awake
+  grep -q 'onscreen=true layer=0 ' <<< "$1" && grep -q 'asleep=0' <<< "$1"
 }
 
 breakdown() { # pids -> each process's footprint and its two largest categories
