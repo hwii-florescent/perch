@@ -378,6 +378,13 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             error,
             instance,
         } => super::mods::handle_snapshot(state, request_id, instance, (html, text, error)),
+        ClientMessage::BrowserPages { pages } => super::browser_agent::handle_pages(state, pages),
+        ClientMessage::BrowserResult {
+            request_id,
+            ok,
+            value,
+            error,
+        } => super::browser_agent::handle_result(state, request_id, ok, value, error),
         ClientMessage::ModsSet {
             request_id,
             id,

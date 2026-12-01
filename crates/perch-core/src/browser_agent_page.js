@@ -1,0 +1,297 @@
+// The one Perch script a browser page runs (DECISIONS 2026-11-30), in the isolated WebKit content world
+// `perch-agent`: the page can neither see its globals nor call it, and it has no message handler to reach Perch.
+// The core (`browser_agent.rs`) sends it with every command and checks, bounds and labels what it returns; this
+// script only reads. It never reads `document.cookie`, storage, or the value of a password, hidden, card or
+// one-time-code field.
+//
+// Refs: a `WeakMap` from node to `e<n>` in this world, so a node keeps its ref across snapshots for as long as it
+// exists. A new document starts a new world global, so refs start fresh with it; `doc` names the document, and a
+// ref from an earlier one answers `navigated`.
+//
+// The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box", doc?, within?, depth?, interactive?,
+// element? }. The answer is a JSON string: { ok, doc, url, title, ... } or { ok: false, error }.
+(function (request) {
+  "use strict";
+  const MAX_NODES = 20000;
+  const MAX_TEXT = 256 * 1024;
+  const CLIP = 200;
+  const state = (globalThis.__perchAgent = globalThis.__perchAgent || {
+    doc: Math.random().toString(36).slice(2, 10),
+    next: 1,
+    refs: new WeakMap(),
+    byRef: new Map(),
+  });
+  const reply = (fields) =>
+    JSON.stringify(Object.assign({ doc: state.doc, url: location.href, title: document.title }, fields));
+  const fail = (error) => reply({ ok: false, error });
+
+  function refOf(node) {
+    let id = state.refs.get(node);
+    if (!id) {
+      id = "e" + state.next++;
+      state.refs.set(node, id);
+      state.byRef.set(id, new WeakRef(node));
+      if (state.byRef.size > 50000) {
+        for (const [key, weak] of state.byRef) if (!weak.deref()) state.byRef.delete(key);
+      }
+    }
+    return id;
+  }
+
+  // A ref's node, or an error: `navigated` for a ref of an earlier document, `stale_ref` for one that is gone.
+  function lookup(ref) {
+    if (request.doc && request.doc !== state.doc) return { error: "navigated" };
+    const weak = state.byRef.get(ref);
+    const node = weak && weak.deref();
+    return node && node.isConnected ? { node } : { error: "stale_ref" };
+  }
+
+  function root() {
+    const within = request.within;
+    if (!within) return { node: document.body || document.documentElement };
+    if (/^e\d+$/.test(within)) return lookup(within);
+    try {
+      const node = document.querySelector(within);
+      return node ? { node } : { error: "not_found" };
+    } catch (_) {
+      return { error: "bad_selector" };
+    }
+  }
+
+  const clip = (text) => {
+    const flat = String(text).replace(/\s+/g, " ").trim();
+    return flat.length > CLIP ? flat.slice(0, CLIP - 1) + "\u2026" : flat;
+  };
+
+  const SKIP = new Set(["script", "style", "noscript", "template", "head", "meta", "link", "title", "base"]);
+  const INTERACTIVE = new Set([
+    "link", "button", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option",
+    "slider", "spinbutton", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "treeitem",
+  ]);
+  // Roles whose name is their text: the text is said once, in the name, not again as text lines.
+  const FROM_CONTENT = new Set([
+    "link", "button", "heading", "option", "cell", "columnheader", "rowheader", "menuitem",
+    "menuitemcheckbox", "menuitemradio", "tab", "treeitem", "switch", "tooltip",
+  ]);
+
+  // A field whose value no agent may read: the script never touches it, and the core drops it again.
+  function secret(el) {
+    const tag = el.localName;
+    if (tag !== "input" && tag !== "textarea") return false;
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    const auto = (el.getAttribute("autocomplete") || "").toLowerCase();
+    return (
+      type === "password" ||
+      type === "hidden" ||
+      /(^|\s)cc-/.test(auto) ||
+      /(^|\s)(one-time-code|current-password|new-password)(\s|$)/.test(auto)
+    );
+  }
+
+  function inputRole(el) {
+    switch ((el.getAttribute("type") || "text").toLowerCase()) {
+      case "button": case "submit": case "reset": case "image": case "file": return "button";
+      case "checkbox": return "checkbox";
+      case "radio": return "radio";
+      case "range": return "slider";
+      case "number": return "spinbutton";
+      case "search": return "searchbox";
+      case "hidden": return "";
+      default: return "textbox";
+    }
+  }
+
+  function landmark(el, role) {
+    return el.parentElement && el.parentElement.closest("article,aside,main,nav,section") ? "" : role;
+  }
+
+  function roleOf(el) {
+    const explicit = (el.getAttribute("role") || "").trim().split(/\s+/)[0];
+    if (explicit) return explicit === "presentation" ? "none" : explicit;
+    const tag = el.localName;
+    switch (tag) {
+      case "a": case "area": return el.hasAttribute("href") ? "link" : "";
+      case "button": case "summary": return "button";
+      case "input": return inputRole(el);
+      case "textarea": return "textbox";
+      case "select": return el.multiple || el.size > 1 ? "listbox" : "combobox";
+      case "option": return "option";
+      case "h1": case "h2": case "h3": case "h4": case "h5": case "h6": return "heading";
+      case "img": return el.getAttribute("alt") === "" ? "none" : "img";
+      case "ul": case "ol": case "menu": return "list";
+      case "li": return "listitem";
+      case "nav": return "navigation";
+      case "main": return "main";
+      case "header": return landmark(el, "banner");
+      case "footer": return landmark(el, "contentinfo");
+      case "aside": return "complementary";
+      case "form": return el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") ? "form" : "";
+      case "section": return el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") ? "region" : "";
+      case "article": return "article";
+      case "table": return "table";
+      case "tr": return "row";
+      case "td": return "cell";
+      case "th": return el.getAttribute("scope") === "row" ? "rowheader" : "columnheader";
+      case "dialog": return "dialog";
+      case "p": return "paragraph";
+      case "fieldset": case "details": return "group";
+      case "progress": return "progressbar";
+      case "meter": return "meter";
+      case "hr": return "separator";
+      case "iframe": return "iframe";
+      case "blockquote": return "blockquote";
+    }
+    return el.isContentEditable && el.getAttribute("contenteditable") !== null ? "textbox" : "";
+  }
+
+  function nameOf(el, role) {
+    const by = el.getAttribute("aria-labelledby");
+    if (by) {
+      const text = by
+        .split(/\s+/)
+        .map((id) => document.getElementById(id))
+        .filter(Boolean)
+        .map((node) => node.textContent)
+        .join(" ");
+      if (text.trim()) return clip(text);
+    }
+    const label = el.getAttribute("aria-label");
+    if (label && label.trim()) return clip(label);
+    const tag = el.localName;
+    if (el.labels && el.labels.length) {
+      const text = Array.from(el.labels, (node) => node.textContent).join(" ");
+      if (text.trim()) return clip(text);
+    }
+    if (tag === "img" || tag === "area" || (tag === "input" && el.type === "image")) {
+      return clip(el.getAttribute("alt") || el.getAttribute("title") || "");
+    }
+    if (tag === "input" && ["button", "submit", "reset"].includes(el.type)) {
+      return clip(el.value || (el.type === "submit" ? "Submit" : el.type === "reset" ? "Reset" : ""));
+    }
+    if (tag === "fieldset") {
+      const legend = el.querySelector(":scope > legend");
+      if (legend) return clip(legend.textContent);
+    }
+    if (tag === "table" && el.caption) return clip(el.caption.textContent);
+    if (tag === "iframe") return clip(el.getAttribute("title") || "");
+    if (FROM_CONTENT.has(role)) {
+      const text = el.innerText !== undefined ? el.innerText : el.textContent;
+      if (text && text.trim()) return clip(text);
+    }
+    return clip(el.getAttribute("placeholder") || el.getAttribute("title") || "");
+  }
+
+  function valueOf(el, role) {
+    if (secret(el)) return undefined;
+    const tag = el.localName;
+    if (tag === "input") {
+      if (["checkbox", "radio", "button", "submit", "reset", "image", "file"].includes(el.type)) return undefined;
+      return clip(el.value);
+    }
+    if (tag === "textarea") return clip(el.value);
+    if (tag === "select") return clip(Array.from(el.selectedOptions, (o) => o.textContent).join(", "));
+    const now = el.getAttribute("aria-valuenow");
+    if (now !== null && (role === "slider" || role === "spinbutton" || role === "progressbar")) return clip(now);
+    if (tag === "progress" || tag === "meter") return clip(String(el.value));
+    return undefined;
+  }
+
+  function statesOf(el, role) {
+    const states = [];
+    const aria = (name) => el.getAttribute("aria-" + name);
+    if (el.disabled || aria("disabled") === "true") states.push("disabled");
+    if (el.checked === true || aria("checked") === "true") states.push("checked");
+    else if (el.indeterminate === true || aria("checked") === "mixed") states.push("mixed");
+    if ((role === "option" && el.selected === true) || aria("selected") === "true") states.push("selected");
+    const expanded = aria("expanded");
+    if (expanded === "true" || (el.localName === "details" && el.open)) states.push("expanded");
+    else if (expanded === "false" || (el.localName === "details" && !el.open)) states.push("collapsed");
+    if (aria("pressed") === "true") states.push("pressed");
+    if (el.required || aria("required") === "true") states.push("required");
+    if (el.readOnly === true || aria("readonly") === "true") states.push("readonly");
+    if (aria("invalid") === "true") states.push("invalid");
+    if (el === document.activeElement) states.push("focused");
+    if (role === "heading") {
+      const level = aria("level") || (/^h[1-6]$/.test(el.localName) ? el.localName.slice(1) : "");
+      if (level) states.push("level=" + level);
+    }
+    if (secret(el)) states.push("secret");
+    return states;
+  }
+
+  // Whether a subtree is out of the page's accessibility tree by its attributes: `hidden` or `aria-hidden`.
+  function gone(el) {
+    if (el.hidden || el.getAttribute("aria-hidden") === "true") return true;
+    return el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "hidden";
+  }
+
+  function box(node) {
+    const r = node.getBoundingClientRect();
+    return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+  }
+
+  function snapshot(start) {
+    const nodes = [];
+    let seen = 0;
+    const flat = request.interactive === true;
+    const limit = Number.isInteger(request.depth) ? request.depth : Infinity;
+    function visit(node, depth, quiet) {
+      if (++seen > MAX_NODES) return false;
+      if (node.nodeType === 3) {
+        if (quiet || flat || depth >= limit) return true;
+        const text = clip(node.data);
+        if (text) nodes.push({ ref: refOf(node), role: "text", name: text, depth });
+        return true;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== 11) return true;
+      let next = depth;
+      let hush = quiet;
+      if (node.nodeType === 1) {
+        if (SKIP.has(node.localName) || gone(node)) return true;
+        const style = getComputedStyle(node);
+        if (style.display === "none") return true;
+        const role = roleOf(node);
+        const shown = style.visibility === "visible";
+        if (role && role !== "none" && role !== "generic" && shown && (!flat || INTERACTIVE.has(role))) {
+          if (depth < limit) {
+            const entry = { ref: refOf(node), role, name: nameOf(node, role), states: statesOf(node, role),
+              box: box(node), depth: flat ? 0 : depth };
+            const value = valueOf(node, role);
+            if (value !== undefined && value !== "") entry.value = value;
+            if (role === "link" && node.href) entry.url = String(node.href);
+            const tag = node.localName;
+            if (tag === "input" || tag === "textarea") {
+              entry.input = { type: (node.getAttribute("type") || "").toLowerCase(),
+                autocomplete: (node.getAttribute("autocomplete") || "").toLowerCase() };
+            }
+            nodes.push(entry);
+          }
+          next = depth + 1;
+          hush = quiet || FROM_CONTENT.has(role);
+        }
+        if (node.localName === "iframe") return true;
+      }
+      if (!flat && next > limit) return true;
+      for (const child of node.childNodes) if (!visit(child, next, hush)) return false;
+      if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) if (!visit(child, next, hush)) return false;
+      return true;
+    }
+    if (!visit(start, 0, false)) return fail("too_large");
+    return reply({ ok: true, nodes });
+  }
+
+  if (request.verb === "box") {
+    const found = lookup(String(request.element || ""));
+    if (found.error) return fail(found.error);
+    return reply({ ok: true, box: box(found.node), viewport: [innerWidth, innerHeight] });
+  }
+  const start = root();
+  if (start.error) return fail(start.error);
+  if (request.verb === "snapshot") return snapshot(start.node);
+  if (request.verb === "text") {
+    const raw = start.node.innerText !== undefined ? start.node.innerText : start.node.textContent || "";
+    if (raw.length > MAX_TEXT) return reply({ ok: false, error: "too_large", size: raw.length });
+    return reply({ ok: true, text: raw.replace(/\n{3,}/g, "\n\n").trim() });
+  }
+  return fail("bad_request");
+})
