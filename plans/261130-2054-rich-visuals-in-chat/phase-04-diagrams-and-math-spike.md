@@ -1,6 +1,6 @@
 # Phase 4: diagrams and math (spike first)
 
-Status: done, reviewed by Claude code-review skill at high effort, the fallback while pi was out of usage (REQUEST_CHANGES, round 5), 2026-11-30. Rounds 1 to 3 were pi, round 4 the lead; the lead's six round-4 findings were fixed (1d47abce to 2db26824), and round 5's findings are open (`review-261201-visuals-p4-build-round-5.md`). The spike's own review is in `review-261130-visuals-p4-round-{1,2,3}.md`.
+Status: done, merged into main 2026-12-01. Rounds 1 to 3 were pi, round 4 the lead (Claude Opus while pi was out of usage), round 5 the code-review skill; every finding that held is fixed (round 5 in 6f30a5ab to c74ea610, read by the lead before the merge). The spike's own review is in `review-261130-visuals-p4-round-{1,2,3}.md`.
 
 Agents write Mermaid and TeX in replies. Drawing them needs a layout engine and a typesetter, and neither exists in
 GPUI. The web could add libraries (T3: `pele` and KaTeX in `apps/web/src/components/chat/MermaidDiagram.tsx`; Orca:
