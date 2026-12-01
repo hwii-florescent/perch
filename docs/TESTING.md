@@ -540,6 +540,15 @@ three failures for the same reason.
   hidden window does not, so only its growth over idle is judged; browser panes (`g`, `h`), the shown window
   and the Tauri app still need the display awake. Each native state also records the core's and perchd's
   footprint and the CPU seconds of all three; `WORKLOAD=peers` gives the shells the peers benchmark's workload.
+- Idle CPU and wakeups: `SETTLE=60 CPU_SECONDS=60 scripts/measure-native-memory.sh --apps native --states a`
+  (about five minutes; display awake and console unlocked for the shown window) measures the idle client, core and
+  perchd with the window hidden and shown, and exits 1 when the client or the core is over its idle budget in
+  `scripts/native-memory-budgets.py`: CPU seconds a minute, counting the children each process reaped (the core's
+  `ps`), and interrupt wakeups a second. The measured shells wait without starting processes, as a person's idle
+  shell does. A reading that failed, or a shown window that was not on screen with the display awake before and
+  after sampling (a full-screen app on the visible Space puts it on another), is unmeasured and fails the check
+  too. Idle cost is judged only in a run that sampled 60 s or more: memory runs sample a few seconds and are judged
+  on memory. The offscreen harness wakes every 16 ms by design, so `--offscreen` reports idle cost but is not judged.
 - `scripts/bench-peers.sh` measures the Electron peers installed in `/Applications` (Orca, T3 Code, Paradev,
   Emdash) in the same states, workload and timing, each on a scratch profile, and `--perch` runs
   `measure-native-memory.sh` with `WORKLOAD=peers` beside them. It launches the real apps with `open -g`, and

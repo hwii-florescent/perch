@@ -254,6 +254,8 @@ pub(crate) struct Metrics {
     script_nanos: Cell<u64>,
     script_calls: Cell<u64>,
     script_depth: Cell<u32>,
+    /// PERCH: told once when the next outermost script entry ends (`watch_next_script`).
+    script_watch: Cell<Option<async_channel::Sender<()>>>,
 }
 
 impl Metrics {
@@ -268,8 +270,19 @@ impl Metrics {
             self.script_calls.set(self.script_calls.get() + 1);
             self.script_nanos
                 .set(self.script_nanos.get() + elapsed_nanos(started));
+            if let Some(watch) = self.script_watch.take() {
+                let _ = watch.try_send(());
+            }
         }
         result
+    }
+
+    /// PERCH: a receiver told when the next outermost script entry ends. It is closed with nothing
+    /// sent if the runtime goes first or a later call takes its place (one waiter at a time).
+    pub fn watch_next_script(&self) -> async_channel::Receiver<()> {
+        let (sender, receiver) = async_channel::bounded(1);
+        self.script_watch.set(Some(sender));
+        receiver
     }
 
     /// Times `build`, which is one entry into script `render`.

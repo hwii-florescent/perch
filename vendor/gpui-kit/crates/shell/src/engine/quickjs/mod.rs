@@ -2104,10 +2104,19 @@ impl ShellRuntime {
     /// `collect`: what a leak test bounds and `PERCH_JS_HEAP_LOG` reports.
     pub fn js_heap(&self, collect: bool) -> (i64, i64) {
         if collect {
-            self.js_runtime.run_gc();
+            self.collect();
         }
         let usage = self.js_runtime.memory_usage();
         (usage.memory_used_size, usage.obj_count)
+    }
+
+    /// PERCH: resolves `true` once script has run (the next entry from outside has ended), or `false`
+    /// when the runtime is gone first or a later call took over the wait. A host that has work to do
+    /// after script, as the collection between frames does, waits on this rather than a timer, so it
+    /// costs nothing while no script runs.
+    pub fn next_script_call(&self) -> impl std::future::Future<Output = bool> + use<> {
+        let ran = self.metrics.watch_next_script();
+        async move { ran.recv().await.is_ok() }
     }
 
     /// PERCH: collects the script heap between frames once it has grown by half since the last
@@ -2121,11 +2130,22 @@ impl ShellRuntime {
         if last != 0 && used < last + last / 2 {
             return;
         }
+        self.collect();
+    }
+
+    /// PERCH: collects the script heap now and measures both triggers from what is left: QuickJS
+    /// collects when the heap passes twice that; between frames comes first, at half as much again.
+    fn collect(&self) {
         self.js_runtime.run_gc();
         let after = self.js_runtime.memory_usage().malloc_size.max(0) as usize;
         self.collected.set(after);
-        // QuickJS collects when the heap passes this; between frames comes first, at half.
         self.js_runtime.set_gc_threshold(after * 2);
+    }
+
+    /// PERCH: runs `source` in this runtime's context as one entry into script from outside, as a
+    /// timer or an event is. Tests drive a runtime's script with it.
+    pub fn eval(&self, source: &str) -> Result<()> {
+        self.with_js(|ctx| ctx.eval::<(), _>(source))
     }
 
     /// This runtime's retained state.

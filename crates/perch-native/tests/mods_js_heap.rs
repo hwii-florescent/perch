@@ -7,7 +7,10 @@
 //! - the sidebar's and the tab strip's renders stopped part-way again and again, in two rounds:
 //!   each starts afresh once the restart interval has passed, with no error left, and the second
 //!   round keeps nothing the first did not;
-//! - a simulated minute of sessions changing status, frame by frame.
+//! - what the mods' start leaves behind, collected a moment later with no frame drawn;
+//! - a simulated minute of sessions changing status, frame by frame;
+//! - script that leaves garbage behind and goes quiet: it is collected between frames a moment
+//!   later, with no frame drawn and no collection forced.
 //!
 //! The QuickJS heap is compared after a full collection. Offscreen, no core.
 //! `PERCH_JS_HEAP_SECONDS` lengthens the minute.
@@ -188,6 +191,21 @@ fn main() {
     let heap = |cx: &mut HeadlessAppContext, collect: bool| {
         cx.update(|cx| cx.global::<WindowMods>().host.js_heap(collect))
     };
+    // What the mods' start leaves behind is collected a moment later, with no frame drawn.
+    cx.advance_clock(POLL * 2);
+    cx.run_until_parked();
+    let (started, collected) = (heap(&mut cx, false), heap(&mut cx, true));
+    println!(
+        "after start: js heap {:.2} MB, {:.2} MB once collected",
+        started.0 as f64 / 1048576.,
+        collected.0 as f64 / 1048576.
+    );
+    assert!(
+        started.0 <= collected.0 + collected.0 / 20,
+        "the start's garbage is collected between frames: {} bytes, {} once collected",
+        started.0,
+        collected.0
+    );
     for _ in 0..8 {
         frame(&mut cx, POLL);
     }
@@ -306,6 +324,44 @@ fn main() {
             mb(before.0), before.1, mb(*bytes)
         );
     }
+
+    // Script that leaves cycles behind (only a collection frees them) and goes quiet. The heap is
+    // taken past the trigger between frames (half as much again as the last collection left) but
+    // not to QuickJS's own (twice), so only the collection after script can free it.
+    let live = heap(&mut cx, true).0;
+    let mut left = live;
+    for _ in 0..400 {
+        if left >= live * 17 / 10 {
+            break;
+        }
+        cx.update(|cx| {
+            let pairs = "for (let i = 0; i < 10000; i++) { const a = {}; a.b = { a }; }";
+            cx.global::<WindowMods>().host.eval(pairs)
+        })
+        .unwrap();
+        left = heap(&mut cx, false).0;
+    }
+    assert!(
+        left >= live * 3 / 2,
+        "script left {:.2} MB on a {:.2} MB heap",
+        mb(left),
+        mb(live)
+    );
+    cx.advance_clock(POLL * 2);
+    cx.run_until_parked();
+    let quiet = heap(&mut cx, false).0;
+    println!(
+        "script went quiet with {:.2} MB of a {:.2} MB heap left as garbage: {:.2} MB a moment later, none forced",
+        mb(left - live),
+        mb(live),
+        mb(quiet)
+    );
+    assert!(
+        quiet < live * 5 / 4,
+        "garbage script left before going quiet is collected between frames: {:.2} MB of a {:.2} MB heap",
+        mb(quiet),
+        mb(live)
+    );
     let _ = std::fs::remove_dir_all(&scratch);
     let (first, last) = (readings[0].2, readings.last().unwrap().2);
     assert!(afresh(&mut cx, "sidebar"), "the sidebar stays loaded");
