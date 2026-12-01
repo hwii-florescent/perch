@@ -27,6 +27,7 @@ import StockEditorMenu from "../../../../packages/web/src/stock-ui/editor-menu/m
 import { SELECT } from "../../../../packages/web/src/components/ui/settings.ts";
 import { Chevron } from "../../../../packages/web/src/components/ui/chevron.tsx";
 import { Submenu } from "../../../../packages/web/src/components/ui/submenu.tsx";
+import { MenuCheckItem } from "../../../../packages/web/src/components/ui/menu-check-item.tsx";
 import { DOT_GLYPH, sessionDotState } from "../../../../packages/web/src/statusDot.ts";
 import { isNestedIn, nestUnderLeads } from "../../../../packages/web/src/sidebarOrder.ts";
 import { computeAnchoredPopoverStyle, useDismissOnOutsideClick } from "../../../../packages/web/src/components/popoverPosition.ts";
@@ -41,7 +42,7 @@ export const version = "1.3.0";
 export { bindHost } from "./bound.mjs";
 const subscribe = (listener) => host().subscribe?.(listener) ?? (() => {});
 
-export { Chevron, cn, menuPanel, Submenu, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
+export { Chevron, cn, menuPanel, Submenu, MenuCheckItem, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
 export const anchoredPopoverStyle = computeAnchoredPopoverStyle;
 // Settings' pages (1.8): the host's own parts and class strings, so the pages draw as the web's (`sdkSettings.ts`), and
 // `SettingsQuery`, the search text the Settings shell provides. The QR is the web's own component.
@@ -613,7 +614,7 @@ export const NewFilePrompt = overlay("new-file");
 
 /** The actions of `useGitReview`, each run on the window's Git store (`gitDo`). Previews, packets and deliveries
  * resolve with the store's value; the rest are fire-and-forget, as the web's. */
-const GIT_ACTIONS = ["refreshStatus", "selectAgentSession", "loadDiff", "stage", "unstage", "discardPreview", "discard",
+const GIT_ACTIONS = ["refreshStatus", "selectAgentSession", "loadDiff", "loadDiffFile", "stage", "unstage", "discardPreview", "discard",
   "commitPreview", "commit", "listComments", "listRefs", "createComment", "updateComment", "resolveComment",
   "deleteComment", "previewBatch", "sendBatch"];
 const ANSWERED = new Set(["discardPreview", "commitPreview", "previewBatch", "sendBatch"]);

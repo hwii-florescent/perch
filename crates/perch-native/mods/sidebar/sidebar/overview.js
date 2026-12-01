@@ -840,14 +840,13 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         "data-testid": "workspace-organize",
         onClick: (event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            const tick = (on) => (on ? "✓ " : "   ");
             setMenu({ x: rect.left, y: rect.bottom + 4, label: "Organize sidebar", items: [
-                    ...Object.keys(ORGANIZE_LABELS).map((key) => ({ label: `${tick(organize === key)}${ORGANIZE_LABELS[key]}`, testId: `workspace-organize-${key}`, onSelect: () => chooseOrganize(key) })),
+                    ...Object.keys(ORGANIZE_LABELS).map((key) => ({ label: ORGANIZE_LABELS[key], checked: organize === key, testId: `workspace-organize-${key}`, onSelect: () => chooseOrganize(key) })),
                     "divider",
-                    { label: `${tick(showTerminals)}Show terminals`, testId: "workspace-show-terminals", onSelect: () => { setShowTerminals(!showTerminals); saveFlag(SHOW_TERMINALS_KEY, showTerminals ? "0" : "1"); } },
+                    { label: "Show terminals", checked: showTerminals, testId: "workspace-show-terminals", onSelect: () => { setShowTerminals(!showTerminals); saveFlag(SHOW_TERMINALS_KEY, showTerminals ? "0" : "1"); } },
                     ...(organize === "project" ? [
                         "divider",
-                        { label: `${tick(attentionSort)}Sort by attention`, testId: "workspace-sort-attention", onSelect: () => { setAttentionSort(!attentionSort); saveFlag(SORT_KEY, attentionSort ? "manual" : "attention"); } },
+                        { label: "Sort by attention", checked: attentionSort, testId: "workspace-sort-attention", onSelect: () => { setAttentionSort(!attentionSort); saveFlag(SORT_KEY, attentionSort ? "manual" : "attention"); } },
                     ] : []),
                 ] });
         },

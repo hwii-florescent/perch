@@ -390,13 +390,181 @@
     },
     {
       "id": "drawer-300",
-      "title": "The Git drawer at 300 px, a long agent name",
+      "title": "The Git drawer at 300 px, a long agent name and one note to send",
       "size": {
         "width": 300,
         "height": 720
       },
       "props": {
-        "canOpenAsTab": true
+        "canOpenAsTab": true,
+        "review": {
+          "status": {
+            "workspaceId": "w-perch-main",
+            "root": "/Users/dev/code/perch",
+            "branch": "main",
+            "head": "4b92d71c",
+            "entries": [
+              {
+                "path": "src/sidebar.ts",
+                "index": "unmodified",
+                "worktree": "modified",
+                "staged": false,
+                "unstaged": true
+              },
+              {
+                "path": "docs/NOTES.md",
+                "index": "unmodified",
+                "worktree": "untracked",
+                "staged": false,
+                "unstaged": true
+              }
+            ],
+            "dirty": true
+          },
+          "statusState": "ready",
+          "diff": {
+            "workspaceId": "w-perch-main",
+            "target": {
+              "kind": "workingTree"
+            },
+            "files": [
+              {
+                "oldPath": "src/sidebar.ts",
+                "newPath": "src/sidebar.ts",
+                "status": "modified",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 10,
+                    "oldCount": 5,
+                    "newStart": 10,
+                    "newCount": 6,
+                    "header": "@@ -10,5 +10,6 @@ rows()",
+                    "lines": [
+                      {
+                        "kind": "context",
+                        "content": "  const all = state.all;",
+                        "oldLine": 10,
+                        "newLine": 10
+                      },
+                      {
+                        "kind": "deletion",
+                        "content": "  return all.sort(byName);",
+                        "oldLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  // Attention first.",
+                        "newLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  return all.sort(byHot);",
+                        "newLine": 12
+                      },
+                      {
+                        "kind": "context",
+                        "content": "}",
+                        "oldLine": 12,
+                        "newLine": 13
+                      },
+                      {
+                        "kind": "context",
+                        "content": "",
+                        "oldLine": 13,
+                        "newLine": 14
+                      },
+                      {
+                        "kind": "context",
+                        "content": "export function title() {",
+                        "oldLine": 14,
+                        "newLine": 15
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "oldPath": "docs/NOTES.md",
+                "newPath": "docs/NOTES.md",
+                "status": "added",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldCount": 0,
+                    "newStart": 1,
+                    "newCount": 2,
+                    "header": "@@ -0,0 +1,2 @@",
+                    "lines": [
+                      {
+                        "kind": "addition",
+                        "content": "# Notes",
+                        "newLine": 1
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "Sessions sort by attention.",
+                        "newLine": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "hunkCount": 2,
+            "truncated": false,
+            "sourceRevision": "rev-7f3a91"
+          },
+          "diffState": "ready",
+          "comments": [
+            {
+              "id": "comment-1",
+              "workspaceId": "w-perch-main",
+              "path": "src/sidebar.ts",
+              "base": {
+                "kind": "workingTree"
+              },
+              "baseRevision": "rev-7f3a91",
+              "side": "new",
+              "range": {
+                "start": 12,
+                "end": 12
+              },
+              "body": "Does byAttention keep pinned sessions on top?",
+              "anchor": {
+                "path": "src/sidebar.ts",
+                "side": "new",
+                "base": {
+                  "kind": "workingTree"
+                },
+                "baseRevision": "rev-7f3a91",
+                "range": {
+                  "start": 12,
+                  "end": 12
+                },
+                "before": [
+                  "  // Attention first."
+                ],
+                "selected": [
+                  "  return all.sort(byHot);"
+                ],
+                "after": [
+                  "}"
+                ]
+              },
+              "status": "unresolved",
+              "anchorConfidence": "exact",
+              "createdAt": 1799999700000,
+              "updatedAt": 1799999700000,
+              "version": 1
+            }
+          ],
+          "refs": [],
+          "actionState": "idle",
+          "batchDelivery": null,
+          "lastAgentTurn": null
+        }
       },
       "patch": {
         "sessions": {
@@ -408,13 +576,181 @@
     },
     {
       "id": "drawer-420",
-      "title": "The Git drawer at 420 px, a long agent name",
+      "title": "The Git drawer at 420 px, a long agent name and one note to send",
       "size": {
         "width": 420,
         "height": 720
       },
       "props": {
-        "canOpenAsTab": true
+        "canOpenAsTab": true,
+        "review": {
+          "status": {
+            "workspaceId": "w-perch-main",
+            "root": "/Users/dev/code/perch",
+            "branch": "main",
+            "head": "4b92d71c",
+            "entries": [
+              {
+                "path": "src/sidebar.ts",
+                "index": "unmodified",
+                "worktree": "modified",
+                "staged": false,
+                "unstaged": true
+              },
+              {
+                "path": "docs/NOTES.md",
+                "index": "unmodified",
+                "worktree": "untracked",
+                "staged": false,
+                "unstaged": true
+              }
+            ],
+            "dirty": true
+          },
+          "statusState": "ready",
+          "diff": {
+            "workspaceId": "w-perch-main",
+            "target": {
+              "kind": "workingTree"
+            },
+            "files": [
+              {
+                "oldPath": "src/sidebar.ts",
+                "newPath": "src/sidebar.ts",
+                "status": "modified",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 10,
+                    "oldCount": 5,
+                    "newStart": 10,
+                    "newCount": 6,
+                    "header": "@@ -10,5 +10,6 @@ rows()",
+                    "lines": [
+                      {
+                        "kind": "context",
+                        "content": "  const all = state.all;",
+                        "oldLine": 10,
+                        "newLine": 10
+                      },
+                      {
+                        "kind": "deletion",
+                        "content": "  return all.sort(byName);",
+                        "oldLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  // Attention first.",
+                        "newLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  return all.sort(byHot);",
+                        "newLine": 12
+                      },
+                      {
+                        "kind": "context",
+                        "content": "}",
+                        "oldLine": 12,
+                        "newLine": 13
+                      },
+                      {
+                        "kind": "context",
+                        "content": "",
+                        "oldLine": 13,
+                        "newLine": 14
+                      },
+                      {
+                        "kind": "context",
+                        "content": "export function title() {",
+                        "oldLine": 14,
+                        "newLine": 15
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "oldPath": "docs/NOTES.md",
+                "newPath": "docs/NOTES.md",
+                "status": "added",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldCount": 0,
+                    "newStart": 1,
+                    "newCount": 2,
+                    "header": "@@ -0,0 +1,2 @@",
+                    "lines": [
+                      {
+                        "kind": "addition",
+                        "content": "# Notes",
+                        "newLine": 1
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "Sessions sort by attention.",
+                        "newLine": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "hunkCount": 2,
+            "truncated": false,
+            "sourceRevision": "rev-7f3a91"
+          },
+          "diffState": "ready",
+          "comments": [
+            {
+              "id": "comment-1",
+              "workspaceId": "w-perch-main",
+              "path": "src/sidebar.ts",
+              "base": {
+                "kind": "workingTree"
+              },
+              "baseRevision": "rev-7f3a91",
+              "side": "new",
+              "range": {
+                "start": 12,
+                "end": 12
+              },
+              "body": "Does byAttention keep pinned sessions on top?",
+              "anchor": {
+                "path": "src/sidebar.ts",
+                "side": "new",
+                "base": {
+                  "kind": "workingTree"
+                },
+                "baseRevision": "rev-7f3a91",
+                "range": {
+                  "start": 12,
+                  "end": 12
+                },
+                "before": [
+                  "  // Attention first."
+                ],
+                "selected": [
+                  "  return all.sort(byHot);"
+                ],
+                "after": [
+                  "}"
+                ]
+              },
+              "status": "unresolved",
+              "anchorConfidence": "exact",
+              "createdAt": 1799999700000,
+              "updatedAt": 1799999700000,
+              "version": 1
+            }
+          ],
+          "refs": [],
+          "actionState": "idle",
+          "batchDelivery": null,
+          "lastAgentTurn": null
+        }
       },
       "patch": {
         "sessions": {
@@ -426,13 +762,181 @@
     },
     {
       "id": "drawer-600",
-      "title": "The Git drawer at 600 px, a long agent name",
+      "title": "The Git drawer at 600 px, a long agent name and one note to send",
       "size": {
         "width": 600,
         "height": 720
       },
       "props": {
-        "canOpenAsTab": true
+        "canOpenAsTab": true,
+        "review": {
+          "status": {
+            "workspaceId": "w-perch-main",
+            "root": "/Users/dev/code/perch",
+            "branch": "main",
+            "head": "4b92d71c",
+            "entries": [
+              {
+                "path": "src/sidebar.ts",
+                "index": "unmodified",
+                "worktree": "modified",
+                "staged": false,
+                "unstaged": true
+              },
+              {
+                "path": "docs/NOTES.md",
+                "index": "unmodified",
+                "worktree": "untracked",
+                "staged": false,
+                "unstaged": true
+              }
+            ],
+            "dirty": true
+          },
+          "statusState": "ready",
+          "diff": {
+            "workspaceId": "w-perch-main",
+            "target": {
+              "kind": "workingTree"
+            },
+            "files": [
+              {
+                "oldPath": "src/sidebar.ts",
+                "newPath": "src/sidebar.ts",
+                "status": "modified",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 10,
+                    "oldCount": 5,
+                    "newStart": 10,
+                    "newCount": 6,
+                    "header": "@@ -10,5 +10,6 @@ rows()",
+                    "lines": [
+                      {
+                        "kind": "context",
+                        "content": "  const all = state.all;",
+                        "oldLine": 10,
+                        "newLine": 10
+                      },
+                      {
+                        "kind": "deletion",
+                        "content": "  return all.sort(byName);",
+                        "oldLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  // Attention first.",
+                        "newLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  return all.sort(byHot);",
+                        "newLine": 12
+                      },
+                      {
+                        "kind": "context",
+                        "content": "}",
+                        "oldLine": 12,
+                        "newLine": 13
+                      },
+                      {
+                        "kind": "context",
+                        "content": "",
+                        "oldLine": 13,
+                        "newLine": 14
+                      },
+                      {
+                        "kind": "context",
+                        "content": "export function title() {",
+                        "oldLine": 14,
+                        "newLine": 15
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "oldPath": "docs/NOTES.md",
+                "newPath": "docs/NOTES.md",
+                "status": "added",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldCount": 0,
+                    "newStart": 1,
+                    "newCount": 2,
+                    "header": "@@ -0,0 +1,2 @@",
+                    "lines": [
+                      {
+                        "kind": "addition",
+                        "content": "# Notes",
+                        "newLine": 1
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "Sessions sort by attention.",
+                        "newLine": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "hunkCount": 2,
+            "truncated": false,
+            "sourceRevision": "rev-7f3a91"
+          },
+          "diffState": "ready",
+          "comments": [
+            {
+              "id": "comment-1",
+              "workspaceId": "w-perch-main",
+              "path": "src/sidebar.ts",
+              "base": {
+                "kind": "workingTree"
+              },
+              "baseRevision": "rev-7f3a91",
+              "side": "new",
+              "range": {
+                "start": 12,
+                "end": 12
+              },
+              "body": "Does byAttention keep pinned sessions on top?",
+              "anchor": {
+                "path": "src/sidebar.ts",
+                "side": "new",
+                "base": {
+                  "kind": "workingTree"
+                },
+                "baseRevision": "rev-7f3a91",
+                "range": {
+                  "start": 12,
+                  "end": 12
+                },
+                "before": [
+                  "  // Attention first."
+                ],
+                "selected": [
+                  "  return all.sort(byHot);"
+                ],
+                "after": [
+                  "}"
+                ]
+              },
+              "status": "unresolved",
+              "anchorConfidence": "exact",
+              "createdAt": 1799999700000,
+              "updatedAt": 1799999700000,
+              "version": 1
+            }
+          ],
+          "refs": [],
+          "actionState": "idle",
+          "batchDelivery": null,
+          "lastAgentTurn": null
+        }
       },
       "patch": {
         "sessions": {
@@ -444,12 +948,181 @@
     },
     {
       "id": "tab-900",
-      "title": "A review tab at 900 px, a long agent name",
+      "title": "A review tab at 900 px, a long agent name and one note to send",
       "size": {
         "width": 900,
         "height": 720
       },
-      "props": {},
+      "props": {
+        "review": {
+          "status": {
+            "workspaceId": "w-perch-main",
+            "root": "/Users/dev/code/perch",
+            "branch": "main",
+            "head": "4b92d71c",
+            "entries": [
+              {
+                "path": "src/sidebar.ts",
+                "index": "unmodified",
+                "worktree": "modified",
+                "staged": false,
+                "unstaged": true
+              },
+              {
+                "path": "docs/NOTES.md",
+                "index": "unmodified",
+                "worktree": "untracked",
+                "staged": false,
+                "unstaged": true
+              }
+            ],
+            "dirty": true
+          },
+          "statusState": "ready",
+          "diff": {
+            "workspaceId": "w-perch-main",
+            "target": {
+              "kind": "workingTree"
+            },
+            "files": [
+              {
+                "oldPath": "src/sidebar.ts",
+                "newPath": "src/sidebar.ts",
+                "status": "modified",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 10,
+                    "oldCount": 5,
+                    "newStart": 10,
+                    "newCount": 6,
+                    "header": "@@ -10,5 +10,6 @@ rows()",
+                    "lines": [
+                      {
+                        "kind": "context",
+                        "content": "  const all = state.all;",
+                        "oldLine": 10,
+                        "newLine": 10
+                      },
+                      {
+                        "kind": "deletion",
+                        "content": "  return all.sort(byName);",
+                        "oldLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  // Attention first.",
+                        "newLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  return all.sort(byHot);",
+                        "newLine": 12
+                      },
+                      {
+                        "kind": "context",
+                        "content": "}",
+                        "oldLine": 12,
+                        "newLine": 13
+                      },
+                      {
+                        "kind": "context",
+                        "content": "",
+                        "oldLine": 13,
+                        "newLine": 14
+                      },
+                      {
+                        "kind": "context",
+                        "content": "export function title() {",
+                        "oldLine": 14,
+                        "newLine": 15
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "oldPath": "docs/NOTES.md",
+                "newPath": "docs/NOTES.md",
+                "status": "added",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldCount": 0,
+                    "newStart": 1,
+                    "newCount": 2,
+                    "header": "@@ -0,0 +1,2 @@",
+                    "lines": [
+                      {
+                        "kind": "addition",
+                        "content": "# Notes",
+                        "newLine": 1
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "Sessions sort by attention.",
+                        "newLine": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "hunkCount": 2,
+            "truncated": false,
+            "sourceRevision": "rev-7f3a91"
+          },
+          "diffState": "ready",
+          "comments": [
+            {
+              "id": "comment-1",
+              "workspaceId": "w-perch-main",
+              "path": "src/sidebar.ts",
+              "base": {
+                "kind": "workingTree"
+              },
+              "baseRevision": "rev-7f3a91",
+              "side": "new",
+              "range": {
+                "start": 12,
+                "end": 12
+              },
+              "body": "Does byAttention keep pinned sessions on top?",
+              "anchor": {
+                "path": "src/sidebar.ts",
+                "side": "new",
+                "base": {
+                  "kind": "workingTree"
+                },
+                "baseRevision": "rev-7f3a91",
+                "range": {
+                  "start": 12,
+                  "end": 12
+                },
+                "before": [
+                  "  // Attention first."
+                ],
+                "selected": [
+                  "  return all.sort(byHot);"
+                ],
+                "after": [
+                  "}"
+                ]
+              },
+              "status": "unresolved",
+              "anchorConfidence": "exact",
+              "createdAt": 1799999700000,
+              "updatedAt": 1799999700000,
+              "version": 1
+            }
+          ],
+          "refs": [],
+          "actionState": "idle",
+          "batchDelivery": null,
+          "lastAgentTurn": null
+        }
+      },
       "patch": {
         "sessions": {
           "s-perch-1": {
@@ -460,12 +1133,181 @@
     },
     {
       "id": "tab-1400",
-      "title": "A review tab at 1400 px, a long agent name",
+      "title": "A review tab at 1400 px, a long agent name and one note to send",
       "size": {
         "width": 1400,
         "height": 720
       },
-      "props": {},
+      "props": {
+        "review": {
+          "status": {
+            "workspaceId": "w-perch-main",
+            "root": "/Users/dev/code/perch",
+            "branch": "main",
+            "head": "4b92d71c",
+            "entries": [
+              {
+                "path": "src/sidebar.ts",
+                "index": "unmodified",
+                "worktree": "modified",
+                "staged": false,
+                "unstaged": true
+              },
+              {
+                "path": "docs/NOTES.md",
+                "index": "unmodified",
+                "worktree": "untracked",
+                "staged": false,
+                "unstaged": true
+              }
+            ],
+            "dirty": true
+          },
+          "statusState": "ready",
+          "diff": {
+            "workspaceId": "w-perch-main",
+            "target": {
+              "kind": "workingTree"
+            },
+            "files": [
+              {
+                "oldPath": "src/sidebar.ts",
+                "newPath": "src/sidebar.ts",
+                "status": "modified",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 10,
+                    "oldCount": 5,
+                    "newStart": 10,
+                    "newCount": 6,
+                    "header": "@@ -10,5 +10,6 @@ rows()",
+                    "lines": [
+                      {
+                        "kind": "context",
+                        "content": "  const all = state.all;",
+                        "oldLine": 10,
+                        "newLine": 10
+                      },
+                      {
+                        "kind": "deletion",
+                        "content": "  return all.sort(byName);",
+                        "oldLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  // Attention first.",
+                        "newLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  return all.sort(byHot);",
+                        "newLine": 12
+                      },
+                      {
+                        "kind": "context",
+                        "content": "}",
+                        "oldLine": 12,
+                        "newLine": 13
+                      },
+                      {
+                        "kind": "context",
+                        "content": "",
+                        "oldLine": 13,
+                        "newLine": 14
+                      },
+                      {
+                        "kind": "context",
+                        "content": "export function title() {",
+                        "oldLine": 14,
+                        "newLine": 15
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "oldPath": "docs/NOTES.md",
+                "newPath": "docs/NOTES.md",
+                "status": "added",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldCount": 0,
+                    "newStart": 1,
+                    "newCount": 2,
+                    "header": "@@ -0,0 +1,2 @@",
+                    "lines": [
+                      {
+                        "kind": "addition",
+                        "content": "# Notes",
+                        "newLine": 1
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "Sessions sort by attention.",
+                        "newLine": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "hunkCount": 2,
+            "truncated": false,
+            "sourceRevision": "rev-7f3a91"
+          },
+          "diffState": "ready",
+          "comments": [
+            {
+              "id": "comment-1",
+              "workspaceId": "w-perch-main",
+              "path": "src/sidebar.ts",
+              "base": {
+                "kind": "workingTree"
+              },
+              "baseRevision": "rev-7f3a91",
+              "side": "new",
+              "range": {
+                "start": 12,
+                "end": 12
+              },
+              "body": "Does byAttention keep pinned sessions on top?",
+              "anchor": {
+                "path": "src/sidebar.ts",
+                "side": "new",
+                "base": {
+                  "kind": "workingTree"
+                },
+                "baseRevision": "rev-7f3a91",
+                "range": {
+                  "start": 12,
+                  "end": 12
+                },
+                "before": [
+                  "  // Attention first."
+                ],
+                "selected": [
+                  "  return all.sort(byHot);"
+                ],
+                "after": [
+                  "}"
+                ]
+              },
+              "status": "unresolved",
+              "anchorConfidence": "exact",
+              "createdAt": 1799999700000,
+              "updatedAt": 1799999700000,
+              "version": 1
+            }
+          ],
+          "refs": [],
+          "actionState": "idle",
+          "batchDelivery": null,
+          "lastAgentTurn": null
+        }
+      },
       "patch": {
         "sessions": {
           "s-perch-1": {
@@ -476,12 +1318,181 @@
     },
     {
       "id": "tab-2000",
-      "title": "A review tab at 2000 px, a long agent name",
+      "title": "A review tab at 2000 px, a long agent name and one note to send",
       "size": {
         "width": 2000,
         "height": 720
       },
-      "props": {},
+      "props": {
+        "review": {
+          "status": {
+            "workspaceId": "w-perch-main",
+            "root": "/Users/dev/code/perch",
+            "branch": "main",
+            "head": "4b92d71c",
+            "entries": [
+              {
+                "path": "src/sidebar.ts",
+                "index": "unmodified",
+                "worktree": "modified",
+                "staged": false,
+                "unstaged": true
+              },
+              {
+                "path": "docs/NOTES.md",
+                "index": "unmodified",
+                "worktree": "untracked",
+                "staged": false,
+                "unstaged": true
+              }
+            ],
+            "dirty": true
+          },
+          "statusState": "ready",
+          "diff": {
+            "workspaceId": "w-perch-main",
+            "target": {
+              "kind": "workingTree"
+            },
+            "files": [
+              {
+                "oldPath": "src/sidebar.ts",
+                "newPath": "src/sidebar.ts",
+                "status": "modified",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 10,
+                    "oldCount": 5,
+                    "newStart": 10,
+                    "newCount": 6,
+                    "header": "@@ -10,5 +10,6 @@ rows()",
+                    "lines": [
+                      {
+                        "kind": "context",
+                        "content": "  const all = state.all;",
+                        "oldLine": 10,
+                        "newLine": 10
+                      },
+                      {
+                        "kind": "deletion",
+                        "content": "  return all.sort(byName);",
+                        "oldLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  // Attention first.",
+                        "newLine": 11
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "  return all.sort(byHot);",
+                        "newLine": 12
+                      },
+                      {
+                        "kind": "context",
+                        "content": "}",
+                        "oldLine": 12,
+                        "newLine": 13
+                      },
+                      {
+                        "kind": "context",
+                        "content": "",
+                        "oldLine": 13,
+                        "newLine": 14
+                      },
+                      {
+                        "kind": "context",
+                        "content": "export function title() {",
+                        "oldLine": 14,
+                        "newLine": 15
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "oldPath": "docs/NOTES.md",
+                "newPath": "docs/NOTES.md",
+                "status": "added",
+                "isBinary": false,
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldCount": 0,
+                    "newStart": 1,
+                    "newCount": 2,
+                    "header": "@@ -0,0 +1,2 @@",
+                    "lines": [
+                      {
+                        "kind": "addition",
+                        "content": "# Notes",
+                        "newLine": 1
+                      },
+                      {
+                        "kind": "addition",
+                        "content": "Sessions sort by attention.",
+                        "newLine": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "hunkCount": 2,
+            "truncated": false,
+            "sourceRevision": "rev-7f3a91"
+          },
+          "diffState": "ready",
+          "comments": [
+            {
+              "id": "comment-1",
+              "workspaceId": "w-perch-main",
+              "path": "src/sidebar.ts",
+              "base": {
+                "kind": "workingTree"
+              },
+              "baseRevision": "rev-7f3a91",
+              "side": "new",
+              "range": {
+                "start": 12,
+                "end": 12
+              },
+              "body": "Does byAttention keep pinned sessions on top?",
+              "anchor": {
+                "path": "src/sidebar.ts",
+                "side": "new",
+                "base": {
+                  "kind": "workingTree"
+                },
+                "baseRevision": "rev-7f3a91",
+                "range": {
+                  "start": 12,
+                  "end": 12
+                },
+                "before": [
+                  "  // Attention first."
+                ],
+                "selected": [
+                  "  return all.sort(byHot);"
+                ],
+                "after": [
+                  "}"
+                ]
+              },
+              "status": "unresolved",
+              "anchorConfidence": "exact",
+              "createdAt": 1799999700000,
+              "updatedAt": 1799999700000,
+              "version": 1
+            }
+          ],
+          "refs": [],
+          "actionState": "idle",
+          "batchDelivery": null,
+          "lastAgentTurn": null
+        }
+      },
       "patch": {
         "sessions": {
           "s-perch-1": {

@@ -19,7 +19,7 @@ use perch_core::review::{ReviewComment, ReviewSide};
 use perch_core::source_control::{DiffFile, DiffTarget};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,6 +37,8 @@ pub enum Kind {
     Status,
     Refs,
     Diff,
+    /// One file the comparison listed without its patch (`deferred`), read alone. Never superseded: each is asked once.
+    DiffFile,
     Action,
     Preview,
     Comments,
@@ -78,6 +80,9 @@ pub struct DiffSnapshot {
     pub source_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_revisions: Option<BTreeMap<String, String>>,
+    /// Files listed without their patch whose own read failed: the view says so, never with Git's words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<String>,
 }
 
 impl DiffSnapshot {
@@ -129,12 +134,23 @@ pub struct WorkspaceReview {
     /// Bumped when `comments` change.
     #[serde(skip)]
     pub comments_revision: u64,
+    /// Bumped by every whole-diff request: a file's own read merges only into the listing it was asked for.
+    #[serde(skip)]
+    pub diff_generation: u64,
+    /// The files whose patch was asked for in this generation.
+    #[serde(skip)]
+    pub file_loads: HashSet<String>,
 }
 
 struct Pending {
     workspace: String,
     kind: Kind,
+    /// A `DiffFile` request's path and the generation of the listing it belongs to.
+    file: Option<(String, u64)>,
 }
+
+/// What a comparison that could not be read says: plain words, never Git's own text.
+const DIFF_FAILED: &str = "Git could not compare these changes.";
 
 #[derive(Clone, Debug, PartialEq)]
 struct DiffRequest {
@@ -241,7 +257,12 @@ impl GitReviewStore {
         }
         self.next += 1;
         let ticket = self.next;
-        if let Some(previous) = self.latest.insert((kind, id.to_string()), ticket) {
+        let superseded = if kind == Kind::DiffFile {
+            None
+        } else {
+            self.latest.insert((kind, id.to_string()), ticket)
+        };
+        if let Some(previous) = superseded {
             if self.pending.remove(&previous).is_some() {
                 out.push(Effect::Settle {
                     ticket: previous,
@@ -260,6 +281,7 @@ impl GitReviewStore {
             Pending {
                 workspace: id.to_string(),
                 kind,
+                file: None,
             },
         );
         let mut frame = frame;
@@ -285,7 +307,7 @@ impl GitReviewStore {
     fn finish(&mut self, ticket: Ticket) -> Option<(Pending, bool)> {
         let pending = self.pending.remove(&ticket)?;
         let key = (pending.kind, pending.workspace.clone());
-        let latest = self.latest.get(&key) == Some(&ticket);
+        let latest = pending.kind == Kind::DiffFile || self.latest.get(&key) == Some(&ticket);
         if latest {
             self.latest.remove(&key);
         }
@@ -362,8 +384,94 @@ impl GitReviewStore {
         self.update(id, |s| {
             s.diff_state = LoadState::Loading;
             s.diff_error = None;
+            s.diff_generation += 1;
+            s.file_loads.clear();
         });
         self.begin(id, Kind::Diff, frame, ready, out)
+    }
+
+    /// Reads one file the shown comparison listed without its patch (`deferred`), once per listing; its answer is
+    /// merged in place of the listed entry.
+    pub fn load_diff_file(
+        &mut self,
+        id: &str,
+        path: &str,
+        ready: bool,
+        out: &mut Vec<Effect>,
+    ) -> Option<Ticket> {
+        let request = self.last_diff.get(id)?.clone();
+        let state = self.workspaces.get(id)?;
+        let file = state
+            .diff
+            .as_ref()?
+            .files
+            .iter()
+            .find(|file| file.new_path.as_deref().or(file.old_path.as_deref()) == Some(path))?;
+        if !ready || !file.deferred || state.file_loads.contains(path) {
+            return None;
+        }
+        let mut frame = json!({
+            "type": "git.diff",
+            "target": request.target,
+            "includeUntracked": request.include_untracked,
+            "ignoreWhitespace": request.ignore_whitespace,
+            "contextLines": request.context_lines,
+            "path": path,
+        });
+        if let Some(old) = file.old_path.as_deref().filter(|old| *old != path) {
+            frame["oldPath"] = json!(old);
+        }
+        let generation = state.diff_generation;
+        self.workspaces
+            .get_mut(id)?
+            .file_loads
+            .insert(path.to_string());
+        let ticket = self.begin(id, Kind::DiffFile, frame, ready, out)?;
+        if let Some(pending) = self.pending.get_mut(&ticket) {
+            pending.file = Some((path.to_string(), generation));
+        }
+        Some(ticket)
+    }
+
+    /// Puts one file's own read (`read`; none: it failed) in place of its listed entry, if the listing it was asked
+    /// for is still the one shown.
+    fn merge_diff_file(
+        &mut self,
+        id: &str,
+        (path, generation): (String, u64),
+        read: Option<DiffSnapshot>,
+    ) {
+        self.update(id, |s| {
+            if s.diff_generation != generation {
+                return;
+            }
+            let Some(diff) = s.diff.as_deref() else {
+                return;
+            };
+            let is_path = |file: &DiffFile| {
+                file.new_path.as_deref().or(file.old_path.as_deref()) == Some(path.as_str())
+            };
+            let Some(index) = diff.files.iter().position(is_path) else {
+                return;
+            };
+            let mut next = diff.clone();
+            let found = read
+                .as_ref()
+                .and_then(|read| read.files.iter().find(|file| is_path(file)));
+            match found {
+                Some(file) => next.files[index] = file.clone(),
+                None => next.unreadable.push(path.clone()),
+            }
+            next.files[index].deferred = false;
+            next.hunk_count = next.files.iter().map(|file| file.hunks.len()).sum();
+            if let Some(revisions) = read.and_then(|read| read.source_revisions) {
+                next.source_revisions
+                    .get_or_insert_with(BTreeMap::new)
+                    .extend(revisions);
+            }
+            s.diff = Some(Arc::new(next));
+            s.diff_revision += 1;
+        });
     }
 
     pub fn list_comments(
@@ -626,10 +734,28 @@ impl GitReviewStore {
             return;
         }
         let id = pending.workspace.as_str();
+        if pending.kind == Kind::DiffFile {
+            if let Some(file) = pending.file.clone() {
+                let read = answer
+                    .ok()
+                    .and_then(|reply| serde_json::from_value(reply).ok());
+                self.merge_diff_file(id, file, read);
+            }
+            out.push(Effect::Settle {
+                ticket,
+                value: Value::Null,
+            });
+            return;
+        }
         let reply = match answer {
             Ok(reply) => reply,
             Err(message) => {
-                self.mark_error(id, pending.kind, &message);
+                let message = if pending.kind == Kind::Diff {
+                    DIFF_FAILED
+                } else {
+                    message.as_str()
+                };
+                self.mark_error(id, pending.kind, message);
                 out.push(Effect::Settle {
                     ticket,
                     value: Value::Null,
@@ -639,6 +765,8 @@ impl GitReviewStore {
         };
         let mut settle = Value::Null;
         match pending.kind {
+            // Answered above.
+            Kind::DiffFile => {}
             Kind::Status => {
                 let session = self
                     .workspaces
@@ -674,11 +802,7 @@ impl GitReviewStore {
                     s.diff_state = LoadState::Ready;
                     s.diff_error = None;
                 }),
-                Err(error) => self.mark_error(
-                    id,
-                    Kind::Diff,
-                    &format!("The diff could not be read: {error}"),
-                ),
+                Err(_) => self.mark_error(id, Kind::Diff, DIFF_FAILED),
             },
             Kind::Refs => self.update(id, |s| {
                 s.refs = reply["refs"].as_array().cloned().unwrap_or_default();
@@ -809,6 +933,13 @@ impl GitReviewStore {
             ticket,
             value: Value::Null,
         });
+        if let Some((path, _)) = &pending.file {
+            // Asked again when it is next shown.
+            if let Some(state) = self.workspaces.get_mut(&pending.workspace) {
+                state.file_loads.remove(path);
+            }
+            return;
+        }
         if latest {
             let message = match pending.kind {
                 Kind::Status => {
@@ -832,7 +963,9 @@ impl GitReviewStore {
             ticket,
             value: Value::Null,
         });
-        if latest {
+        if let Some(file) = pending.file {
+            self.merge_diff_file(&pending.workspace, file, None);
+        } else if latest {
             self.mark_error(&pending.workspace, pending.kind, TIMED_OUT);
         }
     }
@@ -918,6 +1051,7 @@ mod tests {
             truncated: false,
             source_revision: revision.map(str::to_string),
             source_revisions: None,
+            unreadable: vec![],
         }
     }
 
@@ -1404,6 +1538,108 @@ mod tests {
             (Some("a.rs"), Some(8))
         );
         assert_eq!(diff["ignoreWhitespace"], true);
+    }
+
+    #[test]
+    fn a_listed_comparison_reads_each_file_once_and_merges_it_into_its_own_listing() {
+        let mut store = GitReviewStore::default();
+        let mut out = vec![];
+        let compare = DiffTarget::Compare {
+            base: "origin/main".into(),
+            head: None,
+        };
+        store.load_diff(WS, compare.clone(), None, true, false, 3, true, &mut out);
+        let (whole, _) = sent(&out, "git.diff");
+        let listed = |path: &str, old: &str| {
+            json!({ "oldPath": old, "newPath": path, "status": "renamed",
+            "hunks": [], "isBinary": false, "deferred": true })
+        };
+        let listing = json!({ "workspaceId": WS, "target": compare, "files": [listed("a.rs", "a.rs"), listed("new.rs", "old.rs")],
+            "hunkCount": 0, "truncated": false, "sourceRevision": "listing" });
+        store.on_answer(whole, Ok(listing.clone()), true, &mut vec![]);
+
+        let mut out = vec![];
+        let ticket = store
+            .load_diff_file(WS, "new.rs", true, &mut out)
+            .expect("asked");
+        assert_eq!(
+            store.load_diff_file(WS, "new.rs", true, &mut vec![]),
+            None,
+            "asked once"
+        );
+        let (_, frame) = sent(&out, "git.diff");
+        assert_eq!(
+            (frame["path"].as_str(), frame["oldPath"].as_str()),
+            (Some("new.rs"), Some("old.rs"))
+        );
+        let hunk = json!({ "oldStart": 1, "oldCount": 1, "newStart": 1, "newCount": 1, "header": "",
+            "lines": [{ "kind": "addition", "content": "x", "newLine": 1 }] });
+        let read = json!({ "workspaceId": WS, "target": compare, "hunkCount": 1, "truncated": false,
+            "files": [{ "oldPath": "old.rs", "newPath": "new.rs", "status": "renamed", "hunks": [hunk], "isBinary": false }],
+            "sourceRevisions": { "new.rs:new": "r1" } });
+        let before = state(&store).diff_revision;
+        store.on_answer(ticket, Ok(read.clone()), true, &mut vec![]);
+        let s = state(&store);
+        let diff = s.diff.as_deref().unwrap();
+        assert_eq!(s.diff_revision, before + 1);
+        assert!(!diff.files[1].deferred && diff.files[1].hunks.len() == 1);
+        assert!(diff.files[0].deferred);
+        assert_eq!(diff.source_revision.as_deref(), Some("listing"));
+        assert_eq!(
+            diff.source_revision_for("new.rs", ReviewSide::New),
+            Some("r1")
+        );
+        assert_eq!(s.diff_state, LoadState::Ready);
+
+        // A file whose own read fails says so; the comparison stays, with no error of its own.
+        let ticket = store.load_diff_file(WS, "a.rs", true, &mut vec![]).unwrap();
+        store.on_answer(
+            ticket,
+            Err("git output exceeded the configured bound".into()),
+            true,
+            &mut vec![],
+        );
+        let s = state(&store);
+        assert_eq!(
+            s.diff.as_deref().unwrap().unreadable,
+            vec!["a.rs".to_string()]
+        );
+        assert_eq!(
+            (
+                s.diff_state,
+                s.diff_error.as_deref(),
+                s.action_error.as_deref()
+            ),
+            (LoadState::Ready, None, None)
+        );
+
+        // An answer for an older listing is dropped.
+        store.on_answer(whole, Ok(listing.clone()), true, &mut vec![]);
+        let mut out = vec![];
+        store.load_diff(WS, compare.clone(), None, true, false, 3, true, &mut out);
+        let (again, _) = sent(&out, "git.diff");
+        store.on_answer(again, Ok(listing), true, &mut vec![]);
+        let stale = store
+            .load_diff_file(WS, "new.rs", true, &mut vec![])
+            .unwrap();
+        store.load_diff(WS, compare, None, true, false, 3, true, &mut vec![]);
+        store.on_answer(stale, Ok(read), true, &mut vec![]);
+        assert!(state(&store).diff.as_deref().unwrap().files[1].deferred);
+    }
+
+    #[test]
+    fn a_failed_comparison_says_so_in_plain_words() {
+        let mut store = GitReviewStore::default();
+        let mut out = vec![];
+        store.load_diff(WS, DiffTarget::Head, None, true, false, 3, true, &mut out);
+        let (ticket, _) = sent(&out, "git.diff");
+        store.on_answer(
+            ticket,
+            Err("fatal: bad revision 'x'".into()),
+            true,
+            &mut vec![],
+        );
+        assert_eq!(state(&store).diff_error.as_deref(), Some(DIFF_FAILED));
     }
 
     #[test]

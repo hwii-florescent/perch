@@ -63,6 +63,8 @@ struct Shared {
     data: HashMap<String, Data>,
     hosts: Vec<ModHost>,
     refresh_queued: HashSet<String>,
+    /// Where the views read pictures' sides.
+    fetch: Option<crate::files::media::FetchSource>,
 }
 
 /// Every diff view of one window, by key. Cheap to clone.
@@ -100,6 +102,11 @@ impl Diffs {
         for view in views {
             view.update(cx, |_, cx| cx.notify());
         }
+    }
+
+    /// Views read pictures' sides through `fetch` (the window's core).
+    pub fn set_fetch(&self, fetch: crate::files::media::FetchSource) {
+        self.0.borrow_mut().fetch = Some(fetch);
     }
 
     /// The view for `key`, for Rust callers (tests).
@@ -144,9 +151,33 @@ impl Diffs {
             }
         }
         let theme = theme(cx);
-        let view = cx.new(|cx| DiffView::new(&theme, cx));
+        let fetch = self.0.borrow().fetch.clone();
+        let view = cx.new(|cx| {
+            let mut view = DiffView::new(&theme, cx);
+            if let Some(fetch) = fetch {
+                view.set_fetch(fetch);
+            }
+            view
+        });
         let (diffs, events_key) = (self.clone(), key.to_string());
         let subscription = cx.subscribe(&view, move |_, event: &DiffEvent, cx| {
+            // A deferred file in view is read by the Git store itself: no script runs for it.
+            if let DiffEvent::LoadFile { path } = event {
+                let workspace = diffs
+                    .0
+                    .borrow()
+                    .docs
+                    .get(&events_key)
+                    .map(|d| d.workspace_id.clone());
+                if let (Some(workspace), Some(git)) = (workspace, crate::git::host(cx)) {
+                    git.run(
+                        &workspace,
+                        |store, ready, out| store.load_diff_file(&workspace, path, ready, out),
+                        cx,
+                    );
+                }
+                return;
+            }
             diffs.push(&events_key, event_value(event), cx)
         });
         self.0.borrow_mut().docs.insert(
@@ -434,6 +465,7 @@ fn event_value(event: &DiffEvent) -> HostValue {
         DiffEvent::OpenFile { path } => vec![("type", s("openFile")), ("path", s(path))],
         DiffEvent::ShowAllLines => vec![("type", s("showAllLines"))],
         DiffEvent::TopFile { path } => vec![("type", s("topFile")), ("path", s(path))],
+        DiffEvent::LoadFile { path } => vec![("type", s("loadFile")), ("path", s(path))],
         DiffEvent::ToggleCollapsed { path } => {
             vec![("type", s("toggleCollapsed")), ("path", s(path))]
         }
