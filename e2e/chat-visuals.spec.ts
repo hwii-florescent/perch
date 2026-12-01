@@ -1,13 +1,16 @@
 /**
- * Live check of `perch show`: a Claude session (haiku) runs `perch show` on an SVG chart in its Workspace, and the
- * Chat view draws it after the step that ran the command, from the core's copy at `visual?id=` with the sandbox
- * headers, and opens it full size. One paid turn; isolated core and daemon, see docs/TESTING.md.
+ * Live check of `perch show`: a Claude session (haiku) runs `perch show` on an SVG chart, a PNG and a hostile SVG
+ * (a script, a stylesheet import and a picture, all naming a local server) in its Workspace, in one command. The Chat
+ * view draws each after the step that ran the command, from the core's copy at `visual?id=` with the sandbox headers,
+ * opens one full size, and nothing reaches the local server. One paid turn; isolated core and daemon, see
+ * docs/TESTING.md.
  *
  *   cargo build -p perch-core -p perchd && cd e2e && npx playwright test -c native-composer.config.ts chat-visuals.spec.ts
  */
 import { test, expect, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -41,7 +44,15 @@ test("an agent's perch show draws its picture in the chat, from the core's sandb
   test.setTimeout(300_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "perch-visuals-"));
   const title = `Visual ${Date.now().toString(36).toUpperCase()}`;
+  const [dotTitle, hostileTitle] = [`${title} dot`, `${title} hostile`];
   fs.writeFileSync(path.join(fixture, "chart.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="rgb(20,160,40)"/></svg>');
+  fs.writeFileSync(path.join(fixture, "dot.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+  // Everything the hostile SVG names is on this server; a browser drawing it as a picture asks for none of it.
+  const asked: string[] = [];
+  const watch = http.createServer((request, response) => { asked.push(request.url ?? ""); response.end(); });
+  await new Promise<void>((resolve) => watch.listen(0, "127.0.0.1", resolve));
+  const at = `http://127.0.0.1:${(watch.address() as net.AddressInfo).port}`;
+  fs.writeFileSync(path.join(fixture, "hostile.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><script>fetch("${at}/script")</script><style>@import url(${at}/style.css);</style><image href="${at}/image.png" width="120" height="60"/><rect width="60" height="60" fill="rgb(200,40,40)"/></svg>`);
   const port = await freePort();
   let core: ChildProcess | undefined;
   let log: number | undefined;
@@ -80,7 +91,7 @@ test("an agent's perch show draws its picture in the chat, from the core's sandb
     // Fail before the paid turn if the cheap-model pin did not take.
     await expect(ui.locator(".native-cli-chat__model")).toHaveAttribute("data-model", CHEAP_CLAUDE_MODEL);
 
-    await box.fill(`Run exactly this shell command, with no other tools: perch show chart.svg --title "${title}"   Then reply with its output and nothing else.`);
+    await box.fill(`Run exactly this one shell command, with no other tools: perch show chart.svg --title "${title}" && perch show dot.png --title "${dotTitle}" && perch show hostile.svg --title "${hostileTitle}"   Then reply with its output and nothing else.`);
     await ui.getByRole("button", { name: "Send", exact: true }).click();
     await expect(box).toHaveValue("", { timeout: 15_000 });
     await untilReady(ui, 180_000);
@@ -88,21 +99,30 @@ test("an agent's perch show draws its picture in the chat, from the core's sandb
     await testInfo.attach("reply", { body: reply, contentType: "text/plain" });
     expect(reply).toContain(`Shown in the chat as "${title}"`);
 
-    // Drawn once, after the run that showed it, from the core's copy with the sandbox headers.
-    const row = ui.getByTestId("chat-visual");
-    await expect(row).toHaveCount(1, { timeout: 15_000 });
+    // Each drawn once, in order, after the run that showed them, from the core's copy with the sandbox headers.
+    const rows = ui.getByTestId("chat-visual");
+    await expect(rows).toHaveCount(3, { timeout: 15_000 });
+    const row = rows.nth(0);
     await expect(row).toContainText(title);
+    await expect(rows.nth(1)).toContainText(dotTitle);
+    await expect(rows.nth(2)).toContainText(hostileTitle);
     const image = row.getByRole("img", { name: title });
     await expect(image).toHaveAttribute("src", /\/visual\?id=/);
-    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth), { timeout: 15_000 }).toBe(240);
+    const natural = (name: string) => ui.getByRole("img", { name, exact: true }).evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth);
+    for (const [name, width] of [[title, 240], [dotTitle, 1], [hostileTitle, 120]] as const) {
+      await expect.poll(() => natural(name), { timeout: 15_000, message: name }).toBe(width);
+    }
+    await page.waitForTimeout(1000);
+    expect(asked, "the hostile SVG's script, stylesheet and picture are never fetched").toEqual([]);
     expect(served.length).toBeGreaterThan(0);
     for (const answer of served) {
       expect(answer.status).toBe(200);
       expect(answer.csp).toContain("sandbox");
       expect(answer.nosniff).toBe("nosniff");
     }
-    const before = await row.evaluate((element) => element.previousElementSibling?.getAttribute("data-testid"));
-    expect(before, "drawn right after the run that showed it").toBe("native-cli-run");
+    const before = await row.evaluate((element) => ({ testid: element.previousElementSibling?.getAttribute("data-testid"), text: element.previousElementSibling?.textContent ?? "" }));
+    expect(before.testid, "drawn right after the run that showed it").toBe("native-cli-run");
+    expect(before.text, "the run that ran perch show").toContain("perch show");
     await page.screenshot({ path: testInfo.outputPath("chat-visual.png") });
 
     // A press opens it full size; Escape closes it.
@@ -112,7 +132,7 @@ test("an agent's perch show draws its picture in the chat, from the core's sandb
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     // The copy is the core's: the source file changing later changes nothing shown.
-    expect(execFileSync("sqlite3", ["-readonly", path.join(fixture, "history.sqlite"), "select count(*) from chat_visuals"], { encoding: "utf8" }).trim()).toBe("1");
+    expect(execFileSync("sqlite3", ["-readonly", path.join(fixture, "history.sqlite"), "select count(*) from chat_visuals"], { encoding: "utf8" }).trim()).toBe("3");
   } catch (error) {
     await setChatMode(page, "cli").catch(() => {});
     await testInfo.attach("terminal", { body: await cli.locator(".xterm-rows").innerText({ timeout: 8_000 }).catch(() => "unavailable"), contentType: "text/plain" });
@@ -130,6 +150,7 @@ test("an agent's perch show draws its picture in the chat, from the core's sandb
         try { process.kill(-pid, "SIGTERM"); process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
       }
     });
+    watch.close();
     if (log !== undefined) fs.closeSync(log);
     fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
