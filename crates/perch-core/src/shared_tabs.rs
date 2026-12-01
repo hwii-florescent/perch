@@ -80,7 +80,10 @@ pub fn shareable(workspace_id: &str, id: &str) -> bool {
     }
     match id.split_once('\n') {
         None => !id.chars().any(char::is_control),
-        Some((owner, rest)) => owner == workspace_id && !rest.starts_with("\0mod\n"),
+        // A mod's tab and an agent's page (a visual, which runs only in the window that opened it) stay on this device.
+        Some((owner, rest)) => {
+            owner == workspace_id && !rest.starts_with("\0mod\n") && !rest.starts_with("\0visual\n")
+        }
     }
 }
 
@@ -402,6 +405,7 @@ mod tests {
             &file,
             "s1",
             &format!("{w}\n\0mod\nnotes:1"),
+            &format!("{w}\n\0visual\nv1"),
             "term:x\nb.rs",
             "other-workspace\nc.rs",
         ];
