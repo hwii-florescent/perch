@@ -589,6 +589,25 @@ impl NativeUiRegistry {
     pub fn get(&self, key: &AgentKey) -> Option<Arc<NativeBridge>> {
         self.bridges.lock().unwrap().get(key).cloned()
     }
+    /// The latest snapshot of a bridge of `session_id`, the one of `provider` first, with its key.
+    pub fn latest_of_session(
+        &self,
+        session_id: &str,
+        provider: &str,
+    ) -> Option<(AgentKey, NativeUiSnapshot)> {
+        let mut bridges: Vec<(AgentKey, Arc<NativeBridge>)> = self
+            .bridges
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(key, _)| key.session_id == session_id)
+            .map(|(key, bridge)| (key.clone(), bridge.clone()))
+            .collect();
+        bridges.sort_by_key(|(key, _)| key.agent_id != provider);
+        bridges
+            .into_iter()
+            .find_map(|(key, bridge)| Some((key, bridge.latest()?)))
+    }
     pub fn start(
         self: &Arc<Self>,
         key: AgentKey,

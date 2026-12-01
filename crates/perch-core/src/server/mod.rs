@@ -106,6 +106,7 @@ mod surfaces;
 mod terminal;
 mod terminal_read;
 mod uploads;
+mod visuals;
 #[cfg(test)]
 use terminal::claude_conversation_exists_in;
 mod inbound;
@@ -1048,6 +1049,11 @@ pub async fn run(
             &format!("{base_path}agent/open"),
             post(agent_open::open).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
+        .route(
+            &format!("{base_path}agent/show"),
+            post(visuals::show).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(&format!("{base_path}visual"), get(visuals::serve))
         .route(
             &format!("{base_path}agent/mod/do"),
             post(agent::mod_do).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
@@ -2983,6 +2989,9 @@ fn foundation_capabilities() -> Vec<String> {
         // A cancelled Run question is dropped (`workspace.run.cancel`).
         "workspace.run.cancel.v2",
         "project.commands.v1",
+        // A project's worktree setup command (`project.setup`), run in a new checkout's own Run
+        // terminal when its create form showed it (`runSetup`), or for `perch spawn --worktree`.
+        "project.setup.v1",
         "terminal.sharedInput",
         "upload.scp.v1",
         "usage.alert.v1",
@@ -3017,6 +3026,8 @@ fn foundation_capabilities() -> Vec<String> {
         "bots.v1",
         "bots.home.v1",
         "storage.v1",
+        // `perch show`: transcripts list `visuals`, served by `GET visual?id=`.
+        "chat.visuals.v1",
         "fs.tree",
         "fs.search",
         "fs.search.recent.v1",

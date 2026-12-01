@@ -299,6 +299,11 @@ impl Core {
         self.get(&format!("upload?path={}", percent_encode(path)), max)
     }
 
+    /// The copy of a picture an agent showed in the chat (`perch show`), from the core's `visual` route.
+    pub fn fetch_visual(&self, id: &str, max: u64) -> Result<Vec<u8>> {
+        self.get(&format!("visual?id={}", percent_encode(id)), max)
+    }
+
     /// One blocking HTTP/1.1 GET of `target` under the core's base path, refused past `max` bytes.
     fn get(&self, target: &str, max: u64) -> Result<Vec<u8>> {
         use std::io::{Read, Write};
@@ -1068,6 +1073,16 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
         "project.commands",
         &[("projectId", Field::Text), ("commands", Field::Texts)],
     ),
+    // The worktree menu: a project's setup command (`None` clears it). Only the menu's copies ask
+    // it, and `runSetup` below (`mods::perch`'s `ask`).
+    (
+        "project.setup",
+        &[
+            ("projectId", Field::Text),
+            ("command", Field::MaybeText),
+            ("forAgents", Field::Flag),
+        ],
+    ),
     // Project home: the Project's threads grouped by state (`project.overview`).
     ("project.overview.get", &[("projectId", Field::Text)]),
     // A browser page's address bar: remembered pages and the engine's suggestions for what is typed.
@@ -1175,6 +1190,8 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("name", Field::MaybeText),
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
+            ("runSetup", Field::MaybeText),
+            ("setupFolder", Field::MaybeText),
         ],
     ),
     // Not `workspace.run`: it runs any program, so only the window asks it, for a project the
@@ -1190,6 +1207,8 @@ const ASKS: &[(&str, &[(&str, Field)])] = &[
             ("name", Field::MaybeText),
             ("startFrom", Field::MaybeText),
             ("parentWorkspaceId", Field::MaybeText),
+            ("runSetup", Field::MaybeText),
+            ("setupFolder", Field::MaybeText),
         ],
     ),
     (
@@ -3291,6 +3310,17 @@ mod fetch_file_tests {
         .into_bytes();
         out.extend_from_slice(body);
         out
+    }
+
+    #[test]
+    fn fetch_visual_asks_the_visual_route_for_the_id() {
+        let (core, served) = stub(answer("200 OK", b"<svg/>"));
+        assert_eq!(core.fetch_visual("v 1", 1024).unwrap(), b"<svg/>");
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with("GET /base/visual?id=v%201 HTTP/1.1\r\n"),
+            "{request}"
+        );
     }
 
     #[test]

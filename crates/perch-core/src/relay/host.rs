@@ -7,7 +7,7 @@
 //! them as remote: the device token (cookie) is still checked exactly as it is
 //! for a phone on Wi-Fi, and `/pair` is still how a phone gets one.
 //!
-//! Only the seven data routes are reachable (`ROUTES`, matched by exact path; a
+//! Only the eight data routes are reachable (`ROUTES`, matched by exact path; a
 //! mod package's files and a mod's own data (`mods/data`), but not `mods/file`,
 //! `mods/exec` or `mods/fs`); the
 //! phone's page itself comes from the relay's static assets, not from here.
@@ -44,12 +44,14 @@ pub enum Link {
     Error(String),
 }
 
-const ROUTES: [&str; 7] = [
+const ROUTES: [&str; 8] = [
     "pair",
     "ws",
     "workspace-file",
     "clipboard-image",
     "upload",
+    // What agents showed in a chat (`perch show`).
+    "visual",
     "mods/package",
     "mods/data",
 ];
@@ -504,6 +506,8 @@ mod tests {
         assert!(allowed("mods/package?id=a&rev=b&path=ui/main.js"));
         assert!(allowed("mods/data"));
         assert!(allowed("workspace-file?path=x"));
+        assert!(allowed("visual?id=1"));
+        assert!(!allowed("agent/show"));
         for refused in [
             "mods/file?id=a",
             "mods/exec",

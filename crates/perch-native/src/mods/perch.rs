@@ -549,19 +549,19 @@ impl Perch {
         self.0.hosts.borrow_mut().push(host.clone());
         // `perch-markdown` (the `markdown` engine): a Markdown file's rendered preview.
         crate::files::markdown::register(host);
-        // `perch-media` (and the `image` engine), reading bytes from the attached window's core.
+        // `perch-media` (and the `image` engine) and the chat's `chat-visual` engine, reading bytes from the attached
+        // window's core.
         let perch = self.clone();
-        crate::files::media::register(
-            host,
-            Rc::new(move |cx: &App| {
-                if let Some(fetch) = perch.0.fetch.borrow().clone() {
-                    return Some(fetch);
-                }
-                let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
-                let core = workspace.read(cx).core()?;
-                Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
-            }),
-        );
+        let source: crate::files::media::FetchSource = Rc::new(move |cx: &App| {
+            if let Some(fetch) = perch.0.fetch.borrow().clone() {
+                return Some(fetch);
+            }
+            let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
+            let core = workspace.read(cx).core()?;
+            Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
+        });
+        crate::files::media::register(host, source.clone());
+        crate::mods::chat_visuals::register(host, source);
     }
 
     /// Media files are read through `fetch` instead of the window's core (fixtures, tests).
@@ -2170,10 +2170,15 @@ impl Perch {
             }
         })
         .async_function("ask", {
-            let perch = self.clone();
+            let (perch, id) = (self.clone(), id.clone());
             move |args| {
                 let kind = args.string(0)?.to_string();
                 let fields = args.get(1).map(from_host).unwrap_or(Value::Null);
+                if runs_setup(&kind, &fields) && !draws_worktree_menu(&id) {
+                    return Err(HostError::new(
+                        "Only Perch's worktree menu sets or runs a project's setup command.",
+                    ));
+                }
                 let answer = perch.ask(&kind, fields)?;
                 Ok(async move {
                     match answer.await {
@@ -2230,25 +2235,43 @@ impl Perch {
         })
         // Whether a computer's core has a capability (`server.info`; another computer's as the
         // core relays it), as the web's clients check before offering what needs it.
-        .function(
-            "coreCan",
-            reader(STORE, |perch, args| {
+        // Only Perch's worktree menu may set or run a project's setup command (`ask`), so no other
+        // copy is offered it.
+        .function("coreCan", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args: &HostArguments| -> HostResult {
+                perch.read(&id, STORE);
                 let capability = args.get(0).and_then(HostValue::as_str).unwrap_or("");
                 let host = args.get(1).and_then(HostValue::as_str).unwrap_or(LOCAL);
+                if capability == "project.setup.v1" && !draws_worktree_menu(&id) {
+                    return Ok(HostValue::Bool(false));
+                }
                 let store = perch.store();
                 let capabilities = if host == LOCAL {
                     Some(&store.local_capabilities)
                 } else {
                     store.host_capabilities.get(host)
                 };
-                json!(capabilities.is_some_and(|c| c.iter().any(|c| c == capability)))
-            }),
-        )
+                Ok(HostValue::Bool(
+                    capabilities.is_some_and(|c| c.iter().any(|c| c == capability)),
+                ))
+            }
+        })
         // Settings' "Empty workspace opens": the pane a new workspace starts with ("" for
         // none), null until the core has sent its settings.
         .function(
             "emptyWorkspaceAgent",
             reader(STORE, |perch, _| json!(perch.store().empty_agent)),
+        )
+        // The worktree setup command of the project whose repository is `(hostId, path)`
+        // (`settings.worktreeSetup`): `{command, forAgents}`, null when it has none.
+        .function(
+            "worktreeSetup",
+            reader(STORE, |perch, args| {
+                let host = args.get(0).and_then(HostValue::as_str).unwrap_or("");
+                let path = args.get(1).and_then(HostValue::as_str).unwrap_or("");
+                worktree_setup(&perch.store(), host, path)
+            }),
         )
         // The window's last request for a project's worktree menu (leader W, New workspace,
         // `worktree.remove`): `{projectKey, nonce, remove?, create?}`, null once taken.
@@ -3138,7 +3161,7 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
     ),
     ("worktree.cancel", "Stop making a worktree", "{id}"),
     ("worktree.retry", "Try a failed worktree again", "{id}"),
-    ("worktree.dismiss", "Forget a failed worktree", "{id}"),
+    ("worktree.dismiss", "Forget a failed or finished worktree", "{id}"),
     (
         "folder.select",
         "Show a folder's newest session, on a host without projects",
@@ -3817,6 +3840,35 @@ pub fn from_host(value: &HostValue) -> Value {
     }
 }
 
+/// A project's worktree setup command, as the stock worktree menu reads it: the project on `host` whose repository is
+/// `path`, its `settings.worktreeSetup` when it names a command.
+fn worktree_setup(store: &Store, host: &str, path: &str) -> Value {
+    store
+        .projects
+        .iter()
+        .find(|p| p.host_id == host && p.repo_path.as_deref() == Some(path))
+        .and_then(|p| p.settings.as_ref())
+        .map(|settings| &settings["worktreeSetup"])
+        .and_then(|setup| {
+            let command = setup["command"].as_str().filter(|c| !c.is_empty())?;
+            Some(json!({"command": command, "forAgents": setup["forAgents"] == true}))
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// Whether a question sets a project's setup command or runs it in a new checkout (`runSetup`). Only the copies that
+/// draw the worktree menu ask that ([`draws_worktree_menu`]): a mod is refused, as none asks `workspace.run`.
+fn runs_setup(kind: &str, fields: &Value) -> bool {
+    kind == "project.setup"
+        || (matches!(kind, "worktree.create" | "worktree.job.start")
+            && !fields["runSetup"].is_null())
+}
+
+/// The stock worktree menu's copies: its own screen and the sidebar's (the copy key is `id` or `id#instance`).
+fn draws_worktree_menu(key: &str) -> bool {
+    matches!(key.split('#').next(), Some("worktree" | "sidebar"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4092,6 +4144,98 @@ mod tests {
         let reads = perch.0.reads.borrow();
         assert!(!reads.contains_key("pane-header#a"), "the copy that went");
         assert_eq!(reads["pane-header#b"].len(), 2, "the one still on screen");
+    }
+
+    #[test]
+    fn only_the_worktree_menu_sets_or_runs_a_projects_setup_command() {
+        let refused = |key: &str, kind: &str, fields: Value| {
+            let perch = Perch::new();
+            perch.set_asker(Rc::new(|_: &str, _: &Value| {
+                futures::channel::oneshot::channel().1
+            }));
+            let module = perch.module(key);
+            let args = HostArguments::new([to_host(&json!(kind)), to_host(&fields)]);
+            module.begin("ask", &args).is_err()
+        };
+        let create = json!({"hostId": "local", "repoPath": "/r", "branch": "b", "newBranch": true, "runSetup": "make"});
+        let setup = json!({"projectId": "p", "command": "make", "forAgents": false});
+        for key in ["worktree", "sidebar", "sidebar#2"] {
+            assert!(!refused(key, "project.setup", setup.clone()), "{key} saves");
+            assert!(
+                !refused(key, "worktree.job.start", create.clone()),
+                "{key} creates with setup"
+            );
+        }
+        assert!(
+            refused("launcher", "project.setup", setup),
+            "another mod does not save one"
+        );
+        assert!(
+            refused("launcher", "worktree.create", create.clone()),
+            "nor runs it"
+        );
+        let mut plain = create;
+        plain["runSetup"] = Value::Null;
+        assert!(
+            !refused("launcher", "worktree.create", plain),
+            "a create without setup stays open to mods"
+        );
+        // A copy that may not run it is not offered it: its create form never sends `runSetup`.
+        let offered = |key: &str| {
+            let perch = Perch::new();
+            perch.0.data.borrow_mut().model.store = Arc::new(crate::sidebar::navigation::Store {
+                local_capabilities: vec!["project.setup.v1".into(), "worktree.job".into()],
+                ..Default::default()
+            });
+            let can = |capability: &str| {
+                let args = HostArguments::new([to_host(&json!(capability))]);
+                perch.module(key).call("coreCan", &args).unwrap()
+            };
+            (can("project.setup.v1"), can("worktree.job"))
+        };
+        assert_eq!(
+            offered("sidebar"),
+            (HostValue::Bool(true), HostValue::Bool(true))
+        );
+        assert_eq!(
+            offered("my-sidebar"),
+            (HostValue::Bool(false), HostValue::Bool(true))
+        );
+
+        let project =
+            |host: &str, repo: &str, settings: Value| -> perch_core::protocol::ProjectSummary {
+                serde_json::from_value(
+                    json!({"id": repo, "hostId": host, "name": "p", "path": repo, "repoPath": repo,
+                "favorite": false, "settings": settings, "createdAt": 0, "updatedAt": 0}),
+                )
+                .unwrap()
+            };
+        let store = crate::sidebar::navigation::Store {
+            projects: vec![
+                project(
+                    "local",
+                    "/a",
+                    json!({"worktreeSetup": {"command": "pnpm i", "forAgents": true}}),
+                ),
+                project("local", "/b", json!({"worktreeSetup": {"command": ""}})),
+                project("box", "/a", json!({})),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            worktree_setup(&store, "local", "/a"),
+            json!({"command": "pnpm i", "forAgents": true})
+        );
+        assert_eq!(
+            worktree_setup(&store, "local", "/b"),
+            Value::Null,
+            "an empty command is none"
+        );
+        assert_eq!(
+            worktree_setup(&store, "box", "/a"),
+            Value::Null,
+            "another computer's project"
+        );
     }
 
     #[test]

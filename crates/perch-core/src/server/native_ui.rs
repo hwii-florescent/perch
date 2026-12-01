@@ -171,7 +171,7 @@ fn observe_runtime(
                     request_id: None,
                     session_id: key.session_id.clone(),
                     provider_id: provider.clone(),
-                    snapshot: with_transcript(snapshot, &screen_key),
+                    snapshot: with_transcript(app, &key.session_id, snapshot, &screen_key),
                 }));
         }),
     )
@@ -291,10 +291,29 @@ pub(super) fn live_commands(
 /// bridge's 192 KB message cap (each step body is capped at 4000 chars). Drop `messages` text the
 /// projection carries once no older web can be talking to this core.
 fn with_transcript(
+    app: &AppState,
+    session_id: &str,
     mut snapshot: crate::protocol::NativeUiSnapshot,
     bridge: &AgentKey,
 ) -> crate::protocol::NativeUiSnapshot {
-    snapshot.transcript = Some(Box::new(crate::native_ui::transcript::project(&snapshot)));
+    let mut transcript = crate::native_ui::transcript::project(&snapshot);
+    // What the session's agents showed (`perch show`), each after the block it was shown at.
+    match app.db.visuals_of(session_id) {
+        Ok(rows) if !rows.is_empty() => {
+            let pinned = crate::native_ui::transcript::place_visuals(
+                &mut transcript,
+                rows.iter().map(crate::db::VisualRow::wire).collect(),
+            );
+            for (id, after) in pinned {
+                if let Err(error) = app.db.pin_visual(&id, &after) {
+                    tracing::warn!(%error, "could not keep where a visual is drawn");
+                }
+            }
+        }
+        Ok(_) => {}
+        Err(error) => tracing::warn!(%error, "could not read a session's visuals"),
+    }
+    snapshot.transcript = Some(Box::new(transcript));
     let options = crate::native_ui::session_options::options_of(&snapshot);
     let screen = pickers_screen(bridge, &snapshot);
     snapshot.options = crate::native_ui::option_pickers::with_pickers(
@@ -485,9 +504,10 @@ pub(super) fn get(
         }
     };
     let tx = state.out_tx.clone();
+    let app = state.app.clone();
     tokio::spawn(async move {
         match bridge.snapshot().await {
-            Ok(snapshot) => { let snapshot = with_transcript(snapshot, &bridge_key); let _ = tx.send(ServerMessage::AgentUiSnapshot { request_id: Some(request_id), session_id, provider_id, snapshot }); }
+            Ok(snapshot) => { let snapshot = with_transcript(&app, &session_id, snapshot, &bridge_key); let _ = tx.send(ServerMessage::AgentUiSnapshot { request_id: Some(request_id), session_id, provider_id, snapshot }); }
             Err(error) => fail(&tx, request_id, "native_ui_unavailable", format!("{error}. Open CLI view to finish any startup prompts, then reconnect UI. A CLI opened before this update needs an explicit restart to load its web connection."), true),
         }
     });
@@ -1014,6 +1034,51 @@ fn apply_option(
     Ok((OptionOutcome::Unconfirmed, None))
 }
 
+/// The block a visual shown now in `session_id` goes after (`transcript::visual_anchor`), read from the latest
+/// snapshot of its agent's own bridge (`provider`'s); empty when it has none yet. Another conversation of the session
+/// would claim it there; one shown with none is placed once a snapshot holds its run (`transcript::place_visuals`).
+///
+/// The command that showed it is still running, but the observer may not have read its step yet (it reads Claude's
+/// transcript every 100 ms), so this waits a moment for a live run block before taking the last block.
+// ponytail: a fixed wait of at most 1.5 s, polled every 100 ms; a provider whose snapshot never shows the step live
+// places the visual at the end of the turn. A "step started" signal from the hooks would make it exact.
+pub(super) async fn visual_anchor(app: &AppState, session_id: &str, provider: &str) -> String {
+    use crate::native_ui::transcript::{live_run, project, visual_anchor};
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
+    loop {
+        let Some((_, snapshot)) = app
+            .native_ui
+            .latest_of_session(session_id, provider)
+            .filter(|(key, _)| key.agent_id == provider)
+        else {
+            return String::new();
+        };
+        let transcript = project(&snapshot);
+        if let Some(run) = live_run(&transcript) {
+            return run;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return visual_anchor(&transcript);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Send the viewers of `session_id` its latest snapshot again, so a visual just shown appears between hooks too.
+pub(super) fn republish(app: &AppState, session_id: &str, provider: &str) {
+    if let Some((bridge, snapshot)) = app.native_ui.latest_of_session(session_id, provider) {
+        let _ = app
+            .hub
+            .hub_events_tx
+            .send(Arc::new(ServerMessage::AgentUiSnapshot {
+                request_id: None,
+                session_id: session_id.to_string(),
+                provider_id: bridge.agent_id.clone(),
+                snapshot: with_transcript(app, session_id, snapshot, &bridge),
+            }));
+    }
+}
+
 /// Send viewers a snapshot made now, so a change shows without waiting for the next hook.
 fn publish_latest(
     state: &Arc<ConnState>,
@@ -1031,7 +1096,7 @@ fn publish_latest(
                 request_id: None,
                 session_id: session_id.to_string(),
                 provider_id: provider_id.to_string(),
-                snapshot: with_transcript(snapshot, bridge_key),
+                snapshot: with_transcript(&state.app, session_id, snapshot, bridge_key),
             }));
     }
 }

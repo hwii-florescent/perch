@@ -142,6 +142,11 @@ confirmation, and nothing runs until it is accepted. `SessionSummary.runState` i
 only while the lifecycle confirms a `run-*` terminal's process, `exited` only on a confirmed exit and
 `unknown` otherwise (reconnecting, error, no snapshot); Navigator labels each Running, Exited or Unknown. Remote Run
 over a real host is D3's to prove.
+A project's worktree setup command (DECISIONS 2026-11-30) goes through the same admission and terminal: the person
+writes it in the worktree menu's "Setup command…" view, the create form shows it ticked with the computer and the
+folder, and it runs once in the new checkout; worktrees agents create run it only when the project's switch is on.
+It is local only, never read from the repository and never retried (ARCHITECTURE "Run, and a project's worktree
+setup command"). Waiting for setup before a sub-session starts is not built: the sub-session starts at once.
 
 ### Also landed: place history and command marks
 

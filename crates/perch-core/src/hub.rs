@@ -1307,7 +1307,23 @@ impl HubManager {
                 self.relay_unicast(&key, Arc::new(msg));
                 self.pending_unicast.lock().unwrap().remove(&key);
             }
-            ServerMessage::AgentUiSnapshot { ref request_id, .. } => {
+            ServerMessage::AgentUiSnapshot {
+                request_id,
+                session_id,
+                provider_id,
+                mut snapshot,
+            } => {
+                // What a remote agent showed (`perch show`) is that core's copy, served at its own `visual` route,
+                // which the hub does not carry: left out rather than drawn as a picture that is gone.
+                if let Some(transcript) = snapshot.transcript.as_mut() {
+                    transcript.visuals.clear();
+                }
+                let msg = ServerMessage::AgentUiSnapshot {
+                    request_id: request_id.clone(),
+                    session_id,
+                    provider_id,
+                    snapshot,
+                };
                 if let Some(id) = request_id {
                     let key = PendingKey::Request(id.clone());
                     self.relay_unicast(&key, Arc::new(msg));
@@ -1586,6 +1602,9 @@ impl HubManager {
                     ServerMessage::WorktreeDone {
                         request_id: request_id.clone(),
                         host_id: host_id.to_string(),
+                        // A setup command runs only on this computer: a remote is never sent `runSetup`
+                        // (`workspace::for_remote`, `hub::workspace::target`).
+                        setup: None,
                         action,
                         path,
                         workspace: workspace.map(|mut row| {

@@ -1,5 +1,7 @@
 # Phase 3: Hook guards and docs
 
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (round 1, REQUEST_CHANGES, fixed) and Claude code-review at high effort (rounds 2 and 3; round 3 REQUEST_CHANGES, fixed in 09bea4c2 and read by the lead), 2026-12-01. Merged in 5a359db5.
+
 Perch already lets the repository's and the person's own Claude and Codex hooks run beside its own. Pin that with a
 test, then write down what Perch has against Orca.
 
