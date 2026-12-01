@@ -14251,7 +14251,7 @@ function Iy(n) {
   const i = r.map(Fy);
   return i.every((s) => s !== null) ? i : null;
 }
-const Py = ["mermaid", "math"], tx = "chat.diagrams.v1", ex = 20, qm = 16 * 1024, nx = /^[ \t>*+\-\d.)]*(?:`{3,}|~{3,})[ \t]*(?:mermaid|math)(?![\w-])/m, ax = (n) => nx.test(n);
+const Py = ["mermaid", "math"], tx = "chat.diagrams.v1", ex = 20, qm = 16 * 1024, nx = /^[ \t>*+\-\d.)]*(?:`{3,}|~{3,})[ \t]*(?:mermaid|math)(?![\w-])/m, ax = (n) => (n.includes("math") || n.includes("mermaid")) && nx.test(n);
 function lx(n) {
   if (n.length * 3 <= qm) return !0;
   let a = 0;

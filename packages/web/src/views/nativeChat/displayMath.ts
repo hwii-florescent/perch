@@ -26,7 +26,7 @@ export const MAX_DIAGRAM_SOURCE_BYTES = 16 * 1024;
 const DIAGRAM_FENCE = /^[ \t>*+\-\d.)]*(?:`{3,}|~{3,})[ \t]*(?:mermaid|math)(?![\w-])/m;
 /** Whether `text` (after `fenceDisplayMath`) may hold a diagram: a message that only says "mathematics" is not read
  * a second time for its fences. */
-export const hasDiagramFence = (text: string): boolean => DIAGRAM_FENCE.test(text);
+export const hasDiagramFence = (text: string): boolean => (text.includes("math") || text.includes("mermaid")) && DIAGRAM_FENCE.test(text);
 
 /** Whether `source` is short enough for the core to draw: at most `MAX_DIAGRAM_SOURCE_BYTES` in UTF-8. */
 export function diagramFits(source: string): boolean {
