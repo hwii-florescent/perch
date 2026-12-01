@@ -1045,7 +1045,7 @@ mod tests {
     #[test]
     fn worktree_setup_replaces_only_its_settings_key_and_clears() {
         let dir = std::env::temp_dir().join(format!("perch-worktree-setup-{}", Uuid::new_v4()));
-        let db = HistoryDb::open(&dir.join("history.sqlite")).unwrap();
+        let db = HistoryDb::open(dir.join("history.sqlite")).unwrap();
         let (project, _) = db
             .create_project("local", dir.to_str().unwrap(), Some("p"), None)
             .unwrap();
