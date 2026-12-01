@@ -433,6 +433,27 @@ const PICKED_TEXT_BYTES: u64 = 64_000;
 const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Refused: a screen asked for the clipboard or a file outside the person's paste, drop or pick.
+/// `perch.run` of a command that loads an address in the person's own browser pages, with their logins, outside
+/// the person's own click or key in that screen.
+const NO_ACTIVATION: &str =
+    "Only the person's own click or key in this screen loads an address in their browser pages.";
+
+/// Whether `perch.run(id, args)` loads an address in one of the person's own browser pages (with their logins): an
+/// open at an address, the address field's keys (Enter goes), a suggestion picked. A screen runs these only while it
+/// handles the person's own click or key, as a browser's user activation: an agent can write a user mod.
+/// ponytail: the address field's typing (`browser.addressChange`) comes as the text input's change, which carries no
+/// gesture; it only sets the draft that Enter (gated here) loads.
+fn loads_address(id: &str, args: Option<&Value>) -> bool {
+    match id {
+        "browser.addressKey" | "browser.choose" => true,
+        "browser.open" => args
+            .and_then(|args| args.get("url"))
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.trim().is_empty()),
+        _ => false,
+    }
+}
+
 const NO_GESTURE: &str =
     "Only a paste, a drop or a pick of the person's hands a screen files or the clipboard.";
 
@@ -2440,6 +2461,16 @@ impl Perch {
             let options = args.get(1).map(from_host).filter(|v| !v.is_null());
             if !run.known(&id) {
                 return Err(HostError::new(format!("No command {id}.")));
+            }
+            if loads_address(&id, options.as_ref())
+                && !matches!(
+                    gpui_shell::gesture::current(),
+                    Some(
+                        gpui_shell::gesture::Gesture::Key(_) | gpui_shell::gesture::Gesture::Press
+                    )
+                )
+            {
+                return Err(HostError::new(NO_ACTIVATION));
             }
             let (tx, rx) = futures::channel::oneshot::channel();
             let empty = json!({});
