@@ -284,7 +284,12 @@ pub fn decode_diagram(bytes: &[u8]) -> anyhow::Result<(Arc<RenderImage>, (f32, f
     let _turn = one_at_a_time();
     let tree = crate::files::media::sealed_svg(bytes)?;
     let (w, h) = (tree.size().width().max(1.), tree.size().height().max(1.));
-    let scale = 2f32.min((DIAGRAM_PIXELS / (w * h)).sqrt());
+    // The largest scale, at most 2, whose rounded sides stay within the cap: a side rounds up by at most half a pixel,
+    // so it solves (w·s + ½)(h·s + ½) = DIAGRAM_PIXELS.
+    let (a, b, cap) = (f64::from(w), f64::from(h), f64::from(DIAGRAM_PIXELS));
+    let half = (a + b) / 2.;
+    let fit = ((half * half + a * b * (4. * cap - 1.)).sqrt() - half) / (2. * a * b);
+    let scale = 2f32.min(fit as f32);
     let image = crate::files::media::rasterize_svg(&tree, scale)?;
     Ok((image, (w, h)))
 }
@@ -400,11 +405,12 @@ impl crate::mods::engines::EngineKind for ChatDiagramEngine {
                 .flex()
                 .when(lang == "math", |row| row.justify_center())
                 .child(
-                    div()
-                        .w_full()
-                        .max_w(px(w))
-                        .aspect_ratio(w / h)
-                        .child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                    div().w_full().max_w(px(w)).aspect_ratio(w / h).child(
+                        img(image)
+                            .size_full()
+                            .object_fit(ObjectFit::Contain)
+                            .debug_selector(|| "chat-diagram-picture".into()),
+                    ),
                 )
                 .into_any_element(),
             Some(Drawn::Refused) => code(window, cx),
@@ -636,7 +642,25 @@ mod tests {
         let size = image.size(0);
         assert_eq!(natural, (4000., 3000.), "its size in points stays its own");
         let pixels = size.width.0 as f32 * size.height.0 as f32;
-        assert!(pixels <= DIAGRAM_PIXELS * 1.01, "{pixels} pixels");
+        assert!(
+            pixels <= DIAGRAM_PIXELS && pixels > DIAGRAM_PIXELS * 0.99,
+            "{pixels} pixels"
+        );
+        // Rounding each side never takes a picture past the cap.
+        for (w, h) in [
+            (3002, 3000),
+            (5000, 5000),
+            (2049, 1025),
+            (20000, 9),
+            (1449, 1448),
+        ] {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="{w}" height="{h}"/></svg>"#
+            );
+            let size = decode_diagram(svg.as_bytes()).unwrap().0.size(0);
+            let pixels = size.width.0 as f32 * size.height.0 as f32;
+            assert!(pixels <= DIAGRAM_PIXELS, "{w}x{h}: {pixels} pixels");
+        }
         // Nothing an SVG names is read: a file reference draws nothing, and the picture still draws.
         let named = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="/etc/hosts" width="10" height="10"/></svg>"#;
         assert!(decode_diagram(named).is_ok());
@@ -753,6 +777,16 @@ mod tests {
                 });
                 let (_, h) = natural.expect("a picture");
                 assert!((height - h).abs() < 1., "drawn {height} px high for {h} pt");
+                // The picture itself is painted at that size, not only a box kept for it.
+                let picture = window
+                    .debug_bounds("chat-diagram-picture")
+                    .expect("the picture is painted");
+                assert!(
+                    (f32::from(picture.size.height) - h).abs() < 1.,
+                    "{picture:?}"
+                );
+            } else {
+                assert!(window.debug_bounds("chat-diagram-picture").is_none());
             }
             window.update(|_, cx| engine.release(&key, cx));
             assert!(!diagram_ready(&key));
