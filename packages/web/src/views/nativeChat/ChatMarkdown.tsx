@@ -11,7 +11,7 @@ import { SafeHtml } from "./SafeHtml";
 import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "./UiBlocksView";
 import { MAX_UI_FENCES, parseUi } from "./uiBlocks";
 import { ChatDiagram } from "./ChatDiagram";
-import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, fenceDisplayMath, isDiagramLang } from "./displayMath";
+import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, diagramFits, fenceDisplayMath, isDiagramLang } from "./displayMath";
 import { anchorTarget, couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
 import { openFileLink } from "./openFileLink";
 
@@ -98,7 +98,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
         code += 1;
-        if (isDiagramLang(segment.lang) && closed[code] === segment.text && drawn < MAX_DIAGRAMS) {
+        if (isDiagramLang(segment.lang) && closed[code] === segment.text && diagramFits(segment.text) && drawn < MAX_DIAGRAMS) {
           drawn += 1;
           return <ChatDiagram key={index} lang={segment.lang} source={segment.text} />;
         }

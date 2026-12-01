@@ -87,6 +87,12 @@ it("sends a streaming diagram's source as written, not as the streaming repair r
   expect(sources().map((q) => q.get("source"))).toEqual(["flowchart LR\n  A__x --> B"]);
 });
 
+it("shows a block longer than the core draws as code, without asking", () => {
+  act(() => root.render(<ChatMarkdown text={"```mermaid\nflowchart LR\n" + "  A --> B\n".repeat(2000) + "```"} />));
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector("pre")?.textContent).toContain("A --> B");
+});
+
 it("draws at most twenty blocks of one message", () => {
   const many = Array.from({ length: 22 }, (_, i) => `$$x_{${i}}$$`).join("\n\n");
   act(() => root.render(<ChatMarkdown text={many} />));

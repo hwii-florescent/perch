@@ -4,7 +4,7 @@
 //! The documents themselves are drawn by the window's Markdown engine
 //! (`MarkdownPreview` and `Markdown` in `sdk.mjs`, `perch-markdown`).
 import { MAX_UI_FENCES, parseUi } from "../../../../packages/web/src/views/nativeChat/uiBlocks.ts";
-import { MAX_DIAGRAMS, fenceDisplayMath, isDiagramLang } from "../../../../packages/web/src/views/nativeChat/displayMath.ts";
+import { MAX_DIAGRAMS, diagramFits, fenceDisplayMath, isDiagramLang } from "../../../../packages/web/src/views/nativeChat/displayMath.ts";
 
 /** The web renders this much of a document; the rest is left to Source. */
 export const FILE_PREVIEW_MAX_CHARS = 200_000;
@@ -100,7 +100,7 @@ function htmlEnd(line, follows, next = "") {
  * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
  * `parseUi` accepts lifted out between them as `{ kind: "ui", blocks }`. With `diagrams` (the core draws them,
  * `chat.diagrams.v1`), its display math is first rewritten as `math` fences (`fenceDisplayMath`, the web's own), and
- * each closed `mermaid` or `math` fence is lifted as `{ kind: "diagram", lang, source }`, up to `MAX_DIAGRAMS`.
+ * each closed `mermaid` or `math` fence is lifted as `{ kind: "diagram", lang, source }`, up to `MAX_DIAGRAMS` (one longer than the core draws stays code).
  * Everything else stays Markdown, a block that
  * does not parse included (drawn as the code it is, as on the web), as is every fence after `MAX_UI_FENCES` lifted ones.
  * A message with no block is one Markdown segment,
@@ -147,11 +147,14 @@ export function uiSegments(text, streaming = false, diagrams = false) {
   };
   const diagram = (open, close, lang, indent) => {
     if (drawn >= MAX_DIAGRAMS) return;
-    drawn += 1;
-    markdown(open);
     // An indented fence's lines lose up to its indent (CommonMark), as `marked` gives the web the code.
     const lead = new RegExp(`^ {0,${indent}}`);
-    out.push({ kind: "diagram", lang, source: lines.slice(open + 1, close).map((line) => line.replace(lead, "")).join("\n") });
+    const source = lines.slice(open + 1, close).map((line) => line.replace(lead, "")).join("\n");
+    // One longer than the core draws stays code and is never asked for, as on the web.
+    if (!diagramFits(source)) return;
+    drawn += 1;
+    markdown(open);
+    out.push({ kind: "diagram", lang, source });
     start = close + 1;
   };
   const definitions = []; // [line index, line]

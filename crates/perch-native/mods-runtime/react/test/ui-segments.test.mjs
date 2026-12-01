@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { marked } from "marked";
 import { uiSegments } from "../markdown.mjs";
-import { fenceClosed, fenceDisplayMath, isDiagramLang } from "../../../../../packages/web/src/views/nativeChat/displayMath.ts";
+import { diagramFits, fenceClosed, fenceDisplayMath, isDiagramLang } from "../../../../../packages/web/src/views/nativeChat/displayMath.ts";
 import { querySelectorAll } from "../selector.mjs";
 import { loadSidebar, stubHostModules, tree } from "./support.mjs";
 
@@ -307,8 +307,15 @@ const diagramsOf = (segments) => segments.filter((s) => s.kind === "diagram").ma
 const webDiagrams = (text) => marked.lexer(fenceDisplayMath(text))
   .filter((t) => t.type === "code" && fenceClosed(t.raw))
   .map((t) => [(t.lang ?? "").trim().split(/\s+/)[0], t.text])
-  .filter(([lang]) => isDiagramLang(lang))
+  .filter(([lang, source]) => isDiagramLang(lang) && diagramFits(source))
   .slice(0, 20);
+
+test("a diagram longer than the core draws stays in the Markdown as code, and does not count", () => {
+  const long = "```mermaid\nflowchart LR\n" + "  A --> B\n".repeat(2000) + "```";
+  assert.deepEqual(uiSegments(long, false, true).map((s) => s.kind), ["markdown"]);
+  assert.deepEqual(uiSegments(`${long}\n\n$$x$$`, false, true).map((s) => [s.kind, s.source]), [["markdown", undefined], ["diagram", "x"]]);
+  assert.deepEqual(webDiagrams(`${long}\n\n$$x$$`), [["math", "x"]]);
+});
 
 test("a Mermaid fence and display math are lifted only when the core draws them", () => {
   const text = `Intro.\n\n${mermaid}\n\nThe formula:\n$$\nx^2\n$$\nDone.`;
@@ -361,14 +368,14 @@ test("the native Markdown draws a diagram as a chat-diagram engine slot when the
   const { runtime } = await loadSidebar();
   const { createElement: h } = await import("react");
   const shown = new Map();
-  const diagrams = new Map();
+  // The engine reads a block from its key, `lang:source`.
+  const block = (key) => [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
   const released = [];
   let can = true;
   const perch = {
     isMac: true, render() {}, error: (e) => { throw e; },
     coreCan: (capability) => can && capability === "chat.diagrams.v1",
     markdown: { show: (key, text) => shown.set(key, text), release: (key) => shown.delete(key) },
-    diagrams: { show: (key, lang, source) => diagrams.set(key, [lang, source]) },
     engines: { release: (kind, key) => released.push([kind, key]) },
   };
   runtime.sdk.bindHost(perch);
@@ -379,7 +386,7 @@ test("the native Markdown draws a diagram as a chat-diagram engine slot when the
     const doc = handle.globals.document;
     const slots = [...doc.querySelectorAll('[data-perch-engine="chat-diagram"]')];
     keys = slots.map((s) => s.getAttribute("data-perch-key"));
-    assert.deepEqual(keys.map((k) => diagrams.get(k)), [["mermaid", "flowchart LR\n  A --> B"], ["math", "x^2"]]);
+    assert.deepEqual(keys.map(block), [["mermaid", "flowchart LR\n  A --> B"], ["math", "x^2"]]);
     assert.equal(new Set(keys).size, 2);
     assert.equal(slots[0].getAttribute("aria-label"), "flowchart LR\n  A --> B");
     assert.deepEqual([...shown.values()], ["Before.\n", "After."], "no slot for the blank line between them");
@@ -388,10 +395,9 @@ test("the native Markdown draws a diagram as a chat-diagram engine slot when the
   }
   assert.deepEqual(released.filter(([kind]) => kind === "chat-diagram").map(([, key]) => key).sort(), [...keys].sort());
   // Two formulas of the same length whose 32-bit FNV-1a hashes collide are two keys: the key is the source itself.
-  diagrams.clear();
   const pair = runtime.mount(perch, () => h(runtime.sdk.Markdown, { text: "$$x_{0316999075}$$\n\n$$x_{0884910328}$$" }), { container: { width: 700, height: 800 } });
   try {
-    const shownPair = [...pair.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]')].map((s) => diagrams.get(s.getAttribute("data-perch-key")));
+    const shownPair = [...pair.globals.document.querySelectorAll('[data-perch-engine="chat-diagram"]')].map((s) => block(s.getAttribute("data-perch-key")));
     assert.deepEqual(shownPair, [["math", "x_{0316999075}"], ["math", "x_{0884910328}"]]);
   } finally {
     pair.unmount();

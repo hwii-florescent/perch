@@ -16,6 +16,20 @@ export type DiagramLang = (typeof DIAGRAM_LANGS)[number];
 export const DIAGRAMS_CAPABILITY = "chat.diagrams.v1";
 /** The most blocks of one message drawn as pictures. */
 export const MAX_DIAGRAMS = 20;
+/** The longest source the core draws, in UTF-8 bytes (perch-core `diagrams::MAX_SOURCE_BYTES`): a longer block stays
+ * code on every client and is never asked for (its request line could not carry it either). */
+export const MAX_DIAGRAM_SOURCE_BYTES = 16 * 1024;
+
+/** Whether `source` is short enough for the core to draw: at most `MAX_DIAGRAM_SOURCE_BYTES` in UTF-8. */
+export function diagramFits(source: string): boolean {
+  if (source.length * 3 <= MAX_DIAGRAM_SOURCE_BYTES) return true;
+  let bytes = 0;
+  for (const ch of source) {
+    const c = ch.codePointAt(0) ?? 0;
+    bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return bytes <= MAX_DIAGRAM_SOURCE_BYTES;
+}
 
 export const isDiagramLang = (lang: string): lang is DiagramLang => (DIAGRAM_LANGS as readonly string[]).includes(lang);
 
@@ -37,6 +51,35 @@ const closes = (fence: { char: string; length: number }, line: { char: string; l
   line.char === fence.char && line.length >= fence.length && !line.info.trim();
 /** Whether `line`, a fence line, opens one: a backtick fence's info string has no backtick. */
 const opens = (line: { char: string; info: string }) => !(line.char === "`" && line.info.includes("`"));
+/** The block tags that open a raw HTML block ending at a blank line (CommonMark type 6). */
+const HTML_BLOCK_TAGS =
+  "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|" +
+  "fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|" +
+  "menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|" +
+  "track|ul";
+/** How each kind of raw HTML block (CommonMark types 1 to 6) opens, and the text on a line that ends it ("": a blank
+ * line). */
+const HTML_BLOCKS: Array<[RegExp, RegExp | ""]> = [
+  [/^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^ {0,3}<!--/, /-->/],
+  [/^ {0,3}<\?/, /\?>/],
+  [/^ {0,3}<![A-Za-z]/, />/],
+  [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
+  [new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_TAGS})(?=[\\s/>]|$)`, "i"), ""],
+];
+/** A complete open or closing tag alone on its line (type 7), which opens a block ending at a blank line, but cannot
+ * interrupt a paragraph. ponytail: its attributes are matched loosely, not by CommonMark's grammar. */
+const HTML_TAG = /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>\s*$/;
+/** The raw HTML block `line` opens (`afterBlank`: no paragraph line comes before it), if any: what ends it and the
+ * rest of `line` after its opening, which may end it already. ponytail: top-level blocks only. */
+function htmlOpens(line: string, afterBlank: boolean): { end: RegExp | ""; rest: string } | null {
+  if (!/^ {0,3}</.test(line)) return null;
+  for (const [open, end] of HTML_BLOCKS) {
+    const m = open.exec(line);
+    if (m) return { end, rest: line.slice(m[0].length) };
+  }
+  return afterBlank && HTML_TAG.test(line) ? { end: "", rest: "" } : null;
+}
 /** Whether `line`, trailing spaces aside, ends with `$$` (no regex: a long unclosed line costs one pass). */
 const endsWithDollars = (line: string) => line.trimEnd().endsWith("$$");
 
@@ -54,6 +97,8 @@ export function fenceDisplayMath(text: string): string {
   const out: string[] = [];
   // The open fence, and how far its list item's text is indented (0 at the top level).
   let fence: { char: string; length: number; within: number } | null = null;
+  // The open raw HTML block: what ends it ("": a blank line). Its lines are left as written, as `marked` reads them.
+  let html: RegExp | "" | null = null;
   let changed = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
@@ -65,11 +110,22 @@ export function fenceDisplayMath(text: string): string {
       out.push(line);
       continue;
     }
+    if (html !== null) {
+      if (html === "" ? !line.trim() : html.test(line)) html = null;
+      out.push(line);
+      continue;
+    }
     // ponytail: one list level; a fence opened on a nested item's line, or in a quote, is not seen.
     const item = ITEM.exec(line);
     const m = fenceOf(line) ?? (item ? fenceOf(line.slice(item[0].length), 0) : null);
     if (m && opens(m)) {
       fence = { ...m, within: item ? item[0].length : 0 };
+      out.push(line);
+      continue;
+    }
+    const opened = htmlOpens(line, !(lines[i - 1] ?? "").trim());
+    if (opened) {
+      html = opened.end === "" || !opened.end.test(opened.rest) ? opened.end : null;
       out.push(line);
       continue;
     }
