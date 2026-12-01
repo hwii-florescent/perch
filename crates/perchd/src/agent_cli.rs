@@ -503,7 +503,7 @@ fn spawn(args: &[String]) -> Result<(), String> {
 }
 
 /// What came of the Project's setup command in a `--worktree` checkout, as one line; none when the core
-/// ran no setup step (no checkout, or an older core).
+/// ran no setup step (no checkout, a Project that does not let agents' checkouts run one, or an older core).
 fn setup_line(answer: &Value) -> Option<String> {
     let setup = answer.get("setup")?;
     let reason = setup["reason"].as_str().unwrap_or_default();

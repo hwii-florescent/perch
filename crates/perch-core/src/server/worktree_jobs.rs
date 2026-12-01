@@ -289,15 +289,22 @@ fn spawn_run(app: AppState, job_id: String, plan: Option<CreatePlan>) {
         match workspace::register_created(&app, &plan.primary, &plan.target, parent.as_deref())
             .await
         {
-            Ok(workspace) => match workspace::person_setup(&app, &workspace, run_setup).await {
-                // Done, not retried: the row says what came of the setup until it is dismissed.
-                Some(setup) => update(&app, &job_id, |entry| {
-                    entry.job.status = "done".to_string();
-                    entry.job.phase = "Created".to_string();
-                    entry.job.setup = Some(setup);
-                }),
-                None => remove(&app, &job_id),
-            },
+            Ok(workspace) => {
+                if run_setup.is_some() {
+                    update(&app, &job_id, |entry| {
+                        entry.job.phase = "Starting setup".to_string();
+                    });
+                }
+                match workspace::person_setup(&app, &workspace, run_setup).await {
+                    // Done, not retried: the row says what came of the setup until it is dismissed.
+                    Some(setup) => update(&app, &job_id, |entry| {
+                        entry.job.status = "done".to_string();
+                        entry.job.phase = "Created".to_string();
+                        entry.job.setup = Some(setup);
+                    }),
+                    None => remove(&app, &job_id),
+                }
+            }
             // The checkout is kept: a retry reuses it (`CreatePlan::reuse`).
             Err(error) => fail(error.to_string()),
         }

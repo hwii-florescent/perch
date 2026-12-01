@@ -64,7 +64,8 @@ it("create sends the shown setup command while ticked, reports its terminal, and
   await act(async () => { type(get<HTMLInputElement>("worktree-branch-input")!, "feat/x"); });
   expect(get("worktree-setup-folder")!.textContent).toBe("on this computer, in /wt/feat-x");
   await click("worktree-create-submit");
-  expect(actions.create.mock.calls[0]![0]).toMatchObject({ runSetup: "pnpm i", setupFolder: "/wt/feat-x" });
+  // Ticked, the checkout goes to the folder shown: the server never picks another one for it.
+  expect(actions.create.mock.calls[0]![0]).toMatchObject({ runSetup: "pnpm i", setupFolder: "/wt/feat-x", path: "/wt/feat-x" });
   expect(get("worktree-setup-result")!.textContent).toContain("Setup started in a new terminal.");
   await click("worktree-setup-open");
   expect(actions.openSession).toHaveBeenCalledWith("run-1");
@@ -110,6 +111,17 @@ it("a skipped setup says why, and the Setup command view saves the trimmed comma
   await act(async () => { type(get<HTMLInputElement>("worktree-setup-input")!, "  "); });
   await click("worktree-setup-save");
   expect(actions.saveSetup).toHaveBeenLastCalledWith(null, false);
+});
+
+it("with no folder to show, a ticked create creates nothing and says why", async () => {
+  const actions = await render({ worktrees: { worktrees: [], defaultRoot: "" } });
+  await create("b");
+  expect(actions.create).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("so the form can show where setup runs");
+  // Unticked, it creates as before.
+  await act(async () => { get<HTMLInputElement>("worktree-run-setup")!.click(); });
+  await click("worktree-create-submit");
+  expect(actions.create.mock.calls[0]![0]).not.toHaveProperty("runSetup");
 });
 
 it("without the core's support there is no setup checkbox, no Setup command item and no runSetup", async () => {

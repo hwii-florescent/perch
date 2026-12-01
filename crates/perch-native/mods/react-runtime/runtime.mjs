@@ -17234,7 +17234,7 @@ function i2({ hostId: n, path: a, className: r, worktrees: i, request: s, parent
         j && X.push({ id: K.id, name: K.name, path: K.path }), W(K.children, !0);
     };
     return W(B?.workspaces, !1), X;
-  }, [c, g, n, a]), T = n === "local" && v("worktree.job"), z = d.setupSupported ?? (n === "local" && v("project.setup.v1")), C = Lt((B) => B.worktreeSetup?.(n, a) ?? null), G = d.setup !== void 0 ? d.setup : C, S = d.deleteSupported ?? v("worktree.delete"), Q = d.startFromSupported ?? v("worktree.startFrom"), Y = Lt((B) => B.emptyWorkspaceAgent?.() ?? void 0), J = f ?? Y ?? void 0, I = Lt((B) => B.worktreeMenuRequest?.() ?? null), w = I?.projectKey === y ? I.nonce : null, h = D.useMemo(() => s ?? (w == null ? null : I), [s, w]), [x, N] = D.useState(h);
+  }, [c, g, n, a]), T = n === "local" && v("worktree.job"), z = d.setupSupported ?? (n === "local" && v("project.setup.v1") && !!g?.projects?.some((B) => B.hostId === n && B.repoPath === a)), C = Lt((B) => B.worktreeSetup?.(n, a) ?? null), G = d.setup !== void 0 ? d.setup : C, S = d.deleteSupported ?? v("worktree.delete"), Q = d.startFromSupported ?? v("worktree.startFrom"), Y = Lt((B) => B.emptyWorkspaceAgent?.() ?? void 0), J = f ?? Y ?? void 0, I = Lt((B) => B.worktreeMenuRequest?.() ?? null), w = I?.projectKey === y ? I.nonce : null, h = D.useMemo(() => s ?? (w == null ? null : I), [s, w]), [x, N] = D.useState(h);
   gt(() => {
     h && N(h);
   }, [h]);

@@ -272,7 +272,8 @@ Terminal-specific contracts:
   named by the workspace and the checkout folder's device and inode, so a retried create or spawn finds it and runs
   nothing, and the setting is read, checked and claimed in one hold of the foundation lock. For a person's create it
   runs only when the form sent `runSetup` equal to the saved command and `setupFolder` naming the checkout's folder
-  (the form showed it ticked, with the computer and the folder); for an agent's checkout only when `forAgents` is on
+  (the form showed it ticked, with the computer and the folder, and sends that folder as the create's `path`, so the
+  server never moves the checkout elsewhere); for an agent's checkout only when `forAgents` is on
   (off by default); never on a remote workspace. Its outcome (`started`, `skipped` or `unknown`, with the terminal or the reason) is
   `worktree.done.setup`, a `done` background job's `setup` and the spawn answer's `setup`. A sub-session starts at
   once: its setup is admitted first (its first message names the command), the child is launched, and only then does

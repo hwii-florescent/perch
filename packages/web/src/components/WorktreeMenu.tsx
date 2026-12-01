@@ -70,9 +70,10 @@ export function WorktreeMenu({ hostId, cwd, projectKey, className }: WorktreeMen
     return project ? workspaces.filter((w) => w.projectId === project.id && w.parentWorkspaceId && w.state !== "archived" && !w.hidden).map((w) => ({ id: w.id, name: w.name, path: w.path })) : [];
   }, [hostCaps, projects, workspaces, hostId, cwd]);
   const deleteSupported = hostCaps?.includes("worktree.delete") === true;
-  // A setup command is this computer's: set in its core's project settings, run in its own Run terminal.
-  const setupSupported = hostId === "local" && hostCaps?.includes("project.setup.v1") === true;
   const project = projects.find((p) => p.hostId === hostId && p.repoPath === cwd);
+  // A setup command is this computer's: set in its core's project settings, run in its own Run terminal. It belongs
+  // to a Project: a plain folder's menu offers none.
+  const setupSupported = hostId === "local" && hostCaps?.includes("project.setup.v1") === true && !!project;
   const setup = useMemo(() => savedSetup(project?.settings), [project?.settings]);
   const projectId = project?.id;
   const actions = useMemo(() => {

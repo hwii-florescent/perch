@@ -283,13 +283,14 @@ fn route_worktree_request(
     true
 }
 
-/// A worktree request as a remote host is asked it: without `hostId`, and without `runSetup`, as a setup
-/// command runs only on this computer.
+/// A worktree request as a remote host is asked it: without `hostId`, and without `runSetup` or `setupFolder`, as
+/// a setup command runs only on this computer.
 fn for_remote(raw_text: &str) -> String {
     match serde_json::from_str::<serde_json::Value>(raw_text) {
         Ok(serde_json::Value::Object(mut map)) => {
             map.remove("hostId");
             map.remove("runSetup");
+            map.remove("setupFolder");
             serde_json::to_string(&map).unwrap_or_else(|_| raw_text.to_string())
         }
         _ => raw_text.to_string(),
@@ -2073,7 +2074,7 @@ mod worktree_setup_tests {
         );
         // A remote host is never asked to run one: the relayed request has no `runSetup`.
         let relayed: serde_json::Value = serde_json::from_str(&super::for_remote(
-            r#"{"type":"worktree.create","hostId":"box","repoPath":"/r","branch":"b","newBranch":true,"runSetup":"make"}"#,
+            r#"{"type":"worktree.create","hostId":"box","repoPath":"/r","branch":"b","newBranch":true,"runSetup":"make","setupFolder":"/r/b"}"#,
         ))
         .unwrap();
         assert_eq!(

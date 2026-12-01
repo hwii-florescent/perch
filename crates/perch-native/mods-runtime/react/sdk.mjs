@@ -336,7 +336,9 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
   // progress is the sidebar's job row.
   const background = hostId === "local" && can("worktree.job");
   // The project's setup command is this computer's (its core's project settings, its own Run terminal).
-  const setupSupported = rest.setupSupported ?? (hostId === "local" && can("project.setup.v1"));
+  // A setup command belongs to a Project: a plain folder's menu offers none.
+  const setupSupported = rest.setupSupported
+    ?? (hostId === "local" && can("project.setup.v1") && !!navigation?.projects?.some((p) => p.hostId === hostId && p.repoPath === cwd));
   const savedSetup = useHostSnapshot((perch) => perch.worktreeSetup?.(hostId, cwd) ?? null);
   const setup = rest.setup !== undefined ? rest.setup : savedSetup;
   const deleteSupported = rest.deleteSupported ?? can("worktree.delete");

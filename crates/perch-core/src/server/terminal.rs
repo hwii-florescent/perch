@@ -1325,7 +1325,9 @@ pub(super) fn admit_worktree_setup(
                 anyhow::bail!("The setup command changed after the form opened")
             }
             SetupApproval::Person { folder: shown, .. }
-                if std::fs::canonicalize(shown).ok().as_deref()
+                if std::fs::canonicalize(crate::worktree::expand_tilde(shown))
+                    .ok()
+                    .as_deref()
                     != Some(std::path::Path::new(&checkout.path)) =>
             {
                 anyhow::bail!(
