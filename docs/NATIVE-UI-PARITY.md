@@ -105,7 +105,7 @@ Known flakes, not regressions: OMP and Codex bridges sometimes fail to connect a
 | Find (with match navigation) and message rail | `NativeChatFindBar.tsx`, `NativeChatMessageRail.tsx` | ✅ basic; the core decides what matches (`agent.ui.find`, looks inside runs) |
 | Font size / appearance settings | `use-native-chat-font-size.ts`, `native-chat-appearance*.ts` | 🟡 per-device Chat text size (Settings > Appearance, `chatFont.ts`); Orca's per-appearance options not ported |
 | Empty state, loading cue, session gate, retained transcript while reconnecting | `NativeChatEmptyState.tsx`, `NativeChatSessionGate.tsx`, `use-native-chat-retained-session.ts` | 🟡 |
-| Inline visuals | none in Orca's current source (`564f1352`) | Perch's own: a fenced `perch-ui` block (callout, stats, table, steps, bars; JSON, text only, invalid shows as code) drawn by `UiBlocksView.tsx`, parsed in `uiBlocks.ts`, taught to agents in `perch guide` ("Showing results"). Terminal view shows the raw block |
+| Inline visuals | HTML visuals at `c65c4996` (`src/shared/native-chat/visuals/`) | 🟡 Perch's own: a fenced `perch-ui` block (callout, stats, table, steps, bars; JSON, text only, invalid shows as code), parsed in `uiBlocks.ts` and drawn by `UiBlocksView.tsx` on the web and natively: the native `Markdown` lifts each block with `uiSegments` (`mods-runtime/react/markdown.mjs`; while a message streams, only once its fence closes). A block draws up to 400 elements and says how many items it leaves out. Natively a text selection cannot cross a block: the Markdown before and after it are separate engine slots. Taught to agents in `perch guide` ("Showing results"). Terminal view shows the raw block. No HTML visuals |
 
 ## Composer
 
