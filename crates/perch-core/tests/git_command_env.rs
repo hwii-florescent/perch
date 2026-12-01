@@ -39,9 +39,8 @@ fn state(repo: &Path) -> Vec<Option<String>> {
 #[test]
 fn a_scratch_repository_leaves_the_inherited_one_alone() {
     let root = std::env::temp_dir().join(format!("perch-git-env-{}", std::process::id()));
-    let (outer, scratch) = (root.join("outer"), root.join("scratch"));
+    let outer = root.join("outer");
     std::fs::create_dir_all(&outer).unwrap();
-    std::fs::create_dir_all(&scratch).unwrap();
     std::fs::write(outer.join("outer.txt"), "outer\n").unwrap();
     for args in [
         &["init", "-q", "-b", "main"][..],
@@ -52,28 +51,39 @@ fn a_scratch_repository_leaves_the_inherited_one_alone() {
     }
     let before = state(&outer);
 
-    // As a bisect step sees GIT_DIR, and a pre-commit hook GIT_INDEX_FILE too.
-    std::env::set_var("GIT_DIR", outer.join(".git"));
-    std::env::set_var("GIT_INDEX_FILE", outer.join(".git/index"));
-    std::fs::write(scratch.join("a.txt"), "a\n").unwrap();
-    let failed: Vec<String> = [
-        &["init", "-q", "-b", "main"][..],
-        &["add", "a.txt"],
-        &["commit", "-q", "-m", "first"],
-    ]
-    .into_iter()
-    .filter_map(|args| git(&scratch, args))
-    .collect();
+    // Each alone, so leaving any one of them in fails: a bisect step sees GIT_DIR, a pre-commit hook
+    // GIT_INDEX_FILE too, and a hook in a linked worktree GIT_WORK_TREE. GIT_COMMON_DIR is dropped as well but not
+    // tried here: git reads it only beside GIT_DIR, and kept alone it leaves the scratch repository its own.
+    let git_dir = outer.join(".git");
+    for (name, value) in [
+        ("GIT_DIR", git_dir.clone()),
+        ("GIT_WORK_TREE", outer.clone()),
+        ("GIT_INDEX_FILE", git_dir.join("index")),
+    ] {
+        let scratch = root.join(name);
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::write(scratch.join("a.txt"), "a\n").unwrap();
+        std::env::set_var(name, &value);
+        let failed: Vec<String> = [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "a.txt"],
+            &["commit", "-q", "-m", "first"],
+        ]
+        .into_iter()
+        .filter_map(|args| git(&scratch, args))
+        .collect();
+        std::env::remove_var(name);
 
-    assert_eq!(
-        state(&outer),
-        before,
-        "the inherited repository is unchanged"
-    );
-    assert_eq!(failed, Vec::<String>::new());
-    assert!(
-        scratch.join(".git/refs/heads/main").exists(),
-        "the scratch repository has its own commit"
-    );
+        assert_eq!(
+            state(&outer),
+            before,
+            "{name}: the inherited repository is unchanged"
+        );
+        assert_eq!(failed, Vec::<String>::new(), "{name}");
+        assert!(
+            scratch.join(".git/refs/heads/main").exists(),
+            "{name}: the scratch repository has its own commit"
+        );
+    }
     std::fs::remove_dir_all(root).unwrap();
 }

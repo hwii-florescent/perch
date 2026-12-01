@@ -195,7 +195,7 @@ fn is_not_working_tree_error(message: &str) -> bool {
 /// decides to prompt gets EOF instead of hanging (perch's counterpart to
 /// herdr's `noninteractive_process::command`).
 async fn run_git(args: &[&str], timeout: Duration) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::from(crate::source_control::git_command());
     // As `GitService`: a repository's own `core.fsmonitor` must not run because Perch listed its
     // worktrees, and a status refresh must not write the index (that runs `post-index-change`).
     cmd.args(["-c", "core.fsmonitor=false"])
@@ -1233,7 +1233,7 @@ fn copy_tree(from: &Path, to: &Path, stop: &std::sync::atomic::AtomicBool) -> st
 /// Append `/<path>` for each link to `<common-dir>/info/exclude` unless an
 /// identical line is already there.
 fn exclude_links(primary: &str, links: &[String]) -> Result<(), String> {
-    let out = std::process::Command::new("git")
+    let out = crate::source_control::git_command()
         .args([
             "-C",
             primary,

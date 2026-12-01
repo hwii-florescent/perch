@@ -16,6 +16,9 @@ fs.mkdirSync(remote, { recursive: true });
 // Workers keep the real HOME (browsers, npx); only cores get the fixture home.
 const { HOME: _fixtureHome, ...hubEnv } = fixtureRuntimeEnv(hub);
 Object.assign(process.env, hubEnv);
+// A run started from a git hook or `git bisect run` inherits GIT_DIR and its siblings, which would point every
+// fixture's git, and every core's, at that repository instead of the fixture.
+for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete process.env[name];
 // Every core this config starts (including spec-owned spawns) inherits Haiku.
 process.env.ANTHROPIC_MODEL = CHEAP_CLAUDE_MODEL;
 

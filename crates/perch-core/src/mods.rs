@@ -1070,7 +1070,7 @@ fn install_from_url(
     let repo = url.trim_start_matches("https://");
     let work = std::env::temp_dir().join(format!("perch-install-{}", uuid::Uuid::new_v4()));
     let result = (|| {
-        let mut clone = std::process::Command::new("git");
+        let mut clone = crate::source_control::git_command();
         clone.args(["clone", "--depth", "1", "--quiet"]);
         if let Some(branch) = branch {
             clone.args(["--branch", branch]);
@@ -1085,7 +1085,7 @@ fn install_from_url(
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
-        let commit = std::process::Command::new("git")
+        let commit = crate::source_control::git_command()
             .arg("-C")
             .arg(&work)
             .args(["rev-parse", "HEAD"])
