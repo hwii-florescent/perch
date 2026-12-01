@@ -1,6 +1,6 @@
 # Phase 4: diagrams and math (spike first)
 
-Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3), 2026-11-30. The build's six round-3 findings were fixed in 33adb76b and 4d2cd644 and not reviewed again (the gate allows three rounds); the spike's own review is in `review-261130-visuals-p4-round-{1,2,3}.md`.
+Status: done, reviewed by Claude code-review skill at high effort, the fallback while pi was out of usage (REQUEST_CHANGES, round 5), 2026-11-30. Rounds 1 to 3 were pi, round 4 the lead; the lead's six round-4 findings were fixed (1d47abce to 2db26824), and round 5's findings are open (`review-261201-visuals-p4-build-round-5.md`). The spike's own review is in `review-261130-visuals-p4-round-{1,2,3}.md`.
 
 Agents write Mermaid and TeX in replies. Drawing them needs a layout engine and a typesetter, and neither exists in
 GPUI. The web could add libraries (T3: `pele` and KaTeX in `apps/web/src/components/chat/MermaidDiagram.tsx`; Orca:
