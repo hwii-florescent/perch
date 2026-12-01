@@ -390,7 +390,9 @@
   if (request.verb === "box") {
     const viewport = [innerWidth, innerHeight];
     let area = [0, 0, innerWidth, innerHeight];
-    if (request.element) {
+    // `area`: a window counting again over the box it pictured.
+    if (Array.isArray(request.area)) area = request.area.slice(0, 4).map(Number);
+    else if (request.element) {
       const found = lookup(String(request.element));
       if (found.error) return fail(found.error);
       area = box(found.node);

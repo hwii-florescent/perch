@@ -417,6 +417,17 @@ fn element_rect(answer: &Value, zoom: f64) -> Result<CgRect, String> {
     })
 }
 
+/// The page script that counts again what `made` shows: over a picture's own box (its element may have moved or grown
+/// since), else `script` as it was (a PDF's whole page).
+fn recount_script(script: &str, made: &Value) -> String {
+    if made["box"].is_array() {
+        let call = json!({ "verb": "box", "area": made["box"] });
+        format!("{}({call})", perch_core::browser_agent::PAGE_SCRIPT)
+    } else {
+        script.to_string()
+    }
+}
+
 /// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames and
 /// secret fields it was made with, over the same element box (a picture's; a moved one was counted elsewhere than
 /// pictured); `page_changed` otherwise.
@@ -526,6 +537,7 @@ impl WryPage {
         let (web, world, script) = (self.web.clone(), self.world(), script.to_string());
         Box::new(move |made| match made {
             Ok(made) => {
+                let script = recount_script(&script, &made);
                 let again: Done = Box::new(move |again| done(counted_alike(made, again)));
                 // SAFETY: WebKit answers on the main thread; the view is retained.
                 unsafe {
@@ -798,7 +810,14 @@ mod tests {
             "an element that moved was counted elsewhere than pictured"
         );
         let still = Ok(json!({ "ok": true, "foreign": 0, "secrets": 0, "box": [0, 40, 100, 20] }));
-        assert_eq!(counted_alike(pictured.clone(), still), Ok(pictured));
+        assert_eq!(counted_alike(pictured.clone(), still), Ok(pictured.clone()));
+        // The second count of a picture is over the box it was taken of, not the element's box now.
+        let script = recount_script("whole page", &pictured);
+        assert!(script.starts_with(perch_core::browser_agent::PAGE_SCRIPT));
+        let call = &script[perch_core::browser_agent::PAGE_SCRIPT.len()..];
+        let call: Value = serde_json::from_str(&call[1..call.len() - 1]).unwrap();
+        assert_eq!(call, json!({ "verb": "box", "area": [0, 40, 100, 20] }));
+        assert_eq!(recount_script("whole page", &made), "whole page");
         let gone = Ok(json!({ "ok": false, "error": "stale_ref" }));
         assert_eq!(
             counted_alike(made.clone(), gone).unwrap_err(),

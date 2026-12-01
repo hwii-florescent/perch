@@ -86,6 +86,6 @@ person can open Safari's Web Inspector on a page.
   `network` and `pdf` go only to a window whose `browser.pages` names `browser.capture.v1`. The rings count UTF-8
   bytes. The hook tells an Error by `Error.isError` and reads only its own name and message, so logging a Proxy
   runs none of its traps (a WebKit without `Error.isError` names an Error `[object]`); a DOMException is named through its own
-  interface getters. A picture's second count must also find the element box it used. The probe checks each.
+  interface getters. A picture is counted again over the box it was taken of. The probe checks each.
   - The memory probe was not run on this branch (`scripts/measure-native-memory.sh --build --apps native --states
     a,g,h`): it opens real windows.

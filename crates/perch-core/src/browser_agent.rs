@@ -391,21 +391,36 @@ pub fn redact_url(url: &str) -> String {
     out.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// `key=value` pairs with the value of every secret key replaced by `REDACTED`. A pair ends at `&`, and at `?` or
-/// `#` too, so an address inside a value (`next=/cb?code=…`) or a hash route (`#/cb?code=…`) loses its secrets.
+/// `key=value` pairs with the value of every secret key replaced by `REDACTED`, up to the next `&` (a value may hold
+/// `?` or `#`). Another pair ends at `?` and `#` too, so an address inside a value (`next=/cb?code=…`) or a hash
+/// route (`#/cb?code=…`) loses its secrets. A key after an HTML-escaped `&amp;` is read without its `amp;`.
 fn redact_pairs(pairs: &str) -> String {
-    pairs
-        .split_inclusive(['&', '?', '#'])
-        .map(|piece| {
-            let pair = piece.trim_end_matches(['&', '?', '#']);
-            match pair.split_once('=') {
-                Some((key, _)) if secret_key(key) => {
-                    format!("{key}=REDACTED{}", &piece[pair.len()..])
-                }
-                _ => piece.to_string(),
+    let mut out = String::with_capacity(pairs.len());
+    let mut hiding = false;
+    for piece in pairs.split_inclusive(['&', '?', '#']) {
+        let pair = piece.trim_end_matches(['&', '?', '#']);
+        let end = &piece[pair.len()..];
+        if hiding {
+            // The rest of a secret value.
+            hiding = end != "&";
+            if !hiding {
+                out.push('&');
             }
-        })
-        .collect()
+            continue;
+        }
+        match pair.split_once('=') {
+            Some((key, _)) if secret_key(key.strip_prefix("amp;").unwrap_or(key)) => {
+                out += key;
+                out += "=REDACTED";
+                hiding = !end.is_empty() && end != "&";
+                if !hiding {
+                    out += end;
+                }
+            }
+            _ => out += piece,
+        }
+    }
+    out
 }
 
 /// Where an address in text ends.
@@ -442,7 +457,9 @@ pub fn redact_urls_in(text: &str) -> String {
         text.split_inclusive(ends_address)
             .map(|piece| {
                 let word = piece.trim_end_matches(ends_address);
-                redact_relative(word) + &piece[word.len()..]
+                // Punctuation after it (`(see /cb?code=…).`) is the sentence's.
+                let bare = word.trim_end_matches([',', '.', ';', ':', '!', ')', ']', '}']);
+                redact_relative(bare) + &piece[bare.len()..]
             })
             .collect()
     };
@@ -1051,8 +1068,8 @@ mod tests {
                 r#"{"url":"/api?token=REDACTED"} ./x?sid=REDACTED ../y ?state=REDACTED //cdn.test/f?sig=REDACTED"#,
             ),
             (
-                "back to callback?code=abc, hash #access_token=t0k&expires_in=60",
-                "back to callback?code=REDACTED hash #access_token=REDACTED&expires_in=60",
+                "back to callback?code=abc, hash #access_token=t0k&expires_in=60 (see /cb?code=abc).",
+                "back to callback?code=REDACTED, hash #access_token=REDACTED&expires_in=60 (see /cb?code=REDACTED).",
             ),
             (
                 "at http://localhost:3000/a?token=x then /b?token=y",
@@ -1066,6 +1083,11 @@ mod tests {
             (
                 "/login?next=/cb?code=abc http://localhost:3000/login?next=/cb?code=abc",
                 "/login?next=/cb?code=REDACTED http://localhost:3000/login?next=/cb?code=REDACTED",
+            ),
+            // A secret value holding ? or # is redacted whole; a key after an escaped &amp; is still read.
+            (
+                "http://localhost:3000/cb?token=ab?cd&x=1 /cb?sig=abc?x=part2 /cb?a=1&amp;token=s3cret",
+                "http://localhost:3000/cb?token=REDACTED&x=1 /cb?sig=REDACTED /cb?a=1&amp;token=REDACTED",
             ),
             // Words that only look like one keep their text.
             (
