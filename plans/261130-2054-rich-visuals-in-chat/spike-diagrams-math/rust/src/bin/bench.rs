@@ -4,7 +4,9 @@
 //! the bytes allocated at peak and kept for ten diagrams (a counting allocator), the SVG size,
 //! whether usvg 0.46 (the native client's SVG engine) parses it with the system fonts, and what a
 //! scan for script, links, foreign objects and external references finds. It writes each SVG and
-//! a PNG drawn by resvg to <out>/<renderer>/ so a person can look at them.
+//! a PNG drawn by resvg to <out>/<renderer>/ so a person can look at them. Image references are
+//! refused when drawing. The SVGs it writes are raw renderer output from hostile input: open them
+//! only as pictures (an `<img>`), never as documents in a browser.
 //!
 //! Usage: cargo run --release --bin bench -- <corpus dir> <out dir>
 
@@ -14,6 +16,8 @@ use std::time::Instant;
 
 #[path = "../count.rs"]
 mod count;
+#[path = "../refuse_images.rs"]
+mod refuse_images;
 
 type Render = Box<dyn Fn(&str) -> Result<String, String>>;
 
@@ -120,6 +124,7 @@ impl Painter {
     fn new() -> Self {
         let mut options = usvg::Options::default();
         options.fontdb_mut().load_system_fonts();
+        refuse_images::refuse_images(&mut options);
         Painter { options }
     }
 

@@ -18,7 +18,7 @@ and `perch show` it (phase 2), and to write math as plain text or a picture.
 3. Write the result into this plan folder with a recommendation.
 
 **Result (2026-11-30):** native can draw both with no web view. Recommendation: build, with merman (Mermaid) and
-latex-rust (TeX) in perch-core and usvg rewriting their SVG to paths only; the owner decides on about +16 MB on
+latex-rust (TeX) in perch-core and usvg rewriting their SVG to paths only; the owner decides on about +19 MB on
 perch-core first. Numbers, pictures and the alternative (pele in both clients): [phase-04-spike-findings.md](phase-04-spike-findings.md).
 
 ## If the spike says build

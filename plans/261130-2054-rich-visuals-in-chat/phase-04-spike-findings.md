@@ -9,9 +9,9 @@ binary size, fidelity and where the work runs.
 **Recommendation: build, with the converter in perch-core.** merman lays out Mermaid, latex-rust typesets
 `$$...$$`, and usvg rewrites both into path-only SVG. The core serves the same picture to native, the web, the
 phone and remote viewers, and no client needs a font, a script engine or a sanitizer for it. The cost is binary
-size: about +16 MB on perch-core for the common diagram types (perch-core is 30 MB today; the installed app is
-103 MB). If the owner rejects that cost, the fallback is pele in both clients (+0.7 MB of JavaScript), with the
-trade-offs below. Phase 4's build still needs the owner's yes.
+size: about +19 MB on perch-core for the common diagram types plus TeX, measured as one build against a baseline
+(perch-core is 30 MB today; the installed app is 103 MB). If the owner rejects that cost, the fallback is pele in
+both clients (+0.7 MB of JavaScript), with the trade-offs below. Phase 4's build still needs the owner's yes.
 
 Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagrams-math/).
 
@@ -28,7 +28,8 @@ Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagr
     - An `init` directive with `securityLevel: loose` and `themeCSS` that imports remote CSS.
     - TeX with `\href{javascript:...}`, `\url`, `\htmlClass`, `\includegraphics`, a self-expanding
       `\def` and a 100,000 em `\rule`.
-- **Speed:** the first call, then the median of warm calls per file: 15 runs in Rust, 5 in QuickJS, 10 in Node.
+- **Speed:** the first call, then the median of warm calls per file: 15 runs in Rust, 6 in QuickJS (with the slowest
+  call too), 10 in Node.
   Release builds on this Mac (Apple silicon). Other sub-sessions were compiling at the same time, so treat the
   figures as indicative; repeat runs moved by up to 3x on the slowest file.
 - **Memory for ten diagrams:**
@@ -36,12 +37,16 @@ Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagr
   - QuickJS: the runtime's `malloc_size` after a full collection, with the bundle loaded, and again with ten SVGs
     kept.
 - **Drawability:** each SVG parsed by usvg 0.46 (the native client's engine, from perch's `Cargo.lock`) with the
-  system fonts, drawn to PNG by resvg, and looked at.
+  system fonts and every image reference refused, drawn to PNG by resvg, and looked at.
 - **Safety:** each SVG scanned for script, event handlers, `<a>`, `href` or `url()` pointing outside the picture,
   `<foreignObject>`, `<image>` and `@import`.
 - **QuickJS:** runs use quickjs-jit at gpui-shell's pinned revision (`96593cd`) with a plain `Runtime`. The mod
   engine also runs that build as the interpreter, without the JIT
   (`vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs`, "HERDR: the plain interpreter").
+  - Each call runs under the engine's deadlines (5 s to load, 500 ms for a task), enforced by an interrupt handler
+    that the harness first proves stops an endless loop.
+  - Calls over a render's 50 ms are counted.
+  - A MathJax error picture (`merror`) counts as a failure, not a success.
 
 ## Mermaid renderers
 
@@ -49,7 +54,7 @@ Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagr
 | --- | --- | --- | --- | --- | --- | --- |
 | **merman 0.11** (Rust; [Zed's Mermaid backend](https://github.com/zed-industries/zed/pull/57644), per its README) | MIT or Apache-2.0 | 34 diagram features; 10/10 | 0.2–6.5 (first 12) | peak 1.0 MiB, 0.5 MiB kept, 503 KiB SVG | Yes, but labels are clipped with the default font (see below) | Refuses unquoted HTML labels. Strips the tags from quoted ones, keeping bold and italic. Drops `javascript:` links. Keeps a `click` to an `https` URL as `<a href>`. |
 | merman + pinned font + usvg rewrite (the proposed pipeline) | as above | 10/10 | 0.8–8.4, rewrite included (first 12) | peak 2.4 MiB, 1.9 MiB kept, 1.3 MiB SVG | Yes, with no fonts at all | Nothing left: no link, script or reference. |
-| **pele 1.13** (JS, T3's choice) in QuickJS | MIT | every Mermaid 12.1 type; 10/10 | 0.2–3.3 (first 2.3; load 52 ms) | heap 3.9 MiB loaded, +0.06 MiB for ten | After its CSS variables are replaced | Refuses unquoted HTML and `style ... url()`. Output has no link, handler or reference. |
+| **pele 1.13** (JS, T3's choice) in QuickJS | MIT | every Mermaid 12.1 type; 10/10 | 0.2–3.0, slowest call 3.1 (load 49 ms); none over 50 ms, none interrupted at 500 ms | heap 3.9 MiB loaded, +0.06 MiB for ten | After its CSS variables are replaced | Refuses unquoted HTML and `style ... url()`. Output has no link, handler or reference. |
 | pele in Node (V8), for scale | | 10/10 | 0.06–1.1 | | | |
 | mermaid-svg 0.7 (Rust) | MIT | 23 types; 10/10 | 0.01–0.12 | 0.08 MiB | Yes | Keeps `onclick`, `javascript:` links and remote `url()`. Draws subgraphs overlapping and outside the frame. |
 | mermaid-rs-renderer 0.3 (Rust) | MIT | 23 types; 10/10 | 0.03–131; its two flowcharts took 130–260 across runs | 0.8 MiB | Yes; odd edge routing | Keeps `onerror`, `javascript:` links and remote `url()`. |
@@ -72,7 +77,7 @@ Pictures: [merman with its default font](spike-diagrams-math/shots/merman-defaul
 | --- | --- | --- | --- | --- | --- |
 | **latex-rust 2.1.1** (Rust; 3.x needs Rust 1.99) | MIT or Apache-2.0; STIX Two Math (OFL) built in | 0.04–0.07 | peak 0.2 MiB, 96 KiB SVG | Glyph paths only; no font needed to draw. [Picture](spike-diagrams-math/shots/latex-rust-matrix.png). | Refuses `\href`, `\url`, `\htmlClass`, `\includegraphics` and `\def` as unknown commands. The huge `\rule` gives an SVG usvg rejects, which also fails safe. |
 | mathra 1.12 (Rust) | MIT or Apache-2.0, fonts OFL | 0.04–0.08 | 0.1 MiB | Paths, plus speech in `<title>` and the source and a JSON tree in `<metadata>` | Accepts everything. The `javascript:` text survives as inert metadata. |
-| MathJax 3.2 (JS) in QuickJS | Apache-2.0 | 3.1–6.3 (load 54 ms; 1.6 MiB bundle) | heap 5.2 MiB loaded, +0.2 MiB for ten | Paths. [Picture](spike-diagrams-math/shots/mathjax-quickjs-matrix.png). | No link left with `base`, `ams`, `newcommand`, `noundefined` and `safe`. The `\def` bomb stops at `maxMacros` after 23 ms. |
+| MathJax 3.2 (JS) in QuickJS | Apache-2.0 | 3.0–6.3, slowest call 24 (load 54 ms; 1.6 MiB bundle); none over 50 ms, none interrupted | heap 5.2 MiB loaded, +0.2 MiB for ten | Paths. [Picture](spike-diagrams-math/shots/mathjax-quickjs-matrix.png). | No link left with `base`, `ams`, `newcommand`, `noundefined` and `safe`. The `\def` bomb stops at `maxMacros` after 23 ms and returns an error picture. |
 | KaTeX | MIT | | | HTML and MathML only (T3 puts the MathML in a `<foreignObject>`) | GPUI cannot draw MathML. Rejected for native. |
 
 ## Why merman needs a pinned font, and what the rewrite buys
@@ -86,12 +91,16 @@ wider fallback, so labels overflow their boxes and get clipped (picture linked a
    same picture.
 2. **Rewrite:** usvg parses the SVG with only that font. Its image resolver refuses every `href`, so no file is read
    and no picture decoded. The SVG is then written back with text turned into paths, to three decimals.
-3. **Check:** the result is drawn with an empty font database, and it looks the same.
+3. **Check:** the result is drawn with an empty font database, and it looks the same. The pipeline fails if a plain
+   corpus file does not convert, does not draw, or draws almost nothing.
 
 The rewrite is the sanitizer as well. usvg's tree has no notion of links, script, event handlers, foreign objects or
-style sheets, so whatever the source said, the output is groups, paths, clip paths and gradients. The spike's test
-`flattening_is_what_makes_a_hostile_diagram_safe` shows that merman's own output for the hostile file still
-carries a link and that the rewrite removes it.
+style sheets, so whatever the source said, the output is groups, paths, clip paths and gradients. The spike's tests check three things:
+- `flattening_is_what_makes_a_hostile_diagram_safe`: merman's own output for the hostile file still carries a link,
+  and the rewrite removes it while still drawing the diagram.
+- `known_good_sources_draw_visible_ink_without_fonts`: a flowchart and a formula draw with no fonts and keep no
+  `<text>`, and an empty picture is caught.
+- `offence_finds_what_a_picture_must_not_carry`: the check itself finds each kind of offence.
 
 The cost of paths is size. A diagram is 60–200 KiB of SVG, or about 40 KiB gzipped, against 30–100 KiB from
 merman directly. Keeping `<text>` would be smaller but would bring the font mismatch back on any client without
@@ -105,6 +114,7 @@ the pinned font.
 | merman, 11 common types (flowchart, sequence, class, state, ER, gantt, pie, mindmap, gitGraph, journey, timeline), cytoscape layout, no ELK | 16.3 MB |
 | latex-rust + usvg with text-to-path | 3.5 MB |
 | merman with every type and ELK, plus latex-rust and usvg | 27.7 MB |
+| **The proposed converter** in one build: merman's 11 common types, latex-rust, usvg and rustybuzz ([size-probe/](spike-diagrams-math/size-probe/)) | **19.3 MB**, against a 0.4 MB baseline from the same crate without them: **+18.9 MB** |
 | pele bundle, every type (JS, minified) | 0.7 MB |
 | MathJax 3 bundle, TeX to SVG (JS, minified) | 1.6 MB |
 
@@ -124,7 +134,7 @@ For scale, the installed app is 103 MB, with perch-core at 30 MB and perch-nativ
 | Remote session | The session's core converts once. | Each viewer converts. |
 | Parity | The same bytes everywhere. | The same code, but text is measured by pele's estimates and drawn with each client's fonts. |
 | Look | Mermaid's own (merman follows Mermaid 12.3), recoloured with theme variables. | Pele's own, close to Mermaid's. |
-| Disk | About +16 MB on perch-core (common types) plus 3.5 MB for TeX. | About +2.3 MB of JavaScript. |
+| Disk | About +19 MB on perch-core (common types and TeX, one build). Shared crates perch-core already links (serde, for one) make the real delta a little smaller. | About +2.3 MB of JavaScript. |
 | DECISIONS fit | Domain logic stays in Rust; clients only draw a picture (2026-11-09, 2026-11-15). | Third-party code runs inside the mod engine as an SDK part, which needs an explicit yes under 2026-11-09. |
 
 ## If the owner says build
@@ -181,14 +191,16 @@ of it is in the workspace build.
 (cd rust && cargo test --release --bin pipeline)                             # offence check and hostile-diagram test
 (cd js && npm ci && node build.mjs && node bench-node.mjs ../corpus /tmp/spike-out)
 (cd qjs && cargo run --release -- ../js/bundles ../corpus /tmp/spike-out)    # pele and MathJax in QuickJS
-(cd rust && cargo run --release --bin draw -- /tmp/spike-out/qjs-mathjax)    # draw a folder of SVGs as native would
+(cd rust && cargo run --release --bin draw -- /tmp/spike-out/qjs-mathjax)    # draw a folder of SVGs, images refused
+(cd size-probe && cargo build --release && cp target/release/size-probe /tmp/without \
+  && cargo build --release --features converter && ls -l /tmp/without target/release/size-probe)
 ```
 
 The raw numbers from this run are in [spike-diagrams-math/results/](spike-diagrams-math/results/).
 
 ## Unresolved questions
 
-1. Is about +16 MB on perch-core acceptable for Mermaid, or should the build use pele in the clients (+0.7 MB) and
-   accept pele's text estimates and a script engine doing the work?
+1. Is about +19 MB on perch-core acceptable for Mermaid and TeX, or should the build use pele and MathJax in the
+   clients (+2.3 MB of JavaScript) and accept pele's text estimates and a script engine doing the work?
 2. Which OFL font should perch-core bundle for measuring? The spike used the system's Helvetica Neue.
 3. Is display math (`$$...$$`) enough for the first build, or is inline `$...$` wanted too?

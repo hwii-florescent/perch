@@ -34,6 +34,8 @@ use merman::{
 
 #[path = "../count.rs"]
 mod count;
+#[path = "../refuse_images.rs"]
+mod refuse_images;
 
 struct Font {
     family: String,
@@ -132,10 +134,7 @@ impl Pipeline {
         flatten.fontdb_mut().load_font_data(font.data.to_vec());
         flatten.font_family = font.family.clone();
         // Never read a file or decode an embedded picture named by the source.
-        flatten.image_href_resolver = usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        };
+        refuse_images::refuse_images(&mut flatten);
         Pipeline {
             renderer,
             request,
@@ -171,7 +170,11 @@ impl Pipeline {
     }
 }
 
-fn draw_without_fonts(svg: &str, png: &Path) -> Result<(), String> {
+/// Pixels darker than light grey: zero for an empty picture.
+const MIN_INK: usize = 500;
+
+/// Draws the SVG with no fonts at all and returns how many pixels have ink, saving the PNG if asked.
+fn draw_without_fonts(svg: &str, png: Option<&Path>) -> Result<usize, String> {
     let options = usvg::Options::default(); // no fonts at all
     let tree = usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
     let size = tree.size().to_int_size();
@@ -188,7 +191,14 @@ fn draw_without_fonts(svg: &str, png: &Path) -> Result<(), String> {
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    pixmap.save_png(png).map_err(|e| e.to_string())
+    if let Some(png) = png {
+        pixmap.save_png(png).map_err(|e| e.to_string())?;
+    }
+    Ok(pixmap
+        .pixels()
+        .iter()
+        .filter(|p| p.red() < 200 || p.green() < 200 || p.blue() < 200)
+        .count())
 }
 
 /// What a picture made from agent text must never carry. Returns the first offence found.
@@ -321,8 +331,19 @@ fn main() {
                 row["ok"] = true.into();
                 row["median_ms"] = median(times).into();
                 row["svg_bytes"] = svg.len().into();
-                if let Err(e) = draw_without_fonts(&svg, &out.join(format!("{id}.png"))) {
-                    row["draw_error"] = e.into();
+                match draw_without_fonts(&svg, Some(&out.join(format!("{id}.png")))) {
+                    Ok(ink) => {
+                        row["ink_pixels"] = ink.into();
+                        if ink < MIN_INK && !id.starts_with("hostile") {
+                            failures.push(format!("{id}: drew almost nothing ({ink} pixels)"));
+                        }
+                    }
+                    Err(e) => {
+                        if !id.starts_with("hostile") {
+                            failures.push(format!("{id}: did not draw: {e}"));
+                        }
+                        row["draw_error"] = e.into();
+                    }
                 }
             }
             Err(e) => {
@@ -406,5 +427,31 @@ mod tests {
         assert!(offence(&raw).is_some(), "merman alone keeps the click link");
         let flat = pipeline.mermaid(HOSTILE).unwrap();
         assert_eq!(offence(&flat), None);
+        // Safe because it still draws the diagram, not because it draws nothing.
+        assert!(draw_without_fonts(&flat, None).unwrap() >= MIN_INK);
+    }
+
+    #[test]
+    fn known_good_sources_draw_visible_ink_without_fonts() {
+        let pipeline = Pipeline::new(&pick_font(&[
+            "Helvetica Neue",
+            "Helvetica",
+            "Arial",
+            "DejaVu Sans",
+            "Liberation Sans",
+        ]));
+        let diagram = pipeline
+            .mermaid(include_str!("../../../corpus/01-flowchart.mmd"))
+            .unwrap();
+        let formula = pipeline
+            .tex(r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}")
+            .unwrap();
+        for svg in [&diagram, &formula] {
+            assert!(draw_without_fonts(svg, None).unwrap() >= MIN_INK);
+            // The labels became paths: nothing is left for a client's fonts to draw.
+            assert!(!svg.contains("<text"));
+        }
+        let empty = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>"#;
+        assert_eq!(draw_without_fonts(empty, None).unwrap(), 0);
     }
 }

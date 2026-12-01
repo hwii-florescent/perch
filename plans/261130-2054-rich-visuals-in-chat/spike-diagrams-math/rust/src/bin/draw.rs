@@ -1,12 +1,17 @@
 //! Spike: draws every SVG in a folder to PNG the way the native client would (usvg 0.46 with the
-//! system fonts, no network), and reports which ones usvg cannot read.
+//! system fonts, no network), and reports which ones usvg cannot read. Unlike the native client today,
+//! it refuses every image reference (see the findings' side note for phase 2).
 //!
 //! Usage: cargo run --release --bin draw -- <folder>
+
+#[path = "../refuse_images.rs"]
+mod refuse_images;
 
 fn main() {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("folder"));
     let mut options = usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
+    refuse_images::refuse_images(&mut options);
     let mut entries: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok())

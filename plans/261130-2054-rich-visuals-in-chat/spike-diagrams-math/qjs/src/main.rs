@@ -1,12 +1,21 @@
 //! Spike: pele (T3's Mermaid renderer) and MathJax 3 in the native client's QuickJS interpreter.
 //!
-//! For each bundle: the time to load it (the mod engine allows 5 s), the first call, the median of
-//! warm calls per corpus file (an event or task gets 500 ms, a render 50 ms), and the QuickJS heap
-//! after a full collection, empty and with ten diagrams' SVG kept.
+//! For each bundle: the time to load it, the first call, the median and slowest of six calls per
+//! corpus file, and the QuickJS heap after a full collection, empty and with ten diagrams' SVG kept.
+//! Every call runs under the mod engine's deadlines (`vendor/gpui-kit/crates/shell/src/engine/
+//! quickjs/sandbox.rs` `Budgets`): 5 s to load a module, 500 ms for an event or task. A call past
+//! its deadline is interrupted and counted. The counts of calls over 50 ms (a render's budget) and of
+//! MathJax error pictures (`merror`, an SVG that is not the formula) are reported apart from
+//! successes.
 
 use rquickjs::{Context, Function, Runtime};
 use std::path::Path;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const LOAD_BUDGET: Duration = Duration::from_secs(5);
+const TASK_BUDGET: Duration = Duration::from_millis(500);
+const RENDER_BUDGET_MS: f64 = 50.;
 
 const PRELUDE: &str = r#"
 globalThis.console = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
@@ -67,10 +76,27 @@ fn main() {
         std::fs::create_dir_all(&dir).unwrap();
         let source = std::fs::read_to_string(bundles.join(format!("{name}.js"))).unwrap();
         let runtime = Runtime::new().unwrap();
+        // The deadline of the call now running; the handler interrupts the script past it.
+        let deadline = Arc::new(Mutex::new(Instant::now() + LOAD_BUDGET));
+        let watched = deadline.clone();
+        runtime.set_interrupt_handler(Some(Box::new(move || {
+            Instant::now() > *watched.lock().unwrap()
+        })));
+        let arm = |budget: Duration| *deadline.lock().unwrap() = Instant::now() + budget;
         let context = Context::full(&runtime).unwrap();
         let entry = context.with(|ctx| {
             ctx.eval::<(), _>(PRELUDE).unwrap();
+            // The deadline must really stop a script, or "none interrupted" would mean nothing.
+            arm(TASK_BUDGET);
+            let spin = Instant::now();
+            assert!(ctx.eval::<(), _>("for (;;) {}").is_err());
+            let _ = ctx.catch();
+            assert!(
+                spin.elapsed() < TASK_BUDGET * 2,
+                "the task deadline did not interrupt a loop"
+            );
             let started = Instant::now();
+            arm(LOAD_BUDGET);
             if let Err(e) = ctx.eval::<(), _>(source.as_str()) {
                 let caught = ctx.catch();
                 panic!("{name} did not load: {e} {caught:?}");
@@ -79,30 +105,56 @@ fn main() {
             let render: Function = ctx.globals().get("spikeRender").unwrap();
             let mut first_ms = None;
             let mut rows = vec![];
+            let mut slowest = 0f64;
+            let (mut over_render_budget, mut interrupted) = (0, 0);
             for (id, src) in inputs(corpus, kind) {
-                let t0 = Instant::now();
-                let result: rquickjs::Result<String> = render.call((src.as_str(),));
-                if first_ms.is_none() {
-                    first_ms = Some(t0.elapsed().as_secs_f64() * 1000.);
-                }
-                match result {
-                    Ok(svg) => {
-                        let times: Vec<f64> = (0..5).map(|_| {
-                            let t = Instant::now();
-                            let _: rquickjs::Result<String> = render.call((src.as_str(),));
-                            t.elapsed().as_secs_f64() * 1000.
-                        }).collect();
-                        std::fs::write(dir.join(format!("{id}.svg")), &svg).unwrap();
-                        rows.push(serde_json::json!({ "id": id, "ok": true, "median_ms": median(times), "svg_bytes": svg.len() }));
-                    }
-                    Err(_) => {
+                let mut times = vec![];
+                let mut outcome = None;
+                for _ in 0..6 {
+                    arm(TASK_BUDGET);
+                    let t = Instant::now();
+                    let result: rquickjs::Result<String> = render.call((src.as_str(),));
+                    let ms = t.elapsed().as_secs_f64() * 1000.;
+                    times.push(ms);
+                    slowest = slowest.max(ms);
+                    over_render_budget += usize::from(ms > RENDER_BUDGET_MS);
+                    let result = result.map_err(|_| {
                         let caught = ctx.catch();
-                        let message = caught.as_exception().and_then(|e| e.message()).unwrap_or_else(|| format!("{caught:?}"));
-                        rows.push(serde_json::json!({ "id": id, "ok": false, "error": message.chars().take(160).collect::<String>() }));
+                        caught
+                            .as_exception()
+                            .and_then(|e| e.message())
+                            .unwrap_or_else(|| format!("{caught:?}"))
+                    });
+                    if let Err(message) = &result {
+                        interrupted += usize::from(message.contains("interrupted"));
                     }
+                    outcome.get_or_insert(result);
+                }
+                if first_ms.is_none() {
+                    first_ms = Some(times[0]);
+                }
+                let max_ms = times.iter().cloned().fold(0., f64::max);
+                match outcome.unwrap() {
+                    Ok(svg) => {
+                        std::fs::write(dir.join(format!("{id}.svg")), &svg).unwrap();
+                        let error_picture = svg.contains("data-mml-node=\"merror\"");
+                        rows.push(serde_json::json!({
+                            "id": id, "ok": !error_picture, "error_picture": error_picture,
+                            "median_ms": median(times), "max_ms": max_ms, "svg_bytes": svg.len(),
+                        }));
+                    }
+                    Err(message) => rows.push(serde_json::json!({
+                        "id": id, "ok": false, "max_ms": max_ms,
+                        "error": message.chars().take(160).collect::<String>(),
+                    })),
                 }
             }
-            (load_ms, first_ms, rows)
+            let calls = serde_json::json!({
+                "slowest_call_ms": slowest,
+                "calls_over_render_budget": over_render_budget,
+                "calls_interrupted_at_task_budget": interrupted,
+            });
+            (load_ms, first_ms, rows, calls)
         });
         runtime.run_gc();
         let empty = runtime.memory_usage();
@@ -116,6 +168,7 @@ fn main() {
             let keep: Function = ctx
                 .eval("(src) => { kept.push(spikeRender(src)); }")
                 .unwrap();
+            arm(LOAD_BUDGET);
             for (_, src) in &ten {
                 let _: rquickjs::Result<()> = keep.call((src.as_str(),));
             }
@@ -129,6 +182,7 @@ fn main() {
             "first_call_ms": entry.1,
             "heap_after_load_bytes": empty.malloc_size,
             "heap_with_ten_kept_bytes": kept.malloc_size,
+            "calls": entry.3,
             "rows": entry.2,
         }));
     }
