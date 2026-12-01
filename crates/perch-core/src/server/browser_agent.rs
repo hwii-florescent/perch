@@ -220,6 +220,11 @@ impl Registry {
             .collect();
         let mut answers = Vec::new();
         for (window, out) in windows {
+            // Only a window on its consent link answers; an older one is told as before.
+            if !window.starts_with(LINK) {
+                let _ = out.send(told.clone());
+                continue;
+            }
             let request_id = Uuid::new_v4().to_string();
             let mut told = told.clone();
             if let ServerMessage::BrowserAgentOpen { request_id: id, .. } = &mut told {
@@ -592,6 +597,15 @@ impl Registry {
     }
 
     /// A reused page an agent opened went to its new address: a window that reports later starts it there.
+    /// The page at `key` was never made (no window would, or no tab came): it holds no slot.
+    fn unslot(&self, key: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .opened
+            .retain(|opened| opened.key != key);
+    }
+
     fn retell(&self, key: &str, told: ServerMessage) {
         let mut inner = self.0.lock().unwrap();
         if let Some(opened) = inner.opened.iter_mut().find(|o| o.key == key) {
@@ -1580,6 +1594,7 @@ async fn open(
         }
     }
     if let (false, Some(code)) = (made, refused) {
+        ctx.registry.unslot(&key);
         return Err(nothing(window_lacks(
             ctx,
             identity,
@@ -1591,7 +1606,10 @@ async fn open(
     let shown = ctx
         .host
         .add_tab(&identity.workspace_id, &identity.session_id, &key)
-        .map_err(nothing)?;
+        .map_err(|refusal| {
+            ctx.registry.unslot(&key);
+            nothing(refusal)
+        })?;
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     while ctx.registry.reported(&key).is_none() && tokio::time::Instant::now() < until {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -3331,6 +3349,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_open_no_window_will_make_opens_nothing_and_asks_again_next_time() {
         let (fx, _activity, mut sent) = fixture(true);
+        // The fixture's window, as on its consent link: only such a window answers an open.
+        let window = format!("{LINK}A");
+        {
+            let mut inner = fx.registry.0.lock().unwrap();
+            let shown = inner.windows.remove("A").unwrap();
+            inner.windows.insert(window.clone(), shown);
+        }
         let registry = fx.registry.clone();
         let opens = Arc::new(Mutex::new(0));
         let counted = opens.clone();
@@ -3340,7 +3365,7 @@ mod tests {
                 if frame["type"] == "browser.agent.open" {
                     *counted.lock().unwrap() += 1;
                     let id = frame["requestId"].as_str().unwrap();
-                    registry.answer("A", id, Err("no_window_grant".into()));
+                    registry.answer(&window, id, Err("no_window_grant".into()));
                 }
             }
         });
@@ -3356,6 +3381,10 @@ mod tests {
             "the window was asked, under a request id"
         );
         assert!(fx.host.added.lock().unwrap().is_empty(), "no tab");
+        assert!(
+            fx.registry.0.lock().unwrap().opened.is_empty(),
+            "and no slot a later open would reuse"
+        );
         assert!(
             fx.consent.table.grants("run").is_empty(),
             "the site's grant is forgotten, so the next open asks the person"

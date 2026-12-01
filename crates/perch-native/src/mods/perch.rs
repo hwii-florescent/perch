@@ -432,7 +432,6 @@ const PICKED_TEXT_BYTES: u64 = 64_000;
 /// How long a screen may stage a file it was given: an attachment is uploaded as soon as it is attached.
 const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
-/// Refused: a screen asked for the clipboard or a file outside the person's paste, drop or pick.
 /// `perch.run` of a command that loads an address in the person's own browser pages, with their logins, outside
 /// the person's own click or key in that screen.
 const NO_ACTIVATION: &str =
@@ -454,6 +453,7 @@ fn loads_address(id: &str, args: Option<&Value>) -> bool {
     }
 }
 
+/// Refused: a screen asked for the clipboard or a file outside the person's paste, drop or pick.
 const NO_GESTURE: &str =
     "Only a paste, a drop or a pick of the person's hands a screen files or the clipboard.";
 

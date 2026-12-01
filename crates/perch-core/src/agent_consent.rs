@@ -350,15 +350,18 @@ impl Consents {
         let mut inner = self.0.lock().unwrap();
         if card.grant.is_some() {
             if let Some((id, waiting)) = inner.cards.iter_mut().find(|(_, waiting)| {
-                waiting.incarnation == identity.incarnation
-                    && waiting.card.grant == card.grant
-                    && waiting.window.as_deref() == window
+                waiting.incarnation == identity.incarnation && waiting.card.grant == card.grant
             }) {
                 waiting.waiters.push(reply);
+                // The same question about a page in another window, or about none: one card, shown in every window.
+                let widened = waiting.window.is_some() && waiting.window.as_deref() != window;
+                if widened {
+                    waiting.window = None;
+                }
                 return Asked {
                     request_id: id.clone(),
                     answer,
-                    card: None,
+                    card: widened.then(|| request_message(id, waiting)),
                 };
             }
         }
@@ -598,9 +601,24 @@ impl Consents {
                 .unwrap()
                 .cards
                 .get(request_id)
-                .is_none_or(|waiting| shown_in(waiting, viewer)),
+                .is_some_and(|waiting| shown_in(waiting, viewer)),
             _ => true,
         }
+    }
+
+    /// Window `viewer`'s link closed: its cards show in every window from now on (it may come back under another
+    /// name), as these messages say again.
+    pub fn unpin(&self, viewer: &str) -> Vec<ServerMessage> {
+        let mut inner = self.0.lock().unwrap();
+        inner
+            .cards
+            .iter_mut()
+            .filter(|(_, waiting)| waiting.window.as_deref() == Some(viewer))
+            .map(|(id, waiting)| {
+                waiting.window = None;
+                request_message(id, waiting)
+            })
+            .collect()
     }
 
     /// The sessions whose agent waits on the person's answer to a card.
@@ -723,7 +741,7 @@ mod tests {
             2,
             "B's: the card for any window and the grants"
         );
-        // The same question for a page in another window is a card of its own there.
+        // The same question for a page in another window joins it, and the card shows in every window.
         let there = table.ask(
             &run,
             Class::Act,
@@ -731,7 +749,26 @@ mod tests {
             Some("B"),
             0,
         );
-        assert!(there.card.is_some());
+        assert_eq!(there.request_id, here.request_id);
+        assert!(table.shown_to(&there.card.unwrap(), "B"));
+        // A window's link closes: its cards show everywhere, so the window coming back under another name sees them.
+        let other = identity("s2", "i2");
+        let pinned = table.ask(
+            &other,
+            Class::Act,
+            card(Some(Grant::LocalPages)),
+            Some("A"),
+            0,
+        );
+        assert!(!table.shown_to(pinned.card.as_ref().unwrap(), "A2"));
+        let again = table.unpin("A");
+        assert_eq!(again.len(), 1);
+        assert!(table.shown_to(&again[0], "A2"));
+        // A card already gone (nobody waits on it) is shown nowhere.
+        let id = pinned.request_id.clone();
+        drop(pinned);
+        table.abandon(&id);
+        assert!(!table.shown_to(&again[0], "A2"));
     }
 
     #[test]

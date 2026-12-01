@@ -207,7 +207,8 @@ impl Consent {
         let site = origin(url);
         let free = is_loopback(url) || site.is_none();
         let covered = covers(&grants, url);
-        let goes = destination.is_none_or(|to| covers(&grants, to));
+        // A destination with no site (a blank history entry) holds nothing of anyone's, as the core counts it.
+        let goes = destination.is_none_or(|to| origin(to).is_none() || covers(&grants, to));
         let ok = match verb {
             Verb::Snapshot | Verb::Text | Verb::Console | Verb::Network => free || covered,
             Verb::Shot | Verb::Pdf => {
@@ -1232,6 +1233,11 @@ mod tests {
         assert_eq!(
             consent.permits(Some("s1"), "goto", "https://evil.test/", Some(bank)),
             Err("no_window_grant")
+        );
+        assert_eq!(
+            consent.permits(Some("s1"), "back", bank, Some("about:blank")),
+            Ok(()),
+            "back to a blank entry needs no site's Allow"
         );
         // A new connection may be another core: no Allow given before counts.
         consent.apply(

@@ -282,6 +282,10 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
         }
     }
     super::browser_agent::forget(&app, &viewer);
+    // Its cards show in every window now: the window may come back under another name.
+    for message in app.consent.table.unpin(&viewer) {
+        let _ = app.hub.hub_events_tx.send(Arc::new(message));
+    }
     if watching {
         app.consent.viewers.fetch_sub(1, Ordering::SeqCst);
     }
