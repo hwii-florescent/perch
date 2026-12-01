@@ -100,6 +100,8 @@ struct Target {
     on_screen: bool,
     out: Outbox,
     acts: bool,
+    /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
+    session: Option<String>,
 }
 
 impl std::fmt::Debug for Target {
@@ -308,6 +310,7 @@ impl Registry {
             on_screen: page.report.on_screen,
             out: window.out.clone(),
             acts: window.acts,
+            session: None,
         })
     }
 
@@ -338,6 +341,7 @@ impl Registry {
             verb: verb.to_string(),
             args,
             script,
+            session_id: target.session.clone(),
         });
         if sent.is_err() {
             return Err(Refusal::new(
@@ -596,12 +600,13 @@ pub(super) trait Host: Sync {
     /// Adds the tab `key` to the workspace's shared tabs: beside `session_id`'s tab when someone views that session
     /// (`true`), else at the end of the strip only (`false`).
     fn add_tab(&self, workspace_id: &str, session_id: &str, key: &str) -> Result<bool, Refusal>;
-    /// A file inside the workspace (FileService confinement): its name, media type and bytes, at most `UPLOAD_MAX`.
+    /// A file inside the workspace (FileService confinement): its path in the workspace (what the person is asked
+    /// about), name, media type and bytes, at most `UPLOAD_MAX`.
     fn read_file(
         &self,
         workspace_id: &str,
         path: &str,
-    ) -> Result<(String, String, Vec<u8>), Refusal>;
+    ) -> Result<(String, String, String, Vec<u8>), Refusal>;
     /// Whether run `incarnation`'s token is still good: checked before each action is sent, so a run that ended acts
     /// no more even before the sweep ends its grants.
     fn run_live(&self, incarnation: &str) -> bool;
@@ -684,7 +689,7 @@ impl Host for AppHost<'_> {
         &self,
         workspace_id: &str,
         path: &str,
-    ) -> Result<(String, String, Vec<u8>), Refusal> {
+    ) -> Result<(String, String, String, Vec<u8>), Refusal> {
         use std::io::Read as _;
         let bad = |message: String| Refusal::new("bad_file", message);
         let unreachable = || {
@@ -725,7 +730,7 @@ impl Host for AppHost<'_> {
         let kind = metadata
             .media_type
             .unwrap_or_else(|| "application/octet-stream".into());
-        Ok((metadata.name, kind, bytes))
+        Ok((metadata.path, metadata.name, kind, bytes))
     }
 }
 
@@ -877,9 +882,10 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         Verb::Wait => return wait_shown(ctx, identity, &request).await,
         _ => {}
     }
-    let target = ctx
+    let mut target = ctx
         .registry
         .target(&identity.workspace_id, request.page.as_deref())?;
+    target.session = Some(identity.session_id.clone());
     ctx.registry
         .touch(&identity.incarnation, &target.key, now_millis());
     if verb.acts() {
@@ -946,6 +952,8 @@ async fn act(
     if !target.acts {
         return Err(nothing(too_old()));
     }
+    // A Stop (or the run's end) from here on stops this action, whatever is granted later.
+    let stops = ctx.consent.table.stops(&identity.incarnation);
     let file = match (verb, request.file.as_deref()) {
         (Verb::Upload, Some(path)) => Some(
             ctx.host
@@ -968,7 +976,7 @@ async fn act(
             identity,
             class,
             &target.url,
-            file.as_ref().map(|(name, ..)| name.as_str()),
+            file.as_ref().map(|(path, ..)| path.as_str()),
         )
         .await
         .map_err(nothing)?;
@@ -982,12 +990,34 @@ async fn act(
         .await
         .map_err(nothing)?;
     let blank = rules::origin(&before.url).is_none();
-    // What the run must still hold to act: the page's site (a blank page's goto needs none) and the destination's.
+    // Back and Forward go where the window's history says, which is asked about like a goto's address (a blank
+    // entry holds nothing of anyone's).
+    let destination = match verb {
+        Verb::Back | Verb::Forward => {
+            let entry = if verb == Verb::Back {
+                &before.back
+            } else {
+                &before.forward
+            };
+            let entry = entry
+                .clone()
+                .ok_or_else(|| nothing(rules::window_refusal("no_history", None)))?;
+            if rules::origin(&entry).is_some() {
+                consent_for(ctx, identity, Class::Act, &entry, None)
+                    .await
+                    .map_err(nothing)?;
+            }
+            Some(entry).filter(|entry| rules::origin(entry).is_some())
+        }
+        _ => request.url.clone(),
+    };
+    // What the run must still hold to act: the page's site (a blank page's goto needs none) and the destination's,
+    // with no Stop since the action began.
     let allowed = || {
         let grants = ctx.consent.table.grants(&identity.incarnation);
-        ((verb == Verb::Goto && blank) || consent::covers(&grants, &before.url))
-            && request
-                .url
+        ctx.consent.table.stops(&identity.incarnation) == stops
+            && ((verb == Verb::Goto && blank) || consent::covers(&grants, &before.url))
+            && destination
                 .as_deref()
                 .is_none_or(|url| consent::covers(&grants, url))
     };
@@ -1022,8 +1052,10 @@ async fn act(
         }
     }
     let origin = rules::origin(&before.url).unwrap_or_default();
-    let expect_href = request.expect_url.as_ref().map(|_| before.url.as_str());
-    let file = file.map(|(name, kind, bytes)| {
+    // Back and Forward check the page is still where its history was read, so the entry asked about is the one taken.
+    let expect_href = (request.expect_url.is_some() || matches!(verb, Verb::Back | Verb::Forward))
+        .then_some(before.url.as_str());
+    let file = file.map(|(_, name, kind, bytes)| {
         json!({ "name": name, "type": kind, "data": base64::engine::general_purpose::STANDARD.encode(bytes) })
     });
     // Navigations too run in the page, so where it is and going elsewhere are one step.
@@ -1072,6 +1104,7 @@ async fn act(
                         | "bad_request"
                         | "window_gone"
                         | "engine_unavailable"
+                        | "stopped"
                 ) =>
             {
                 return Err(nothing(refusal))
@@ -1170,7 +1203,15 @@ async fn settle(
                 .await
                 .ok()
                 .and_then(|raw| rules::check_answer(&raw).ok())
-                .filter(|answer| answer.doc == doc && consent::covers(&grants, &answer.url))
+                // As granted when it answers: lines read after a Stop are not the agent's.
+                .filter(|answer| {
+                    answer.doc == doc
+                        && ctx.host.run_live(&identity.incarnation)
+                        && consent::covers(
+                            &ctx.consent.table.grants(&identity.incarnation),
+                            &answer.url,
+                        )
+                })
                 .and_then(|answer| rules::check_snapshot(&answer).ok());
             if let Some(nodes) = fresh {
                 let now_lines = rules::render(&nodes);
@@ -1202,9 +1243,17 @@ async fn open(
 ) -> Result<Value, Refusal> {
     let url = request.url.clone().unwrap_or_default();
     let nothing = |refusal: Refusal| refusal.started(false);
+    let stops = ctx.consent.table.stops(&identity.incarnation);
     consent_for(ctx, identity, Class::Act, &url, None)
         .await
         .map_err(nothing)?;
+    // The card may have waited minutes: the run must still hold the grant, with no Stop or end meanwhile.
+    if ctx.consent.table.stops(&identity.incarnation) != stops
+        || !ctx.host.run_live(&identity.incarnation)
+        || !consent::covers(&ctx.consent.table.grants(&identity.incarnation), &url)
+    {
+        return Err(nothing(consent::Outcome::Stopped.refusal()));
+    }
     let windows = ctx.registry.acting();
     if windows.is_empty() {
         return Err(nothing(Refusal::new(
@@ -1221,7 +1270,8 @@ async fn open(
         url: url.clone(),
     };
     if reused {
-        let target = ctx.registry.target(&identity.workspace_id, Some(&page))?;
+        let mut target = ctx.registry.target(&identity.workspace_id, Some(&page))?;
+        target.session = Some(identity.session_id.clone());
         let goto = rules::Request {
             verb: Some(Verb::Goto),
             page: Some(page.clone()),
@@ -1339,6 +1389,14 @@ fn finish(
             return Err(Refusal::new(
                 "needs_consent",
                 format!("the {what} would show a frame from another site, which needs the person's consent{narrow}"),
+            ));
+        }
+        // On another site, an element whose closed shadow root no script can open may hold either: its area is not
+        // pictured. A window that did not say is treated as showing one; a local page keeps the phase 1 limit.
+        if !rules::is_loopback(url) && raw["closed"].as_u64() != Some(0) {
+            return Err(Refusal::new(
+                "hidden_content",
+                format!("the {what} would show part of the page that Perch cannot check for other sites or secret fields (a closed shadow root){narrow}"),
             ));
         }
         // Nor a card, one-time-code or shown password field as typed: what `snapshot` never reads, a picture must
@@ -1695,9 +1753,18 @@ mod tests {
             self.registry.report("A", &self.out, pages.clone());
             Ok(self.shown)
         }
-        fn read_file(&self, _: &str, path: &str) -> Result<(String, String, Vec<u8>), Refusal> {
+        fn read_file(
+            &self,
+            _: &str,
+            path: &str,
+        ) -> Result<(String, String, String, Vec<u8>), Refusal> {
             match path {
-                "a.txt" => Ok(("a.txt".into(), "text/plain".into(), b"hi".to_vec())),
+                "a.txt" | "docs/a.txt" => Ok((
+                    path.into(),
+                    "a.txt".into(),
+                    "text/plain".into(),
+                    b"hi".to_vec(),
+                )),
                 _ => Err(Refusal::new("bad_file", "not in the workspace")),
             }
         }
@@ -2219,6 +2286,171 @@ mod tests {
             urls.push(frame["url"].as_str().unwrap().to_string());
         }
         assert_eq!(urls, ["http://localhost:3000/a", "http://localhost:3000/a"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_approved_before_stop_is_never_sent_after_a_new_grant() {
+        let (fx, mut heard, sent) = fixture(true);
+        fx.saw("d1");
+        fx.consent.add_viewer();
+        let fxs = fx.clone();
+        let frames = window(fx.registry.clone(), sent, move |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => {
+                // Stop, then the person grants the site again, while the upload waits for their quiet.
+                fxs.consent.table.stop(Some("s1"));
+                fxs.grant("http://localhost:3000/");
+                Err("person_is_using_page".into())
+            }
+        });
+        let asking = fx.run(json!({ "verb": "upload", "element": "e3", "file": "docs/a.txt" }));
+        let card = loop {
+            if let ServerMessage::AgentConsentRequest {
+                request_id, title, ..
+            } = &*heard.recv().await.unwrap()
+            {
+                assert!(
+                    title.contains("docs/a.txt"),
+                    "the card names the file's path: {title}"
+                );
+                break request_id.clone();
+            }
+        };
+        fx.consent.table.answer(&card, true, 2);
+        let refused = asking.await.unwrap().unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("stopped", Some(false))
+        );
+        let uploads = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["verb"] == "upload")
+            .count();
+        assert_eq!(uploads, 1, "it was not sent again");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_that_saw_the_session_stopped_runs_nothing_and_says_so() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+            _ => Err("stopped".into()),
+        });
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("stopped", Some(false))
+        );
+        let click = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|f| f["verb"] == "click")
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            click["sessionId"], "s1",
+            "the window is told whose command it is"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn open_after_the_run_ended_opens_nothing() {
+        let (fx, _heard, sent) = fixture(true);
+        let frames = window(fx.registry.clone(), sent, |_, _| Err("bad_request".into()));
+        fx.host
+            .ended
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "stopped");
+        assert!(fx.host.added.lock().unwrap().is_empty(), "no tab was added");
+        assert!(
+            !frames
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|f| f["type"] == "browser.agent.open"),
+            "no window was told of a page"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn back_and_forward_go_only_where_the_run_may_go() {
+        let (fx, _heard, sent) = fixture(true);
+        let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => {
+                let mut here = place("d1", "http://localhost:3000/", "Dev");
+                here["back"] = json!("https://bank.test/account");
+                here["forward"] = json!("http://localhost:3000/next");
+                Ok(here)
+            }
+            _ => Ok(json!({ "ok": true, "synthetic": false })),
+        });
+        // Back would reach a signed-in site the run may not use: asked like a goto (no window here), nothing done.
+        let refused = fx
+            .run(json!({ "verb": "back" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            (refused.code, refused.may_have_started),
+            ("no_window_to_ask", Some(false))
+        );
+        assert!(!frames.lock().unwrap().iter().any(|f| f["verb"] == "back"));
+        fx.run(json!({ "verb": "forward" })).await.unwrap().unwrap();
+        let forward = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|f| f["verb"] == "forward")
+            .cloned()
+            .unwrap();
+        assert!(
+            forward["script"]
+                .as_str()
+                .unwrap()
+                .contains("\"expectHref\":\"http://localhost:3000/\""),
+            "the page must still be where its history was read"
+        );
+    }
+
+    #[tokio::test]
+    async fn on_another_site_a_picture_that_may_show_a_closed_shadow_root_is_refused() {
+        let (fx, _activity, mut sent) = fixture(true);
+        fx.grant("https://example.com/");
+        let registry = fx.registry.clone();
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
+        for (url, closed, refused) in [
+            ("https://example.com/", json!(1), true),
+            ("https://example.com/", Value::Null, true),
+            ("https://example.com/", json!(0), false),
+            ("http://localhost:3000/", json!(1), false),
+        ] {
+            let asking = fx.run(json!({ "verb": "shot" }));
+            window_answers(
+                &registry,
+                &mut sent,
+                json!({ "png": png, "url": url, "foreign": 0, "secrets": 0, "closed": closed }),
+            )
+            .await;
+            let code = asking.await.unwrap().err().map(|refusal| refusal.code);
+            assert_eq!(
+                code == Some("hidden_content"),
+                refused,
+                "{url} {closed} {code:?}"
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

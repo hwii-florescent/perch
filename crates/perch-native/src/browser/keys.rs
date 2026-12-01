@@ -15,10 +15,10 @@
 //! The monitor also stamps the person's own input to a page (a key in it, a press or a scroll wheel on it): an
 //! agent's action waits until the person has been quiet for `perch_core::browser_agent::QUIET` ([`input_at`]).
 //!
-//! A page whose own script focuses something in answer to an agent's action takes the window's keyboard (WebKit
-//! makes it first responder), however long after the action ([`agent_acted`]). Until the person presses in that page or
-//! gives it the keyboard, a key that would reach it is the window's: the monitor hands the keyboard back
-//! before AppKit delivers the key, so nothing typed in that gap reaches the page.
+//! A page an agent acted on ([`agent_acted`]) may hold the keyboard only when the person gave it (a press on it, or
+//! picking it) after the window last had it ([`may_hold`]): a scroll or any other use gives nothing. WebKit hands the
+//! keyboard to a page whose own script focuses something, whenever that runs; a key that would then reach such a page is
+//! the window's, the monitor taking the keyboard back before AppKit delivers it, so nothing typed reaches the page.
 
 use crate::keymap::Hit;
 use gpui::{Keystroke, Modifiers};
@@ -32,24 +32,63 @@ use std::time::Instant;
 thread_local! {
     /// The person's last input to each page, by its `WKWebView`.
     static INPUT: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
-    /// When an agent last acted on each page that did not have the keyboard, by its `WKWebView`.
+    /// Pages an agent acted on, by their `WKWebView`.
     static ACTED: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// When the person last gave each page the keyboard.
+    static GIVEN: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// When each page was last seen without the keyboard (the window took it, or it went elsewhere).
+    static TAKEN: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
 }
 
-/// An agent is about to act on the page `web`, which does not have the keyboard.
+fn note(
+    map: &'static std::thread::LocalKey<RefCell<HashMap<usize, Instant>>>,
+    page: *mut AnyObject,
+) {
+    map.with(|m| m.borrow_mut().insert(page as usize, Instant::now()));
+}
+
+fn read(
+    map: &'static std::thread::LocalKey<RefCell<HashMap<usize, Instant>>>,
+    page: *mut AnyObject,
+) -> Option<Instant> {
+    map.with(|m| m.borrow().get(&(page as usize)).copied())
+}
+
+/// An agent is about to act on the page `web`.
 pub fn agent_acted(web: *mut AnyObject) {
-    ACTED.with(|acted| acted.borrow_mut().insert(web as usize, Instant::now()));
+    note(&ACTED, web);
 }
 
-/// Whether a key for a page goes to the window instead: an agent acted on it (`acted`) and the person has not used it
-/// since, so the page took the keyboard on its own.
-fn kept_out(acted: Option<Instant>, input: Option<Instant>) -> bool {
-    acted.is_some_and(|acted| input.is_none_or(|input| input < acted))
+/// The person gave the page the keyboard: a press on it, or picking it (`view.rs`).
+pub(super) fn give(page: *mut AnyObject) {
+    note(&GIVEN, page);
+    stamp(page);
 }
 
-/// The person used the page (or gave it the keyboard).
-pub(super) fn stamp(page: *mut AnyObject) {
-    INPUT.with(|input| input.borrow_mut().insert(page as usize, Instant::now()));
+/// The page does not have the keyboard (now, or as of this moment).
+pub(super) fn taken(page: *mut AnyObject) {
+    note(&TAKEN, page);
+}
+
+/// Whether a page may hold the keyboard: any page no agent acted on; one an agent did, only when the person gave it the
+/// keyboard since it last went without.
+fn may_hold_at(acted: Option<Instant>, given: Option<Instant>, taken: Option<Instant>) -> bool {
+    acted.is_none() || given.is_some_and(|given| taken.is_none_or(|taken| given > taken))
+}
+
+/// Whether an event of `kind` over a page gives it the keyboard: a press does; a scroll is only use.
+fn gives_keyboard(kind: usize) -> bool {
+    kind == LEFT_MOUSE_DOWN
+}
+
+/// Whether the page `web` may hold the keyboard ([`may_hold_at`]).
+pub fn may_hold(web: *mut AnyObject) -> bool {
+    may_hold_at(read(&ACTED, web), read(&GIVEN, web), read(&TAKEN, web))
+}
+
+/// The person used the page: a key in it, a press or a scroll on it.
+fn stamp(page: *mut AnyObject) {
+    note(&INPUT, page);
 }
 
 /// When the person last pressed a key in, clicked or scrolled the page `web` (its `WKWebView`).
@@ -59,8 +98,9 @@ pub fn input_at(web: *mut AnyObject) -> Option<Instant> {
 
 /// The page `web` closed.
 pub fn forget(web: *mut AnyObject) {
-    INPUT.with(|input| input.borrow_mut().remove(&(web as usize)));
-    ACTED.with(|acted| acted.borrow_mut().remove(&(web as usize)));
+    for map in [&INPUT, &ACTED, &GIVEN, &TAKEN] {
+        map.with(|m| m.borrow_mut().remove(&(web as usize)));
+    }
 }
 
 #[repr(C)]
@@ -215,17 +255,25 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
                     msg_send![frame, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
                 let hit: *mut AnyObject = msg_send![frame, hitTest: local];
                 let on_page = page_of(hit);
-                if let Some(page) = on_page {
-                    stamp(page);
-                }
-                if kind == SCROLL_WHEEL {
+                // A scroll is use, not a choice of where keys go: only a press gives a page the keyboard.
+                if !gives_keyboard(kind) {
+                    if let Some(page) = on_page {
+                        stamp(page);
+                    }
                     return event;
+                }
+                if let Some(page) = on_page {
+                    give(page);
                 }
                 match on_page {
                     Some(page) if in_page != Some(page) => {
+                        if let Some(old) = in_page {
+                            taken(old);
+                        }
                         let _: Bool = msg_send![window, makeFirstResponder: page];
                     }
                     None if in_page.is_some() => {
+                        taken(in_page.unwrap());
                         let _: Bool = msg_send![window, makeFirstResponder: parent];
                     }
                     _ => {}
@@ -235,9 +283,9 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
             let Some(page) = in_page.filter(|_| kind == KEY_DOWN) else {
                 return event;
             };
-            let acted = ACTED.with(|acted| acted.borrow().get(&(page as usize)).copied());
-            if kept_out(acted, input_at(page)) {
+            if !may_hold(page) {
                 // AppKit sends the key to the first responder after the monitor returns: now the window's own view.
+                taken(page);
                 let _: Bool = msg_send![window, makeFirstResponder: parent];
                 return event;
             }
@@ -307,20 +355,30 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_took_the_keyboard_after_an_agents_action_gets_no_key() {
+    fn a_page_an_agent_acted_on_holds_the_keyboard_only_when_the_person_gave_it_since_it_went_without(
+    ) {
         let now = Instant::now();
-        let ago = |ms| now - std::time::Duration::from_millis(ms);
-        assert!(kept_out(Some(ago(100)), None));
+        let at = |ms| now - std::time::Duration::from_millis(ms);
         assert!(
-            kept_out(Some(ago(100)), Some(ago(5_000))),
-            "input before the action"
+            may_hold_at(None, None, Some(at(1))),
+            "no agent acted: as before"
         );
-        assert!(kept_out(Some(ago(600_000)), None), "however long after");
+        assert!(!may_hold_at(Some(at(100)), None, None), "never given");
         assert!(
-            !kept_out(Some(ago(100)), Some(ago(50))),
-            "the person used it since"
+            may_hold_at(Some(at(100)), Some(at(500)), None),
+            "given before the action and never left"
         );
-        assert!(!kept_out(None, None), "no agent acted");
+        assert!(
+            !may_hold_at(Some(at(100)), Some(at(500)), Some(at(50))),
+            "the person went back to the terminal: a later focus by the page holds nothing"
+        );
+        assert!(
+            may_hold_at(Some(at(600_000)), Some(at(10)), Some(at(50))),
+            "given again since"
+        );
+        // A scroll stamps the person's use (an action waits) and gives nothing: only a press does. (The WebKit probe
+        // cannot place a scroll: AppKit gives one made in-process the real cursor's position.)
+        assert!(gives_keyboard(LEFT_MOUSE_DOWN) && !gives_keyboard(SCROLL_WHEEL));
     }
 
     #[test]

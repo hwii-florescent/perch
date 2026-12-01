@@ -375,6 +375,41 @@
     return count;
   }
 
+  // Elements that show inside `area` and may hold a closed shadow root, which no script can open, so neither count
+  // above sees inside them: a custom element with no open root, or an element that may host one whose rendered
+  // children all vanished (a closed root that slots none of them). Counted in this document and the frames it reads.
+  // ponytail: a closed root on a built-in element that slots its children, or has none, is not seen; only WebKit's
+  // own trees (private API) would show it.
+  const HOSTS = ["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+    "main", "nav", "p", "section", "span"];
+  function closedShadows(doc, area) {
+    let count = 0;
+    const visit = (root) => {
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) { visit(el.shadowRoot); continue; }
+        const frame = ["iframe", "frame"].includes(el.localName);
+        if (frame) {
+          let inner = null;
+          try { inner = el.contentDocument; } catch (e) { inner = null; }
+          if (inner) count += closedShadows(inner, null);
+          continue;
+        }
+        const custom = el.localName.includes("-");
+        const view = el.ownerDocument.defaultView;
+        const shown = Array.from(el.children).filter((c) => view.getComputedStyle(c).display !== "none");
+        const emptied = HOSTS.includes(el.localName) && shown.length > 0 &&
+          shown.every((c) => c.getClientRects().length === 0);
+        if (!custom && !emptied) continue;
+        const b = el.getBoundingClientRect();
+        if (b.width < 1 || b.height < 1 || view.getComputedStyle(el).visibility !== "visible") continue;
+        if (area && !overlaps(b, area)) continue;
+        count += 1;
+      }
+    };
+    visit(doc);
+    return count;
+  }
+
   // Console errors the capture script kept (it keeps the latest, so this can fall when old ones go).
   // ponytail: counted from the ring; a running total in `capture.js` would never fall.
   function consoleErrors() {
@@ -503,14 +538,17 @@
         let emulated;
         const at = location.href;
         let typed = 0;
+        // The page's own handlers run on every key: one may send it elsewhere (a single-page route), remove the field
+        // or make it a secret one. Before each key and each write, nothing is typed into what it became.
+        const stop = (error) => reply({ ok: false, error, mayHaveStarted: true, typed });
+        const changed = () => location.href !== at || !target.isConnected ? "navigated"
+          : !editable(target) ? "not_editable" : secret(target) && !request.secretOk ? "secret_field" : null;
         for (const ch of String(request.text)) {
-          // A key the page answered by going elsewhere (a single-page route, the field gone): the rest is not typed there.
-          if (typed > 0 && (location.href !== at || !target.isConnected)) {
-            return reply({ ok: false, error: "navigated", mayHaveStarted: true, typed });
-          }
+          if (typed > 0 && changed()) return stop(changed());
           typed++;
           const name = ch === "\n" ? "Enter" : ch;
           if (!key(target, "keydown", name, {})) continue;
+          if (changed()) return stop(changed());
           if (ch === "\n" && target.localName === "input") {
             if (target.form) { target.form.requestSubmit(); emulated = "submit"; }
           } else {
@@ -556,6 +594,7 @@
       case "select": {
         if (el.localName !== "select") return refuse("not_a_select");
         if (disabled(el)) return refuse("disabled");
+        if (secret(el) && !request.secretOk) return refuse("secret_field");
         const values = (request.values || []).map(String);
         if (!el.multiple && values.length !== 1) return refuse("no_option");
         const options = Array.from(el.options);
@@ -624,7 +663,8 @@
   }
   // `whole`: what a PDF of the whole page would show, frames and secret fields anywhere in it.
   if (request.verb === "box" && request.whole === true) {
-    return reply({ ok: true, foreign: foreignFrames(document, null), secrets: secretFields(document, null) });
+    return reply({ ok: true, foreign: foreignFrames(document, null), secrets: secretFields(document, null),
+      closed: closedShadows(document, null) });
   }
   if (request.verb === "box") {
     const viewport = [innerWidth, innerHeight];
@@ -635,7 +675,7 @@
       area = box(found.node);
     }
     return reply({ ok: true, box: area, viewport, foreign: foreignFrames(document, area),
-      secrets: secretFields(document, area) });
+      secrets: secretFields(document, area), closed: closedShadows(document, area) });
   }
   const start = root();
   if (start.error) return fail(start.error);

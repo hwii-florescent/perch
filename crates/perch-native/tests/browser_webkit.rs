@@ -769,6 +769,16 @@ mod probe {
                             pause(100).await;
                         }
                         check("and where it is, it goes back", went["ok"] == json!(true) && back(&key));
+                        // Where Back and Forward would go comes from WebKit's history, for the core to ask about.
+                        pages
+                            .borrow_mut()
+                            .command(&key, "h1", "where", Some(&rules::where_script()))
+                            .unwrap();
+                        let here = answer(&mut rx, &pages, &exec, "h1").await.expect("where");
+                        check(
+                            "where says where Forward would go, from the window's history",
+                            here["forward"].as_str().is_some_and(|url| url.contains("/done")),
+                        );
                         let after_load = responder(cx);
                         println!("browser_webkit: first responder {before:#x} fill {after_fill:#x} click {after_click:#x} load {after_load:#x}");
                         check("the window's first responder never moved", after_load == before && after_fill == before && after_click == before);
@@ -1024,6 +1034,41 @@ mod probe {
                     }
                     check(
                         "a page that took the keyboard itself after an agent's action gets no key: the window does",
+                        took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
+                    );
+
+                    // A page that has the keyboard when an agent acts, which the person then leaves for the window,
+                    // gets no key from a focus it takes later.
+                    let later = "(document.activeElement.blur(), setTimeout(() => document.querySelector('input').focus(), 600), JSON.stringify({ ok: true }))";
+                    unsafe { send(press(number, 1, 500., 300.)) };
+                    pause(2100).await;
+                    pages
+                        .borrow_mut()
+                        .agent_command("page", "g2", "click", Some(later), &serde_json::Value::Null)
+                        .unwrap();
+                    answer(&mut rx, &pages, &exec, "g2").await.expect("the page set its focus for later");
+                    unsafe { send(press(number, 1, 100., 300.)) };
+                    let took = {
+                        let deadline = Instant::now() + Duration::from_secs(3);
+                        while !pages.borrow().page_has_keyboard() && Instant::now() < deadline {
+                            pause(50).await;
+                        }
+                        let took = pages.borrow().page_has_keyboard();
+                        unsafe { send(key(number, "q", 12, false)) };
+                        unsafe {
+                            let w: *mut AnyObject = msg_send![parent, window];
+                            let _: () = msg_send![w, sendEvent: key(number, "q", 12, false)];
+                        }
+                        took
+                    };
+                    pause(500).await;
+                    pages.borrow_mut().poll();
+                    pause(500).await;
+                    while let Ok((key, event)) = rx.try_recv() {
+                        pages.borrow_mut().on_event(&key, event);
+                    }
+                    check(
+                        "a page that focuses later, after the person went back to the window, gets no key",
                         took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
                     );
                     drop(monitor);

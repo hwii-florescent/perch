@@ -954,6 +954,8 @@ pub fn window_refusal(code: &str, size: Option<u64>) -> Refusal {
             "engine_unavailable",
             "this window's browser engine cannot run Perch's page script (macOS 11 or later is needed)",
         ),
+        "stopped" => crate::agent_consent::Outcome::Stopped.refusal(),
+        "no_history" => Refusal::new("no_history", "there is no page to go to in that direction"),
         "stale_ref" => Refusal::new(
             "stale_ref",
             "that element is gone from the page: take a new snapshot for current refs",
@@ -1448,6 +1450,9 @@ pub struct Place {
     pub errors: Option<u64>,
     /// Downloads the window saw the page start; `None` from a window that does not count them.
     pub downloads: Option<u64>,
+    /// Where Back and Forward would go (the window's history of this page), never shown to the agent.
+    pub back: Option<String>,
+    pub forward: Option<String>,
 }
 
 /// A `where` answer (or an action's `before`), or the window's refusal.
@@ -1464,6 +1469,8 @@ pub fn check_place(raw: &Value) -> Result<Place, Refusal> {
         ready: clip(&field("ready"), 20),
         errors: raw["errors"].as_u64(),
         downloads: raw["downloads"].as_u64(),
+        back: raw["back"].as_str().map(String::from),
+        forward: raw["forward"].as_str().map(String::from),
     })
 }
 
@@ -2229,6 +2236,7 @@ mod tests {
             ready: "complete".into(),
             errors: Some(0),
             downloads: Some(0),
+            ..Place::default()
         };
         let after = Place {
             doc: "d2".into(),

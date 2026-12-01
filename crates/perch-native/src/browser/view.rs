@@ -215,6 +215,45 @@ impl PageView for Gone {
     fn close(self: Box<Self>) {}
 }
 
+/// The addresses Back and Forward would go to in `web`'s history, when there is one.
+///
+/// # Safety
+/// Main thread; `web` is a live `WKWebView`.
+unsafe fn history(web: &wry::WryWebView) -> (Option<String>, Option<String>) {
+    let url_of = |item: *mut AnyObject| -> Option<String> {
+        if item.is_null() {
+            return None;
+        }
+        // SAFETY: a live WKBackForwardListItem; its URL and string are nil-checked.
+        unsafe {
+            let url: *mut AnyObject = msg_send![item, URL];
+            if url.is_null() {
+                return None;
+            }
+            let text: *mut AnyObject = msg_send![url, absoluteString];
+            if text.is_null() {
+                return None;
+            }
+            let bytes: *const std::ffi::c_char = msg_send![text, UTF8String];
+            (!bytes.is_null()).then(|| {
+                std::ffi::CStr::from_ptr(bytes)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        }
+    };
+    // SAFETY: as the caller promised.
+    unsafe {
+        let list: *mut AnyObject = msg_send![web, backForwardList];
+        if list.is_null() {
+            return (None, None);
+        }
+        let back: *mut AnyObject = msg_send![list, backItem];
+        let forward: *mut AnyObject = msg_send![list, forwardItem];
+        (url_of(back), url_of(forward))
+    }
+}
+
 pub struct WryPage {
     key: String,
     view: Rc<wry::WebView>,
@@ -575,8 +614,8 @@ impl PageView for WryPage {
             let window: *mut AnyObject = msg_send![self.web(), window];
             if !hidden.as_bool() && !window.is_null() {
                 let _: Bool = msg_send![window, makeFirstResponder: self.web()];
-                // Only the person gives a page the keyboard (picking it, Enter in its bar): it counts as their use.
-                super::keys::stamp(self.web());
+                // Only the person gives a page the keyboard (picking it, Enter in its bar).
+                super::keys::give(self.web());
             }
         }
     }
@@ -587,6 +626,33 @@ impl PageView for WryPage {
 
     fn agent_acted(&mut self) {
         super::keys::agent_acted(self.web());
+    }
+
+    fn may_hold_keyboard(&self) -> bool {
+        super::keys::may_hold(self.web())
+    }
+
+    fn lost_keyboard(&mut self) {
+        super::keys::taken(self.web());
+    }
+
+    fn locate(&mut self, request: &str, script: &str) {
+        let (done, world) = (self.answer(request), self.world());
+        let web = self.web.clone();
+        // Where Back and Forward would go, from WebKit's own history of the page, for the core to ask about.
+        let with_history: Done = Box::new(move |answer| {
+            done(answer.map(|mut answer| {
+                if let Value::Object(fields) = &mut answer {
+                    // SAFETY: WebKit answers the script on the main thread; the WKWebView is alive (held).
+                    let (back, forward) = unsafe { history(&web) };
+                    fields.insert("back".into(), json!(back));
+                    fields.insert("forward".into(), json!(forward));
+                }
+                answer
+            }))
+        });
+        // SAFETY: main thread, live WKWebView.
+        unsafe { evaluate_in_world(self.web(), world, script, with_history) }
     }
 
     fn has_focus(&self) -> bool {
@@ -603,6 +669,7 @@ impl PageView for WryPage {
             let window: *mut AnyObject = msg_send![self.web(), window];
             let _: Bool =
                 msg_send![window, makeFirstResponder: self.parent.0.as_ptr() as *mut AnyObject];
+            super::keys::taken(self.web());
             true
         }
     }
@@ -679,7 +746,7 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let found: Done = Box::new(move |answer| {
             let found = answer.and_then(|answer| {
-                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"] });
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "closed": answer["closed"] });
                 element_rect(&answer, zoom).map(|rect| (rect, counts))
             });
             match found {
@@ -706,7 +773,7 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let counted: Done = Box::new(move |answer| match answer {
             Ok(answer) if answer["ok"] == json!(true) => {
-                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"] });
+                let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "closed": answer["closed"] });
                 // SAFETY: WebKit answers the script on the main thread.
                 unsafe { super::capture::make_pdf(web, counts, done) }
             }

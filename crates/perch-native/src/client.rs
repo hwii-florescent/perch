@@ -1906,6 +1906,7 @@ async fn live(
                         | ServerMessage::AgentConsentRequest { .. }
                         | ServerMessage::AgentConsentClosed { .. }
                         | ServerMessage::AgentConsentGrants { .. }
+                        | ServerMessage::ServerInfo { .. }
                 ) && updates.unbounded_send(Update::Browser(Box::new(message.clone()))).is_err()
                 {
                     return Ok(());

@@ -107,9 +107,19 @@ pub trait PageView {
     fn person_input_at(&self) -> Option<std::time::Instant> {
         None
     }
-    /// An agent is about to act on the page, which does not have the keyboard: until the person uses the page, keys it
-    /// takes the keyboard for on its own are the window's (`keys.rs`).
+    /// An agent is about to act on the page: from now on it holds the keyboard only when the person gives it
+    /// (`keys.rs`).
     fn agent_acted(&mut self) {}
+    /// Whether the page may keep the keyboard it has (`keys::may_hold`).
+    fn may_hold_keyboard(&self) -> bool {
+        true
+    }
+    /// The page is seen without the keyboard.
+    fn lost_keyboard(&mut self) {}
+    /// `where`: the page script's answer, with where Back and Forward would go (`back`, `forward`).
+    fn locate(&mut self, request: &str, script: &str) {
+        self.evaluate(request, script);
+    }
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -279,9 +289,6 @@ pub struct Browsers {
     new_id: Box<dyn FnMut() -> String>,
     /// The window is active ([`Browsers::window_active`]).
     window_is_active: bool,
-    /// Pages an agent acted on without the keyboard and the person has not used since, from when
-    /// ([`Browsers::keep_keyboard_out`]).
-    keep_out: HashMap<String, std::time::Instant>,
 }
 
 /// Milliseconds since the epoch.
@@ -303,7 +310,6 @@ impl Browsers {
             prefs: Prefs::default(),
             new_id,
             window_is_active: false,
-            keep_out: HashMap::new(),
         }
     }
 
@@ -334,6 +340,8 @@ impl Browsers {
                 .pages
                 .iter()
                 .filter(|(_, page)| page.started())
+                // An agent's page is never kept: a client that restores it would open it with the person's logins.
+                .filter(|(key, _)| !key.contains(perch_core::browser_agent::AGENT_TAB))
                 .map(|(key, page)| (key.clone(), page.meta.clone()))
                 .collect(),
         };
@@ -671,6 +679,7 @@ impl Browsers {
             "shot" => view.picture(request, script, zoom),
             "pdf" => view.pdf(request, script),
             "network" => view.network(request, script),
+            "where" => view.locate(request, script),
             _ => view.evaluate(request, script),
         }
         Ok(())
@@ -709,31 +718,23 @@ impl Browsers {
             {
                 return Err("bad_request");
             }
-            if !view.has_focus() {
-                view.agent_acted();
-                self.keep_out
-                    .insert(key.to_string(), std::time::Instant::now());
-            }
+            view.agent_acted();
         }
         self.command(key, request, verb, script)
     }
 
-    /// An agent's action may hand its page the window's keyboard (WebKit does when a page's script focuses an element):
-    /// until the person uses the page, a page an agent acted on that has the keyboard gives it back. Called on every
-    /// page event and frame; the key monitor (`keys.rs`) also keeps keys from it meanwhile.
+    /// WebKit hands a page the window's keyboard when its script focuses an element, whenever that runs: a page an agent
+    /// acted on that has it without the person giving it gives it back (`keys::may_hold`), and a page without it is
+    /// noted so. Called on every page event and frame; the key monitor (`keys.rs`) also keeps keys from it meanwhile.
     pub fn keep_keyboard_out(&mut self) {
-        let pages = &self.pages;
-        self.keep_out.retain(|key, since| {
-            pages
-                .get(key)
-                .and_then(|page| page.view.as_ref())
-                .is_some_and(|view| view.person_input_at().is_none_or(|at| at < *since))
-        });
-        for (key, since) in &self.keep_out {
-            let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) else {
-                continue;
-            };
-            if view.has_focus() && view.person_input_at().is_none_or(|at| at < *since) {
+        for view in self
+            .pages
+            .values_mut()
+            .filter_map(|page| page.view.as_mut())
+        {
+            if !view.has_focus() {
+                view.lost_keyboard();
+            } else if !view.may_hold_keyboard() {
                 view.release_focus();
             }
         }
@@ -953,6 +954,8 @@ pub mod fake {
         pub focused: Option<String>,
         /// The person's last input to any page.
         pub input_at: Option<std::time::Instant>,
+        /// The page holds a keyboard the person did not give it (`keys::may_hold` says no).
+        pub grabbed: bool,
     }
 
     pub struct FakePage {
@@ -1027,6 +1030,9 @@ pub mod fake {
         }
         fn person_input_at(&self) -> Option<std::time::Instant> {
             self.calls.borrow().input_at
+        }
+        fn may_hold_keyboard(&self) -> bool {
+            !self.calls.borrow().grabbed
         }
         fn close(self: Box<Self>) {
             self.note("close".into());
@@ -1172,22 +1178,15 @@ mod tests {
                 page("evaluate r5")
             ]
         );
-        // The page took the keyboard during an agent's action: it is given back, unless the person used the page.
+        // The page took a keyboard the person did not give it: it is given back; one they gave it stays.
         calls.borrow_mut().focused = Some(key.into());
+        calls.borrow_mut().grabbed = true;
         b.keep_keyboard_out();
         assert_eq!(take(&calls), [page("release")]);
-        assert_eq!(
-            b.agent_command(key, "r9", "focus", Some("s"), &none),
-            Ok(())
-        );
         calls.borrow_mut().focused = Some(key.into());
-        calls.borrow_mut().input_at = Some(std::time::Instant::now());
+        calls.borrow_mut().grabbed = false;
         b.keep_keyboard_out();
-        assert_eq!(
-            take(&calls),
-            [page("evaluate r9")],
-            "the person's own input since keeps it with the page"
-        );
+        assert!(take(&calls).is_empty(), "the person gave it the keyboard");
     }
 
     #[test]

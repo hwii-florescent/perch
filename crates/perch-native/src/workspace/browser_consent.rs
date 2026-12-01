@@ -38,6 +38,8 @@ pub(super) struct Consent {
     pub opened: HashMap<String, (String, String)>,
     /// Pages whose agent bar shows its earlier actions too.
     expanded: HashSet<String>,
+    /// Sessions this window saw stopped (its own Stop, or their grants gone): a command for one runs nothing.
+    pub stopped: HashSet<String>,
 }
 
 impl Consent {
@@ -74,6 +76,15 @@ impl Consent {
                 before != self.cards.len()
             }
             ServerMessage::AgentConsentGrants { grants } => {
+                let now: HashSet<&String> = grants.iter().map(|grant| &grant.session_id).collect();
+                for gone in self
+                    .grants
+                    .iter()
+                    .filter(|grant| !now.contains(&grant.session_id))
+                {
+                    self.stopped.insert(gone.session_id.clone());
+                }
+                self.stopped.retain(|session| !now.contains(session));
                 let changed = &self.grants != grants;
                 self.grants = grants.clone();
                 changed
@@ -101,6 +112,14 @@ impl Consent {
                 self.opened
                     .insert(key.clone(), (session_id.clone(), url.clone()));
                 true
+            }
+            // A new connection: a core that speaks consent tells its cards and grants again; an older one has none, so
+            // nothing kept from before offers an answer or a Stop it would not understand.
+            ServerMessage::ServerInfo { .. } => {
+                let had = !self.cards.is_empty() || !self.grants.is_empty();
+                self.cards.clear();
+                self.grants.clear();
+                had
             }
             _ => false,
         }
@@ -203,6 +222,8 @@ impl Workspace {
 
     /// Stop: the grants of these sessions end at once.
     fn stop_agents(&mut self, sessions: &[String], cx: &mut Context<Self>) {
+        // Commands for them already on their way run nothing here.
+        self.consent.stopped.extend(sessions.iter().cloned());
         for session in sessions {
             self.send_to_core(crate::client::consent_revoke_frame(Some(session)), cx);
         }
@@ -222,6 +243,13 @@ impl Workspace {
                 if self.consent.grants.is_empty() && self.consent.cards.is_empty() {
                     return Some(Err("No agent may use pages now.".into()));
                 }
+                let every: Vec<String> = self
+                    .consent
+                    .grants
+                    .iter()
+                    .map(|g| g.session_id.clone())
+                    .collect();
+                self.consent.stopped.extend(every);
                 self.send_to_core(crate::client::consent_revoke_frame(None), cx);
                 return Some(Ok(()));
             }
@@ -604,5 +632,33 @@ mod tests {
         let (text, stop) = consent.bar(key, "w1", "http://localhost:3000/").unwrap();
         assert!(text.starts_with("Codex"), "{text}");
         assert_eq!(stop, vec!["s1".to_string(), "s2".to_string()]);
+    }
+
+    #[test]
+    fn a_session_whose_grants_went_is_stopped_here_until_granted_again() {
+        let mut consent = Consent::default();
+        let grant = |session: &str| ConsentGrant {
+            session_id: session.into(),
+            agent: "claude".into(),
+            workspace_id: "w1".into(),
+            target: ConsentTarget {
+                kind: "local_pages".into(),
+                origin: None,
+                file: None,
+            },
+            since: 1,
+        };
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![grant("s1"), grant("s2")],
+        });
+        assert!(consent.stopped.is_empty(), "a grant is no sign of a Stop");
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![grant("s2")],
+        });
+        assert_eq!(consent.stopped, HashSet::from(["s1".to_string()]));
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![grant("s1"), grant("s2")],
+        });
+        assert!(consent.stopped.is_empty(), "granted again");
     }
 }

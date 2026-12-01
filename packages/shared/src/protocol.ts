@@ -3743,6 +3743,8 @@ export interface BrowserCommandMessage {
   verb: string;
   args: unknown;
   script?: string;
+  /** The agent's session it is for: a window that saw that session stopped runs nothing of it (`stopped`). */
+  sessionId?: string;
 }
 
 /** What an agent did in a page, for windows that sent `browser.pages`. */

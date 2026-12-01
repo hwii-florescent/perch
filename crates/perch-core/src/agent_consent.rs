@@ -270,6 +270,9 @@ struct Inner {
     runs: HashMap<String, Run>,
     /// Cards waiting for the person, by request id.
     cards: HashMap<String, Waiting>,
+    /// How often each run was stopped or ended (by incarnation): an action keeps the count it began with, so an
+    /// approval given before a Stop never comes back with a later grant.
+    stops: HashMap<String, u64>,
 }
 
 /// A verb waiting on a card.
@@ -405,6 +408,22 @@ impl Consents {
     pub fn stop(&self, session: Option<&str>) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
         let hit = |id: &str| session.is_none_or(|session| session == id);
+        let ended: Vec<String> = inner
+            .runs
+            .iter()
+            .filter(|(_, run)| hit(&run.session_id))
+            .map(|(incarnation, _)| incarnation.clone())
+            .chain(
+                inner
+                    .cards
+                    .values()
+                    .filter(|waiting| hit(&waiting.session_id))
+                    .map(|waiting| waiting.incarnation.clone()),
+            )
+            .collect();
+        for incarnation in ended {
+            *inner.stops.entry(incarnation).or_default() += 1;
+        }
         let before = inner.runs.len();
         inner.runs.retain(|_, run| !hit(&run.session_id));
         let stopped: Vec<String> = inner
@@ -432,6 +451,20 @@ impl Consents {
     /// exited or was relaunched loses everything it was given. What to broadcast.
     pub fn retain_runs(&self, live: &HashSet<String>) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
+        // A run that ended counts as stopped; its count may go (a count that changes, even to 0, stops its actions).
+        let ended: Vec<String> = inner
+            .runs
+            .keys()
+            .chain(inner.cards.values().map(|waiting| &waiting.incarnation))
+            .filter(|incarnation| !live.contains(*incarnation))
+            .cloned()
+            .collect();
+        for incarnation in ended {
+            *inner.stops.entry(incarnation).or_default() += 1;
+        }
+        inner
+            .stops
+            .retain(|incarnation, count| live.contains(incarnation) || *count > 0);
         let before = inner.runs.len();
         inner
             .runs
@@ -455,6 +488,17 @@ impl Consents {
             out.push(grants_message(&inner));
         }
         out
+    }
+
+    /// How often run `incarnation` was stopped or ended so far.
+    pub fn stops(&self, incarnation: &str) -> u64 {
+        self.0
+            .lock()
+            .unwrap()
+            .stops
+            .get(incarnation)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Whether nothing is granted or waiting (then nothing needs checking).

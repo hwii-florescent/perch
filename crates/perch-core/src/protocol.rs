@@ -3626,6 +3626,9 @@ pub enum ServerMessage {
         args: serde_json::Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script: Option<String>,
+        /// The agent's session it is for: a window that saw that session stopped runs nothing of it (`stopped`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
     },
 
     /// What an agent did in a page, for the person's windows: only connections that sent `browser.pages` get it.

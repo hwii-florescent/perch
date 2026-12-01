@@ -232,12 +232,18 @@ impl Workspace {
             verb,
             args,
             script,
+            session_id,
             ..
         } = message
         else {
             return self.on_agent_consent(message, cx);
         };
+        // Stopped here (this window's Stop, or the session's grants gone) after the core sent it: nothing runs.
+        let stopped = session_id
+            .as_ref()
+            .is_some_and(|session| self.consent.stopped.contains(session));
         let now = match &self.browsing.pages {
+            _ if stopped => Err("stopped".to_string()),
             Some(pages) => pages
                 .borrow_mut()
                 .agent_command(key, request_id, verb, script.as_deref(), args)

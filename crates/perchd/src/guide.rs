@@ -457,7 +457,9 @@ Browser pages
     every grant of your run) and no_window_to_ask (no window is open): nothing was done, so do not
     retry in a loop. `tabs` shows the title and address only of pages you may read. A picture
     that would show a frame from another site (needs_consent), or a card, one-time-code or shown
-    password field (secret_field), is refused: picture an element outside it. You may type into a
+    password field (secret_field), is refused: picture an element outside it. On a site that is not local, a picture
+    or pdf that may show what Perch cannot look into (a closed shadow root) is refused (hidden_content).
+    You may type into a
     password or one-time-code field only on a local page.
   - Actions use the page's own DOM events (synthetic: a page that checks isTrusted may ignore
     them) and never take the person's keyboard. Within 2 seconds of the person's own input to the
@@ -469,7 +471,8 @@ Browser pages
     is refused (file_chooser): use upload. Pages you open keep none of the person's logins.
     focus and Tab move your own focus in the page (type and press without --element go to it), not
     the page's. An older Perch window cannot act (window_too_old); open needs a window (no_window).
-    An address is plain http(s): no user name, backslash or escaped host.
+    An address is plain http(s): no user name, backslash or escaped host. back and forward ask about
+    the site they would go to, as goto does (no_history when there is none).
   - A ref (e12) names one element of one document, from your own last snapshot of the page. It
     stays the same while the element exists; one that is gone (or with no snapshot of yours yet)
     answers stale_ref, and after the page loads a new document, navigated: take a new snapshot. Names come from labels and text as a screen reader would read them, as Perch
