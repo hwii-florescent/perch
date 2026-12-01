@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DIAGRAMS, endsInOpenFence, fenceDisplayMath, isDiagramLang } from "./displayMath";
+import { MAX_DIAGRAMS, closedDiagrams, fenceDisplayMath, isDiagramLang } from "./displayMath";
 
 describe("fenceDisplayMath", () => {
   it("rewrites a display block, multi-line or on one line, as a math fence", () => {
@@ -32,16 +32,27 @@ describe("fenceDisplayMath", () => {
     }
   });
 
+  it("reads a message of unclosed openers in one pass", () => {
+    // Each opener looked ahead to the next closing line on its own, so 20,000 of them took seconds.
+    const openers = Array.from({ length: 20_000 }, (_, i) => `$$ a_{${i}}`).join("\n");
+    const started = performance.now();
+    expect(fenceDisplayMath(openers)).toBe(openers);
+    expect(fenceDisplayMath(`${openers}\nb $$`)).toBe(`\`\`\`math\n a_{0}\n${openers.split("\n").slice(1).join("\n")}\nb \n\`\`\``);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("picks a fence no line of the formula can close", () => {
     expect(fenceDisplayMath("$$\n```\n$$")).toBe("````math\n```\n````");
   });
 
-  it("knows the languages it draws, and a message's last fence that is still open", () => {
+  it("knows the languages it draws, and which of a message's diagram fences closed", () => {
     expect(["mermaid", "math", "perch-ui", "js", ""].map(isDiagramLang)).toEqual([true, true, false, false, false]);
     expect(MAX_DIAGRAMS).toBe(20);
-    expect(endsInOpenFence("```mermaid\nflowchart LR")).toBe(true);
-    expect(endsInOpenFence("```mermaid\nflowchart LR\n```")).toBe(false);
-    expect(endsInOpenFence("````\n```\n")).toBe(true);
-    expect(endsInOpenFence("text")).toBe(false);
+    // The closed diagram fences, de-indented as marked gives them; one left open is not among them.
+    expect([...closedDiagrams("```mermaid\nflowchart LR\n```\n  ```math\n  x\n   y\n  ```\n```js\na\n```\n```mermaid\nopen")]).toEqual([
+      "mermaid\nflowchart LR",
+      "math\nx\n y",
+    ]);
+    expect([...closedDiagrams("````mermaid\n```\n~~~\n````")]).toEqual(["mermaid\n```\n~~~"]);
   });
 });

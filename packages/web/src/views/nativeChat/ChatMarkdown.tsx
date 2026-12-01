@@ -11,7 +11,7 @@ import { SafeHtml } from "./SafeHtml";
 import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "./UiBlocksView";
 import { MAX_UI_FENCES, parseUi } from "./uiBlocks";
 import { ChatDiagram } from "./ChatDiagram";
-import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, endsInOpenFence, fenceDisplayMath, isDiagramLang } from "./displayMath";
+import { DIAGRAMS_CAPABILITY, MAX_DIAGRAMS, closedDiagrams, fenceDisplayMath, isDiagramLang } from "./displayMath";
 import { anchorTarget, couldBeFile, linkTargets, requestFileLinks } from "./fileLinks";
 import { openFileLink } from "./openFileLink";
 
@@ -28,14 +28,14 @@ const FILE_LINK = "cursor-pointer rounded-ui bg-surface-1 px-1 font-mono text-[0
  * and names the one file for the tab and for Finder (a folder or a file in no workspace is shown there, `openLocalFileLink`),
  * and anything else, a middle click and an SVG link included, does nothing. When the core draws them
  * (`chat.diagrams.v1`), a Mermaid fence and display math (`$$…$$` and `math` fences, `displayMath.ts`) are pictures
- * the core made (`ChatDiagram`); while a message streams, its last fence is drawn once it closes.
+ * the core made (`ChatDiagram`), each once its fence closes.
  */
 export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }) {
   const diagrams = usePerchStore((state) => !!state.serverInfo?.capabilities?.includes(DIAGRAMS_CAPABILITY));
   const source = useMemo(() => (diagrams ? fenceDisplayMath(text) : text), [diagrams, text]);
   const segments = useMemo(() => splitMarkdown(source, streaming), [source, streaming]);
-  // While it streams, a fence still open is the message's last code segment: drawn as code until it closes.
-  const openCode = useMemo(() => (diagrams && streaming && endsInOpenFence(source) ? segments.map((s) => s.kind).lastIndexOf("code") : -1), [diagrams, streaming, source, segments]);
+  // Only a closed fence is drawn: one still open (streaming, or left so) stays code until it closes, as natively.
+  const closed = useMemo(() => (diagrams ? closedDiagrams(source) : null), [diagrams, source]);
   const html = useMemo(() => segments.map((segment) => (segment.kind === "html" ? segment.html : "")).join(""), [segments]);
   const body = useRef<HTMLDivElement>(null);
   const { workspaceId, hostId } = fileLinks ?? {};
@@ -94,7 +94,7 @@ export function ChatMarkdown({ text, streaming = false, fileLinks }: { text: str
     <div ref={body} onClick={open} onAuxClick={aux} onKeyDown={clickLinkOnKey} className="message__markdown whitespace-normal" data-testid="chat-markdown">
       {segments.map((segment, index) => {
         if (segment.kind === "html") return <SafeHtml key={index} html={segment.html} />;
-        if (diagrams && isDiagramLang(segment.lang) && index !== openCode && drawn < MAX_DIAGRAMS) {
+        if (isDiagramLang(segment.lang) && closed?.has(`${segment.lang}\n${segment.text}`) && drawn < MAX_DIAGRAMS) {
           drawn += 1;
           return <ChatDiagram key={index} lang={segment.lang} source={segment.text} />;
         }
