@@ -5,6 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { NativeUiVisual } from "@perch/shared";
 import { VisualRow, visualBox } from "../../stock-ui/chat/Attachments";
 import { ChatVisual, RETRY_MS } from "./ChatVisual";
+import { frameDocument, MAX_HEIGHT, MIN_HEIGHT, pageMessage, PRESS_MS, VisualFrame, VisualSheet } from "./VisualFrame";
+import { openVisual } from "../../visualTabs";
+import { useFileTabs } from "../../fileTabs";
+
+const opened = vi.hoisted(() => [] as string[]);
+vi.mock(import("../../links"), async (original) => ({ ...(await original()), openTerminalLink: (_: unknown, href: string) => void opened.push(href) }));
+const phone = vi.hoisted(() => ({ value: false }));
+vi.mock(import("../../responsive"), async (original) => ({ ...(await original()), isPhoneDevice: () => phone.value }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -70,7 +78,122 @@ it("opens the Workspace file a picture was shown from, and offers nothing for on
 });
 
 it("draws a kind it does not know as a quiet row, with nothing fetched", () => {
-  act(() => root.render(<VisualRow visual={{ ...chart, kind: "html" }} />));
+  act(() => root.render(<VisualRow visual={{ ...chart, kind: "video" }} />));
   expect(host.querySelector("img")).toBeNull();
   expect(host.querySelector("[data-testid=chat-visual-unknown]")?.textContent).toBe("This app cannot show this visual.");
+});
+
+const page: NativeUiVisual = { id: "p 1", after: "", kind: "html", title: "Report <b>", path: "out/report.html" };
+
+it("draws a page as a card, title, Page and Open, with nothing of it loaded in the chat", () => {
+  const asked: NativeUiVisual[] = [];
+  act(() => root.render(<VisualRow visual={page} openPage={(visual) => asked.push(visual)} />));
+  const card = host.querySelector("[data-testid=chat-visual]")!;
+  expect(card.getAttribute("data-kind")).toBe("html");
+  expect(card.textContent).toBe("Report <b>PageOpen");
+  expect(host.querySelectorAll("iframe, img, object, embed")).toHaveLength(0);
+  act(() => host.querySelector<HTMLButtonElement>("[data-testid=chat-visual-page-open]")!.click());
+  expect(asked).toEqual([page]);
+});
+
+/** The page's frame inside the document around it, as a browser would read that document. */
+function framed(src: string) {
+  const doc = new DOMParser().parseFromString(frameDocument(src, "Report <b>", "dark"), "text/html");
+  return { frame: doc.querySelector("iframe")!, policy: doc.querySelector("meta[http-equiv=Content-Security-Policy]")!.getAttribute("content")!, doc };
+}
+
+it("frames the page with sandbox exactly allow-scripts, no referrer and the route, in a document that runs nothing and lets the frame go nowhere else", () => {
+  const route = `${window.location.origin}/visual?id=p%201`;
+  const { frame, policy, doc } = framed(route);
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(frame.getAttribute("src")).toBe(route);
+  expect(frame.getAttribute("title")).toBe("Report <b>");
+  expect(doc.querySelectorAll("iframe")).toHaveLength(1);
+  expect(doc.querySelectorAll("script")).toHaveLength(0);
+  expect(policy).toBe(`default-src 'none'; style-src 'unsafe-inline'; frame-src ${window.location.origin}/visual`);
+  // Through the relay the page is a blob: copy this app made.
+  expect(framed("blob:http://perch.test/0b4e").policy).toMatch(/frame-src blob:$/);
+  // An address cannot add to the policy.
+  expect(framed(`${window.location.origin}/a;b,c visual?id=1`).policy).toMatch(/frame-src [^ ;,]+$/);
+  // The view renders that document, and only it.
+  act(() => root.render(<VisualFrame visual={{ id: "p 1", title: "Report <b>" }} />));
+  const outer = host.querySelector<HTMLIFrameElement>("[data-testid=chat-visual-frame]")!;
+  expect(outer.getAttribute("srcdoc")).toBe(frameDocument(route, "Report <b>", "dark"));
+  expect(outer.hasAttribute("src")).toBe(false);
+});
+
+it("trusts a size message only from its own frame's page, clamped, and nothing else from it", () => {
+  const own = {} as Window, other = {} as Window;
+  expect(pageMessage({ source: other, data: { perch: "size", height: 500 } }, own)).toBeNull();
+  expect(pageMessage({ source: own, data: { perch: "size", height: 500 } }, undefined)).toBeNull();
+  expect(pageMessage({ source: own, data: { perch: "size", height: 500.4 } }, own)).toEqual({ kind: "size", height: 500 });
+  expect(pageMessage({ source: own, data: { perch: "size", height: 3 } }, own)).toEqual({ kind: "size", height: MIN_HEIGHT });
+  expect(pageMessage({ source: own, data: { perch: "size", height: 1e9 } }, own)).toEqual({ kind: "size", height: MAX_HEIGHT });
+  for (const data of [{ perch: "size", height: NaN }, { perch: "size", height: "9" }, { perch: "eval", code: "x" }, "size", null]) {
+    expect(pageMessage({ source: own, data }, own)).toBeNull();
+  }
+  // Links: the web only.
+  expect(pageMessage({ source: own, data: { perch: "link", href: "https://example.com/a" } }, own)).toEqual({ kind: "link", href: "https://example.com/a" });
+  for (const href of ["javascript:alert(1)", "file:///etc/hosts", "data:text/html,x", "perch:x", "/relative"]) {
+    expect(pageMessage({ source: own, data: { perch: "link", href } }, own)).toBeNull();
+  }
+  // The view: a size from another window leaves the frame as it was; its own page's sets it.
+  act(() => root.render(<VisualFrame visual={{ id: "p 1", title: "t" }} fit={false} />));
+  const outer = host.querySelector<HTMLIFrameElement>("[data-testid=chat-visual-frame]")!;
+  const pageWindow = {} as Window;
+  Object.defineProperty(outer, "contentWindow", { value: { 0: pageWindow } });
+  const before = outer.style.height;
+  act(() => { window.dispatchEvent(new MessageEvent("message", { data: { perch: "size", height: 640 }, source: window })); });
+  expect(outer.style.height).toBe(before);
+  act(() => { window.dispatchEvent(new MessageEvent("message", { data: { perch: "size", height: 640 }, source: pageWindow as MessageEventSource })); });
+  expect(outer.style.height).toBe("640px");
+});
+
+it("opens a page's link only after a press in its frame, within five seconds", () => {
+  vi.useFakeTimers();
+  opened.length = 0;
+  try {
+    act(() => root.render(<VisualFrame visual={{ id: "p 1", title: "t" }} />));
+    const outer = host.querySelector<HTMLIFrameElement>("[data-testid=chat-visual-frame]")!;
+    const pageWindow = {} as Window;
+    Object.defineProperty(outer, "contentWindow", { value: { 0: pageWindow } });
+    const ask = (source: unknown) => act(() => { window.dispatchEvent(new MessageEvent("message", { data: { perch: "link", href: "https://example.com/" }, source: source as MessageEventSource })); });
+    // No press: nothing opens, from the page or from anywhere else.
+    ask(pageWindow);
+    ask(window);
+    expect(opened).toEqual([]);
+    // A press in the frame: the app's window gives it the focus.
+    outer.tabIndex = 0;
+    act(() => { outer.focus(); window.dispatchEvent(new Event("blur")); });
+    expect(document.activeElement).toBe(outer);
+    ask(window);
+    expect(opened, "another window's request is never trusted").toEqual([]);
+    ask(pageWindow);
+    expect(opened).toEqual(["https://example.com/"]);
+    act(() => { vi.advanceTimersByTime(PRESS_MS + 1); });
+    ask(pageWindow);
+    expect(opened, "too long after the press").toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("opens a page over the whole phone screen, not as a tab, with its title and Close, and Escape closes it", () => {
+  phone.value = true;
+  try {
+    act(() => root.render(<VisualSheet />));
+    const tabs = useFileTabs.getState().tabs.length;
+    act(() => openVisual({ workspaceId: "w1", id: "p 1", title: "Report <b>", sessionId: "s1" }));
+    const sheet = document.body.querySelector("[data-testid=chat-visual-sheet]")!;
+    expect(sheet.getAttribute("role")).toBe("dialog");
+    expect(sheet.getAttribute("aria-label")).toBe("Report <b>");
+    expect(sheet.querySelector("[data-testid=chat-visual-frame]")?.getAttribute("srcdoc"))
+      .toBe(frameDocument(`${window.location.origin}/visual?id=p%201`, "Report <b>", "dark"));
+    expect(useFileTabs.getState().tabs).toHaveLength(tabs);
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.body.querySelector("[data-testid=chat-visual-sheet]")).toBeNull();
+  } finally {
+    phone.value = false;
+  }
 });

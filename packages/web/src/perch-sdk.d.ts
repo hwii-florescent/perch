@@ -267,7 +267,8 @@ declare module "@perch/sdk" {
   /** One tab of the shown workspace's strip. `id` is what the `tab.*` and `pane.*` commands take. */
   export interface TabInfo {
     id: string;
-    kind: "session" | "file" | "review" | "browser" | "mod";
+    /** `visual`: a page an agent showed in the chat (`perch show`), opened beside it; this window's only. */
+    kind: "session" | "file" | "review" | "browser" | "mod" | "visual";
     /** The name the strip shows. */
     label: string;
     /** A session's own title; a file's path. */

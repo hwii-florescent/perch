@@ -368,7 +368,7 @@ function ResourceTab({ tab, tabShape, dragging, separated }: {
   const { id, state, kind } = tab;
   const review = kind === "review";
   const browser = kind === "browser";
-  const testId = review ? `review-tab-${tab.workspaceId}` : browser ? "browser-tab" : kind === "mod" ? `mod-tab-${tab.mod}` : `file-tab-${tab.path}`;
+  const testId = review ? `review-tab-${tab.workspaceId}` : browser ? "browser-tab" : kind === "mod" ? `mod-tab-${tab.mod}` : kind === "visual" ? `visual-tab-${tab.path}` : `file-tab-${tab.path}`;
   return (
     <span className={TAB_SLOT} data-tab-entry={id}>
       {separated && <span className={SEPARATOR} aria-hidden="true" data-testid="tab-separator" />}
