@@ -283,6 +283,8 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
     facts about it (its scale factor).
   - `vendor/gpui-kit/crates/shell/src/style.rs`: OpenType font features, by tag and as CSS
     `font-variant-numeric: tabular-nums` (`tnum`).
+  - `vendor/gpui-kit/crates/shell/src/materialize/text_view.rs`: a comment only, saying that
+    GPUI's own SVG renderer now draws nothing for a file an SVG names.
   - `vendor/gpui-kit/crates/shell/src/entities.rs` and
     `vendor/gpui-kit/crates/shell/src/materialize/components/scrollbar.rs`: a scroll request
     made before a scroll area's first layout waits for it, and one made after is taken in the
@@ -413,7 +415,10 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
   (`vendor/gpui-pre/src/app/headless_app_context.rs`), for the offscreen measuring example,
   presents only after a draw, as a display tick does; and a scroll handle holds its area at its
   bottom while the area keeps its size (`ScrollHandle::hold_bottom` in
-  `vendor/gpui-pre/src/elements/div.rs`).
+  `vendor/gpui-pre/src/elements/div.rs`); and the SVG renderer reads no file or URL an SVG
+  names, draws only inline PNG, JPEG, GIF and WebP, and refuses an SVG whose pictures would
+  decode to more than 16 megapixels (`sealed_image_href_resolver` and `svg_pictures_fit` in
+  `vendor/gpui-pre/src/svg_renderer.rs`).
 - gpui-kit on GPUI 0.3.13: gpui-kit 0.7.1 was published against 0.3.8, so its pins move to
   0.3.13, its optional `gpui-fast` backend (which pins 0.3.8) is removed, and its code follows
   0.3.13's API unmarked where the change is mechanical (`IntoElement` now blanket-implemented,

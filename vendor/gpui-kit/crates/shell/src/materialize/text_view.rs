@@ -284,8 +284,10 @@ fn decode_image(bytes: Vec<u8>, renderer: SvgRenderer) -> ImageResult {
     Ok(Arc::new(RenderImage::new(frames)))
 }
 
-/// GPUI renders an SVG `<image>` whose href is not a data URL from the local
-/// file it names, which would draw files the script has no grant to read.
+/// An SVG `<image>` whose href is not a data URL names a file the script may
+/// have no grant to read. PERCH: GPUI's own renderer already draws nothing for
+/// one (`gpui::sealed_image_href_resolver`); a text view refuses the whole
+/// image instead, so the document shows it failed rather than a blank.
 /// Parse the SVG with a resolver that records such an href, and refuse the
 /// image when it has one.
 fn refuse_svg_file_references(bytes: &[u8]) -> Result<(), ImageCacheError> {
