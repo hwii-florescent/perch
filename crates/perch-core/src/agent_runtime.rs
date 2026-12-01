@@ -2447,6 +2447,58 @@ fn process_cwd(pid: u32) -> Option<String> {
 /// hashing each process's arguments (`KERN_PROCARGS2`) into the fingerprint would close it.
 const PROCESS_TABLE_KEPT: Duration = Duration::from_secs(30);
 
+/// Parent, group, terminal's foreground group, state, name and start ([`process_fields`]).
+#[cfg(target_os = "macos")]
+type ProcessFields = (u32, u32, u32, u32, [libc::c_char; 16], (u64, u64));
+
+/// What [`process_trees`] fingerprints of one process: its parent, group, its terminal's foreground
+/// group, state, name and start. macOS reads another user's process (a root shell under `sudo`) only
+/// in short, without the last two: the terminal's own shell, the root, still gives the foreground
+/// group. `None` for a process that is gone.
+#[cfg(target_os = "macos")]
+fn process_fields(pid: u32) -> Option<ProcessFields> {
+    // SAFETY: zeroed plain-data structs the kernel fills; byte counts are checked.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&info) as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    if read == size {
+        let started = (info.pbi_start_tvsec, info.pbi_start_tvusec);
+        let (ppid, pgid, tpgid) = (info.pbi_ppid, info.pbi_pgid, info.e_tpgid);
+        return Some((ppid, pgid, tpgid, info.pbi_status, info.pbi_comm, started));
+    }
+    // <sys/proc_info.h>'s `proc_bsdshortinfo` (64 bytes), which the locked libc lacks.
+    #[repr(C)]
+    struct ShortInfo {
+        pid: u32,
+        ppid: u32,
+        pgid: u32,
+        status: u32,
+        comm: [libc::c_char; 16],
+        ids: [u32; 8],
+    }
+    const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
+    let mut short: ShortInfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&short) as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            PROC_PIDT_SHORTBSDINFO,
+            0,
+            (&mut short as *mut ShortInfo).cast(),
+            size,
+        )
+    };
+    (read == size).then_some((short.ppid, short.pgid, 0, short.status, short.comm, (0, 0)))
+}
+
 /// One POSIX `ps` snapshot of every process, for [`AgentRuntimeAdapter::process_table`].
 async fn foreground_ps() -> anyhow::Result<String> {
     let mut command = tokio::process::Command::new("ps");
@@ -2475,33 +2527,7 @@ fn process_trees(roots: &[u32]) -> Option<u64> {
             let mut stack = vec![root];
             while let Some(pid) = stack.pop() {
                 left = left.checked_sub(1)?;
-                // SAFETY: zeroed plain-data structs the kernel fills; byte counts are checked.
-                let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-                let size = std::mem::size_of_val(&info) as libc::c_int;
-                let read = unsafe {
-                    libc::proc_pidinfo(
-                        pid as libc::c_int,
-                        libc::PROC_PIDTBSDINFO,
-                        0,
-                        (&mut info as *mut libc::proc_bsdinfo).cast(),
-                        size,
-                    )
-                };
-                if read == size {
-                    let started = (info.pbi_start_tvsec, info.pbi_start_tvusec);
-                    let groups = (info.pbi_pgid, info.e_tpgid);
-                    (
-                        pid,
-                        info.pbi_ppid,
-                        groups,
-                        info.pbi_status,
-                        info.pbi_comm,
-                        started,
-                    )
-                        .hash(&mut hash);
-                } else {
-                    (pid, u32::MAX).hash(&mut hash);
-                }
+                (pid, process_fields(pid)).hash(&mut hash);
                 // A full list may have been cut short: twice as long, until it is not.
                 let mut children = vec![0 as libc::pid_t; 64];
                 let count = loop {
@@ -2890,6 +2916,20 @@ mod tests {
             Some(alone),
             "the shell ended"
         );
+    }
+
+    /// Another user's process (launchd, root's) is read in short, so a root shell under `sudo` that
+    /// stops or execs still moves the fingerprint.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn another_users_process_is_read_in_short() {
+        let (ppid, _, _, _, comm, _) = super::process_fields(1).expect("launchd is read");
+        let name: Vec<u8> = comm
+            .iter()
+            .take_while(|&&c| c != 0)
+            .map(|&c| c as u8)
+            .collect();
+        assert_eq!((ppid, name.as_slice()), (0, &b"launchd"[..]));
     }
 
     /// A `ps` snapshot is reused only under the process trees it sampled and never when asked
