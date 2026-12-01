@@ -6835,6 +6835,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "futures",
+ "image",
  "libc",
  "log",
  "perchd",

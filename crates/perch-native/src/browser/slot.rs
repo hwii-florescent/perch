@@ -23,12 +23,13 @@ use std::sync::Arc;
 /// A window's pages, shared by the window and the slots it draws.
 pub type Shared = Rc<RefCell<Browsers>>;
 
-/// What the window says about this frame: covered, the colours, each page's toolbar.
+/// What the window says about this frame: covered, the colours, each page's toolbar and Design mode tray.
 #[derive(Clone)]
 pub struct FrameLook {
     pub cover: bool,
     pub look: Look,
     pub toolbars: HashMap<String, gpui::AnyView>,
+    pub trays: HashMap<String, gpui::AnyView>,
 }
 
 thread_local! {
@@ -54,20 +55,28 @@ pub fn set_frame(window: WindowId, look: FrameLook) {
     LOOKS.with(|l| l.borrow_mut().insert(window, look));
 }
 
-/// A page with its toolbar (when a screen draws one) over it.
+/// A page with its toolbar (when a screen draws one) over it, and Design mode's notes tray (when open) beside it.
 pub fn page_with_toolbar(
     pages: &Shared,
     key: &str,
     cover: bool,
     look: Look,
     toolbar: Option<gpui::AnyView>,
+    tray: Option<gpui::AnyView>,
 ) -> AnyElement {
+    let page = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(page_slot(pages, key, cover, look))
+        .children(tray.map(|view| div().flex_none().w(gpui::px(300.)).h_full().child(view)));
     div()
         .size_full()
         .flex()
         .flex_col()
         .children(toolbar.map(|view| div().flex_none().h(gpui::px(43.)).w_full().child(view)))
-        .child(page_slot(pages, key, cover, look))
+        .child(page)
         .into_any_element()
 }
 
@@ -84,7 +93,8 @@ impl crate::mods::engines::EngineKind for Engine {
             return div().size_full().into_any_element();
         };
         let toolbar = frame.toolbars.get(key).cloned();
-        page_with_toolbar(&pages, key, frame.cover, frame.look, toolbar)
+        let tray = frame.trays.get(key).cloned();
+        page_with_toolbar(&pages, key, frame.cover, frame.look, toolbar, tray)
     }
 }
 

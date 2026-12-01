@@ -197,14 +197,14 @@ The command fails when any copy of the current revision failed.
 - The core keeps the last 256 reports and 16 open questions. Past that it drops
   the oldest. A screen's reports go when it disconnects.
 
-## API reference (1.17)
+## API reference (1.18)
 
 The full signatures and field docs are in `perch-sdk.d.ts`; this lists what each
 export is for.
 
 ### `version: string`
 
-This page's SDK version, as semver (`"1.17.0"`). 1.1 added `assetUrl`,
+This page's SDK version, as semver (`"1.18.0"`). 1.1 added `assetUrl`,
 `useInstance` and `useInstanceState`; 1.2 the status bar, tab strip and pane
 header surface; 1.3 navigation (the sidebar); 1.4 resources (the Git review,
 `useResourceState`, and the terminal, layout and focus queries); 1.5 files, the
@@ -225,7 +225,9 @@ adds `Submenu`, a menu row that opens a list of choices beside the menu (hover, 
 the review's diff (`DiffView`). 1.13 adds `tip(label, command)`. 1.14 adds `formatPath(path, max?, home?)` and `useHome(hostId?)`. 1.15 adds `DecisionsDialog`, the Pending decisions dialog
 (`stock:terminal-decisions`) the chat opens from its chip, with held messages and Do it here. 1.16 adds
 `useAttachmentPreview(path)` and `NativeUiMessage.attachments`, the pictures a person sent with a message. 1.17 adds
-`ChatVisual` and `NativeUiTranscript.visuals`, the pictures an agent showed with `perch show`.
+`ChatVisual` and `NativeUiTranscript.visuals`, the pictures an agent showed with `perch show`. 1.18 adds Design mode:
+the browser toolbar's `design` toggle, the notes tray `stock:browser-notes` (`BrowserNotesProps`), the browser source
+of `ContextSource` and Ask agent's `pictures`.
 
 ### `useKeybindings(): KeybindEntry[]`
 
@@ -786,7 +788,7 @@ Stock screens now: `keybind-help`, `status`, `tabs`, `pane-header`,
 pages (`settings-general` … `settings-permissions`, above), `start`,
 `editor-menu`, `terminal-search`, `slash-popover`, `session-split`,
 `phone-size`, `terminal-toolbar`, `agent-control`, `dock-tab`, `dock-actions`,
-`browser-toolbar`, and the phone's `mobile-header`, `mobile-switcher`,
+`browser-toolbar`, `browser-notes`, and the phone's `mobile-header`, `mobile-switcher`,
 `mobile-panes`, `mobile-files` and `mobile-keys`. What Perch keeps for itself,
 and why, is listed in docs/DECISIONS.md (2026-11-09, "Terminal and dock chrome,
 the browser toolbar and the phone's screens"). The dialogs and

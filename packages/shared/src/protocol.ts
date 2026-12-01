@@ -15,7 +15,9 @@ export type ContextSource =
   | { kind: "file"; path: string }
   | { kind: "editor"; path: string; text: string; startLine: number; endLine: number; dirty: boolean }
   | { kind: "diff"; path: string; text: string; revision: string; comparison: string }
-  | { kind: "terminal"; sessionId: string; text: string };
+  | { kind: "terminal"; sessionId: string; text: string }
+  /** Notes the person wrote on one browser page (capability `context.bridge.browser.v1`); the core reads them. */
+  | { kind: "browser"; pageId: string; noteIds: string[] };
 
 export interface ContextPacket {
   workspaceId: string;
@@ -1633,6 +1635,59 @@ export interface BrowserSuggestMessage {
   query: string;
 }
 
+/** The notes of a workspace's page (`pageKey`, the window's key for it; none: every page of the workspace)
+ * (capability `browser.notes.v1`). Answered with `browser.notes.result`. */
+export interface BrowserNotesListMessage {
+  type: "browser.notes.list";
+  requestId: string;
+  workspaceId: string;
+  pageKey?: string;
+}
+
+/** Save a note: without `id`, a new one on the element the page script described (`element`, checked by the core)
+ * with its `picture` (base64 PNG); with `id`, the person's changes (`comment`, `intent`, `strokes`). The core draws
+ * the strokes on the picture. Answered with `browser.notes.result` for the page. */
+export interface BrowserNotesSaveMessage {
+  type: "browser.notes.save";
+  requestId: string;
+  workspaceId: string;
+  pageKey: string;
+  id?: string;
+  url?: string;
+  title?: string;
+  element?: unknown;
+  comment?: string;
+  intent?: string;
+  strokes?: BrowserNoteStroke[];
+  picture?: string;
+}
+
+/** Delete notes and their pictures. Answered with `browser.notes.result`. */
+export interface BrowserNotesDeleteMessage {
+  type: "browser.notes.delete";
+  requestId: string;
+  workspaceId: string;
+  noteIds: string[];
+}
+
+/** Share notes with the agents of their workspace (`perch browser notes`), or stop. Answered with
+ * `browser.notes.result`. */
+export interface BrowserNotesShareMessage {
+  type: "browser.notes.share";
+  requestId: string;
+  workspaceId: string;
+  noteIds: string[];
+  shared: boolean;
+}
+
+/** A note's pictures. Answered with `browser.notes.picture.result`. */
+export interface BrowserNotesPictureMessage {
+  type: "browser.notes.picture";
+  requestId: string;
+  workspaceId: string;
+  noteId: string;
+}
+
 /** The family of a session: the other members of its run and what each is doing (capability
  * `crew.v1`). Answered with `crew.state`; a session outside any run gets no rows. */
 export interface CrewGetMessage {
@@ -3198,6 +3253,11 @@ export type ClientMessage =
   | BrowserHistoryRecordMessage
   | BrowserHistorySearchMessage
   | BrowserSuggestMessage
+  | BrowserNotesListMessage
+  | BrowserNotesSaveMessage
+  | BrowserNotesDeleteMessage
+  | BrowserNotesShareMessage
+  | BrowserNotesPictureMessage
   | InstructionsGetMessage
   | ModsListMessage
   | ModsSetMessage
@@ -3495,11 +3555,88 @@ export interface BrowserHistoryEntry {
   title: string;
 }
 
+/** A note the person wrote on one element of a browser page in Design mode (capability `browser.notes.v1`).
+ * `comment`, `intent` and `strokes` are the person's; `url`, `title`, `origin` and `element` came from the page
+ * and are untrusted. An agent sees a note only once the person sent or shared it. */
+export interface BrowserNote {
+  id: string;
+  workspaceId: string;
+  /** The page's id, as agents know it. */
+  pageId: string;
+  /** The page's address when picked, redacted. */
+  url: string;
+  title: string;
+  origin: string;
+  element: BrowserNoteElement;
+  comment: string;
+  intent: "fix" | "change" | "question";
+  strokes: BrowserNoteStroke[];
+  /** Likely source files, from a workspace search: a guess. */
+  hints: BrowserNoteHint[];
+  hasPicture: boolean;
+  hasDrawing: boolean;
+  /** Readable by `perch browser notes` in this workspace. */
+  shared: boolean;
+  /** Sent to an agent through Context Bridge. */
+  sent: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** The element a note points at, as the core checked it. */
+export interface BrowserNoteElement {
+  tag: string;
+  role: string;
+  name: string;
+  selector: string;
+  text: string;
+  html: string;
+  styles: Record<string, string>;
+  attributes: Record<string, string>;
+  /** `[x, y, width, height]` in the page's CSS pixels. */
+  box: [number, number, number, number];
+  /** A password, card or one-time-code field: no name, text or HTML is kept. */
+  secret: boolean;
+}
+
+/** One stroke on a note's picture: `pen` through `points`, `arrow` or `box` from the first point to the second;
+ * points are `[x, y]` between 0 and 1 of the picture's size. */
+export interface BrowserNoteStroke {
+  tool: "pen" | "arrow" | "box";
+  points: [number, number][];
+}
+
+/** A likely source file of a note's element: a guess, never used to edit. */
+export interface BrowserNoteHint {
+  path: string;
+  line: number;
+}
+
 /** Reply to `browser.suggest`: the engine's completions, best first. */
 export interface BrowserSuggestResultMessage {
   type: "browser.suggest.result";
   requestId: string;
   suggestions: string[];
+}
+
+/** Reply to `browser.notes.list`, `.save`, `.delete` and `.share`: the notes of the page asked about (`pageId`),
+ * or of the whole workspace, oldest first. `saved` names the note a save made or changed. */
+export interface BrowserNotesResultMessage {
+  type: "browser.notes.result";
+  requestId: string;
+  workspaceId: string;
+  pageId?: string;
+  notes: BrowserNote[];
+  saved?: string;
+}
+
+/** Reply to `browser.notes.picture`: the note's picture and drawing as base64 PNG, when it has them. */
+export interface BrowserNotesPictureResultMessage {
+  type: "browser.notes.picture.result";
+  requestId: string;
+  noteId: string;
+  picture?: string;
+  drawing?: string;
 }
 
 /** A mod: a folder with a `main.js` that Perch's own page runs with the person's full access. */
@@ -4427,6 +4564,8 @@ export type ServerMessage =
   | AttentionSnapshotMessage
   | BrowserHistoryResultMessage
   | BrowserSuggestResultMessage
+  | BrowserNotesResultMessage
+  | BrowserNotesPictureResultMessage
   | InstructionsStateMessage
   | MemoryStateMessage
   | ModsStateMessage

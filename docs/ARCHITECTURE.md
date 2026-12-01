@@ -1074,6 +1074,19 @@ read may run the page's getters or a Proxy's traps) and counts what its rate dro
 frame or a typed secret field (both count them again once WebKit made it, and answer `page_changed` on a change), and is made only of a page on screen. Safari's Web Inspector attaches
 only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
 
+**Browser notes** (`browser_notes.rs` model and packet text, `db/browser_notes.rs`, `server/browser_notes.rs`; native
+`browser/design.rs` picker and `workspace/browser_notes.rs`; stock screen `browser-notes`; capabilities
+`browser.notes.v1` and `context.bridge.browser.v1`; [Context Bridge](CONTEXT-BRIDGE.md#browser-notes)). Design mode
+is the native window's: while it picks, its key monitor (`browser/keys.rs`) takes every mouse event over the page and the
+picking keys before AppKit dispatches them, so the page gets none. It asks the page script in `perch-agent` for the
+element at a point, the next control and a picked element's details. It draws the highlight as its own view over the
+page and takes the element's picture with WebKit's snapshot. These requests are named `design\n…` and answered in the
+window, never to the core. The window saves each pick at once (`browser.notes.save`). The core checks and cleans the
+element, keeps the picture, adds source hints and redraws the strokes onto a flattened copy when the person edits the
+note. Notes are sent only as Context Bridge's `browser` source (one page's notes, read by the core, so a screen cannot
+change them after preview), or read by agents with `perch browser notes` once shared. A send marks them sent; an
+edit after it does not stay sent.
+
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the
 core projects the transcript it reads that row back: a user row whose text is exactly a banner this module

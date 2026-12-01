@@ -2,7 +2,8 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! Browser toolbar, the stock screen `stock:browser-toolbar`: the row over a browser page (a tab's, or the drawer's):
 //! back, forward, reload, the address with its suggestions (typed text to go to or search for, engine suggestions
-//! when the person turned them on, and remembered pages, each removable), and Open externally.
+//! when the person turned them on, and remembered pages, each removable), Design mode (notes on the page's elements,
+//! where Perch has it for the page) and Open externally.
 //!
 //! The page is Perch's (the engine: the desktop's native webview, or a sandboxed frame without the desktop app), and so
 //! are where it goes, what the address holds while typed (it survives this screen being swapped), the suggestions and
@@ -18,7 +19,7 @@ import { cn, ghostButton, PageIcon } from "@perch/sdk";
 // No SDK call at a stock source's top level (docs/MOD-SDK.md, "Stock screen sources"): the class is joined when drawn.
 const BTN_LOOK = "grid h-7 w-7 shrink-0 place-items-center focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-fg max-[700px]:size-11";
 const LINE = { fill: "none", stroke: "currentColor", strokeWidth: "1.3", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
-export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal }) {
+export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal, design }) {
     const { rows, picked } = address;
     const BTN = cn(ghostButton, BTN_LOOK);
     return (_jsxs("div", {
@@ -156,6 +157,23 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
                     }))
                 ]
             }),
+            design && (_jsx("button", {
+                type: "button",
+                className: cn(BTN, design.on && "bg-surface-1 text-fg"),
+                "data-testid": "browser-design",
+                title: design.on ? "Leave Design mode" : "Design mode: notes on this page's elements",
+                "aria-label": "Design mode",
+                "aria-pressed": design.on,
+                disabled: !started,
+                onClick: design.onToggle,
+                children: _jsx("svg", {
+                    width: "14",
+                    height: "14",
+                    viewBox: "0 0 20 20",
+                    ...LINE,
+                    children: _jsx("path", { d: "M4 16l1-4 8-8 3 3-8 8-4 1zM11 6l3 3" })
+                })
+            })),
             _jsxs("button", {
                 type: "button",
                 className: cn(BTN, "w-auto gap-2 px-1 text-[10px] @min-[461px]:flex"),

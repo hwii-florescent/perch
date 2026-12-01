@@ -98,6 +98,7 @@ const WORKSPACE_TABLES: &[&str] = &[
     "file_save_operations",
     "git_previews",
     "workspace_terminals",
+    "browser_notes",
     "surface_resources",
     "viewer_presentations",
 ];
@@ -413,6 +414,16 @@ impl HistoryDb {
         // Move any active selection off the project before it goes.
         self.set_project_archived(id, true)?;
         let conn = self.conn.lock().unwrap();
+        // Browser notes go below with the other rows; their pictures are files.
+        let notes: Vec<String> = conn
+            .prepare(
+                "SELECT id FROM browser_notes WHERE workspace_id IN (SELECT id FROM workspaces WHERE project_id = ?1)",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map(params![id], |row| row.get(0))?
+                    .collect()
+            })
+            .unwrap_or_default();
         for table in WORKSPACE_TABLES {
             let sql = format!(
                 "DELETE FROM {table} WHERE workspace_id IN (SELECT id FROM workspaces WHERE project_id = ?1)"
@@ -444,6 +455,11 @@ impl HistoryDb {
         )?;
         conn.execute("DELETE FROM workspaces WHERE project_id = ?1", params![id])?;
         conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+        if let Some(root) = self.browser_notes_root.lock().unwrap().as_deref() {
+            for note in &notes {
+                crate::browser_notes::remove_pictures(root, note);
+            }
+        }
         Ok(())
     }
 

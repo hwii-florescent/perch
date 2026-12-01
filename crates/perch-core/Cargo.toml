@@ -47,6 +47,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # The relay seals every frame before it leaves this machine (`relay/wire.rs`).
 aes-gcm = "0.10"
 base64 = "0.22"
+# The drawing on a browser note's picture, flattened into a PNG (`browser_notes::flatten`); the version perch-native uses.
+image = { version = "0.25", default-features = false, features = ["png"] }
 tower = { version = "0.5", features = ["util"] }
 # Used only for CLI-attached terminal blocked-state (approval-prompt)
 # detection in server.rs — see `blocked_patterns`/`strip_ansi`.

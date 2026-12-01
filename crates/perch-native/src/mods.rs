@@ -359,6 +359,18 @@ pub const STOCK: &[(&str, &str)] = &[
         include_str!("../mods/browser-toolbar/browser-toolbar/main.js"),
     ),
     (
+        "browser-notes/main.js",
+        include_str!("../mods/browser-notes/main.js"),
+    ),
+    (
+        "browser-notes/mod.json",
+        include_str!("../mods/browser-notes/mod.json"),
+    ),
+    (
+        "browser-notes/browser-notes/main.js",
+        include_str!("../mods/browser-notes/browser-notes/main.js"),
+    ),
+    (
         "terminal-suggestions/main.js",
         include_str!("../mods/terminal-suggestions/main.js"),
     ),

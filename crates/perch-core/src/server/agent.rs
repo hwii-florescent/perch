@@ -460,6 +460,19 @@ pub(super) async fn browser(
     }
 }
 
+/// `POST {base}agent/browser/notes`: the browser notes of the caller's workspace that the person shared or sent.
+pub(super) async fn browser_notes(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    match authorize(&state, &peer, &headers, &body) {
+        Ok(identity) => super::browser_notes::agent_notes(&state, &identity, &body),
+        Err((status, error)) => refuse(status, error),
+    }
+}
+
 /// `POST {base}agent/stop`: stop one of the caller's own sub-sessions.
 pub(super) async fn stop(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,

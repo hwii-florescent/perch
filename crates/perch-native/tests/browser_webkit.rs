@@ -2,10 +2,11 @@
 //! fixture page through the isolated `perch-agent` world (stable refs, no password value, nothing the page can see,
 //! pictures of the page and of one element, no view for an unshown page), a loopback page loads, its address and
 //! title come back, a cover's still picture arrives, the key monitor takes a window shortcut from
-//! the page and leaves typing to it, a press beside the page takes the keyboard back, and closing the last page
-//! ends its WebContent process. The fixture's console, requests and PDF are read as agents read them (its error, its
-//! 404 with the token redacted and no headers, the main document's status and a failed load). Prints the helpers'
-//! pids and footprints.
+//! the page and leaves typing to it, Design mode's picker takes every mouse event over the page (which sees none) and
+//! picks the element under a press with its details and picture, a press beside the page takes the keyboard back, and
+//! closing the last page ends its WebContent process. The fixture's console, requests and PDF are read as agents read
+//! them (its error, its 404 with the token redacted and no headers, the main document's status and a failed load).
+//! Prints the helpers' pids and footprints.
 //!
 //! Starts WebKit, so it runs only with `PERCH_WEBKIT_PROBE=1` (macOS); otherwise it says so and passes. Events are
 //! built in this process and given to the app (`-[NSApplication sendEvent:]`); nothing is posted to the screen.
@@ -32,9 +33,10 @@ mod probe {
     };
     use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send, Encode, Encoding};
+    use perch_native::browser::design::{Picked, Pointer, REQUEST};
     use perch_native::browser::slot::{page_slot, reconcile, Look, Shared};
     use perch_native::browser::view::WryFactory;
-    use perch_native::browser::{keys, Browsers, PageEvent};
+    use perch_native::browser::{keys, Browsers, Frame, PageEvent};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -148,7 +150,9 @@ mod probe {
         port
     }
 
-    const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key)</script>";
+    const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key);\
+        for (const t of ['mousemove', 'mousedown', 'mouseup', 'click', 'pointermove', 'pointerdown', 'pointerup', 'mouseover'])\
+        addEventListener(t, () => document.title = 'mouse ' + t, true)</script>";
 
     /// A page that floods its console: one message with a Proxy of an Error whose handler counts every trap looked up
     /// (the title says how many were, and whether this WebKit has `Error.isError`), a real Error and a DOMException,
@@ -782,16 +786,35 @@ mod probe {
                     let taken: Rc<RefCell<Vec<Keystroke>>> = Rc::default();
                     let offered: Rc<RefCell<Vec<String>>> = Rc::default();
                     let (seen, asked) = (taken.clone(), offered.clone());
+                    let keyed_at: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
+                    let key_at = keyed_at.clone();
+                    // As the window's: the pages picking and where, and what the picker was given.
+                    let picking: Rc<RefCell<Vec<(String, Frame)>>> = Rc::default();
+                    let pointed: Rc<RefCell<Vec<(keys::Mouse, f64, f64)>>> = Rc::default();
+                    let (over, given) = (picking.clone(), pointed.clone());
                     let monitor = unsafe {
                         keys::install(
                             parent,
-                            Rc::new(move |k: &Keystroke| {
+                            Rc::new(move |k: &Keystroke, at: (f64, f64)| {
                                 asked.borrow_mut().push(k.key.clone());
+                                key_at.borrow_mut().push(at);
                                 let take = k.modifiers.platform && k.key == "t";
                                 if take {
                                     seen.borrow_mut().push(k.clone());
                                 }
                                 take
+                            }),
+                            Rc::new(move |mouse: keys::Mouse, x: f64, y: f64| {
+                                let inside = over.borrow().iter().any(|(_, f)| {
+                                    x >= f64::from(f.x)
+                                        && y >= f64::from(f.y)
+                                        && x < f64::from(f.x + f.width)
+                                        && y < f64::from(f.y + f.height)
+                                });
+                                if inside {
+                                    given.borrow_mut().push((mouse, x, y));
+                                }
+                                inside
                             }),
                         )
                     };
@@ -818,6 +841,111 @@ mod probe {
                         "x reaches the page",
                         pages.borrow().meta("page").title == "key x",
                     );
+
+                    // Design mode: the picker takes every mouse event over the page, which sees none of them, and a press
+                    // picks the element under it (the page's input, 8 CSS pixels in) with its details and picture.
+                    check("Design mode starts", pages.borrow_mut().design_toggle("page"));
+                    *picking.borrow_mut() = pages.borrow().picking_frames();
+                    let frame = picking.borrow().first().map(|(_, f)| *f);
+                    check("the picking page is where it was drawn", frame.is_some());
+                    let frame = frame.unwrap_or(Frame { x: 200., y: 0., width: 600., height: 600. });
+                    // A key is given with where its page is, in the picker's coordinates: so the picking keys are
+                    // only the picking page's.
+                    check(
+                        "each key comes with the middle of the page that has the keyboard",
+                        !keyed_at.borrow().is_empty()
+                            && keyed_at.borrow().iter().all(|&(x, y)| {
+                                (x - f64::from(frame.x + frame.width / 2.)).abs() < 1.
+                                    && (y - f64::from(frame.y + frame.height / 2.)).abs() < 1.
+                            }),
+                    );
+                    // A press beside the page is the window's (the picker takes only what is over the page): the
+                    // keyboard comes back, so a press reaching the page would show as the page taking it again.
+                    unsafe { send(press(number, 1, 100., 300.)) };
+                    check(
+                        "a press beside a picking page is the window's",
+                        pointed.borrow().is_empty() && !pages.borrow().page_has_keyboard(),
+                    );
+                    let (x, y) = (f64::from(frame.x) + 20., f64::from(frame.y + frame.height) - 15.);
+                    for kind in [5, 1, 2] {
+                        unsafe { send(press(number, kind, x, y)) };
+                    }
+                    let given: Vec<_> = pointed.borrow().clone();
+                    check(
+                        "the picker is given the move, press and release",
+                        given.iter().map(|(m, _, _)| *m).collect::<Vec<_>>()
+                            == [keys::Mouse::Move, keys::Mouse::Press, keys::Mouse::Other],
+                    );
+                    // AppKit never gave the page the press: unlike the press on the page below, it took no keyboard.
+                    check(
+                        "the page is given none of them",
+                        !pages.borrow().page_has_keyboard(),
+                    );
+                    for (mouse, x, y) in given {
+                        let pointer = match mouse {
+                            keys::Mouse::Move => Pointer::Move(x, y),
+                            keys::Mouse::Press => Pointer::Press(x, y),
+                            keys::Mouse::Other => continue,
+                        };
+                        pages.borrow_mut().design_pointer("page", pointer);
+                    }
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let mut picked: Option<Picked> = None;
+                    while picked.is_none() && Instant::now() < deadline {
+                        while let Ok((key, event)) = rx.try_recv() {
+                            match event {
+                                PageEvent::Answer { request, result } if request.starts_with(REQUEST) => {
+                                    picked = picked.or(pages.borrow_mut().design_answer(&key, &request, result));
+                                }
+                                event => pages.borrow_mut().on_event(&key, event),
+                            }
+                        }
+                        pause(50).await;
+                    }
+                    println!(
+                        "browser_webkit: picked {:?}, picture {:?} chars",
+                        picked.as_ref().map(|p| &p.element["tag"]),
+                        picked.as_ref().and_then(|p| p.picture.as_ref()).map(String::len)
+                    );
+                    check(
+                        "a press picks the input under it",
+                        picked.as_ref().is_some_and(|p| p.element["tag"] == "input"),
+                    );
+                    check(
+                        "the pick has its picture",
+                        picked.as_ref().and_then(|p| p.picture.as_ref()).is_some_and(|png| png.len() > 100),
+                    );
+                    // Cropped to the element's box (at most the window's scale and zoom), not the whole page.
+                    let size = picked.as_ref().and_then(|p| p.picture.as_ref()).and_then(|png| {
+                        use base64::Engine as _;
+                        let bytes = base64::engine::general_purpose::STANDARD.decode(png).ok()?;
+                        let at = |i: usize| Some(u32::from_be_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
+                        Some((at(16)?, at(20)?))
+                    });
+                    let bounds = picked
+                        .as_ref()
+                        .and_then(|p| Some((p.element["box"][2].as_f64()?, p.element["box"][3].as_f64()?)));
+                    println!("browser_webkit: the pick's picture {size:?} for its box {bounds:?}");
+                    check(
+                        "the pick's picture is the element, not the page",
+                        size.zip(bounds).is_some_and(|((w, h), (bw, bh))| {
+                            f64::from(w) <= bw * 3.0 + 2.0 && f64::from(h) <= bh * 3.0 + 2.0
+                        }),
+                    );
+                    check("picking ends with the pick", !pages.borrow().design_picking("page"));
+                    pages.borrow_mut().poll();
+                    pause(500).await;
+                    while let Ok((key, event)) = rx.try_recv() {
+                        pages.borrow_mut().on_event(&key, event);
+                    }
+                    // A hidden window's WebKit dispatches no DOM mouse event even when not picking, so this is the
+                    // page's own view of it, not the proof (the keyboard check above is).
+                    check(
+                        "the page's script saw no mouse event while picking",
+                        pages.borrow().meta("page").title == "key x",
+                    );
+                    pages.borrow_mut().design_off("page");
+                    picking.borrow_mut().clear();
 
                     // A press beside the page takes the keyboard back; one on the page gives it again.
                     unsafe { send(press(number, 1, 100., 300.)) };

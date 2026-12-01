@@ -5,9 +5,10 @@
  * never retried after an uncertain answer, kept here (not in the screen) so a copy swapped in mid-send cannot send
  * again and shows the same state.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ContextAgent, ContextPacket } from "@perch/shared";
 import { askAgent, requestContext, useContextBridge } from "../contextBridge";
+import { loadPictures, reloadPictures, useBrowserNotes } from "../browserNotes";
 import { usePerchStore } from "../store";
 import { activateTab } from "../workspaceTabs";
 import { newId } from "../ids";
@@ -30,12 +31,21 @@ export function ContextBridge() {
   const ids = useRef(new WeakMap<object, string>());
   const captureId = (value: object) => { if (!ids.current.has(value)) ids.current.set(value, newId()); return ids.current.get(value)!; };
 
+  // Notes' pictures are shown before Send (each note's drawing, else its picture).
+  const notes = capture?.source.kind === "browser" ? capture.source.noteIds : null;
+  const known = useBrowserNotes((state) => state.pictures);
+  // Afresh: a copy cached before an edit in another window would not be what the preview's digest covers.
+  useEffect(() => { if (capture && notes) reloadPictures(capture.workspaceId, notes); }, [capture, notes]);
+  // null until every note's pictures came: Send waits for them.
+  const pictures = notes ? (notes.every((id) => known[id]) ? notes.flatMap((id) => { const src = known[id]?.drawing ?? known[id]?.picture; return src ? [src] : []; }) : null) : undefined;
   const update = useCallback((owner: unknown, next: Partial<SendState>) => setSend((now) => (now.capture === owner ? { ...now, state: { ...now.state, ...next } } : now)), []);
   const actions = useMemo(() => ({
     ask: () => { const open = useContextBridge.getState().menu; if (open) askAgent(open.workspaceId, open.source); },
     closeMenu: () => useContextBridge.setState({ menu: null }),
     preview: async (instruction: string): Promise<Preview> => {
       if (!capture) throw new Error("Nothing is being asked about.");
+      // A picture whose fetch failed is asked for again with each preview (a refresh, a reconnect): Send waits for it.
+      if (capture.source.kind === "browser") for (const id of capture.source.noteIds) loadPictures(capture.workspaceId, id);
       const reply = await requestContext({ type: "context.preview", requestId: newId(), workspaceId: capture.workspaceId, source: capture.source, instruction });
       if (reply.type !== "context.preview.result" || reply.packet.workspaceId !== capture.workspaceId) throw new Error("Perch did not prepare this context.");
       return { packet: reply.packet, agents: reply.agents };
@@ -68,7 +78,7 @@ export function ContextBridge() {
 
   if (!menu && !capture) return null;
   const props = {
-    connected, actions, sendState: current.state,
+    connected, actions, sendState: current.state, pictures,
     menu: menu ? { x: menu.x, y: menu.y, workspaceId: menu.workspaceId, sessionId: menu.source.kind === "terminal" ? menu.source.sessionId : undefined, selection: menu.source.kind === "terminal" ? menu.source.text : undefined } : null,
     capture: capture ? { id: captureId(capture), workspaceId: capture.workspaceId, source: capture.source } : null,
   };

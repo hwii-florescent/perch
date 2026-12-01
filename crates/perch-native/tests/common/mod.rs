@@ -238,12 +238,36 @@ impl Harness {
         Self::locating(move || Ok(core.clone()), commands, updates)
     }
 
+    /// A window whose browser pages are `pages` (fake views: no WebKit runs headless).
+    pub fn with_pages(
+        core: Core,
+        commands: UnboundedSender<Order>,
+        updates: UnboundedReceiver<Update>,
+        pages: perch_native::browser::Browsers,
+    ) -> Self {
+        Self::opening(
+            move || Ok(core.clone()),
+            commands,
+            updates,
+            |ws| ws.with_browser_pages(pages),
+        )
+    }
+
     /// A window that finds the core to attach each terminal to by calling `locate`, as the app
     /// does after a core restart.
     pub fn locating(
         locate: impl Fn() -> anyhow::Result<Core> + 'static,
         commands: UnboundedSender<Order>,
         updates: UnboundedReceiver<Update>,
+    ) -> Self {
+        Self::opening(locate, commands, updates, |ws| ws)
+    }
+
+    fn opening(
+        locate: impl Fn() -> anyhow::Result<Core> + 'static,
+        commands: UnboundedSender<Order>,
+        updates: UnboundedReceiver<Update>,
+        setup: impl FnOnce(Workspace) -> Workspace,
     ) -> Self {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_platform::current_platform(true).text_system(),
@@ -257,9 +281,11 @@ impl Harness {
         let window = cx
             .open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
                 cx.new(|cx| {
-                    Workspace::new(Default::default(), Some(sender), cx)
-                        .with_core(locate)
-                        .with_clipboard(held)
+                    setup(
+                        Workspace::new(Default::default(), Some(sender), cx)
+                            .with_core(locate)
+                            .with_clipboard(held),
+                    )
                 })
             })
             .unwrap();

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
-import type { BrowserToolbarProps } from "@perch/sdk";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import type { BrowserNotesProps, BrowserToolbarProps } from "@perch/sdk";
 import { StockRoute } from "./mod-root";
 // The toolbar is the stock screen `stock:browser-toolbar` (or the person's copy); the page, its address draft and the
 // suggestions stay this file's.
 import BrowserToolbar from "../stock-ui/browser-toolbar/main";
+import BrowserNotes from "../stock-ui/browser-notes/main";
+import { deleteNotes, listNotes, loadPictures, notesWorkspace, saveNote, sendNotes, shareNotes, useBrowserNotes } from "../browserNotes";
 import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, nativeBrowser, noteBrowserFocus, onPassthrough, passthroughActive } from "../browserNative";
 import { browserAddress, openExternal, parseUrl, webUrl } from "../links";
 
@@ -66,6 +68,30 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   presentation.current = { settingsOpen, zoom };
   useEffect(() => { schedulePage.current(); }, [settingsOpen, zoom]);
   const started = url !== "";
+  // Design mode: the page's notes beside it (`stock:browser-notes`). The web has no picker; it lists, edits, shares and
+  // sends the notes made in the desktop app's window. Only this computer's workspaces: Context Bridge is local only.
+  const notesIn = notesWorkspace(tabId);
+  const designable = usePerchStore((s) => notesIn !== null && s.serverInfo?.capabilities?.includes("browser.notes.v1") === true && s.workspaces.some((w) => w.id === notesIn && w.hostId === "local"));
+  const [design, setDesign] = useState(false);
+  const designing = design && designable && notesIn !== null;
+  const notes = useBrowserNotes((s) => (notesIn ? s.notes[notesIn] : undefined));
+  const pageId = useBrowserNotes((s) => s.pages[tabId]);
+  const pictures = useBrowserNotes((s) => s.pictures);
+  const notesError = useBrowserNotes((s) => (notesIn ? s.errors[notesIn] ?? "" : ""));
+  useEffect(() => { if (designing) listNotes(notesIn, tabId); }, [designing, notesIn, tabId]);
+  const pageNotes = useMemo(() => (notes ?? []).filter((note) => note.pageId === pageId), [notes, pageId]);
+  const noteActions = useMemo<BrowserNotesProps["actions"]>(() => {
+    const workspace = notesIn ?? "";
+    return {
+      loadPictures: (noteId) => loadPictures(workspace, noteId),
+      save: (note) => saveNote(workspace, tabId, note),
+      delete: (noteIds) => deleteNotes(workspace, noteIds),
+      share: (noteIds, shared) => shareNotes(workspace, noteIds, shared),
+      send: (noteIds) => sendNotes(workspace, noteIds),
+      pick: null,
+      close: () => setDesign(false),
+    };
+  }, [notesIn, tabId]);
   const latest = useRef(url);
   latest.current = url;
   const report = useRef(onUrl);
@@ -247,8 +273,10 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
         onForward: () => act("forward"),
         onReload: () => act("reload"),
         onOpenExternal: () => openExternal(url),
+        design: designable ? { on: designing, onToggle: () => setDesign((on) => !on) } : undefined,
       } satisfies BrowserToolbarProps} />
-      <div ref={host} className="host relative min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 @max-[600px]:flex-col">
+      <div ref={host} className="host relative min-h-0 min-w-0 flex-1">
         {!started ? (
           <div className="flex h-full items-center justify-center p-6 text-[12px] text-subtext-0">Search or enter an address above to browse.</div>
         ) : nativeBrowser ? null : own ? (
@@ -263,6 +291,12 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
             referrerPolicy="no-referrer"
           />
         )}
+      </div>
+      {designing && (
+        <div className="flex min-h-0 w-[300px] shrink-0 @max-[600px]:h-[45%] @max-[600px]:w-full">
+          <StockRoute name="browser-notes" stock={BrowserNotes} props={{ notes: pageNotes, picking: false, picked: null, pictures, error: notesError, actions: noteActions } satisfies BrowserNotesProps} />
+        </div>
+      )}
       </div>
     </div>
   );

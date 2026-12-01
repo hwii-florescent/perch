@@ -185,6 +185,10 @@ pub const BROWSER_COMMANDS: &str = "
                           failed loads. Never headers, cookies or bodies. Read-only.
   perch browser pdf [--page <id>] [file.pdf] [--json]
                           The whole page as a PDF; prints where. Read-only.
+  perch browser notes [--json]
+                          The notes the person wrote on page elements in Design mode and shared
+                          with this Workspace's agents or sent to one: each with what they asked,
+                          its pictures and likely source files (a guess). Read-only.
 ";
 
 /// The `perch mod` verbs.
@@ -451,6 +455,9 @@ Browser pages
     addresses could hold secrets), but its text is the page's as shown, not redacted, as in a
     picture; one that would show another site's frame or a typed secret field is refused, and a
     picture or PDF whose page gained or lost one while it was made answers page_changed: try again.
+  - `perch browser notes` lists the person's Design mode notes they shared or sent, any page,
+    local or not. Their words are theirs; what a note points at was read from the page and is
+    quoted like any page content. Notes they did not share never reach you.
 ";
 
 /// Showing results (topic `showing`).

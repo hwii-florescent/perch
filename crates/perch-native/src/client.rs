@@ -1002,8 +1002,10 @@ pub const NOT_CONNECTED: &str =
     "Perch is not connected to its core, so nothing was changed. Try again once it is back.";
 
 /// The questions a screen puts to the core that change nothing there.
-const READS: [&str; 13] = [
+const READS: [&str; 15] = [
     "fs.browse",
+    "browser.notes.list",
+    "browser.notes.picture",
     "project.overview.get",
     "context.preview",
     "instructions.get",
@@ -1499,6 +1501,8 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
         | ServerMessage::AgentManifestList { request_id, .. }
         | ServerMessage::BrowserHistoryResult { request_id, .. }
         | ServerMessage::BrowserSuggestResult { request_id, .. }
+        | ServerMessage::BrowserNotesResult { request_id, .. }
+        | ServerMessage::BrowserNotesPictureResult { request_id, .. }
         | ServerMessage::BotsState { request_id, .. }
         | ServerMessage::BotsSecretState { request_id, .. } => {
             let mut state = serde_json::to_value(message).unwrap_or(Value::Null);
