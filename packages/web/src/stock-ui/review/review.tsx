@@ -486,9 +486,10 @@ function ChangesTree({ rows, active, selected, scroller, onScroll, act, shown }:
     return sum;
   };
   const { start, end } = treeWindow(rows.length, view.top, view.shown, TREE_CHUNK);
-  onScroll.current = () => {
+  /** Places the window over the view, measuring the drawn rows first when `remeasure`. */
+  const place = (remeasure: boolean) => {
     if (!shown) return;
-    const remeasured = measure();
+    const remeasured = remeasure && measure();
     const area = scroller.current?.getBoundingClientRect();
     const list = listRef.current?.getBoundingClientRect();
     // No box yet (the native client has not laid the rail out): keep the first draw.
@@ -498,8 +499,16 @@ function ChangesTree({ rows, active, selected, scroller, onScroll, act, shown }:
     const next = treeWindow(rows.length, now.top, now.shown, TREE_CHUNK);
     if (remeasured || next.start !== start || next.end !== end) setView(now);
   };
-  // Measured once drawn, and again when the rows change (a filter, a folded folder) or the rail is shown again.
-  useEffect(() => onScroll.current?.(), [rows, shown]);
+  onScroll.current = () => place(true);
+  // Measured once drawn and again when the rows change (a filter, a folded folder). Shown again, the rail is only placed:
+  // its rows were not laid out while hidden, so the heights stand, and a mean taken over other drawn rows would move the
+  // spacers by its rounding and the rows with them.
+  const placedRows = useRef<TreeRow[] | null>(null);
+  useEffect(() => {
+    if (!shown) return;
+    place(placedRows.current !== rows || !heights.current.file);
+    placedRows.current = rows;
+  }, [rows, shown]);
   const chunks: number[] = [];
   for (let first = start; first < end; first += TREE_CHUNK) chunks.push(first);
   return (
