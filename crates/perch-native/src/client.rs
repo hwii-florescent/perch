@@ -892,6 +892,21 @@ pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) ->
 }
 
 /// A page's answer to an agent's command (`browser.result`): the page script's JSON or picture, or a refusal code.
+/// This window shows consent cards and agent bars (`agent.consent.watch`).
+pub fn consent_watch_frame() -> Value {
+    json!({ "type": "agent.consent.watch" })
+}
+
+/// The person's answer to a consent card.
+pub fn consent_answer_frame(request_id: &str, allow: bool) -> Value {
+    json!({ "type": "agent.consent.answer", "requestId": request_id, "answer": if allow { "allow" } else { "not_now" } })
+}
+
+/// Stop on an agent bar: `session_id`'s grants end (every session's without one).
+pub fn consent_revoke_frame(session_id: Option<&str>) -> Value {
+    json!({ "type": "agent.consent.revoke", "sessionId": session_id })
+}
+
 pub fn browser_result_frame(request_id: &str, result: Result<Value, String>) -> Value {
     match result {
         Ok(value) => {
@@ -1882,8 +1897,15 @@ async fn live(
                 {
                     return Ok(());
                 }
-                if matches!(message, ServerMessage::BrowserCommand { .. })
-                    && updates.unbounded_send(Update::Browser(Box::new(message.clone()))).is_err()
+                if matches!(
+                    message,
+                    ServerMessage::BrowserCommand { .. }
+                        | ServerMessage::BrowserActivity { .. }
+                        | ServerMessage::BrowserAgentOpen { .. }
+                        | ServerMessage::AgentConsentRequest { .. }
+                        | ServerMessage::AgentConsentClosed { .. }
+                        | ServerMessage::AgentConsentGrants { .. }
+                ) && updates.unbounded_send(Update::Browser(Box::new(message.clone()))).is_err()
                 {
                     return Ok(());
                 }
@@ -1893,6 +1915,10 @@ async fn live(
                         capabilities.iter().any(|c| c == perch_core::browser_agent::CAPABILITY);
                     if let (true, Some(frame)) = (browser_pages_taken, state.browser_pages.clone()) {
                         connection.send(frame).await?;
+                    }
+                    // This window shows agents' consent cards (`browser_consent.rs`) on every connection.
+                    if capabilities.iter().any(|c| c == perch_core::agent_consent::CAPABILITY) {
+                        connection.send(consent_watch_frame()).await?;
                     }
                 }
                 if let Some((id, outcome)) = answer_of(&message) {
@@ -2554,6 +2580,11 @@ mod tests {
             send_frame("storage.scan", &json!({})).unwrap(),
             send_frame("storage.cancel", &json!({})).unwrap(),
             send_frame("storage.clean", &json!({"ids": ["a", "b"]})).unwrap(),
+            consent_watch_frame(),
+            consent_answer_frame("r", true),
+            consent_answer_frame("r", false),
+            consent_revoke_frame(Some("s")),
+            consent_revoke_frame(None),
             browser_pages_frame(&[perch_core::protocol::BrowserPageReport {
                 key: "w\n\0browser\nhttp://localhost:3000/".into(),
                 workspace_id: "w".into(),

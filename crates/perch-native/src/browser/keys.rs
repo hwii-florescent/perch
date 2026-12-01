@@ -11,12 +11,37 @@
 //! click-to-focus is not relied on (it cannot be proven headless, and GPUI never asks for first responder back).
 //!
 //! All AppKit focus juggling for pages is here and in `view.rs`; nothing else touches first responder.
+//!
+//! The monitor also stamps the person's own input to a page (a key in it, a press or a scroll wheel on it): an
+//! agent's action waits until the person has been quiet for `perch_core::browser_agent::QUIET` ([`input_at`]).
 
 use crate::keymap::Hit;
 use gpui::{Keystroke, Modifiers};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send, Encode, Encoding};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
+
+thread_local! {
+    /// The person's last input to each page, by its `WKWebView`.
+    static INPUT: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+}
+
+fn stamp(page: *mut AnyObject) {
+    INPUT.with(|input| input.borrow_mut().insert(page as usize, Instant::now()));
+}
+
+/// When the person last pressed a key in, clicked or scrolled the page `web` (its `WKWebView`).
+pub fn input_at(web: *mut AnyObject) -> Option<Instant> {
+    INPUT.with(|input| input.borrow().get(&(web as usize)).copied())
+}
+
+/// The page `web` closed.
+pub fn forget(web: *mut AnyObject) {
+    INPUT.with(|input| input.borrow_mut().remove(&(web as usize)));
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -32,6 +57,7 @@ unsafe impl Encode for Point {
 
 const KEY_DOWN: usize = 10;
 const LEFT_MOUSE_DOWN: usize = 1;
+const SCROLL_WHEEL: usize = 22;
 const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const OPTION: usize = 1 << 19;
@@ -161,14 +187,21 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
             } else {
                 None
             };
-            if kind == LEFT_MOUSE_DOWN {
+            if kind == LEFT_MOUSE_DOWN || kind == SCROLL_WHEEL {
                 let content: *mut AnyObject = msg_send![window, contentView];
                 let frame: *mut AnyObject = msg_send![content, superview];
                 let at: Point = msg_send![event, locationInWindow];
                 let local: Point =
                     msg_send![frame, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
                 let hit: *mut AnyObject = msg_send![frame, hitTest: local];
-                match page_of(hit) {
+                let on_page = page_of(hit);
+                if let Some(page) = on_page {
+                    stamp(page);
+                }
+                if kind == SCROLL_WHEEL {
+                    return event;
+                }
+                match on_page {
                     Some(page) if in_page != Some(page) => {
                         let _: Bool = msg_send![window, makeFirstResponder: page];
                     }
@@ -179,9 +212,10 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
                 }
                 return event;
             }
-            if kind != KEY_DOWN || in_page.is_none() {
+            let Some(page) = in_page.filter(|_| kind == KEY_DOWN) else {
                 return event;
-            }
+            };
+            stamp(page);
             let has_marked: Bool =
                 msg_send![responder, respondsToSelector: objc2::sel!(hasMarkedText)];
             if has_marked.as_bool() {
@@ -214,9 +248,10 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
             }
         }
     });
-    // SAFETY: main thread; AppKit copies the block. Mask: key down (1 << 10) and left mouse down (1 << 1).
+    // SAFETY: main thread; AppKit copies the block. Mask: key down (1 << 10), left mouse down (1 << 1) and scroll
+    // wheel (1 << 22).
     let token: *mut AnyObject = unsafe {
-        msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: (1u64 << 10) | (1u64 << 1), handler: &*block]
+        msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: (1u64 << 10) | (1u64 << 1) | (1u64 << 22), handler: &*block]
     };
     Monitor { token }
 }

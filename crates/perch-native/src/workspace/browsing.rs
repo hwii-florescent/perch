@@ -181,6 +181,9 @@ impl Workspace {
         let Some(pages) = self.pages_in(window, cx) else {
             return;
         };
+        for (key, (_, url)) in &self.consent.opened {
+            pages.borrow_mut().ensure(key, url);
+        }
         pages.borrow_mut().begin_frame();
         pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
         pages.borrow_mut().window_active(window.is_window_active());
@@ -223,22 +226,25 @@ impl Workspace {
             request_id,
             key,
             verb,
+            args,
             script,
             ..
         } = message
         else {
-            return;
+            return self.on_agent_consent(message, cx);
         };
-        let refused = match &self.browsing.pages {
+        let now = match &self.browsing.pages {
             Some(pages) => pages
                 .borrow_mut()
-                .command(key, request_id, verb, script.as_deref())
-                .err(),
-            None => Some("no_page"),
+                .agent_command(key, request_id, verb, script.as_deref(), args)
+                .map_err(String::from),
+            None => Err("no_page".into()),
         };
-        if let Some(code) = refused {
-            let frame = crate::client::browser_result_frame(request_id, Err(code.into()));
-            self.send_to_core(frame, cx);
+        // A refusal, or a navigation the page started, is answered at once; the rest when the page answers.
+        match now {
+            Ok(None) => {}
+            Ok(Some(value)) => self.send_to_core(crate::client::browser_result_frame(request_id, Ok(value)), cx),
+            Err(code) => self.send_to_core(crate::client::browser_result_frame(request_id, Err(code)), cx),
         }
     }
 
@@ -534,6 +540,10 @@ impl Workspace {
         }
         let pages = self.browsing.pages.clone()?;
         let target = id.to_string();
+        let url = pages.borrow().meta(id).url;
+        let tokens = self.tokens(cx);
+        // The agent bar sits above the page in the flow: the page's native view never covers it.
+        let bar = self.agent_bar_view(id, &url, &tokens, cx);
         Some(
             div()
                 .id(format!("pane-{id}"))
@@ -541,12 +551,20 @@ impl Workspace {
                 .overflow_hidden()
                 .rounded_md()
                 .border_1()
-                .border_color(self.tokens(cx).pane_frame(focused))
+                .border_color(tokens.pane_frame(focused))
+                .flex()
+                .flex_col()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),
                 )
-                .child(self.page_with_toolbar(&pages, id, cx))
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, id, cx)),
+                )
                 .into_any_element(),
         )
     }
@@ -651,6 +669,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Result<(), String>> {
+        if let Some(done) = self.consent_command(name, cx) {
+            return Some(done);
+        }
         if !name.starts_with("browser.") {
             return None;
         }

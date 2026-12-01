@@ -65,6 +65,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod browser_consent;
 mod browsing;
 mod chat;
 mod context_bridge;
@@ -287,6 +288,8 @@ pub struct Workspace {
     armed_close: Option<(String, bool)>,
     /// The Run questions waiting for the person, the one shown first (`run_ask`).
     run_asks: run_ask::RunAsks,
+    /// Agents' consent cards, grants and pages (`browser_consent.rs`).
+    consent: browser_consent::Consent,
     /// The room a lone pane has in the main area, as of the last draw: what a hidden pane is
     /// sized for.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -467,6 +470,7 @@ impl Workspace {
             notice: None,
             armed_close: None,
             run_asks: Default::default(),
+            consent: Default::default(),
             room: Rc::new(Cell::new(None)),
             clipboard: Rc::new(SystemClipboard),
             opener: Rc::new(open_in_system),
@@ -6173,6 +6177,10 @@ impl gpui::Render for Workspace {
                 };
                 area = area.child(start);
             }
+        }
+        // In the flow under the panes, so no page's native view covers it.
+        if let Some(card) = self.consent_card_view(&tokens, cx) {
+            area = area.child(card);
         }
         // Below the cards, on the backdrop, the whole window wide.
         let status = self.screens.inflow("status").map(|view| {

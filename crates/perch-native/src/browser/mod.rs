@@ -103,6 +103,10 @@ pub trait PageView {
     }
     /// Whether Safari's Web Inspector may attach to the page (Settings > General > Browser, macOS 13.3 and later).
     fn set_inspectable(&mut self, _on: bool) {}
+    /// When the person last pressed a key in the page, clicked it or scrolled it (`keys.rs` stamps it).
+    fn person_input_at(&self) -> Option<std::time::Instant> {
+        None
+    }
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -664,6 +668,69 @@ impl Browsers {
         Ok(())
     }
 
+    /// An agent's command as the window runs it. An action (any verb that is not a read) within
+    /// `perch_core::browser_agent::QUIET` of the person's own input to the page is refused (`person_is_using_page`;
+    /// the core asks again). A navigation (`goto`, `back`, `forward`, `reload`) runs at once and is answered with
+    /// `Some`, after checking the address the core matched (`expectHref`) and the origin it has consent for; the rest
+    /// go to [`Browsers::command`] and are answered later.
+    pub fn agent_command(
+        &mut self,
+        key: &str,
+        request: &str,
+        verb: &str,
+        script: Option<&str>,
+        args: &Value,
+    ) -> Result<Option<Value>, &'static str> {
+        let reads = matches!(
+            verb,
+            "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where"
+        );
+        if !reads {
+            let page = self.pages.get(key).ok_or("page_not_shown")?;
+            let view = page.view.as_ref().ok_or("page_not_shown")?;
+            if view
+                .person_input_at()
+                .is_some_and(|at| at.elapsed() < perch_core::browser_agent::QUIET)
+            {
+                return Err("person_is_using_page");
+            }
+        }
+        let action = match verb {
+            "back" => Some(Action::Back),
+            "forward" => Some(Action::Forward),
+            "reload" => Some(Action::Reload),
+            "goto" => None,
+            _ => return self.command(key, request, verb, script).map(|()| None),
+        };
+        let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
+        let bare = |url: &str| url.split('#').next().unwrap_or_default().to_string();
+        let now = page.meta.url.clone();
+        if args["expectHref"]
+            .as_str()
+            .is_some_and(|expected| bare(expected) != bare(&now))
+        {
+            return Err("expected_url_mismatch");
+        }
+        if args["origin"]
+            .as_str()
+            .is_some_and(|origin| now != origin && !now.starts_with(&format!("{origin}/")))
+        {
+            return Err("origin_changed");
+        }
+        let view = page.view.as_mut().ok_or("page_not_shown")?;
+        match action {
+            Some(action) => view.act(action),
+            None => {
+                let url = args["url"]
+                    .as_str()
+                    .filter(|url| navigable(url) && *url != "about:blank")
+                    .ok_or("bad_request")?;
+                view.navigate(url);
+            }
+        }
+        Ok(Some(serde_json::json!({ "ok": true })))
+    }
+
     /// Ask every shown page where it is now (the web polls each second while shown).
     pub fn poll(&mut self) {
         for page in self.pages.values_mut().filter(|p| p.visible) {
@@ -876,6 +943,8 @@ pub mod fake {
     pub struct Calls {
         pub log: Vec<String>,
         pub focused: Option<String>,
+        /// The person's last input to any page.
+        pub input_at: Option<std::time::Instant>,
     }
 
     pub struct FakePage {
@@ -947,6 +1016,9 @@ pub mod fake {
         }
         fn set_inspectable(&mut self, on: bool) {
             self.note(format!("inspectable {on}"));
+        }
+        fn person_input_at(&self) -> Option<std::time::Instant> {
+            self.calls.borrow().input_at
         }
         fn close(self: Box<Self>) {
             self.note("close".into());
@@ -1029,6 +1101,55 @@ mod tests {
                 "u show",
                 "u inspectable false"
             ]
+        );
+    }
+
+    #[test]
+    fn an_agents_action_waits_for_the_persons_quiet_and_a_navigation_checks_where_the_page_is() {
+        let (mut b, calls) = browsers();
+        let key = "w1\n\0browser\nhttp://localhost:3000/";
+        b.ensure(key, "http://localhost:3000/");
+        let none = serde_json::json!({});
+        assert_eq!(
+            b.agent_command(key, "r", "click", Some("s"), &none),
+            Err("page_not_shown")
+        );
+        frame(&mut b, &[(key, F)], false);
+        take(&calls);
+        calls.borrow_mut().input_at = Some(std::time::Instant::now());
+        assert_eq!(
+            b.agent_command(key, "r1", "click", Some("s"), &none),
+            Err("person_is_using_page")
+        );
+        assert_eq!(
+            b.agent_command(key, "r2", "goto", None, &serde_json::json!({ "url": "https://a.test/" })),
+            Err("person_is_using_page")
+        );
+        // Reading never waits.
+        assert_eq!(b.agent_command(key, "r3", "where", Some("s"), &none), Ok(None));
+        calls.borrow_mut().input_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
+        assert_eq!(b.agent_command(key, "r4", "click", Some("s"), &none), Ok(None));
+        let at = |url: &str| serde_json::json!({ "url": url, "expectHref": "http://localhost:3000/#x", "origin": "http://localhost:3000" });
+        assert_eq!(
+            b.agent_command(key, "r5", "goto", None, &at("https://a.test/")),
+            Ok(Some(serde_json::json!({ "ok": true })))
+        );
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "about:blank"] {
+            assert_eq!(b.agent_command(key, "r6", "goto", None, &at(url)), Err("bad_request"));
+        }
+        assert_eq!(
+            b.agent_command(key, "r7", "back", None, &serde_json::json!({ "expectHref": "http://localhost:3000/other" })),
+            Err("expected_url_mismatch")
+        );
+        assert_eq!(
+            b.agent_command(key, "r8", "reload", None, &serde_json::json!({ "origin": "https://bank.test" })),
+            Err("origin_changed")
+        );
+        let page = |what: &str| format!("{key} {what}");
+        assert_eq!(
+            take(&calls),
+            [page("evaluate r3"), page("evaluate r4"), page("go https://a.test/")]
         );
     }
 

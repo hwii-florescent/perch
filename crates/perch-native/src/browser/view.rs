@@ -107,8 +107,13 @@ impl PageFactory for WryFactory {
         // target=_blank and window.open stay in this page instead of vanishing.
         let navigate_to: Rc<RefCell<Weak<wry::WebView>>> = Default::default();
         let opener = navigate_to.clone();
+        // A page an agent opened keeps nothing of the person's: a non-persistent WebKit data store, no logins.
+        let agent_page = key.contains(&format!("\n\0browser\n{}", perch_core::browser_agent::AGENT_TAB));
+        let started = Rc::new(std::cell::Cell::new(0u64));
+        let counted = started.clone();
         // No URL yet: the recorder goes in before the first load (`capture.rs`).
         let builder = WebViewBuilder::new()
+            .with_incognito(agent_page)
             .with_bounds(rect(frame))
             .with_focused(false)
             .with_navigation_handler(|url| frame_navigation_allowed(&url))
@@ -120,8 +125,12 @@ impl PageFactory for WryFactory {
                 }
                 NewWindowResponse::Deny
             })
-            .with_download_started_handler(|_, dest| {
-                downloads().is_some_and(|folder| download_allowed(dest, &folder))
+            .with_download_started_handler(move |_, dest| {
+                let allowed = downloads().is_some_and(|folder| download_allowed(dest, &folder));
+                if allowed {
+                    counted.set(counted.get() + 1);
+                }
+                allowed
             });
         let view = match builder.build_as_child(&self.parent) {
             Ok(view) => Rc::new(view),
@@ -152,6 +161,7 @@ impl PageFactory for WryFactory {
             events: self.events.clone(),
             world,
             capture,
+            downloads: started,
         };
         // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
         page.release_focus();
@@ -214,6 +224,8 @@ pub struct WryPage {
     world: Option<Retained<AnyObject>>,
     /// The console and request recorder; `None` before macOS 11.
     capture: Option<super::capture::Capture>,
+    /// Downloads the page started; every agent answer says how many (an action's effects).
+    downloads: Rc<std::cell::Cell<u64>>,
 }
 
 /// Whether the window's first responder is `view` or inside it.
@@ -494,7 +506,11 @@ impl WryPage {
     /// What hands an agent command's outcome back to the window, tagged with this page and the request.
     fn answer(&self, request: &str) -> Done {
         let (events, key, request) = (self.events.clone(), self.key.clone(), request.to_string());
-        Box::new(move |result| {
+        let downloads = self.downloads.clone();
+        Box::new(move |mut result| {
+            if let Ok(Value::Object(answer)) = &mut result {
+                answer.insert("downloads".into(), json!(downloads.get()));
+            }
             let _ = events.unbounded_send((key, PageEvent::Answer { request, result }));
         })
     }
@@ -558,6 +574,10 @@ impl PageView for WryPage {
                 let _: Bool = msg_send![window, makeFirstResponder: self.web()];
             }
         }
+    }
+
+    fn person_input_at(&self) -> Option<std::time::Instant> {
+        super::keys::input_at(self.web())
     }
 
     fn has_focus(&self) -> bool {
@@ -703,6 +723,7 @@ impl PageView for WryPage {
 
     fn close(mut self: Box<Self>) {
         self.release_focus();
+        super::keys::forget(self.web());
         // A released WKWebView leaves its WebContent process (tens of MB) running for the life of the app; the
         // private `_close` ends it within a second (measured). Guarded: without it the view is just released.
         // SAFETY: main thread, live WKWebView; the selector takes no arguments and returns nothing.
