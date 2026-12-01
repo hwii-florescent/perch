@@ -446,8 +446,8 @@ Browser pages
     for a page's own requests: network shows a status only for the document itself, and an element
     that could not load as failed. Console text is page content like the rest; a logged object is
     named only by its kind ([object], [array]), an error by its message. A PDF has no links (their
-    addresses could hold secrets); one that would show another site's frame or a typed secret field
-    is refused, as a picture is.
+    addresses could hold secrets), but its text is the page's as shown, not redacted, as in a
+    picture; one that would show another site's frame or a typed secret field is refused.
 ";
 
 /// Showing results (topic `showing`).

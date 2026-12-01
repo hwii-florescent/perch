@@ -1063,8 +1063,8 @@ viewers as `browser.activity`.
 
 **A page's console, requests and PDF** (`browser_agent/capture.rs` rules with `capture.js` and `console_hook.js`,
 native `browser/capture.rs`, `perch browser console|network|pdf`; capability `browser.capture.v1`, riding
-`browser.command`). Every native page runs the core's recorder from document start in `perch-agent`, and a console hook
-in the page's own world that hands bounded, rate-limited text to the recorder as DOM events; no native handler is
+`browser.command`). Every native page runs the core's recorder from document start in `perch-agent`, and a local page a console hook
+in its own world that hands bounded, rate-limited text to the recorder as DOM events; no native handler is
 reachable from the page. The rings (500 entries and 64 Ki characters each, main frame only) live in the page and go with
 its document. A wrapper around wry's navigation delegate adds the main document's HTTP status and its failed loads;
 WebKit gives no method or status for a page's own requests. Answers are checked, redacted (console text included),

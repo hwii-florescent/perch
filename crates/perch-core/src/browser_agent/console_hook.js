@@ -1,13 +1,18 @@
 // The page-world console hook (DECISIONS 2026-11-30), for agents' `perch browser console`. A window runs it at
-// document start in the page's own world, main frame only. It wraps `console.error`, `console.warn` and `console.log`
+// document start in the page's own world, main frame only, and on a local page only (localhost, 127.0.0.0/8, ::1), the
+// only pages agents read: every other site keeps its own console untouched. It wraps `console.error`, `console.warn` and `console.log`
 // and hands each message, as text of at most 2048 characters, to Perch's isolated world (`capture.js`) in a
 // `__perch_console` event, which that world only appends to the page's ring. It calls nothing of Perch's and answers
 // nothing; past 100 messages a second it only counts what it drops, and hands the count over when the second ends.
-// It reads nothing of the page's objects (a read may run the page's getters or a Proxy's traps), except an Error's
-// name and message. The page can see and undo it, and can send such events itself: what arrives is the page's own
+// It reads nothing of the page's objects (a read may run the page's getters or a Proxy's traps) but an Error's name
+// and message, and the prototype chain that tells an Error. The page can see and undo it, and can send such events itself: what arrives is the page's own
 // console, untrusted like the rest of the page.
 (function () {
   "use strict";
+  const host = location.hostname;
+  const local = (location.protocol === "http:" || location.protocol === "https:") &&
+    (host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host));
+  if (!local) return;
   const MAX_TEXT = 2048;
   const RATE = 100;
   // Taken before any page script runs, so a page that replaces them later changes nothing here.

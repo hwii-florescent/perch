@@ -179,6 +179,7 @@ mod probe {
         <script>setInterval(() => document.getElementById('probe').textContent = 'page world sees ' + (window.__perchAgent instanceof Element ? 'only its element' : typeof window.__perchAgent) + ', recorder ' + typeof window.__perchCapture, 20)</script>\
         <br><iframe src='http://localhost:PORT/frame' width=300 height=80></iframe>\
         <script>console.error('fixture failed at http://127.0.0.1/cb?token=t0ken#f'); fetch('/missing?token=abc');\
+        console.log('a'.repeat(2047) + '\\u{1F600}');\
         setTimeout(() => { throw new Error('fixture threw'); }, 10);</script>";
 
     type Heard = futures::channel::mpsc::UnboundedReceiver<(String, PageEvent)>;
@@ -567,6 +568,10 @@ mod probe {
                         check(
                             "console lists the page's error and the exception it threw",
                             text.contains("] error fixture failed at") && text.contains("] exception ") && text.contains("fixture threw"),
+                        );
+                        check(
+                            "a message cut inside an emoji still reads, its half replaced",
+                            text.contains("aaaa\u{fffd}"),
                         );
                         check(
                             "an address in console text loses its token and fragment",

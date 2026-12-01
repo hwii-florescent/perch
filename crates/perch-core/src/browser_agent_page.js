@@ -25,8 +25,13 @@
     refs: new WeakMap(),
     byRef: new Map(),
   });
+  // Every string well formed: half a surrogate pair (an emoji cut at a bound) would not reach the core intact.
+  const whole = (key, value) =>
+    typeof value === "string"
+      ? value.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (c) => (c.length === 2 ? c : "\ufffd"))
+      : value;
   const reply = (fields) =>
-    JSON.stringify(Object.assign({ doc: state.doc, url: location.href, title: document.title }, fields));
+    JSON.stringify(Object.assign({ doc: state.doc, url: location.href, title: document.title }, fields), whole);
   const fail = (error) => reply({ ok: false, error });
 
   function refOf(node) {

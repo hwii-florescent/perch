@@ -13,7 +13,7 @@
 //! All of it is page content: addresses are redacted (inside console text too), text is bounded, an answer past the
 //! window's own bounds is refused rather than cut, and the result goes in the untrusted envelope.
 
-use super::{clip, redact_url, redact_urls_in, Answer, Refusal, Reply};
+use super::{clip, is_loopback, redact_url, redact_urls_in, Answer, Refusal, Reply};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -241,18 +241,21 @@ pub fn check_network(answer: &Answer) -> Result<(Kept<Request>, Document), Refus
             .as_u64()
             .filter(|status| (100..=999).contains(status)),
     );
+    // Another site's address (one the person tried to open from this page) is not shown, as `tabs` shows none, and
+    // neither is WebKit's reason, which may name it.
     let failures = match &value["failures"] {
         Value::Null => Vec::new(),
         Value::Array(list) if list.len() <= MAX_FAILURES => list
             .iter()
-            .map(|failure| {
-                (
-                    redact_url(failure["url"].as_str().unwrap_or_default()),
+            .map(|failure| match failure["url"].as_str() {
+                Some(url) if is_loopback(url) => (
+                    redact_url(url),
                     clip(
                         &redact_urls_in(failure["error"].as_str().unwrap_or_default()),
                         300,
                     ),
-                )
+                ),
+                _ => (String::new(), String::new()),
             })
             .collect(),
         _ => return Err(unreadable("a list of failed loads")),
@@ -263,7 +266,9 @@ pub fn check_network(answer: &Answer) -> Result<(Kept<Request>, Document), Refus
             dropped: kept.dropped,
         },
         Document {
-            shown: shown.map(|(url, status)| (redact_url(url), status as u16)),
+            shown: shown
+                .filter(|(url, _)| is_loopback(url))
+                .map(|(url, status)| (redact_url(url), status as u16)),
             failures,
         },
     ))
@@ -375,12 +380,11 @@ impl Reply<'_> {
             lines.push(format!("document {status} {url}"));
         }
         for (url, error) in &document.failures {
-            let url = if url.is_empty() {
-                "(address unknown)"
+            lines.push(if url.is_empty() {
+                "document failed (not a local page: its address is not shown)".into()
             } else {
-                url
-            };
-            lines.push(format!("document failed {url} ({error})"));
+                format!("document failed {url} ({error})")
+            });
         }
         for r in &requests.entries {
             let mut line = format!("{} {}", when(r.at), r.kind);
@@ -498,7 +502,10 @@ mod tests {
                 { "type": "Not A Kind", "url": "data:text/plain,secret", "size": 2048 },
             ],
             "document": { "url": "http://localhost:3000/missing?code=c0de", "status": 404 },
-            "failures": [{ "url": "http://localhost:3999/?state=st4te", "error": "Could not connect to the server." }],
+            "failures": [
+                { "url": "http://localhost:3999/?state=st4te", "error": "Could not connect to the server." },
+                { "url": "https://intranet.invalid/acme-merger?id=42", "error": "A server pretending to be intranet.invalid" },
+            ],
         })))
         .unwrap();
         assert_eq!(requests.entries[2].kind, "other");
@@ -510,13 +517,14 @@ mod tests {
             [
                 "document 404 http://localhost:3000/missing?code=REDACTED",
                 "document failed http://localhost:3999/?state=REDACTED (Could not connect to the server.)",
+                "document failed (not a local page: its address is not shown)",
                 "[+0.1s] fetch 335 B 2 ms http://localhost:3000/missing?token=REDACTED",
                 "[+0.1s] img failed http://localhost:3000/nope.png",
                 "[?] other 2.0 KiB data:",
             ]
         );
         let all = out.to_string();
-        for secret in ["abc", "c0de", "st4te", "secret"] {
+        for secret in ["abc", "c0de", "st4te", "secret", "intranet", "acme"] {
             assert!(!all.contains(secret), "{secret}");
         }
         let json = reply().network(&requests, &document, true).unwrap();
@@ -525,6 +533,19 @@ mod tests {
         assert_eq!(
             json["content"]["requests"][0]["url"],
             "http://localhost:3000/missing?token=REDACTED"
+        );
+    }
+
+    #[test]
+    fn a_websocket_address_in_console_text_is_redacted_too() {
+        let kept = check_console(&answer(json!({
+            "ok": true, "url": "http://localhost/",
+            "entries": [{ "level": "log", "text": "socket wss://localhost:3000/live?token=t0k#x closed" }],
+        })))
+        .unwrap();
+        assert_eq!(
+            kept.entries[0].text,
+            "socket wss://localhost:3000/live?token=REDACTED closed"
         );
     }
 

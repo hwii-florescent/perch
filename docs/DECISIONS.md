@@ -68,7 +68,7 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   `plans/261130-2136-computer-use/`.
 - **One Perch script in a page.** A browser page may run one Perch-owned script in an isolated WebKit content world,
   with no message handler the page can reach. This amends `crates/perch-native/src/browser/view.rs`, whose page
-  otherwise still gets no IPC handler and no custom protocol. For agents' console reads (phase 3) a page also runs a
+  otherwise still gets no IPC handler and no custom protocol. For agents' console reads (phase 3) a local page also runs a
   page-world console hook from document start that wraps `console.error`, `console.warn` and `console.log` and hands
   bounded, rate-limited text to Perch's isolated world, whose listener only appends it to the page's ring buffer and
   never answers the page.

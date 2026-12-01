@@ -372,7 +372,7 @@ pub fn redact_url(url: &str) -> String {
             .map(|(scheme, _)| format!("{}:", scheme.to_ascii_lowercase()))
             .unwrap_or_default();
     };
-    if scheme != "http" && scheme != "https" {
+    if !matches!(scheme.as_str(), "http" | "https" | "ws" | "wss") {
         return format!("{scheme}:");
     }
     let rest = rest.split('#').next().unwrap_or_default();
@@ -404,7 +404,7 @@ pub fn redact_urls_in(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    while let Some(found) = ["http://", "https://"]
+    while let Some(found) = ["http://", "https://", "ws://", "wss://"]
         .iter()
         .filter_map(|scheme| lower[at..].find(scheme))
         .min()
