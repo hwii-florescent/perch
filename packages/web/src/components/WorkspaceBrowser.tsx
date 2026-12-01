@@ -264,7 +264,8 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     setFind((now) => ({ asked: now?.asked ?? 1, query, found: null }));
     if (!query) return;
     void browserCall<boolean>("find", { id, query, backwards }).then((found) => {
-      setFind((now) => (now && now.query === query ? { ...now, found: found === true } : now));
+      // No answer (the page never gave one) says nothing, as the native client does.
+      setFind((now) => (now && now.query === query ? { ...now, found } : now));
     });
   };
   const download = (action: "cancel" | "reveal" | "clear", id = 0) => void browserCall("download", { download: id, action, workspace: shelfWorkspace.current });

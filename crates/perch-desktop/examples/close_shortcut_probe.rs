@@ -631,7 +631,86 @@ mod probe {
             has_responder(&app, "main").await?,
             "closing focused page lost main focus"
         );
-        Ok(())
+        popup_isolation(&app, &mut rx, child_url.trim_end_matches("child")).await
+    }
+
+    /// What popups said to the fixture server (`/seen?…`), in order.
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    /// A popup's page: whether it has its opener, and what Perch's IPC answers it (it may not be there at all).
+    const POPUP_PAGE: &str = "<!doctype html><title>Popup</title><script>fetch('/seen?opener=' + (window.opener !== null)); const said = answer => fetch('/seen?ipc=' + answer); const internals = window.__TAURI_INTERNALS__; if (!internals) said('none'); else { internals.invoke('browser_url', {id: 'popup-ipc'}).then(() => said('allowed'), () => said('refused')); setTimeout(() => said('unanswered'), 2000); }</script>";
+
+    /// A page's popup (`everyday::popup`) is a window of its own, hidden over a hidden opener, that keeps
+    /// `window.opener`, gets nothing from Perch's IPC on loopback, and closes with its opener's tab.
+    async fn popup_isolation(
+        app: &AppHandle,
+        rx: &mut UnboundedReceiver<String>,
+        base: &str,
+    ) -> anyhow::Result<()> {
+        browser::browser_show(
+            app.clone(),
+            "popper".into(),
+            format!("{base}popper"),
+            0.,
+            0.,
+            400.,
+            300.,
+            None,
+            None,
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        page_check(app, "popper", "return document.title", "\"Popper\"").await?;
+        // An evaluated script counts as a click: WebKit lets it open a window.
+        app.get_webview("browser-popper")
+            .unwrap()
+            .eval("window.open('/popup', '_blank')")?;
+        // What the popup says: whether it has its opener, then what Perch's IPC answered it (refused, or never, or
+        // not there at all; never allowed).
+        let mut seen = Vec::new();
+        for _ in 0..320 {
+            seen = SEEN.lock().unwrap().clone();
+            if seen.iter().any(|s| s.starts_with("/seen?ipc=")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::ensure!(
+            seen.first().map(String::as_str) == Some("/seen?opener=true")
+                && matches!(
+                    seen.get(1).map(String::as_str),
+                    Some("/seen?ipc=refused" | "/seen?ipc=unanswered" | "/seen?ipc=none")
+                ),
+            "the popup said {seen:?}"
+        );
+        println!("popup isolation: {seen:?}");
+        let popups: Vec<_> = app
+            .webview_windows()
+            .into_iter()
+            .filter(|(label, _)| label.starts_with("popup-"))
+            .map(|(_, window)| window)
+            .collect();
+        anyhow::ensure!(popups.len() == 1, "{} popup windows", popups.len());
+        anyhow::ensure!(
+            !popups[0].is_visible()?,
+            "a popup showed over a hidden opener"
+        );
+        while let Ok(report) = rx.try_recv() {
+            anyhow::ensure!(report != "popup-ipc", "a popup reached Perch's IPC");
+        }
+        browser::browser_close(app.clone(), "popper".into())
+            .await
+            .map_err(anyhow::Error::msg)?;
+        for _ in 0..80 {
+            if !app
+                .webview_windows()
+                .keys()
+                .any(|label| label.starts_with("popup-"))
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::bail!("the popup outlived its opener's tab")
     }
 
     pub fn main() {
@@ -656,12 +735,21 @@ mod probe {
                     }
                     let request = String::from_utf8_lossy(&bytes[..count]);
                     // Only the request target selects the fixture, never a Referer header.
-                    let child = request
+                    let target = request
                         .lines()
                         .next()
                         .and_then(|line| line.split_whitespace().nth(1))
-                        == Some("/child");
-                    let body = if child {
+                        .unwrap_or_default();
+                    if target.starts_with("/seen?") {
+                        SEEN.lock().unwrap().push(target.to_string());
+                    }
+                    let body = if target == "/popper" {
+                        "<!doctype html><title>Popper</title>"
+                    } else if target == "/popup" {
+                        POPUP_PAGE
+                    } else if target.starts_with("/seen?") {
+                        ""
+                    } else if target == "/child" {
                         "<!doctype html><title>Probe page</title><link rel=\"icon\" href=\"/icon.png\"><script>window.keys = window.inputs = 0; document.addEventListener('keydown', () => window.keys++); document.addEventListener('input', () => window.inputs++);</script><input id=\"field\" value=\"abcdef\"><textarea id=\"multiline\">abcdef</textarea><div id=\"editable\" contenteditable>abcdef</div><iframe id=\"nested\" srcdoc=\"&lt;input value=abcdef&gt;\"></iframe>"
                     } else {
                         "<!doctype html><title>Shortcut probe</title><textarea id=\"terminal\"></textarea><script>document.getElementById('terminal').addEventListener('input', e => report('typed:' + e.target.value)); window.focusMarks = []; window.epoch = crypto.randomUUID(); window.report = id => window.__TAURI_INTERNALS__.invoke('browser_url', {id}); window.addEventListener('perch:close-tab', e => report('close:' + e.detail.id + ':' + e.detail.generation)); window.addEventListener('perch:command', e => { window.focusMarks.push(e.detail.focused); const id = window.probeBindings[e.detail.index][0]; report((id === 'tabs.close' ? 'close:' : 'command:' + id + ':') + e.detail.id + ':' + e.detail.generation); }); report('ready');</script>"
@@ -695,7 +783,7 @@ mod probe {
                     let result = run(handle.clone(), rx, format!("{url}child")).await;
                     succeeded.store(result.is_ok(), Ordering::Relaxed);
                     match result {
-                        Ok(()) => println!("PASS: universal browser commands, focus-once routing, Close Tab rebinding/disable/reload, IPC and no duplicate"),
+                        Ok(()) => println!("PASS: universal browser commands, focus-once routing, Close Tab rebinding/disable/reload, IPC, popup isolation and no duplicate"),
                         Err(ref error) => eprintln!("FAIL: {error:#}"),
                     }
                     handle.exit(if result.is_ok() { 0 } else { 1 });

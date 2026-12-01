@@ -187,6 +187,12 @@ pub fn popup(
     let label = format!("popup-{}", MADE.fetch_add(1, Ordering::Relaxed) + 1);
     let (handle, own) = (app.clone(), label.clone());
     let forward = opener_has_keyboard(app, opener, &features);
+    // A popup shows only over an opener on screen (popups come only while Perch is in front, so it always is, but for
+    // the headless probe, whose windows stay hidden).
+    let shown = app
+        .get_webview(opener)
+        .and_then(|view| view.window().is_visible().ok())
+        .unwrap_or(false);
     let asked = (
         features.size().map(|size| (size.width, size.height)),
         features.position().map(|at| (at.x, at.y)),
@@ -197,7 +203,8 @@ pub fn popup(
     let builder = tauri::WebviewWindowBuilder::new(app, &label, blank)
         .window_features(features)
         .inner_size(width, height)
-        .focused(forward)
+        .visible(shown)
+        .focused(forward && shown)
         // The document on screen: none of its own yet (never the address asked for, which may not be what it shows).
         .title("about:blank")
         .initialization_script_for_all_frames(BLANK_POPUP)
@@ -490,7 +497,12 @@ pub async fn browser_find(
             unsafe { webkit::find(web, &query, backwards, done) }
         })
         .map_err(|e| e.to_string())?;
-        Ok(receive.await.unwrap_or(false))
+        // Every browser call waits its turn behind this one (`browserNative.ts`): a page that never answers (its
+        // content process hung) must not hold them, so no answer in time is no answer.
+        match tokio::time::timeout(std::time::Duration::from_secs(2), receive).await {
+            Ok(found) => Ok(found.unwrap_or(false)),
+            Err(_) => Err("the page did not answer Find".into()),
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
