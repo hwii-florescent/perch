@@ -9,6 +9,8 @@ dependencies: []
 
 # Phase 1: Page registry and read verbs
 
+Status: done, reviewed by Claude code-review skill at high effort (10 findings: 9 fixed, 1 rejected; round 5), 2026-12-01
+
 Agents can list, read and picture the live pages of their own workspace, natively, with every output labelled as
 untrusted page content. Until phase 2 lands, read verbs answer only for loopback pages.
 
@@ -92,3 +94,14 @@ untrusted page content. Until phase 2 lands, read verbs answer only for loopback
 - A JavaScript accessible-name computation is an approximation; the guide says which fields to trust.
 - Big pages: bounded output and `--within` keep answers small; refusing is better than a silent cut.
 - Pages that replace `document` mid-command: the script answers `navigated` and the core reports it.
+
+## Spike result (2026-11-30)
+
+Measured on the fixture form only, in the hidden-window probe. The dialog and virtual-list pages were assessed on
+paper. Read in-process, the view's accessibility tree ends at the WKWebView's single `NSAccessibilityRemoteUIElement`:
+the page's tree lives in the WebContent process. Walking into it needs the cross-process accessibility API
+(`AXUIElement`), and that needs the Accessibility permission. The probe could have used it only because its terminal
+already holds that grant. The shipped app would have to ask for it. The JavaScript tree gave every node a stable ref, a
+role, a name and a box. It also named the secret fields without reading them. A virtual list exposes only its rendered
+rows either way, and a `<dialog>` or `aria-modal` element is a role in both. **Decision: keep JavaScript.** The
+accessibility API is not clearly better here, and it needs a permission prompt.

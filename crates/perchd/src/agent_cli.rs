@@ -149,28 +149,34 @@ fn post(
     // `mod/do` waits up to 10 s for a screen (a picture takes a moment): the same as `TIMEOUT`, so the
     // core must be allowed to give its own answer.
     // `exec` waits for the program it runs (its own `--timeout`, at most `EXEC_MAX_SECS`).
-    let _ = stream.set_read_timeout(Some(if acting || route == "exec" || route == "mod/do" {
-        ACTION_TIMEOUT
-    } else {
-        TIMEOUT
-    }));
+    // `browser` waits up to 10 s for the window that shows the page, then labels what it sent.
+    let _ = stream.set_read_timeout(Some(
+        if acting || route == "exec" || route == "mod/do" || route == "browser" {
+            ACTION_TIMEOUT
+        } else {
+            TIMEOUT
+        },
+    ));
     let _ = stream.set_write_timeout(Some(TIMEOUT));
     stream
         .write_all(request.as_bytes())
         .map_err(|_| "the request to the Perch core failed".to_string())?;
     let mut response = Vec::new();
-    stream
-        .take(RESPONSE_LIMIT)
-        .read_to_end(&mut response)
-        .map_err(|_| {
-            if acting {
-                "the Perch core did not answer in time. It may still have been sent: look at \
+    // A snapshot may be 256 KiB of lines, more as JSON (`browser_agent::SNAPSHOT_MAX`).
+    let limit = if route == "browser" {
+        8 * RESPONSE_LIMIT
+    } else {
+        RESPONSE_LIMIT
+    };
+    stream.take(limit).read_to_end(&mut response).map_err(|_| {
+        if acting {
+            "the Perch core did not answer in time. It may still have been sent: look at \
                  `perch inbox` before sending again"
-                    .to_string()
-            } else {
-                "the Perch core did not answer in time".to_string()
-            }
-        })?;
+                .to_string()
+        } else {
+            "the Perch core did not answer in time".to_string()
+        }
+    })?;
     parse_response(&String::from_utf8_lossy(&response))
 }
 
@@ -238,6 +244,11 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
         body.extend(extra.clone());
     }
     let (status, answer) = post(&core, route, &env.token, &body)?;
+    if route == "browser" && older_than_browser(status, &answer) {
+        return Err(
+            "this Perch is older than `perch browser`, so nothing was read: update Perch".into(),
+        );
+    }
     if status == 200 {
         return Ok(answer);
     }
@@ -251,6 +262,11 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| format!("the Perch core refused the request (status {status})")))
+}
+
+/// A core without `/agent/browser` answers a bare 404, or its web page; a missing page says so in its JSON body.
+fn older_than_browser(status: u16, answer: &Value) -> bool {
+    (status == 404 && answer.is_null()) || (status == 200 && !answer.is_object())
 }
 
 /// `perch projects`: the Projects a job can run in, one a line.
@@ -1950,6 +1966,77 @@ fn memory(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
+fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
+    const USAGE: &str =
+        "usage: perch browser tabs|snapshot|text|shot [--page <id>] [--json] (perch guide browser)";
+    let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if words.is_empty() {
+        return Err(USAGE.into());
+    }
+    let verb = words.remove(0);
+    if !matches!(verb, "tabs" | "snapshot" | "text" | "shot") {
+        return Err(format!("unknown browser verb {verb}: {USAGE}"));
+    }
+    let mut body = json!({ "verb": verb });
+    let mut file = None;
+    let mut rest = words.into_iter();
+    while let Some(word) = rest.next() {
+        match word {
+            "--json" => body["json"] = json!(true),
+            "--interactive" | "--changes" => body[&word[2..]] = json!(true),
+            "--page" | "--within" | "--element" | "--depth" => {
+                let value = rest
+                    .next()
+                    .filter(|value| !value.starts_with("--"))
+                    .ok_or(format!("{word} needs a value"))?;
+                body[&word[2..]] = if word == "--depth" {
+                    json!(value
+                        .parse::<u32>()
+                        .map_err(|_| "--depth takes a number".to_string())?)
+                } else {
+                    json!(value)
+                };
+            }
+            path if verb == "shot" && file.is_none() && !path.starts_with("--") => {
+                file = Some(path.to_string())
+            }
+            other => return Err(format!("perch browser {verb} does not take {other}")),
+        }
+    }
+    Ok((body, file))
+}
+
+/// `perch browser`: the browser pages of the caller's Workspace (`perch guide browser`). The core quotes
+/// everything a page said in its untrusted envelope; this prints it as it came.
+fn browser(args: &[String]) -> Result<(), String> {
+    let (body, file) = parse_browser(args)?;
+    let as_json = body["json"] == json!(true);
+    let answer = ask("browser", body)?;
+    if let Some(file) = file {
+        let staged = answer["path"]
+            .as_str()
+            .ok_or("the Perch core sent no picture")?;
+        std::fs::copy(staged, &file).map_err(|e| format!("could not write {file}: {e}"))?;
+        if !as_json {
+            print!(
+                "{}",
+                answer["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace(staged, &file)
+            );
+            return Ok(());
+        }
+    }
+    if as_json {
+        println!("{answer}");
+    } else {
+        print!("{}", answer["text"].as_str().unwrap_or_default());
+    }
+    Ok(())
+}
+
 /// What the guide says of one verb (all its forms), or `None` when it names no such verb.
 pub fn verb_help(verb: &str) -> Option<String> {
     // `start` and `dismiss` share one description.
@@ -2067,7 +2154,7 @@ fn guide(args: &[String]) -> Result<(), String> {
 
 /// Every agent verb [`run`] takes: the `perch` binary dispatches exactly these to it, so a verb added
 /// here is reachable from the shipped command (`bin/perch.rs`).
-pub const VERBS: [&str; 24] = [
+pub const VERBS: [&str; 25] = [
     "whoami",
     "projects",
     "report",
@@ -2090,6 +2177,7 @@ pub const VERBS: [&str; 24] = [
     "interrupt",
     "memory",
     "mod",
+    "browser",
     "exec",
     "__launch",
 ];
@@ -2135,6 +2223,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
         "interrupt" => interrupt(args),
         "memory" => memory(args),
         "mod" => mod_cmd(args),
+        "browser" => browser(args),
         "guide" => guide(args),
         _ => Err(format!("unknown command: {command}")),
     }
@@ -3035,5 +3124,50 @@ mod tests {
                 .contains("no file")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browser_verbs_and_flags_parse() {
+        assert!(older_than_browser(404, &Value::Null));
+        assert!(
+            older_than_browser(200, &Value::Null),
+            "an older core's web page"
+        );
+        assert!(!older_than_browser(404, &json!({ "code": "no_page" })));
+        assert!(!older_than_browser(200, &json!({ "text": "" })));
+        let args = |line: &str| {
+            line.split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let (body, file) = parse_browser(&args(
+            "snapshot --page p0a1b2c3d --interactive --within e4 --depth 3 --changes --json",
+        ))
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({ "verb": "snapshot", "page": "p0a1b2c3d", "interactive": true, "within": "e4",
+                    "depth": 3, "changes": true, "json": true })
+        );
+        assert_eq!(file, None);
+        let (body, file) = parse_browser(&args("shot --element e12 look.png")).unwrap();
+        assert_eq!(body, json!({ "verb": "shot", "element": "e12" }));
+        assert_eq!(file.as_deref(), Some("look.png"));
+        assert_eq!(
+            parse_browser(&args("tabs")).unwrap().0,
+            json!({ "verb": "tabs" })
+        );
+        for bad in [
+            "",
+            "eval 1+1",
+            "text extra",
+            "snapshot --depth",
+            "snapshot --depth x",
+            "shot a.png b.png",
+        ] {
+            assert!(parse_browser(&args(bad)).is_err(), "{bad}");
+        }
+        assert!(VERBS.contains(&"browser"));
+        assert!(verb_help("browser").is_some_and(|help| help.contains("perch browser snapshot")));
     }
 }

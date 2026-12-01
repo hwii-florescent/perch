@@ -518,6 +518,29 @@ pub struct SuggestionItem {
     pub project_name: Option<String>,
 }
 
+/// One browser page a window holds (`browser.pages`, capability `browser.agent.v1`). Only pages with an address
+/// are reported; whether one has a live view is the window's to say when a command comes (`page_not_shown`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserPageReport {
+    /// The window's key for the page: a browser tab's id (`<workspace>\n\0browser\n<url>`) or a drawer page's
+    /// `drawer\n<id>`. Agents never see it; the core derives the page id they use from it.
+    pub key: String,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub on_screen: bool,
+    /// When the page last came on screen in this window, in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_at: Option<u64>,
+    /// The engine that runs the page script (`webkit`); absent where none can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+}
+
 /// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
 /// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1786,6 +1809,29 @@ pub enum ClientMessage {
         instance: Option<String>,
         #[serde(default)]
         phase: Option<String>,
+    },
+
+    /// The window's browser pages, whole on every change (capability `browser.agent.v1`: a client sends it only
+    /// to a core that advertises it). The core files them under this connection and forgets them when it closes;
+    /// sending it also subscribes the connection to `browser.activity`.
+    #[serde(rename = "browser.pages", rename_all = "camelCase")]
+    BrowserPages {
+        #[serde(default)]
+        pages: Vec<BrowserPageReport>,
+    },
+
+    /// The window's answer to `browser.command`: the page script's answer (`value`), or a refusal code
+    /// (`error`: `page_not_shown`, `no_page`, `not_on_screen`, `engine_unavailable`, ...). Taken only from the
+    /// connection the command went to.
+    #[serde(rename = "browser.result", rename_all = "camelCase")]
+    BrowserResult {
+        request_id: String,
+        #[serde(default)]
+        ok: bool,
+        #[serde(default)]
+        value: Option<serde_json::Value>,
+        #[serde(default)]
+        error: Option<String>,
     },
 
     /// The index of a Project's memory files on this core (capability `memory.v1`). Answered
@@ -3442,6 +3488,34 @@ pub enum ServerMessage {
     /// `bots.list` (an older client is sent nothing new); it asks again.
     #[serde(rename = "bots.changed")]
     BotsChanged {},
+
+    /// One agent command for one page, sent only to the connection that reported it (capability
+    /// `browser.agent.v1`). The window runs `script` in the page's isolated content world `perch-agent` (for
+    /// `shot`, to find the element's box, then takes WebKit's picture of the page alone) and answers
+    /// `browser.result`. It never makes a view for it: a page without one answers `page_not_shown`.
+    #[serde(rename = "browser.command", rename_all = "camelCase")]
+    BrowserCommand {
+        request_id: String,
+        page_id: String,
+        /// The window's own key for the page, as its `browser.pages` named it.
+        key: String,
+        verb: String,
+        #[serde(default)]
+        args: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<String>,
+    },
+
+    /// What an agent did in a page, for the person's windows: only connections that sent `browser.pages` get it.
+    #[serde(rename = "browser.activity", rename_all = "camelCase")]
+    BrowserActivity {
+        page_id: String,
+        session_id: String,
+        agent: String,
+        verb: String,
+        summary: String,
+        at: u64,
+    },
 
     /// Reply to `browser.history.search`, best match first.
     #[serde(rename = "browser.history.result", rename_all = "camelCase")]

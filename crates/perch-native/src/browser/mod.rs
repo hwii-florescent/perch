@@ -22,7 +22,9 @@ pub mod slot;
 pub mod view;
 
 use address::{address_rows, browser_address, AddressRow, HistoryEntry};
+use perch_core::protocol::BrowserPageReport;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -54,6 +56,12 @@ pub enum PageEvent {
     },
     /// A still picture of the page (PNG), asked for by [`PageView::snapshot`].
     Snapshot(Arc<Vec<u8>>),
+    /// The answer to an agent's command (`browser.command`, [`PageView::evaluate`], [`PageView::picture`]): the page
+    /// script's JSON, or `{png, url}` for a picture, or a refusal code for `browser.result`.
+    Answer {
+        request: String,
+        result: Result<Value, String>,
+    },
 }
 
 /// One native page view. Calls never block on the page.
@@ -74,6 +82,13 @@ pub trait PageView {
     fn snapshot(&mut self);
     /// Ask for a [`PageEvent::Location`].
     fn poll_location(&mut self);
+    /// Run the core's page script in the page's isolated content world (`perch_core::browser_agent::WORLD`), which
+    /// the page can neither see nor call; answers a [`PageEvent::Answer`].
+    fn evaluate(&mut self, request: &str, script: &str);
+    /// A picture of the page alone (WebKit's own, never the window's): of the box `script` finds in it (an
+    /// element's, or the viewport) at the view's `zoom`; answers a [`PageEvent::Answer`] with
+    /// `{png, url, foreign, secrets}`, the script's counts of other sites' frames and typed secret fields in the box.
+    fn picture(&mut self, request: &str, script: &str, zoom: f64);
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -177,6 +192,8 @@ struct Page {
     snapshot_asked: bool,
     /// Take the keyboard once shown and uncovered (the web's `focusPending`).
     focus_pending: bool,
+    /// When the view last came on screen, in milliseconds since the epoch (`browser.pages`' `focusedAt`).
+    shown_at: Option<u64>,
     /// It had the keyboard when hidden: give it back on return.
     focus_back: bool,
 }
@@ -197,6 +214,7 @@ impl Page {
             snapshot: None,
             snapshot_asked: false,
             focus_pending: false,
+            shown_at: None,
             focus_back: false,
         }
     }
@@ -233,6 +251,16 @@ pub struct Browsers {
     file: Option<PathBuf>,
     pub prefs: Prefs,
     new_id: Box<dyn FnMut() -> String>,
+    /// The window is active ([`Browsers::window_active`]).
+    window_is_active: bool,
+}
+
+/// Milliseconds since the epoch.
+fn now_ms() -> Option<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_millis() as u64)
 }
 
 impl Browsers {
@@ -245,6 +273,7 @@ impl Browsers {
             file: None,
             prefs: Prefs::default(),
             new_id,
+            window_is_active: false,
         }
     }
 
@@ -422,8 +451,10 @@ impl Browsers {
 
     /// Makes views agree with what was drawn: `cover` is true while a menu, dialog or other floating screen (or
     /// Settings) is open over the window; `zoom` is the window's.
-    pub fn end_frame(&mut self, cover: bool, zoom: f64) {
+    pub fn end_frame(&mut self, cover: bool, zoom: f64) -> bool {
+        let mut changed = false;
         for (key, page) in self.pages.iter_mut() {
+            let was = page.visible;
             let covered = cover || page.address.open;
             let frame = page.painted.filter(|f| !f.tiny());
             match frame {
@@ -442,6 +473,7 @@ impl Browsers {
                     if !page.visible {
                         view.set_visible(true);
                         page.visible = true;
+                        page.shown_at = now_ms();
                     }
                     page.snapshot = None;
                     page.snapshot_asked = false;
@@ -463,7 +495,9 @@ impl Browsers {
                 }
                 _ => page.hide(),
             }
+            changed |= page.visible != was;
         }
+        changed
     }
 
     /// A view's later answer.
@@ -477,6 +511,8 @@ impl Browsers {
                     page.snapshot = Some(png);
                 }
             }
+            // The window sends it to the core (`browser.result`); nothing here changes.
+            PageEvent::Answer { .. } => {}
             PageEvent::Location { url, title, icon } => {
                 if url.is_empty() || !navigable(&url) {
                     return;
@@ -505,6 +541,102 @@ impl Browsers {
                 }
             }
         }
+    }
+
+    /// The workspace page `key` belongs to: a drawer page's, or a browser tab's (its id starts with it).
+    fn workspace_of(&self, key: &str) -> Option<String> {
+        if let Some(id) = key.strip_prefix("drawer\n") {
+            return self
+                .drawer
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.workspace_id.clone());
+        }
+        let (workspace, rest) = key.split_once('\n')?;
+        rest.starts_with("\0browser\n")
+            .then(|| workspace.to_string())
+    }
+
+    /// What an agent may be pointed at (`browser.pages`): the window's browser tabs (`tabs`, every strip's) and
+    /// drawer pages with a web address, each with its workspace, whether it is on screen and when the person last had
+    /// it in front of them (shown, or its window made active). A page closed elsewhere has left the strips, so it is
+    /// not listed while its view lingers; a tab this window never showed is listed by its address and answers
+    /// `page_not_shown`. In key order, so an unchanged set compares equal.
+    pub fn report(&self, tabs: &[String]) -> Vec<BrowserPageReport> {
+        let drawer = self
+            .drawer
+            .iter()
+            .map(|p| (drawer_key(&p.id), p.url.clone()));
+        let tabs = tabs.iter().map(|key| {
+            let url = key
+                .split_once("\n\0browser\n")
+                .map(|(_, url)| url.to_string());
+            (key.clone(), url.unwrap_or_default())
+        });
+        let mut pages: Vec<BrowserPageReport> = tabs
+            .chain(drawer)
+            .filter_map(|(key, address)| {
+                let page = self.pages.get(&key).filter(|page| page.started());
+                let meta = page.map_or_else(
+                    || PageMeta {
+                        url: address,
+                        ..PageMeta::default()
+                    },
+                    |page| page.meta.clone(),
+                );
+                address::web_url(&meta.url)?;
+                let on_screen = page.is_some_and(|page| page.visible);
+                let shown = page.and_then(|page| page.shown_at);
+                Some(BrowserPageReport {
+                    workspace_id: self.workspace_of(&key)?,
+                    key,
+                    url: meta.url,
+                    title: meta.title,
+                    on_screen,
+                    focused_at: shown,
+                    engine: Some("webkit".into()),
+                })
+            })
+            .collect();
+        pages.sort_by(|a, b| a.key.cmp(&b.key));
+        pages.dedup_by(|a, b| a.key == b.key);
+        pages
+    }
+
+    /// Whether the window is the active one: becoming active puts its shown pages in front of the person again
+    /// (`browser.pages`' `focusedAt`), which they keep once hidden.
+    pub fn window_active(&mut self, active: bool) {
+        if active && !self.window_is_active {
+            for page in self.pages.values_mut().filter(|page| page.visible) {
+                page.shown_at = now_ms();
+            }
+        }
+        self.window_is_active = active;
+    }
+
+    /// An agent's command for page `key` (`browser.command`), run on its live view and answered later as a
+    /// [`PageEvent::Answer`]. It never makes a view: `Err` is the code to answer at once (`page_not_shown` for a
+    /// page without a view, such as a tab this window never showed, `not_on_screen` for a picture of a hidden one).
+    pub fn command(
+        &mut self,
+        key: &str,
+        request: &str,
+        verb: &str,
+        script: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let script = script.ok_or("bad_request")?;
+        let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
+        let (visible, zoom) = (page.visible, page.zoom.unwrap_or(1.0));
+        let view = page.view.as_mut().ok_or("page_not_shown")?;
+        if verb == "shot" {
+            if !visible {
+                return Err("not_on_screen");
+            }
+            view.picture(request, script, zoom);
+        } else {
+            view.evaluate(request, script);
+        }
+        Ok(())
     }
 
     /// Ask every shown page where it is now (the web polls each second while shown).
@@ -776,6 +908,12 @@ pub mod fake {
         fn poll_location(&mut self) {
             self.note("poll".into());
         }
+        fn evaluate(&mut self, request: &str, _: &str) {
+            self.note(format!("evaluate {request}"));
+        }
+        fn picture(&mut self, request: &str, _: &str, zoom: f64) {
+            self.note(format!("picture {request} zoom {zoom}"));
+        }
         fn close(self: Box<Self>) {
             self.note("close".into());
         }
@@ -828,12 +966,12 @@ mod tests {
         height: 200.,
     };
 
-    fn frame(b: &mut Browsers, painted: &[(&str, Frame)], cover: bool) {
+    fn frame(b: &mut Browsers, painted: &[(&str, Frame)], cover: bool) -> bool {
         b.begin_frame();
         for (key, f) in painted {
             b.painted(key, *f);
         }
-        b.end_frame(cover, 1.0);
+        b.end_frame(cover, 1.0)
     }
 
     #[test]
@@ -857,6 +995,92 @@ mod tests {
                 "u show"
             ]
         );
+    }
+
+    #[test]
+    fn an_agent_command_never_makes_a_view() {
+        let (mut b, calls) = browsers();
+        let key = "w1\n\0browser\nhttp://localhost:3000/";
+        let never = "w1\n\0browser\nhttp://localhost:5000/";
+        b.ensure(key, "http://localhost:3000/");
+        let mut tabs = vec![key.to_string(), never.to_string()];
+        for (k, verb) in [(key, "snapshot"), (key, "shot"), (never, "text")] {
+            assert_eq!(
+                b.command(k, "r", verb, Some("s")),
+                Err("page_not_shown"),
+                "{k} {verb}"
+            );
+        }
+        assert_eq!(b.live_views(), 0, "no view was made for an agent");
+        assert!(take(&calls).is_empty(), "nothing was asked of any view");
+        // Listed all the same, a tab this window never made a page for too: an agent is told to wait for the person.
+        let report = b.report(&tabs);
+        let listed: Vec<(&str, &str, bool)> = report
+            .iter()
+            .map(|p| (p.key.as_str(), p.url.as_str(), p.on_screen))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (key, "http://localhost:3000/", false),
+                (never, "http://localhost:5000/", false)
+            ]
+        );
+        assert!(report
+            .iter()
+            .all(|p| p.workspace_id == "w1" && p.focused_at.is_none()));
+        // Shown once, it answers; hidden, it still reads but takes no picture. Showing or hiding a page asks for one
+        // more frame, so the report catches up.
+        assert!(frame(&mut b, &[(key, F)], false));
+        assert!(!frame(&mut b, &[(key, F)], false));
+        take(&calls);
+        let shown = b.report(&tabs)[0].focused_at.unwrap();
+        assert!(b.report(&tabs)[0].on_screen);
+        assert_eq!(b.command(key, "r4", "text", Some("s")), Ok(()));
+        assert_eq!(b.command(key, "r5", "shot", Some("box")), Ok(()));
+        assert_eq!(b.command(key, "r0", "shot", None), Err("bad_request"));
+        // The person comes back to this window: its shown page is the one they last looked at.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        b.window_active(true);
+        let back = b.report(&tabs)[0].focused_at.unwrap();
+        assert!(back > shown);
+        assert!(frame(&mut b, &[], false));
+        assert_eq!(
+            b.command(key, "r6", "shot", Some("box")),
+            Err("not_on_screen")
+        );
+        assert_eq!(b.command(key, "r7", "snapshot", Some("s")), Ok(()));
+        let log = take(&calls);
+        assert_eq!(
+            log,
+            [
+                format!("{key} evaluate r4"),
+                format!("{key} picture r5 zoom 1"),
+                format!("{key} hide"),
+                format!("{key} evaluate r7"),
+            ]
+        );
+        // Hidden, it keeps when the person last had it in front of them.
+        let hidden = &b.report(&tabs)[0];
+        assert!(!hidden.on_screen && hidden.focused_at == Some(back));
+        // A page without a web address is not listed; a drawer page names its workspace.
+        b.ensure("w2\n\0browser\nblank:1", "");
+        tabs.push("w2\n\0browser\nblank:1".into());
+        let id = b.drawer_open("w3");
+        b.go(&drawer_key(&id), "http://localhost:4000/");
+        let workspaces: Vec<String> = b
+            .report(&tabs)
+            .into_iter()
+            .map(|p| p.workspace_id)
+            .collect();
+        assert_eq!(
+            workspaces,
+            ["w3", "w1", "w1"],
+            "in key order, drawer pages first"
+        );
+        // A tab closed in another window has left the strips: its lingering page is not listed.
+        tabs.remove(0);
+        assert!(b.report(&tabs).iter().all(|p| p.key != key));
     }
 
     #[test]

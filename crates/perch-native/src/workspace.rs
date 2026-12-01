@@ -5709,6 +5709,10 @@ impl gpui::Render for Workspace {
                 window,
                 move |this, window, cx| {
                     send(window.is_window_active(), &this.sidebar, cx);
+                    // The browser pages' report says when the person last came back to them (`browser.pages`).
+                    if window.is_window_active() {
+                        cx.notify();
+                    }
                     // As the web's blur: a tab drag, or a press a mod follows, ends with nothing
                     // changed.
                     if !window.is_window_active() {

@@ -1686,6 +1686,8 @@ impl HubManager {
             | ServerMessage::BotsState { .. }
             | ServerMessage::BotsSecretState { .. }
             | ServerMessage::BotsChanged { .. }
+            | ServerMessage::BrowserCommand { .. }
+            | ServerMessage::BrowserActivity { .. }
             | ServerMessage::StorageState { .. }
             | ServerMessage::FsError { .. } => {
                 // Settings/pairing/attention remain host-private. Workspace

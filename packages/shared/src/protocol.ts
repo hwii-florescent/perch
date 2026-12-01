@@ -3151,6 +3151,8 @@ export type ClientMessage =
   | ModsSetMessage
   | ModsReportMessage
   | ModsSnapshotMessage
+  | BrowserPagesMessage
+  | BrowserResultMessage
   | MemoryListMessage
   | MemoryGetMessage
   | CrewGetMessage
@@ -3637,6 +3639,63 @@ export interface ModsSnapshotMessage {
   text?: string;
   error?: string | null;
   instance?: string;
+}
+
+/** One browser page a window holds (`browser.pages`, capability `browser.agent.v1`). Only pages with an address are
+ * reported; whether one has a live view is the window's to say when a command comes (`page_not_shown`). */
+export interface BrowserPageReport {
+  /** The window's key for the page: a browser tab's id or `drawer\n<id>`. Agents never see it; the core derives the
+   * page id they use from it. */
+  key: string;
+  workspaceId: string;
+  url?: string;
+  title?: string;
+  onScreen?: boolean;
+  /** When the page last came on screen in this window, in milliseconds since the epoch. */
+  focusedAt?: number;
+  /** The engine that runs the page script (`webkit`); absent where none can. */
+  engine?: string;
+}
+
+/** The window's browser pages, whole on every change (capability `browser.agent.v1`: sent only to a core that
+ * advertises it). Sending it also subscribes the connection to `browser.activity`. */
+export interface BrowserPagesMessage {
+  type: "browser.pages";
+  pages?: BrowserPageReport[];
+}
+
+/** The window's answer to `browser.command`: the page script's answer (`value`) or a refusal code (`error`). */
+export interface BrowserResultMessage {
+  type: "browser.result";
+  requestId: string;
+  ok?: boolean;
+  value?: unknown;
+  error?: string | null;
+}
+
+/** One agent command for one page, sent only to the connection that reported it (capability `browser.agent.v1`).
+ * The window runs `script` in the page's isolated content world `perch-agent` and answers `browser.result`; it never
+ * makes a view for it (`page_not_shown`). */
+export interface BrowserCommandMessage {
+  type: "browser.command";
+  requestId: string;
+  pageId: string;
+  /** The window's own key for the page, as its `browser.pages` named it. */
+  key: string;
+  verb: string;
+  args: unknown;
+  script?: string;
+}
+
+/** What an agent did in a page, for windows that sent `browser.pages`. */
+export interface BrowserActivityMessage {
+  type: "browser.activity";
+  pageId: string;
+  sessionId: string;
+  agent: string;
+  verb: string;
+  summary: string;
+  at: number;
 }
 
 /** Broadcast when an agent's `perch open` asks the window to show a file of its Workspace (`path`, at
@@ -4317,6 +4376,8 @@ export type ServerMessage =
   | ModsOpenMessage
   | OpenRequestMessage
   | ModsSnapshotRequestMessage
+  | BrowserCommandMessage
+  | BrowserActivityMessage
   | MemoryFileMessage
   | CrewStateMessage
   | ProjectOverviewMessage
