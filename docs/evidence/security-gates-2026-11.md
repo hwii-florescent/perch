@@ -301,30 +301,47 @@ Agent scripts run, so the defence is where they run, not what they contain.
   so a copy that travels without headers (the relay's `blob:`) keeps it. Each library is inlined once however often
   a page names it (a tag in an HTML comment is not the page's), so a page is served at most its own 512 KiB and the
   libraries' 6.5 MB. The bootstrap takes every link click (`a`, `area`) in the capture phase, so a page's own handler
-  cannot let the frame navigate instead; a link to the page itself (`#`) or to its own host opens nothing.
+  cannot let the frame navigate instead; a link to the page itself (`#`) or to its own host opens nothing, and only an
+  https link to another host is asked for (both clients refuse `http:`, which is how the core itself is reached). The
+  page routes (`visual/<id>`, `visual?id=&page=1`) answer an HTML page only: a picture, an SVG with a script included,
+  gets the "no longer available" page (`MISSING_PAGE`). Before any byte of the page the bootstrap also takes WebRTC's
+  constructors out of the window for good, and removes every frame, object or embed the page adds (in its document or
+  in a shadow root it attaches) before it loads, since a `srcdoc` frame is a fresh window with constructors of its own;
+  the parsers that would attach a shadow root it cannot see (`document.write`, `setHTMLUnsafe`, `parseHTMLUnsafe`,
+  `setHTML`) are gone, and the core unspells `shadowrootmode`, `preconnect` and `dns-prefetch` in the page's text
+  (an attribute name has no character references, so no declarative shadow root is left). DNS prefetching is off
+  (`x-dns-prefetch-control`). `webrtc 'block'` is in the policy too, though neither engine knows it yet (both log
+  "Unrecognized Content-Security-Policy directive").
 - Web and phone (`VisualFrame.tsx`): the chat shows a card; Open shows the page in a document with no script whose
   own policy lets it frame only the page's own address, `visual/<id>` (a policy matches a path, not a query, so the
-  route of every page is not in it), or, through the relay (which carries `visual?id=`), the `blob:` copy it made, in
-  an `<iframe sandbox="allow-scripts">` with
+  route of every page is not in it), or, through the relay (which carries `visual?id=`), the `blob:` copy it made of
+  `visual?id=&page=1`, framed only when it starts as the core builds a page (doctype, then the policy's `<meta>`:
+  `PAGE_START`, which a core test reads from `VisualFrame.tsx`), in an `<iframe sandbox="allow-scripts">` with
   `referrerpolicy="no-referrer"`. The page has an opaque origin; a navigation of its own, to Perch or elsewhere, is
   refused by the framing document's `frame-src` before any request, and the frame is then retired (reloading itself is
   the one load it can still cause). Messages are read only from that frame's window: a size (clamped 80 to 2000) and
-  an http(s) link, opened through `openTerminalLink` only within 5 s of a press in the frame: the app's window losing
-  the focus to the frame with the pointer over it (a touch screen has no pointer; focus by Tab is not a press).
+  an https link to another host (checked again here, not only in the bootstrap), opened through `openTerminalLink`
+  only within 5 s of a press in the frame: the app's window losing the focus to the frame with the pointer over it (a
+  touch screen has no pointer; focus by Tab is not a press). One press opens one link. A visual tab kept from an
+  earlier window shows the card's Open until pressed again, so a page that hangs does not run at launch.
 - Native (`browser/visual.rs`): a WebKit view of its own with a non-persistent data store and the `perch-visual:`
   scheme, which serves only the view's framing document (no script, `frame-src perch-visual:`) and its page; the
   page is framed with `sandbox="allow-scripts"` because WebKit does not apply a policy's `sandbox` to a view's own
   document (the harness found the origin was `perch-visual://page` without the frame). Each of the two loads once;
-  every other navigation, popups and downloads are refused. The bootstrap's channel (`window.ipc`) is read as data:
-  a size, unused in a tab, and an http(s) link opened only within 5 s of a press in the view (the window's mouse
-  monitor). The view is made when its tab is first drawn and dropped when it closes.
+  every other navigation, popups and downloads are refused. Before the page loads, the view's peer connections, media
+  capture, connection hints (WebKit's `LinkPreconnect`) and DNS prefetching are off; a WebKit that will not turn peer
+  connections or hints off gets no page. The scheme serves only bytes that start as the core builds a page. The
+  bootstrap's channel (`window.ipc`) is read as data: a size, unused in a tab, and an https link to another host,
+  opened once per press within 5 s of it in the view (the window's mouse monitor). The view is made when its tab is
+  first drawn and dropped when it closes; a tab kept from an earlier run shows its card until Open is pressed.
 - Tauri desktop: the page's frame can reach `window.webkit.messageHandlers.ipc`, but Tauri 2.11 accepts no command
   without its per-window invoke key, which an opaque-origin frame cannot read, and its fetch channel is closed by
   `connect-src 'none'`.
 - Tests: core `visuals::tests` (among them `refuses_html_over_512_kib`,
   `puts_the_bootstrap_before_the_page_and_keeps_its_doctype` (an `<!-->` or `--!>` comment cannot put markup before the
   policy), `a_library_named_again_and_again_is_served_once`, `inlines_perch_libraries_and_refuses_other_scripts`,
-  `perch_libraries_are_safe_inside_their_element`) and `server::visuals::tests::serves_html_with_the_script_sandbox_and_no_network`
+  `perch_libraries_are_safe_inside_their_element`, `a_page_spells_no_shadow_root_or_connection_hint`,
+  `the_web_knows_how_a_served_page_starts`) and `server::visuals::tests::serves_html_with_the_script_sandbox_and_no_network`
   (both addresses, never an agent's token); web `ChatVisual.test.tsx` (sandbox exactly `allow-scripts`, the framing
   policy names the page's path only, sizes and links only from the page's own window, links only within 5 s of a press
   with the pointer on the frame, not after focus by Tab, the phone's sheet); native `browser::visual::tests` (6: tab
@@ -335,24 +352,52 @@ Agent scripts run, so the defence is where they run, not what they contain.
   reaches nothing, with no paid turn" (Chromium; the agent's own shell runs `perch show` through Claude Code's `!`):
   the page tries `fetch` (to a test server and to Perch's `/api`), XHR, a WebSocket, a static and a scripted
   `<img>`, a script, a frame, a stylesheet, a beacon, a worker, `window.open`, `localStorage`, `document.cookie`,
-  `parent.document`, `top.document`, a form submit, `top.location`, `parent.location`, a link's click and, from the
+  `parent.document`, `top.document`, a form submit, `top.location`, `parent.location`, a link's click, WebRTC to a
+  STUN (UDP) and a TURN (TCP) listener in its own window and in fresh ones (a `srcdoc` frame in its markup and one
+  made by script, one in a closed shadow root, one in a declarative shadow root, one written with `document.write`,
+  one through `setHTMLUnsafe`), `<link rel=preconnect|dns-prefetch>` in its markup and made by script and, from the
   test, `location.href` to another page's route (`visual?id=other`). The test server and the core's visual routes
-  receive nothing, every probe reports failure, `self.origin` is `null`, the app's address is unchanged, no window
+  receive nothing (no request and no connection), the STUN listener no packet, every probe reports failure (no fresh
+  window ran), while the same WebRTC call from the app's own page reaches the STUN listener; `self.origin` is `null`, the app's address is unchanged, no window
   opens and the frame is retired after the navigation; a second page draws with Chart.js, KaTeX and Mermaid under the
   same policy, then going to the test server itself is refused and retired too, and every page response carries
   exactly `HTML_CSP`. The same
-  test passes in WebKit (`PERCH_E2E_WEBKIT=1 --project=webkit`), the phone's engine.
+  test passes in WebKit (`PERCH_E2E_WEBKIT=1 --project=webkit`), the phone's engine, with one known leak (below).
+  With the bootstrap's frame watch off, the test fails (`done 512`: a fresh window ran).
+  Relay, "a picture an agent opens as a page through the relay runs nothing" (Chromium and WebKit; a real core, the
+  relay Worker under `wrangler dev`, a paired phone): the agent's shell opens a page and then an SVG with a script
+  with `perch mod do visual.open` (no press); the phone frames the page's relayed copy, shows "This page is no longer
+  available" for the SVG, and its script reaches nothing. With both the core's page-only answer and the phone's
+  `PAGE_START` check removed, the test fails.
   Native, `crates/perch-native/tests/visual_view.rs` (`PERCH_WEBKIT_PROBE=1`, hidden window, nothing posted): the same
   tries and `location.reload()` reach a loopback server zero times, nothing worked, `self.origin` is `null`, the data
   store is not persistent, the view is still on its own address, the scheme was asked only for each view's own page,
+  WebRTC (STUN and TURN, in the page and in `srcdoc` frames) sends nothing, a connection hint made by script opens no
+  connection (with `LinkPreconnect` left on, it does: the probe fails),
   the three libraries draw, and the WebContent process ends within 5 s of closing. Result: pass.
-- Memory (`SHOWN=0 scripts/measure-native-memory.sh --apps native --states a,v,w`, release, M4 Pro, window hidden,
-  2026-12-01): idle 84.2 MB; a Chart.js page open +58.7 MB (budget +100); closed, its WebContent gone within 5 s, the
-  client itself +9.0 MB over idle (budget +10) and +18.3 MB with WebKit's GPU helper, which stays for the app's life
-  (budget +40, as a closed browser pane). A page drawing with all three libraries took WebContent to 197 MB in the
-  harness: a heavy page passes the pane's budget while it is open.
-- Unproven: the phone through the relay end to end (the `blob:` framing is unit-tested); the Tauri channel end to
-  end.
+- WebRTC and connection hints, measured (Playwright Chromium and WebKit, a sandboxed page under `HTML_CSP`, loopback
+  STUN and TCP listeners): without the bootstrap both engines send STUN, and TURN connects over TCP. Taking the
+  constructors away alone is not enough: a `srcdoc` frame, a frame in a shadow root, a declarative shadow root and
+  `document.write` each give a fresh window that sends STUN in both engines; with the frame watch, the wrapped
+  `attachShadow`, the parsers removed and `shadowrootmode` unspelled, none does. Native WebKit with peer connections
+  off has no `RTCPeerConnection` in any frame.
+- Known leak, WebKit web clients only (Safari, the phone, the Tauri desktop's WKWebView): WebKit opens a connection
+  for `<link rel=preconnect>` whatever the page policy says (its link loader asks no policy; Chromium opens none).
+  The core unspells the plain word, so a page that means no harm (a font host) opens nothing; a hint a script builds
+  (`"pre" + "connect"`) still makes WebKit resolve the host and open a TCP connection to it (for https, a TLS hello
+  naming it). Nothing is sent on it, but the host name and the connection's time can carry what the page knows.
+  The e2e records it as a "known leak" annotation (one connection, no request). Native has `LinkPreconnect` off. A
+  `dns-prefetch` a script builds is unmeasured on the WebKit web clients (a lookup never reaches a loopback listener;
+  WebKit's link loader does not read `x-dns-prefetch-control`); native has DNS prefetching off.
+- Memory (`SHOWN=0 MEASURE_PAGE_LIBRARIES=<libraries> scripts/measure-native-memory.sh --apps native --states a,v`,
+  release, M4 Pro, window hidden, 2026-12-01; client plus the WebKit helpers the page started, over idle ≈ 85 MB):
+  Chart.js +59.9 MB, KaTeX +56.3, Mermaid 12.4 +106.6, all three +148.2 (budget +100). Mermaid's own heap is the
+  difference (WebContent 74.6 MB against 30 to 35 for the others; 5.8 MB of script). Its official `tiny` build
+  (`@mermaid-js/tiny`, 3.1 MB, without mindmap and architecture diagrams, KaTeX in labels and lazy loading), swapped
+  in for a measurement only: Mermaid +76.9, all three +119.0. Earlier, closed: WebContent gone within 5 s, the client
+  +9.0 MB over idle (budget +10), +18.3 MB with WebKit's GPU helper (budget +40). Open gap: a page with Mermaid is
+  over the budget while it is open (the phase file).
+- Unproven: the Tauri channel end to end.
 
 ## Owner decisions
 

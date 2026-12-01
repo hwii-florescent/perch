@@ -146,8 +146,10 @@ Useful existing coverage (not a claim of a fresh passing run):
   that provider alone.
 - `chat-visuals.spec.ts` (same config; `cargo build -p perch-core -p perchd` first): `perch show` of pictures (one
   haiku turn) and of HTML pages (no paid turn: the agent's own shell through Claude Code's `!`). A hostile page tries
-  every way out of its frame and a test server must receive nothing; `-g 'no paid turn'` runs only that, and
-  `PERCH_E2E_WEBKIT=1 ... --project=webkit` runs it in WebKit, the phone's engine. Its native
+  every way out of its frame (WebRTC and connection hints included) and test listeners must receive nothing;
+  `-g 'no paid turn'` runs only that and the relay case (a paired phone through a `wrangler dev` relay, so
+  `cd relay && npm install` first; an agent opens an SVG with a script as a page and nothing of it runs), and
+  `PERCH_E2E_WEBKIT=1 ... --project=webkit` runs them in WebKit, the phone's engine. Its native
   twin is `PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test visual_view` (a hidden window, never focused; the
   same tries against the WebKit view, its scheme and its store).
 - `stock-ui-chat.spec.ts` (same config, Claude haiku only, one real turn after the model is checked): the native
