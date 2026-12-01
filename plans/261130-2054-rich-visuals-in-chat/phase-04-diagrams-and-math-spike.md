@@ -31,7 +31,107 @@ perch-core first. Numbers, pictures and the alternative (pele in both clients): 
   (`markdown.mjs` `uiSegments` grows a `mermaid` segment), the web's `ChatMarkdown.tsx` for the same segment, and the
   guide.
 
-## Validation
+## Build (owner approved 2026-12-01)
+
+DECISIONS 2026-12-01: build in perch-core with merman (no ELK), latex-rust and the usvg rewrite, about +19 MB; Mermaid
+fences and display math only (`$$…$$` and fenced `math`); inline `$…$` waits; one pinned OFL label font. The app
+bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (OFL 1.1).
+
+### Contract
+
+- **Route:** `GET {base}diagram?lang=mermaid|math&theme=light|dark&source=<text>`, for a person's UI or device token
+  only (`authorize_request`, as `visual?id=`; an agent token is refused). It answers a path-only SVG with the
+  workspace-file headers (`fs::content_response`: CSP sandbox, nosniff, same-origin, no-store), or `422` with
+  `{error}` when the source cannot be drawn (the client then shows it as code). Capability `chat.diagrams.v1`;
+  relayed for the phone (`relay/host.rs` `ROUTES`). No WebSocket message changes, so `protocol.rs` and
+  `protocol.ts` stay as they are.
+- **Converter** (`crates/perch-core/src/diagrams.rs`), one lazily built instance per process:
+  - merman 0.11 (11 common types, cytoscape layout, no ELK, `operation-deadlines`) measures every label with Inter
+    (rustybuzz) and names Inter; latex-rust 2.1.1 typesets display math (STIX Two Math, built in).
+  - usvg 0.46 parses the result with only Inter loaded and every image reference refused, and writes it back with
+    text as paths (three decimals). This rewrite is the sanitizer: the output holds groups, paths, clip paths and
+    gradients only.
+  - Limits: source at most 16 KiB; merman's deadline 2 s; a side over 16,384 or an output over 2 MiB
+    (`visuals::MAX_SVG_BYTES`) is refused; conversions run one at a time off the async runtime.
+  - Theme: `light` uses Mermaid's `default` theme and dark glyphs for math; `dark` uses Mermaid's `dark` theme and
+    light glyphs. Results are cached by a hash of language, theme and source (at most 64 entries or 8 MiB).
+- **Which blocks:** a closed fence at the start of a line whose info word is `mermaid` or `math`, and a display
+  math block: a line starting `$$` at column 0 outside a fence, through the line ending `$$` (one line
+  `$$x$$` too). One shared function, `fenceDisplayMath` (`packages/web/src/views/nativeChat/displayMath.ts`),
+  rewrites each `$$` block into a `math` fence for both clients, so they agree on what is math. While a message
+  streams only closed blocks count. At most 20 drawn per message; later ones stay code. Without the capability
+  nothing is lifted or rewritten, so an older core shows the message as before.
+- **Clients:** both draw the core's SVG as a picture, fitted to the message's width and never larger than its own
+  size, and show the source as a code block when the core refuses it.
+  - Native: `uiSegments` (`markdown.mjs`) lifts `{ kind: "diagram", lang, source }`; `Markdown` (`sdk.mjs`)
+    places a `chat-diagram` engine slot and hands the source over with `perch-diagrams` `show(key, lang,
+    source)`, as `perch-markdown` does. The engine fetches the route for the window theme's light or dark side
+    and decodes through `files::media::sealed_svg` (`chat_visuals::decode`), one at a time, at display size; it
+    frees the picture when the slot is released. A refused source draws as the message's code card.
+  - Web and phone: `ChatMarkdown` draws a `mermaid` or `math` code segment as `ChatDiagram`: an `<img>` of the
+    route (an object URL through the relay), so no script runs and nothing it names loads; on error, `CodeBlock`.
+
+### Files
+
+- Core: `crates/perch-core/Cargo.toml`, `src/diagrams.rs` (new), `src/lib.rs`, `src/server/diagrams.rs` (new),
+  `src/server/mod.rs` (route, capability), `src/relay/host.rs`, `assets/fonts/Inter-Regular.ttf` and its
+  `OFL.txt` (new).
+- Native: `mods-runtime/react/markdown.mjs`, `mods-runtime/react/sdk.mjs`, `src/mods/chat_visuals.rs` (the
+  `chat-diagram` engine), `src/client.rs` (`fetch_diagram`), `src/files/media.rs` (`Fetch`), the
+  `perch-diagrams` module's registration, `tests/screen_engine_measure.rs`, `mods-runtime/react/test/`.
+- Web: `views/nativeChat/displayMath.ts` (new), `views/nativeChat/ChatDiagram.tsx` (new), `ChatMarkdown.tsx`,
+  `base.ts` (`getDiagramUrl`), their tests.
+- Guide (`crates/perchd/src/guide.rs` `showing`), docs (ARCHITECTURE, TESTING, THIRD_PARTY_NOTICES), and the size
+  budget: `scripts/check-core-size.sh` (new), run by the release workflow after it builds perch-core.
+
+### Steps
+
+1. Converter and its tests in perch-core, with the spike's hostile corpus and `offence` check promoted to tests.
+2. Route, capability and relay entry, with route tests (headers, an agent token refused, 422 on a bad source).
+3. The shared `fenceDisplayMath`; native `uiSegments` and `Markdown`; the `chat-diagram` engine and `fetch_diagram`.
+4. Web `ChatDiagram` and `ChatMarkdown`.
+5. Budgets: the chat measure gains a turn of diagrams and formulas (`PERCH_MEASURE=chat`); a native test that ten
+   decoded diagrams stay at display size; the core size budget script.
+6. Guide and docs.
+
+### Validation (focused checks)
+
+- `cargo test -p perch-core diagrams`: every plain corpus diagram (ten types) and formula converts, draws with no
+  fonts and has ink; each label of the flowchart survives as ink in its box; the hostile corpus (HTML labels,
+  `click`, `javascript:` and remote links, `style` and `classDef` `url()`, an `init` directive with
+  `securityLevel: loose` and `themeCSS`; TeX `\href`, `\url`, `\htmlClass`, `\includegraphics`, `\def`,
+  a 100,000 em `\rule`) yields no SVG with script, link, image, foreign object, style or outside reference, or is
+  refused; an over-long source and a too-large picture are refused; the cache stays bounded.
+- `cargo test -p perch-core server::diagrams`: the route's headers, tokens and refusals.
+- `npm run test:mods-runtime` (`ui-segments`): the lifted blocks, streaming, the cap, no capability, and agreement
+  with `marked` on which fences are top-level code.
+- `npm test` (web): `fenceDisplayMath`, `ChatMarkdown` drawing a diagram and falling back to code.
+- `cargo test -p perch-native --lib chat_visuals`: a core diagram draws without a font through `sealed_svg`, and a
+  refused one draws as code.
+- `PERCH_MEASURE=chat cargo test --release -p perch-native --test screen_engine_measure`: a turn with 20 diagrams and
+  formulas stays within the 50 ms script render.
+- `scripts/check-core-size.sh target/release/perch-core`: within the budget set here.
+
+### Built (2026-12-01)
+
+- Measured: the release perch-core is 47.7 MiB (49,978,336 bytes, aarch64-apple-darwin; about 30 MB before), so the
+  budget in `scripts/check-core-size.sh` is 56 MiB, one for every target (the Linux and Intel builds were not
+  measured here). A reply with ten Mermaid diagrams and ten formulas renders in script in 18 ms (first draw) and
+  12 ms (a line streamed after it) in the chat measure, at most 50 ms. A decoded diagram holds at most 2 MP (8 MiB).
+- Found: merman-core needs serde_json's `preserve_order`, and Cargo features are additive, so every JSON object in
+  the core, the native client and the desktop app now keeps its keys in insertion order instead of sorted order.
+  JSON readers do not care; two tests that listed keys did (a mod's wire shape now compares the key set; a tool
+  input in the chat now lists its keys in the order the agent wrote them). No hash or stored value is computed from
+  a JSON object built in the core (structs serialize in field order either way).
+- The web suite's four `chromeViews.test.tsx` failures (session rows) fail on main too (109d1164).
+
+### Not built here
+
+Inline `$…$`, Mermaid `click` interactions, live theme switching without a refetch, a parity screenshot state (the
+parity harnesses run without a core to convert; the fallback is covered by unit tests), and remote sessions' chat
+(not relayed through the hub yet; a client converts through its own core).
+
+## Validation (spike)
 
 - The spike's numbers, written down.
 - If built: a test that a hostile diagram (`click` callbacks, `javascript:` links, HTML labels with `<img onerror>`)
