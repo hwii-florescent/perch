@@ -1108,12 +1108,15 @@ tab) or shows it in Finder, never with its default app, so no kind of file is re
 (DECISIONS 2026-11-28). A browser tab shows only the web: the web UI never asks a tab for a local file (one kept from before
 opens empty), a page in the desktop's child browser can go itself only to http(s) and `about:` documents
 (`browser::may_navigate`), and the native child browser refuses `file:` for pages, frames, popups and
-kept pages (`browser::navigable`). A popup (`window.open`, `target=_blank`) goes only where its page may, may open
-one more and no deeper, and keeps `window.opener`: in the native client it is a new tab of its opener's workspace;
-the desktop app gets a window, not a webview, from Tauri for it, so there it is a bounded window of its own with no
-IPC that closes with the tab that opened it (`perch-desktop/src/everyday.rs`). A download goes only directly into
-Downloads under a new name, keeps or gets the quarantine attribute and is never opened (the desktop app does this on
-macOS; elsewhere it leaves downloads to its engine, as before). Evidence:
+kept pages (`browser::navigable`). A page opens a popup (`window.open`, `target=_blank`) only from a click (WebKit's
+`javaScriptCanOpenWindowsAutomatically` is off for every page, `browser/webkit.rs`); the popup comes forward with
+the keyboard only from the page that has it, goes only where its page may, may open one more and no deeper, and keeps
+`window.opener`. In the native client it is a new tab of its opener's workspace (one opened from elsewhere, an
+agent's script say, waits there without switching workspace); the desktop app gets a window, not a webview, from
+Tauri for it, so there it is a window of its own kept on its screen, titled by the host it shows, with no IPC, that
+closes with the tab that opened it (`perch-desktop/src/everyday.rs`). A download goes only directly into Downloads
+under a new name, keeps or gets the quarantine attribute and is never opened (the desktop app does this on macOS, for
+a download the page's watch missed too; elsewhere it leaves downloads to its engine, as before). Evidence:
 [security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.

@@ -9,7 +9,7 @@
 
 #[cfg(target_os = "macos")]
 use tauri::webview::DownloadEvent;
-use tauri::webview::{NewWindowFeatures, NewWindowResponse};
+use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl};
 
 #[cfg(target_os = "macos")]
@@ -36,20 +36,159 @@ fn download_allowed(event: DownloadEvent<'_>) -> bool {
     }
 }
 
-/// Where a page and its popups may download (macOS: elsewhere the engine keeps its own downloads, with no shelf).
+/// Where a page and its popups may download (macOS: elsewhere the engine keeps its own downloads, with no shelf). A
+/// finished download gets the quarantine attribute here too, for one the page's watch did not see (a tab's first load
+/// can start before its watch is in); wry says where a download goes when it starts but not when it ends, so the place
+/// is kept by address until then.
 #[cfg(target_os = "macos")]
 pub fn on_download<R: tauri::Runtime>(_: tauri::Webview<R>, event: DownloadEvent<'_>) -> bool {
-    if let DownloadEvent::Finished {
-        url,
-        path: Some(path),
-        success: true,
-    } = &event
-    {
-        // The page's watch quarantines it too; this covers one it did not see (a tab's first load can start before its
-        // watch is in). SAFETY: wry calls this on the main thread.
-        unsafe { webkit::quarantine(path, url.as_str()) };
+    match event {
+        DownloadEvent::Requested { url, destination } => {
+            let place = destination.clone();
+            let source = url.to_string();
+            let allowed = download_allowed(DownloadEvent::Requested { url, destination });
+            if allowed {
+                destinations(&source, Some(place));
+            }
+            allowed
+        }
+        DownloadEvent::Finished { url, success, .. } => {
+            if let (Some(path), true) = (destinations(url.as_str(), None), success) {
+                // SAFETY: wry calls this on the main thread.
+                unsafe { webkit::quarantine(&path, url.as_str()) };
+            }
+            true
+        }
+        other => download_allowed(other),
     }
-    download_allowed(event)
+}
+
+/// The places of downloads still going, by address: one is kept (`put`) as it starts and taken as it ends, the first
+/// of several to one address first.
+// ponytail: two downloads of one address that end out of order each take the other's place; both are marked once both
+// have ended. Keying by WKDownload would need wry to pass it.
+#[cfg(target_os = "macos")]
+fn destinations(url: &str, put: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    type Going = std::collections::HashMap<String, std::collections::VecDeque<std::path::PathBuf>>;
+    static GOING: std::sync::Mutex<Option<Going>> = std::sync::Mutex::new(None);
+    let mut going = GOING.lock().unwrap_or_else(|e| e.into_inner());
+    let going = going.get_or_insert_default();
+    let Some(path) = put else {
+        let places = going.get_mut(url)?;
+        let path = places.pop_front();
+        if places.is_empty() {
+            going.remove(url);
+        }
+        return path;
+    };
+    going.entry(url.to_string()).or_default().push_back(path);
+    None
+}
+
+/// Run in every frame of a tab's page (and so of its popups, which share its configuration): Tauri refuses a window
+/// for an empty address, so `window.open()` or `window.open('')` (a popup its opener fills or sends somewhere later,
+/// as sign-in flows do) asks for about:blank instead.
+pub const BLANK_POPUP: &str = "(() => { const open = window.open; window.open = function (url, ...rest) { return open.call(this, url == null || url === '' ? 'about:blank' : url, ...rest); }; })();";
+
+/// The smallest popup window, and its size when the page asks for none, in points.
+const POPUP_MIN: (f64, f64) = (320.0, 240.0);
+const POPUP_SIZE: (f64, f64) = (800.0, 600.0);
+
+/// A popup window's size and position on `screen` (its work area: x, y, width, height, in points): the size the page
+/// asked for within the screen and no smaller than [`POPUP_MIN`], and the position it asked for, moved so all of the
+/// window is on the screen. With the screen unknown the system places it, no larger than [`POPUP_SIZE`].
+fn popup_frame(
+    size: Option<(f64, f64)>,
+    position: Option<(f64, f64)>,
+    screen: Option<(f64, f64, f64, f64)>,
+) -> ((f64, f64), Option<(f64, f64)>) {
+    // NaN comes out low, infinity high.
+    let fit = |v: f64, low: f64, high: f64| v.max(low.min(high)).min(high);
+    let (width, height) = size.unwrap_or(POPUP_SIZE);
+    let Some((x, y, screen_width, screen_height)) = screen else {
+        let size = (
+            fit(width, POPUP_MIN.0, POPUP_SIZE.0),
+            fit(height, POPUP_MIN.1, POPUP_SIZE.1),
+        );
+        return (size, None);
+    };
+    let (width, height) = (
+        fit(width, POPUP_MIN.0, screen_width),
+        fit(height, POPUP_MIN.1, screen_height),
+    );
+    let position = position.map(|(px, py)| {
+        (
+            fit(px, x, x + screen_width - width),
+            fit(py, y, y + screen_height - height),
+        )
+    });
+    ((width, height), position)
+}
+
+/// A popup window's title: the host it shows (a page's own title could name any site), else its address, cut.
+fn popup_title(url: &Url) -> String {
+    url.host_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| url.as_str().chars().take(60).collect())
+}
+
+/// The work area of the screen `opener` is on (x, y, width, height, in points), else the main screen's.
+fn screen_of(app: &AppHandle, opener: &str) -> Option<(f64, f64, f64, f64)> {
+    let monitor = app
+        .get_webview(opener)
+        .and_then(|view| view.window().current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let (area, scale) = (monitor.work_area(), monitor.scale_factor());
+    Some((
+        f64::from(area.position.x) / scale,
+        f64::from(area.position.y) / scale,
+        f64::from(area.size.width) / scale,
+        f64::from(area.size.height) / scale,
+    ))
+}
+
+/// Whether the page that asked for a popup has the keyboard, in the app in front: only then does the popup come forward
+/// with it (an agent's script in a tab, say, opens one that waits behind).
+fn opener_has_keyboard(app: &AppHandle, opener: &str, features: &NewWindowFeatures) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (app, opener);
+        let view = objc2::rc::Retained::as_ptr(&features.opener().webview)
+            .cast::<objc2::runtime::AnyObject>()
+            .cast_mut();
+        // SAFETY: WebKit asks for a new window on the main thread, with its live opener.
+        unsafe { has_keyboard(view) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = features;
+        app.get_webview(opener)
+            .and_then(|view| view.window().is_focused().ok())
+            .unwrap_or(false)
+    }
+}
+
+/// Whether `view` (a WKWebView) has the keyboard: the app is active, its window is key and holds the view's responder.
+#[cfg(target_os = "macos")]
+unsafe fn has_keyboard(view: *mut objc2::runtime::AnyObject) -> bool {
+    use objc2::{
+        class, msg_send,
+        runtime::{AnyObject, Bool},
+    };
+    if view.is_null() {
+        return false;
+    }
+    // SAFETY: main thread; `view` is a live NSView and every result is nil-checked.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let window: *mut AnyObject = msg_send![view, window];
+        if app.is_null() || window.is_null() {
+            return false;
+        }
+        let active: Bool = msg_send![app, isActive];
+        let key: Bool = msg_send![window, isKeyWindow];
+        active.as_bool() && key.as_bool() && crate::browser::responder_in(view)
+    }
 }
 
 /// The window for a popup page `opener` (a webview's label) opened at `url`, `depth` popups down from a tab's page;
@@ -69,11 +208,25 @@ pub fn popup(
     }
     let label = format!("popup-{}", MADE.fetch_add(1, Ordering::Relaxed) + 1);
     let (handle, own) = (app.clone(), label.clone());
+    let forward = opener_has_keyboard(app, opener, &features);
+    let asked = (
+        features.size().map(|size| (size.width, size.height)),
+        features.position().map(|at| (at.x, at.y)),
+    );
+    let ((width, height), position) = popup_frame(asked.0, asked.1, screen_of(app, opener));
     // Made blank: WebKit loads the popup's own request (a form's POST, a one-time link) into it, once.
     let blank = WebviewUrl::External("about:blank".parse().ok()?);
     let builder = tauri::WebviewWindowBuilder::new(app, &label, blank)
         .window_features(features)
-        .title(url.host_str().unwrap_or("Popup"))
+        .inner_size(width, height)
+        .focused(forward)
+        .title(popup_title(&url))
+        // It has no address bar: the title follows each document it shows, by host.
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                let _ = window.set_title(&popup_title(payload.url()));
+            }
+        })
         .on_navigation(crate::browser::page_may_open)
         .on_new_window(move |url, features| {
             if let Some(window) = popup(&handle, &own, url.clone(), features, depth + 1) {
@@ -87,6 +240,10 @@ pub fn popup(
             }
             NewWindowResponse::Deny
         });
+    let builder = match position {
+        Some((x, y)) => builder.position(x, y),
+        None => builder,
+    };
     #[cfg(target_os = "macos")]
     let builder = builder.on_download(on_download);
     let window = builder.build().ok()?;
@@ -425,5 +582,57 @@ mod tests {
         assert!(!crate::browser::page_may_open(
             &"file:///etc/hosts".parse().unwrap()
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_downloads_place_is_kept_by_address_until_it_ends() {
+        let (a, b) = (
+            std::path::PathBuf::from("/d/a.zip"),
+            std::path::PathBuf::from("/d/a (1).zip"),
+        );
+        let url = "https://kept.test/a.zip";
+        assert_eq!(destinations(url, Some(a.clone())), None);
+        assert_eq!(destinations(url, Some(b.clone())), None);
+        assert_eq!(destinations(url, None), Some(a));
+        assert_eq!(destinations(url, None), Some(b));
+        assert_eq!(destinations(url, None), None, "nothing left");
+    }
+
+    #[test]
+    fn a_popup_window_stays_on_its_screen_and_its_title_names_its_host() {
+        let screen = Some((100.0, 25.0, 1440.0, 875.0));
+        assert_eq!(popup_frame(None, None, screen), ((800.0, 600.0), None));
+        assert_eq!(
+            popup_frame(Some((5.0, 5.0)), None, screen).0,
+            (320.0, 240.0)
+        );
+        assert_eq!(
+            popup_frame(Some((f64::NAN, f64::INFINITY)), None, screen).0,
+            (320.0, 875.0)
+        );
+        assert_eq!(
+            popup_frame(Some((1e9, 1e9)), Some((-5000.0, 1e9)), screen),
+            ((1440.0, 875.0), Some((100.0, 25.0)))
+        );
+        assert_eq!(
+            popup_frame(Some((400.0, 300.0)), Some((1300.0, 850.0)), screen),
+            ((400.0, 300.0), Some((1140.0, 600.0)))
+        );
+        assert_eq!(
+            popup_frame(Some((2000.0, 2000.0)), Some((10.0, 10.0)), None),
+            ((800.0, 600.0), None),
+            "no screen: the system places it"
+        );
+        let title = |url: &str| popup_title(&url.parse().unwrap());
+        assert_eq!(title("https://evil.test/fake-login"), "evil.test");
+        assert_eq!(title("https://аpple.test/"), "xn--pple-43d.test");
+        assert_eq!(title("about:blank"), "about:blank");
+        assert_eq!(
+            title(&format!("data:text/html,{}", "x".repeat(200)))
+                .chars()
+                .count(),
+            60
+        );
     }
 }

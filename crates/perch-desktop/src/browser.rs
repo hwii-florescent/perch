@@ -382,6 +382,7 @@ pub async fn browser_show(
         target.clone()
     };
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
+        .initialization_script_for_all_frames(crate::everyday::BLANK_POPUP)
         // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
         // this tab instead of vanishing, if the tab may go there.
         .on_new_window(move |url, features| {
