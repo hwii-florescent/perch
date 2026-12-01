@@ -306,7 +306,7 @@ fn service_dry_run_prints_the_plan_and_writes_nothing() {
         said.contains(if cfg!(target_os = "macos") {
             "launchctl bootstrap"
         } else {
-            "systemctl --user enable --now"
+            "systemctl --user restart"
         }),
         "{said}"
     );
