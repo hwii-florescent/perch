@@ -37,6 +37,7 @@ pub mod mod_data;
 pub mod mods;
 pub mod native_ui;
 pub mod overview;
+pub mod peer_signature;
 pub mod permissions;
 pub mod protocol;
 pub mod provider_config;

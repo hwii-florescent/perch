@@ -105,6 +105,11 @@ path = "tests/browser_consent_window.rs"
 harness = false
 
 [[test]]
+name = "consent_signature"
+path = "tests/consent_signature.rs"
+harness = false
+
+[[test]]
 name = "files_window"
 path = "tests/files_window.rs"
 harness = false

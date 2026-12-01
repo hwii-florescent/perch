@@ -44,7 +44,17 @@ pub struct Rig {
 impl Rig {
     /// Start the core and sign in to it. Returns its address and a signed-in [`Core`].
     pub fn start_core(&mut self, runtime: &tokio::runtime::Runtime) -> (String, Core) {
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let (base, code) = self.start_core_from(&std::env::current_exe().unwrap());
+        let core = runtime
+            .block_on(Core::login(&base, &code))
+            .expect("sign in");
+        (base, core)
+    }
+
+    /// Start the core as `exe` (this test's executable, or a copy of it) and return its address and one-use sign-in
+    /// code.
+    pub fn start_core_from(&mut self, exe: &Path) -> (String, String) {
+        let mut child = Command::new(exe)
             .arg("__core")
             .arg(&self.scratch)
             .stdout(Stdio::piped())
@@ -62,9 +72,7 @@ impl Rig {
             .recv_timeout(Duration::from_secs(30))
             .expect("the core did not start");
         let (port, code) = line.trim().split_once(' ').expect("the core's ready line");
-        let base = format!("http://127.0.0.1:{port}/");
-        let core = runtime.block_on(Core::login(&base, code)).expect("sign in");
-        (base, core)
+        (format!("http://127.0.0.1:{port}/"), code.to_string())
     }
 
     /// The core's process id, while it runs.

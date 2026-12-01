@@ -1,8 +1,10 @@
 //! The person's side of agent consent (`crate::agent_consent`, capability `agent.consent.v1`): which connections
 //! show cards and bars, their answers and Stop, the cards' expiry, and the end of a run's grants when its token ends
 //! (exit or relaunch, `agent_identity.rs`). A verb that needs the person waits here ([`ensure`]) for at most
-//! `CARD_TTL`, and never when no viewer can show the card (`no_window_to_ask`). A phone neither watches nor answers
-//! (as the owner chose for computer use; whether a phone may answer the browser's cards is still open).
+//! `CARD_TTL`, and never when no viewer can show the card (`no_window_to_ask`). Only the signed Perch app watches and
+//! answers (DECISIONS 2026-12-01): the core checks the code signature of the process at the other end of a connection
+//! (`crate::peer_signature`) before it shows it a card or takes its Allow, Not now or Stop; a token is not enough. A
+//! phone neither watches nor answers yet (DECISIONS 2026-12-01 lets it answer; that is the phone's own phase).
 
 use super::*;
 use crate::agent_consent::{self as rules, Decision, Outcome, Question, Who};
@@ -10,14 +12,27 @@ use crate::agent_identity::AgentIdentity;
 use crate::browser_agent::Refusal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The grants and cards, and how many connections show them.
+/// The grants and cards, how many connections show them, and the signature a connection's process needs to.
 #[derive(Default)]
 pub(super) struct Consent {
     pub(super) table: rules::Consents,
     viewers: AtomicUsize,
+    requirement: std::sync::OnceLock<Option<String>>,
 }
 
 impl Consent {
+    /// The designated requirement of the app bundle this core runs from (`crate::peer_signature`), read once: at boot,
+    /// so a bundle changed later does not change it.
+    pub(super) fn requirement(&self) -> Option<String> {
+        self.requirement
+            .get_or_init(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| crate::peer_signature::bundle_requirement(&exe))
+            })
+            .clone()
+    }
+
     /// Whether any viewer can show a card now.
     pub(super) fn can_ask(&self) -> bool {
         self.viewers.load(Ordering::SeqCst) > 0
@@ -35,16 +50,65 @@ fn tell(events: &tokio::sync::broadcast::Sender<Arc<ServerMessage>>, messages: V
     }
 }
 
-/// Whether `state` is a viewer that may answer: it watches, and it is not a phone.
-fn answers(state: &ConnState) -> bool {
-    !state.phone && state.consent_subscribed.load(Ordering::SeqCst)
+/// What a viewer said of agent consent.
+pub(super) enum Said {
+    /// `agent.consent.watch`: it shows cards; it is told what waits and what is granted.
+    Watch,
+    /// The person answered a card on it.
+    Answer { request_id: String, answer: String },
+    /// Stop on an agent bar: the run's grants end at once (every run's, without a session).
+    Revoke { session_id: Option<String> },
 }
 
-/// `agent.consent.watch`: this connection shows cards; it is told what waits and what is granted.
-pub(super) fn handle_watch(state: &Arc<ConnState>) {
+/// Carry out what `state` said, in the order it said it, once the core knows its process is the signed Perch app
+/// ([`signed_app`]); from anything else, a phone included, it is ignored (DECISIONS 2026-12-01).
+pub(super) fn heard(state: &Arc<ConnState>, said: Said) {
     if state.phone {
         return;
     }
+    let (done, turn) = tokio::sync::oneshot::channel::<()>();
+    let before = state.consent_turn.lock().unwrap().replace(turn);
+    let state = state.clone();
+    tokio::spawn(async move {
+        if let Some(before) = before {
+            let _ = before.await;
+        }
+        if signed_app(&state).await {
+            match said {
+                Said::Watch => watch(&state),
+                Said::Answer { request_id, answer } => answer_card(&state, &request_id, &answer),
+                Said::Revoke { session_id } => revoke(&state, session_id.as_deref()),
+            }
+        }
+        drop(done);
+    });
+}
+
+/// Whether the process at the other end of `state` is the signed Perch app (`crate::peer_signature`), checked once per
+/// connection. A core outside a signed app bundle has no requirement, and nobody passes.
+async fn signed_app(state: &Arc<ConnState>) -> bool {
+    if let Some(known) = state.consent_signed.get() {
+        return *known;
+    }
+    let (app, peer) = (state.app.clone(), state.peer);
+    let signed = tokio::task::spawn_blocking(move || {
+        app.consent
+            .requirement()
+            .is_some_and(|requirement| crate::peer_signature::signed(peer, &requirement))
+    })
+    .await
+    .unwrap_or(false);
+    if !signed {
+        eprintln!(
+            "perch-core: the connection from {peer} is not the signed Perch app, so it is shown no consent card and \
+             its answers are ignored"
+        );
+    }
+    let _ = state.consent_signed.set(signed);
+    signed
+}
+
+fn watch(state: &Arc<ConnState>) {
     if !state.consent_subscribed.swap(true, Ordering::SeqCst) {
         state.app.consent.viewers.fetch_add(1, Ordering::SeqCst);
     }
@@ -53,12 +117,8 @@ pub(super) fn handle_watch(state: &Arc<ConnState>) {
     }
 }
 
-/// The person answered a card on this viewer.
-pub(super) fn handle_answer(state: &Arc<ConnState>, request_id: String, answer: String) {
-    if !answers(state) {
-        return;
-    }
-    let allow = match answer.as_str() {
+fn answer_card(state: &Arc<ConnState>, request_id: &str, answer: &str) {
+    let allow = match answer {
         "allow" => true,
         "not_now" => false,
         _ => return,
@@ -68,18 +128,14 @@ pub(super) fn handle_answer(state: &Arc<ConnState>, request_id: String, answer: 
         .app
         .consent
         .table
-        .answer(&request_id, allow, now_millis());
+        .answer(request_id, allow, now_millis());
     tell(&state.app.hub.hub_events_tx, told);
     sessions_changed(&state.app, &waiting);
 }
 
-/// Stop on an agent bar: the run's grants end at once (every run's, without a session).
-pub(super) fn handle_revoke(state: &Arc<ConnState>, session_id: Option<String>) {
-    if !answers(state) {
-        return;
-    }
+fn revoke(state: &Arc<ConnState>, session_id: Option<&str>) {
     let waiting = state.app.consent.table.waiting_sessions();
-    let told = state.app.consent.table.stop(session_id.as_deref());
+    let told = state.app.consent.table.stop(session_id);
     tell(&state.app.hub.hub_events_tx, told);
     sessions_changed(&state.app, &waiting);
 }

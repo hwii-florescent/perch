@@ -788,6 +788,10 @@ pub async fn run(
     // Turn boundaries are recorded from a pty reader thread as well as from
     // async handlers, so `agent_history` needs this state.
     let _ = agent_activity_app.set(state.clone());
+    // The signature a consent answer's sender needs, read from this core's app bundle now rather than when the first
+    // answer comes (`agent_consent::Consent::requirement`).
+    let consent = state.consent.clone();
+    tokio::task::spawn_blocking(move || consent.requirement());
     #[cfg(test)]
     BOOTED.lock().unwrap().push((bound_addr, state.clone()));
     // perch used to archive instead of deleting; nothing archived is ever
@@ -2245,7 +2249,7 @@ async fn ws_upgrade(
             // A phone says so as it connects (`?viewer=phone`): it takes a terminal's size while it
             // shows it and gives it back after (`AgentRuntimeAdapter::give_size_back`).
             let phone = params.get("viewer").is_some_and(|viewer| viewer == "phone");
-            ws.on_upgrade(move |socket| handle_socket(socket, state, device_id, phone))
+            ws.on_upgrade(move |socket| handle_socket(socket, state, device_id, phone, peer))
         }
         .into_response(),
         Err(status) => (status, "device access denied").into_response(),
@@ -2449,6 +2453,14 @@ struct ConnState {
     browser_subscribed: Arc<std::sync::atomic::AtomicBool>,
     /// This connection shows consent cards (`agent.consent.watch`), so it is sent `agent.consent.*`.
     consent_subscribed: Arc<std::sync::atomic::AtomicBool>,
+    /// Where the connection came from: the core checks which process holds its other end before it takes a consent
+    /// answer (`crate::peer_signature`).
+    peer: SocketAddr,
+    /// Whether that process is the signed Perch app, once the core has checked (`agent_consent::signed_app`).
+    consent_signed: std::sync::OnceLock<bool>,
+    /// The end of the consent message this connection sent last, which the next one waits for, so they are carried
+    /// out in order (`agent_consent::heard`).
+    consent_turn: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2473,7 +2485,13 @@ fn held_back(msg: &ServerMessage, bots_subscribed: bool, browser_subscribed: boo
     }
 }
 
-async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<String>, phone: bool) {
+async fn handle_socket(
+    socket: WebSocket,
+    app: AppState,
+    device_id: Option<String>,
+    phone: bool,
+    peer: SocketAddr,
+) {
     let mut revoked = app.devices.subscribe_revocations();
     if device_id
         .as_ref()
@@ -2642,6 +2660,9 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         bots_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         browser_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         consent_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        peer,
+        consent_signed: std::sync::OnceLock::new(),
+        consent_turn: Mutex::new(None),
     });
 
     // Subscribed before the snapshots below are read: a change made between the

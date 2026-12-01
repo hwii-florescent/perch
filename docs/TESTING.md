@@ -487,6 +487,7 @@ cargo test -p perch-native --test files_drawer      # the drawer's Files tab in 
 cargo test --release -p perch-native --test files_markdown_window  # the owner's steps with docs/ARCHITECTURE.md and the 106 KB docs/UI-UX-DIRECTION.md: open from the drawer, scroll, Preview, scroll, Source, clicks, Preview and Source again, close, drawer closed and opened; no copy of Files may be stopped or fail (PERCH_MD_FILES=a,b picks documents, PERCH_MD_SHOTS=dir saves every step)
 cargo test -p perch-native --test files_drawer_core # the same drawer against a real core: a clone of this repository, plain shells printing in it
 cargo test -p perch-native --test terminal_session  # a real core as a child process
+cargo test -p perch-native --test consent_signature  # only the signed app answers consent cards: the test copies itself into an ad hoc signed app bundle and runs a real core from it; the window's consent frames from the bundle's executable are a viewer's and its Stop is answered, the same frames from outside the bundle are ignored (no window is created)
 cargo test -p perch-native --test workspace_session # two shells in a split against a real core, and the settings round trip
 ```
 
