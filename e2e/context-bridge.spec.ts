@@ -551,9 +551,9 @@ for (const provider of ["codex", "pi", "omp"] as const) {
         const rows = terminal.locator(".xterm-rows");
         await expect(terminal).toHaveAttribute("data-controlling", "true", { timeout: 30_000 });
         if (provider === "omp") {
-          // First run in the fixture's copy of its home: skip the setup (kept in that copy's settings).
-          await expect(rows).toContainText(/Setup step|gpt-5\.6[- ]luna/i, { timeout: 30_000 });
-          if ((await rows.innerText()).includes("Setup step")) await terminal.locator(".xterm-helper-textarea").press("Escape");
+          // First run in the fixture's copy of its home: skip the setup (kept in that copy's settings). OMP may draw its
+          // prompt, model banner included, before it opens the setup, so the banner does not mean there is none.
+          await expect(rows).toContainText("Setup step", { timeout: 30_000 }).then(() => terminal.locator(".xterm-helper-textarea").press("Escape"), () => {});
         }
         if (provider === "codex") {
           await expect(rows).toContainText(/Do you trust the contents|To get started|OpenAI Codex/i, { timeout: 30_000 });
@@ -578,18 +578,24 @@ for (const provider of ["codex", "pi", "omp"] as const) {
         const canSend = async () => (await rpc({ type: "context.preview", workspaceId, source, instruction })).agents.find((agent: any) => agent.sessionId === targetSessionId)?.canSend;
         await expect.poll(canSend, { timeout: 45_000 }).toBe(true);
 
-        // A half-typed draft: the send is refused, nothing is recorded, and the draft is still there.
-        await terminal.locator(".xterm-helper-textarea").pressSequentially("bridge_unsent_draft");
+        // A half-typed draft: the send is refused, nothing is recorded, and the draft is still there. The whole line
+        // counts, so the cursor moved back into it (the middle, then the start) changes nothing.
+        const input = terminal.locator(".xterm-helper-textarea");
+        await input.pressSequentially("bridge_unsent_draft");
         await expect(rows).toContainText("bridge_unsent_draft");
-        await expect.poll(canSend, { timeout: 10_000 }).toBe(false);
-        // Past the quiet window (input in the last two seconds also refuses): this refusal is the draft's.
-        await page.waitForTimeout(2_500);
-        const refused = await rpc({ type: "context.send", workspaceId, source, instruction, digest: preview.packet.digest, targetSessionId, operationId: crypto.randomUUID() });
-        expect(refused.type).toBe("error");
-        expect(refused.message).toContain("draft or dialog");
-        expect(execFileSync("sqlite3", [path.join(scratch, "history.sqlite"), "SELECT count(*) FROM prompt_operations"], { encoding: "utf8" }).trim()).toBe("0");
-        await page.waitForTimeout(500);
-        await expect(rows).toContainText("bridge_unsent_draft");
+        for (const move of [async () => { for (let i = 0; i < 6; i++) await input.press("ArrowLeft"); }, () => input.press("Home")]) {
+          await move();
+          await expect.poll(canSend, { timeout: 10_000 }).toBe(false);
+          // Past the quiet window (input in the last two seconds also refuses): this refusal is the draft's.
+          await page.waitForTimeout(2_500);
+          const refused = await rpc({ type: "context.send", workspaceId, source, instruction, digest: preview.packet.digest, targetSessionId, operationId: crypto.randomUUID() });
+          expect(refused.type).toBe("error");
+          expect(refused.message).toContain("draft or dialog");
+          expect(execFileSync("sqlite3", [path.join(scratch, "history.sqlite"), "SELECT count(*) FROM prompt_operations"], { encoding: "utf8" }).trim()).toBe("0");
+          await page.waitForTimeout(500);
+          await expect(rows).toContainText("bridge_unsent_draft");
+        }
+        await input.press("End");
 
         // The person clears it: the context goes in as the CLI's own turn. (Its answer is the model's, and needs quota;
         // what Perch owns ends at the submitted turn.)

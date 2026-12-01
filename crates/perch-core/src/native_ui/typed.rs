@@ -48,15 +48,35 @@ pub fn route(agent: &str, text: &str, live: Vec<CommandEntry>) -> Route {
 const MAX_COMMAND: usize = 256;
 const KEY_INTERVAL: Duration = Duration::from_millis(16);
 
-/// Whether the input line the cursor is on holds nothing typed. The text *before* the cursor is what
-/// counts: a placeholder ("Ask Codex to do anything") is drawn after it.
-// ponytail: single-line check on the cursor's row. A multi-line draft whose last line is empty, or a
-// TUI that parks the cursor elsewhere, reads as empty; the upgrade is a per-CLI editor API.
-pub fn input_is_empty(screen: &str, cursor_row: usize, cursor_col: usize) -> bool {
-    let row = screen.lines().nth(cursor_row).unwrap_or_default();
-    row.chars()
-        .take(cursor_col)
-        .all(|ch| ch.is_whitespace() || matches!(ch, '›' | '❯' | '>' | '│' | '┃' | '▌'))
+/// Whether `agent`'s input line provably holds nothing typed: [`read_draft`] reads it whole, so a draft
+/// whose cursor was moved back into it (Home, ←) is still a draft. A line it cannot read is not empty.
+pub fn input_is_empty(agent: &str, screen: &str, cursor_row: usize, cursor_col: usize) -> bool {
+    read_draft(agent, screen, cursor_row, cursor_col) == Draft::Empty
+}
+
+/// What Codex draws in its empty input line (codex 0.166 `chatwidget`): before the first turn and after one.
+const CODEX_PLACEHOLDERS: [&str; 2] = ["Ask Codex to do anything", "Ask a follow-up question"];
+
+/// Is `text`, starting at column `text_col` of the input line, `agent`'s own placeholder rather than a
+/// draft? The screen keeps no dim attribute, so it is told by its words **and** the cursor: a placeholder
+/// leaves the cursor where typing would start. Probed live (tmux, no tokens).
+// ponytail: a draft of exactly a placeholder's words with the cursor moved to its start reads as empty;
+// the upgrade is a per-CLI editor API.
+fn placeholder(agent: &str, text: &str, cursor_col: usize, text_col: usize) -> bool {
+    match agent {
+        // The cursor sits on the placeholder's first letter.
+        "codex" => cursor_col == text_col && CODEX_PLACEHOLDERS.contains(&text),
+        // A key hint right-aligned after a gap, with the cursor at the start (OMP 19.4 `composer-hints`:
+        // "<key> to change thinking effort", "<key> to see N running agents"). A draft hides it.
+        "omp" => {
+            cursor_col + 2 < text_col
+                && text.chars().count() <= 60
+                && (text.ends_with(" to change thinking effort")
+                    || text.contains(" to see ")
+                        && (text.ends_with(" running agent") || text.ends_with(" running agents")))
+        }
+        _ => false,
+    }
 }
 
 /// What the CLI's input box holds, read from its screen.
@@ -76,11 +96,11 @@ fn is_rule(row: &str) -> bool {
 
 /// The text on the input line of `agent`'s TUI, one line only. Probed live (tmux, no tokens): Claude, Pi
 /// and OMP draw the line between two horizontal rules (Claude and OMP lead it with `❯`, Pi has no marker),
-/// Codex leads it with `›` and draws no rules. A draft that wraps or has several lines puts the next row
-/// somewhere other than a rule, so it reads as [`Draft::Unreadable`] rather than as its first line.
+/// Codex leads it with `›` and draws no rules, but leaves the row under it blank. A draft that wraps or has
+/// several lines puts the next row somewhere other than a rule or that blank, so it reads as
+/// [`Draft::Unreadable`] rather than as one of its lines. The whole line is the draft, wherever the cursor
+/// is on it; only a placeholder the CLI draws itself ([`placeholder`]) is told from one.
 /// Claude's cursor is not a reliable guide (see `claude::prompt_row`), so its box is found by its rules.
-// ponytail: Codex has no rules, so a multi-line draft with the cursor on its first row reads as that row.
-// The upgrade is a per-CLI editor API.
 pub fn read_draft(agent: &str, screen: &str, cursor_row: usize, cursor_col: usize) -> Draft {
     let rows: Vec<&str> = screen.lines().collect();
     let boxed = |i: usize| {
@@ -94,6 +114,7 @@ pub fn read_draft(agent: &str, screen: &str, cursor_row: usize, cursor_col: usiz
         "codex" => Some(cursor_row).filter(|&i| {
             rows.get(i)
                 .is_some_and(|row| row.trim_start().starts_with('›'))
+                && rows.get(i + 1).is_none_or(|next| next.trim().is_empty())
         }),
         _ => None,
     };
@@ -102,24 +123,16 @@ pub fn read_draft(agent: &str, screen: &str, cursor_row: usize, cursor_col: usiz
     };
     let line = row.trim_start();
     let line = line.strip_prefix(['❯', '›']).unwrap_or(line);
-    // Text before the cursor is what was typed; a placeholder or hint is drawn after it. Claude's cursor is
-    // not trusted, so only its greyed `Try "…"` example (shape and cursor, `claude::example_placeholder`)
-    // is told from a draft.
-    let typed: String = if agent == "claude" {
-        if super::claude::example_placeholder(row, index == cursor_row, cursor_col) {
-            String::new()
-        } else {
-            line.to_string()
-        }
+    // Everything on the line was typed except a placeholder the CLI draws itself: Claude's greyed `Try "…"`
+    // example (`claude::example_placeholder`; its cursor is not trusted otherwise), Codex's and OMP's.
+    let text = line.trim();
+    let text_col = row.chars().count() - line.trim_start().chars().count();
+    let drawn = if agent == "claude" {
+        super::claude::example_placeholder(row, index == cursor_row, cursor_col)
     } else {
-        let before: String = row.chars().take(cursor_col).collect();
-        let before = before.trim_start();
-        before
-            .strip_prefix(['❯', '›'])
-            .unwrap_or(before)
-            .to_string()
+        placeholder(agent, text, cursor_col, text_col)
     };
-    if typed.trim().is_empty() {
+    if drawn || text.is_empty() {
         Draft::Empty
     } else {
         Draft::Text(line.trim().to_string())
@@ -181,6 +194,7 @@ pub fn input_ready(key: &crate::agent_fleet::AgentKey) -> anyhow::Result<()> {
         bail!("A CLI overlay is open. Close it in CLI view (Esc) before sending from UI.");
     }
     if !input_is_empty(
+        &key.agent_id,
         &screen.text,
         screen.cursor_row as usize,
         screen.cursor_col as usize,
@@ -324,12 +338,77 @@ mod tests {
     }
 
     #[test]
-    fn an_input_line_is_empty_only_before_the_cursor() {
-        // Codex draws its placeholder after the cursor.
-        assert!(input_is_empty("x\n› Ask Codex to do anything", 1, 2));
-        assert!(!input_is_empty("x\n› half typed", 1, 14));
-        assert!(input_is_empty("\n ", 1, 1));
-        assert!(!input_is_empty(" /sess", 0, 6));
+    fn a_draft_with_the_cursor_moved_back_into_it_is_not_empty() {
+        let rule = "──────────";
+        let text = |s: &str| Draft::Text(s.into());
+        // Probed live (tmux): `hello world` typed, then ← five times, then Home. Every CLI keeps the text and
+        // moves only the cursor, so at the start nothing stands before it.
+        let codex = "x\n› hello world\n\n  GPT";
+        let pi = format!("{rule}\nhello world\n{rule}");
+        let omp = format!("{rule}\n❯ hello world\n{rule}");
+        for (agent, screen, start) in [
+            ("codex", codex, 2),
+            ("pi", pi.as_str(), 0),
+            ("omp", omp.as_str(), 2),
+        ] {
+            for cursor in [start, start + 6, start + 11] {
+                assert!(
+                    !input_is_empty(agent, screen, 1, cursor),
+                    "{agent} at {cursor}"
+                );
+                assert_eq!(read_draft(agent, screen, 1, cursor), text("hello world"));
+            }
+        }
+        // Leading spaces typed before the words, cursor in them.
+        assert!(!input_is_empty(
+            "omp",
+            &format!("{rule}\n❯   hello world\n{rule}"),
+            1,
+            3
+        ));
+        // A placeholder's words count as a draft unless the cursor sits where the CLI parks it.
+        assert!(!input_is_empty(
+            "codex",
+            "x\n› Ask Codex to do anything\n",
+            1,
+            26
+        ));
+        assert!(!input_is_empty(
+            "omp",
+            &format!("{rule}\n❯ ⇧⇥ to change thinking effort\n{rule}"),
+            1,
+            2
+        ));
+    }
+
+    #[test]
+    fn an_empty_input_line_is_told_from_the_placeholder_each_cli_draws() {
+        let rule = "──────────";
+        // Captured live: Codex before and after a turn, OMP's right-aligned hint, Pi's bare line.
+        assert!(input_is_empty(
+            "codex",
+            "x\n› Ask Codex to do anything\n\n  GPT",
+            1,
+            2
+        ));
+        assert!(input_is_empty(
+            "codex",
+            "x\n› Ask a follow-up question\n",
+            1,
+            2
+        ));
+        assert!(input_is_empty("codex", "x\n› \n", 1, 2));
+        let hint = format!("{rule}\n❯                       ⇧⇥ to change thinking effort\n{rule}");
+        assert!(input_is_empty("omp", &hint, 1, 2));
+        let agents = format!("{rule}\n❯                 ← to see 2 running agents\n{rule}");
+        assert!(input_is_empty("omp", &agents, 1, 2));
+        assert!(input_is_empty("pi", &format!("{rule}\n\n{rule}"), 1, 0));
+        // Unknown is not empty: no input box, a dialog, a multi-line Codex draft, another CLI.
+        assert!(!input_is_empty("pi", "\n ", 1, 1));
+        assert!(!input_is_empty("codex", "› 1. Update now\n  2. Skip", 0, 1));
+        assert!(!input_is_empty("codex", "› \n  second line\n", 0, 2));
+        assert!(!input_is_empty("opencode", "> ", 0, 2));
+        assert!(!input_is_empty("claude", "❯ ", 0, 2));
     }
 
     #[test]
@@ -400,6 +479,11 @@ mod tests {
         // Codex's continuation rows carry no marker.
         assert_eq!(
             read_draft("codex", "› first\n  second", 1, 8),
+            Draft::Unreadable
+        );
+        // Nor with the cursor on its first row: the row under Codex's input line is blank.
+        assert_eq!(
+            read_draft("codex", "› first\n  second\n\n  GPT", 0, 7),
             Draft::Unreadable
         );
         assert_eq!(read_draft("opencode", "> x", 0, 3), Draft::Unreadable);

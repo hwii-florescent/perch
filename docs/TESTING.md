@@ -292,8 +292,8 @@ Useful existing coverage (not a claim of a fresh passing run):
 - `context-bridge.config.ts`: isolated Chromium/WebKit real Claude probe: one Haiku turn for Perch's own dialog and
   one more for an untouched clone of `stock:context-bridge` chosen in its place (each test has its own core). Chromium
   only: one Haiku turn reads a page's browser notes, and one case each for Codex, Pi and OMP (luna, checked on screen
-  before anything is sent) shows a half-typed draft surviving a refused send, then the context submitted as the CLI's
-  turn (`--grep 'keeps a half-typed draft'`). The submitted turn needs no model answer, so a spent quota does not fail
+  before anything is sent) shows a half-typed draft surviving a refused send, with its cursor moved to the middle and
+  then to the start (the whole line is the draft), then the context submitted as the CLI's turn (`--grep 'keeps a half-typed draft'`). The submitted turn needs no model answer, so a spent quota does not fail
   it. Passed 2026-12-01 (Codex 0.166.0, Pi 1.5.0, OMP 19.4.0).
 - `native-review.config.ts`: isolated desktop-to-phone review with two paid turns per provider. Use
   `--project=chromium --grep 'claude: phone review'` for the focused Haiku case. Select changed files with
