@@ -1,0 +1,78 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { BrowserDownload, BrowserToolbarProps } from "@perch/sdk";
+import BrowserToolbar from "./main";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let host: HTMLDivElement, root: Root;
+beforeEach(() => {
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const q = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+const base: BrowserToolbarProps = {
+  native: true,
+  started: true,
+  icon: undefined,
+  address: { ref: () => {}, value: "https://a.test/", rows: [], picked: -1, onChange: () => {}, onFocus: () => {}, onMouseUp: () => {}, onBlur: () => {}, onKeyDown: () => {} },
+  onChoose: () => {}, onRemove: () => {}, onBack: () => {}, onForward: () => {}, onReload: () => {}, onOpenExternal: () => {},
+};
+const draw = (props: Partial<BrowserToolbarProps>) => act(() => root.render(<BrowserToolbar {...base} {...props} />));
+const download = (id: number, state: BrowserDownload["state"], more: Partial<BrowserDownload> = {}): BrowserDownload =>
+  ({ id, name: `file-${id}.zip`, received: 50, total: 200, state, reason: "", quarantined: state === "done", ...more });
+
+it("draws only its own row until Perch gives it a failure, Find, a zoom or downloads", () => {
+  draw({ zoom: { level: 1, onReset: () => {} }, downloads: { items: [], onCancel: () => {}, onReveal: () => {}, onClear: () => {} } });
+  expect(q("browser-toolbar")).toHaveLength(1);
+  for (const row of ["browser-failure", "browser-find", "browser-downloads", "browser-zoom"]) expect(q(row), row).toHaveLength(0);
+});
+
+it("a failed load says why and Retry asks again", () => {
+  const onRetry = vi.fn();
+  draw({ failure: { url: "https://a.test/form", reason: "Could not connect to the server.", onRetry } });
+  expect(q("browser-failure")[0]!.textContent).toContain("Could not connect to the server.");
+  act(() => q("browser-retry")[0]!.click());
+  expect(onRetry).toHaveBeenCalledOnce();
+});
+
+it("Find walks the matches with Enter and Shift-Enter, closes on Escape, and says when there are none", () => {
+  const find = { query: "lost", found: false as boolean | null, onChange: vi.fn(), onNext: vi.fn(), onPrevious: vi.fn(), onClose: vi.fn() };
+  draw({ find });
+  const input = q("browser-find-input")[0] as HTMLInputElement;
+  expect(document.activeElement).toBe(input);
+  expect(q("browser-find-status")[0]!.textContent).toBe("No matches");
+  const key = (init: KeyboardEventInit) => act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })); });
+  key({ key: "Enter" });
+  key({ key: "Enter", shiftKey: true });
+  key({ key: "Escape" });
+  expect([find.onNext.mock.calls.length, find.onPrevious.mock.calls.length, find.onClose.mock.calls.length]).toEqual([1, 1, 1]);
+  draw({ find: { ...find, found: null } });
+  expect(q("browser-find-status")[0]!.textContent).toBe("");
+});
+
+it("the page's own zoom shows when it is not 100% and resets", () => {
+  const onReset = vi.fn();
+  draw({ zoom: { level: 1.25, onReset } });
+  expect(q("browser-zoom")[0]!.textContent).toBe("125%");
+  act(() => q("browser-zoom")[0]!.click());
+  expect(onReset).toHaveBeenCalledOnce();
+});
+
+it("the shelf cancels a download going, shows a finished one in Finder, and clears the ended ones", () => {
+  const shelf = { onCancel: vi.fn(), onReveal: vi.fn(), onClear: vi.fn() };
+  draw({ downloads: { items: [download(1, "active")], ...shelf } });
+  expect(q("browser-download")[0]!.textContent).toContain("25%");
+  expect(q("browser-downloads-clear")).toHaveLength(0);
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Cancel file-1.zip"]')!.click());
+  expect(shelf.onCancel).toHaveBeenCalledWith(1);
+  draw({ downloads: { items: [download(2, "done", { received: 200 }), download(1, "failed", { reason: "Network lost" })], ...shelf } });
+  expect(q("browser-download").map((chip) => chip.textContent)).toEqual(["file-2.zip200 B", "file-1.zipNetwork lost"]);
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Show file-2.zip in Finder"]')!.click());
+  expect(shelf.onReveal).toHaveBeenCalledWith(2);
+  act(() => q("browser-downloads-clear")[0]!.click());
+  expect(shelf.onClear).toHaveBeenCalledOnce();
+});

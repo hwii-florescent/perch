@@ -7,6 +7,10 @@
 // Production module; its existing lints are checked by the app target.
 mod browser;
 #[cfg(target_os = "macos")]
+#[path = "../src/everyday.rs"]
+#[allow(dead_code)]
+mod everyday;
+#[cfg(target_os = "macos")]
 #[path = "../src/glass.rs"]
 #[allow(dead_code)]
 mod glass;

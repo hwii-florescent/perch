@@ -17,7 +17,7 @@ use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 
 /// `id` comes from the UI: letters, digits and `-` only, so it cannot name another webview.
-fn label(id: &str) -> Result<String, String> {
+pub(crate) fn label(id: &str) -> Result<String, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("invalid browser id".into());
     }
@@ -38,7 +38,7 @@ fn web_url(url: &str) -> Result<tauri::Url, String> {
 /// web, and `about:` documents (`about:blank`, `about:srcdoc` frames). Never a `file:` (a page reading this
 /// computer's files), `javascript:`, `data:`, `blob:` or a custom scheme that hands off to another app.
 /// A local file opens only when the UI asks for it (`web_url`, then `load_file`): `may_navigate`.
-fn page_may_open(url: &tauri::Url) -> bool {
+pub(crate) fn page_may_open(url: &tauri::Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "about")
 }
 
@@ -374,8 +374,12 @@ pub async fn browser_show(
         target.clone()
     };
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
-        // target=_blank / window.open stay in this tab instead of vanishing, if the tab may go there.
-        .on_new_window(move |url, _| {
+        // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
+        // this tab instead of vanishing, if the tab may go there.
+        .on_new_window(move |url, features| {
+            if let Some(window) = crate::everyday::popup(&handle, url.clone(), features, 1) {
+                return NewWindowResponse::Create { window };
+            }
             if page_may_open(&url) {
                 if let Some(view) = handle.get_webview(&own_label) {
                     let _ = view.navigate(url);
@@ -383,7 +387,8 @@ pub async fn browser_show(
             }
             NewWindowResponse::Deny
         })
-        .on_navigation(move |url| may_navigate(&nav_label, url));
+        .on_navigation(move |url| may_navigate(&nav_label, url))
+        .on_download(crate::everyday::on_download);
     let view = window
         .add_child(builder, position, size)
         .map_err(|e| e.to_string())?;
@@ -392,6 +397,7 @@ pub async fn browser_show(
     {
         crate::glass::round_webview(&view);
         crate::shortcuts::tag_browser(&view, &id).map_err(|e| e.to_string())?;
+        crate::everyday::watch(&view, false);
     }
     if let Some(zoom) = zoom {
         view.set_zoom(zoom).map_err(|e| e.to_string())?;
@@ -545,6 +551,7 @@ pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
             {
                 asked.remove(view.label());
             }
+            crate::everyday::forget(&app, view.label());
             view.close().map_err(|e| e.to_string())
         }
         None => Ok(()),
@@ -562,7 +569,8 @@ pub async fn browser_go(app: AppHandle, id: String, url: String) -> Result<(), S
     }
 }
 
-/// `back`, `forward` or `reload`.
+/// `back`, `forward`, `reload` or `retry` (a failed load's address again, as a plain request: a form is never sent
+/// again; a page with none reloads).
 #[tauri::command]
 pub async fn browser_action(app: AppHandle, id: String, action: String) -> Result<(), String> {
     let Some(view) = app.get_webview(&label(&id)?) else {
@@ -572,6 +580,12 @@ pub async fn browser_action(app: AppHandle, id: String, action: String) -> Resul
         "back" => view.eval("history.back()"),
         "forward" => view.eval("history.forward()"),
         "reload" => view.reload(),
+        "retry" => {
+            match crate::everyday::take_failure(view.label()).and_then(|url| url.parse().ok()) {
+                Some(url) if page_may_open(&url) => view.navigate(url),
+                _ => view.reload(),
+            }
+        }
         _ => return Err("unknown browser action".into()),
     }
     .map_err(|e| e.to_string())

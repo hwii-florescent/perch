@@ -28,6 +28,9 @@ fn main() {
             "browser_url",
             "browser_info",
             "browser_shortcuts",
+            "browser_status",
+            "browser_find",
+            "browser_download",
         ]),
     ))
     .expect("failed to run tauri-build")

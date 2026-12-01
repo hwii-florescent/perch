@@ -1108,7 +1108,11 @@ tab) or shows it in Finder, never with its default app, so no kind of file is re
 (DECISIONS 2026-11-28). A browser tab shows only the web: the web UI never asks a tab for a local file (one kept from before
 opens empty), a page in the desktop's child browser can go itself only to http(s) and `about:` documents
 (`browser::may_navigate`), and the native child browser refuses `file:` for pages, frames, popups and
-kept pages (`browser::navigable`); popups stay in the tab under the same rule. Evidence:
+kept pages (`browser::navigable`). A popup (`window.open`, `target=_blank`) goes only where its page may, may open
+one more and no deeper, and keeps `window.opener`: in the native client it is a new tab of its opener's workspace;
+the desktop app gets a window, not a webview, from Tauri for it, so there it is a bounded window of its own with no
+IPC (`perch-desktop/src/everyday.rs`). A download goes only directly into Downloads under a new name, keeps or gets
+the quarantine attribute and is never opened. Evidence:
 [security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.
