@@ -39,6 +39,16 @@ fn download_allowed(event: DownloadEvent<'_>) -> bool {
 /// Where a page and its popups may download (macOS: elsewhere the engine keeps its own downloads, with no shelf).
 #[cfg(target_os = "macos")]
 pub fn on_download<R: tauri::Runtime>(_: tauri::Webview<R>, event: DownloadEvent<'_>) -> bool {
+    if let DownloadEvent::Finished {
+        url,
+        path: Some(path),
+        success: true,
+    } = &event
+    {
+        // The page's watch quarantines it too; this covers one it did not see (a tab's first load can start before its
+        // watch is in). SAFETY: wry calls this on the main thread.
+        unsafe { webkit::quarantine(path, url.as_str()) };
+    }
     download_allowed(event)
 }
 
@@ -80,24 +90,39 @@ pub fn popup(
     #[cfg(target_os = "macos")]
     let builder = builder.on_download(on_download);
     let window = builder.build().ok()?;
+    if APP.set(app.clone()).is_ok() {
+        // Popups go with the main window: none is left running the app on its own.
+        if let Some(main) = app.get_webview_window("main") {
+            let app = app.clone();
+            main.on_window_event(move |event| {
+                if let tauri::WindowEvent::Destroyed = event {
+                    for (label, popup) in app.webview_windows() {
+                        if label.starts_with("popup-") {
+                            let _ = popup.close();
+                        }
+                    }
+                }
+            });
+        }
+    }
+    openers(|openers| openers.insert(label.clone(), opener.to_string()));
     #[cfg(target_os = "macos")]
     {
-        let _ = APP.set(app.clone());
         if let Some(heard) = heard::heard().as_mut() {
             if let Some(workspace) = heard.workspaces.get(opener).cloned() {
                 heard.workspaces.insert(label.clone(), workspace);
             }
         }
         if let Some(view) = window.get_webview(&label) {
-            watch(&view, true);
+            watch(&view, Some(url.as_str()));
         }
-        let app = app.clone();
-        window.on_window_event(move |event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                forget(&app, &label);
-            }
-        });
     }
+    let app = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            forget(&app, &label);
+        }
+    });
     Some(window)
 }
 
@@ -118,9 +143,18 @@ pub struct Status {
     downloads: Vec<()>,
 }
 
-/// The app, for a popup that closes itself (`window.close()`).
-#[cfg(target_os = "macos")]
+/// The app, for a popup that closes itself (`window.close()`) and the popups' going with the main window.
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Each popup window's opener (a tab's webview label, or another popup's), by its label.
+fn openers<T>(f: impl FnOnce(&mut std::collections::HashMap<String, String>) -> T) -> T {
+    static OPENERS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
+        std::sync::Mutex::new(None);
+    f(OPENERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default())
+}
 
 #[cfg(target_os = "macos")]
 mod heard {
@@ -185,22 +219,23 @@ mod heard {
     }
 }
 
-/// Watch `view` (a tab's page, or a `popup`, which may close itself) for failed loads and downloads, until
-/// [`forget`].
+/// Watch `view` (a tab's page, or a `popup`, by the address it was opened at, which may close itself) for failed
+/// loads and downloads, until [`forget`].
 #[cfg(target_os = "macos")]
-pub fn watch<R: tauri::Runtime>(view: &tauri::Webview<R>, popup: bool) {
+pub fn watch<R: tauri::Runtime>(view: &tauri::Webview<R>, popup: Option<&str>) {
     let label = view.label().to_string();
+    let popup = popup.map(str::to_string);
     let _ = view.with_webview(move |platform| {
         let web = platform.inner().cast::<objc2::runtime::AnyObject>();
         let name = std::rc::Rc::new(std::cell::RefCell::new(label.clone()));
         let sink = heard::sink();
         // SAFETY: with_webview runs on the main thread with a live WKWebView whose delegates wry set.
         let watch = heard::FLIGHTS.with(|flights| unsafe {
-            if popup {
+            if popup.is_some() {
                 // Made with its opener's configuration, whose scripts Tauri then added again.
                 webkit::one_of_each_script(web);
             }
-            webkit::watch(web, name, &sink, flights, popup)
+            webkit::watch(web, name, &sink, flights, popup.as_deref())
         });
         if let Some(watch) = watch {
             heard::WATCHES.with(|watches| watches.borrow_mut().insert(label, watch));
@@ -208,8 +243,22 @@ pub fn watch<R: tauri::Runtime>(view: &tauri::Webview<R>, popup: bool) {
     });
 }
 
-/// A tab's page or a popup closed: its watches and failure go.
+/// A tab's page or a popup closed: its watches and failure go, and so do the popups it opened.
 pub fn forget(app: &AppHandle, label: &str) {
+    let opened: Vec<String> = openers(|openers| {
+        openers.remove(label);
+        openers
+            .iter()
+            .filter(|(_, opener)| opener.as_str() == label)
+            .map(|(popup, _)| popup.clone())
+            .collect()
+    });
+    // Each one's own forget, when it is destroyed, closes the ones it opened.
+    for popup in opened {
+        if let Some(window) = app.get_webview_window(&popup) {
+            let _ = window.close();
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         if let Some(heard) = heard::heard().as_mut() {
@@ -221,8 +270,6 @@ pub fn forget(app: &AppHandle, label: &str) {
             heard::WATCHES.with(|watches| watches.borrow_mut().remove(&label));
         });
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, label);
 }
 
 /// The failed load of page `label`, taken for a Retry.

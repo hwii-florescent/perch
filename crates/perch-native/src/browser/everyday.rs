@@ -128,8 +128,8 @@ impl Browsers {
         self.pages.get(key)?.everyday.failure.as_ref()
     }
 
-    /// Retry a failed load: the address that failed, as a plain request (a form is not sent again); a page whose
-    /// process ended reloads.
+    /// Retry a failed load: the address that failed (a page whose process ended: the one it showed), as a plain request,
+    /// so a form is never sent again; a failure with no address reloads.
     pub fn retry(&mut self, key: &str) {
         let Some(page) = self.pages.get_mut(key) else {
             return;

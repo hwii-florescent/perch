@@ -67,6 +67,8 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   // Everyday browsing (the desktop app's page): its failed load, Find, its own zoom on top of the app's, and the
   // workspace's downloads (`everyday.rs`).
   const [failure, setFailure] = useState<{ url: string; reason: string } | null>(null);
+  // Bumped by Retry: a status answer asked for before it has a failure that Retry already took.
+  const retries = useRef(0);
   // `asked` counts the Find key: pressed again while Find is open, the field takes the keyboard back.
   const [find, setFind] = useState<{ query: string; found: boolean | null; asked: number } | null>(null);
   // The page's zoom outlives this view (a drawer page swapped out and back), as its webview does.
@@ -188,8 +190,9 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     const poll = setInterval(() => {
       void (async () => {
         // First: a load that failed before any page came has no address.
+        const asked = retries.current;
         const status = await browserCall<{ failure: { url: string; reason: string } | null; downloads: BrowserDownload[] }>("status", { id, workspace: shelfWorkspace.current });
-        if (live && status) { setFailure(status.failure); setDownloads(status.downloads); }
+        if (live && status) { if (asked === retries.current) setFailure(status.failure); setDownloads(status.downloads); }
         const current = await browserCall<string>("url", { id });
         if (!current || !live) return;
         if (!editing.current) { setUrl(current); setDraft(current); }
@@ -308,7 +311,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
         onReload: () => act("reload"),
         onOpenExternal: () => openExternal(url),
         design: designable ? { on: designing, onToggle: () => setDesign((on) => !on) } : undefined,
-        failure: failure && { ...failure, onRetry: () => { setFailure(null); act("retry"); } },
+        failure: failure && { ...failure, onRetry: () => { retries.current += 1; setFailure(null); act("retry"); } },
         find: find && {
           ...find,
           onChange: (query: string) => findIn(query),

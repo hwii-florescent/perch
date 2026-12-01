@@ -162,7 +162,7 @@ fn build(
     key: &str,
     frame: Frame,
     depth: u8,
-    popup: Option<wry::NewWindowFeatures>,
+    popup: Option<(wry::NewWindowFeatures, &str)>,
 ) -> Option<WryPage> {
     let name: super::webkit::Name = Rc::new(RefCell::new(key.into()));
     // A popup the page may open is a new tab (`everyday.rs`); one deeper than that, or one WebKit could not make,
@@ -197,12 +197,12 @@ fn build(
         .with_download_started_handler(|_, dest| {
             downloads().is_some_and(|folder| download_allowed(dest, &folder))
         });
-    let popup = match popup {
-        Some(features) => {
+    let opened = match popup {
+        Some((features, url)) => {
             builder = builder.with_webview_configuration(features.opener.target_configuration);
-            true
+            Some(url.to_string())
         }
-        None => false,
+        None => None,
     };
     let view = match builder.build_as_child(&window.parent) {
         Ok(view) => Rc::new(view),
@@ -220,7 +220,7 @@ fn build(
     let capture = unsafe { super::capture::Capture::install(page_web, world.as_deref()) };
     // SAFETY: as above; a popup shares its opener's scripts, which were just added again.
     let watch = unsafe {
-        if popup {
+        if opened.is_some() {
             super::webkit::one_of_each_script(page_web);
         }
         super::webkit::watch(
@@ -228,7 +228,7 @@ fn build(
             name.clone(),
             &window.sink,
             &window.downloads,
-            popup,
+            opened.as_deref(),
         )
     };
     let mut page = WryPage {
@@ -266,7 +266,7 @@ fn open_popup(
         width: 1.,
         height: 1.,
     };
-    let page = build(window, &key, frame, depth, Some(features))?;
+    let page = build(window, &key, frame, depth, Some((features, url)))?;
     let web = page.web.clone();
     window.popups.borrow_mut().insert(key.clone(), page);
     let url = url.to_string();

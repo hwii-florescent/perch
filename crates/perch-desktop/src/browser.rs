@@ -312,6 +312,14 @@ pub(crate) unsafe fn responder_in(view: *mut objc2::runtime::AnyObject) -> bool 
 /// Resolve actual focus, including the main view. Unknown focus never guesses at a session.
 #[cfg(target_os = "macos")]
 async fn close_tab(app: AppHandle, epoch: String, generation: u64) {
+    // A popup window in front: Close Tab closes it, never a tab or session in the main window behind it.
+    let popup = app.webview_windows().into_iter().find(|(label, window)| {
+        label.starts_with("popup-") && window.is_focused().unwrap_or(false)
+    });
+    if let Some((_, popup)) = popup {
+        let _ = popup.close();
+        return;
+    }
     let mut target = None;
     for (name, view) in app.webviews() {
         let Some(id) = close_target(&name) else {
@@ -401,7 +409,7 @@ pub async fn browser_show(
     {
         crate::glass::round_webview(&view);
         crate::shortcuts::tag_browser(&view, &id).map_err(|e| e.to_string())?;
-        crate::everyday::watch(&view, false);
+        crate::everyday::watch(&view, None);
     }
     if let Some(zoom) = zoom {
         view.set_zoom(zoom).map_err(|e| e.to_string())?;
