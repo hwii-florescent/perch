@@ -1001,6 +1001,20 @@ child whose bridge Perch cannot reach (not connected, or after a core restart) s
 changes nothing and is not counted against any limit. The text is the child's own account of its work: the CLI
 says so and that it is not checked.
 
+**Reading browser pages** (`browser_agent.rs` rules, `browser_agent_page.js` page script, `server/browser_agent.rs`
+registry and route `/agent/browser`, `perch browser tabs|snapshot|text|shot`; capability `browser.agent.v1`;
+[DECISIONS](DECISIONS.md) 2026-11-30). A native window reports its live pages (`browser.pages`, whole on every
+change and again on reconnect, only to a core that advertises the capability); the core names each page by a short
+id derived from its key and lists and targets only the calling agent's Workspace. A command goes to one connection
+(`browser.command`: the view on screen, else the latest focused), is answered through a oneshot channel
+(`browser.result`), and after 10 s is `unconfirmed` and never resent. The window runs the core's script in the
+isolated content world `perch-agent`, which the page can neither see nor call; a page with no live view answers
+`page_not_shown` and no view is made for it. The script never reads cookies, storage or secret fields' values, and
+the core drops them again. Output is capped (snapshot 256 KiB, text 64 KiB) and refused rather than cut, links are
+redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
+Until consent lands, only loopback pages are read; others answer `needs_consent`. Each command is broadcast to
+viewers as `browser.activity`.
+
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the
 core projects the transcript it reads that row back: a user row whose text is exactly a banner this module
