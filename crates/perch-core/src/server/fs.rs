@@ -539,7 +539,7 @@ pub(super) async fn file_content(
 
 /// The headers of a workspace file response, local or remote. `range` is
 /// `(start, end, size)` for a 206.
-fn content_response(
+pub(super) fn content_response(
     media_type: Option<&str>,
     name: &str,
     download: bool,

@@ -299,6 +299,11 @@ impl Core {
         self.get(&format!("upload?path={}", percent_encode(path)), max)
     }
 
+    /// The copy of a picture an agent showed in the chat (`perch show`), from the core's `visual` route.
+    pub fn fetch_visual(&self, id: &str, max: u64) -> Result<Vec<u8>> {
+        self.get(&format!("visual?id={}", percent_encode(id)), max)
+    }
+
     /// One blocking HTTP/1.1 GET of `target` under the core's base path, refused past `max` bytes.
     fn get(&self, target: &str, max: u64) -> Result<Vec<u8>> {
         use std::io::{Read, Write};
@@ -3305,6 +3310,17 @@ mod fetch_file_tests {
         .into_bytes();
         out.extend_from_slice(body);
         out
+    }
+
+    #[test]
+    fn fetch_visual_asks_the_visual_route_for_the_id() {
+        let (core, served) = stub(answer("200 OK", b"<svg/>"));
+        assert_eq!(core.fetch_visual("v 1", 1024).unwrap(), b"<svg/>");
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with("GET /base/visual?id=v%201 HTTP/1.1\r\n"),
+            "{request}"
+        );
     }
 
     #[test]

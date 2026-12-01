@@ -80,6 +80,15 @@ pub const COMMANDS: &str = "
                           Show a file, or the changes, in the person's window, without taking
                           focus. Only files of your own Workspace; a path outside it (or a
                           symlink out) is refused. Nothing is edited or saved.
+  perch show <path> [--title <text>]
+                          Put a picture into this conversation, where the person reads your
+                          reply (Chat view): a PNG, JPEG, GIF or WebP up to 10 MiB, or an SVG up
+                          to 2 MiB that names no files (embed pictures as data: URLs). The
+                          type is read from the bytes. The file must be in your Workspace or
+                          your run's notes folder. Perch keeps a copy, so changing the file
+                          later changes nothing shown. A title is up to 120 characters of
+                          plain text (default: the file's name). A session keeps at most 100
+                          visuals or 200 MiB; past that it is refused.
   perch stop <session>    Stop one of your sub-sessions. It is stopped only when this says
                           so; \"stopping\" or an error means Perch could not confirm it.
   perch send <session> [--key <key>] <text>
@@ -437,6 +446,10 @@ Showing results
     bars     {\"type\":\"bars\",\"title\":\"..\",\"items\":[{\"label\":\"..\",\"value\":3}]}
   Use it sparingly, where it reads better than a sentence. The terminal view shows the raw
   block, so keep the sentence that matters outside it.
+  For a chart, a diagram or a screenshot, make a PNG or SVG with what this computer has (a
+  plotting library, graphviz, a headless browser), save a throwaway one in your run's notes
+  folder, then `perch show <file> --title \"...\"`: the chat draws it after the step that ran
+  the command. Say in words what it shows too; the terminal view does not draw pictures.
 ";
 
 /// The rules.

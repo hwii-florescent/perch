@@ -109,6 +109,22 @@ export interface NativeUiTranscript {
   turnDiffs?: NativeUiTurnDiff[];
   /** The subagents each spawning turn started, one roster per turn, drawn after the block named in `after`. */
   subagents?: NativeUiSubagentGroup[];
+  /** Pictures an agent put into this conversation (`perch show`; capability `chat.visuals.v1`), drawn after `after`. */
+  visuals?: NativeUiVisual[];
+}
+/** A picture an agent showed in the chat (`perch show`). Its bytes are the core's copy, at `{base}visual?id=<id>`. */
+export interface NativeUiVisual {
+  id: string;
+  /** The block it is drawn after; empty: after the last block. */
+  after: string;
+  /** "picture" or "svg"; a client draws any other kind as a quiet row. */
+  kind: string;
+  /** Plain text, at most 120 characters. */
+  title: string;
+  width?: number;
+  height?: number;
+  /** The Workspace-relative path it was shown from, when it was in the Workspace. */
+  path?: string;
 }
 /** One spawning turn's roster (`native_ui/subagents.rs`). */
 export interface NativeUiSubagentGroup {

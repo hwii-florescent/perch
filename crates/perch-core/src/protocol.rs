@@ -1487,6 +1487,28 @@ pub struct NativeUiSnapshot {
     pub subagents: Vec<NativeUiSubagent>,
 }
 
+/// A picture or SVG an agent put into its conversation with `perch show` (`crate::visuals`, capability
+/// `chat.visuals.v1`), drawn after the block named in `after`; empty: after the last block. A client fetches the
+/// copy the core kept from `GET visual?id=`, draws only the kinds it knows and shows any other as a quiet row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUiVisual {
+    pub id: String,
+    pub after: String,
+    /// `picture` (PNG, JPEG, GIF or WebP) or `svg`.
+    pub kind: String,
+    /// Plain text; any control or formatting character is written out.
+    pub title: String,
+    /// The natural size in pixels, when the bytes say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// The file it was copied from, relative to the session's Workspace; absent for one from the run's notes folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 /// One subagent a lead session started.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

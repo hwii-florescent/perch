@@ -40,6 +40,10 @@ pub struct NativeUiTranscript {
     /// drawn after the block named in `after`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<super::subagents::NativeUiSubagentGroup>,
+    /// What the agent showed with `perch show` (`crate::visuals`), oldest first, each drawn after the block named in
+    /// `after`. The core adds them when it sends the snapshot to a viewer ([`place_visuals`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visuals: Vec<crate::protocol::NativeUiVisual>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -908,7 +912,99 @@ pub fn project(snapshot: &NativeUiSnapshot) -> NativeUiTranscript {
         tasks: task_history.docked(),
         turn_diffs,
         subagents,
+        visuals: vec![],
     }
+}
+
+/// The block a visual shown now is drawn after: the run block that is live (the step that ran `perch show`), else the
+/// last block, which is the end of the latest turn. Empty for a conversation with no blocks yet.
+pub fn visual_anchor(transcript: &NativeUiTranscript) -> String {
+    live_run(transcript)
+        .or_else(|| transcript.blocks.last().map(block_id))
+        .unwrap_or_default()
+}
+
+/// The latest run whose call ran `perch show` naming `visual`'s file or title.
+fn run_that_showed(
+    transcript: &NativeUiTranscript,
+    visual: &crate::protocol::NativeUiVisual,
+) -> Option<String> {
+    let file = visual
+        .path
+        .as_deref()
+        .and_then(|path| path.rsplit('/').next());
+    let names: Vec<&str> = file
+        .into_iter()
+        .chain([visual.title.as_str()])
+        .filter(|name| !name.is_empty())
+        .collect();
+    transcript
+        .blocks
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            NativeUiBlock::Run { id, steps, .. }
+                if steps.iter().any(|step| {
+                    step.kind == StepKind::Tool
+                        && step.body.contains("perch show")
+                        && names.iter().any(|name| step.body.contains(name))
+                }) =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        })
+}
+
+/// The run block that is live, if one is.
+pub fn live_run(transcript: &NativeUiTranscript) -> Option<String> {
+    transcript
+        .blocks
+        .iter()
+        .rev()
+        .find(|block| matches!(block, NativeUiBlock::Run { live: true, .. }))
+        .map(block_id)
+}
+
+fn block_id(block: &NativeUiBlock) -> String {
+    match block {
+        NativeUiBlock::Message { id, .. } | NativeUiBlock::Run { id, .. } => id.clone(),
+    }
+}
+
+/// Keeps the visuals this transcript can place: those after one of its blocks, and those shown before the chat had a
+/// snapshot (after nothing). One after a block this snapshot does not hold (older history not loaded, or another
+/// conversation of the session) is left out. One after nothing is placed in its own turn, after the run whose call ran
+/// `perch show` naming it, so later turns draw below it; those are returned, `(id, after)`, for the core to keep.
+/// Only the conversation that ran it holds that run: another of the session's leaves it unplaced, drawn at the end.
+// ponytail: the run is found by its command naming the file or title; one shown by a script, or whose run is older
+// than the loaded history, stays at the end. The provider and turn recorded at show time would make it exact.
+pub fn place_visuals(
+    transcript: &mut NativeUiTranscript,
+    mut visuals: Vec<crate::protocol::NativeUiVisual>,
+) -> Vec<(String, String)> {
+    let mut pinned = vec![];
+    if !transcript.blocks.is_empty() {
+        for visual in visuals.iter_mut().filter(|visual| visual.after.is_empty()) {
+            if let Some(run) = run_that_showed(transcript, visual) {
+                visual.after = run;
+                pinned.push((visual.id.clone(), visual.after.clone()));
+            }
+        }
+    }
+    let ids: std::collections::HashSet<&str> = transcript
+        .blocks
+        .iter()
+        .map(|block| match block {
+            NativeUiBlock::Message { id, .. } | NativeUiBlock::Run { id, .. } => id.as_str(),
+        })
+        .collect();
+    let kept = visuals
+        .into_iter()
+        .filter(|visual| visual.after.is_empty() || ids.contains(visual.after.as_str()))
+        .collect();
+    transcript.visuals = kept;
+    pinned
 }
 
 /// Place each child's roster after the block that holds its spawn call.
@@ -1579,6 +1675,127 @@ mod tests {
         let (_, steps) = run(&transcript, 0);
         let kept = |index: usize| steps[index].tool.as_ref().unwrap().edit.is_some();
         assert!(!kept(0) && kept(1) && kept(2));
+    }
+
+    /// `cargo test -p perch-core visuals` runs it with the rest of `perch show`.
+    mod visuals {
+        use super::*;
+
+        #[test]
+        fn places_a_visual_after_the_live_run_block() {
+            let visual = |id: &str, after: &str| crate::protocol::NativeUiVisual {
+                id: id.into(),
+                after: after.into(),
+                kind: "picture".into(),
+                title: id.into(),
+                width: None,
+                height: None,
+                path: None,
+            };
+            let mut ask = message("u1", "user");
+            ask.text = "chart it".into();
+            let mut said = message("a1", "assistant");
+            said.text = "Making the chart.".into();
+            let running = snapshot(
+                vec![
+                    ask.clone(),
+                    said.clone(),
+                    assistant("a2", vec![call("Bash", "perch show chart.png", Some("1"))]),
+                ],
+                true,
+            );
+            // Mid-turn: the run that holds the call, not the message before it.
+            let live = project(&running);
+            assert_eq!(visual_anchor(&live), "a2:tool:0");
+            // Between turns, or from a plain shell: after the last block of the latest turn.
+            let mut reply = message("a3", "assistant");
+            reply.text = "Here it is.".into();
+            let idle = project(&snapshot(
+                vec![ask.clone(), said.clone(), reply.clone()],
+                false,
+            ));
+            assert_eq!(visual_anchor(&idle), "a3");
+            assert_eq!(visual_anchor(&project(&snapshot(vec![], false))), "");
+
+            // Each is kept after its block; one after a block this snapshot does not hold is left out, and one shown
+            // before the chat had a snapshot is placed after the run that showed it, else drawn at the end.
+            let mut later = project(&snapshot(
+                vec![
+                    ask,
+                    said,
+                    assistant("a2", vec![call("Bash", "perch show chart.png", Some("1"))]),
+                    result("r1", Some("1"), "Shown", false),
+                    reply,
+                ],
+                false,
+            ));
+            let pinned = place_visuals(
+                &mut later,
+                vec![
+                    visual("v1", "a2:tool:0"),
+                    visual("v2", "gone"),
+                    visual("v3", ""),
+                ],
+            );
+            // No run here names v3 (another conversation's, or a script's): nothing kept for it.
+            assert!(pinned.is_empty());
+            let kept: Vec<(&str, &str)> = later
+                .visuals
+                .iter()
+                .map(|v| (v.id.as_str(), v.after.as_str()))
+                .collect();
+            assert_eq!(kept, [("v1", "a2:tool:0"), ("v3", "")]);
+            // One shown while no one watched the chat lands in its own turn, after the run that showed it, not at the
+            // end below later turns.
+            let mut ask2 = message("u2", "user");
+            ask2.text = "and another".into();
+            let mut done = message("a5", "assistant");
+            done.text = "Done.".into();
+            let mut history = project(&snapshot(
+                vec![
+                    message("u1", "user"),
+                    assistant(
+                        "a2",
+                        vec![call(
+                            "Bash",
+                            "perch show out/chart.png --title Latency",
+                            Some("1"),
+                        )],
+                    ),
+                    result("r1", Some("1"), "Shown", false),
+                    message("a3", "assistant"),
+                    ask2,
+                    assistant("a4", vec![call("Bash", "ls", Some("2"))]),
+                    result("r2", Some("2"), "x", false),
+                    done,
+                ],
+                false,
+            ));
+            let shown = crate::protocol::NativeUiVisual {
+                path: Some("out/chart.png".into()),
+                ..visual("v5", "")
+            };
+            let titled = visual("Latency", "");
+            assert_eq!(
+                place_visuals(&mut history, vec![shown, titled]),
+                [
+                    ("v5".to_string(), "a2:tool:0".to_string()),
+                    ("Latency".to_string(), "a2:tool:0".to_string())
+                ]
+            );
+            // With no blocks yet there is nowhere to keep it: it is drawn at the end until there is.
+            let mut empty = project(&snapshot(vec![], false));
+            assert!(place_visuals(&mut empty, vec![visual("v4", "")]).is_empty());
+            assert_eq!(empty.visuals[0].after, "");
+            let json = serde_json::to_value(&later).unwrap();
+            assert_eq!(json["visuals"][0]["after"], "a2:tool:0");
+            assert!(json["visuals"][0].get("width").is_none());
+            // None to place: the field is left out, as an older core sends it.
+            assert!(serde_json::to_value(&live)
+                .unwrap()
+                .get("visuals")
+                .is_none());
+        }
     }
 
     #[test]

@@ -432,6 +432,14 @@ export { FileIcon, GitMarker, assetKind };
 export { useNativeChat } from "../../../../packages/web/src/chatSession.ts";
 export { useAttachmentPreview } from "./chat/attachments.mjs";
 export { CopyButton } from "../../../../packages/web/src/views/nativeChat/CopyButton.tsx";
+/** A picture an agent showed in the chat (`perch show`), filling its box: the window's `chat-visual` engine fetches the
+ * core's copy (`visual?id=`, nothing an SVG names) and decodes it off the script at display size, by the visual's id
+ * (`<id>#full` for the enlarged view). Unmounting lets the decoded picture go. */
+export function ChatVisual({ visual, full }) {
+  const key = full ? `${visual.id}#full` : visual.id;
+  useEffect(() => () => host().engines?.release("chat-visual", key), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return createElement("div", { "data-perch-engine": "chat-visual", "data-perch-key": key, role: "img", "aria-label": visual.title, "data-testid": "chat-visual-image", className: "size-full" });
+}
 export { default as SlashPopover } from "../../../../packages/web/src/stock-ui/slash-popover/main.tsx";
 let chatMarkdownKeys = 0;
 /** An assistant message, drawn by the window's Markdown engine (`chat-markdown`: `perch-markdown`'s, as tall as its
