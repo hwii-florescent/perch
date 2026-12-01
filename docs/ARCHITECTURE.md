@@ -1115,7 +1115,7 @@ forward with the keyboard only while its window is the key one and the page that
 goes only where its page may, may open one more and no deeper, and keeps `window.opener`. In the native client it is
 a new tab of its opener's workspace (one opened from elsewhere, an agent's script say, waits there without switching
 workspace); one sent to an address is a tab, and kept, only once it shows a document or fails to load one, so one
-sent to a file never is. The desktop app gets a window, not a webview, from Tauri for it, so there it is a window of
+sent to a file never is (until then it closes with its opener). The desktop app gets a window, not a webview, from Tauri for it, so there it is a window of
 its own kept on its screen, titled by the document it shows (none before its first), with no IPC, that closes with
 the tab that opened it (`perch-desktop/src/everyday.rs`); it never comes forward on Linux, where the opener's own
 view's focus is not known. A download goes only directly into Downloads under a new name, keeps or gets the
