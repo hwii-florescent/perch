@@ -1,6 +1,8 @@
 //! markdown.mjs: how much of a Markdown file the preview renders, cut where the web cuts it (`renderFilePreview` in
-//! `packages/web/src/markdown.ts`). The document itself is drawn by the window's Markdown engine (`MarkdownPreview` in
-//! `sdk.mjs`, `perch-markdown`).
+//! `packages/web/src/markdown.ts`), and where an agent's message lifts its `perch-ui` blocks out of the Markdown, as
+//! the web's `ChatMarkdown` does (`uiSegments`). The documents themselves are drawn by the window's Markdown engine
+//! (`MarkdownPreview` and `Markdown` in `sdk.mjs`, `perch-markdown`).
+import { parseUi } from "../../../../packages/web/src/views/nativeChat/uiBlocks.ts";
 
 /** The web renders this much of a document; the rest is left to Source. */
 export const FILE_PREVIEW_MAX_CHARS = 200_000;
@@ -31,4 +33,53 @@ export function edgeMargins(text) {
     return 0;
   };
   return { top: margin(blocks[0] ?? "", "top"), bottom: margin(blocks[blocks.length - 1] ?? "", "bottom") };
+}
+
+/** A fence line: up to three spaces, then three or more backticks or tildes (CommonMark; a backtick fence's info string
+ * has no backtick), its marker and the first word of its info string. */
+const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+
+/**
+ * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
+ * `parseUi` accepts lifted out between them as `{ kind: "ui", blocks }`. Everything else stays Markdown, a block that
+ * does not parse included (drawn as the code it is, as on the web). A message with no block is one Markdown segment,
+ * its text unchanged.
+ *
+ * A fence is closed by a line of its own marker at least as long; a fence inside another is the outer one's text. While
+ * a message streams only a closed fence is lifted; a finished message's last fence runs to its end, as in CommonMark.
+ * ponytail: a line scan, not a parse. Only a fence at the start of a line is lifted (the web lifts only top-level code,
+ * and an indented fence may be in a list item); one inside a raw HTML block, which the web leaves as HTML, is lifted too.
+ */
+export function uiSegments(text, streaming = false) {
+  const source = String(text ?? "");
+  if (!source.includes("perch-ui")) return [{ kind: "markdown", text: source }];
+  const lines = source.split(/\r?\n/);
+  const out = [];
+  let start = 0;
+  const markdown = (end) => {
+    const run = lines.slice(start, end).join("\n");
+    if (run.trim()) out.push({ kind: "markdown", text: run });
+  };
+  const lift = (open, close) => {
+    const blocks = parseUi(lines.slice(open + 1, close).join("\n"));
+    if (!blocks) return;
+    markdown(open);
+    out.push({ kind: "ui", blocks });
+    start = close + 1;
+  };
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const m = FENCE.exec(lines[i]);
+    if (!fence) {
+      if (!m || (m[2][0] === "`" && m[3].includes("`"))) continue;
+      fence = { marker: m[2], open: i, ui: m[1] === "" && m[3].trim().split(/\s+/)[0] === "perch-ui" };
+    } else if (m && m[2][0] === fence.marker[0] && m[2].length >= fence.marker.length && !m[3].trim()) {
+      if (fence.ui) lift(fence.open, i);
+      fence = null;
+    }
+  }
+  if (fence?.ui && !streaming) lift(fence.open, lines.length);
+  if (!out.length) return [{ kind: "markdown", text: source }];
+  markdown(lines.length);
+  return out;
 }

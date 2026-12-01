@@ -3552,6 +3552,45 @@
           "description": "An agent message's markdown: on the native client, the Markdown engine's slot by its box (its text is compared by pixels only)."
         },
         {
+          "name": "chat-ui",
+          "selector": "[data-testid=\"native-cli-perch-ui\"]",
+          "description": "An agent's `perch-ui` blocks in its message (`PerchUi`): drawn as elements on both clients, between the Markdown's engine slots natively."
+        },
+        {
+          "name": "chat-ui-callout",
+          "selector": "[data-ui=\"callout\"]",
+          "description": "A callout block: its tone edge, title and text.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-stat",
+          "selector": "[data-ui=\"stats\"] > div",
+          "description": "One tile of a stats block: label, value and hint, side by side with the others.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-table",
+          "selector": "[data-ui=\"table\"]",
+          "description": "A table block: flex rows whose columns share the width by their longest text."
+        },
+        {
+          "name": "chat-ui-cell",
+          "selector": "[data-ui=\"table\"] [role=\"cell\"]",
+          "description": "One cell of a table block's body.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-step",
+          "selector": "[data-ui=\"steps\"] > li",
+          "description": "One step of a steps block: its mark and text.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-bar",
+          "selector": "[data-ui=\"bars\"] > div",
+          "description": "One row of a bars block: label, bar and value."
+        },
+        {
           "name": "chat-run",
           "selector": "[data-testid=\"native-cli-run\"]",
           "description": "A folded run of thinking and tool calls."

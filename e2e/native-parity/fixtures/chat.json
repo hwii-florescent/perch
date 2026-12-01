@@ -3140,6 +3140,66 @@
       }
     },
     {
+      "id": "perch-ui",
+      "title": "An agent's reply holding a perch-ui block (a callout, stats, a table, steps and bars) between two paragraphs: the block is drawn as elements on both clients.",
+      "size": {
+        "width": 960,
+        "height": 880
+      },
+      "window": {
+        "width": 1280,
+        "height": 960
+      },
+      "snapshot": {
+        "version": 1,
+        "revision": 1,
+        "pid": 4242,
+        "providerSessionId": "p-chat",
+        "cwd": "/Users/dev/code/perch",
+        "model": "claude-haiku-4-5",
+        "running": false,
+        "truncated": false,
+        "options": {
+          "model": "Haiku 4.5",
+          "permissionMode": "Accept edits"
+        },
+        "context": {
+          "usedTokens": 84000,
+          "windowTokens": 200000
+        },
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "text": "How do the tests stand?",
+            "thinking": "",
+            "tools": []
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "text": "The full run finished. Here is where it stands:\n\n```perch-ui\n[{\"type\":\"callout\",\"tone\":\"warning\",\"title\":\"Two tests failed\",\"text\":\"Both are in the tokenizer: a trailing backslash is dropped.\"},{\"type\":\"stats\",\"items\":[{\"label\":\"Passed\",\"value\":\"412\",\"tone\":\"success\"},{\"label\":\"Failed\",\"value\":\"2\",\"tone\":\"error\",\"hint\":\"tokenizer\"},{\"label\":\"Duration\",\"value\":\"3m 12s\"}]},{\"type\":\"table\",\"caption\":\"Slowest suites\",\"columns\":[\"Suite\",\"Tests\",\"Time\"],\"rows\":[[\"perch-core\",\"188\",\"1m 40s\"],[\"perch-native\",\"142\",\"58s\"],[\"web\",\"82\",\"34s\"]]},{\"type\":\"steps\",\"items\":[{\"text\":\"Run the suites\",\"state\":\"done\"},{\"text\":\"Fix the tokenizer\",\"state\":\"doing\"},{\"text\":\"Rerun the parity gate\",\"state\":\"todo\"}]},{\"type\":\"bars\",\"title\":\"Tests by crate\",\"items\":[{\"label\":\"perch-core\",\"value\":188},{\"label\":\"perch-native\",\"value\":142},{\"label\":\"web\",\"value\":82}]}]\n```\n\nThe two failures are in the parser; I will fix them next.",
+            "thinking": "",
+            "tools": []
+          }
+        ],
+        "transcript": {
+          "blocks": [
+            {
+              "kind": "message",
+              "id": "u1",
+              "turn": "u1"
+            },
+            {
+              "kind": "message",
+              "id": "a1",
+              "turn": "u1"
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "inbound",
       "title": "The session holds two messages from other sessions: counted in the Pending decisions (2) chip.",
       "snapshot": {

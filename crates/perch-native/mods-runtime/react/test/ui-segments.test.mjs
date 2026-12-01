@@ -1,0 +1,144 @@
+//! `uiSegments`: an agent's message cut where the web's `ChatMarkdown` lifts its `perch-ui` blocks, so the native
+//! `Markdown` draws each block with the web's `PerchUi` and the Markdown around it in the window's engine.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { uiSegments } from "../markdown.mjs";
+import { querySelectorAll } from "../selector.mjs";
+import { loadSidebar, stubHostModules, tree } from "./support.mjs";
+
+const callout = '{"type":"callout","text":"Saved"}';
+const stats = '{"type":"stats","items":[{"label":"Tests","value":"42"}]}';
+const kinds = (segments) => segments.map((s) => s.kind);
+
+test("a message with no block is one Markdown segment, unchanged", () => {
+  const text = "Two files:\n\n```ts\nconst a = 1;\n```\n";
+  assert.deepEqual(uiSegments(text), [{ kind: "markdown", text }]);
+  assert.deepEqual(uiSegments(""), [{ kind: "markdown", text: "" }]);
+  assert.deepEqual(uiSegments(undefined), [{ kind: "markdown", text: "" }]);
+});
+
+test("a block in backticks or tildes is lifted, with the text before and after it kept as Markdown", () => {
+  for (const fence of ["```", "~~~", "````"]) {
+    const segments = uiSegments(`Before.\n\n${fence}perch-ui\n${callout}\n${fence}\n\nAfter.`);
+    assert.deepEqual(kinds(segments), ["markdown", "ui", "markdown"], fence);
+    assert.equal(segments[0].text, "Before.\n");
+    assert.deepEqual(segments[1].blocks, [{ type: "callout", tone: "info", text: "Saved" }]);
+    assert.equal(segments[2].text, "\nAfter.");
+  }
+  // A longer closing marker closes it too; an info string after the language is ignored, as `marked` does.
+  assert.deepEqual(kinds(uiSegments(`\`\`\`perch-ui extra\n${callout}\n\`\`\`\`\``)), ["ui"]);
+  // CRLF lines.
+  assert.deepEqual(kinds(uiSegments(`a\r\n\`\`\`perch-ui\r\n${callout}\r\n\`\`\`\r\nb`)), ["markdown", "ui", "markdown"]);
+});
+
+test("two blocks in one message, each in its place", () => {
+  const segments = uiSegments(`\`\`\`perch-ui\n${callout}\n\`\`\`\nBetween.\n\`\`\`perch-ui\n${stats}\n\`\`\``);
+  assert.deepEqual(kinds(segments), ["ui", "markdown", "ui"]);
+  assert.equal(segments[1].text, "Between.");
+  assert.equal(segments[2].blocks[0].type, "stats");
+});
+
+test("a fence inside a longer fence is that fence's text", () => {
+  const inner = `\`\`\`perch-ui\n${callout}\n\`\`\``;
+  for (const outer of [`\`\`\`\`md\n${inner}\n\`\`\`\``, `~~~md\n${inner}\n~~~`, `\`\`\`\`\n${inner}\n\`\`\`\``]) {
+    assert.deepEqual(uiSegments(outer), [{ kind: "markdown", text: outer }], outer);
+  }
+  // A tilde line does not close a backtick fence, nor a shorter marker a longer one.
+  const text = `\`\`\`\`perch-ui\n${callout}\n~~~~\n\`\`\`\n\`\`\`\``;
+  assert.deepEqual(uiSegments(text), [{ kind: "markdown", text }]);
+});
+
+test("a block that does not parse stays Markdown, drawn as the code it is", () => {
+  const cases = [
+    "{\"type\":\"callout\"", // invalid JSON
+    '{"type":"iframe","src":"x"}', // unknown type
+    "[]", // nothing
+    JSON.stringify(Array.from({ length: 21 }, () => ({ type: "callout", text: "x" }))), // more than 20 objects
+  ];
+  for (const body of cases) {
+    const text = `Intro\n\`\`\`perch-ui\n${body}\n\`\`\`\nOutro`;
+    assert.deepEqual(uiSegments(text), [{ kind: "markdown", text }], body.slice(0, 40));
+  }
+  // 20 objects is the most a block holds.
+  const twenty = JSON.stringify(Array.from({ length: 20 }, () => ({ type: "callout", text: "x" })));
+  assert.equal(uiSegments(`\`\`\`perch-ui\n${twenty}\n\`\`\``)[0].blocks.length, 20);
+  // An invalid block between valid ones stays in the Markdown around it.
+  const segments = uiSegments(`\`\`\`perch-ui\n${callout}\n\`\`\`\n\`\`\`perch-ui\n{\n\`\`\`\nafter`);
+  assert.deepEqual(kinds(segments), ["ui", "markdown"]);
+  assert.equal(segments[1].text, "\`\`\`perch-ui\n{\n\`\`\`\nafter");
+});
+
+test("while a message streams, an open fence stays Markdown until it closes", () => {
+  const open = `Working.\n\`\`\`perch-ui\n${callout}`;
+  assert.deepEqual(uiSegments(open, true), [{ kind: "markdown", text: open }]);
+  assert.deepEqual(uiSegments(`Working.\n\`\`\`perch-ui\n{"type":"cal`, true), [{ kind: "markdown", text: `Working.\n\`\`\`perch-ui\n{"type":"cal` }]);
+  assert.deepEqual(kinds(uiSegments(`${open}\n\`\`\``, true)), ["markdown", "ui"]);
+  // A finished message's last fence runs to its end (CommonMark), as the web draws it.
+  assert.deepEqual(kinds(uiSegments(open, false)), ["markdown", "ui"]);
+});
+
+test("only a fence at the start of a line is lifted: an indented one may be in a list item", () => {
+  const text = `1. Results:\n   \`\`\`perch-ui\n   ${callout}\n   \`\`\``;
+  assert.deepEqual(uiSegments(text), [{ kind: "markdown", text }]);
+  // Nor is a block in a quote, or another language's fence.
+  for (const other of [`> \`\`\`perch-ui\n> ${callout}\n> \`\`\``, `\`\`\`json\n${callout}\n\`\`\`\nperch-ui`, `\`\`\`Perch-UI\n${callout}\n\`\`\``]) {
+    assert.deepEqual(uiSegments(other), [{ kind: "markdown", text: other }], other);
+  }
+});
+
+test("the native Markdown draws a block with the web's PerchUi between engine slots for the Markdown around it", async () => {
+  stubHostModules();
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const shown = new Map();
+  const released = [];
+  const perch = {
+    isMac: true, render() {}, error: (e) => { throw e; },
+    markdown: { show: (key, text) => shown.set(key, text), release: (key) => { released.push(key); shown.delete(key); } },
+  };
+  runtime.sdk.bindHost(perch);
+  let props = { text: `Before.\n\n\`\`\`perch-ui\n${JSON.stringify([
+    { type: "stats", items: [{ label: "Tests", value: "42" }, { label: "Failed", value: "0", tone: "success" }] },
+    { type: "table", columns: ["File", "Lines"], rows: [["a.rs", "12"], ["b.rs", "7"]] },
+    { type: "bars", items: [{ label: "a", value: 2 }, { label: "b", value: 1 }] },
+  ])}\n\`\`\`\n\nAfter.`, streaming: false };
+  let set = null;
+  const Message = () => {
+    const [p, setP] = runtime.React.useState(props);
+    set = setP;
+    return h(runtime.sdk.Markdown, p);
+  };
+  const handle = runtime.mount(perch, Message, { container: { width: 700, height: 800 } });
+  try {
+    const doc = handle.globals.document;
+    const box = doc.querySelectorAll('[data-testid="chat-markdown"]');
+    assert.equal(box.length, 1, "one Markdown box, as the web's");
+    const slots = box[0].querySelectorAll('[data-perch-engine="chat-markdown"]');
+    assert.equal(slots.length, 2);
+    assert.deepEqual([...slots].map((s) => shown.get(s.getAttribute("data-perch-key"))), ["Before.\n", "\nAfter."]);
+    const ui = box[0].querySelector('[data-testid="native-cli-perch-ui"]');
+    assert.deepEqual([...box[0].children], [slots[0], ui, slots[1]], "the block sits between the runs");
+    // What the engine draws: the tiles side by side in a wrapping row, the table's rows as rows of cells.
+    const drawn = tree(handle.description);
+    const [perchUi] = querySelectorAll(drawn, '[data-testid="native-cli-perch-ui"]');
+    assert.match(perchUi.text(), /Tests42Failed0/);
+    const tiles = perchUi.children[0];
+    assert.deepEqual([tiles.node.style.display, tiles.node.style.flex_direction, tiles.node.style.flex_wrap], ["flex", "row", "wrap"]);
+    const rows = querySelectorAll(perchUi, '[role="row"]');
+    assert.deepEqual(rows.map((r) => [r.node.style.display, r.node.style.flex_direction ?? "row", querySelectorAll(r, '[role="cell"], [role="columnheader"]').map((c) => c.text())]),
+      [["flex", "row", ["File", "Lines"]], ["flex", "row", ["a.rs", "12"]], ["flex", "row", ["b.rs", "7"]]]);
+    assert.equal(querySelectorAll(drawn, "code, pre").length, 0, "no code card for the block");
+    // An invalid block is the code it is: the whole message in one slot.
+    const invalid = "Before.\n\`\`\`perch-ui\n{\"type\":\n\`\`\`";
+    set({ text: invalid, streaming: false });
+    await new Promise((r) => setTimeout(r, 20));
+    const one = doc.querySelectorAll('[data-perch-engine="chat-markdown"]');
+    assert.equal(one.length, 1);
+    assert.equal(one[0].getAttribute("data-testid"), "chat-markdown");
+    assert.equal(shown.get(one[0].getAttribute("data-perch-key")), invalid);
+    assert.equal(doc.querySelector('[data-testid="native-cli-perch-ui"]'), null);
+  } finally {
+    handle.unmount();
+  }
+  assert.equal(shown.size, 0, "every slot's document is let go");
+});

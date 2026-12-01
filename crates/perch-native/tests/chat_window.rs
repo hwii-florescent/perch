@@ -6,7 +6,9 @@
 //! staged with the core (`chatUpload`) and their staged paths go out with the next message (`agent.ui.prompt`), while
 //! a text paste still pastes text. A message the person sent with a picture shows it in their bubble (the core staged
 //! it; the window fetches it from the core's upload route) and opens it in the same lightbox as the composer's chip.
-//! `PERCH_NATIVE_SHOT_DIR` saves the composer with its attachments, and the bubble with its picture.
+//! An agent's `perch-ui` block is drawn as the web's `PerchUi` between the Markdown around it, and one that does not
+//! parse is the code card it is.
+//! `PERCH_NATIVE_SHOT_DIR` saves the composer with its attachments, the bubble with its picture, and the block.
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{
@@ -271,6 +273,7 @@ fn main() {
     // A streamed line moves only the answer.
     rig.feed(transcript(" And a README."));
     assert_eq!(rig.error(), None);
+    perch_ui_blocks(&mut rig);
 
     attachments(&mut rig, &scratch);
     picker(&mut rig, &scratch);
@@ -282,6 +285,72 @@ fn main() {
     decisions(&mut rig);
     println!("chat window: ok");
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// An agent's `perch-ui` block is lifted out of its Markdown and drawn as the web's `PerchUi`: a stats tile shows its
+/// label and value as text, the Markdown before and after it is in the engine, and no code card holds the block. A
+/// block that does not parse stays in the Markdown, as the code card it is.
+fn perch_ui_blocks(rig: &mut Rig) {
+    let held = perch_native::files::markdown::documents;
+    let stats = r#"{"type":"stats","items":[{"label":"Tests","value":"42"}]}"#;
+    rig.feed(transcript(&format!("\n\n```perch-ui\n{stats}\n```\n\nAll green.")));
+    assert_eq!(rig.error(), None, "the block draws within the chat's budgets");
+    rig.shot("chat-perch-ui");
+    // `chat-ui` and `chat-ui-stat` are the block's and a tile's parity names (`named-elements.json`).
+    assert_eq!(rig.count("chat-ui"), 1, "the block is drawn as elements");
+    let tile = rig.find("chat-ui-stat").expect("its stats tile is drawn");
+    let background = tile.background.expect("the tile has its own fill");
+    // The label and the value are text in the tile: pixels other than its fill, on two lines.
+    rig.draw();
+    let ink = rig
+        .cx
+        .update_window(rig.window.into(), |_, window: &mut Window, _| {
+            let scale = window.scale_factor();
+            let image = window.render_to_image().unwrap();
+            let fill = background.to_rgb();
+            let fill = [fill.r, fill.g, fill.b].map(|c| (c * 255.).round() as i32);
+            // Inside its rounded corners, so only what is drawn on the fill counts.
+            let inset = tile.corner_radii.iter().map(|r| f32::from(*r)).fold(0., f32::max) * scale + 2.;
+            let b = tile.bounds;
+            let device = |v: gpui::Pixels| f32::from(v) * scale;
+            let (x0, x1) = ((device(b.origin.x) + inset) as u32, (device(b.right()) - inset) as u32);
+            let (y0, y1) = ((device(b.origin.y) + inset) as u32, (device(b.bottom()) - inset) as u32);
+            let mut rows = std::collections::BTreeSet::new();
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = image.get_pixel(x, y);
+                    if (0..3).any(|i| (p[i] as i32 - fill[i]).abs() > 40) {
+                        rows.insert(y);
+                    }
+                }
+            }
+            rows.len()
+        })
+        .unwrap();
+    // About 28 rows for the value alone and 16 for the label, at the test's scale.
+    assert!(ink > 32, "the tile's label and value are drawn as text ({ink} pixel rows of ink)");
+    let documents = held();
+    assert!(
+        documents.iter().all(|d| !d.contains("perch-ui") && !d.contains("Tests")),
+        "no code card holds the block: {documents:?}"
+    );
+    assert!(
+        documents.iter().any(|d| d.contains("Two files")) && documents.iter().any(|d| d.trim() == "All green."),
+        "the Markdown before and after the block is in the engine: {documents:?}"
+    );
+
+    // A block that does not parse is the code it is, in the message's one Markdown slot.
+    let invalid = "\n\n```perch-ui\n{\"type\":\n```";
+    rig.feed(transcript(invalid));
+    assert_eq!(rig.error(), None);
+    assert_eq!(rig.count("chat-ui"), 0, "an invalid block is not drawn as one");
+    let documents = held();
+    assert!(
+        documents.iter().any(|d| d.contains("Two files") && d.contains("```perch-ui\n{\"type\":")),
+        "an invalid block stays in the Markdown as its code card: {documents:?}"
+    );
+    rig.feed(transcript(" And a README."));
+    println!("chat perch-ui blocks: ok");
 }
 
 /// Cmd+V of a picture and a file dropped on the transcript become attachment chips; Enter sends their staged paths
