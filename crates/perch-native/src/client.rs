@@ -3368,6 +3368,18 @@ mod fetch_file_tests {
     }
 
     #[test]
+    fn a_diagram_the_core_refuses_is_told_from_one_it_could_not_serve() {
+        let (core, served) = stub(answer("422 Unprocessable Entity", br#"{"error":"no"}"#));
+        let refused = core.fetch_diagram("math", true, "x").unwrap_err();
+        served.join().unwrap();
+        assert!(crate::mods::chat_visuals::refused(&refused), "{refused}");
+        let (core, served) = stub(answer("500 Internal Server Error", b""));
+        let failed = core.fetch_diagram("math", true, "x").unwrap_err();
+        served.join().unwrap();
+        assert!(!crate::mods::chat_visuals::refused(&failed), "{failed}");
+    }
+
+    #[test]
     fn fetch_picture_asks_the_upload_route_for_the_staged_path() {
         let (core, served) = stub(answer("200 OK", b"\x89PNG bytes"));
         assert_eq!(

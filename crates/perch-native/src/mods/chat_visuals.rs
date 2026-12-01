@@ -352,8 +352,7 @@ impl ChatDiagramEngine {
                     }
                     Ok((image, natural)) => Drawn::Ready(image, natural),
                     Err(_) if !waiting => return,
-                    // The core's own refusal (`client::Core::get` ends its reason with the status).
-                    Err(error) if error.to_string().ends_with("(422)") => Drawn::Refused,
+                    Err(error) if refused(&error) => Drawn::Refused,
                     Err(_) => Drawn::Failed(Instant::now()),
                 };
                 DIAGRAMS.with(|d| d.borrow_mut().insert(slot, drawn));
@@ -362,6 +361,12 @@ impl ChatDiagramEngine {
         })
         .detach();
     }
+}
+
+/// Whether the core itself refused to draw the source (`GET diagram` answers 422, which `client::Core::get` ends its
+/// reason with), rather than the fetch failing: only a refusal is final.
+pub(crate) fn refused(error: &anyhow::Error) -> bool {
+    crate::client::is_refusal(error) && error.to_string().ends_with("(422)")
 }
 
 /// `source` as a fenced code block of `lang`, behind a fence longer than any run of backticks in it.
@@ -641,5 +646,111 @@ mod tests {
     fn a_refused_diagram_is_shown_as_its_code_behind_a_longer_fence() {
         assert_eq!(as_code("mermaid", "graph\nA"), "```mermaid\ngraph\nA\n```");
         assert_eq!(as_code("math", "x ``` y"), "````math\nx ``` y\n````");
+    }
+    /// A stand-in core that draws every formula, or refuses it as the core refuses a source, and counts the asks.
+    struct Drawer {
+        refuse: bool,
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::files::media::Fetch for Drawer {
+        fn fetch(&self, _: &str, _: &str, _: u64) -> anyhow::Result<Vec<u8>> {
+            anyhow::bail!("no files here")
+        }
+        fn fetch_diagram(&self, lang: &str, light: bool, source: &str) -> anyhow::Result<Vec<u8>> {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.refuse {
+                anyhow::bail!("the core refused the request: this block could not be drawn (422)");
+            }
+            assert_eq!(lang, "math");
+            let theme = if light {
+                perch_core::diagrams::Theme::Light
+            } else {
+                perch_core::diagrams::Theme::Dark
+            };
+            Ok(
+                perch_core::diagrams::render(perch_core::diagrams::Lang::Math, theme, source)
+                    .unwrap()
+                    .as_bytes()
+                    .to_vec(),
+            )
+        }
+    }
+
+    /// A slot draws the core's picture, or the formula's code when the core refuses it, asks the core once either way,
+    /// and lets go of all of it when its last holder does.
+    #[gpui::test]
+    fn a_diagram_slot_draws_the_cores_picture_or_its_code_and_asks_once(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::mods::engines::EngineKind;
+        cx.update(gpui_base::init);
+        for refuse in [false, true] {
+            let drawer = Arc::new(Drawer {
+                refuse,
+                asked: Default::default(),
+            });
+            let core: Arc<dyn crate::files::media::Fetch> = drawer.clone();
+            let engine = ChatDiagramEngine {
+                source: std::rc::Rc::new(move |_: &App| Some(core.clone())),
+                held: RefCell::default(),
+            };
+            let key = format!("math:3:slot-{refuse}");
+            DIAGRAM_SOURCES.with(|s| {
+                s.borrow_mut()
+                    .insert(key.clone(), ("math".into(), "x^2".into()))
+            });
+            let window = cx.add_empty_window();
+            for _ in 0..3 {
+                window.update(|window, cx| {
+                    engine.draw(&key, window, cx);
+                });
+                window.run_until_parked();
+            }
+            assert_eq!(drawer.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(diagram_ready(&key), !refuse, "refused: {refuse}");
+            let code = crate::files::markdown::documents()
+                .iter()
+                .any(|d| d == "```math\nx^2\n```");
+            assert_eq!(code, refuse, "a refused formula is shown as its code");
+            window.update(|_, cx| engine.release(&key, cx));
+            assert!(!diagram_ready(&key));
+            assert!(DIAGRAM_SOURCES.with(|s| !s.borrow().contains_key(&key)));
+            assert!(!crate::files::markdown::documents()
+                .iter()
+                .any(|d| d == "```math\nx^2\n```"));
+        }
+    }
+
+    #[test]
+    fn ten_diagrams_decode_within_their_pixel_caps() {
+        let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../perch-core/tests/fixtures/diagrams");
+        let (mut drawn, mut bytes) = (0, 0);
+        for entry in std::fs::read_dir(&corpus).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".mmd") || name.starts_with("hostile") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let svg = perch_core::diagrams::render(
+                perch_core::diagrams::Lang::Mermaid,
+                perch_core::diagrams::Theme::Dark,
+                &source,
+            )
+            .unwrap();
+            let (image, (w, h)) = decode_diagram(svg.as_bytes()).unwrap();
+            let size = image.size(0);
+            let (pw, ph) = (size.width.0 as f32, size.height.0 as f32);
+            assert!(
+                pw * ph <= DIAGRAM_PIXELS * 1.01 && pw <= 2. * w + 1. && ph <= 2. * h + 1.,
+                "{name}: {pw}x{ph} pixels for {w}x{h} points"
+            );
+            bytes += image.as_bytes(0).unwrap().len();
+            drawn += 1;
+        }
+        assert_eq!(drawn, 10, "the ten corpus diagrams");
+        println!("ten diagrams decoded: {:.1} MiB", bytes as f64 / 1048576.);
     }
 }
