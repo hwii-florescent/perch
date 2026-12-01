@@ -1122,33 +1122,32 @@ windows that act are told its address (one that reports later is told then), so 
 further `open` reuses the least recently used. `upload` reads the file through FileService inside the agent's
 Workspace (at most 5 MiB), and its card names the file's path there. Agent pages are never written to the window's
 saved state, so a client that restores it does not open them with the person's logins. On a page that is not local,
-a picture or PDF in which an element that may hold a closed shadow root meets the area (a custom element without an
-open one, or a shown box none of whose children has a layout) cannot be checked for secrets or frames: it waits on a
-card for that site saying so, and reaches the agent only after an Allow, which covers that site's pictures and PDFs
-for the rest of the run (grant `pictures`, which reaches no page by itself); a run that ended meanwhile is given
-nothing. Local pages are pictured as before. The window counts these elements again once the picture is made and
-answers `page_changed` if the count moved. The count is a heuristic: a closed root on a built-in element that has
-no children, or slots its children, is not seen (only WebKit's own trees would show it). What changed after an action is filtered by the run's grants at that moment.
+every picture or PDF waits on a card for that site before anything is pictured ([DECISIONS](DECISIONS.md) 2026-12-01):
+no page script can tell reliably whether a page has a closed shadow root, which can hide another site's frame or a
+secret field from the counts above. An Allow covers that site's pictures and PDFs for the rest of the run (grant
+`pictures`, which reaches no page by itself); a picture of a page that moved to another site meanwhile, or for a run
+that ended or was stopped meanwhile, is given nothing. Local pages are pictured as before. What changed after an action is filtered by the run's grants at that moment.
 
 **Who may answer a card** (`peer_signature.rs`, `server/agent_consent.rs`; [DECISIONS](DECISIONS.md) 2026-12-01). Only
-the signed Perch app: before a connection is shown a card or its Allow, Not now or Stop counts, the core finds the
-processes holding the connection's other end (`lsof`, loopback only) and checks each one's running code against the
-designated requirement of the app bundle the core runs from (`perch.app`: the app's identifier and signing identity;
-the bundled `perch` CLI and `perch-core` have identifiers of their own and do not pass). It checks for every consent
-message, confirms the same processes still hold the connection once their signatures were checked, and carries out a
-connection's consent messages in order, at most 8 waiting (more are dropped); a connection that closes while it is
-checked is no viewer, and only a viewer (one that sent `agent.consent.watch`) answers or stops. An answer counts from
-when it came, not from when the check ended. A window counts as a viewer only once its check ends, about a second
-after it connects; a card needed meanwhile is refused `no_window_to_ask`. The clone app
-(`scripts/install-desktop-native-clone.sh`) signs its window with the bundle's identifier so that it passes; an ad hoc
-clone does not. Anything it cannot tell is a no: a core outside a signed bundle (a development build), a remote core
-reached through the hub or a tunnel, a phone, the web UI in a browser or the Tauri app (its page's requests come from
-WebKit's own process). A token alone, from `core.json` or
-`devices.json`, is not enough, so no agent answers its own card with a file it can read or a command it can run; nor
-can the signed app's test mode, whose scripted commands go through `run_command`. Same-user processes are still not
-a boundary Perch can fully enforce: one that rewrites the app bundle before the core starts, restarts the core with its
-own, or posts real input can get past it. After notarization a per-launch secret in the login Keychain that only Perch
-can read goes on top. The phone may answer cards later (DECISIONS 2026-12-01); today it does not.
+this exact build of the signed Perch app, over the consent socket: `consent.sock` in the core's daemon directory
+beside `core.json` (the directory 0700, the socket 0600). The WebSocket carries no consent message at all, so the web
+UI, the Tauri app, remote cores, the phone and relay connections answer nothing (the phone's path is its own phase).
+When the core accepts a connection on the socket it reads the audit token of the process that connected
+(`LOCAL_PEERTOKEN`) and asks the system whether that process image meets the designated requirement of the app bundle
+the core runs from, pinned to the cdhash of that bundle's main executable (both read once when the core starts);
+otherwise it closes the connection. The token names the process as it connected, so handing the socket to another
+process or exec-ing another program later carries no pass over, and a binary signed again with the same identity and
+identifier has another cdhash. The bundled `perch` CLI and `perch-core` have identifiers of their own, the clone app's
+main executable is its launcher (so its window answers nothing), and a development build has no bundle. A viewer is a
+socket connection that sent `agent.consent.watch`; only a viewer answers or stops, in the order it sent them. A window
+opens its socket connection once its WebSocket hears that the core takes consent; a card needed in that moment is
+refused `no_window_to_ask`. A release build ignores every test-mode variable (`PERCH_NATIVE_TEST`), so the signed app
+cannot be started hidden and scripted; measurement builds opt in with the `test-mode` feature. The card's buttons
+ignore clicks for a second after it appears or moves, as browsers' permission prompts do. What this stops: an agent
+that has the token and can run ordinary commands. What it cannot stop: one that rebuilds or re-signs Perch itself and
+installs it (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After
+notarization a per-launch secret in the login Keychain goes on top as defence in depth; it rests on the same
+requirement.
 
 **Browser notes** (`browser_notes.rs` model and packet text, `db/browser_notes.rs`, `server/browser_notes.rs`; native
 `browser/design.rs` picker and `workspace/browser_notes.rs`; stock screen `browser-notes`; capabilities

@@ -487,7 +487,8 @@ cargo test -p perch-native --test files_drawer      # the drawer's Files tab in 
 cargo test --release -p perch-native --test files_markdown_window  # the owner's steps with docs/ARCHITECTURE.md and the 106 KB docs/UI-UX-DIRECTION.md: open from the drawer, scroll, Preview, scroll, Source, clicks, Preview and Source again, close, drawer closed and opened; no copy of Files may be stopped or fail (PERCH_MD_FILES=a,b picks documents, PERCH_MD_SHOTS=dir saves every step)
 cargo test -p perch-native --test files_drawer_core # the same drawer against a real core: a clone of this repository, plain shells printing in it
 cargo test -p perch-native --test terminal_session  # a real core as a child process
-cargo test -p perch-native --test consent_signature  # only the signed app answers consent cards: the test copies itself into an ad hoc signed app bundle and runs a real core from it; the window's consent frames from the bundle's executable are a viewer's and its Stop is answered, the same frames from outside the bundle are ignored (no window is created)
+cargo test -p perch-native --test consent_signature  # only this build of the signed app answers consent cards: the test copies itself into an ad hoc signed app bundle and runs a real core from it; over the consent socket the bundle's executable is a viewer and its Stop is answered, while this test's own executable, the same program in a second bundle signed the same way, a connection that never watched, and the WebSocket are not (no window is created)
+cargo test -p perch-native --release --bin perch-native test_mode  # a release build without the test-mode feature ignores every test-mode variable, as the shipped app does
 cargo test -p perch-native --test workspace_session # two shells in a split against a real core, and the settings round trip
 ```
 
@@ -528,13 +529,14 @@ three failures for the same reason.
   idle CPU for 0/1/5/20 terminals, echo latency idle and under flood, ASCII/ANSI throughput with and without a viewer,
   replay gaps, a slow consumer, project/tree/file/search/Git timings, and attaching to a terminal that is still printing.
   `node scripts/measure-perf-native.mjs <vt|echo|start|all>` adds the native client's side (run `cargo build --release -p
-  perch-native --examples` first): the emulator's parse speed, key to drawn frame in a headless view, and start-up to the
+  perch-native --examples --features test-mode` first): the emulator's parse speed, key to drawn frame in a headless view, and start-up to the
   first frame offscreen. Neither opens a window or takes focus; both record commit, hardware and load with every result.
   Run long suites under `caffeinate -s -i`: the Mac's maintenance sleep freezes an unattended run for minutes. The results
   of the last full run are in `docs/evidence/perf-2026-11.md`.
 - `scripts/measure-native-memory.sh` measures the footprint of the native client and the Tauri app in
   four states with scratch state. It opens real windows, so it uses `PERCH_NATIVE_TEST=1` (the window is
-  ordered in without the keyboard and the app is never activated; `test_mode.rs`) and
+  ordered in without the keyboard and the app is never activated; `test_mode.rs`; a release build honours it only
+  with `--features test-mode`, which its `--build` passes, and the shipped app never does) and
   `PERCH_DESKTOP_TEST=1`. Read its header before running it. `--apps native --states a,t,e,f,g,h` adds the
   native client's Files tree, open file, review, browser pane and closed pane (fixtures and a loopback page made
   in the scratch directory) and exits 1 when a state is over its budget; the budgets are in

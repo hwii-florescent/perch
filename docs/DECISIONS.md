@@ -11,11 +11,12 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 
 The owner approved every recommendation in the lead's 2026-12-01 summary.
 
-- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process on
-  the other end of a connection before it accepts an answer (Allow, Not now, Stop); the token in `core.json` alone
-  is not enough. After notarization, a per-launch secret in the login Keychain that only Perch can read is added on
-  top. Same-user processes are not a boundary Perch can fully enforce, but no agent answers a card with a file it can
-  read or a command it can run.
+- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process that
+  connected, pinned to the installed build, before it shows a card or accepts an answer (Allow, Not now, Stop); the
+  token in `core.json` alone is not enough. This stops an agent that has the token and can run ordinary commands. It
+  cannot stop one that rebuilds or re-signs Perch itself (agents may reinstall the app), or one that clicks the card
+  through macOS Accessibility. After notarization, a per-launch secret in the login Keychain that only Perch can read
+  is added on top as defence in depth; it rests on the same signing requirement, so it does not close those gaps.
 - **No keyboard shortcuts for consent cards.** The card's own buttons, and the person's own key for Stop, answer it.
 - **The browser consent card and the agent bar are host-owned** (the browser plan's D5): the same card computer use
   shows, never a stock screen a mod can clone.

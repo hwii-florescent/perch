@@ -84,8 +84,9 @@ reports what it changed.
 
 - **One consent family, `agent.consent.*`** (capability `agent.consent.v1`), not `browser.consent.*`: the owner chose
   one consent system shared with computer use, whose phase 3 reuses it. Messages: `agent.consent.watch`, `answer`,
-  `revoke` from a window; `agent.consent.request`, `closed`, `grants` from the core. The phone neither watches nor
-  answers.
+  `revoke` from a window; `agent.consent.request`, `closed`, `grants` from the core, only over the consent socket. No
+  WebSocket carries them, a relay connection (`x-perch-relay`) included, so the phone neither watches nor answers until
+  phase 6 designs its path.
 - **D5 is host-owned**, following from the owner's computer use answers (DECISIONS 2026-11-30).
 - **No card** for `tabs` (it lists titles only of pages the run may read) or `wait`. `goto` asks for the destination's
   origin, and for the current one unless the page is blank. Effects of an action that moved to an origin the run may
@@ -116,12 +117,10 @@ reports what it changed.
 - **Stop against queued work:** the core counts each run's Stops and checks token, Stops and grants right before each
   send and after `open`'s card; a window refuses (`stopped`) a command for a session it saw stopped.
 - **`back` and `forward`** ask about the history entry they go to, which the window reads from WebKit (`no_history`).
-- **Closed shadow roots:** a picture or PDF of a page that is not local that may show one waits on a card for that site
-  saying Perch cannot check everything on it; an Allow covers that site's pictures for the run (grant `pictures`, which
-  reaches no page by itself), and a run that ended meanwhile is given nothing. Local pages are pictured as before. The
-  window recounts them after the capture (`page_changed`). **Open for the owner:** the count is a heuristic and does
-  not see a closed root on a built-in element with no children, or one that slots its children; flagging every empty
-  box would ask on nearly every site, and a sound count needs WebKit's own trees.
+- **Pictures of sites that are not local:** every picture or PDF waits on a card for that site, once per run (grant
+  `pictures`, which reaches no page by itself), because no page script can find a closed shadow root reliably; nothing
+  is pictured before the Allow. A run that ended or was stopped meanwhile, or a page that moved to another site, is
+  given nothing. Local pages are pictured as before.
 - **Agent pages are not saved** in the window's state file, which an older client restores.
 - **A window's Stop holds commands** of those sessions only until the core's grants answer it: the core always answers
   a Stop with the grants, behind every command it sent before, so a session allowed again runs its first command.
@@ -132,18 +131,21 @@ reports what it changed.
 - **A click inside a label for a file field** is refused (`file_chooser`), and an upload path spelled through a
   symlinked directory is still inside its workspace.
 - **`open`'s limit** counts pages no window has made yet.
-- **Only the signed Perch app answers a card** (`peer_signature.rs`): the core checks the code signature of the
-  processes at the other end of a connection against its own app bundle's designated requirement before it shows a
-  card or takes an answer or a Stop, so the token in `core.json` is not enough. A development build, a remote core
-  and the web or Tauri app answer nothing. `consent_signature` proves both sides with a real core in an ad hoc signed
-  bundle. Option A, a Keychain secret, comes after notarization (`ponytail` note in `peer_signature.rs`). Only a
-  connection that watches answers or stops, and the core checks again for every message. The clone app signs its
-  window with the bundle's identifier so that it can answer.
+- **Only this build of the signed Perch app answers a card**, over the consent socket (`peer_signature.rs`,
+  `agent_consent::listen`): as it accepts, the core checks the audit token of the process that connected against its
+  bundle's designated requirement pinned to the main executable's cdhash; the WebSocket carries no consent. A
+  development build, a remote core, the web or Tauri app and the clone app answer nothing. A release build ignores
+  test mode (the `test-mode` feature is for measurements), and the card's buttons ignore clicks for a second after it
+  appears or moves. `consent_signature` proves it with a real core in an ad hoc signed bundle: the bundle's executable
+  answers; this test's executable, the same program in a second bundle signed the same way, a connection that never
+  watched and the WebSocket do not. It stops an agent that has the token and runs ordinary commands, not one that
+  re-signs or reinstalls Perch or clicks through Accessibility; the Keychain secret after notarization is defence in
+  depth.
 - **`type` stops** (`navigated`, `mayHaveStarted: true`) when a key it typed moved the page or removed the field.
 - **A reused agent page** is announced at its new address to later windows only once the `goto` succeeded.
 - **The CLI waits 5 minutes** for a browser verb: a `goto` can ask twice.
-- **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; the core shows cards only to the signed app,
-  so what the web and the Tauri app show is phase 5's.
+- **Web** has `BrowserConsent.tsx` and `BrowserAgentBar.tsx` with tests; the core shows cards only over the consent
+  socket, so what the web and the Tauri app show is phase 5's.
 - **The phone answering cards** (DECISIONS 2026-12-01) is the phone's own phase; today a phone neither watches nor answers.
 - **Deferred:** a `viewport` verb; the live haiku and luna runs need a shown window, so they go back to the owner.
 
