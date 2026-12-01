@@ -24,7 +24,7 @@ declare module "@perch/sdk" {
    * session and the phone-size notice (their props types); 1.10 the phone's own screens (`stock:mobile-*`), the shell
    * toolbar, the agent terminal's controls, the dock's tab and group actions and the browser toolbar (their props
    * types), and `glassClass`, `tapButtonClass`, `GearIcon`, `PlusIcon`, `EllipsisIcon`; 1.11 `Submenu`; 1.12 the
-   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath` and `useHome`; `MenuCheckItem`, and `SelectOption.description`.
+   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath` and `useHome`; 1.19 `MenuCheckItem` and `SelectOption.description`.
    */
   export const version: string;
 
