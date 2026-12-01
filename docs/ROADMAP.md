@@ -722,5 +722,6 @@ throwing class `componentWillUnmount`, and a retry of the stock catalog fetch.
 No parity chase, agent kanban, floating terminal, third navigation palette,
 Hosted chat revival, full IDE/debugger, account switching / provider account manager,
 scheduler or autonomous planner (orchestration is runs the user starts, above),
-issue-tracker clone, computer use/design mode or speculative frontend rewrite.
+issue-tracker clone or speculative frontend rewrite. (Computer use and browser design mode became goals
+on 2026-11-30; see [DECISIONS](DECISIONS.md).)
 Do not remove working features/data just because they are off the critical path.

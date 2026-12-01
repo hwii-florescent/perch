@@ -34,8 +34,9 @@ Android apps and cloud VMs, so most rows below are shared ground.
 ## Not parity tasks
 
 Orca features such as floating terminals, kanban, its run/task/gate orchestration,
-schedules and webhooks, account hot-swap, issue-system suites, browser design mode
-and computer use do not become Perch requirements by appearing in a comparison.
+schedules and webhooks, account hot-swap and issue-system suites do not become Perch requirements by
+appearing in a comparison. Browser design mode, agent browser verbs and computer use are goals since 2026-11-30
+(DECISIONS).
 Bots are wanted later on Perch's own terms, not as Orca parity.
 
 For current Perch contracts read [ARCHITECTURE](ARCHITECTURE.md); for dated

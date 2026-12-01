@@ -7,6 +7,22 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-30 — Agents use the browser and the desktop: browser verbs, Design mode and computer use are goals (owner)
+
+- **Goals now, at least on par with Orca.** Agents act on the browser tab the person sees (`perch browser` verbs),
+  browser Design mode sends a person's notes and drawings on page elements through Context Bridge, and agents may
+  operate desktop apps (computer use). This replaces "computer use/design mode" in ROADMAP "Not the goal" and the
+  same items in ORCA-PARITY "Not parity tasks". Plans: `plans/261130-2054-browser-agent-integration/` and
+  `plans/261130-2136-computer-use/`.
+- **One Perch script in a page.** A browser page may run one Perch-owned script in an isolated WebKit content world,
+  with no message handler the page can reach. This amends `crates/perch-native/src/browser/view.rs`, whose page
+  otherwise still gets no IPC handler and no custom protocol.
+- **Context Bridge direct send beyond Claude.** Codex, Pi and OMP get direct send through the per-provider transports
+  agent mail already uses (ARCHITECTURE "Messages"), each only after a probe proves an unsubmitted draft survives.
+  OpenCode, other CLIs and plain shells keep Copy context until a transport is proven for them.
+- **Unchanged.** Sends stay explicit (CONTEXT-BRIDGE). Page content reaching an agent is labelled untrusted. Anything
+  that takes focus on the person's computer or acts in another app needs the person's consent first (AGENTS).
+
 ## 2026-11-30 — Storage: a popup that finds coding leftovers and deletes only what a person ticks (owner)
 
 - **What it lists.** Five categories, by fixed rules only: build output across the whole home folder (a Rust
