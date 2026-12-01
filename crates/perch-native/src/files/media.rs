@@ -733,7 +733,8 @@ mod tests {
             Some(image.as_bytes(0)?[at..at + 4].to_vec())
         };
         // usvg's default resolver reads an absolute path, or a relative one from the working directory.
-        let relative = format!("perch-gpui-svg-{}.png", std::process::id());
+        // Into the ignored target/ (the working directory is the crate's), so a failed run leaves nothing in the tree.
+        let relative = format!("../../target/perch-gpui-svg-{}.png", std::process::id());
         std::fs::write(&relative, png(4, 4)).unwrap();
         let read = [red.to_string_lossy().into_owned(), relative.clone()].map(|href| centre(&href));
         let drawn = centre(&inline);
