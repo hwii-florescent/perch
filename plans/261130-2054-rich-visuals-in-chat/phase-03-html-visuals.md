@@ -1,6 +1,7 @@
 # Phase 3: HTML visuals (needs the owner's approval)
 
-Status: round 4 fixes done (lead review, 2026-12-01), round 5 review pending; two gaps open (below)
+Status: round 5 fixes done (fallback review, 2026-12-01; `plans/reports/review-261201-visuals-p3-round-5.md`); two
+gaps open (below)
 
 An agent runs `perch show report.html`. Every client draws a card in the transcript (title, "Page", Open), as
 Claude.ai shows an artifact. Open shows the page beside the chat in a sandbox that may run the page's own scripts

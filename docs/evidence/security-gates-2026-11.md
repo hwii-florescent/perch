@@ -300,15 +300,15 @@ Agent scripts run, so the defence is where they run, not what they contain.
   of the page (after a doctype of Perch's own: a comment a browser ends early, `<!-->`, cannot put markup before it),
   so a copy that travels without headers (the relay's `blob:`) keeps it. Each library is inlined once however often
   a page names it (a tag in an HTML comment is not the page's), so a page is served at most its own 512 KiB and the
-  libraries' 6.5 MB. The bootstrap takes every link click (`a`, `area`) in the capture phase, so a page's own handler
-  cannot let the frame navigate instead; a link to the page itself (`#`) or to its own host opens nothing, and only an
+  libraries' 6.5 MB. The bootstrap takes every link click (`a`, `area`, in an open shadow root too, and an SVG link's `xlink:href`) in
+  the capture phase, so a page's own handler cannot let the frame navigate instead; a link to the page itself (`#`) or to its own host opens nothing, and only an
   https link to another host is asked for (both clients refuse `http:`, which is how the core itself is reached). The
   page routes (`visual/<id>`, `visual?id=&page=1`) answer an HTML page only: a picture, an SVG with a script included,
   gets the "no longer available" page (`MISSING_PAGE`). Before any byte of the page the bootstrap also takes WebRTC's
   constructors out of the window for good, and removes every frame, object or embed the page adds (in its document or
   in a shadow root it attaches) before it loads, since a `srcdoc` frame is a fresh window with constructors of its own;
   the parsers that would attach a shadow root it cannot see (`document.write`, `setHTMLUnsafe`, `parseHTMLUnsafe`,
-  `setHTML`) are gone, and the core unspells `shadowrootmode`, `preconnect` and `dns-prefetch` in the page's text
+  `setHTML`) are gone, and so is `URL.createObjectURL` (no library uses it), so a page cannot make a `blob:` address, and the core unspells `shadowrootmode`, `preconnect` and `dns-prefetch` in the page's text
   (an attribute name has no character references, so no declarative shadow root is left). DNS prefetching is off
   (`x-dns-prefetch-control`). `webrtc 'block'` is in the policy too, though neither engine knows it yet (both log
   "Unrecognized Content-Security-Policy directive").
@@ -317,7 +317,9 @@ Agent scripts run, so the defence is where they run, not what they contain.
   route of every page is not in it), or, through the relay (which carries `visual?id=`), the `blob:` copy it made of
   `visual?id=&page=1`, framed only when it starts as the core builds a page (doctype, then the policy's `<meta>`:
   `PAGE_START`, which a core test reads from `VisualFrame.tsx`), in an `<iframe sandbox="allow-scripts">` with
-  `referrerpolicy="no-referrer"`. The page has an opaque origin; a navigation of its own, to Perch or elsewhere, is
+  `referrerpolicy="no-referrer"`. A policy cannot name one `blob:` address, so the relay's framing document admits the
+  scheme; the page has none to go to (it cannot make one, and going to its own is a second load, which retires it). The
+  page has an opaque origin; a navigation of its own, to Perch or elsewhere, is
   refused by the framing document's `frame-src` before any request, and the frame is then retired (reloading itself is
   the one load it can still cause). Messages are read only from that frame's window: a size (clamped 80 to 2000) and
   an https link to another host (checked again here, not only in the bootstrap), opened through `openTerminalLink`
@@ -333,7 +335,8 @@ Agent scripts run, so the defence is where they run, not what they contain.
   connections or hints off gets no page. The scheme serves only bytes that start as the core builds a page. The
   bootstrap's channel (`window.ipc`) is read as data: a size, unused in a tab, and an https link to another host,
   opened once per press within 5 s of it in the view (the window's mouse monitor). The view is made when its tab is
-  first drawn and dropped when it closes; a tab kept from an earlier run shows its card until Open is pressed.
+  first drawn, hidden while its place is too small to show, and dropped when it closes; a tab kept from an earlier run
+  shows its card, with the title it was opened with, until Open is pressed.
 - Tauri desktop: the page's frame can reach `window.webkit.messageHandlers.ipc`, but Tauri 2.11 accepts no command
   without its per-window invoke key, which an opaque-origin frame cannot read, and its fetch channel is closed by
   `connect-src 'none'`.
@@ -355,7 +358,8 @@ Agent scripts run, so the defence is where they run, not what they contain.
   `parent.document`, `top.document`, a form submit, `top.location`, `parent.location`, a link's click, WebRTC to a
   STUN (UDP) and a TURN (TCP) listener in its own window and in fresh ones (a `srcdoc` frame in its markup and one
   made by script, one in a closed shadow root, one in a declarative shadow root, one written with `document.write`,
-  one through `setHTMLUnsafe`), `<link rel=preconnect|dns-prefetch>` in its markup and made by script and, from the
+  one through `setHTMLUnsafe`), a fresh `about:blank` window's document reached at once (closed to the page: a
+  sandboxed page's child has an origin of its own), `URL.createObjectURL`, `<link rel=preconnect|dns-prefetch>` in its markup and made by script and, from the
   test, `location.href` to another page's route (`visual?id=other`). The test server and the core's visual routes
   receive nothing (no request and no connection), the STUN listener no packet, every probe reports failure (no fresh
   window ran), while the same WebRTC call from the app's own page reaches the STUN listener; `self.origin` is `null`, the app's address is unchanged, no window
@@ -372,7 +376,8 @@ Agent scripts run, so the defence is where they run, not what they contain.
   Native, `crates/perch-native/tests/visual_view.rs` (`PERCH_WEBKIT_PROBE=1`, hidden window, nothing posted): the same
   tries and `location.reload()` reach a loopback server zero times, nothing worked, `self.origin` is `null`, the data
   store is not persistent, the view is still on its own address, the scheme was asked only for each view's own page,
-  WebRTC (STUN and TURN, in the page and in `srcdoc` frames) sends nothing, a connection hint made by script opens no
+  WebRTC (STUN and TURN, in the page and in `srcdoc` frames) sends nothing, an `about:blank` frame's document is closed
+  to the page and `URL.createObjectURL` is gone, a connection hint made by script opens no
   connection (with `LinkPreconnect` left on, it does: the probe fails),
   the three libraries draw, and the WebContent process ends within 5 s of closing. Result: pass.
 - WebRTC and connection hints, measured (Playwright Chromium and WebKit, a sandboxed page under `HTML_CSP`, loopback
