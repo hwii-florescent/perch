@@ -55,12 +55,15 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
     (`visuals::MAX_SVG_BYTES`) is refused; conversions run one at a time off the async runtime.
   - Theme: `light` uses Mermaid's `default` theme and dark glyphs for math; `dark` uses Mermaid's `dark` theme and
     light glyphs. Results are cached by a hash of language, theme and source (at most 64 entries or 8 MiB).
-- **Which blocks:** a closed fence at the start of a line whose info word is `mermaid` or `math`, and a display
-  math block: a line starting `$$` at column 0 outside a fence, through the line ending `$$` (one line
-  `$$x$$` too). One shared function, `fenceDisplayMath` (`packages/web/src/views/nativeChat/displayMath.ts`),
-  rewrites each `$$` block into a `math` fence for both clients, so they agree on what is math. While a message
-  streams only closed blocks count. At most 20 drawn per message; later ones stay code. Without the capability
-  nothing is lifted or rewritten, so an older core shows the message as before.
+- **Which blocks:** a closed fence whose info word is `mermaid` or `math`, at the start of a line or, outside a list
+  item, indented up to three spaces (its lines de-indented, as `marked` reads it), and a display math block: a line
+  starting `$$` at column 0 outside a fence, through the next line ending `$$`, with no blank line between (`$$x$$`
+  alone on a line too; a blank line ends a paragraph, so an unclosed `$$` cannot swallow the rest). One shared
+  function, `fenceDisplayMath` (`packages/web/src/views/nativeChat/displayMath.ts`), rewrites each `$$` block into a
+  `math` fence for both clients, so they agree on what is math. Only a closed fence is drawn, streaming or not: one
+  left open stays code on both clients (`closedDiagrams` on the web, as `marked` reads an unclosed fence after a
+  paragraph line as text). At most 20 drawn per message; later ones stay code. Without the capability nothing is
+  lifted or rewritten, so an older core shows the message as before.
 - **Clients:** both draw the core's SVG as a picture, fitted to the message's width and never larger than its own
   size, and show the source as a code block when the core refuses it.
   - Native: `uiSegments` (`markdown.mjs`) lifts `{ kind: "diagram", lang, source }`; `Markdown` (`sdk.mjs`)
@@ -91,7 +94,7 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
 3. The shared `fenceDisplayMath`; native `uiSegments` and `Markdown`; the `chat-diagram` engine and `fetch_diagram`.
 4. Web `ChatDiagram` and `ChatMarkdown`.
 5. Budgets: the chat measure gains a turn of diagrams and formulas (`PERCH_MEASURE=chat`); a native test that ten
-   decoded diagrams stay at display size; the core size budget script.
+   decoded diagrams stay within their pixel caps (2 MP each, at most twice their size); the core size budget script.
 6. Guide and docs.
 
 ### Validation (focused checks)

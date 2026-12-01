@@ -286,8 +286,9 @@ Terminal-specific contracts:
   source hash. The same workspace-file headers as a visual. Every client sends only the fence's text: the web
   (`ChatDiagram`) and the native chat (`ChatDiagram` in `@perch/sdk`, the `chat-diagram` engine, decoded
   through `sealed_svg` at most 2 MP a picture) draw a Mermaid fence and `$$` or `math` display math
-  (`displayMath.ts`) as the core's picture, a fence still open while it streams as code, and a block the core refuses
-  as the code it is. Inline math is text. A core without the capability gets the old Markdown.
+  (`displayMath.ts`) as the core's picture once its fence closes (one left open stays code), and a block the core
+  refuses as the code it is. A request waits its turn for the converter without holding a thread; a cached picture
+  is served at once. Inline math is text. A core without the capability gets the old Markdown.
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support
