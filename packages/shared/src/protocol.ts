@@ -1613,8 +1613,8 @@ export interface BrowserNotesListMessage {
 }
 
 /** Save a note: without `id`, a new one on the element the page script described (`element`, checked by the core)
- * with its `picture` (base64 PNG); with `id`, the person's changes (`comment`, `intent`, `strokes`, `drawing`).
- * Answered with `browser.notes.result` for the page. */
+ * with its `picture` (base64 PNG); with `id`, the person's changes (`comment`, `intent`, `strokes`). The core draws
+ * the strokes on the picture. Answered with `browser.notes.result` for the page. */
 export interface BrowserNotesSaveMessage {
   type: "browser.notes.save";
   requestId: string;
@@ -1628,7 +1628,6 @@ export interface BrowserNotesSaveMessage {
   intent?: string;
   strokes?: BrowserNoteStroke[];
   picture?: string;
-  drawing?: string;
 }
 
 /** Delete notes and their pictures. Answered with `browser.notes.result`. */

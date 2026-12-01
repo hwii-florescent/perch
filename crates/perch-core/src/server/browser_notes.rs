@@ -149,7 +149,6 @@ pub(super) struct Save {
     pub intent: String,
     pub strokes: Vec<BrowserNoteStroke>,
     pub picture: Option<String>,
-    pub drawing: Option<String>,
 }
 
 pub(super) fn handle_save(
@@ -178,7 +177,7 @@ pub(super) async fn save_note(
     let workspace = app
         .db
         .resolve_workspace(workspace_id)
-        .map_err(|_| "This workspace is gone".to_string())?;
+        .map_err(|_| "Browser notes are kept for this computer's workspaces only".to_string())?;
     let page_id = page_of(&save.page_key)?;
     let comment = rules::check_comment(&save.comment).map_err(|r| r.message)?;
     let intent = rules::check_intent(if save.intent.is_empty() {
@@ -188,12 +187,6 @@ pub(super) async fn save_note(
     })
     .map_err(|r| r.message)?;
     rules::check_strokes(&save.strokes).map_err(|r| r.message)?;
-    // An empty drawing clears it; a PNG replaces it.
-    let drawing = match save.drawing.as_deref() {
-        None => None,
-        Some("") => Some(None),
-        Some(data) => Some(Some(rules::check_picture(data).map_err(|r| r.message)?)),
-    };
     let now = now_millis() as i64;
     if let Some(id) = save.id {
         let mut note = app
@@ -206,18 +199,7 @@ pub(super) async fn save_note(
         note.intent = intent;
         note.strokes = save.strokes;
         note.updated_at = now;
-        match drawing {
-            Some(Some(png)) => {
-                write_private(&picture_path(dir, &note.id, true), &png)
-                    .map_err(|error| format!("Could not keep the drawing: {error}"))?;
-                note.has_drawing = true;
-            }
-            Some(None) => {
-                let _ = std::fs::remove_file(picture_path(dir, &note.id, true));
-                note.has_drawing = false;
-            }
-            None => {}
-        }
+        draw(dir, &mut note).map_err(|error| format!("Could not keep the drawing: {error}"))?;
         if !app
             .db
             .update_browser_note(&note)
@@ -259,20 +241,18 @@ pub(super) async fn save_note(
         strokes: save.strokes,
         hints,
         has_picture: picture.is_some(),
-        has_drawing: matches!(drawing, Some(Some(_))),
+        has_drawing: false,
         shared: false,
         sent: false,
         created_at: now,
         updated_at: now,
     };
+    let mut note = note;
     let written = (|| {
         if let Some(png) = &picture {
             write_private(&picture_path(dir, &note.id, false), png)?;
         }
-        if let Some(Some(png)) = &drawing {
-            write_private(&picture_path(dir, &note.id, true), png)?;
-        }
-        Ok::<_, std::io::Error>(())
+        draw(dir, &mut note)
     })();
     if let Err(error) = written {
         remove_pictures(dir, &note.id);
@@ -289,6 +269,25 @@ pub(super) async fn save_note(
             Err(format!("Could not keep the note: {error}"))
         }
     }
+}
+
+/// The note's strokes drawn on its picture (`<id>-drawing.png`), or no drawing when it has no strokes or picture.
+fn draw(dir: &Path, note: &mut BrowserNote) -> std::io::Result<()> {
+    let path = picture_path(dir, &note.id, true);
+    let picture = (note.has_picture && !note.strokes.is_empty() && plain_id(&note.id))
+        .then(|| std::fs::read(picture_path(dir, &note.id, false)).ok())
+        .flatten();
+    match picture.and_then(|png| rules::flatten(&png, &note.strokes)) {
+        Some(drawn) => {
+            write_private(&path, &drawn)?;
+            note.has_drawing = true;
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+            note.has_drawing = false;
+        }
+    }
+    Ok(())
 }
 
 /// Files of the workspace at `root` that hold `needles`, by a bounded `git grep` (tracked and untracked files that are

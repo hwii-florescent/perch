@@ -1834,7 +1834,7 @@ pub enum ClientMessage {
 
     /// Save a note. Without `id`, a new one on the element the window's page script described (`element`, checked by
     /// the core) with its picture (`picture`, base64 PNG); with `id`, the person's changes to that note (`comment`,
-    /// `intent`, `strokes`, and the flattened `drawing`). Answered with `browser.notes.result` for the page.
+    /// `intent`, `strokes`). The core draws the strokes on the picture. Answered with `browser.notes.result`.
     #[serde(rename = "browser.notes.save", rename_all = "camelCase")]
     BrowserNotesSave {
         request_id: String,
@@ -1856,8 +1856,6 @@ pub enum ClientMessage {
         strokes: Vec<BrowserNoteStroke>,
         #[serde(default)]
         picture: Option<String>,
-        #[serde(default)]
-        drawing: Option<String>,
     },
 
     /// Delete notes and their pictures. Answered with `browser.notes.result`.

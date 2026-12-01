@@ -162,8 +162,8 @@ fn post(
         .write_all(request.as_bytes())
         .map_err(|_| "the request to the Perch core failed".to_string())?;
     let mut response = Vec::new();
-    // A snapshot may be 256 KiB of lines, more as JSON (`browser_agent::SNAPSHOT_MAX`).
-    let limit = if route == "browser" {
+    // A snapshot may be 256 KiB of lines, more as JSON (`browser_agent::SNAPSHOT_MAX`); notes, up to 200.
+    let limit = if route.starts_with("browser") {
         8 * RESPONSE_LIMIT
     } else {
         RESPONSE_LIMIT
@@ -244,10 +244,15 @@ fn ask(route: &str, extra: Value) -> Result<Value, String> {
         body.extend(extra.clone());
     }
     let (status, answer) = post(&core, route, &env.token, &body)?;
-    if route == "browser" && older_than_browser(status, &answer) {
-        return Err(
-            "this Perch is older than `perch browser`, so nothing was read: update Perch".into(),
-        );
+    if route.starts_with("browser") && older_than_browser(status, &answer) {
+        let verb = if route == "browser" {
+            "perch browser"
+        } else {
+            "perch browser notes"
+        };
+        return Err(format!(
+            "this Perch is older than `{verb}`, so nothing was read: update Perch"
+        ));
     }
     if status == 200 {
         return Ok(answer);
@@ -1969,13 +1974,13 @@ fn memory(args: &[String]) -> Result<(), String> {
 /// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
 fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     const USAGE: &str =
-        "usage: perch browser tabs|snapshot|text|shot [--page <id>] [--json] (perch guide browser)";
+        "usage: perch browser tabs|snapshot|text|shot|notes [--page <id>] [--json] (perch guide browser)";
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(USAGE.into());
     }
     let verb = words.remove(0);
-    if !matches!(verb, "tabs" | "snapshot" | "text" | "shot") {
+    if !matches!(verb, "tabs" | "snapshot" | "text" | "shot" | "notes") {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
     }
     let mut body = json!({ "verb": verb });
@@ -1984,8 +1989,8 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     while let Some(word) = rest.next() {
         match word {
             "--json" => body["json"] = json!(true),
-            "--interactive" | "--changes" => body[&word[2..]] = json!(true),
-            "--page" | "--within" | "--element" | "--depth" => {
+            "--interactive" | "--changes" if verb != "notes" => body[&word[2..]] = json!(true),
+            "--page" | "--within" | "--element" | "--depth" if verb != "notes" => {
                 let value = rest
                     .next()
                     .filter(|value| !value.starts_with("--"))
@@ -2012,7 +2017,13 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
 fn browser(args: &[String]) -> Result<(), String> {
     let (body, file) = parse_browser(args)?;
     let as_json = body["json"] == json!(true);
-    let answer = ask("browser", body)?;
+    // The person's notes from Design mode (`/agent/browser/notes`): only the ones they shared or sent.
+    let route = if body["verb"] == json!("notes") {
+        "browser/notes"
+    } else {
+        "browser"
+    };
+    let answer = ask(route, body)?;
     if let Some(file) = file {
         let staged = answer["path"]
             .as_str()
@@ -3150,6 +3161,13 @@ mod tests {
                     "depth": 3, "changes": true, "json": true })
         );
         assert_eq!(file, None);
+        assert_eq!(
+            parse_browser(&args("notes --json")).unwrap().0,
+            json!({ "verb": "notes", "json": true })
+        );
+        for bad in ["notes --page p1", "notes --interactive", "notes extra"] {
+            assert!(parse_browser(&args(bad)).is_err(), "{bad}");
+        }
         let (body, file) = parse_browser(&args("shot --element e12 look.png")).unwrap();
         assert_eq!(body, json!({ "verb": "shot", "element": "e12" }));
         assert_eq!(file.as_deref(), Some("look.png"));

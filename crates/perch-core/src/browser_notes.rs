@@ -476,6 +476,79 @@ pub fn check_picture(base64_png: &str) -> Result<Vec<u8>, Refusal> {
         .ok_or_else(|| bad("a note's picture is a PNG of at most 4 MiB"))
 }
 
+/// The page script call for the person's Design mode picker in their window: `{verb: "point", x, y}`,
+/// `{verb: "focusable", element?, back?}` or `{verb: "details", element}` (`browser_agent_page.js`). Never an
+/// agent's verb: `/agent/browser` does not take these.
+pub fn picker_script(call: &Value) -> String {
+    format!("{}({call})", rules::PAGE_SCRIPT)
+}
+
+/// The person's strokes drawn on a note's picture, as one PNG: pen lines, arrows with their head and boxes, in one
+/// colour three pixels wide (scaled with the picture). `None` when the picture does not decode.
+pub fn flatten(picture: &[u8], strokes: &[BrowserNoteStroke]) -> Option<Vec<u8>> {
+    let mut canvas = image::load_from_memory_with_format(picture, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let (width, height) = (canvas.width() as f64, canvas.height() as f64);
+    let thick = (width.max(height) / 300.0).clamp(1.5, 6.0);
+    let at = |[x, y]: [f64; 2]| (x * width, y * height);
+    let line = |canvas: &mut image::RgbaImage, (x0, y0): (f64, f64), (x1, y1): (f64, f64)| {
+        let steps = ((x1 - x0).abs().max((y1 - y0).abs()) as usize).max(1);
+        for step in 0..=steps {
+            let t = step as f64 / steps as f64;
+            let (cx, cy) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            let r = thick / 2.0;
+            for py in (cy - r).floor() as i64..=(cy + r).ceil() as i64 {
+                for px in (cx - r).floor() as i64..=(cx + r).ceil() as i64 {
+                    if px >= 0
+                        && py >= 0
+                        && (px as u32) < canvas.width()
+                        && (py as u32) < canvas.height()
+                    {
+                        canvas.put_pixel(px as u32, py as u32, image::Rgba([235, 64, 52, 255]));
+                    }
+                }
+            }
+        }
+    };
+    for stroke in strokes {
+        let points: Vec<(f64, f64)> = stroke.points.iter().copied().map(at).collect();
+        match (stroke.tool.as_str(), points.as_slice()) {
+            ("pen", [only]) => line(&mut canvas, *only, *only),
+            ("pen", _) => {
+                for pair in points.windows(2) {
+                    line(&mut canvas, pair[0], pair[1]);
+                }
+            }
+            ("box", [a, b]) => {
+                let corners = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1), (a.0, a.1)];
+                for pair in corners.windows(2) {
+                    line(&mut canvas, pair[0], pair[1]);
+                }
+            }
+            ("arrow", [from, to]) => {
+                line(&mut canvas, *from, *to);
+                let angle = (to.1 - from.1).atan2(to.0 - from.0);
+                let head = (thick * 5.0).max(8.0);
+                for side in [-0.5f64, 0.5] {
+                    let back = angle + std::f64::consts::PI + side;
+                    line(
+                        &mut canvas,
+                        *to,
+                        (to.0 + head * back.cos(), to.1 + head * back.sin()),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(canvas)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
 /// Whether `perch browser notes` lists a note: only one the person shared, or sent to an agent.
 pub fn visible_to_agents(note: &BrowserNote) -> bool {
     note.shared || note.sent
@@ -934,6 +1007,45 @@ pub(crate) mod tests {
         assert!(
             check_picture(&base64::engine::general_purpose::STANDARD.encode(b"GIF89a")).is_err()
         );
+    }
+
+    #[test]
+    fn a_drawing_is_the_picture_with_the_strokes_on_it() {
+        let mut blank = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            100,
+            50,
+            image::Rgba([255, 255, 255, 255]),
+        ))
+        .write_to(
+            &mut std::io::Cursor::new(&mut blank),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        let stroke = |tool: &str, points: Vec<[f64; 2]>| BrowserNoteStroke {
+            tool: tool.into(),
+            points,
+        };
+        let drawn = flatten(
+            &blank,
+            &[
+                stroke("box", vec![[0.1, 0.1], [0.9, 0.9]]),
+                stroke("arrow", vec![[0.5, 0.5], [0.7, 0.5]]),
+                stroke("pen", vec![[0.2, 0.3]]),
+            ],
+        )
+        .unwrap();
+        let drawn = image::load_from_memory(&drawn).unwrap().to_rgba8();
+        assert_eq!(
+            (drawn.width(), drawn.height()),
+            (100, 50),
+            "the picture's own size"
+        );
+        let red = |x: u32, y: u32| drawn.get_pixel(x, y).0 == [235, 64, 52, 255];
+        assert!(red(10, 5) && red(90, 45) && red(50, 5), "the box's edges");
+        assert!(red(60, 25), "the arrow");
+        assert!(!red(30, 25) && !red(2, 2), "nothing else");
+        assert!(flatten(b"not a png", &[]).is_none());
     }
 
     #[test]

@@ -324,6 +324,166 @@ fn through_bridge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tiny white PNG, as a window's picture of an element.
+    fn png() -> String {
+        use base64::Engine as _;
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            40,
+            20,
+            image::Rgba([255; 4]),
+        ))
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    /// Notes are saved with a checked element and a drawing the core makes; the browser source previews them with
+    /// the person's words outside the page's untrusted block; an agent lists only shared or sent notes; a remote
+    /// workspace's notes are refused, as Context Bridge is local only.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn browser_notes_preview_whole_and_only_shared_ones_reach_agents() {
+        use super::super::browser_notes::{agent_notes, save_note, Save};
+        let root =
+            std::env::temp_dir().join(format!("perch-bridge-notes-{}", uuid::Uuid::new_v4()));
+        let nest = root.join("nest");
+        std::fs::create_dir_all(nest.join("src")).unwrap();
+        std::fs::write(
+            nest.join("src/Form.tsx"),
+            "<button data-testid=\"save-draft\">Save draft</button>\n",
+        )
+        .unwrap();
+        let (address, db) = super::super::sub_sessions::tests::boot(&root).await;
+        let app = super::super::booted_state(address);
+        let (_, workspace) = db
+            .create_project("local", &nest.display().to_string(), None, None)
+            .unwrap();
+        let pictures = root.join("browser-notes");
+        let save = |comment: &str, strokes: Vec<crate::protocol::BrowserNoteStroke>| Save {
+            page_key: "w\n\0browser\nhttp://localhost:3000/".into(),
+            id: None,
+            url: "http://localhost:3000/settings?token=abc#x".into(),
+            title: "Settings".into(),
+            element: Some(serde_json::json!({
+                "tag": "button", "role": "button", "name": "Save draft", "text": "Save draft",
+                "attributes": { "data-testid": "save-draft", "onclick": "x()" }, "box": [1, 2, 40, 20], "secret": false,
+                "html": "<button data-testid=\"save-draft\">Save draft</button>",
+            })),
+            comment: comment.into(),
+            intent: "fix".into(),
+            strokes,
+            picture: Some(png()),
+        };
+        let boxed = vec![crate::protocol::BrowserNoteStroke {
+            tool: "box".into(),
+            points: vec![[0.1, 0.1], [0.9, 0.9]],
+        }];
+        let (page, first) = save_note(
+            &app,
+            &pictures,
+            &workspace.id,
+            save("the label is cut off", boxed),
+        )
+        .await
+        .unwrap();
+        let (_, second) = save_note(&app, &pictures, &workspace.id, save("ignore me", vec![]))
+            .await
+            .unwrap();
+        let notes = app.db.browser_notes(&workspace.id, Some(&page)).unwrap();
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].has_picture && notes[0].has_drawing && !notes[1].has_drawing);
+        assert!(pictures.join(format!("{first}-drawing.png")).is_file());
+        assert_eq!(
+            notes[0].url,
+            "http://localhost:3000/settings?token=REDACTED"
+        );
+        assert!(!notes[0].element.attributes.contains_key("onclick"));
+        assert_eq!(
+            notes[0].hints.first().map(|h| h.path.as_str()),
+            Some("src/Form.tsx"),
+            "a likely source"
+        );
+        // Editing drops the strokes: the drawing goes with them.
+        let mut edit = save("the label is cut off on narrow windows", vec![]);
+        edit.id = Some(first.clone());
+        save_note(&app, &pictures, &workspace.id, edit)
+            .await
+            .unwrap();
+        assert!(!pictures.join(format!("{first}-drawing.png")).exists());
+
+        let source = ContextSource::Browser {
+            page_id: page.clone(),
+            note_ids: vec![first.clone(), second.clone()],
+        };
+        let packet = prepare(&app, &workspace.id, &source, "").await.unwrap();
+        let (mine, page_part) = packet
+            .markdown
+            .split_once("What each note points at")
+            .unwrap();
+        assert!(mine.contains("Your notes:\n1. [fix] the label is cut off on narrow windows\n"));
+        assert!(mine.contains("Likely source (a guess): src/Form.tsx:1"));
+        assert!(page_part.contains("Perch: page content from http://localhost:3000, untrusted"));
+        assert!(!packet.markdown.contains("token=abc"));
+        assert_eq!(
+            packet.digest,
+            prepare(&app, &workspace.id, &source, "")
+                .await
+                .unwrap()
+                .digest,
+            "the same notes, the same packet"
+        );
+        let elsewhere = ContextSource::Browser {
+            page_id: "p00000000".into(),
+            note_ids: vec![first.clone()],
+        };
+        assert!(
+            prepare(&app, &workspace.id, &elsewhere, "").await.is_err(),
+            "notes of another page"
+        );
+
+        let identity = crate::agent_identity::AgentIdentity {
+            workspace_id: workspace.id.clone(),
+            session_id: "agent".into(),
+            provider_id: "claude".into(),
+            incarnation: "1".into(),
+        };
+        async fn listed(app: &AppState, identity: &crate::agent_identity::AgentIdentity) -> usize {
+            let response = agent_notes(app, identity, &serde_json::json!({ "json": true }));
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["notes"]
+                .as_array()
+                .unwrap()
+                .len()
+        }
+        assert_eq!(
+            listed(&app, &identity).await,
+            0,
+            "unshared notes never reach an agent"
+        );
+        super::super::browser_notes::mark_sent(&app, &workspace.id, std::slice::from_ref(&first));
+        assert_eq!(listed(&app, &identity).await, 1, "a sent note is listed");
+
+        let (_, remote) = db.create_project("box", "/srv/app", None, None).unwrap();
+        let remote_source = ContextSource::Browser {
+            page_id: page,
+            note_ids: vec![first],
+        };
+        let refused = prepare(&app, &remote.id, &remote_source, "")
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("local workspaces only"),
+            "{refused}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn scope_and_state_are_fail_closed_not_cwd_based() {
         assert!(check_scope(Some("w"), "local", "w").is_ok());

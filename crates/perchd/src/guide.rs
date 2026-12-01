@@ -163,6 +163,10 @@ pub const BROWSER_COMMANDS: &str = "
   perch browser shot [--page <id>] [--element <ref>] [file.png] [--json]
                           A picture of the page as the person sees it (or of one element), saved as
                           a PNG; prints where. Read-only.
+  perch browser notes [--json]
+                          The notes the person wrote on page elements in Design mode and shared
+                          with this Workspace's agents or sent to one: each with what they asked,
+                          its pictures and likely source files (a guess). Read-only.
 ";
 
 /// The `perch mod` verbs.
@@ -418,6 +422,9 @@ Browser pages
     field ([secret]), and addresses lose their fragment and the values of secret query keys.
   - Output too large is refused, never cut: narrow it with --within, --depth or --interactive. A
     command the window did not answer within 10 seconds is unconfirmed and is not sent again.
+  - `perch browser notes` lists the person's Design mode notes they shared or sent, any page,
+    local or not. Their words are theirs; what a note points at was read from the page and is
+    quoted like any page content. Notes they did not share never reach you.
 ";
 
 /// Showing results (topic `showing`).

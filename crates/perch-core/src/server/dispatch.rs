@@ -402,7 +402,6 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             intent,
             strokes,
             picture,
-            drawing,
         } => super::browser_notes::handle_save(
             state,
             request_id,
@@ -417,7 +416,6 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 intent,
                 strokes,
                 picture,
-                drawing,
             },
         ),
         ClientMessage::BrowserNotesDelete {
