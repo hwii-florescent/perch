@@ -4,7 +4,7 @@
 //! the layout's flow (the card at the foot of the main area, the bar above its page), so no native page view ever
 //! covers them, and neither takes the keyboard. Only the card's own buttons answer a card; Stop is also the person's
 //! own key, `agent.consent.stop` (DECISIONS 2026-12-01), which no mod may run. Each button names what it does for
-//! VoiceOver.
+//! VoiceOver. The card's buttons ignore clicks for a second after it appears or moves ([`SETTLE`]).
 //!
 //! The core decides everything: this keeps the cards and grants it broadcast, sends the person's answer, and draws.
 
@@ -14,6 +14,44 @@ use std::collections::VecDeque;
 
 /// Most recent agent actions an agent bar keeps per page.
 const HISTORY: usize = 5;
+
+/// How long a card's buttons ignore clicks after it appears or moves, as browsers' permission prompts do: a click aimed
+/// at what stood there a moment before must not land on Allow.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Where the shown card was drawn, and since when it has stood there.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Placed {
+    request_id: String,
+    origin: gpui::Point<gpui::Pixels>,
+    since: std::time::Instant,
+}
+
+impl Placed {
+    /// Card `request_id` drawn at `origin` at `now`: `placed` while neither changed, a new start otherwise.
+    fn at(
+        placed: Option<Placed>,
+        request_id: &str,
+        origin: gpui::Point<gpui::Pixels>,
+        now: std::time::Instant,
+    ) -> Placed {
+        match placed {
+            Some(placed) if placed.request_id == request_id && placed.origin == origin => placed,
+            _ => Placed {
+                request_id: request_id.to_string(),
+                origin,
+                since: now,
+            },
+        }
+    }
+
+    /// Whether a click on card `request_id` at `now` answers it.
+    fn settled(placed: Option<&Placed>, request_id: &str, now: std::time::Instant) -> bool {
+        placed.is_some_and(|placed| {
+            placed.request_id == request_id && now.saturating_duration_since(placed.since) >= SETTLE
+        })
+    }
+}
 
 /// One question waiting on the person.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +78,8 @@ pub(super) struct Consent {
     expanded: HashSet<String>,
     /// Sessions this window stopped whose Stop the core has not answered yet: a command for one runs nothing.
     pub stopped: HashSet<String>,
+    /// The shown card's place, kept as it is drawn ([`SETTLE`]).
+    placed: std::rc::Rc<std::cell::RefCell<Option<Placed>>>,
 }
 
 impl Consent {
@@ -214,8 +254,16 @@ impl Workspace {
         }
     }
 
-    /// The person's answer to card `request_id`; the core takes the first answer from any window.
+    /// The person's answer to card `request_id`; the core takes the first answer from any window. A click before the
+    /// card stood still for [`SETTLE`] answers nothing.
     fn answer_consent(&mut self, request_id: &str, allow: bool, cx: &mut Context<Self>) {
+        if !Placed::settled(
+            self.consent.placed.borrow().as_ref(),
+            request_id,
+            std::time::Instant::now(),
+        ) {
+            return;
+        }
         self.send_to_core(crate::client::consent_answer_frame(request_id, allow), cx);
     }
 
@@ -286,12 +334,31 @@ impl Workspace {
                 })
                 .child(label)
         };
-        let (no, yes) = (id.clone(), id.clone());
+        let (no, yes, drawn) = (id.clone(), id.clone(), id.clone());
+        let placed = self.consent.placed.clone();
         Some(
             div()
                 .id("consent-card")
                 .role(gpui::Role::Alert)
                 .aria_label(card.title.clone())
+                .relative()
+                // Where the card is drawn this frame: a new card or a new place starts its settling again.
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| {
+                            let mut placed = placed.borrow_mut();
+                            *placed = Some(Placed::at(
+                                placed.take(),
+                                &drawn,
+                                bounds.origin,
+                                std::time::Instant::now(),
+                            ));
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .flex_none()
                 .mx(px(8.))
                 .mb(px(8.))
@@ -659,5 +726,36 @@ mod tests {
             grants: vec![grant("s2")],
         });
         assert!(consent.stopped.is_empty());
+    }
+
+    #[test]
+    fn a_card_answers_a_click_only_once_it_has_stood_still_for_a_moment() {
+        let start = std::time::Instant::now();
+        let here = gpui::point(gpui::px(8.), gpui::px(600.));
+        let placed = Placed::at(None, "c1", here, start);
+        assert!(!Placed::settled(Some(&placed), "c1", start), "just shown");
+        let later = start + SETTLE;
+        let placed = Placed::at(Some(placed), "c1", here, later);
+        assert!(
+            Placed::settled(Some(&placed), "c1", later),
+            "still there a second on"
+        );
+        assert!(
+            !Placed::settled(Some(&placed), "c2", later),
+            "another card's click"
+        );
+        // It moved: the click may have been aimed at what was there.
+        let moved = Placed::at(
+            Some(placed.clone()),
+            "c1",
+            gpui::point(gpui::px(8.), gpui::px(560.)),
+            later,
+        );
+        assert!(!Placed::settled(Some(&moved), "c1", later));
+        // The next card in the same place starts again too.
+        let next = Placed::at(Some(placed), "c2", here, later);
+        assert!(!Placed::settled(Some(&next), "c2", later));
+        assert!(Placed::settled(Some(&next), "c2", later + SETTLE));
+        assert!(!Placed::settled(None, "c1", later), "a card never drawn");
     }
 }

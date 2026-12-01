@@ -107,6 +107,12 @@ impl Rig {
         self.cx.run_until_parked();
     }
 
+    /// Let the shown card stand still long enough for its buttons to answer.
+    fn settle(&mut self) {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        self.draw();
+    }
+
     /// The frames the window sent the core since last asked.
     fn sent(&mut self) -> Vec<Value> {
         let mut frames = Vec::new();
@@ -178,6 +184,13 @@ fn main() {
         before,
         "a card never takes the keyboard"
     );
+    // A click as the card appears answers nothing: it was aimed at what stood there before.
+    rig.click("consent-allow");
+    assert!(
+        rig.sent().is_empty(),
+        "a click as the card appears is ignored"
+    );
+    rig.settle();
     rig.click("consent-allow");
     assert_eq!(
         rig.sent(),
@@ -203,6 +216,7 @@ fn main() {
             .is_err());
     }
     assert!(rig.sent().is_empty(), "no key answers a card");
+    rig.settle();
     rig.click("consent-not-now");
     assert_eq!(
         rig.sent(),
