@@ -179,7 +179,7 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
     )}
     {downloads && shelf.length > 0 && (
       <div className={ROW} role="region" aria-label="Downloads" data-testid="browser-downloads">
-        <ul className="flex min-w-0 flex-1 list-none items-center gap-2 overflow-hidden p-0">
+        <ul className="flex min-w-0 flex-1 list-none items-center gap-2 overflow-x-auto p-0">
           {shelf.map((download) => (
             <li key={download.id} className="flex min-w-0 max-w-[260px] shrink items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2" data-testid="browser-download">
               {(() => {

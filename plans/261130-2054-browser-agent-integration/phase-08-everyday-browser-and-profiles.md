@@ -9,7 +9,7 @@ dependencies: [2]
 
 # Phase 8: Everyday browser and profiles
 
-Status: done for popups, load failures, find and zoom, and downloads (profiles wait for phase 2, link routing and viewport are open), reviewed by Claude code-review skill at high effort because pi was out of quota (21 findings: 19 fixed, 2 rejected; REQUEST_CHANGES at round 3, whose findings were fixed after it and not reviewed again), 2026-12-01
+Status: done for popups, load failures, find and zoom, and downloads (profiles wait for phase 2, link routing and viewport are open), reviewed by pi gpt-6.2-sol (REQUEST_CHANGES, round 5; its findings were fixed after it and not reviewed again; rounds 1 to 3 by the Claude code-review skill while pi was out of quota, round 4 by the lead), 2026-12-01
 
 Profiles, link routing, popups, load failures, find and zoom, a downloads shelf and viewport emulation, each as its own
 small slice. Only profiles depend on phase 2; the other slices can land in any order. Folds BROWSER-INTEGRATION phase 3B and phase 4 slices 1 to 3 (D7); its passkey phases stay there.

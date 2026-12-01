@@ -163,7 +163,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
         last = next;
         void (hidden
           ? browserCall("hide", { id })
-          : browserCall("show", { id, url: latest.current, x: r.x, y: r.y, width: r.width, height: r.height, zoom }));
+          : browserCall("show", { id, url: latest.current, x: r.x, y: r.y, width: r.width, height: r.height, zoom, workspace: shelfWorkspace.current }));
       }
       if (!hidden && selected.current !== false && !editing.current && (focusPending.current || returning)) {
         void browserCall("focus", { id }, () => {

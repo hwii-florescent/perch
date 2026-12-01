@@ -359,7 +359,7 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
                 "data-testid": "browser-downloads",
                 children: [
                     _jsx("ul", {
-                        className: "flex min-w-0 flex-1 list-none items-center gap-2 overflow-hidden p-0",
+                        className: "flex min-w-0 flex-1 list-none items-center gap-2 overflow-x-auto p-0",
                         children: shelf.map((download) => (_jsxs("li", {
                             className: "flex min-w-0 max-w-[260px] shrink items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2",
                             "data-testid": "browser-download",

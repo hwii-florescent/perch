@@ -362,8 +362,11 @@ pub async fn browser_show(
     height: f64,
     // The UI's zoom factor (Cmd/Ctrl +/-); None leaves the page's own zoom alone.
     zoom: Option<f64>,
+    // The workspace whose downloads shelf the page's downloads go on, known before its first load.
+    workspace: Option<String>,
 ) -> Result<(), String> {
     let label = label(&id)?;
+    crate::everyday::note_workspace(&label, workspace);
     let (position, size) = (LogicalPosition::new(x, y), LogicalSize::new(width, height));
     if let Some(view) = app.get_webview(&label) {
         view.set_position(position).map_err(|e| e.to_string())?;
@@ -386,6 +389,9 @@ pub async fn browser_show(
         // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
         // this tab instead of vanishing, if the tab may go there.
         .on_new_window(move |url, features| {
+            if !crate::everyday::popup_allowed() {
+                return NewWindowResponse::Deny;
+            }
             if let Some(window) =
                 crate::everyday::popup(&handle, &own_label, url.clone(), features, 1)
             {

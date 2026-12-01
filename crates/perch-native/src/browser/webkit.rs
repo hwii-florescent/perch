@@ -583,6 +583,23 @@ pub unsafe fn watch(
     }
 }
 
+/// Whether a popup may be made now: making a WebKit view brings the app forward (wry activates it), so only while the
+/// app is in front, or when it can never come forward (a background process such as the WebKit probe). A popup an
+/// agent's script opens while the person is in another app is refused.
+pub fn may_make_popup() -> bool {
+    // SAFETY: the shared NSApplication, nil-checked; WebKit asks for new windows on the main thread.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return false;
+        }
+        let active: Bool = msg_send![app, isActive];
+        let policy: isize = msg_send![app, activationPolicy];
+        // NSApplicationActivationPolicyProhibited
+        active.as_bool() || policy == 2
+    }
+}
+
 /// WebKit's find: the next match of `query` in the page (or, `backwards`, the one before), wrapping, ignoring case,
 /// selected and scrolled to. `done` hears whether there was one.
 ///

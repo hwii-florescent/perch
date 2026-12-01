@@ -53,9 +53,11 @@ pub fn on_download<R: tauri::Runtime>(_: tauri::Webview<R>, event: DownloadEvent
             allowed
         }
         DownloadEvent::Finished { url, success, .. } => {
-            if let (Some(path), true) = (destinations(url.as_str(), None), success) {
-                // SAFETY: wry calls this on the main thread.
-                unsafe { webkit::quarantine(&path, url.as_str()) };
+            if success {
+                for path in destinations(url.as_str(), None) {
+                    // SAFETY: wry calls this on the main thread.
+                    unsafe { webkit::quarantine(&path, url.as_str()) };
+                }
             }
             true
         }
@@ -63,26 +65,52 @@ pub fn on_download<R: tauri::Runtime>(_: tauri::Webview<R>, event: DownloadEvent
     }
 }
 
-/// The places of downloads still going, by address: one is kept (`put`) as it starts and taken as it ends, the first
-/// of several to one address first.
-// ponytail: two downloads of one address that end out of order each take the other's place; both are marked once both
-// have ended. Keying by WKDownload would need wry to pass it.
+/// The places of downloads from each address, kept (`put`) as each starts. When one of them finishes, which one wry
+/// does not say: every place of that address now holding a file is taken, to be marked (marking one still being
+/// written, or marked already, does no harm), and the rest wait.
+// ponytail: the place of a download that failed stays until its address downloads again (wry names neither).
 #[cfg(target_os = "macos")]
-fn destinations(url: &str, put: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
-    type Going = std::collections::HashMap<String, std::collections::VecDeque<std::path::PathBuf>>;
-    static GOING: std::sync::Mutex<Option<Going>> = std::sync::Mutex::new(None);
-    let mut going = GOING.lock().unwrap_or_else(|e| e.into_inner());
-    let going = going.get_or_insert_default();
-    let Some(path) = put else {
-        let places = going.get_mut(url)?;
-        let path = places.pop_front();
-        if places.is_empty() {
-            going.remove(url);
-        }
-        return path;
+fn destinations(url: &str, put: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    type Places = std::collections::HashMap<String, Vec<std::path::PathBuf>>;
+    static PLACES: std::sync::Mutex<Option<Places>> = std::sync::Mutex::new(None);
+    let mut places = PLACES.lock().unwrap_or_else(|e| e.into_inner());
+    let places = places.get_or_insert_default();
+    if let Some(path) = put {
+        places.entry(url.to_string()).or_default().push(path);
+        return Vec::new();
+    }
+    let Some(kept) = places.get_mut(url) else {
+        return Vec::new();
     };
-    going.entry(url.to_string()).or_default().push_back(path);
-    None
+    let (done, waiting) = std::mem::take(kept)
+        .into_iter()
+        .partition(|path| path.exists());
+    *kept = waiting;
+    if kept.is_empty() {
+        places.remove(url);
+    }
+    done
+}
+
+/// Whether a page may get a popup window now (`webkit::may_make_popup`: making a window brings the app forward).
+pub fn popup_allowed() -> bool {
+    #[cfg(target_os = "macos")]
+    return webkit::may_make_popup();
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+/// The workspace whose shelf page `label`'s downloads go on, as the UI says when it shows or polls the page.
+pub fn note_workspace(label: &str, workspace: Option<String>) {
+    #[cfg(target_os = "macos")]
+    if let Some(workspace) = workspace {
+        heard::heard()
+            .get_or_insert_default()
+            .workspaces
+            .insert(label.to_string(), workspace);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (label, workspace);
 }
 
 /// Run in every frame of a tab's page (and so of its popups, which share its configuration): Tauri refuses a window
@@ -229,6 +257,9 @@ pub fn popup(
         })
         .on_navigation(crate::browser::page_may_open)
         .on_new_window(move |url, features| {
+            if !popup_allowed() {
+                return NewWindowResponse::Deny;
+            }
             if let Some(window) = popup(&handle, &own, url.clone(), features, depth + 1) {
                 return NewWindowResponse::Create { window };
             }
@@ -586,17 +617,27 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_downloads_place_is_kept_by_address_until_it_ends() {
-        let (a, b) = (
-            std::path::PathBuf::from("/d/a.zip"),
-            std::path::PathBuf::from("/d/a (1).zip"),
-        );
+    fn a_downloads_place_is_kept_by_address_until_its_file_is_there() {
+        let folder = std::env::temp_dir().join(format!("perch-places-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (a, b) = (folder.join("a.zip"), folder.join("a (1).zip"));
         let url = "https://kept.test/a.zip";
-        assert_eq!(destinations(url, Some(a.clone())), None);
-        assert_eq!(destinations(url, Some(b.clone())), None);
-        assert_eq!(destinations(url, None), Some(a));
-        assert_eq!(destinations(url, None), Some(b));
-        assert_eq!(destinations(url, None), None, "nothing left");
+        assert!(destinations(url, Some(a.clone())).is_empty());
+        assert!(destinations(url, Some(b.clone())).is_empty());
+        assert!(
+            destinations(url, None).is_empty(),
+            "neither file is there yet"
+        );
+        std::fs::write(&b, "b").unwrap();
+        assert_eq!(
+            destinations(url, None),
+            std::slice::from_ref(&b),
+            "the one that is there, whichever started first"
+        );
+        std::fs::write(&a, "a").unwrap();
+        assert_eq!(destinations(url, None), [a]);
+        assert!(destinations(url, None).is_empty(), "nothing left");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

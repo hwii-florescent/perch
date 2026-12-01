@@ -177,6 +177,9 @@ fn build(
         .with_visible(popup.is_none())
         .with_navigation_handler(|url| frame_navigation_allowed(&url))
         .with_new_window_req_handler(move |url, features| {
+            if !super::webkit::may_make_popup() {
+                return NewWindowResponse::Deny;
+            }
             let made = (depth < POPUP_DEPTH && (url.is_empty() || popup_opens(&url)))
                 .then(|| popups.upgrade())
                 .flatten()

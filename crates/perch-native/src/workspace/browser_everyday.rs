@@ -46,6 +46,10 @@ impl Workspace {
             PageEvent::Closed => {
                 let tab = pages.borrow().popup_tab(key);
                 if let Some(tab) = tab {
+                    // It may be waiting in a workspace not on screen.
+                    for (tabs, _) in self.parked.values_mut() {
+                        tabs.close(&tab);
+                    }
                     self.close_browser_tab(&tab, cx);
                 }
             }

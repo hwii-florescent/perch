@@ -859,6 +859,54 @@ mod probe {
                             failure.is_some_and(|f| f.url == refused && !f.reason.is_empty()),
                         );
 
+                        // Retry asks for the address that failed again: something answers there now.
+                        let listener = std::net::TcpListener::bind(("127.0.0.1", closed_port)).unwrap();
+                        std::thread::spawn(move || {
+                            use std::io::{Read, Write};
+                            for mut stream in listener.incoming().flatten() {
+                                let mut head = [0u8; 2048];
+                                let _ = stream.read(&mut head);
+                                let body = "<title>Retried</title><p>found me here</p>";
+                                let _ = write!(
+                                    stream,
+                                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                    body.len()
+                                );
+                            }
+                        });
+                        pages.borrow_mut().retry(&key);
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while pages.borrow().meta(&key).title != "Retried" && Instant::now() < deadline {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(50).await;
+                        }
+                        check(
+                            "Retry loads the address that failed, and the failure goes",
+                            pages.borrow().meta(&key).title == "Retried" && pages.borrow().failure(&key).is_none(),
+                        );
+
+                        // WebKit's Find: what the page shows is found, and what it does not is not.
+                        pages.borrow_mut().find_open(&key);
+                        for (query, there) in [("found me", true), ("nothing like this", false)] {
+                            pages.borrow_mut().find(&key, query, false);
+                            let deadline = Instant::now() + Duration::from_secs(5);
+                            let found = loop {
+                                while let Ok((k, event)) = rx.try_recv() {
+                                    pages.borrow_mut().on_event(&k, event);
+                                }
+                                let found = pages.borrow().everyday_props(&key)["find"]["found"].clone();
+                                if !found.is_null() || Instant::now() > deadline {
+                                    break found;
+                                }
+                                pause(50).await;
+                            };
+                            check(&format!("Find in page answers {there} for {query:?}"), found == serde_json::json!(there));
+                        }
+                        pages.borrow_mut().find_close(&key);
+
                         // A download is a load that starts (clearing the failure) and is no failure itself.
                         pages
                             .borrow_mut()

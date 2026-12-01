@@ -1109,8 +1109,9 @@ tab) or shows it in Finder, never with its default app, so no kind of file is re
 opens empty), a page in the desktop's child browser can go itself only to http(s) and `about:` documents
 (`browser::may_navigate`), and the native child browser refuses `file:` for pages, frames, popups and
 kept pages (`browser::navigable`). A page opens a popup (`window.open`, `target=_blank`) only from a click (WebKit's
-`javaScriptCanOpenWindowsAutomatically` is off for every page, `browser/webkit.rs`); the popup comes forward with
-the keyboard only from the page that has it, goes only where its page may, may open one more and no deeper, and keeps
+`javaScriptCanOpenWindowsAutomatically` is off for every page, `browser/webkit.rs`) and only while Perch is the app
+in front (making a view brings the app forward); the popup comes forward with the keyboard only from the page that
+has it, goes only where its page may, may open one more and no deeper, and keeps
 `window.opener`. In the native client it is a new tab of its opener's workspace (one opened from elsewhere, an
 agent's script say, waits there without switching workspace); the desktop app gets a window, not a webview, from
 Tauri for it, so there it is a window of its own kept on its screen, titled by the host it shows, with no IPC, that
