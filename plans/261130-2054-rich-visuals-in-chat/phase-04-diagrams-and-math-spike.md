@@ -1,6 +1,6 @@
 # Phase 4: diagrams and math (spike first)
 
-Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3), 2026-11-30. The round-3 findings were fixed in fd6fdc7c and not reviewed again (the gate allows three rounds).
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3), 2026-11-30. The build's six round-3 findings were fixed in 33adb76b and 4d2cd644 and not reviewed again (the gate allows three rounds); the spike's own review is in `review-261130-visuals-p4-round-{1,2,3}.md`.
 
 Agents write Mermaid and TeX in replies. Drawing them needs a layout engine and a typesetter, and neither exists in
 GPUI. The web could add libraries (T3: `pele` and KaTeX in `apps/web/src/components/chat/MermaidDiagram.tsx`; Orca:
@@ -57,12 +57,13 @@ bundles no OFL sans (only Symbols Nerd Font), so the font is **Inter Regular** (
     light glyphs. Results are cached by a hash of language, theme and source (at most 64 entries or 8 MiB).
 - **Which blocks:** a closed fence whose info word is `mermaid` or `math`, at the start of a line or, outside a list
   item, indented up to three spaces (its lines de-indented, as `marked` reads it), and a display math block: a line
-  starting `$$` at column 0 outside a fence, through the next line ending `$$`, with no blank line between (`$$x$$`
+  starting `$$` at column 0 outside a fence (one opened on a list item's line included, which ends with its item), through the next line ending `$$`, with no blank line between (`$$x$$`
   alone on a line too; a blank line ends a paragraph, so an unclosed `$$` cannot swallow the rest). One shared
   function, `fenceDisplayMath` (`packages/web/src/views/nativeChat/displayMath.ts`), rewrites each `$$` block into a
   `math` fence for both clients, so they agree on what is math. Only a closed fence is drawn, streaming or not: one
-  left open stays code on both clients (`closedDiagrams` on the web, as `marked` reads an unclosed fence after a
-  paragraph line as text). At most 20 drawn per message; later ones stay code. Without the capability nothing is
+  left open stays code on both clients. The web reads each block's closure from `marked` itself (`closedCode`) and
+  draws a block only when the text it shows is that closed block as written, so the streaming repair (which knows
+  only backtick fences) never changes what is sent. At most 20 drawn per message; later ones stay code. Without the capability nothing is
   lifted or rewritten, so an older core shows the message as before.
 - **Clients:** both draw the core's SVG as a picture, fitted to the message's width and never larger than its own
   size, and show the source as a code block when the core refuses it.
