@@ -1029,15 +1029,27 @@ fn apply_option(
 
 /// The block a visual shown now in `session_id` goes after (`transcript::visual_anchor`), read from the latest
 /// snapshot of its agent's bridge (`provider` first, else any of the session's); empty when none has reported yet.
-pub(super) fn visual_anchor(app: &AppState, session_id: &str, provider: &str) -> String {
-    app.native_ui
-        .latest_of_session(session_id, provider)
-        .map(|(_, snapshot)| {
-            crate::native_ui::transcript::visual_anchor(&crate::native_ui::transcript::project(
-                &snapshot,
-            ))
-        })
-        .unwrap_or_default()
+///
+/// The command that showed it is still running, but the observer may not have read its step yet (it reads Claude's
+/// transcript every 100 ms), so this waits a moment for a live run block before taking the last block.
+// ponytail: a fixed wait of at most 1.5 s, polled every 100 ms; a provider whose snapshot never shows the step live
+// places the visual at the end of the turn. A "step started" signal from the hooks would make it exact.
+pub(super) async fn visual_anchor(app: &AppState, session_id: &str, provider: &str) -> String {
+    use crate::native_ui::transcript::{live_run, project, visual_anchor};
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
+    loop {
+        let Some((_, snapshot)) = app.native_ui.latest_of_session(session_id, provider) else {
+            return String::new();
+        };
+        let transcript = project(&snapshot);
+        if let Some(run) = live_run(&transcript) {
+            return run;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return visual_anchor(&transcript);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }
 
 /// Send the viewers of `session_id` its latest snapshot again, so a visual just shown appears between hooks too.

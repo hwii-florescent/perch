@@ -919,17 +919,25 @@ pub fn project(snapshot: &NativeUiSnapshot) -> NativeUiTranscript {
 /// The block a visual shown now is drawn after: the run block that is live (the step that ran `perch show`), else the
 /// last block, which is the end of the latest turn. Empty for a conversation with no blocks yet.
 pub fn visual_anchor(transcript: &NativeUiTranscript) -> String {
-    let id = |block: &NativeUiBlock| match block {
-        NativeUiBlock::Message { id, .. } | NativeUiBlock::Run { id, .. } => id.clone(),
-    };
+    live_run(transcript)
+        .or_else(|| transcript.blocks.last().map(block_id))
+        .unwrap_or_default()
+}
+
+/// The run block that is live, if one is.
+pub fn live_run(transcript: &NativeUiTranscript) -> Option<String> {
     transcript
         .blocks
         .iter()
         .rev()
         .find(|block| matches!(block, NativeUiBlock::Run { live: true, .. }))
-        .or(transcript.blocks.last())
-        .map(id)
-        .unwrap_or_default()
+        .map(block_id)
+}
+
+fn block_id(block: &NativeUiBlock) -> String {
+    match block {
+        NativeUiBlock::Message { id, .. } | NativeUiBlock::Run { id, .. } => id.clone(),
+    }
 }
 
 /// Keeps the visuals this transcript can place: those after one of its blocks, and those shown before the conversation

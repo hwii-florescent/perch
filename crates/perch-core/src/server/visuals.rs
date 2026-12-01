@@ -17,24 +17,26 @@ fn refuse(status: StatusCode, error: &str) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
 
-/// `raw` as a file in `workspace` or in `notes`: its real path, and its path in the Workspace when it is there.
+/// `raw` as a file in `workspace` or in `notes`: the folder it is in, its path there with no link left in it, and
+/// whether that folder is the Workspace. It is read with `crate::visuals::read_source`, which follows no link on the
+/// way down, so a folder swapped for a link after this check reads nothing.
 pub(super) fn source(
     workspace: &Path,
     notes: Option<&Path>,
     raw: &str,
-) -> Result<(PathBuf, Option<String>), String> {
+) -> Result<(PathBuf, String, bool), String> {
     let within = |root: &Path| -> Option<(PathBuf, String)> {
         let (relative, line) = super::agent_open::scope_to_workspace(root, raw).ok()?;
         if line.is_some() || relative.is_empty() {
             return None;
         }
-        Some((root.canonicalize().ok()?.join(&relative), relative))
+        Some((root.canonicalize().ok()?, relative))
     };
-    if let Some((real, relative)) = within(workspace) {
-        return Ok((real, Some(relative)));
+    if let Some((root, relative)) = within(workspace) {
+        return Ok((root, relative, true));
     }
-    if let Some((real, _)) = notes.and_then(within) {
-        return Ok((real, None));
+    if let Some((root, relative)) = notes.and_then(within) {
+        return Ok((root, relative, false));
     }
     Err(format!(
         "{} is outside this Workspace and the run's notes folder; save the picture in one of them",
@@ -78,9 +80,10 @@ pub(super) async fn show(
             "this Workspace is on another computer; its files are not shown from here",
         );
     }
+    let after =
+        super::native_ui::visual_anchor(&state, &identity.session_id, &identity.provider_id).await;
     let app = state.clone();
     let session = identity.session_id.clone();
-    let provider = identity.provider_id.clone();
     let shown = tokio::task::spawn_blocking(move || {
         let bad = |why: String| (StatusCode::BAD_REQUEST, why);
         let notes = app
@@ -89,11 +92,11 @@ pub(super) async fn show(
             .ok()
             .flatten()
             .and_then(|run| crate::native_ui::notes_dir(&run).ok());
-        let (real, relative) =
+        let (root, relative, in_workspace) =
             source(Path::new(&workspace.path), notes.as_deref(), &raw).map_err(bad)?;
-        let bytes = crate::visuals::read_source(&real).map_err(bad)?;
+        let bytes = crate::visuals::read_source(&root, &relative).map_err(bad)?;
         let sniffed = crate::visuals::sniff(&bytes).map_err(bad)?;
-        let name = real
+        let name = Path::new(&relative)
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let title = crate::visuals::title(title.as_deref(), &name).map_err(bad)?;
@@ -104,13 +107,13 @@ pub(super) async fn show(
         let row = crate::db::VisualRow {
             id: Uuid::new_v4().to_string(),
             session_id: session.clone(),
-            after: super::native_ui::visual_anchor(&app, &session, &provider),
+            after,
             kind: sniffed.kind.into(),
             mime: sniffed.mime.into(),
             title,
             width: sniffed.width,
             height: sniffed.height,
-            source_path: relative,
+            source_path: in_workspace.then_some(relative),
             bytes: bytes.len() as u64,
             sha256: crate::visuals::sha256_hex(&bytes),
             created_at: now_millis() as i64,
@@ -128,6 +131,8 @@ pub(super) async fn show(
             Ok(Ok(())) => Ok(row),
             refused => {
                 let _ = std::fs::remove_file(&copy);
+                // The session's folder too, when this was all it held (its session deleted meanwhile).
+                let _ = copy.parent().map(std::fs::remove_dir);
                 Err(match refused {
                     Ok(Err(why)) => (StatusCode::CONFLICT, why),
                     Err(error) => failed(&error),
@@ -218,28 +223,25 @@ mod tests {
         std::fs::write(other.join("secret.png"), PNG).unwrap();
         let name = |path: &Path| path.to_string_lossy().into_owned();
 
-        let (real, relative) = source(
-            &workspace,
-            Some(&notes),
-            &name(&workspace.join("out/chart.png")),
-        )
-        .unwrap();
         assert_eq!(
-            (real, relative.as_deref()),
-            (workspace.join("out/chart.png"), Some("out/chart.png"))
+            source(
+                &workspace,
+                Some(&notes),
+                &name(&workspace.join("out/chart.png")),
+            )
+            .unwrap(),
+            (workspace.clone(), "out/chart.png".to_string(), true)
         );
         // Relative to the Workspace, as `perch open` reads one.
         assert_eq!(
-            source(&workspace, None, "out/chart.png")
-                .unwrap()
-                .1
-                .as_deref(),
-            Some("out/chart.png")
+            source(&workspace, None, "out/chart.png").unwrap().1,
+            "out/chart.png"
         );
         // The run's notes folder: kept with no Workspace path.
-        let (real, relative) =
-            source(&workspace, Some(&notes), &name(&notes.join("plot.svg"))).unwrap();
-        assert_eq!((real, relative), (notes.join("plot.svg"), None));
+        assert_eq!(
+            source(&workspace, Some(&notes), &name(&notes.join("plot.svg"))).unwrap(),
+            (notes.clone(), "plot.svg".to_string(), false)
+        );
 
         for bad in [
             name(&other.join("secret.png")),
@@ -279,10 +281,7 @@ mod tests {
             );
         }
         // A link that stays inside resolves to the file it names.
-        assert_eq!(
-            source(&workspace, None, "alias.png").unwrap().0,
-            workspace.join("mine.png")
-        );
+        assert_eq!(source(&workspace, None, "alias.png").unwrap().1, "mine.png");
     }
 
     /// One raw request: status, head and body bytes.
@@ -519,6 +518,17 @@ mod tests {
             .unwrap()
             .unwrap_err()
             .contains("100 visuals"));
+        // A session deleted while a show was on its way keeps nothing.
+        let gone = crate::db::VisualRow {
+            session_id: "gone".into(),
+            ..row(2000, 0)
+        };
+        assert!(core
+            .db
+            .add_visual(&gone)
+            .unwrap()
+            .unwrap_err()
+            .contains("deleted"));
         // A refused show leaves no copy behind.
         let kept = core.db.visuals_root().unwrap().join("beta");
         assert_eq!(std::fs::read_dir(&kept).map_or(0, |dir| dir.count()), 0);

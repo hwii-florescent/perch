@@ -108,6 +108,7 @@ const VALUE_TYPES: &[&str] = &[
     "NativeUiContext",
     "NativeUiRequest",
     "NativeUiRequestOption",
+    "NativeUiVisual",
     "WorkspaceTerminal",
     "CommandEntry",
     "SessionSummary",

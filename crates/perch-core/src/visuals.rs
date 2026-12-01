@@ -23,6 +23,8 @@ pub const MAX_TITLE_CHARS: usize = 120;
 pub const MAX_PER_SESSION: u32 = 100;
 /// Bytes one session keeps.
 pub const MAX_SESSION_BYTES: u64 = 200 * 1024 * 1024;
+/// The most pixels a picture may have (4096 × 4096): what a client decodes at once, at 4 bytes a pixel.
+pub const MAX_PIXELS: u64 = 4096 * 4096;
 
 /// What the bytes are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,23 +38,30 @@ pub struct Sniffed {
 
 /// What `bytes` are, or why they cannot be shown, in words an agent can act on.
 pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
-    let picture = |mime, size: Option<(u32, u32)>| Sniffed {
-        kind: "picture",
-        mime,
-        width: size.map(|s| s.0),
-        height: size.map(|s| s.1),
+    let picture = |mime, size: Option<(u32, u32)>| {
+        if let Some((w, h)) = size.filter(|(w, h)| *w as u64 * *h as u64 > MAX_PIXELS) {
+            return Err(format!(
+                "a {w} × {h} picture is too large; a picture is limited to 16 megapixels (4096 × 4096), so scale it down"
+            ));
+        }
+        Ok(Sniffed {
+            kind: "picture",
+            mime,
+            width: size.map(|s| s.0),
+            height: size.map(|s| s.1),
+        })
     };
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Ok(picture("image/png", png_size(bytes)));
+        return picture("image/png", png_size(bytes));
     }
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Ok(picture("image/jpeg", jpeg_size(bytes)));
+        return picture("image/jpeg", jpeg_size(bytes));
     }
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return Ok(picture("image/gif", gif_size(bytes)));
+        return picture("image/gif", gif_size(bytes));
     }
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Ok(picture("image/webp", webp_size(bytes)));
+        return picture("image/webp", webp_size(bytes));
     }
     let size = svg(bytes)?;
     if bytes.len() as u64 > MAX_SVG_BYTES {
@@ -72,8 +81,8 @@ pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
 const NOT_SHOWN: &str =
     "only PNG, JPEG, GIF, WebP and SVG pictures can be shown; make the chart as one of those";
 
-/// An SVG document's natural size, if its root says one; an error for anything that is not an SVG document or that
-/// names something outside itself.
+/// An SVG document's natural size, if its root says one; an error for anything that is not a whole SVG document or
+/// that names something outside itself.
 fn svg(bytes: &[u8]) -> Result<Option<(u32, u32)>, String> {
     let text = std::str::from_utf8(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes))
         .map_err(|_| NOT_SHOWN.to_string())?;
@@ -101,15 +110,39 @@ fn svg(bytes: &[u8]) -> Result<Option<(u32, u32)>, String> {
     if !root.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') {
         return Err(NOT_SHOWN.into());
     }
-    if let Some(href) = hrefs(text).find(|href| !inert(href)) {
+    // The whole document, as the clients will read it: a truncated or malformed file is refused here rather than
+    // shown as a blank box.
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let document = roxmltree::Document::parse_with_options(text, options).map_err(|error| {
+        format!(
+            "this SVG is not a complete XML document ({error}); write it out in full, then show it"
+        )
+    })?;
+    let svg = document.root_element();
+    if svg.tag_name().namespace() != Some(SVG_NS) {
+        return Err(format!(
+            "an SVG needs xmlns=\"{SVG_NS}\" on its <svg> element to be drawn"
+        ));
+    }
+    let named = document
+        .descendants()
+        .flat_map(|node| node.attributes())
+        .filter(|attribute| attribute.name() == "href")
+        .map(|attribute| attribute.value())
+        .find(|href| !inert(href));
+    if let Some(href) = named {
         let shown: String = href.chars().take(80).collect();
         return Err(format!(
             "an SVG shown in the chat cannot name files ({shown:?}); embed pictures as data: URLs"
         ));
     }
-    let tag = &root[..root.find('>').unwrap_or(root.len())];
-    Ok(svg_size(tag))
+    Ok(svg_size(&svg))
 }
+
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /// Whether an `href` names nothing a client would read: a fragment, inline data, or a web address (neither client
 /// fetches one for a picture).
@@ -120,99 +153,29 @@ fn inert(href: &str) -> bool {
         .any(|prefix| lower.starts_with(prefix))
 }
 
-/// Every `href` and `xlink:href` attribute value in `text`, entities decoded. Text that only looks like one counts
-/// too, which errs toward refusing.
-fn hrefs(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.match_indices("href").filter_map(move |(at, _)| {
-        let before = text[..at].chars().next_back()?;
-        if !(before.is_whitespace() || before == ':') {
-            return None;
-        }
-        let after = text[at + 4..].trim_start().strip_prefix('=')?.trim_start();
-        let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-        let value = &after[1..];
-        Some(decode_entities(
-            &value[..value.find(quote).unwrap_or(value.len())],
-        ))
-    })
-}
-
-/// `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and numeric references, as an XML parser reads them.
-fn decode_entities(value: &str) -> String {
-    let mut out = String::new();
-    let mut rest = value;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at + 1..];
-        let Some(end) = tail.find(';') else {
-            out.push_str(&rest[at..]);
-            return out;
-        };
-        let name = &tail[..end];
-        let decoded = match name {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => name
-                .strip_prefix("#x")
-                .or_else(|| name.strip_prefix("#X"))
-                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                .or_else(|| name.strip_prefix('#').and_then(|dec| dec.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match decoded {
-            Some(c) => out.push(c),
-            None => out.push_str(&rest[at..at + 2 + end]),
-        }
-        rest = &tail[end + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The root tag's `width` and `height` in pixels (plain numbers or `px`), else its `viewBox`'s.
-fn svg_size(tag: &str) -> Option<(u32, u32)> {
-    let attribute = |name: &str| {
-        let mut from = 0;
-        while let Some(at) = tag[from..].find(name).map(|at| at + from) {
-            from = at + name.len();
-            let before = tag[..at].chars().next_back();
-            if !before.is_some_and(char::is_whitespace) {
-                continue;
-            }
-            let Some(after) = tag[from..].trim_start().strip_prefix('=') else {
-                continue;
-            };
-            let after = after.trim_start();
-            let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-            let value = &after[1..];
-            return Some(value[..value.find(quote)?].trim().to_string());
-        }
-        None
-    };
-    let pixels = |value: Option<String>| {
-        let value = value?;
+/// The root's `width` and `height` in pixels (plain numbers or `px`), else its `viewBox`'s.
+fn svg_size(svg: &roxmltree::Node) -> Option<(u32, u32)> {
+    let pixels = |value: &str| {
+        let value = value.trim();
         let number: f64 = value
             .strip_suffix("px")
-            .unwrap_or(&value)
+            .unwrap_or(value)
             .trim()
             .parse()
             .ok()?;
         (number.is_finite() && number >= 1.).then(|| number.round().min(u32::MAX as f64) as u32)
     };
-    if let (Some(w), Some(h)) = (pixels(attribute("width")), pixels(attribute("height"))) {
-        return Some((w, h));
+    let size = |w: Option<&str>, h: Option<&str>| pixels(w?).zip(pixels(h?));
+    if let Some(size) = size(svg.attribute("width"), svg.attribute("height")) {
+        return Some(size);
     }
-    let view: Vec<f64> = attribute("viewBox")?
+    let view: Vec<&str> = svg
+        .attribute("viewBox")?
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|part| !part.is_empty())
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
+        .collect();
     let [_, _, w, h] = view[..] else { return None };
-    pixels(Some(w.to_string())).zip(pixels(Some(h.to_string())))
+    size(Some(w), Some(h))
 }
 
 fn be16(bytes: &[u8], at: usize) -> Option<u32> {
@@ -290,27 +253,25 @@ pub fn title(given: Option<&str>, file_name: &str) -> Result<String, String> {
     Ok(crate::visible_text::visible(&text))
 }
 
-/// The bytes of the regular file at `path` (already resolved: its last part is not followed if it is a link), at most
-/// [`MAX_PICTURE_BYTES`].
-pub fn read_source(path: &Path) -> Result<Vec<u8>, String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let unreadable = || format!("{} cannot be read", path.display());
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|_| unreadable())?;
-    let metadata = file.metadata().map_err(|_| unreadable())?;
-    if !metadata.is_file() {
-        return Err(format!("{} is not a file", path.display()));
-    }
+/// The bytes of the regular file `relative` under `root`, at most [`MAX_PICTURE_BYTES`]. It is opened by walking
+/// down from `root` with no link followed at any step (`FileService`), so a folder swapped for a link after the path
+/// was checked is refused, not read.
+pub fn read_source(root: &Path, relative: &str) -> Result<Vec<u8>, String> {
+    use crate::filesystem::{FileService, FsError};
+    let unreadable = || format!("{relative} cannot be read");
+    let (file, metadata) = FileService::new(root)
+        .and_then(|files| files.open_content(relative))
+        .map_err(|error| match error {
+            FsError::NotRegularFile { .. } => format!("{relative} is not a file"),
+            _ => unreadable(),
+        })?;
     let too_large = || {
         format!(
             "a picture is limited to {} MiB",
             MAX_PICTURE_BYTES / 1024 / 1024
         )
     };
-    if metadata.len() > MAX_PICTURE_BYTES {
+    if metadata.size > MAX_PICTURE_BYTES {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
@@ -365,8 +326,9 @@ pub fn write_copy(root: &Path, session: &str, id: &str, bytes: &[u8]) -> io::Res
 
 /// The copy of visual `id`, if it is still exactly what was shown (`sha256`).
 pub fn read_copy(root: &Path, session: &str, id: &str, sha256: &str) -> Option<Vec<u8>> {
-    let path = session_dir(&session_dir(root, session)?, id)?;
-    let bytes = read_source(&path).ok()?;
+    let dir = session_dir(root, session)?;
+    session_dir(&dir, id)?;
+    let bytes = read_source(&dir, id).ok()?;
     (sha256_hex(&bytes) == sha256).then_some(bytes)
 }
 
@@ -405,7 +367,7 @@ mod tests {
         assert_eq!(sniff(&webp).unwrap().height, Some(50));
 
         let svg = sniff(
-            b"\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- made by hand -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 150\"><script>alert(1)</script><image href=\"http://example.com/x.png\"/><use xlink:href=\"#a\"/><image href=\"data:image/png;base64,AA==\"/></svg>",
+            b"\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- made by hand -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 300 150\"><script>alert(1)</script><image href=\"http://example.com/x.png\"/><use xlink:href=\"#a\"/><image href=\"data:image/png;base64,AA==\"/></svg>",
         )
         .unwrap();
         assert_eq!(
@@ -413,7 +375,7 @@ mod tests {
             ("svg", "image/svg+xml", Some(300), Some(150))
         );
         assert_eq!(
-            sniff(b"<svg width='64px' height=\"32\" viewBox=\"0 0 1 1\"/>")
+            sniff(b"<svg xmlns='http://www.w3.org/2000/svg' width='64px' height=\"32\" viewBox=\"0 0 1 1\"/>")
                 .unwrap()
                 .width,
             Some(64)
@@ -432,24 +394,68 @@ mod tests {
             assert!(error.contains("PNG, JPEG, GIF, WebP and SVG"), "{error}");
         }
         // An SVG that names a file on this computer, however it is written, or brings its own entities.
-        for bytes in [
-            &b"<svg><image href=\"/etc/hosts.png\"/></svg>"[..],
-            b"<svg><image xlink:href = 'file:///Users/me/x.png'/></svg>",
-            b"<svg><image href=\"&#47;Users/me/x.png\"/></svg>",
-            b"<svg><image href=\"secret.png\"/></svg>",
-            b"<!DOCTYPE svg [<!ENTITY a \"/etc\">]><svg/>",
+        let named = |inner: &str| {
+            format!("<svg xmlns='http://www.w3.org/2000/svg' xmlns:x='http://www.w3.org/1999/xlink'>{inner}</svg>")
+        };
+        for inner in [
+            "<image href=\"/etc/hosts.png\"/>",
+            "<image x:href = 'file:///Users/me/x.png'/>",
+            "<image href=\"&#47;Users/me/x.png\"/>",
+            "<g><image href=\"secret.png\"/></g>",
+            "<feImage xmlns:other='urn:x' other:href='/Users/me/x.png'/>",
         ] {
-            assert!(sniff(bytes).is_err(), "{}", String::from_utf8_lossy(bytes));
+            let error = sniff(named(inner).as_bytes()).unwrap_err();
+            assert!(error.contains("cannot name files"), "{inner}: {error}");
+        }
+        assert!(sniff(b"<!DOCTYPE svg [<!ENTITY a \"/etc\">]><svg/>").is_err());
+        // Not a whole SVG document: cut short, malformed, or an svg element in no SVG namespace.
+        for (bytes, words) in [
+            (
+                &b"<svg xmlns='http://www.w3.org/2000/svg'><rect"[..],
+                "not a complete XML document",
+            ),
+            (
+                b"<svg xmlns='http://www.w3.org/2000/svg'>",
+                "not a complete XML document",
+            ),
+            (
+                b"<svg xmlns='http://www.w3.org/2000/svg'><g></svg>",
+                "not a complete XML document",
+            ),
+            (b"<svg viewBox='0 0 1 1'/>", "xmlns"),
+            (b"<svg xmlns='urn:other'/>", "xmlns"),
+        ] {
+            let error = sniff(bytes).unwrap_err();
+            assert!(
+                error.contains(words),
+                "{}: {error}",
+                String::from_utf8_lossy(bytes)
+            );
         }
     }
 
     #[test]
     fn refuses_past_the_size_and_title_caps() {
-        let mut big = b"<svg>".to_vec();
-        big.resize(MAX_SVG_BYTES as usize + 1, b' ');
-        assert!(sniff(&big).unwrap_err().contains("2 MiB"));
-        big.truncate(MAX_SVG_BYTES as usize);
-        assert!(sniff(&big).is_ok());
+        let svg_of = |len: usize| {
+            let (head, tail) = (
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\">".to_vec(),
+                b"</svg>",
+            );
+            let mut svg = head;
+            svg.resize(len - tail.len(), b' ');
+            svg.extend(tail);
+            svg
+        };
+        assert!(sniff(&svg_of(MAX_SVG_BYTES as usize + 1))
+            .unwrap_err()
+            .contains("2 MiB"));
+        assert!(sniff(&svg_of(MAX_SVG_BYTES as usize)).is_ok());
+        // A picture past 16 megapixels, which a client would hold at 4 bytes a pixel.
+        let mut huge = PNG.to_vec();
+        huge[16..24].copy_from_slice(&[0, 0, 0x13, 0x88, 0, 0, 0x13, 0x88]);
+        assert!(sniff(&huge).unwrap_err().contains("5000 × 5000"));
+        huge[16..24].copy_from_slice(&[0, 0, 0x10, 0, 0, 0, 0x10, 0]);
+        assert!(sniff(&huge).is_ok());
 
         let dir = std::env::temp_dir().join(format!("perch-visual-read-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -458,16 +464,25 @@ mod tests {
             .unwrap()
             .set_len(MAX_PICTURE_BYTES + 1)
             .unwrap();
-        assert!(read_source(&file).unwrap_err().contains("10 MiB"));
+        assert!(read_source(&dir, "big.png").unwrap_err().contains("10 MiB"));
         std::fs::File::create(&file)
             .unwrap()
             .set_len(MAX_PICTURE_BYTES)
             .unwrap();
-        assert_eq!(read_source(&file).unwrap().len() as u64, MAX_PICTURE_BYTES);
-        assert!(read_source(&dir).is_err());
-        let link = dir.join("link.png");
-        std::os::unix::fs::symlink(&file, &link).unwrap();
-        assert!(read_source(&link).is_err(), "a link is not followed");
+        assert_eq!(
+            read_source(&dir, "big.png").unwrap().len() as u64,
+            MAX_PICTURE_BYTES
+        );
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        assert!(read_source(&dir, "sub").unwrap_err().contains("not a file"));
+        std::os::unix::fs::symlink(&file, dir.join("link.png")).unwrap();
+        assert!(
+            read_source(&dir, "link.png").is_err(),
+            "a link is not followed"
+        );
+        // Nor a folder on the way that is a link (one swapped in after the path was checked reads nothing).
+        std::os::unix::fs::symlink(&dir, dir.join("sub/away")).unwrap();
+        assert!(read_source(&dir, "sub/away/big.png").is_err());
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(title(None, "chart.png").unwrap(), "chart.png");

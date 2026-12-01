@@ -1,5 +1,6 @@
 //! `chat_visuals`: what agents showed with `perch show` (`crate::visuals`), one row per copy the core keeps under
-//! [`HistoryDb::visuals_root`]. The per-session caps are checked in the same transaction as the insert.
+//! [`HistoryDb::visuals_root`]. The per-session caps, and that the session still exists, are checked in the same
+//! transaction as the insert.
 
 use super::*;
 use crate::protocol::NativeUiVisual;
@@ -115,6 +116,15 @@ impl HistoryDb {
     pub fn add_visual(&self, row: &VisualRow) -> anyhow::Result<Result<(), String>> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
+        // A session deleted while its agent's show was on its way keeps nothing.
+        let live: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
+            params![row.session_id],
+            |r| r.get(0),
+        )?;
+        if !live {
+            return Ok(Err("this session has been deleted".into()));
+        }
         let (count, bytes): (i64, i64) = tx.query_row(
             "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM chat_visuals WHERE session_id = ?1",
             params![row.session_id],
