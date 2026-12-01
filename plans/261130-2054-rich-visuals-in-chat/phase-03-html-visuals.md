@@ -1,5 +1,7 @@
 # Phase 3: HTML visuals (needs the owner's approval)
 
+Status: done, reviewed by Claude code-review skill at high effort after pi hit its usage limit (REQUEST_CHANGES, round 3, findings that held fixed in f3ba5207 and not re-reviewed), 2026-12-01
+
 An agent runs `perch show report.html`. Every client draws a card in the transcript (title, "Page", Open), as
 Claude.ai shows an artifact. Open shows the page beside the chat in a sandbox that may run the page's own scripts
 but reaches no network, no storage, no Perch page and no file. The card keeps a long chat light on every client;
