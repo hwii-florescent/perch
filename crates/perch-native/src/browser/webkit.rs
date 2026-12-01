@@ -16,7 +16,7 @@
 
 use super::shelf::DownloadNews;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, NSObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, Sel};
 use objc2::{
     class, define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message,
 };
@@ -142,8 +142,9 @@ pub struct Watching {
     downloads: Rc<Downloads>,
     /// The page has shown a document of its own (not `about:`).
     shown: Cell<bool>,
-    /// A popup's: the address it was opened at ("" for a blank one its opener fills).
-    opened: Option<String>,
+    /// A popup opened at an address (not a blank one its opener fills): a download before it shows a document is
+    /// the popup sent straight to a file, even one a redirect sent there.
+    sent: bool,
 }
 
 define_class!(
@@ -255,16 +256,12 @@ impl PageWatch {
 
     fn downloaded(&self, download: &AnyObject) {
         let carried = self.ivars();
-        // A popup sent straight to a file: one that has shown nothing, downloading the address it was opened at.
-        let close_if = carried
-            .opened
-            .clone()
-            .filter(|opened| !opened.is_empty() && !carried.shown.get());
+        let close = carried.sent && !carried.shown.get();
         // SAFETY: the WKDownload WebKit passed, main thread.
         unsafe {
             carried
                 .downloads
-                .watch(download, carried.said.name.clone(), close_if)
+                .watch(download, carried.said.name.clone(), close)
         };
     }
 }
@@ -408,7 +405,7 @@ impl Downloads {
     ///
     /// # Safety
     /// `download` is a live WKDownload; main thread.
-    unsafe fn watch(&self, download: &AnyObject, page: Name, close_if: Option<String>) {
+    unsafe fn watch(&self, download: &AnyObject, page: Name, close: bool) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -428,7 +425,7 @@ impl Downloads {
                 inner,
                 id: self.next.get(),
                 page,
-                close: close_if.is_some_and(|opened| opened == source),
+                close,
                 sink: self.sink.clone(),
                 source,
                 path: RefCell::new(None),
@@ -529,7 +526,8 @@ pub struct Watch {
 }
 
 /// Watch page `web`, called `name`, for everyday browsing; a `popup` (the address it was opened at) for its own close
-/// too. Call it once the recorder is in (`capture.rs`), before the first load.
+/// too. The page may open windows only from a click, as in Safari (WebKit's default lets a timer open them). Call it
+/// once the recorder is in (`capture.rs`), before the first load.
 ///
 /// # Safety
 /// `web` is a live WKWebView with wry's delegates set; main thread.
@@ -546,13 +544,22 @@ pub unsafe fn watch(
         sink: sink.clone(),
     };
     unsafe {
+        // The configuration's preferences are the page's own (shared with the copy WebKit hands out), and its popups'.
+        let configuration: Option<Retained<AnyObject>> = msg_send![web, configuration];
+        if let Some(configuration) = configuration {
+            let preferences: Option<Retained<AnyObject>> = msg_send![&*configuration, preferences];
+            if let Some(preferences) = preferences {
+                let _: () =
+                    msg_send![&*preferences, setJavaScriptCanOpenWindowsAutomatically: Bool::NO];
+            }
+        }
         let inner: Option<Retained<AnyObject>> = msg_send![web, navigationDelegate];
         let page = PageWatch::alloc(mtm).set_ivars(Watching {
             inner: inner?,
             said: said(),
             downloads: downloads.clone(),
             shown: Cell::new(false),
-            opened: popup.map(str::to_string),
+            sent: popup.is_some_and(|url| !url.is_empty() && !url.starts_with("about:")),
         });
         let page: Retained<PageWatch> = msg_send![super(page), init];
         let _: () = msg_send![web, setNavigationDelegate: &*page];
