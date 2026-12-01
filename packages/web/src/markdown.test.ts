@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-import { FILE_PREVIEW_MAX_CHARS, renderFilePreview, renderMarkdown } from "./markdown";
+import { FILE_PREVIEW_MAX_CHARS, renderFilePreview, renderMarkdown, splitMarkdown } from "./markdown";
 
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
 
@@ -93,4 +93,30 @@ it("leaves the chat renderer unchanged by the file preview's stricter sanitizer"
   const chat = parse(before);
   expect(chat.querySelector("img")?.getAttribute("src")).toBe("https://example.com/a.png");
   expect(chat.querySelector("b")?.getAttribute("style")).toBe("color:red");
+});
+
+it("a chat reply loads nothing on its own: remote images, media and fetching styles become placeholders or go", () => {
+  const reply = [
+    "![chart](https://example.com/leak?k=secret)",
+    '<img src="data:image/png;base64,AAAA" alt="inline">',
+    '<picture><source srcset="https://example.com/p.webp"><img src="https://example.com/p.png" alt="p"></picture>',
+    '<video src="https://example.com/v.mp4" title="clip"></video>',
+    '<svg><image href="https://example.com/s.png"/><use href="#ok"/></svg>',
+    '<b style="background:url(https://example.com/bg)">b</b> <i style="color:red">i</i>',
+    "<style>@import url(https://example.com/x.css)</style>",
+  ].join("\n\n");
+  const html = splitMarkdown(reply, false).map((s) => (s.kind === "html" ? s.html : "")).join("");
+  const doc = parse(html);
+  const loads = Array.from(doc.querySelectorAll("img, video, audio, source, image, picture, style")).map((e) => e.outerHTML);
+  expect(loads).toEqual(['<img src="data:image/png;base64,AAAA" alt="inline">']);
+  const placeholders = Array.from(doc.querySelectorAll(".md-placeholder")).map((e) => e.textContent);
+  expect(placeholders).toEqual([
+    "[image: chart] https://example.com/leak?k=secret",
+    "[picture] https://example.com/p.webp",
+    "[video: clip] https://example.com/v.mp4",
+    "[image] https://example.com/s.png",
+  ]);
+  expect(doc.querySelector("b")?.hasAttribute("style")).toBe(false);
+  expect(doc.querySelector("i")?.getAttribute("style")).toBe("color:red");
+  expect(html).not.toContain("example.com/bg");
 });

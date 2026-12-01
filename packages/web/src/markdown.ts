@@ -29,9 +29,27 @@ export function renderMarkdown(text: string, streaming: boolean): string {
 
 /** A chat link that is not on the web keeps what it names as `data-href`, inert data the sanitizer leaves as written,
  * never a navigable `href`: DOMPurify would drop a `file:` URL or a `notes:12` there. ChatMarkdown's click decides how it
- * opens (`anchorTarget`). A `data-href` the message wrote itself is dropped. */
+ * opens (`anchorTarget`). A `data-href` the message wrote itself is dropped.
+ * Nothing in a reply loads on its own: an image, medium or frame is a text placeholder, as in the file preview (an inline
+ * raster `data:` image stays), and a style that would fetch (`url(`, `@import`) is dropped. A picture an agent means
+ * to show goes through `perch show`. */
 function inertLocalLinks(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const element of Array.from(doc.body.querySelectorAll(`${FETCHING}, picture, image, feImage, use`))) {
+    if (!element.isConnected) continue;
+    const source = element.querySelector("source[src], source[srcset], img[src]") ?? element;
+    const src = (["src", "href", "xlink:href", "data"].map((name) => element.getAttribute(name)).find((value) => value !== null)
+      ?? source.getAttribute("src") ?? source.getAttribute("srcset")?.trim().split(/\s+/)[0] ?? "").trim();
+    if (element.tagName === "IMG" && !element.hasAttribute("srcset") && PASSIVE_DATA_IMAGE.test(src)) continue;
+    if (element.tagName === "use" && src.startsWith("#")) continue;
+    element.replaceWith(placeholder(doc, element, src));
+  }
+  for (const element of Array.from(doc.querySelectorAll("style, [style]"))) {
+    const css = element.tagName === "STYLE" ? element.textContent ?? "" : element.getAttribute("style") ?? "";
+    if (!/url\s*\(|@import|image-set\s*\(/i.test(css)) continue;
+    if (element.tagName === "STYLE") element.remove();
+    else element.removeAttribute("style");
+  }
   for (const element of Array.from(doc.body.querySelectorAll("[data-href]"))) element.removeAttribute("data-href");
   for (const link of Array.from(doc.body.querySelectorAll("a[href]"))) {
     // An SVG link's `xlink:href` matches `a[href]` but is no `href`.
