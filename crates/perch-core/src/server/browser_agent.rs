@@ -954,6 +954,12 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     }
     let stops = ctx.consent.table.stops(&identity.incarnation);
     consent_for(ctx, identity, Class::Observe, &target.url, None).await?;
+    // A picture or PDF of a page that is not local waits for the person's Allow for that site, once per run: Perch's
+    // script cannot find everything on it that it keeps from the agent (DECISIONS 2026-12-01). Nothing is pictured
+    // before.
+    if matches!(verb, Verb::Shot | Verb::Pdf) {
+        consent_for(ctx, identity, Class::Pictures, &target.url, None).await?;
+    }
     let doc = ctx.registry.seen_doc(&identity.incarnation, &target.page);
     let script = rules::script_for(&request, doc.as_deref());
     let args = json!({
@@ -976,7 +982,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         return Err(consent::Outcome::Stopped.refusal());
     }
     let grants = ctx.consent.table.grants(&identity.incarnation);
-    let mut value = finish(
+    let value = finish(
         ctx.registry,
         identity,
         &grants,
@@ -984,28 +990,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         verb,
         &target,
         &raw,
-    );
-    // A picture of another site's page Perch cannot fully check: the person may allow that site's pictures for this
-    // run (DECISIONS 2026-12-01). The picture taken waits for the answer, and reaches the agent only after an Allow.
-    if let (Err(refusal), Some(url)) = (&value, raw["url"].as_str()) {
-        if refusal.code == "hidden_content" {
-            consent_for(ctx, identity, Class::Pictures, url, None).await?;
-            if ended() {
-                return Err(consent::Outcome::Stopped.refusal());
-            }
-            let grants = ctx.consent.table.grants(&identity.incarnation);
-            value = finish(
-                ctx.registry,
-                identity,
-                &grants,
-                &request,
-                verb,
-                &target,
-                &raw,
-            );
-        }
-    }
-    let value = value?;
+    )?;
     // Told only once every check passed: the person's windows never show a read the core refused.
     activity(ctx, identity, &target.page, verb);
     Ok(value)
@@ -1484,17 +1469,18 @@ fn finish(
                 format!("the {what} would show a frame from another site, which needs the person's consent{narrow}"),
             ));
         }
-        // On another site, an element whose closed shadow root no script can open may hold either: it is pictured only
-        // once the person allowed that site's pictures for this run (`consent::Class::Pictures`, asked by the caller).
-        // A window that did not say is treated as showing one; a local page is pictured as before.
+        // A page that is not local is pictured only once the person allowed that site's pictures for this run
+        // (`consent::Class::Pictures`, asked before it was taken): one that moved to another granted site meanwhile is
+        // not.
         if !rules::is_loopback(url)
-            && raw["closed"].as_u64() != Some(0)
             && !rules::origin(url)
                 .is_some_and(|origin| grants.contains(&consent::Grant::Pictures(origin)))
         {
             return Err(Refusal::new(
-                "hidden_content",
-                format!("the {what} would show part of the page that Perch cannot check for other sites or secret fields (a closed shadow root){narrow}"),
+                "needs_consent",
+                format!(
+                    "the {what} is of a site the person has not allowed pictures of for this run"
+                ),
             ));
         }
         // Nor a card, one-time-code or shown password field as typed: what `snapshot` never reads, a picture must
@@ -2608,77 +2594,71 @@ mod tests {
         );
     }
 
+    /// The next pictures card `heard` is told of, for https://example.com.
+    async fn pictures_card(
+        heard: &mut tokio::sync::broadcast::Receiver<Arc<ServerMessage>>,
+    ) -> String {
+        loop {
+            if let ServerMessage::AgentConsentRequest {
+                request_id,
+                detail,
+                target,
+                ..
+            } = &*tokio::time::timeout(std::time::Duration::from_secs(5), heard.recv())
+                .await
+                .expect("a card for the site")
+                .unwrap()
+            {
+                assert_eq!(target.kind, "pictures");
+                assert_eq!(target.origin.as_deref(), Some("https://example.com"));
+                assert!(
+                    detail.contains("Perch cannot check everything on a site that is not local")
+                );
+                return request_id.clone();
+            }
+        }
+    }
+
     #[tokio::test]
-    async fn on_another_site_a_picture_that_may_show_a_closed_shadow_root_waits_for_the_person() {
+    async fn a_picture_of_a_site_that_is_not_local_waits_for_the_person_once_per_run() {
         let (fx, mut heard, mut sent) = fixture(true);
         fx.consent.add_viewer();
         fx.grant("https://example.com/");
-        fx.grant("https://other.test/");
         let registry = fx.registry.clone();
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
-        let shot = |url: &str, closed: Value| json!({ "png": png, "url": url, "foreign": 0, "secrets": 0, "closed": closed });
-        // A local page, and one with nothing closed, are pictured as before.
-        for (url, closed) in [
-            ("https://example.com/", json!(0)),
-            ("http://localhost:3000/", json!(1)),
-        ] {
-            let asking = fx.run(json!({ "verb": "shot" }));
-            window_answers(&registry, &mut sent, shot(url, closed)).await;
-            assert!(asking.await.unwrap().is_ok(), "{url}");
-        }
-        // Another site's page with a closed shadow root (or a window that did not say): the picture waits on a card
-        // for that site, and reaches the agent only after an Allow.
-        for (closed, allow) in [(json!(1), false), (Value::Null, true)] {
-            let asking = fx.run(json!({ "verb": "shot" }));
-            window_answers(&registry, &mut sent, shot("https://example.com/", closed)).await;
-            let card = loop {
-                if let ServerMessage::AgentConsentRequest {
-                    request_id,
-                    detail,
-                    target,
-                    ..
-                } = &*tokio::time::timeout(std::time::Duration::from_secs(5), heard.recv())
-                    .await
-                    .expect("a card for the site")
-                    .unwrap()
-                {
-                    assert_eq!(target.kind, "pictures");
-                    assert_eq!(target.origin.as_deref(), Some("https://example.com"));
-                    assert!(detail.contains("Perch cannot check everything on it"));
-                    break request_id.clone();
-                }
-            };
-            fx.consent.table.answer(&card, allow, 2);
-            let got = asking.await.unwrap();
-            match allow {
-                true => assert!(got.is_ok()),
-                false => assert_eq!(got.unwrap_err().code, "not_allowed"),
-            }
-        }
-        // A run that ended while its card waited is given nothing, Allow or not.
+        let shot = |url: &str| json!({ "png": png, "url": url, "foreign": 0, "secrets": 0 });
+        // A local page is pictured as before, with no card.
         let asking = fx.run(json!({ "verb": "shot" }));
-        window_answers(&registry, &mut sent, shot("https://other.test/", json!(1))).await;
-        let card = loop {
-            if let ServerMessage::AgentConsentRequest { request_id, .. } =
-                &*tokio::time::timeout(std::time::Duration::from_secs(5), heard.recv())
-                    .await
-                    .expect("a card for the site")
-                    .unwrap()
-            {
-                break request_id.clone();
+        window_answers(&registry, &mut sent, shot("http://localhost:3000/")).await;
+        assert!(asking.await.unwrap().is_ok());
+        // One that moved to another site while it was pictured is not: that site's pictures were never allowed.
+        let asking = fx.run(json!({ "verb": "shot" }));
+        window_answers(&registry, &mut sent, shot("https://example.com/")).await;
+        assert_eq!(asking.await.unwrap().unwrap_err().code, "needs_consent");
+        // On another site nothing is pictured until the person allows that site's pictures.
+        registry.report(
+            "A",
+            &fx.host.out,
+            vec![report(TAB, "w1", "https://example.com/", true, None)],
+        );
+        for allow in [false, true] {
+            let asking = fx.run(json!({ "verb": "shot" }));
+            let card = pictures_card(&mut heard).await;
+            assert!(
+                sent.try_recv().is_err(),
+                "nothing is pictured before the answer"
+            );
+            fx.consent.table.answer(&card, allow, 2);
+            if allow {
+                window_answers(&registry, &mut sent, shot("https://example.com/")).await;
+                assert!(asking.await.unwrap().is_ok());
+            } else {
+                assert_eq!(asking.await.unwrap().unwrap_err().code, "not_allowed");
             }
-        };
-        fx.host
-            .ended
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        fx.consent.table.answer(&card, true, 2);
-        assert_eq!(asking.await.unwrap().unwrap_err().code, "stopped");
-        fx.host
-            .ended
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         // For the rest of the run that site's pictures ask nothing.
         let asking = fx.run(json!({ "verb": "shot" }));
-        window_answers(&registry, &mut sent, shot("https://example.com/", json!(1))).await;
+        window_answers(&registry, &mut sent, shot("https://example.com/")).await;
         assert!(asking.await.unwrap().is_ok());
         while let Ok(message) = heard.try_recv() {
             assert!(
@@ -2686,14 +2666,33 @@ mod tests {
                 "no second card"
             );
         }
+        // A run that ended while its picture was taken is given nothing.
+        let asking = fx.run(json!({ "verb": "shot" }));
+        let (frame, _) = sent.recv().await.unwrap();
+        fx.host
+            .ended
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let frame: Value = serde_json::from_str(&frame).unwrap();
+        registry.answer(
+            "A",
+            frame["requestId"].as_str().unwrap(),
+            Ok(shot("https://example.com/")),
+        );
+        assert_eq!(asking.await.unwrap().unwrap_err().code, "stopped");
+        fx.host
+            .ended
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         // A picture taken across a Stop is given nothing, though the run was granted the site again before it came.
         let asking = fx.run(json!({ "verb": "shot" }));
         let (frame, _) = sent.recv().await.unwrap();
         fx.consent.table.stop(Some("s1"));
         fx.grant("https://example.com/");
         let frame: Value = serde_json::from_str(&frame).unwrap();
-        let answer = shot("https://example.com/", json!(0));
-        registry.answer("A", frame["requestId"].as_str().unwrap(), Ok(answer));
+        registry.answer(
+            "A",
+            frame["requestId"].as_str().unwrap(),
+            Ok(shot("https://example.com/")),
+        );
         assert_eq!(asking.await.unwrap().unwrap_err().code, "stopped");
     }
 

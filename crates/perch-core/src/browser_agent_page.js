@@ -334,8 +334,9 @@
 
   // Frames whose document this page cannot read (another origin, or none at all) that show inside `area`: a
   // picture of them would show another site. Readable frames are searched in turn, whatever their position.
-  // ponytail: a frame or secret field inside a closed shadow root is out of any script's reach and not counted, here
-  // or in `secretFields`; only WebKit's own trees (private API) would see them.
+  // A frame or secret field inside a closed shadow root is out of any script's reach and not counted, here or in
+  // `secretFields`, and no script can tell reliably that a page has one: so every picture or PDF of a page that is not
+  // local waits for the person's Allow for that site (`Class::Pictures`).
   function foreignFrames(doc, area) {
     let count = 0;
     const visit = (root) => {
@@ -374,48 +375,6 @@
         let inner = null;
         try { inner = el.contentDocument; } catch (e) { inner = null; }
         if (inner) count += secretFields(inner, null);
-      }
-    };
-    visit(doc);
-    return count;
-  }
-
-  // Elements that show inside `area` and may hold a closed shadow root, which no script can open, so neither count
-  // above sees inside them: a custom element with no open root, or an element that may host one whose rendered
-  // children all vanished (a closed root that slots none of them). Counted in this document and the frames it reads.
-  // ponytail: a closed root on a built-in element that slots its children, or has none, is not seen; only WebKit's
-  // own trees (private API) would show it.
-  const HOSTS = ["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header",
-    "main", "nav", "p", "section", "span"];
-  function closedShadows(doc, area) {
-    let count = 0;
-    const visit = (root) => {
-      for (const el of root.querySelectorAll("*")) {
-        if (el.shadowRoot) { visit(el.shadowRoot); continue; }
-        const frame = ["iframe", "frame"].includes(el.localName);
-        if (frame) {
-          let inner = null;
-          try { inner = el.contentDocument; } catch (e) { inner = null; }
-          if (inner) count += closedShadows(inner, null);
-          continue;
-        }
-        const custom = el.localName.includes("-");
-        const view = el.ownerDocument.defaultView;
-        const shown = Array.from(el.children).filter((c) => view.getComputedStyle(c).display !== "none");
-        // A `display: contents` child draws no box of its own, but what it holds does.
-        const draws = (c) => {
-          if (c.getClientRects().length > 0) return true;
-          if (view.getComputedStyle(c).display !== "contents") return false;
-          const range = c.ownerDocument.createRange();
-          range.selectNodeContents(c);
-          return range.getClientRects().length > 0;
-        };
-        const emptied = HOSTS.includes(el.localName) && shown.length > 0 && !shown.some(draws);
-        if (!custom && !emptied) continue;
-        const b = el.getBoundingClientRect();
-        if (b.width < 1 || b.height < 1 || view.getComputedStyle(el).visibility !== "visible") continue;
-        if (area && !overlaps(b, area)) continue;
-        count += 1;
       }
     };
     visit(doc);
@@ -680,8 +639,7 @@
   }
   // `whole`: what a PDF of the whole page would show, frames and secret fields anywhere in it.
   if (request.verb === "box" && request.whole === true) {
-    return reply({ ok: true, foreign: foreignFrames(document, null), secrets: secretFields(document, null),
-      closed: closedShadows(document, null) });
+    return reply({ ok: true, foreign: foreignFrames(document, null), secrets: secretFields(document, null) });
   }
   if (request.verb === "box") {
     const viewport = [innerWidth, innerHeight];
@@ -694,7 +652,7 @@
       area = box(found.node);
     }
     return reply({ ok: true, box: area, viewport, foreign: foreignFrames(document, area),
-      secrets: secretFields(document, area), closed: closedShadows(document, area) });
+      secrets: secretFields(document, area) });
   }
   // Design mode (browser notes): the person points at the page's still picture while the page view is hidden, so the
   // page gets no event at all. The window asks which element is at a point (`point`), walks focusable elements with

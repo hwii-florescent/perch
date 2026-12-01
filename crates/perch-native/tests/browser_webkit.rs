@@ -518,10 +518,6 @@ mod probe {
                             "and the typed one-time-code and card fields (one in a frame), not the password's dots",
                             whole["secrets"] == json!(4),
                         );
-                        check(
-                            "and the element that may hold a closed shadow root, not a box drawn through display: contents",
-                            whole["closed"] == json!(1),
-                        );
                         let button = lines1
                             .iter()
                             .find(|l| l.contains("button \"Go\""))
@@ -642,7 +638,7 @@ mod probe {
                         );
                         check(
                             "and the whole page's other-site frame and typed secret fields are counted",
-                            pdf["foreign"] == json!(1) && pdf["secrets"] == json!(4) && pdf["closed"] == json!(1) && pdf["url"] == json!(form),
+                            pdf["foreign"] == json!(1) && pdf["secrets"] == json!(4) && pdf["url"] == json!(form),
                         );
                         // A secret field shown after the first count but before the PDF: counted again, and refused.
                         pages

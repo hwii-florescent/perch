@@ -547,8 +547,8 @@ pub struct BrowserPageReport {
 }
 
 /// What an agent's consent card or grant reaches (capability `agent.consent.v1`): `local_pages` (every loopback page of
-/// the run's workspace), `origin` (one site's pages of the workspace), `pictures` (pictures and PDFs of `origin`'s pages
-/// even where Perch cannot check everything on them), or `upload` (one file of the workspace into a page of `origin`,
+/// the run's workspace), `origin` (one site's pages of the workspace), `pictures` (pictures and PDFs of `origin`'s pages,
+/// which Perch cannot fully check), or `upload` (one file of the workspace into a page of `origin`,
 /// asked every time). Computer use adds its own kinds.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

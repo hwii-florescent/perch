@@ -19,6 +19,10 @@ use tokio::sync::oneshot;
 
 /// The capability of a core that asks the person through `agent.consent.request` and takes the answers.
 pub const CAPABILITY: &str = "agent.consent.v1";
+
+/// The consent socket's file in the core's daemon directory, beside `core.json`: the only way a window shows and
+/// answers cards (`server/agent_consent.rs`, `listen`).
+pub const SOCKET: &str = "consent.sock";
 /// How long a card waits for the person; past it the verb answers `not_answered`.
 pub const CARD_TTL: Duration = Duration::from_secs(120);
 
@@ -31,8 +35,9 @@ pub enum Class {
     Act,
     /// Puts one of the person's files into a page: asked every time.
     Upload,
-    /// Takes a picture or PDF of another site's page with a part Perch's script cannot look inside (a closed shadow
-    /// root), so Perch cannot check everything it shows: asked once per run for that site (DECISIONS 2026-12-01).
+    /// Takes a picture or PDF of a page that is not local: Perch's script cannot find everything on it that it keeps
+    /// from the agent (a frame or secret field in a closed shadow root), so it is asked once per run for that site
+    /// (DECISIONS 2026-12-01).
     Pictures,
 }
 
@@ -94,7 +99,7 @@ pub enum Grant {
     LocalPages,
     /// Every page of one origin (`https://example.com`) in the run's workspace.
     Origin(String),
-    /// Pictures and PDFs of that origin's pages even where Perch cannot check everything on them ([`Class::Pictures`]).
+    /// Pictures and PDFs of that origin's pages, which Perch cannot fully check ([`Class::Pictures`]).
     /// It reaches no page by itself: [`covers`] never counts it.
     Pictures(String),
 }
@@ -159,8 +164,8 @@ pub struct Question<'a> {
 
 /// The rules (plan "Consent model"): a loopback page of the agent's workspace needs one grant per run for all of
 /// them; any other origin is asked once per run, reads and actions alike; an upload asks every time, naming the file
-/// and the origin; a picture or PDF of another site's page that Perch cannot fully check (a closed shadow root) is
-/// asked once per run for that site; typing into a password, card or one-time-code field is allowed only on loopback
+/// and the origin; a picture or PDF of a page that is not local, which Perch cannot fully check, is asked once per run
+/// for that site; typing into a password, card or one-time-code field is allowed only on loopback
 /// pages (test logins on a dev server). Script evaluation, cookies, storage, the clipboard, credentials, headers, `file:` pages and other
 /// workspaces' pages are not verbs at all, so nothing here can grant them.
 pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decision {
@@ -198,7 +203,7 @@ pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decisio
             target: grant.target(),
             title: format!("Let {agent} take pictures of {origin}?"),
             detail: format!(
-                "{agent} in {workspace} wants a picture or PDF of a page of {origin} that has a part Perch cannot look inside, so Perch cannot check everything on it: the picture may show another site or a password or card field. Allowing lets it take pictures and PDFs of that site's pages until this run ends."
+                "{agent} in {workspace} wants a picture or PDF of a page of {origin}. Perch cannot check everything on a site that is not local: a part closed to its script may show another site or a password or card field. Allowing lets it take pictures and PDFs of that site's pages until this run ends."
             ),
             allow: "Allow pictures for this run".into(),
             grant: Some(grant),
@@ -923,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn pictures_of_a_site_perch_cannot_fully_check_are_asked_once_per_run_for_that_site() {
+    fn pictures_of_a_site_that_is_not_local_are_asked_once_per_run_for_that_site() {
         let who = Who {
             agent: "Claude",
             workspace: "perch",
@@ -946,7 +951,9 @@ mod tests {
         };
         assert_eq!(card.target.kind, "pictures");
         assert_eq!(card.target.origin.as_deref(), Some("https://example.com"));
-        assert!(card.detail.contains("Perch cannot check everything on it"));
+        assert!(card
+            .detail
+            .contains("Perch cannot check everything on a site that is not local"));
         assert_eq!(
             card.grant,
             Some(Grant::Pictures("https://example.com".into()))
