@@ -724,13 +724,13 @@ mod tests {
             let svg = format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8"><image href="{href}" width="8" height="8"/><image xlink:href="{href}" width="8" height="8"/></svg>"#
             );
-            let image = renderer.render_single_frame(svg.as_bytes(), 1.0).unwrap();
+            let image = renderer.render_single_frame(svg.as_bytes(), 1.0).ok()?;
             let (w, h) = (
                 image.size(0).width.0 as usize,
                 image.size(0).height.0 as usize,
             );
             let at = (h / 2 * w + w / 2) * 4;
-            image.as_bytes(0).unwrap()[at..at + 4].to_vec()
+            Some(image.as_bytes(0)?[at..at + 4].to_vec())
         };
         // usvg's default resolver reads an absolute path, or a relative one from the working directory.
         let relative = format!("perch-gpui-svg-{}.png", std::process::id());
@@ -741,12 +741,12 @@ mod tests {
         let _ = std::fs::remove_file(&relative);
         assert_eq!(
             read,
-            [[0, 0, 0, 0], [0, 0, 0, 0]],
+            [Some(vec![0, 0, 0, 0]), Some(vec![0, 0, 0, 0])],
             "a local file must not be read"
         );
         assert_eq!(
             drawn,
-            [0, 0, 255, 255],
+            Some(vec![0, 0, 255, 255]),
             "an inline picture draws (BGRA red)"
         );
         // Pictures that would decode to too many pixels are refused by GPUI's renderer as well.

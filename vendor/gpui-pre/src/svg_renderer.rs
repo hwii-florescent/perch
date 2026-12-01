@@ -229,11 +229,11 @@ impl SvgRenderer {
     }
 
     /// PERCH: `bytes` parsed with this renderer's sealed options, refused as `InvalidSize` when its pictures would
-    /// decode to more than [`MAX_SVG_PICTURE_PIXELS`]. Every SVG this renderer is handed is parsed here.
+    /// decode to more than [`MAX_SVG_PICTURE_PIXELS`]. Every SVG this renderer draws is parsed here.
     fn sealed_tree(&self, bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
         let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
         if !svg_pictures_fit(&tree) {
-            log::warn!(
+            log::debug!(
                 "SVG refused: its pictures would decode to more than {MAX_SVG_PICTURE_PIXELS} pixels"
             );
             return Err(usvg::Error::InvalidSize);
@@ -377,11 +377,13 @@ fn picture_pixels(group: &usvg::Group) -> u64 {
                 usvg::ImageKind::PNG(data)
                 | usvg::ImageKind::JPEG(data)
                 | usvg::ImageKind::GIF(data)
-                | usvg::ImageKind::WEBP(data) => image::ImageReader::new(std::io::Cursor::new(&data[..]))
-                    .with_guessed_format()
-                    .ok()
-                    .and_then(|reader| reader.into_dimensions().ok())
-                    .map_or(u64::MAX, |(w, h)| w as u64 * h as u64),
+                | usvg::ImageKind::WEBP(data) => {
+                    image::ImageReader::new(std::io::Cursor::new(&data[..]))
+                        .with_guessed_format()
+                        .ok()
+                        .and_then(|reader| reader.into_dimensions().ok())
+                        .map_or(u64::MAX, |(w, h)| w as u64 * h as u64)
+                }
                 // A nested SVG's own pictures are its subroot's, below.
                 usvg::ImageKind::SVG(_) => 0,
             },
