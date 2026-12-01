@@ -67,11 +67,13 @@ pub fn page_key(command: Option<&str>, in_terminal: Option<&str>) -> Option<Page
     }
 }
 
-/// Find in page while open: what is looked for, and whether WebKit found it (None: not answered yet).
+/// Find in page while open: what is looked for, whether WebKit found it (None: not answered yet), and how many
+/// times Find was asked for (the toolbar's field takes the keyboard each time).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Find {
     query: String,
     found: Option<bool>,
+    asked: u32,
 }
 
 /// A page's everyday state.
@@ -142,12 +144,12 @@ impl Browsers {
         }
     }
 
-    /// Open Find on the page: its field takes the keyboard from the page.
+    /// Open Find on the page, or ask again while it is open: its field takes the keyboard from the page.
     pub fn find_open(&mut self, key: &str) {
         let Some(page) = self.pages.get_mut(key) else {
             return;
         };
-        page.everyday.find.get_or_insert_with(Find::default);
+        page.everyday.find.get_or_insert_with(Find::default).asked += 1;
         if let Some(view) = page.view.as_mut() {
             view.release_focus();
         }
@@ -273,7 +275,7 @@ impl Browsers {
         let workspace = self.workspace_of(key);
         json!({
             "failure": state.and_then(|s| s.failure.clone()),
-            "find": state.and_then(|s| s.find.as_ref()).map(|f| json!({ "query": f.query, "found": f.found })),
+            "find": state.and_then(|s| s.find.as_ref()).map(|f| json!({ "query": f.query, "found": f.found, "asked": f.asked })),
             "zoom": state.map_or(1.0, PageState::zoom),
             "downloads": self.downloads(workspace.as_deref()),
         })
@@ -389,7 +391,7 @@ mod tests {
         );
         assert_eq!(
             b.everyday_props(TAB)["find"],
-            json!({ "query": "abc", "found": null }),
+            json!({ "query": "abc", "found": null, "asked": 1 }),
             "an older answer"
         );
         b.on_event(
@@ -401,9 +403,19 @@ mod tests {
         );
         assert_eq!(
             b.everyday_props(TAB)["find"],
-            json!({ "query": "abc", "found": false })
+            json!({ "query": "abc", "found": false, "asked": 1 })
         );
         assert_eq!(b.toolbar_height(TAB), TOOLBAR + TOOLBAR_ROW);
+        // The page took the keyboard back (a click on it); the Find key again gives it to the field, query kept.
+        b.focus(TAB);
+        shown(&mut b, TAB, 1.0);
+        take(&calls);
+        b.find_open(TAB);
+        assert_eq!(take(&calls), [format!("{TAB} release")]);
+        assert_eq!(
+            b.everyday_props(TAB)["find"],
+            json!({ "query": "abc", "found": false, "asked": 2 })
+        );
         b.find_close(TAB);
         assert_eq!(b.everyday_props(TAB)["find"], Value::Null);
         shown(&mut b, TAB, 1.0);

@@ -311,6 +311,12 @@ it("the desktop page's failed load offers Retry, its own zoom multiplies the app
   const shown = vi.mocked(browserCall).mock.calls.filter(([command]) => command === "show").map(([, args]) => (args as { zoom: number }).zoom);
   expect(shown.at(-1)).toBeCloseTo(1.1);
   expect(q("browser-zoom")!.textContent).toBe("110%");
+  // Swapped out and back (a drawer page), the page keeps its zoom, as its webview does.
+  act(() => root.unmount());
+  root = createRoot(host);
+  await show("https://a.test/");
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(q("browser-zoom")!.textContent).toBe("110%");
 
   await act(async () => browserPageKeys.get("test")!("find"));
   const input = q("browser-find-input") as HTMLInputElement;

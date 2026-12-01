@@ -19,6 +19,9 @@ import { addressRows, type AddressRow } from "../addressSuggestions";
 import { usePerchStore } from "../store";
 import { useZoom } from "../zoom";
 
+/** Each page's own zoom level (`PAGE_ZOOM`), by browser id. */
+const pageZooms = new Map<string, number>();
+
 /** perch's lightweight browser. In the desktop app the page is a native child webview laid
  * over `.host` (`browser.rs`): a real browser, so GitHub and every other site works. Without
  * Tauri (the headless web server) it is a sandboxed iframe, which sites that forbid framing
@@ -66,8 +69,11 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   // Everyday browsing (the desktop app's page): its failed load, Find, its own zoom on top of the app's, and the
   // workspace's downloads (`everyday.rs`).
   const [failure, setFailure] = useState<{ url: string; reason: string } | null>(null);
-  const [find, setFind] = useState<{ query: string; found: boolean | null } | null>(null);
-  const [pageZoom, setPageZoom] = useState<number>(PAGE_ZOOM.normal);
+  // `asked` counts the Find key: pressed again while Find is open, the field takes the keyboard back.
+  const [find, setFind] = useState<{ query: string; found: boolean | null; asked: number } | null>(null);
+  // The page's zoom outlives this view (a drawer page swapped out and back), as its webview does.
+  const [pageZoom, setPageZoom] = useState<number>(() => pageZooms.get(id) ?? PAGE_ZOOM.normal);
+  useEffect(() => { pageZooms.set(id, pageZoom); }, [id, pageZoom]);
   const [downloads, setDownloads] = useState<BrowserDownload[]>([]);
   const level = PAGE_ZOOM.levels[pageZoom] ?? 1;
   const zoom = useZoom() * level;
@@ -77,7 +83,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   useEffect(() => {
     if (!nativeBrowser) return;
     browserPageKeys.set(id, (key) => {
-      if (key === "find") setFind((open) => open ?? { query: "", found: null });
+      if (key === "find") setFind((open) => ({ query: open?.query ?? "", found: open?.found ?? null, asked: (open?.asked ?? 0) + 1 }));
       else setPageZoom((at) => (key === "reset" ? PAGE_ZOOM.normal : Math.min(Math.max(at + (key === "in" ? 1 : -1), 0), PAGE_ZOOM.levels.length - 1)));
     });
     return () => { browserPageKeys.delete(id); };
@@ -250,10 +256,10 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   const choose = (row: AddressRow) => go(row.url);
   const own = !nativeBrowser && parseUrl(url)?.origin === window.location.origin;
   const findIn = (query: string, backwards = false) => {
-    setFind({ query, found: null });
+    setFind((now) => ({ asked: now?.asked ?? 1, query, found: null }));
     if (!query) return;
     void browserCall<boolean>("find", { id, query, backwards }).then((found) => {
-      setFind((now) => (now && now.query === query ? { query, found: found === true } : now));
+      setFind((now) => (now && now.query === query ? { ...now, found: found === true } : now));
     });
   };
   const download = (action: "cancel" | "reveal" | "clear", id = 0) => void browserCall("download", { download: id, action, workspace: notesWorkspace(tabId) });

@@ -401,9 +401,12 @@ impl Downloads {
                 over: Cell::new(false),
             });
             let watch: Retained<DownloadWatch> = msg_send![super(watch), init];
-            // The download holds its delegate weakly: this list keeps it.
+            // The download holds its delegate weakly: this list keeps it, until it has ended and another starts or
+            // the next poll comes (never from inside one of its own calls).
             let _: () = msg_send![download, setDelegate: &*watch];
-            self.flights.borrow_mut().push((download.retain(), watch));
+            let mut flights = self.flights.borrow_mut();
+            flights.retain(|(_, watch)| !watch.ivars().over.get());
+            flights.push((download.retain(), watch));
         }
     }
 

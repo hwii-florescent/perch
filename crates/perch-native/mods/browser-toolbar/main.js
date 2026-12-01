@@ -85,6 +85,7 @@ function Toolbar({ pageKey, native, started, icon, value, rows, picked, design, 
       ? {
           query,
           found: query === find.query ? find.found : null,
+          asked: find.asked,
           onChange: (next) => {
             setQuery(next);
             run("browser.find", { query: next });
@@ -126,7 +127,11 @@ function props(raw) {
         : null,
     find:
       raw.find && typeof raw.find === "object"
-        ? { query: String(raw.find.query ?? ""), found: typeof raw.find.found === "boolean" ? raw.find.found : null }
+        ? {
+            query: String(raw.find.query ?? ""),
+            found: typeof raw.find.found === "boolean" ? raw.find.found : null,
+            asked: Number.isInteger(raw.find.asked) ? raw.find.asked : 0,
+          }
         : null,
     zoom: number(raw.zoom, 1),
     downloads: Array.isArray(raw.downloads)

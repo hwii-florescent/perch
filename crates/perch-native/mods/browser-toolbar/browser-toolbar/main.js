@@ -20,6 +20,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:browser-toolbar` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
+import { useEffect, useRef } from "react";
 import { cn, ghostButton, PageIcon } from "@perch/sdk";
 // No SDK call at a stock source's top level (docs/MOD-SDK.md, "Stock screen sources"): the class is joined when drawn.
 const BTN_LOOK = "grid h-7 w-7 shrink-0 place-items-center focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-fg max-[700px]:size-11";
@@ -43,6 +44,18 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
     const BTN = cn(ghostButton, BTN_LOOK);
     const TEXT = cn(ghostButton, TEXT_BTN);
     const shelf = downloads?.items ?? [];
+    // The Find key again while Find is open: the field takes the keyboard back, its text selected (blurred first, so
+    // the window hears the focus move even when the field kept it).
+    const findField = useRef(null);
+    const asked = find?.asked ?? 0;
+    useEffect(() => {
+        const field = findField.current;
+        if (!field || !asked)
+            return;
+        field.blur?.();
+        field.focus();
+        field.select();
+    }, [asked]);
     return (_jsxs(_Fragment, { children: [_jsxs("div", {
                 className: "browser-toolbar flex h-[43px] shrink-0 items-center gap-1 bg-surface-0 px-[10px] text-subtext-0 max-[700px]:h-12",
                 "data-testid": "browser-toolbar",
@@ -260,6 +273,7 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
                 "data-testid": "browser-find",
                 children: [
                     _jsx("input", {
+                        ref: findField,
                         autoFocus: true,
                         className: "h-6 min-w-0 max-w-[260px] flex-1 rounded-ui bg-[var(--bg)] px-2 text-[11px] text-fg [border:0] [font-family:inherit] outline-none focus:outline focus:outline-1 focus:outline-fg",
                         "aria-label": "Find in page",

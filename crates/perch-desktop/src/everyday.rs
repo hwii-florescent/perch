@@ -41,10 +41,12 @@ pub fn on_download<R: tauri::Runtime>(_: tauri::Webview<R>, event: DownloadEvent
     download_allowed(event)
 }
 
-/// The window for a popup a page opened at `url`, `depth` popups down from a tab's page; None past [`POPUP_DEPTH`] or
-/// when it could not be made (the page then goes there itself).
+/// The window for a popup page `opener` (a webview's label) opened at `url`, `depth` popups down from a tab's page;
+/// its downloads are kept with the opener's workspace. None past [`POPUP_DEPTH`] or when it could not be made (the
+/// opener then goes there itself, if it may).
 pub fn popup(
     app: &AppHandle,
+    opener: &str,
     url: Url,
     features: NewWindowFeatures,
     depth: u8,
@@ -55,23 +57,34 @@ pub fn popup(
         return None;
     }
     let label = format!("popup-{}", MADE.fetch_add(1, Ordering::Relaxed) + 1);
-    let handle = app.clone();
+    let (handle, own) = (app.clone(), label.clone());
     let window = tauri::WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.clone()))
         .window_features(features)
         .title(url.host_str().unwrap_or("Popup"))
         .on_navigation(crate::browser::page_may_open)
         .on_download(on_download)
-        .on_new_window(
-            move |url, features| match popup(&handle, url, features, depth + 1) {
-                Some(window) => NewWindowResponse::Create { window },
-                None => NewWindowResponse::Deny,
-            },
-        )
+        .on_new_window(move |url, features| {
+            if let Some(window) = popup(&handle, &own, url.clone(), features, depth + 1) {
+                return NewWindowResponse::Create { window };
+            }
+            // One too deep: this popup goes there itself, as a tab's page does.
+            if crate::browser::page_may_open(&url) {
+                if let Some(view) = handle.get_webview(&own) {
+                    let _ = view.navigate(url);
+                }
+            }
+            NewWindowResponse::Deny
+        })
         .build()
         .ok()?;
     #[cfg(target_os = "macos")]
     {
         let _ = APP.set(app.clone());
+        if let Some(heard) = heard::heard().as_mut() {
+            if let Some(workspace) = heard.workspaces.get(opener).cloned() {
+                heard.workspaces.insert(label.clone(), workspace);
+            }
+        }
         if let Some(view) = window.get_webview(&label) {
             watch(&view, true);
         }
@@ -195,6 +208,7 @@ pub fn forget(app: &AppHandle, label: &str) {
     {
         if let Some(heard) = heard::heard().as_mut() {
             heard.failures.remove(label);
+            heard.workspaces.remove(label);
         }
         let label = label.to_string();
         let _ = app.run_on_main_thread(move || {

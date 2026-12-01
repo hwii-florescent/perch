@@ -2922,6 +2922,8 @@ declare module "@perch/sdk" {
     find?: {
       query: string;
       found: boolean | null;
+      /** Counts each time Find was asked for: when it changes, the field takes the keyboard and selects its text. */
+      asked?: number;
       onChange(query: string): void;
       onNext(): void;
       onPrevious(): void;

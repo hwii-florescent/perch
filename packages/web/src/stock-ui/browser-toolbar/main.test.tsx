@@ -54,6 +54,17 @@ it("Find walks the matches with Enter and Shift-Enter, closes on Escape, and say
   expect(q("browser-find-status")[0]!.textContent).toBe("");
 });
 
+it("Find asked for again takes the keyboard back to its field, its text selected", () => {
+  const find = { query: "lost", found: null, asked: 1, onChange: vi.fn(), onNext: vi.fn(), onPrevious: vi.fn(), onClose: vi.fn() };
+  draw({ find });
+  const input = q("browser-find-input")[0] as HTMLInputElement;
+  act(() => (q("browser-find-done")[0] as HTMLButtonElement).focus());
+  expect(document.activeElement).not.toBe(input);
+  draw({ find: { ...find, asked: 2 } });
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
+});
+
 it("the page's own zoom shows when it is not 100% and resets", () => {
   const onReset = vi.fn();
   draw({ zoom: { level: 1.25, onReset } });

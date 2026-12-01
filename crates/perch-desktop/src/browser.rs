@@ -377,7 +377,9 @@ pub async fn browser_show(
         // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
         // this tab instead of vanishing, if the tab may go there.
         .on_new_window(move |url, features| {
-            if let Some(window) = crate::everyday::popup(&handle, url.clone(), features, 1) {
+            if let Some(window) =
+                crate::everyday::popup(&handle, &own_label, url.clone(), features, 1)
+            {
                 return NewWindowResponse::Create { window };
             }
             if page_may_open(&url) {
