@@ -1,5 +1,7 @@
 // Spike only: the same bundles and corpus as the QuickJS bench, in Node (V8 with its JIT), for scale.
 // Usage: node bench-node.mjs ../corpus <out dir>
+// A MathJax error picture (merror) is not counted as a success. Drawability is checked only by the
+// QuickJS bench, which links usvg.
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import vm from "node:vm";
 
@@ -30,7 +32,8 @@ for (const [name, inputs] of [["pele", mermaid], ["beautiful-mermaid", mermaid],
       const times = [];
       for (let i = 0; i < 10; i++) { const t = performance.now(); context.spikeRender(src); times.push(performance.now() - t); }
       writeFileSync(`${dir}/${id}.svg`, svg);
-      rows.push({ id, ok: true, median_ms: median(times), svg_bytes: svg.length });
+      const errorPicture = svg.includes('data-mml-node="merror"');
+      rows.push({ id, ok: !errorPicture, error_picture: errorPicture, median_ms: median(times), svg_bytes: svg.length });
     } catch (e) {
       rows.push({ id, ok: false, error: String(e?.message ?? e).slice(0, 160) });
     }

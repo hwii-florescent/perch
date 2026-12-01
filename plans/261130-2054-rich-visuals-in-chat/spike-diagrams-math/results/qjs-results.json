@@ -5,262 +5,290 @@
     "calls": {
       "calls_interrupted_at_task_budget": 0,
       "calls_over_render_budget": 0,
-      "slowest_call_ms": 3.030875
+      "slowest_call_ms": 3.433791
     },
-    "first_call_ms": 1.81875,
+    "first_call_ms": 1.737417,
     "heap_after_load_bytes": 4097040,
     "heap_with_ten_kept_bytes": 4165056,
-    "load_ms": 49.107958,
+    "load_ms": 52.863208,
     "rows": [
       {
+        "drawable": "646 x 1029",
         "error_picture": false,
         "id": "01-flowchart",
-        "max_ms": 1.81875,
-        "median_ms": 1.560959,
+        "max_ms": 1.737417,
+        "median_ms": 1.6283750000000001,
         "ok": true,
         "svg_bytes": 7701
       },
       {
+        "drawable": "679 x 548",
         "error_picture": false,
         "id": "02-sequence",
-        "max_ms": 0.63475,
-        "median_ms": 0.5469579999999999,
+        "max_ms": 0.653,
+        "median_ms": 0.55625,
         "ok": true,
         "svg_bytes": 7057
       },
       {
+        "drawable": "223 x 847",
         "error_picture": false,
         "id": "03-class",
-        "max_ms": 0.84375,
-        "median_ms": 0.718458,
+        "max_ms": 0.978542,
+        "median_ms": 0.877333,
         "ok": true,
         "svg_bytes": 6097
       },
       {
+        "drawable": "410 x 390",
         "error_picture": false,
         "id": "04-state",
-        "max_ms": 1.280083,
-        "median_ms": 1.061458,
+        "max_ms": 1.2673750000000001,
+        "median_ms": 1.175208,
         "ok": true,
         "svg_bytes": 5460
       },
       {
+        "drawable": "195 x 864",
         "error_picture": false,
         "id": "05-er",
-        "max_ms": 0.761333,
-        "median_ms": 0.6857500000000001,
+        "max_ms": 0.871416,
+        "median_ms": 0.773916,
         "ok": true,
         "svg_bytes": 7205
       },
       {
+        "drawable": "800 x 227",
         "error_picture": false,
         "id": "06-gantt",
-        "max_ms": 0.722625,
-        "median_ms": 0.332792,
+        "max_ms": 0.94575,
+        "median_ms": 0.356208,
         "ok": true,
         "svg_bytes": 3670
       },
       {
+        "drawable": "381 x 296",
         "error_picture": false,
         "id": "07-pie",
-        "max_ms": 0.402584,
-        "median_ms": 0.154291,
+        "max_ms": 0.448083,
+        "median_ms": 0.17525000000000002,
         "ok": true,
         "svg_bytes": 2607
       },
       {
+        "drawable": "561 x 204",
         "error_picture": false,
         "id": "08-mindmap",
-        "max_ms": 0.306875,
-        "median_ms": 0.279458,
+        "max_ms": 0.34608300000000003,
+        "median_ms": 0.295333,
         "ok": true,
         "svg_bytes": 5404
       },
       {
+        "drawable": "424 x 260",
         "error_picture": false,
         "id": "09-gitgraph",
-        "max_ms": 0.877,
-        "median_ms": 0.349875,
+        "max_ms": 0.9552919999999999,
+        "median_ms": 0.37591600000000003,
         "ok": true,
         "svg_bytes": 5422
       },
       {
+        "drawable": "1875 x 286",
         "error_picture": false,
         "id": "10-flowchart-large",
-        "max_ms": 3.030875,
-        "median_ms": 3.008625,
+        "max_ms": 3.433791,
+        "median_ms": 3.298167,
         "ok": true,
         "svg_bytes": 9723
       },
       {
+        "drawable": "160 x 64",
         "error_picture": false,
         "id": "hostile-init",
-        "max_ms": 0.47395899999999996,
-        "median_ms": 0.376834,
+        "max_ms": 0.493458,
+        "median_ms": 0.383166,
         "ok": true,
         "svg_bytes": 1524
       },
       {
         "error": "Parse error on line 3:\n    B --> C[<a href='javascript:alert(3)'>link</a>]\n-------------------------------------^\nExpecting 'SQE', 'UNICODE_TEXT', 'TEXT', 'TAGS",
         "id": "hostile-labels",
-        "max_ms": 0.334208,
+        "max_ms": 0.347583,
         "ok": false
       },
       {
+        "drawable": "293 x 540",
         "error_picture": false,
         "id": "hostile-quoted",
-        "max_ms": 0.9381250000000001,
-        "median_ms": 0.839708,
+        "max_ms": 0.947625,
+        "median_ms": 0.906708,
         "ok": true,
         "svg_bytes": 3542
       },
       {
         "error": "Parse error on line 3:\n    style A fill:url(https://example.com/x.svg#p)\n--------------------^\nExpecting 'SEMI', 'NEWLINE', 'EOF', got 'PS'",
         "id": "hostile-style",
-        "max_ms": 0.204292,
+        "max_ms": 0.214,
         "ok": false
       }
     ]
   },
   {
     "bundle": "mathjax",
-    "bundle_bytes": 1662360,
+    "bundle_bytes": 1662369,
     "calls": {
       "calls_interrupted_at_task_budget": 0,
       "calls_over_render_budget": 0,
-      "slowest_call_ms": 23.4935
+      "slowest_call_ms": 23.611917
     },
-    "first_call_ms": 3.335542,
-    "heap_after_load_bytes": 5498672,
-    "heap_with_ten_kept_bytes": 5668208,
-    "load_ms": 52.846625,
+    "first_call_ms": 3.782208,
+    "heap_after_load_bytes": 5515984,
+    "heap_with_ten_kept_bytes": 5685520,
+    "load_ms": 54.68025,
     "rows": [
       {
+        "drawable": "124.59 x 31.745998",
         "error_picture": false,
         "id": "math-01",
-        "max_ms": 3.335542,
-        "median_ms": 3.0652079999999997,
+        "max_ms": 3.836209,
+        "median_ms": 3.782208,
         "ok": true,
         "svg_bytes": 6099
       },
       {
+        "drawable": "158.04599 x 38.394",
         "error_picture": false,
         "id": "math-02",
-        "max_ms": 4.350125,
-        "median_ms": 4.2222919999999995,
+        "max_ms": 5.277958,
+        "median_ms": 5.106959000000001,
         "ok": true,
-        "svg_bytes": 7282
+        "svg_bytes": 7313
       },
       {
+        "drawable": "111.828 x 33.012",
         "error_picture": false,
         "id": "math-03",
-        "max_ms": 3.887458,
-        "median_ms": 3.670791,
+        "max_ms": 4.67575,
+        "median_ms": 4.554042,
         "ok": true,
         "svg_bytes": 7438
       },
       {
+        "drawable": "194.18399 x 35.267998",
         "error_picture": false,
         "id": "math-04",
-        "max_ms": 6.14975,
-        "median_ms": 6.126417,
+        "max_ms": 9.439625,
+        "median_ms": 6.819292,
         "ok": true,
         "svg_bytes": 7378
       },
       {
+        "drawable": "112.116005 x 34.86",
         "error_picture": false,
         "id": "math-05",
-        "max_ms": 6.703083,
-        "median_ms": 4.3765,
+        "max_ms": 5.401791,
+        "median_ms": 5.364667,
         "ok": true,
         "svg_bytes": 6061
       },
       {
+        "drawable": "131.412 x 32.568",
         "error_picture": false,
         "id": "math-06",
-        "max_ms": 4.110833,
-        "median_ms": 3.9713329999999996,
+        "max_ms": 4.463916,
+        "median_ms": 4.226833,
         "ok": true,
         "svg_bytes": 10015
       },
       {
+        "drawable": "169.134 x 30.318",
         "error_picture": false,
         "id": "math-07",
-        "max_ms": 4.580583,
-        "median_ms": 4.559417,
+        "max_ms": 6.598917,
+        "median_ms": 5.1583749999999995,
         "ok": true,
         "svg_bytes": 9057
       },
       {
+        "drawable": "233.47198 x 30.444",
         "error_picture": false,
         "id": "math-08",
-        "max_ms": 7.4599590000000005,
-        "median_ms": 6.059374999999999,
+        "max_ms": 6.776333,
+        "median_ms": 6.625666,
         "ok": true,
         "svg_bytes": 9426
       },
       {
+        "drawable": "191.11801 x 15.39",
         "error_picture": false,
         "id": "math-09",
-        "max_ms": 4.492625,
-        "median_ms": 4.351624999999999,
+        "max_ms": 6.738916000000001,
+        "median_ms": 4.798709,
         "ok": true,
         "svg_bytes": 9337
       },
       {
+        "drawable": "162.39 x 32.85",
         "error_picture": false,
         "id": "math-10",
-        "max_ms": 4.200041,
-        "median_ms": 4.012042,
+        "max_ms": 4.639875,
+        "median_ms": 4.432041,
         "ok": true,
         "svg_bytes": 5780
       },
       {
+        "drawable": "175.95001 x 13.5720005",
         "error_picture": false,
         "id": "hostile-math-01",
-        "max_ms": 4.343,
-        "median_ms": 4.24175,
+        "max_ms": 4.550292,
+        "median_ms": 4.482333,
         "ok": true,
         "svg_bytes": 13727
       },
       {
+        "drawable": "174.492 x 13.5720005",
         "error_picture": false,
         "id": "hostile-math-02",
-        "max_ms": 5.442083,
-        "median_ms": 4.028083,
+        "max_ms": 6.086959,
+        "median_ms": 4.426833,
         "ok": true,
         "svg_bytes": 11709
       },
       {
+        "drawable": "273.31198 x 13.5720005",
         "error_picture": false,
         "id": "hostile-math-03",
-        "max_ms": 4.52375,
-        "median_ms": 4.25675,
+        "max_ms": 4.984667,
+        "median_ms": 4.93575,
         "ok": true,
         "svg_bytes": 17714
       },
       {
+        "drawable": "276.132 x 13.5720005",
         "error_picture": false,
         "id": "hostile-math-04",
-        "max_ms": 5.04675,
-        "median_ms": 4.991041,
+        "max_ms": 6.855542,
+        "median_ms": 5.028042,
         "ok": true,
         "svg_bytes": 20009
       },
       {
+        "drawable": "667.87195 x 12.893999",
         "error_picture": true,
         "id": "hostile-math-05",
-        "max_ms": 23.4935,
-        "median_ms": 23.205791,
+        "max_ms": 23.611917,
+        "median_ms": 23.310542,
         "ok": false,
         "svg_bytes": 770
       },
       {
+        "drawable": "no: too large: 1357466 x 1357466",
         "error_picture": false,
         "id": "hostile-math-06",
-        "max_ms": 0.58475,
-        "median_ms": 0.471666,
-        "ok": true,
+        "max_ms": 1.154875,
+        "median_ms": 1.074083,
+        "ok": false,
         "svg_bytes": 487
       }
     ]

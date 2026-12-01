@@ -20,10 +20,14 @@ const entries = {
     import "mathjax-full/js/ui/safe/SafeHandler.js";
     const adaptor = liteAdaptor();
     RegisterHTMLHandler(adaptor);
-    const tex = new TeX({ packages: ["base", "ams", "newcommand", "noundefined"], maxMacros: 1000, maxBuffer: 5120 });
     const svg = new SVG({ fontCache: "local" });
-    const doc = mathjax.document("", { InputJax: tex, OutputJax: svg });
-    globalThis.spikeRender = (src) => adaptor.innerHTML(doc.convert(src, { display: true }));
+    // A new TeX input for every block, so a \\def or \\newcommand in one reply cannot change how a
+    // later block draws.
+    globalThis.spikeRender = (src) => {
+      const tex = new TeX({ packages: ["base", "ams", "newcommand", "noundefined"], maxMacros: 1000, maxBuffer: 5120 });
+      const doc = mathjax.document("", { InputJax: tex, OutputJax: svg });
+      return adaptor.innerHTML(doc.convert(src, { display: true }));
+    };
   `,
 };
 

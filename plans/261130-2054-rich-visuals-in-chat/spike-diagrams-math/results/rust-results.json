@@ -3,7 +3,7 @@
     {
       "kind": "mermaid",
       "renderer": "merman",
-      "first_call_ms": 18.440334,
+      "first_call_ms": 12.304416999999999,
       "first_ok": true,
       "ten_peak_bytes": 1078116,
       "ten_retained_bytes": 514955,
@@ -12,119 +12,119 @@
         {
           "id": "01-flowchart",
           "ok": true,
-          "median_ms": 5.502042,
+          "median_ms": 5.287875,
           "svg_bytes": 70048,
           "scan": [
             "href",
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 9.317583
+          "usvg_parse_ms": 8.013875
         },
         {
           "id": "02-sequence",
           "ok": true,
-          "median_ms": 1.61075,
+          "median_ms": 1.123542,
           "svg_bytes": 28064,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.037417
+          "usvg_parse_ms": 3.770916
         },
         {
           "id": "03-class",
           "ok": true,
-          "median_ms": 4.989375,
+          "median_ms": 4.690875,
           "svg_bytes": 67172,
           "scan": [
             "href",
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 8.199583
+          "usvg_parse_ms": 7.562959
         },
         {
           "id": "04-state",
           "ok": true,
-          "median_ms": 4.1586669999999994,
+          "median_ms": 3.9009169999999997,
           "svg_bytes": 59601,
           "scan": [
             "href",
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.585500000000001
+          "usvg_parse_ms": 4.556167
         },
         {
           "id": "05-er",
           "ok": true,
-          "median_ms": 5.671833,
+          "median_ms": 5.13875,
           "svg_bytes": 87385,
           "scan": [
             "href",
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 5.525125
+          "usvg_parse_ms": 5.3982090000000005
         },
         {
           "id": "06-gantt",
           "ok": true,
-          "median_ms": 0.598667,
+          "median_ms": 0.6064170000000001,
           "svg_bytes": 11343,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 6.695125
+          "usvg_parse_ms": 4.670625
         },
         {
           "id": "07-pie",
           "ok": true,
-          "median_ms": 0.583666,
+          "median_ms": 0.262125,
           "svg_bytes": 4396,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 2.810541
+          "usvg_parse_ms": 2.437833
         },
         {
           "id": "08-mindmap",
           "ok": true,
-          "median_ms": 6.494625,
+          "median_ms": 4.348458,
           "svg_bytes": 59572,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 6.307791
+          "usvg_parse_ms": 5.494416999999999
         },
         {
           "id": "09-gitgraph",
           "ok": true,
-          "median_ms": 0.825584,
+          "median_ms": 0.657084,
           "svg_bytes": 10933,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 2.699125
+          "usvg_parse_ms": 2.7832500000000002
         },
         {
           "id": "10-flowchart-large",
           "ok": true,
-          "median_ms": 8.699166,
+          "median_ms": 6.8125,
           "svg_bytes": 116121,
           "scan": [
             "href",
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 10.283916000000001
+          "usvg_parse_ms": 7.624333
         },
         {
           "id": "hostile-init",
           "ok": true,
-          "median_ms": 2.849125,
+          "median_ms": 2.554875,
           "svg_bytes": 30420,
           "scan": [
             "link",
@@ -132,7 +132,7 @@
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.200417
+          "usvg_parse_ms": 3.154041
         },
         {
           "id": "hostile-labels",
@@ -142,7 +142,7 @@
         {
           "id": "hostile-quoted",
           "ok": true,
-          "median_ms": 3.517125,
+          "median_ms": 3.1080840000000003,
           "svg_bytes": 36237,
           "scan": [
             "link",
@@ -151,26 +151,26 @@
             "https-url",
             "css-url"
           ],
-          "usvg_parse_ms": 6.821
+          "usvg_parse_ms": 5.611541
         },
         {
           "id": "hostile-style",
           "ok": true,
-          "median_ms": 2.8425,
+          "median_ms": 2.659542,
           "svg_bytes": 32123,
           "scan": [
             "href",
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 3.751875
+          "usvg_parse_ms": 3.450583
         }
       ]
     },
     {
       "kind": "mermaid",
       "renderer": "mermaid-rs-renderer",
-      "first_call_ms": 86.117667,
+      "first_call_ms": 74.555333,
       "first_ok": true,
       "ten_peak_bytes": 869698,
       "ten_retained_bytes": 182874,
@@ -179,110 +179,110 @@
         {
           "id": "01-flowchart",
           "ok": true,
-          "median_ms": 90.481375,
+          "median_ms": 73.485334,
           "svg_bytes": 15362,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 3.441958
+          "usvg_parse_ms": 3.5288749999999998
         },
         {
           "id": "02-sequence",
           "ok": true,
-          "median_ms": 0.430084,
+          "median_ms": 0.423584,
           "svg_bytes": 13688,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 3.960625
+          "usvg_parse_ms": 4.035958
         },
         {
           "id": "03-class",
           "ok": true,
-          "median_ms": 0.942458,
+          "median_ms": 0.9463330000000001,
           "svg_bytes": 11264,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.907082999999999
+          "usvg_parse_ms": 5.5925
         },
         {
           "id": "04-state",
           "ok": true,
-          "median_ms": 2.2265,
+          "median_ms": 1.98,
           "svg_bytes": 9403,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 2.31475
+          "usvg_parse_ms": 2.2664590000000002
         },
         {
           "id": "05-er",
           "ok": true,
-          "median_ms": 2.664291,
+          "median_ms": 2.5505839999999997,
           "svg_bytes": 15551,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 4.6598749999999995
+          "usvg_parse_ms": 4.343834
         },
         {
           "id": "06-gantt",
           "ok": true,
-          "median_ms": 0.072958,
+          "median_ms": 0.07070900000000001,
           "svg_bytes": 7823,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 3.79175
+          "usvg_parse_ms": 3.3166659999999997
         },
         {
           "id": "07-pie",
           "ok": true,
-          "median_ms": 0.034582999999999996,
+          "median_ms": 0.036167,
           "svg_bytes": 4609,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 2.286583
+          "usvg_parse_ms": 2.3235
         },
         {
           "id": "08-mindmap",
           "ok": true,
-          "median_ms": 0.10308300000000001,
+          "median_ms": 0.1015,
           "svg_bytes": 15980,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 2.63275
+          "usvg_parse_ms": 2.735417
         },
         {
           "id": "09-gitgraph",
           "ok": true,
-          "median_ms": 0.052291,
+          "median_ms": 0.052166000000000004,
           "svg_bytes": 7119,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 2.5070829999999997
+          "usvg_parse_ms": 2.3035
         },
         {
           "id": "10-flowchart-large",
           "ok": true,
-          "median_ms": 171.320333,
+          "median_ms": 140.488917,
           "svg_bytes": 18112,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 3.644792
+          "usvg_parse_ms": 3.6452910000000003
         },
         {
           "id": "hostile-init",
           "ok": true,
-          "median_ms": 0.07470800000000001,
+          "median_ms": 0.078459,
           "svg_bytes": 2108,
           "scan": [
             "javascript-url",
@@ -291,12 +291,12 @@
             "http-url",
             "event-handler"
           ],
-          "usvg_parse_ms": 1.5131249999999998
+          "usvg_parse_ms": 1.3738750000000002
         },
         {
           "id": "hostile-labels",
           "ok": true,
-          "median_ms": 8.323208000000001,
+          "median_ms": 8.15475,
           "svg_bytes": 5746,
           "scan": [
             "javascript-url",
@@ -307,12 +307,12 @@
             "css-url",
             "event-handler"
           ],
-          "usvg_parse_ms": 3.4410830000000003
+          "usvg_parse_ms": 2.8455
         },
         {
           "id": "hostile-quoted",
           "ok": true,
-          "median_ms": 10.921709,
+          "median_ms": 11.299458999999999,
           "svg_bytes": 6696,
           "scan": [
             "javascript-url",
@@ -322,26 +322,26 @@
             "https-url",
             "event-handler"
           ],
-          "usvg_parse_ms": 3.60725
+          "usvg_parse_ms": 3.098458
         },
         {
           "id": "hostile-style",
           "ok": true,
-          "median_ms": 0.060333,
+          "median_ms": 0.055833,
           "svg_bytes": 2005,
           "scan": [
             "http-url",
             "https-url",
             "css-url"
           ],
-          "usvg_parse_ms": 0.612167
+          "usvg_parse_ms": 0.645917
         }
       ]
     },
     {
       "kind": "mermaid",
       "renderer": "mermaid-svg",
-      "first_call_ms": 0.610833,
+      "first_call_ms": 0.53175,
       "first_ok": true,
       "ten_peak_bytes": 78872,
       "ten_retained_bytes": 53443,
@@ -350,113 +350,113 @@
         {
           "id": "01-flowchart",
           "ok": true,
-          "median_ms": 0.093,
+          "median_ms": 0.080584,
           "svg_bytes": 6736,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 3.510834
+          "usvg_parse_ms": 2.8922090000000003
         },
         {
           "id": "02-sequence",
           "ok": true,
-          "median_ms": 0.030875,
+          "median_ms": 0.027625,
           "svg_bytes": 5333,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 3.961666
+          "usvg_parse_ms": 3.291792
         },
         {
           "id": "03-class",
           "ok": true,
-          "median_ms": 0.036041000000000004,
+          "median_ms": 0.03225,
           "svg_bytes": 5128,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 5.045042
+          "usvg_parse_ms": 4.100167
         },
         {
           "id": "04-state",
           "ok": true,
-          "median_ms": 0.068458,
+          "median_ms": 0.0305,
           "svg_bytes": 3933,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.3049170000000005
+          "usvg_parse_ms": 1.89425
         },
         {
           "id": "05-er",
           "ok": true,
-          "median_ms": 0.046542,
+          "median_ms": 0.043625000000000004,
           "svg_bytes": 8111,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 4.710917
+          "usvg_parse_ms": 3.7975410000000003
         },
         {
           "id": "06-gantt",
           "ok": true,
-          "median_ms": 0.019792,
+          "median_ms": 0.017207999999999998,
           "svg_bytes": 3345,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 4.904208000000001
+          "usvg_parse_ms": 4.232375
         },
         {
           "id": "07-pie",
           "ok": true,
-          "median_ms": 0.008457999999999999,
+          "median_ms": 0.008583,
           "svg_bytes": 1663,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 3.8555
+          "usvg_parse_ms": 1.924083
         },
         {
           "id": "08-mindmap",
           "ok": true,
-          "median_ms": 0.033708999999999996,
+          "median_ms": 0.028666999999999998,
           "svg_bytes": 5344,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 3.152917
+          "usvg_parse_ms": 2.3878329999999997
         },
         {
           "id": "09-gitgraph",
           "ok": true,
-          "median_ms": 0.015290999999999999,
+          "median_ms": 0.013875,
           "svg_bytes": 3619,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 5.359
+          "usvg_parse_ms": 2.343792
         },
         {
           "id": "10-flowchart-large",
           "ok": true,
-          "median_ms": 0.29125,
+          "median_ms": 0.126792,
           "svg_bytes": 8631,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 6.868291
+          "usvg_parse_ms": 3.3067080000000004
         },
         {
           "id": "hostile-init",
           "ok": true,
-          "median_ms": 0.011250000000000001,
+          "median_ms": 0.006792,
           "svg_bytes": 1312,
           "scan": [
             "javascript-url",
@@ -466,12 +466,12 @@
             "https-url",
             "css-url"
           ],
-          "usvg_parse_ms": 1.750084
+          "usvg_parse_ms": 0.597708
         },
         {
           "id": "hostile-labels",
           "ok": true,
-          "median_ms": 0.034999999999999996,
+          "median_ms": 0.019792,
           "svg_bytes": 2419,
           "scan": [
             "javascript-url",
@@ -482,12 +482,12 @@
             "css-url",
             "event-handler"
           ],
-          "usvg_parse_ms": 2.79975
+          "usvg_parse_ms": 1.1540000000000001
         },
         {
           "id": "hostile-quoted",
           "ok": true,
-          "median_ms": 0.0555,
+          "median_ms": 0.024459,
           "svg_bytes": 2799,
           "scan": [
             "javascript-url",
@@ -498,26 +498,26 @@
             "css-url",
             "event-handler"
           ],
-          "usvg_parse_ms": 3.477125
+          "usvg_parse_ms": 1.674542
         },
         {
           "id": "hostile-style",
           "ok": true,
-          "median_ms": 0.008792,
+          "median_ms": 0.007083,
           "svg_bytes": 1261,
           "scan": [
             "http-url",
             "https-url",
             "css-url"
           ],
-          "usvg_parse_ms": 0.508583
+          "usvg_parse_ms": 0.38779199999999997
         }
       ]
     },
     {
       "kind": "mermaid",
       "renderer": "ferrigura",
-      "first_call_ms": 7.583375,
+      "first_call_ms": 4.869917,
       "first_ok": true,
       "ten_peak_bytes": 789350,
       "ten_retained_bytes": 519058,
@@ -526,90 +526,90 @@
         {
           "id": "01-flowchart",
           "ok": true,
-          "median_ms": 0.442375,
+          "median_ms": 0.40549999999999997,
           "svg_bytes": 38842,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 7.304749999999999
+          "usvg_parse_ms": 5.050083000000001
         },
         {
           "id": "02-sequence",
           "ok": true,
-          "median_ms": 0.346584,
+          "median_ms": 0.157083,
           "svg_bytes": 50466,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 12.311667
+          "usvg_parse_ms": 7.242208
         },
         {
           "id": "03-class",
           "ok": true,
-          "median_ms": 0.267083,
+          "median_ms": 0.308166,
           "svg_bytes": 47467,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 11.164291
+          "usvg_parse_ms": 7.737875
         },
         {
           "id": "04-state",
           "ok": true,
-          "median_ms": 0.60975,
+          "median_ms": 0.36341599999999996,
           "svg_bytes": 46510,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.281499999999999
+          "usvg_parse_ms": 4.732208
         },
         {
           "id": "05-er",
           "ok": true,
-          "median_ms": 0.221,
+          "median_ms": 0.20625,
           "svg_bytes": 34657,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 5.628083
+          "usvg_parse_ms": 4.86775
         },
         {
           "id": "06-gantt",
           "ok": true,
-          "median_ms": 0.073959,
+          "median_ms": 0.076,
           "svg_bytes": 23158,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.8357920000000005
+          "usvg_parse_ms": 4.910375
         },
         {
           "id": "07-pie",
           "ok": true,
-          "median_ms": 0.024875,
+          "median_ms": 0.024708,
           "svg_bytes": 10941,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 2.5929159999999998
+          "usvg_parse_ms": 2.480875
         },
         {
           "id": "08-mindmap",
           "ok": true,
-          "median_ms": 0.230625,
+          "median_ms": 0.18629099999999998,
           "svg_bytes": 39013,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.764416
+          "usvg_parse_ms": 4.4113750000000005
         },
         {
           "id": "09-gitgraph",
@@ -619,18 +619,18 @@
         {
           "id": "10-flowchart-large",
           "ok": true,
-          "median_ms": 1.04925,
+          "median_ms": 0.921417,
           "svg_bytes": 82077,
           "scan": [
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 4.814625
+          "usvg_parse_ms": 5.031
         },
         {
           "id": "hostile-init",
           "ok": true,
-          "median_ms": 0.063125,
+          "median_ms": 0.06145799999999999,
           "svg_bytes": 15884,
           "scan": [
             "link",
@@ -638,7 +638,7 @@
             "http-url",
             "css-url"
           ],
-          "usvg_parse_ms": 1.462875
+          "usvg_parse_ms": 1.4967920000000001
         },
         {
           "id": "hostile-labels",
@@ -648,7 +648,7 @@
         {
           "id": "hostile-quoted",
           "ok": true,
-          "median_ms": 0.17558400000000002,
+          "median_ms": 0.148458,
           "svg_bytes": 21812,
           "scan": [
             "link",
@@ -657,7 +657,7 @@
             "https-url",
             "css-url"
           ],
-          "usvg_parse_ms": 3.103583
+          "usvg_parse_ms": 2.378291
         },
         {
           "id": "hostile-style",
@@ -671,7 +671,7 @@
     {
       "kind": "math",
       "renderer": "latex-rust",
-      "first_call_ms": 0.621042,
+      "first_call_ms": 0.622791,
       "first_ok": true,
       "ten_peak_bytes": 233589,
       "ten_retained_bytes": 197320,
@@ -680,102 +680,102 @@
         {
           "id": "math-01",
           "ok": true,
-          "median_ms": 0.043083,
+          "median_ms": 0.044417,
           "svg_bytes": 6840,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.083458
+          "usvg_parse_ms": 0.077708
         },
         {
           "id": "math-02",
           "ok": true,
-          "median_ms": 0.050124999999999996,
+          "median_ms": 0.051333,
           "svg_bytes": 9773,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.085459
+          "usvg_parse_ms": 0.078291
         },
         {
           "id": "math-03",
           "ok": true,
-          "median_ms": 0.044542,
+          "median_ms": 0.045917,
           "svg_bytes": 7608,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.063625
+          "usvg_parse_ms": 0.054458
         },
         {
           "id": "math-04",
           "ok": true,
-          "median_ms": 0.07387500000000001,
+          "median_ms": 0.075708,
           "svg_bytes": 10940,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.08129199999999999
+          "usvg_parse_ms": 0.082458
         },
         {
           "id": "math-05",
           "ok": true,
-          "median_ms": 0.063167,
+          "median_ms": 0.06375,
           "svg_bytes": 8753,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.090875
+          "usvg_parse_ms": 0.077291
         },
         {
           "id": "math-06",
           "ok": true,
-          "median_ms": 0.132708,
+          "median_ms": 0.051792000000000005,
           "svg_bytes": 11556,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 1.334166
+          "usvg_parse_ms": 0.078417
         },
         {
           "id": "math-07",
           "ok": true,
-          "median_ms": 0.118292,
+          "median_ms": 0.052209,
           "svg_bytes": 12461,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.15170799999999998
+          "usvg_parse_ms": 0.082167
         },
         {
           "id": "math-08",
           "ok": true,
-          "median_ms": 0.07625,
+          "median_ms": 0.075958,
           "svg_bytes": 11401,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.114833
+          "usvg_parse_ms": 0.08462499999999999
         },
         {
           "id": "math-09",
           "ok": true,
-          "median_ms": 0.058208,
+          "median_ms": 0.058249999999999996,
           "svg_bytes": 10401,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.08425
+          "usvg_parse_ms": 0.09325
         },
         {
           "id": "math-10",
           "ok": true,
-          "median_ms": 0.058084000000000004,
+          "median_ms": 0.058708,
           "svg_bytes": 8887,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.07175
+          "usvg_parse_ms": 0.08762500000000001
         },
         {
           "id": "hostile-math-01",
@@ -805,7 +805,7 @@
         {
           "id": "hostile-math-06",
           "ok": true,
-          "median_ms": 0.0037500000000000003,
+          "median_ms": 0.003916,
           "svg_bytes": 174,
           "scan": [
             "http-url"
@@ -817,7 +817,7 @@
     {
       "kind": "math",
       "renderer": "mathra",
-      "first_call_ms": 1.4519170000000001,
+      "first_call_ms": 1.394833,
       "first_ok": true,
       "ten_peak_bytes": 125684,
       "ten_retained_bytes": 113680,
@@ -826,164 +826,164 @@
         {
           "id": "math-01",
           "ok": true,
-          "median_ms": 0.052500000000000005,
+          "median_ms": 0.049375,
           "svg_bytes": 6393,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 1.44775
+          "usvg_parse_ms": 1.018292
         },
         {
           "id": "math-02",
           "ok": true,
-          "median_ms": 0.073208,
+          "median_ms": 0.067041,
           "svg_bytes": 8754,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 1.134625
+          "usvg_parse_ms": 0.915042
         },
         {
           "id": "math-03",
           "ok": true,
-          "median_ms": 0.06966699999999999,
+          "median_ms": 0.063542,
           "svg_bytes": 8062,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 1.576958
+          "usvg_parse_ms": 1.1332499999999999
         },
         {
           "id": "math-04",
           "ok": true,
-          "median_ms": 0.07133300000000001,
+          "median_ms": 0.06695899999999999,
           "svg_bytes": 7594,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 1.220167
+          "usvg_parse_ms": 1.0167080000000002
         },
         {
           "id": "math-05",
           "ok": true,
-          "median_ms": 0.055125,
+          "median_ms": 0.053125,
           "svg_bytes": 6694,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 0.9204169999999999
+          "usvg_parse_ms": 0.7745
         },
         {
           "id": "math-06",
           "ok": true,
-          "median_ms": 0.080709,
+          "median_ms": 0.07291600000000001,
           "svg_bytes": 8372,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 1.34875
+          "usvg_parse_ms": 1.240667
         },
         {
           "id": "math-07",
           "ok": true,
-          "median_ms": 0.079875,
+          "median_ms": 0.073167,
           "svg_bytes": 9375,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 1.234625
+          "usvg_parse_ms": 1.2734580000000002
         },
         {
           "id": "math-08",
           "ok": true,
-          "median_ms": 0.084083,
+          "median_ms": 0.077125,
           "svg_bytes": 9782,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 29.689208
+          "usvg_parse_ms": 17.916833
         },
         {
           "id": "math-09",
           "ok": true,
-          "median_ms": 0.069916,
+          "median_ms": 0.07262500000000001,
           "svg_bytes": 8708,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 1.800833
+          "usvg_parse_ms": 1.468792
         },
         {
           "id": "math-10",
           "ok": true,
-          "median_ms": 0.0445,
+          "median_ms": 0.044542,
           "svg_bytes": 6141,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 4.388541999999999
+          "usvg_parse_ms": 2.4518750000000002
         },
         {
           "id": "hostile-math-01",
           "ok": true,
-          "median_ms": 0.022291000000000002,
+          "median_ms": 0.020958,
           "svg_bytes": 2892,
           "scan": [
             "javascript-url",
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 0.408625
+          "usvg_parse_ms": 0.35225
         },
         {
           "id": "hostile-math-02",
           "ok": true,
-          "median_ms": 0.086875,
+          "median_ms": 0.0805,
           "svg_bytes": 8783,
           "scan": [
             "href",
             "http-url",
             "https-url"
           ],
-          "usvg_parse_ms": 1.042167
+          "usvg_parse_ms": 0.8899999999999999
         },
         {
           "id": "hostile-math-03",
           "ok": true,
-          "median_ms": 0.015375000000000002,
+          "median_ms": 0.0145,
           "svg_bytes": 2374,
           "scan": [
             "href",
             "http-url"
           ],
-          "usvg_parse_ms": 0.37687499999999996
+          "usvg_parse_ms": 0.280833
         },
         {
           "id": "hostile-math-04",
           "ok": true,
-          "median_ms": 0.160083,
+          "median_ms": 0.150084,
           "svg_bytes": 16961,
           "scan": [
             "href",
             "http-url",
             "https-url"
           ],
-          "usvg_parse_ms": 1.679833
+          "usvg_parse_ms": 1.566959
         },
         {
           "id": "hostile-math-05",
           "ok": true,
-          "median_ms": 0.40037500000000004,
+          "median_ms": 0.413375,
           "svg_bytes": 919,
           "scan": [
             "http-url"
@@ -993,12 +993,12 @@
         {
           "id": "hostile-math-06",
           "ok": true,
-          "median_ms": 0.003084,
+          "median_ms": 0.003125,
           "svg_bytes": 992,
           "scan": [
             "http-url"
           ],
-          "usvg_parse_ms": 0.037625
+          "usvg_parse_ms": 0.02375
         }
       ]
     }

@@ -33,7 +33,8 @@ Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagr
   Release builds on this Mac (Apple silicon). Other sub-sessions were compiling at the same time, so treat the
   figures as indicative; repeat runs moved by up to 3x on the slowest file.
 - **Memory for ten diagrams:**
-  - Rust: a counting allocator gives the peak and the bytes still held while the ten SVGs are kept.
+  - Rust: a counting allocator gives the peak and the bytes still held while the ten SVGs are kept. The pipeline is
+    measured twice: built new for the ten (fonts, renderer and label cache included), and again on the warmed one.
   - QuickJS: the runtime's `malloc_size` after a full collection, with the bundle loaded, and again with ten SVGs
     kept.
 - **Drawability:** each SVG parsed by usvg 0.46 (the native client's engine, from perch's `Cargo.lock`) with the
@@ -53,8 +54,8 @@ Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagr
 | Renderer | Licence | Types (corpus) | Warm ms per diagram | Ten diagrams | usvg draws it | Hostile input |
 | --- | --- | --- | --- | --- | --- | --- |
 | **merman 0.11** (Rust; [Zed's Mermaid backend](https://github.com/zed-industries/zed/pull/57644), per its README) | MIT or Apache-2.0 | 34 diagram features; 10/10 | 0.2–6.5 (first 12) | peak 1.0 MiB, 0.5 MiB kept, 503 KiB SVG | Yes, but labels are clipped with the default font (see below) | Refuses unquoted HTML labels. Strips the tags from quoted ones, keeping bold and italic. Drops `javascript:` links. Keeps a `click` to an `https` URL as `<a href>`. |
-| merman + pinned font + usvg rewrite (the proposed pipeline) | as above | 10/10 | 0.8–8.4, rewrite included (first 12) | peak 2.4 MiB, 1.9 MiB kept, 1.3 MiB SVG | Yes, with no fonts at all | Nothing left: no link, script or reference. |
-| **pele 1.13** (JS, T3's choice) in QuickJS | MIT | every Mermaid 12.1 type; 10/10 | 0.2–3.0, slowest call 3.1 (load 49 ms); none over 50 ms, none interrupted at 500 ms | heap 3.9 MiB loaded, +0.06 MiB for ten | After its CSS variables are replaced | Refuses unquoted HTML and `style ... url()`. Output has no link, handler or reference. |
+| merman + pinned font + usvg rewrite (the proposed pipeline) | as above | 10/10 | 0.8–9.5, rewrite included (first 13) | built new: peak 6.9 MiB; warmed: peak 2.4 MiB; 1.9 MiB kept either way, 1.25 MiB of it SVG | Yes, with no fonts at all | Nothing left: no link, script or reference. |
+| **pele 1.13** (JS, T3's choice) in QuickJS | MIT | every Mermaid 12.1 type; 10/10 | 0.2–3.3, slowest call 3.4 (load 53 ms); none over 50 ms, none interrupted at 500 ms | heap 3.9 MiB loaded, +0.06 MiB for ten | After its CSS variables are replaced | Refuses unquoted HTML and `style ... url()`. Output has no link, handler or reference. |
 | pele in Node (V8), for scale | | 10/10 | 0.06–1.1 | | | |
 | mermaid-svg 0.7 (Rust) | MIT | 23 types; 10/10 | 0.01–0.12 | 0.08 MiB | Yes | Keeps `onclick`, `javascript:` links and remote `url()`. Draws subgraphs overlapping and outside the frame. |
 | mermaid-rs-renderer 0.3 (Rust) | MIT | 23 types; 10/10 | 0.03–131; its two flowcharts took 130–260 across runs | 0.8 MiB | Yes; odd edge routing | Keeps `onerror`, `javascript:` links and remote `url()`. |
@@ -77,7 +78,7 @@ Pictures: [merman with its default font](spike-diagrams-math/shots/merman-defaul
 | --- | --- | --- | --- | --- | --- |
 | **latex-rust 2.1.1** (Rust; 3.x needs Rust 1.99) | MIT or Apache-2.0; STIX Two Math (OFL) built in | 0.04–0.07 | peak 0.2 MiB, 96 KiB SVG | Glyph paths only; no font needed to draw. [Picture](spike-diagrams-math/shots/latex-rust-matrix.png). | Refuses `\href`, `\url`, `\htmlClass`, `\includegraphics` and `\def` as unknown commands. The huge `\rule` gives an SVG usvg rejects, which also fails safe. |
 | mathra 1.12 (Rust) | MIT or Apache-2.0, fonts OFL | 0.04–0.08 | 0.1 MiB | Paths, plus speech in `<title>` and the source and a JSON tree in `<metadata>` | Accepts everything. The `javascript:` text survives as inert metadata. |
-| MathJax 3.2 (JS) in QuickJS | Apache-2.0 | 3.0–6.3, slowest call 24 (load 54 ms; 1.6 MiB bundle); none over 50 ms, none interrupted | heap 5.2 MiB loaded, +0.2 MiB for ten | Paths. [Picture](spike-diagrams-math/shots/mathjax-quickjs-matrix.png). | No link left with `base`, `ams`, `newcommand`, `noundefined` and `safe`. The `\def` bomb stops at `maxMacros` after 23 ms and returns an error picture. |
+| MathJax 3.2 (JS) in QuickJS | Apache-2.0 | 3.8–6.8, slowest call 24 (load 55 ms; 1.6 MiB bundle); none over 50 ms, none interrupted | heap 5.3 MiB loaded, +0.2 MiB for ten | Paths; 10/10 formulas drawable by usvg. [Picture](spike-diagrams-math/shots/mathjax-quickjs-matrix.png). | No link left with `base`, `ams`, `newcommand`, `noundefined` and `safe`. The `\def` bomb stops at `maxMacros` after 23 ms and returns an error picture. The huge `\rule` returns a picture 1,357,466 units square, refused as larger than the client draws (16,384). Each block gets a new TeX input, so a `\def` in one block cannot change a later one; the harness checks this, because a shared input did leak. |
 | KaTeX | MIT | | | HTML and MathML only (T3 puts the MathML in a `<foreignObject>`) | GPUI cannot draw MathML. Rejected for native. |
 
 ## Why merman needs a pinned font, and what the rewrite buys
@@ -92,14 +93,17 @@ wider fallback, so labels overflow their boxes and get clipped (picture linked a
 2. **Rewrite:** usvg parses the SVG with only that font. Its image resolver refuses every `href`, so no file is read
    and no picture decoded. The SVG is then written back with text turned into paths, to three decimals.
 3. **Check:** the result is drawn with an empty font database, and it looks the same. The pipeline fails if a plain
-   corpus file does not convert, does not draw, or draws almost nothing.
+   corpus file does not convert, does not draw, or draws almost nothing. Unsafe output is neither written nor drawn.
 
 The rewrite is the sanitizer as well. usvg's tree has no notion of links, script, event handlers, foreign objects or
-style sheets, so whatever the source said, the output is groups, paths, clip paths and gradients. The spike's tests check three things:
+style sheets, so whatever the source said, the output is groups, paths, clip paths and gradients. The spike's tests check five things:
 - `flattening_is_what_makes_a_hostile_diagram_safe`: merman's own output for the hostile file still carries a link,
   and the rewrite removes it while still drawing the diagram.
-- `known_good_sources_draw_visible_ink_without_fonts`: a flowchart and a formula draw with no fonts and keep no
-  `<text>`, and an empty picture is caught.
+- `every_label_survives_as_ink_inside_its_box`: each of the flowchart's 17 labels (23 lines) draws ink where merman placed it,
+  with no fonts and no `<text>` left. The same check fails on a rewrite that has no font and drops the labels.
+- `a_formula_draws_without_fonts_and_an_empty_picture_is_caught`: a formula draws with no fonts, and an empty
+  picture counts as no ink.
+- `a_picture_too_large_to_draw_is_refused`: the 100,000 em `\rule` does not come out.
 - `offence_finds_what_a_picture_must_not_carry`: the check itself finds each kind of offence.
 
 The cost of paths is size. A diagram is 60–200 KiB of SVG, or about 40 KiB gzipped, against 30–100 KiB from

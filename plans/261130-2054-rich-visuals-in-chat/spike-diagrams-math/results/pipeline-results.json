@@ -1,7 +1,9 @@
 {
   "font": "Helvetica Neue",
-  "setup_ms": 27.196208,
-  "first_call_ms": 19.103917000000003,
+  "setup_ms": 167.991667,
+  "first_call_ms": 13.247750000000002,
+  "ten_diagrams_fresh_pipeline_peak_bytes": 7181822,
+  "ten_diagrams_fresh_pipeline_retained_bytes": 1966400,
   "ten_diagrams_peak_bytes": 2516763,
   "ten_diagrams_retained_bytes": 1966400,
   "ten_diagrams_svg_bytes": 1315591,
@@ -9,77 +11,77 @@
     {
       "id": "01-flowchart",
       "ok": true,
-      "median_ms": 6.891583,
+      "median_ms": 6.653375,
       "svg_bytes": 155366,
       "ink_pixels": 13688
     },
     {
       "id": "02-sequence",
       "ok": true,
-      "median_ms": 7.35125,
+      "median_ms": 3.5692079999999997,
       "svg_bytes": 201471,
       "ink_pixels": 28872
     },
     {
       "id": "03-class",
       "ok": true,
-      "median_ms": 8.218875,
+      "median_ms": 8.031208999999999,
       "svg_bytes": 153010,
       "ink_pixels": 10704
     },
     {
       "id": "04-state",
       "ok": true,
-      "median_ms": 15.239084,
+      "median_ms": 5.1983749999999995,
       "svg_bytes": 91500,
       "ink_pixels": 6748
     },
     {
       "id": "05-er",
       "ok": true,
-      "median_ms": 12.328375000000001,
+      "median_ms": 8.306833,
       "svg_bytes": 172927,
       "ink_pixels": 12604
     },
     {
       "id": "06-gantt",
       "ok": true,
-      "median_ms": 3.643,
+      "median_ms": 2.934958,
       "svg_bytes": 176952,
       "ink_pixels": 9698
     },
     {
       "id": "07-pie",
       "ok": true,
-      "median_ms": 0.929,
+      "median_ms": 0.8111659999999999,
       "svg_bytes": 51938,
       "ink_pixels": 19465
     },
     {
       "id": "08-mindmap",
       "ok": true,
-      "median_ms": 11.230333,
+      "median_ms": 9.536,
       "svg_bytes": 80644,
       "ink_pixels": 50176
     },
     {
       "id": "09-gitgraph",
       "ok": true,
-      "median_ms": 9.290958,
+      "median_ms": 1.98375,
       "svg_bytes": 65253,
       "ink_pixels": 16278
     },
     {
       "id": "10-flowchart-large",
       "ok": true,
-      "median_ms": 8.807250000000002,
+      "median_ms": 8.600209,
       "svg_bytes": 166530,
       "ink_pixels": 15148
     },
     {
       "id": "hostile-init",
       "ok": true,
-      "median_ms": 2.288042,
+      "median_ms": 2.072333,
       "svg_bytes": 3501,
       "ink_pixels": 221
     },
@@ -91,84 +93,84 @@
     {
       "id": "hostile-quoted",
       "ok": true,
-      "median_ms": 2.620416,
+      "median_ms": 2.4364999999999997,
       "svg_bytes": 18039,
       "ink_pixels": 37634
     },
     {
       "id": "hostile-style",
       "ok": true,
-      "median_ms": 1.9059579999999998,
+      "median_ms": 1.9514999999999998,
       "svg_bytes": 7456,
       "ink_pixels": 125593
     },
     {
       "id": "math-01",
       "ok": true,
-      "median_ms": 0.108375,
+      "median_ms": 0.11075,
       "svg_bytes": 5924,
       "ink_pixels": 5650
     },
     {
       "id": "math-02",
       "ok": true,
-      "median_ms": 0.139834,
+      "median_ms": 0.137958,
       "svg_bytes": 8515,
       "ink_pixels": 7460
     },
     {
       "id": "math-03",
       "ok": true,
-      "median_ms": 0.114,
+      "median_ms": 0.11333299999999999,
       "svg_bytes": 6472,
       "ink_pixels": 4662
     },
     {
       "id": "math-04",
       "ok": true,
-      "median_ms": 0.17575,
+      "median_ms": 0.174375,
       "svg_bytes": 9485,
       "ink_pixels": 9622
     },
     {
       "id": "math-05",
       "ok": true,
-      "median_ms": 0.143375,
+      "median_ms": 0.147292,
       "svg_bytes": 7631,
       "ink_pixels": 6615
     },
     {
       "id": "math-06",
       "ok": true,
-      "median_ms": 0.157208,
+      "median_ms": 0.161,
       "svg_bytes": 9728,
       "ink_pixels": 8852
     },
     {
       "id": "math-07",
       "ok": true,
-      "median_ms": 0.16425,
+      "median_ms": 0.16558299999999998,
       "svg_bytes": 10738,
       "ink_pixels": 8065
     },
     {
       "id": "math-08",
       "ok": true,
-      "median_ms": 0.216209,
+      "median_ms": 0.187916,
       "svg_bytes": 9941,
       "ink_pixels": 810
     },
     {
       "id": "math-09",
       "ok": true,
-      "median_ms": 0.14875000000000002,
+      "median_ms": 0.155083,
       "svg_bytes": 8821,
       "ink_pixels": 711
     },
     {
       "id": "math-10",
       "ok": true,
-      "median_ms": 0.140416,
+      "median_ms": 0.133708,
       "svg_bytes": 7860,
       "ink_pixels": 7989
     },

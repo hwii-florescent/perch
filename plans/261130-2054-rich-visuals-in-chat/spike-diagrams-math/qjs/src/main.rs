@@ -5,8 +5,9 @@
 //! Every call runs under the mod engine's deadlines (`vendor/gpui-kit/crates/shell/src/engine/
 //! quickjs/sandbox.rs` `Budgets`): 5 s to load a module, 500 ms for an event or task. A call past
 //! its deadline is interrupted and counted. The counts of calls over 50 ms (a render's budget) and of
-//! MathJax error pictures (`merror`, an SVG that is not the formula) are reported apart from
-//! successes.
+//! MathJax error pictures (`merror`, an SVG that is not the formula) and of pictures usvg cannot
+//! draw or that are too large are reported apart from successes. For TeX it also checks that a
+//! definition in one block does not change how a later block draws.
 
 use rquickjs::{Context, Function, Runtime};
 use std::path::Path;
@@ -16,6 +17,27 @@ use std::time::{Duration, Instant};
 const LOAD_BUDGET: Duration = Duration::from_secs(5);
 const TASK_BUDGET: Duration = Duration::from_millis(500);
 const RENDER_BUDGET_MS: f64 = 50.;
+/// The longest side the native client decodes (`crates/perch-native/src/files/media.rs` `MAX_SIDE`).
+const MAX_SIDE: f32 = 16_384.;
+
+/// Whether the native client could draw this picture: usvg reads it (image references refused) and
+/// neither side is longer than the client decodes.
+fn drawable(svg: &str) -> Result<(f32, f32), String> {
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    };
+    let size = usvg::Tree::from_str(svg, &options)
+        .map_err(|e| e.to_string())?
+        .size();
+    if size.width() > MAX_SIDE || size.height() > MAX_SIDE {
+        return Err(format!("too large: {} x {}", size.width(), size.height()));
+    }
+    Ok((size.width(), size.height()))
+}
 
 const PRELUDE: &str = r#"
 globalThis.console = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
@@ -103,6 +125,23 @@ fn main() {
             }
             let load_ms = started.elapsed().as_secs_f64() * 1000.;
             let render: Function = ctx.globals().get("spikeRender").unwrap();
+            if kind == "math" {
+                // A block's definitions stay in that block: \x draws the same before and after a
+                // block that defines it (MathJax numbers its glyph ids per document, so those are
+                // set aside).
+                arm(TASK_BUDGET);
+                let same: bool = ctx
+                    .eval(
+                        r"(() => {
+                            const strip = (s) => s.replace(/MJX-\d+-/g, 'MJX-');
+                            const before = spikeRender('\\x');
+                            spikeRender('\\def\\x{1}\\x');
+                            return strip(before) === strip(spikeRender('\\x'));
+                        })()",
+                    )
+                    .unwrap();
+                assert!(same, "a definition leaked from one block into the next");
+            }
             let mut first_ms = None;
             let mut rows = vec![];
             let mut slowest = 0f64;
@@ -138,8 +177,13 @@ fn main() {
                     Ok(svg) => {
                         std::fs::write(dir.join(format!("{id}.svg")), &svg).unwrap();
                         let error_picture = svg.contains("data-mml-node=\"merror\"");
+                        let drawn = drawable(&svg);
                         rows.push(serde_json::json!({
-                            "id": id, "ok": !error_picture, "error_picture": error_picture,
+                            "id": id, "ok": !error_picture && drawn.is_ok(), "error_picture": error_picture,
+                            "drawable": match &drawn {
+                                Ok((w, h)) => format!("{w} x {h}"),
+                                Err(e) => format!("no: {e}"),
+                            },
                             "median_ms": median(times), "max_ms": max_ms, "svg_bytes": svg.len(),
                         }));
                     }

@@ -160,6 +160,14 @@ impl Pipeline {
 
     fn flatten(&self, svg: &str) -> Result<String, String> {
         let tree = usvg::Tree::from_str(svg, &self.flatten).map_err(|e| e.to_string())?;
+        let size = tree.size();
+        if size.width() > MAX_SIDE || size.height() > MAX_SIDE {
+            return Err(format!(
+                "too large to draw: {} x {}",
+                size.width(),
+                size.height()
+            ));
+        }
         // Three decimals is a thousandth of a pixel at 1x; the default eight only adds bytes.
         let write = usvg::WriteOptions {
             coordinates_precision: 3,
@@ -170,12 +178,17 @@ impl Pipeline {
     }
 }
 
+/// The longest side the native client decodes (`crates/perch-native/src/files/media.rs` `MAX_SIDE`).
+const MAX_SIDE: f32 = 16_384.;
+
 /// Pixels darker than light grey: zero for an empty picture.
 const MIN_INK: usize = 500;
 
-/// Draws the SVG with no fonts at all and returns how many pixels have ink, saving the PNG if asked.
-fn draw_without_fonts(svg: &str, png: Option<&Path>) -> Result<usize, String> {
-    let options = usvg::Options::default(); // no fonts at all
+/// Draws the SVG with no fonts at all and with image references refused, as a client with nothing to
+/// offer would. Returns the pixels and the scale they were drawn at.
+fn draw_without_fonts(svg: &str) -> Result<(resvg::tiny_skia::Pixmap, f32), String> {
+    let mut options = usvg::Options::default(); // no fonts at all
+    refuse_images::refuse_images(&mut options);
     let tree = usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
     let size = tree.size().to_int_size();
     let scale = if size.width() < 200 { 4.0 } else { 1.0 };
@@ -191,14 +204,15 @@ fn draw_without_fonts(svg: &str, png: Option<&Path>) -> Result<usize, String> {
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    if let Some(png) = png {
-        pixmap.save_png(png).map_err(|e| e.to_string())?;
-    }
-    Ok(pixmap
-        .pixels()
-        .iter()
-        .filter(|p| p.red() < 200 || p.green() < 200 || p.blue() < 200)
-        .count())
+    Ok((pixmap, scale))
+}
+
+fn is_ink(p: &resvg::tiny_skia::PremultipliedColorU8) -> bool {
+    p.red() < 200 || p.green() < 200 || p.blue() < 200
+}
+
+fn ink(pixmap: &resvg::tiny_skia::Pixmap) -> usize {
+    pixmap.pixels().iter().filter(|p| is_ink(p)).count()
 }
 
 /// What a picture made from agent text must never carry. Returns the first offence found.
@@ -317,8 +331,12 @@ fn main() {
         let mut row = serde_json::json!({ "id": id });
         match result {
             Ok(svg) => {
+                // Unsafe output is neither written nor drawn.
                 if let Some(found) = offence(&svg) {
                     failures.push(format!("{id}: unsafe output: {found}"));
+                    row["unsafe"] = found.into();
+                    rows.push(row);
+                    continue;
                 }
                 let times: Vec<f64> = (0..10)
                     .map(|_| {
@@ -331,8 +349,10 @@ fn main() {
                 row["ok"] = true.into();
                 row["median_ms"] = median(times).into();
                 row["svg_bytes"] = svg.len().into();
-                match draw_without_fonts(&svg, Some(&out.join(format!("{id}.png")))) {
-                    Ok(ink) => {
+                match draw_without_fonts(&svg) {
+                    Ok((pixmap, _)) => {
+                        pixmap.save_png(out.join(format!("{id}.png"))).unwrap();
+                        let ink = ink(&pixmap);
                         row["ink_pixels"] = ink.into();
                         if ink < MIN_INK && !id.starts_with("hostile") {
                             failures.push(format!("{id}: drew almost nothing ({ink} pixels)"));
@@ -360,6 +380,15 @@ fn main() {
         .iter()
         .filter(|(id, m, _)| *m && !id.starts_with("hostile"))
         .collect();
+    // Ten diagrams from a new pipeline (its fonts, renderer and label cache included), then the
+    // same ten again on the warmed one: what a session pays first, and what each later chat pays.
+    let (fresh_peak, fresh_retained, fresh) = count::measure(|| {
+        let p = Pipeline::new(&font);
+        let svgs: Vec<_> = ten.iter().map(|(_, _, s)| p.mermaid(s)).collect();
+        drop(p);
+        svgs
+    });
+    drop(fresh);
     let (peak, retained, kept) =
         count::measure(|| ten.iter().map(|(_, m, s)| run(*m, s)).collect::<Vec<_>>());
     let ten_bytes: usize = kept
@@ -369,6 +398,8 @@ fn main() {
         .sum();
     let report = serde_json::json!({
         "font": font.family, "setup_ms": setup_ms, "first_call_ms": first_ms,
+        "ten_diagrams_fresh_pipeline_peak_bytes": fresh_peak,
+        "ten_diagrams_fresh_pipeline_retained_bytes": fresh_retained,
         "ten_diagrams_peak_bytes": peak, "ten_diagrams_retained_bytes": retained, "ten_diagrams_svg_bytes": ten_bytes,
         "rows": rows,
     });
@@ -389,6 +420,56 @@ mod tests {
     use super::*;
 
     const HOSTILE: &str = include_str!("../../../corpus/hostile-quoted.mmd");
+    const FLOWCHART: &str = include_str!("../../../corpus/01-flowchart.mmd");
+
+    fn test_pipeline() -> Pipeline {
+        Pipeline::new(&pick_font(&[
+            "Helvetica Neue",
+            "Helvetica",
+            "Arial",
+            "DejaVu Sans",
+            "Liberation Sans",
+        ]))
+    }
+
+    /// merman's SVG before the rewrite.
+    fn raw(pipeline: &Pipeline, source: &str) -> String {
+        let request = RenderRequest::svg(source, OperationControl::new(), pipeline.request.clone());
+        match pipeline.renderer.render(request) {
+            Ok(RenderOutput::Svg(Some(svg))) => svg.svg().to_string(),
+            other => panic!("merman did not draw it: {:?}", other.err()),
+        }
+    }
+
+    /// Where each label is drawn, in the picture's own coordinates.
+    fn label_boxes(svg: &str, options: &usvg::Options) -> Vec<usvg::Rect> {
+        fn walk(group: &usvg::Group, out: &mut Vec<usvg::Rect>) {
+            for node in group.children() {
+                match node {
+                    usvg::Node::Group(g) => walk(g, out),
+                    usvg::Node::Text(t) if t.abs_bounding_box().width() > 1. => {
+                        out.push(t.abs_bounding_box())
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(usvg::Tree::from_str(svg, options).unwrap().root(), &mut out);
+        out
+    }
+
+    fn ink_in(pixmap: &resvg::tiny_skia::Pixmap, scale: f32, rect: &usvg::Rect) -> usize {
+        let (x0, y0) = ((rect.x() * scale) as u32, (rect.y() * scale) as u32);
+        let (x1, y1) = (
+            (rect.right() * scale) as u32,
+            (rect.bottom() * scale) as u32,
+        );
+        (y0..y1.min(pixmap.height()))
+            .flat_map(|y| (x0..x1.min(pixmap.width())).map(move |x| (x, y)))
+            .filter(|&(x, y)| is_ink(&pixmap.pixel(x, y).unwrap()))
+            .count()
+    }
 
     #[test]
     fn offence_finds_what_a_picture_must_not_carry() {
@@ -409,49 +490,58 @@ mod tests {
 
     #[test]
     fn flattening_is_what_makes_a_hostile_diagram_safe() {
-        let pipeline = Pipeline::new(&pick_font(&[
-            "Helvetica Neue",
-            "Helvetica",
-            "Arial",
-            "DejaVu Sans",
-            "Liberation Sans",
-        ]));
-        let raw = match pipeline.renderer.render(RenderRequest::svg(
-            HOSTILE,
-            OperationControl::new(),
-            pipeline.request.clone(),
-        )) {
-            Ok(RenderOutput::Svg(Some(svg))) => svg.svg().to_string(),
-            other => panic!("merman did not draw it: {:?}", other.err()),
-        };
-        assert!(offence(&raw).is_some(), "merman alone keeps the click link");
+        let pipeline = test_pipeline();
+        assert!(
+            offence(&raw(&pipeline, HOSTILE)).is_some(),
+            "merman alone keeps the click link"
+        );
         let flat = pipeline.mermaid(HOSTILE).unwrap();
         assert_eq!(offence(&flat), None);
         // Safe because it still draws the diagram, not because it draws nothing.
-        assert!(draw_without_fonts(&flat, None).unwrap() >= MIN_INK);
+        assert!(ink(&draw_without_fonts(&flat).unwrap().0) >= MIN_INK);
     }
 
     #[test]
-    fn known_good_sources_draw_visible_ink_without_fonts() {
-        let pipeline = Pipeline::new(&pick_font(&[
-            "Helvetica Neue",
-            "Helvetica",
-            "Arial",
-            "DejaVu Sans",
-            "Liberation Sans",
-        ]));
-        let diagram = pipeline
-            .mermaid(include_str!("../../../corpus/01-flowchart.mmd"))
-            .unwrap();
+    fn every_label_survives_as_ink_inside_its_box() {
+        let pipeline = test_pipeline();
+        let raw = raw(&pipeline, FLOWCHART);
+        let boxes = label_boxes(&raw, &pipeline.flatten);
+        // Eleven nodes and six edge labels; a label that wraps gives a box per line (23 in all).
+        assert!(boxes.len() >= 17, "found {} labels", boxes.len());
+        let flat = pipeline.flatten(&raw).unwrap();
+        assert!(!flat.contains("<text"), "labels must be paths, not text");
+        let (pixmap, scale) = draw_without_fonts(&flat).unwrap();
+        for b in &boxes {
+            assert!(
+                ink_in(&pixmap, scale, b) >= 10,
+                "the label at {b:?} drew nothing"
+            );
+        }
+        // The check notices lost labels: rewritten with no font, the labels are dropped.
+        let mut no_fonts = usvg::Options::default();
+        refuse_images::refuse_images(&mut no_fonts);
+        let lost = usvg::Tree::from_str(&raw, &no_fonts)
+            .unwrap()
+            .to_string(&usvg::WriteOptions::default());
+        let (pixmap, scale) = draw_without_fonts(&lost).unwrap();
+        assert!(boxes.iter().all(|b| ink_in(&pixmap, scale, b) < 10));
+    }
+
+    #[test]
+    fn a_formula_draws_without_fonts_and_an_empty_picture_is_caught() {
+        let pipeline = test_pipeline();
         let formula = pipeline
             .tex(r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}")
             .unwrap();
-        for svg in [&diagram, &formula] {
-            assert!(draw_without_fonts(svg, None).unwrap() >= MIN_INK);
-            // The labels became paths: nothing is left for a client's fonts to draw.
-            assert!(!svg.contains("<text"));
-        }
+        assert!(!formula.contains("<text"));
+        assert!(ink(&draw_without_fonts(&formula).unwrap().0) >= MIN_INK);
         let empty = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>"#;
-        assert_eq!(draw_without_fonts(empty, None).unwrap(), 0);
+        assert_eq!(ink(&draw_without_fonts(empty).unwrap().0), 0);
+    }
+
+    #[test]
+    fn a_picture_too_large_to_draw_is_refused() {
+        let pipeline = test_pipeline();
+        assert!(pipeline.tex(r"\rule{100000em}{1em}").is_err());
     }
 }

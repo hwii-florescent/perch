@@ -13,3 +13,5 @@ publish = false
 [dependencies]
 rquickjs = { package = "quickjs-jit", version = "0.12.11", git = "https://github.com/longbridge/quickjs-jit", rev = "96593cd7a54440ac060a391b8baea7e9a3cf1393", features = ["jit-abi"] }
 serde_json = "1"
+# The native client's SVG engine, to check each picture can be drawn (perch's Cargo.lock).
+usvg = { version = "=0.46.0", default-features = false }

@@ -1,72 +1,83 @@
 {
   "pele": {
-    "load_ms": 13.746583000000001,
-    "first_call_ms": 7.731959,
+    "load_ms": 14.92375,
+    "first_call_ms": 7.593833,
     "rows": [
       {
         "id": "01-flowchart",
         "ok": true,
-        "median_ms": 0.6719580000000036,
+        "error_picture": false,
+        "median_ms": 0.7264999999999944,
         "svg_bytes": 7701
       },
       {
         "id": "02-sequence",
         "ok": true,
-        "median_ms": 0.15158399999999972,
+        "error_picture": false,
+        "median_ms": 0.1565830000000048,
         "svg_bytes": 7057
       },
       {
         "id": "03-class",
         "ok": true,
-        "median_ms": 0.24341700000000088,
+        "error_picture": false,
+        "median_ms": 0.32962500000000006,
         "svg_bytes": 6097
       },
       {
         "id": "04-state",
         "ok": true,
-        "median_ms": 0.4312919999999991,
+        "error_picture": false,
+        "median_ms": 0.47637500000000443,
         "svg_bytes": 5460
       },
       {
         "id": "05-er",
         "ok": true,
-        "median_ms": 0.25141599999999187,
+        "error_picture": false,
+        "median_ms": 0.28341700000000003,
         "svg_bytes": 7205
       },
       {
         "id": "06-gantt",
         "ok": true,
-        "median_ms": 0.17666599999999733,
+        "error_picture": false,
+        "median_ms": 0.14029100000000483,
         "svg_bytes": 3670
       },
       {
         "id": "07-pie",
         "ok": true,
-        "median_ms": 0.057124999999999204,
+        "error_picture": false,
+        "median_ms": 0.06295800000000895,
         "svg_bytes": 2607
       },
       {
         "id": "08-mindmap",
         "ok": true,
-        "median_ms": 0.10695800000000588,
+        "error_picture": false,
+        "median_ms": 0.11074999999999591,
         "svg_bytes": 5404
       },
       {
         "id": "09-gitgraph",
         "ok": true,
-        "median_ms": 0.09999999999999432,
+        "error_picture": false,
+        "median_ms": 0.1028750000000116,
         "svg_bytes": 5422
       },
       {
         "id": "10-flowchart-large",
         "ok": true,
-        "median_ms": 1.068957999999995,
+        "error_picture": false,
+        "median_ms": 1.2378340000000065,
         "svg_bytes": 9723
       },
       {
         "id": "hostile-init",
         "ok": true,
-        "median_ms": 0.07670799999999645,
+        "error_picture": false,
+        "median_ms": 0.10575000000000045,
         "svg_bytes": 1524
       },
       {
@@ -77,7 +88,8 @@
       {
         "id": "hostile-quoted",
         "ok": true,
-        "median_ms": 0.16545899999999847,
+        "error_picture": false,
+        "median_ms": 0.18483399999999506,
         "svg_bytes": 3542
       },
       {
@@ -88,8 +100,8 @@
     ]
   },
   "beautiful-mermaid": {
-    "load_ms": 64.968584,
-    "first_call_ms": 1.3075839999999914,
+    "load_ms": 67.320084,
+    "first_call_ms": 1.4319590000000062,
     "rows": [
       {
         "id": "01-flowchart",
@@ -99,7 +111,8 @@
       {
         "id": "02-sequence",
         "ok": true,
-        "median_ms": 0.08758399999999256,
+        "error_picture": false,
+        "median_ms": 0.08508299999999736,
         "svg_bytes": 8456
       },
       {
@@ -165,103 +178,119 @@
     ]
   },
   "mathjax": {
-    "load_ms": 39.79991699999999,
-    "first_call_ms": 6.763709000000006,
+    "load_ms": 36.81183299999998,
+    "first_call_ms": 9.536958999999996,
     "rows": [
       {
         "id": "math-01",
         "ok": true,
-        "median_ms": 1.3004159999999843,
+        "error_picture": false,
+        "median_ms": 1.726666999999992,
         "svg_bytes": 6099
       },
       {
         "id": "math-02",
         "ok": true,
-        "median_ms": 1.4055000000000177,
+        "error_picture": false,
+        "median_ms": 1.6133749999999623,
         "svg_bytes": 7313
       },
       {
         "id": "math-03",
         "ok": true,
-        "median_ms": 1.240916000000027,
+        "error_picture": false,
+        "median_ms": 1.3502500000000168,
         "svg_bytes": 7438
       },
       {
         "id": "math-04",
         "ok": true,
-        "median_ms": 2.001000000000033,
+        "error_picture": false,
+        "median_ms": 2.172333999999978,
         "svg_bytes": 7378
       },
       {
         "id": "math-05",
         "ok": true,
-        "median_ms": 1.1995830000000183,
+        "error_picture": false,
+        "median_ms": 1.5952090000000112,
         "svg_bytes": 6061
       },
       {
         "id": "math-06",
         "ok": true,
-        "median_ms": 1.0958749999999782,
+        "error_picture": false,
+        "median_ms": 1.4935419999999908,
         "svg_bytes": 10015
       },
       {
         "id": "math-07",
         "ok": true,
-        "median_ms": 1.236500000000035,
+        "error_picture": false,
+        "median_ms": 1.6390419999999608,
         "svg_bytes": 9057
       },
       {
         "id": "math-08",
         "ok": true,
-        "median_ms": 1.44745800000004,
+        "error_picture": false,
+        "median_ms": 1.8070419999999672,
         "svg_bytes": 9426
       },
       {
         "id": "math-09",
         "ok": true,
-        "median_ms": 1.1848749999999768,
+        "error_picture": false,
+        "median_ms": 1.1967089999999985,
         "svg_bytes": 9337
       },
       {
         "id": "math-10",
         "ok": true,
-        "median_ms": 1.1581670000000486,
+        "error_picture": false,
+        "median_ms": 1.08808300000004,
         "svg_bytes": 5808
       },
       {
         "id": "hostile-math-01",
         "ok": true,
-        "median_ms": 0.8327079999999683,
+        "error_picture": false,
+        "median_ms": 1.0559999999999832,
         "svg_bytes": 13777
       },
       {
         "id": "hostile-math-02",
         "ok": true,
-        "median_ms": 0.8394170000000258,
+        "error_picture": false,
+        "median_ms": 1.1435829999999783,
         "svg_bytes": 11752
       },
       {
         "id": "hostile-math-03",
         "ok": true,
-        "median_ms": 0.93912499999999,
+        "error_picture": false,
+        "median_ms": 1.2003750000000082,
         "svg_bytes": 17780
       },
       {
         "id": "hostile-math-04",
         "ok": true,
-        "median_ms": 0.9783330000000205,
+        "error_picture": false,
+        "median_ms": 1.6904579999999783,
         "svg_bytes": 20080
       },
       {
         "id": "hostile-math-05",
-        "ok": true,
-        "median_ms": 2.537333999999987,
+        "ok": false,
+        "error_picture": true,
+        "median_ms": 3.134208000000001,
         "svg_bytes": 770
       },
       {
         "id": "hostile-math-06",
         "ok": true,
-        "median_ms": 0.11200000000002319,
+        "error_picture": false,
+        "median_ms": 0.2549579999999878,
         "svg_bytes": 487
       }
     ]
