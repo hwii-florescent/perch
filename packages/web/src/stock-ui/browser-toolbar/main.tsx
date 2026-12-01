@@ -12,7 +12,8 @@
 //!
 //! Under the row, when Perch gives them: why the page's last load failed, with Retry (`failure`); Find in page while
 //! open (`find`: Enter for the next match, Shift-Enter for the one before, Escape closes); and the workspace's
-//! downloads (`downloads`), each with Cancel or Show in Finder. `zoom` is the page's own zoom, shown when it is not
+//! downloads (`downloads`), each with Cancel or Show in Finder, its name cut only before its end (its extension always
+//! shows) and a finished one the system will not check marked. `zoom` is the page's own zoom, shown when it is not
 //! 100%, with its reset. Each is a row 32 pixels high, as Perch lays the page under them.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
@@ -29,6 +30,15 @@ const ROW = "flex h-8 shrink-0 items-center gap-2 bg-surface-0 px-[10px] text-[1
 const TEXT_BTN = "h-6 shrink-0 rounded-ui px-2 text-[11px] text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg disabled:opacity-50";
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+
+/** A download's name as shown, without characters that reorder or hide text and with spaces run together, split so
+ * only its start is ever cut: its end (the extension the system opens it by) always shows. */
+function nameParts(name: string): [string, string] {
+  const chars = Array.from(name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").replace(/\s+/g, " "));
+  const dot = chars.lastIndexOf(".");
+  const tail = Math.min(Math.max(dot > 0 ? chars.length - dot : 0, 8), 16, chars.length);
+  return [chars.slice(0, chars.length - tail).join(""), chars.slice(chars.length - tail).join("")];
+}
 
 /** How far a download is, or how it ended. */
 function downloadState(download: BrowserDownload) {
@@ -172,8 +182,19 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
         <ul className="flex min-w-0 flex-1 list-none items-center gap-2 overflow-hidden p-0">
           {shelf.map((download) => (
             <li key={download.id} className="flex min-w-0 max-w-[260px] shrink items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2" data-testid="browser-download">
-              <span className="min-w-0 truncate text-fg" title={download.name}>{download.name}</span>
+              {(() => {
+                const [start, end] = nameParts(download.name);
+                return (
+                  <span className="flex min-w-0 whitespace-pre text-fg" title={start + end}>
+                    <span className="min-w-0 truncate">{start}</span>
+                    <span className="shrink-0" data-testid="browser-download-end">{end}</span>
+                  </span>
+                );
+              })()}
               <span className="shrink-0">{downloadState(download)}</span>
+              {download.state === "done" && !download.quarantined && (
+                <span className="shrink-0 text-red" title="The system has no record that this file came from the web, so it will not check it before it opens" data-testid="browser-download-unchecked">Not quarantined</span>
+              )}
               {download.state === "active" && (
                 <button type="button" className={cn(TEXT, "px-1")} aria-label={`Cancel ${download.name}`} title="Cancel" onClick={() => downloads.onCancel(download.id)}>×</button>
               )}

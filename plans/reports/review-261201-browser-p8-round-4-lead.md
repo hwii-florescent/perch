@@ -61,3 +61,16 @@ VERDICT: REQUEST_CHANGES
 [stderr]
 
 Shell cwd was reset to /Users/hwiii/Github/perch
+
+## Dispositions (author)
+
+All six fixed.
+
+1. **Fixed** (db06ff27, a83687c2, fc482d1f). `webkit::watch` turns off `javaScriptCanOpenWindowsAutomatically` for every page, native and desktop, before the native page's first load.
+   - The WebKit probe checks that a page's `window.open` with no click opens nothing. Turning the setting back on makes that check fail, so it tests the fix.
+   - A popup comes forward only from the page that has the keyboard. In the native client any other popup waits as a tab of its opener's workspace, without switching workspace or taking the keyboard. A desktop popup window is made unfocused unless the app is active, its window is key and the opener holds the keyboard.
+2. **Fixed** (fc482d1f). A desktop popup window's title is the host of each document it commits (punycode for an IDN), or its address cut to 60 characters. The page's size and position are kept on the opener's screen, at least 320 by 240.
+3. **Fixed** (fc482d1f). `on_download` keeps the place wry chose at `Requested` by address and quarantines it at a successful `Finished`. ARCHITECTURE and the round-3 report are corrected. A shelf row for a download from a desktop tab's very first load can still be missed.
+4. **Fixed** (db06ff27). A popup opened at an address closes after its download if it never showed a document, whatever the download's URL. The probe covers a popup sent through a 302 to the file.
+5. **Fixed** (fc482d1f). A script in every frame of a desktop tab turns `window.open()` and `window.open('')` into `about:blank`. Popups inherit it through the shared configuration. I checked the script with node; the desktop GUI was not driven.
+6. **Fixed** (this commit). The shelf drops characters that reorder or hide text and runs spaces together. It splits each name so that only its start is cut and its last 8 to 16 characters (the extension) always show. A finished download without the quarantine attribute is marked "Not quarantined".

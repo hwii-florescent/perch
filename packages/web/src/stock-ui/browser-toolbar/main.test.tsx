@@ -87,3 +87,19 @@ it("the shelf cancels a download going, shows a finished one in Finder, and clea
   act(() => q("browser-downloads-clear")[0]!.click());
   expect(shelf.onClear).toHaveBeenCalledOnce();
 });
+
+it("the shelf always shows a name's real end and marks a finished file the system will not check", () => {
+  const shelf = { onCancel: () => {}, onReveal: () => {}, onClear: () => {} };
+  const items = [
+    download(1, "done", { name: `Invoice.pdf${" ".repeat(60)}.command`, quarantined: false }),
+    download(2, "done", { name: "Invoice\u202Efdp.command" }),
+    download(3, "active", { quarantined: false }),
+  ];
+  draw({ downloads: { items, ...shelf } });
+  const ends = q("browser-download-end").map((end) => end.textContent);
+  expect(ends).toEqual([".command", ".command", "le-3.zip"]);
+  expect(q("browser-download")[1]!.textContent).not.toContain("\u202E");
+  expect(q("browser-download-unchecked").map((mark) => mark.closest("[data-testid=browser-download]")!.textContent)).toEqual([
+    "Invoice.pdf .command50 BNot quarantined",
+  ]);
+});
