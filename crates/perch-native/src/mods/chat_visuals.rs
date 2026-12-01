@@ -9,9 +9,13 @@
 //! (the row unmounted in every window) frees the image; an animated GIF keeps its frames within the pixel cap. A picture is drawn fitted, never larger than its own size, as the web draws it.
 //! One that cannot be fetched or decoded says so, as the web's does, and is asked for again on a draw
 //! [`RETRY_AFTER`] later.
+//!
+//! The `chat-diagram` engine ([`ChatDiagramEngine`]) draws a message's Mermaid diagrams and display math the same way:
+//! the core's path-only picture (`GET diagram`), decoded through `sealed_svg` within [`DIAGRAM_PIXELS`].
 
 use crate::files::media::FetchSource;
 use gpui::{div, img, prelude::*, px, AnyElement, App, ObjectFit, RenderImage, Window};
+use gpui_shell::{HostModule, HostValue};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -73,12 +77,7 @@ fn side_for(key: &str) -> u32 {
 /// twice its own), or why not. One decode runs at a time, so
 /// a chat of many large pictures holds one full-size picture in memory at once, not one per row.
 pub fn decode(bytes: &[u8], side: u32) -> anyhow::Result<(Arc<RenderImage>, (f32, f32))> {
-    // ponytail: one lock for every window, so pictures decode one after another and a waiting decode holds a
-    // background thread. A small semaphore (two or three at once) or a dedicated decode queue would lift both.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _turn = ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _turn = one_at_a_time();
     let raster = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     if raster.format().is_none() {
         // Not a picture the image crate knows: an SVG (the core checked it is one), drawn at up to twice its size,
@@ -135,6 +134,16 @@ pub fn decode(bytes: &[u8], side: u32) -> anyhow::Result<(Arc<RenderImage>, (f32
         Arc::new(RenderImage::new(vec![image::Frame::new(data)])),
         natural,
     ))
+}
+
+/// The one decode running now, for every window and both engines (pictures and diagrams).
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    // ponytail: one lock for every window, so pictures decode one after another and a waiting decode holds a
+    // background thread. A small semaphore (two or three at once) or a dedicated decode queue would lift both.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// An animated GIF of `w`×`h`, as its frames (each the whole canvas), when they fit in [`MAX_PIXELS`] together; else
@@ -264,15 +273,230 @@ impl crate::mods::engines::EngineKind for ChatVisualEngine {
     }
 }
 
-/// Places pictures as the `chat-visual` engine for every mod `host` loads.
+/// The most pixels a diagram is drawn with (8 MiB decoded): up to twice its size for a Retina screen, less for a large
+/// one, which then draws a little soft rather than holding tens of megabytes per diagram.
+const DIAGRAM_PIXELS: f32 = 2. * 1024. * 1024.;
+
+/// A path-only SVG from the core (`GET diagram`) decoded for the screen through `files::media::sealed_svg`, at up to
+/// twice its size within [`DIAGRAM_PIXELS`], with its size in points (its own, uncapped: the slot fits it to the
+/// message's width).
+pub fn decode_diagram(bytes: &[u8]) -> anyhow::Result<(Arc<RenderImage>, (f32, f32))> {
+    let _turn = one_at_a_time();
+    let tree = crate::files::media::sealed_svg(bytes)?;
+    let (w, h) = (tree.size().width().max(1.), tree.size().height().max(1.));
+    let scale = 2f32.min((DIAGRAM_PIXELS / (w * h)).sqrt());
+    let image = crate::files::media::rasterize_svg(&tree, scale)?;
+    Ok((image, (w, h)))
+}
+
+/// What a diagram slot shows for one side of the theme.
+#[derive(Clone)]
+enum Drawn {
+    Loading,
+    Ready(Arc<RenderImage>, (f32, f32)),
+    /// The core said it cannot draw this source: its code is shown.
+    Refused,
+    /// It could not be fetched or decoded: its code is shown, and a draw after [`RETRY_AFTER`] asks again.
+    Failed(Instant),
+}
+
+thread_local! {
+    /// Each diagram key's language and source (`perch-diagrams` `show`).
+    static DIAGRAM_SOURCES: RefCell<HashMap<String, (String, String)>> = RefCell::default();
+    /// Each key's picture for the light (true) or dark side of the theme.
+    static DIAGRAMS: RefCell<HashMap<(String, bool), Drawn>> = RefCell::default();
+    /// How many windows draw each diagram key.
+    static DIAGRAM_HOLDERS: RefCell<HashMap<String, usize>> = RefCell::default();
+}
+
+/// Whether `key` has a decoded diagram (for tests).
+pub fn diagram_ready(key: &str) -> bool {
+    DIAGRAMS.with(|d| {
+        d.borrow()
+            .iter()
+            .any(|((k, _), drawn)| k == key && matches!(drawn, Drawn::Ready(..)))
+    })
+}
+
+/// The `chat-diagram` engine of one window: a Mermaid diagram or a display formula of an assistant message, placed
+/// by the stock chat's `ChatDiagram` (`@perch/sdk`), its source handed over with `perch-diagrams` `show(key, lang,
+/// source)` (the key names the source, so windows showing the same block share it). The first draw for the window
+/// theme's side fetches the core's picture and decodes it off the UI thread; the picture fills the message's width,
+/// never larger than its own size, and a formula is centred. A source the core refuses, or one that cannot be fetched,
+/// draws as the message's code card.
+pub struct ChatDiagramEngine {
+    source: FetchSource,
+    held: RefCell<HashSet<String>>,
+}
+
+impl ChatDiagramEngine {
+    fn start(&self, key: &str, light: bool, lang: String, text: String, cx: &mut App) {
+        let Some(fetch) = (self.source)(cx) else {
+            return;
+        };
+        let slot = (key.to_string(), light);
+        DIAGRAMS.with(|d| d.borrow_mut().insert(slot.clone(), Drawn::Loading));
+        let work = cx.background_executor().spawn(async move {
+            let bytes = fetch.fetch_diagram(&lang, light, &text)?;
+            decode_diagram(&bytes)
+        });
+        cx.spawn(async move |cx| {
+            let decoded = work.await;
+            cx.update(|cx| {
+                let waiting =
+                    DIAGRAMS.with(|d| matches!(d.borrow().get(&slot), Some(Drawn::Loading)));
+                let drawn = match decoded {
+                    Ok((image, _)) if !waiting => {
+                        cx.drop_image(image, None);
+                        return;
+                    }
+                    Ok((image, natural)) => Drawn::Ready(image, natural),
+                    Err(_) if !waiting => return,
+                    // The core's own refusal (`client::Core::get` ends its reason with the status).
+                    Err(error) if error.to_string().ends_with("(422)") => Drawn::Refused,
+                    Err(_) => Drawn::Failed(Instant::now()),
+                };
+                DIAGRAMS.with(|d| d.borrow_mut().insert(slot, drawn));
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+}
+
+/// `source` as a fenced code block of `lang`, behind a fence longer than any run of backticks in it.
+fn as_code(lang: &str, source: &str) -> String {
+    let longest = source.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{lang}\n{source}\n{fence}")
+}
+
+impl crate::mods::engines::EngineKind for ChatDiagramEngine {
+    fn draw(&self, key: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+        if self.held.borrow_mut().insert(key.to_string()) {
+            DIAGRAM_HOLDERS.with(|h| *h.borrow_mut().entry(key.to_string()).or_default() += 1);
+        }
+        let Some((lang, text)) = DIAGRAM_SOURCES.with(|s| s.borrow().get(key).cloned()) else {
+            return div().w_full().into_any_element();
+        };
+        let light = gpui_base::Theme::global(cx).appearance == gpui_base::ThemeAppearance::Light;
+        let drawn = DIAGRAMS.with(|d| d.borrow().get(&(key.to_string(), light)).cloned());
+        let code = |window: &mut Window, cx: &mut App| {
+            crate::files::markdown::chat_text(
+                &format!("{key}#code"),
+                &as_code(&lang, &text),
+                window,
+                cx,
+            )
+        };
+        match drawn {
+            Some(Drawn::Ready(image, (w, h))) => div()
+                .w_full()
+                .flex()
+                .when(lang == "math", |row| row.justify_center())
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(w))
+                        .aspect_ratio(w / h)
+                        .child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                )
+                .into_any_element(),
+            Some(Drawn::Refused) => code(window, cx),
+            Some(Drawn::Failed(at)) if at.elapsed() < RETRY_AFTER => code(window, cx),
+            Some(Drawn::Loading) => div().w_full().into_any_element(),
+            None | Some(Drawn::Failed(_)) => {
+                self.start(key, light, lang.clone(), text.clone(), cx);
+                div().w_full().into_any_element()
+            }
+        }
+    }
+
+    fn release(&self, key: &str, cx: &mut App) {
+        if !self.held.borrow_mut().remove(key) {
+            return;
+        }
+        let last = DIAGRAM_HOLDERS.with(|h| {
+            let mut holders = h.borrow_mut();
+            let left = holders.get_mut(key).map_or(0, |n| {
+                *n = n.saturating_sub(1);
+                *n
+            });
+            if left == 0 {
+                holders.remove(key);
+            }
+            left == 0
+        });
+        if !last {
+            return;
+        }
+        DIAGRAM_SOURCES.with(|s| s.borrow_mut().remove(key));
+        crate::files::markdown::forget(&format!("{key}#code"));
+        for light in [true, false] {
+            if let Some(Drawn::Ready(image, _)) =
+                DIAGRAMS.with(|d| d.borrow_mut().remove(&(key.to_string(), light)))
+            {
+                cx.drop_image(image, None);
+            }
+        }
+    }
+}
+
+/// `perch-diagrams`: `show(key, lang, source)` hands a diagram slot its source before it is drawn.
+fn diagrams_module() -> HostModule {
+    HostModule::new("perch-diagrams")
+        .declarations("export function show(key: string, lang: string, source: string): void;")
+        .function("show", |args| {
+            let key = args.string(0)?.to_string();
+            let lang = args.string(1)?.to_string();
+            let source = args.string(2)?.to_string();
+            let changed = DIAGRAM_SOURCES.with(|s| {
+                let mut sources = s.borrow_mut();
+                let next = (lang, source);
+                let changed = sources.get(&key) != Some(&next);
+                sources.insert(key.clone(), next);
+                changed
+            });
+            if changed {
+                // A new source for a key that had one: its pictures are stale.
+                let stale: Vec<_> = DIAGRAMS.with(|d| {
+                    let mut drawn = d.borrow_mut();
+                    [true, false]
+                        .into_iter()
+                        .filter_map(|light| drawn.remove(&(key.clone(), light)))
+                        .collect()
+                });
+                gpui_shell::with_current(|window, cx| {
+                    for drawn in stale {
+                        if let Drawn::Ready(image, _) = drawn {
+                            cx.drop_image(image, Some(window));
+                        }
+                    }
+                    window.refresh();
+                });
+            }
+            Ok(HostValue::Null)
+        })
+}
+
+/// Places pictures as the `chat-visual` engine, and diagrams as the `chat-diagram` engine with `perch-diagrams`, for
+/// every mod `host` loads.
 pub fn register(host: &crate::mods::ModHost, source: FetchSource) {
     host.engines().register(
         "chat-visual",
         ChatVisualEngine {
+            source: source.clone(),
+            held: RefCell::default(),
+        },
+    );
+    host.engines().register(
+        "chat-diagram",
+        ChatDiagramEngine {
             source,
             held: RefCell::default(),
         },
     );
+    host.register_module(|_| diagrams_module());
 }
 
 #[cfg(test)]
@@ -365,5 +589,57 @@ mod tests {
         assert!(!one.let_go("v9"), "let go once per window");
         assert!(two.let_go("v9"));
         assert!(!two.let_go("never"));
+    }
+    #[test]
+    fn a_core_diagram_draws_without_a_font_through_the_sealed_path() {
+        // What the core serves for a flowchart and a formula: paths only, so the client needs no font to draw them.
+        for (lang, source) in [
+            (
+                perch_core::diagrams::Lang::Mermaid,
+                "flowchart LR\n  A[Agent] --> B{Ready?}\n  B -->|yes| C[Picture]",
+            ),
+            (
+                perch_core::diagrams::Lang::Math,
+                r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
+            ),
+        ] {
+            let svg =
+                perch_core::diagrams::render(lang, perch_core::diagrams::Theme::Light, source)
+                    .unwrap();
+            let (image, (w, h)) = decode_diagram(svg.as_bytes()).unwrap();
+            let size = image.size(0);
+            // Drawn at twice its size for a Retina screen, its size in points its own.
+            assert!(
+                (size.width.0 as f32 / 2. - w).abs() <= 1.,
+                "{source}: {size:?} for {w}"
+            );
+            assert!(
+                (size.height.0 as f32 / 2. - h).abs() <= 1.,
+                "{source}: {size:?} for {h}"
+            );
+            // Ink: the labels and glyphs are there with no font at all (BGRA, dark on transparent).
+            let bytes = image.as_bytes(0).unwrap();
+            let ink = bytes.chunks_exact(4).filter(|p| p[3] > 128).count();
+            assert!(ink > 500, "{source} drew almost nothing ({ink} pixels)");
+        }
+    }
+
+    #[test]
+    fn a_large_diagram_is_decoded_within_its_pixel_cap() {
+        let wide = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="3000"><rect width="4000" height="3000" fill="red"/></svg>"#;
+        let (image, natural) = decode_diagram(wide).unwrap();
+        let size = image.size(0);
+        assert_eq!(natural, (4000., 3000.), "its size in points stays its own");
+        let pixels = size.width.0 as f32 * size.height.0 as f32;
+        assert!(pixels <= DIAGRAM_PIXELS * 1.01, "{pixels} pixels");
+        // Nothing an SVG names is read: a file reference draws nothing, and the picture still draws.
+        let named = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="/etc/hosts" width="10" height="10"/></svg>"#;
+        assert!(decode_diagram(named).is_ok());
+    }
+
+    #[test]
+    fn a_refused_diagram_is_shown_as_its_code_behind_a_longer_fence() {
+        assert_eq!(as_code("mermaid", "graph\nA"), "```mermaid\ngraph\nA\n```");
+        assert_eq!(as_code("math", "x ``` y"), "````math\nx ``` y\n````");
     }
 }

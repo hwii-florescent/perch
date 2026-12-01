@@ -1,8 +1,10 @@
 //! markdown.mjs: how much of a Markdown file the preview renders, cut where the web cuts it (`renderFilePreview` in
 //! `packages/web/src/markdown.ts`), and where an agent's message lifts its `perch-ui` blocks out of the Markdown, as
-//! the web's `ChatMarkdown` does (`uiSegments`). The documents themselves are drawn by the window's Markdown engine
+//! the web's `ChatMarkdown` does (`uiSegments`), with its Mermaid diagrams and display math when the core draws them.
+//! The documents themselves are drawn by the window's Markdown engine
 //! (`MarkdownPreview` and `Markdown` in `sdk.mjs`, `perch-markdown`).
 import { MAX_UI_FENCES, parseUi } from "../../../../packages/web/src/views/nativeChat/uiBlocks.ts";
+import { MAX_DIAGRAMS, fenceDisplayMath, isDiagramLang } from "../../../../packages/web/src/views/nativeChat/displayMath.ts";
 
 /** The web renders this much of a document; the rest is left to Source. */
 export const FILE_PREVIEW_MAX_CHARS = 200_000;
@@ -96,7 +98,10 @@ function htmlEnd(line, follows, next = "") {
 
 /**
  * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
- * `parseUi` accepts lifted out between them as `{ kind: "ui", blocks }`. Everything else stays Markdown, a block that
+ * `parseUi` accepts lifted out between them as `{ kind: "ui", blocks }`. With `diagrams` (the core draws them,
+ * `chat.diagrams.v1`), its display math is first rewritten as `math` fences (`fenceDisplayMath`, the web's own), and
+ * each `mermaid` or `math` fence is lifted as `{ kind: "diagram", lang, source }`, up to `MAX_DIAGRAMS`.
+ * Everything else stays Markdown, a block that
  * does not parse included (drawn as the code it is, as on the web), as is every fence after `MAX_UI_FENCES` lifted ones.
  * A message with no block is one Markdown segment,
  * its text unchanged. When a block is lifted, each Markdown run, its own document, carries the message's link reference
@@ -115,14 +120,15 @@ function htmlEnd(line, follows, next = "") {
  * list level, and HTML blocks only at the top level, which covers the indents a fence can have here; an empty item with
  * deeper lines under it before an HTML line can still differ (fuzzed against `marked`: about 1 message in 4,000).
  */
-export function uiSegments(text, streaming = false) {
-  const source = String(text ?? "");
-  if (!source.includes("perch-ui")) return [{ kind: "markdown", text: source }];
+export function uiSegments(text, streaming = false, diagrams = false) {
+  const source = diagrams ? fenceDisplayMath(String(text ?? "")) : String(text ?? "");
+  if (!source.includes("perch-ui") && !(diagrams && /mermaid|math/.test(source))) return [{ kind: "markdown", text: source }];
   const lines = source.split(/\r?\n/);
   const out = [];
   const spans = new Map(); // each Markdown run's lines, [from, to)
   let start = 0;
   let lifted = 0;
+  let drawn = 0; // diagrams lifted
   const markdown = (end) => {
     const run = lines.slice(start, end).join("\n");
     if (!run.trim()) return null;
@@ -137,6 +143,13 @@ export function uiSegments(text, streaming = false) {
     lifted += 1;
     markdown(open);
     out.push({ kind: "ui", blocks });
+    start = close + 1;
+  };
+  const diagram = (open, close, lang) => {
+    if (drawn >= MAX_DIAGRAMS) return;
+    drawn += 1;
+    markdown(open);
+    out.push({ kind: "diagram", lang, source: lines.slice(open + 1, close).join("\n") });
     start = close + 1;
   };
   const definitions = []; // [line index, line]
@@ -187,14 +200,17 @@ export function uiSegments(text, streaming = false) {
       }
       if (follows && DEFINITION.test(line)) definitions.push([i, line]);
       if (!m || (m[2][0] === "`" && m[3].includes("`"))) continue;
-      fence = { marker: m[2], open: i, ui: m[1] === "" && m[3].trim().split(/\s+/)[0] === "perch-ui", item: item && m[1].length >= item.width ? item : null };
+      const word = m[3].trim().split(/\s+/)[0];
+      fence = { marker: m[2], open: i, ui: m[1] === "" && word === "perch-ui", diagram: diagrams && m[1] === "" && isDiagramLang(word) ? word : null, item: item && m[1].length >= item.width ? item : null };
     } else if (m && m[2][0] === fence.marker[0] && m[2].length >= fence.marker.length && !m[3].trim()) {
       if (fence.ui) lift(fence.open, i);
+      else if (fence.diagram) diagram(fence.open, i, fence.diagram);
       fence = null;
       closed = i;
     }
   }
   if (fence?.ui && !streaming) lift(fence.open, lines.length);
+  else if (fence?.diagram && !streaming) diagram(fence.open, lines.length, fence.diagram);
   if (!out.length) return [{ kind: "markdown", text: source }];
   const openTail = fence !== null && fence.open >= start;
   const tail = markdown(lines.length);

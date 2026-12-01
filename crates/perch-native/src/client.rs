@@ -42,6 +42,9 @@ pub const MAX_UPLOAD_BYTES: u64 = 1 << 30;
 const UPLOAD_WAIT: Duration = Duration::from_secs(3700);
 
 /// `text` for a URL query: unreserved characters stay, every other byte is `%XX`.
+/// The largest diagram fetched: the core's own cap on what it draws (`perch_core::visuals::MAX_SVG_BYTES`).
+const DIAGRAM_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
 fn percent_encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
@@ -302,6 +305,21 @@ impl Core {
     /// The copy of a picture an agent showed in the chat (`perch show`), from the core's `visual` route.
     pub fn fetch_visual(&self, id: &str, max: u64) -> Result<Vec<u8>> {
         self.get(&format!("visual?id={}", percent_encode(id)), max)
+    }
+
+    /// A Mermaid diagram or a display formula (`lang`), drawn by the core as a path-only SVG for the light or dark
+    /// side of the theme (`GET diagram`, capability `chat.diagrams.v1`). A source the core cannot draw is refused
+    /// with its reason and status 422.
+    pub fn fetch_diagram(&self, lang: &str, light: bool, source: &str) -> Result<Vec<u8>> {
+        let theme = if light { "light" } else { "dark" };
+        self.get(
+            &format!(
+                "diagram?lang={}&theme={theme}&source={}",
+                percent_encode(lang),
+                percent_encode(source)
+            ),
+            DIAGRAM_MAX_BYTES,
+        )
     }
 
     /// One blocking HTTP/1.1 GET of `target` under the core's base path, refused past `max` bytes.
@@ -3328,6 +3346,23 @@ mod fetch_file_tests {
         let request = served.join().unwrap();
         assert!(
             request.starts_with("GET /base/visual?id=v%201 HTTP/1.1\r\n"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn fetch_diagram_asks_the_diagram_route_with_the_source_encoded() {
+        let (core, served) = stub(answer("200 OK", b"<svg/>"));
+        assert_eq!(
+            core.fetch_diagram("mermaid", false, "flowchart LR\n A&B --> C")
+                .unwrap(),
+            b"<svg/>"
+        );
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with(
+                "GET /base/diagram?lang=mermaid&theme=dark&source=flowchart%20LR%0A%20A%26B%20--%3E%20C HTTP/1.1\r\n"
+            ),
             "{request}"
         );
     }

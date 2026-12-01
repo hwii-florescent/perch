@@ -57,6 +57,11 @@ pub trait Fetch: Send + Sync {
     fn fetch_visual(&self, _id: &str, _max: u64) -> anyhow::Result<Vec<u8>> {
         anyhow::bail!("this source has no chat visuals")
     }
+    /// A Mermaid diagram or a display formula drawn by the core as a path-only SVG (`GET diagram`), for the light or
+    /// dark side of the theme.
+    fn fetch_diagram(&self, _lang: &str, _light: bool, _source: &str) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("this source draws no diagrams")
+    }
 }
 
 impl Fetch for Core {
@@ -65,6 +70,9 @@ impl Fetch for Core {
     }
     fn fetch_visual(&self, id: &str, max: u64) -> anyhow::Result<Vec<u8>> {
         self.fetch_visual(id, max)
+    }
+    fn fetch_diagram(&self, lang: &str, light: bool, source: &str) -> anyhow::Result<Vec<u8>> {
+        self.fetch_diagram(lang, light, source)
     }
 }
 

@@ -38,6 +38,7 @@ import * as diffs from "perch-diff";
 import * as editors from "perch-editor";
 import * as media from "perch-media";
 import * as markdown from "perch-markdown";
+import * as diagrams from "perch-diagrams";
 import { ICONS, LETTERS, LETTER } from "./agent-icons.js";
 
 export const INERT = [
@@ -553,6 +554,8 @@ export function copyFor(cx, screen) {
     media,
     // `MarkdownPreview`: the window's Markdown engine (`perch-markdown`).
     markdown,
+    // A chat's Mermaid diagrams and display math: the `chat-diagram` engine's sources (`perch-diagrams`).
+    diagrams,
     statusLine: () => snapshot("statusLine", () => perch.statusLine()),
     zoom: () => snapshot("zoom", () => perch.zoom()),
     paneLook: () => snapshot("paneLook", () => perch.paneLook()),
