@@ -69,6 +69,8 @@ Phase 1 can start once the owner answers unresolved questions 1 and 3. Every oth
 
 ## Decisions this plan needs
 
+**Owner answers, 2026-12-01:** D4 yes, D5 yes, D7 yes; a consent answer needs the signed app (code-signature check now, a Keychain secret after notarization); a non-local picture over a closed shadow root is refused unless the card allows pictures of that site; no consent shortcuts. See DECISIONS 2026-12-01.
+
 **Owner answers, 2026-11-30:** D1 yes, and computer use is in too (its own plan, `plans/261130-2136-computer-use/`);
 D2 yes; D3 yes. All three are recorded in DECISIONS. D4 to D7 are still open. The owner also chose one consent system
 shared with computer use (its plan, question 8): phase 2 builds a shared consent family instead of `browser.consent.*`.
