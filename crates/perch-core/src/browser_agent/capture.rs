@@ -381,7 +381,7 @@ impl Reply<'_> {
         }
         for (url, error) in &document.failures {
             lines.push(if url.is_empty() {
-                "document failed (not a local page: its address is not shown)".into()
+                "document failed (its address is not shown: not a local page, or not known)".into()
             } else {
                 format!("document failed {url} ({error})")
             });
@@ -517,7 +517,7 @@ mod tests {
             [
                 "document 404 http://localhost:3000/missing?code=REDACTED",
                 "document failed http://localhost:3999/?state=REDACTED (Could not connect to the server.)",
-                "document failed (not a local page: its address is not shown)",
+                "document failed (its address is not shown: not a local page, or not known)",
                 "[+0.1s] fetch 335 B 2 ms http://localhost:3000/missing?token=REDACTED",
                 "[+0.1s] img failed http://localhost:3000/nope.png",
                 "[?] other 2.0 KiB data:",
@@ -534,6 +534,17 @@ mod tests {
             json["content"]["requests"][0]["url"],
             "http://localhost:3000/missing?token=REDACTED"
         );
+    }
+
+    #[test]
+    fn a_pdf_is_said_to_be_one() {
+        let out = reply().pdf("/h/.perch/browser-pdfs/x.pdf", false);
+        let text = out["text"].as_str().unwrap();
+        assert!(
+            text.contains("The PDF is at /h/.perch/browser-pdfs/x.pdf"),
+            "{text}"
+        );
+        assert!(!text.contains("The picture is at"), "{text}");
     }
 
     #[test]

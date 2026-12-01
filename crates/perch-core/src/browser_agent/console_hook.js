@@ -22,10 +22,13 @@
   const stringify = JSON.stringify;
   const isArray = Array.isArray;
   const ErrorType = Error;
-  const now = Date.now;
+  // A clock that never goes back, so a changed system time cannot stall the rate.
+  const clock = performance;
+  const elapsed = Performance.prototype.now;
+  const now = () => apply(elapsed, clock, []);
   const later = setTimeout;
   const toText = String;
-  let second = 0;
+  let second = -Infinity;
   let sent = 0;
   let dropped = 0;
   let counting = false;
