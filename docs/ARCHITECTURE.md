@@ -1109,15 +1109,18 @@ tab) or shows it in Finder, never with its default app, so no kind of file is re
 opens empty), a page in the desktop's child browser can go itself only to http(s) and `about:` documents
 (`browser::may_navigate`), and the native child browser refuses `file:` for pages, frames, popups and
 kept pages (`browser::navigable`). A page opens a popup (`window.open`, `target=_blank`) only from a click (WebKit's
-`javaScriptCanOpenWindowsAutomatically` is off for every page, `browser/webkit.rs`) and only while Perch is the app
-in front (making a view brings the app forward); the popup comes forward with the keyboard only from the page that
-has it, goes only where its page may, may open one more and no deeper, and keeps
-`window.opener`. In the native client it is a new tab of its opener's workspace (one opened from elsewhere, an
-agent's script say, waits there without switching workspace); the desktop app gets a window, not a webview, from
-Tauri for it, so there it is a window of its own kept on its screen, titled by the host it shows, with no IPC, that
-closes with the tab that opened it (`perch-desktop/src/everyday.rs`). A download goes only directly into Downloads
-under a new name, keeps or gets the quarantine attribute and is never opened (the desktop app does this on macOS, for
-a download the page's watch missed too; elsewhere it leaves downloads to its engine, as before). Evidence:
+`javaScriptCanOpenWindowsAutomatically` is off for every page, `browser/webkit.rs`, set with the download watch before
+a page's first load) and only while Perch is the app in front (making a view brings the app forward); the popup comes
+forward with the keyboard only while its window is the key one and the page that opened it still has the keyboard,
+goes only where its page may, may open one more and no deeper, and keeps `window.opener`. In the native client it is
+a new tab of its opener's workspace (one opened from elsewhere, an agent's script say, waits there without switching
+workspace); one sent to an address is a tab, and kept, only once it shows a document or fails to load one, so one
+sent to a file never is. The desktop app gets a window, not a webview, from Tauri for it, so there it is a window of
+its own kept on its screen, titled by the document it shows (none before its first), with no IPC, that closes with
+the tab that opened it (`perch-desktop/src/everyday.rs`); it never comes forward on Linux, where the opener's own
+view's focus is not known. A download goes only directly into Downloads under a new name, keeps or gets the
+quarantine attribute and is never opened (the desktop app does this on macOS, each tab's and popup's watch in before
+its first load; elsewhere it leaves downloads to its engine, as before). Evidence:
 [security gates](evidence/security-gates-2026-11.md).
 
 Active web content must stay outside privileged app DOM/Tauri authority.
