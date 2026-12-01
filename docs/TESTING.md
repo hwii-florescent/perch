@@ -566,7 +566,8 @@ three failures for the same reason.
   themselves rather than at twice them, the default for noisy machines; each test prints its numbers under its
   report flag (`PERCH_EDITOR_REPORT=1` for the editor).
 - Script calls in the native tests run under twice the app's render and event deadlines (50 ms and 500 ms)
-  unless a test sets its own (`probe::set_budget`); `PERCH_BUDGET_STRICT=1` holds them to the app's. A debug
+  unless a test sets its own (`probe::set_budget`) or holds the app's (`probe::set_budget_scale(1)`, as
+  `files_drawer` does to cut a commit); `PERCH_BUDGET_STRICT=1` holds them to the app's everywhere. A debug
   build on a loaded machine stopped screens past 50 ms, and a stopped screen starts afresh: `mods_floating_gate`
   ("the keybind-help mod draws: interrupted") and `files_markdown_window` ("files#drawer: interrupted") failed
   that way. The windowed harness's `settle` also waits until a tick brings nothing from the core and draws no

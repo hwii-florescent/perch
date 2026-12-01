@@ -220,6 +220,8 @@ fn names(records: &[ProbeRecord]) -> Vec<String> {
 }
 
 fn main() {
+    // Its commits are cut at the app's own budgets, not the doubled ones the other tests get.
+    probe::set_budget_scale(1);
     let scratch: PathBuf =
         std::env::temp_dir().join(format!("perch-files-drawer-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);

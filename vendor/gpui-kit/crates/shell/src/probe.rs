@@ -64,18 +64,26 @@ pub(crate) fn budget() -> Option<std::time::Duration> {
     BUDGET.with(std::cell::Cell::get)
 }
 
+thread_local! {
+    static SCALE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// PERCH: how many times the app's budget a script call gets in a test while no [`set_budget`] holds:
 /// twice, as the timing tests judge a noisy machine (a debug build under load stopped screens the app
 /// draws), and the budgets themselves under `PERCH_BUDGET_STRICT=1` (docs/TESTING.md).
 pub(crate) fn budget_scale() -> u32 {
-    static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *SCALE.get_or_init(|| {
-        if std::env::var("PERCH_BUDGET_STRICT").as_deref() == Ok("1") {
-            1
-        } else {
-            2
+    SCALE.with(|scale| {
+        if scale.get() == 0 {
+            let strict = std::env::var("PERCH_BUDGET_STRICT").as_deref() == Ok("1");
+            scale.set(if strict { 1 } else { 2 });
         }
+        scale.get()
     })
+}
+
+/// PERCH: sets [`budget_scale`]: 1 for a test whose point is a call cut at the app's own budget.
+pub fn set_budget_scale(scale: u32) {
+    SCALE.with(|cell| cell.set(scale.max(1)));
 }
 
 /// Whether scripts name their elements for the probe ([`crate::probing`]); on by default.
