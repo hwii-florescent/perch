@@ -9,6 +9,8 @@ dependencies: []
 
 # Phase 1: Page registry and read verbs
 
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3), 2026-11-30
+
 Agents can list, read and picture the live pages of their own workspace, natively, with every output labelled as
 untrusted page content. Until phase 2 lands, read verbs answer only for loopback pages.
 
