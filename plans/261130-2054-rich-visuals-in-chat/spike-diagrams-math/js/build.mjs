@@ -6,8 +6,8 @@ import { mkdirSync } from "node:fs";
 const entries = {
   pele: `import { render } from "pele"; globalThis.spikeRender = (src) => render(src).svg;`,
   "beautiful-mermaid": `import { renderMermaidSVG } from "beautiful-mermaid"; globalThis.spikeRender = (src) => renderMermaidSVG(src);`,
-  // MathJax 3 TeX to SVG on its own light DOM; no browser DOM. \\href and the html package are left
-  // out, and 'safe' filters what remains, as a chat would configure it.
+  // MathJax 3 TeX to SVG on its own light DOM; no browser DOM. The html package (\\href, \\class,
+  // \\style) is not loaded, so those commands are unknown and noundefined draws their names in red.
   mathjax: `
     import { mathjax } from "mathjax-full/js/mathjax.js";
     import { TeX } from "mathjax-full/js/input/tex.js";
@@ -17,7 +17,6 @@ const entries = {
     import "mathjax-full/js/input/tex/ams/AmsConfiguration.js";
     import "mathjax-full/js/input/tex/newcommand/NewcommandConfiguration.js";
     import "mathjax-full/js/input/tex/noundefined/NoUndefinedConfiguration.js";
-    import "mathjax-full/js/ui/safe/SafeHandler.js";
     const adaptor = liteAdaptor();
     RegisterHTMLHandler(adaptor);
     const svg = new SVG({ fontCache: "local" });

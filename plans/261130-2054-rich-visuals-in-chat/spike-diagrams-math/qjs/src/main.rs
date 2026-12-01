@@ -4,10 +4,14 @@
 //! corpus file, and the QuickJS heap after a full collection, empty and with ten diagrams' SVG kept.
 //! Every call runs under the mod engine's deadlines (`vendor/gpui-kit/crates/shell/src/engine/
 //! quickjs/sandbox.rs` `Budgets`): 5 s to load a module, 500 ms for an event or task. A call past
-//! its deadline is interrupted and counted. The counts of calls over 50 ms (a render's budget) and of
-//! MathJax error pictures (`merror`, an SVG that is not the formula) and of pictures usvg cannot
-//! draw or that are too large are reported apart from successes. For TeX it also checks that a
-//! definition in one block does not change how a later block draws.
+//! its deadline is interrupted and counted. Calls over 50 ms (a render's budget) are counted too.
+//!
+//! A result counts as a success only if it passes the pipeline's own checks (`../rust/src/picture.rs`):
+//! nothing unsafe in the raw output (an unsafe one is not written), usvg can read it with image
+//! references refused, it fits the client's size limit, and it draws visible ink with no fonts. That
+//! last check guards against empty pictures; it is not a fidelity check, as pele's labels need fonts.
+//! MathJax error pictures (`merror`) and undefined-command placeholders are counted apart. For TeX it
+//! also checks that a definition in one block does not change how a later block draws.
 
 use rquickjs::{Context, Function, Runtime};
 use std::path::Path;
@@ -17,27 +21,14 @@ use std::time::{Duration, Instant};
 const LOAD_BUDGET: Duration = Duration::from_secs(5);
 const TASK_BUDGET: Duration = Duration::from_millis(500);
 const RENDER_BUDGET_MS: f64 = 50.;
-/// The longest side the native client decodes (`crates/perch-native/src/files/media.rs` `MAX_SIDE`).
-const MAX_SIDE: f32 = 16_384.;
 
-/// Whether the native client could draw this picture: usvg reads it (image references refused) and
-/// neither side is longer than the client decodes.
-fn drawable(svg: &str) -> Result<(f32, f32), String> {
-    let options = usvg::Options {
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
-        ..Default::default()
-    };
-    let size = usvg::Tree::from_str(svg, &options)
-        .map_err(|e| e.to_string())?
-        .size();
-    if size.width() > MAX_SIDE || size.height() > MAX_SIDE {
-        return Err(format!("too large: {} x {}", size.width(), size.height()));
-    }
-    Ok((size.width(), size.height()))
-}
+/// What MathJax's `noundefined` package draws for a command it does not know: the command's name in red.
+const UNDEFINED_COMMAND: &str = r#"data-mml-node="mtext" fill="red""#;
+
+#[path = "../../rust/src/picture.rs"]
+mod picture;
+#[path = "../../rust/src/refuse_images.rs"]
+mod refuse_images;
 
 const PRELUDE: &str = r#"
 globalThis.console = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
@@ -175,15 +166,22 @@ fn main() {
                 let max_ms = times.iter().cloned().fold(0., f64::max);
                 match outcome.unwrap() {
                     Ok(svg) => {
-                        std::fs::write(dir.join(format!("{id}.svg")), &svg).unwrap();
+                        let unsafe_output = picture::offence(&svg);
+                        if unsafe_output.is_none() {
+                            std::fs::write(dir.join(format!("{id}.svg")), &svg).unwrap();
+                        }
                         let error_picture = svg.contains("data-mml-node=\"merror\"");
-                        let drawn = drawable(&svg);
+                        let undefined_command = svg.contains(UNDEFINED_COMMAND);
+                        let ink = picture::draw_without_fonts(&svg).map(|(p, _)| picture::ink(&p));
+                        let drew = matches!(ink, Ok(n) if n >= picture::MIN_INK);
                         rows.push(serde_json::json!({
-                            "id": id, "ok": !error_picture && drawn.is_ok(), "error_picture": error_picture,
-                            "drawable": match &drawn {
-                                Ok((w, h)) => format!("{w} x {h}"),
-                                Err(e) => format!("no: {e}"),
-                            },
+                            "id": id,
+                            "ok": unsafe_output.is_none() && !error_picture && !undefined_command && drew,
+                            "unsafe": unsafe_output,
+                            "error_picture": error_picture,
+                            "undefined_command": undefined_command,
+                            "ink_pixels": ink.as_ref().ok(),
+                            "draw_error": ink.err(),
                             "median_ms": median(times), "max_ms": max_ms, "svg_bytes": svg.len(),
                         }));
                     }

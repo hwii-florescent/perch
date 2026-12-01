@@ -5,291 +5,375 @@
     "calls": {
       "calls_interrupted_at_task_budget": 0,
       "calls_over_render_budget": 0,
-      "slowest_call_ms": 3.433791
+      "slowest_call_ms": 3.569625
     },
-    "first_call_ms": 1.737417,
+    "first_call_ms": 1.9897080000000003,
     "heap_after_load_bytes": 4097040,
     "heap_with_ten_kept_bytes": 4165056,
-    "load_ms": 52.863208,
+    "load_ms": 53.500167000000005,
     "rows": [
       {
-        "drawable": "646 x 1029",
+        "draw_error": null,
         "error_picture": false,
         "id": "01-flowchart",
-        "max_ms": 1.737417,
-        "median_ms": 1.6283750000000001,
+        "ink_pixels": 100870,
+        "max_ms": 1.9897080000000003,
+        "median_ms": 1.704958,
         "ok": true,
-        "svg_bytes": 7701
+        "svg_bytes": 7701,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "679 x 548",
+        "draw_error": null,
         "error_picture": false,
         "id": "02-sequence",
-        "max_ms": 0.653,
-        "median_ms": 0.55625,
+        "ink_pixels": 46463,
+        "max_ms": 1.292833,
+        "median_ms": 0.653792,
         "ok": true,
-        "svg_bytes": 7057
+        "svg_bytes": 7057,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "223 x 847",
+        "draw_error": null,
         "error_picture": false,
         "id": "03-class",
-        "max_ms": 0.978542,
-        "median_ms": 0.877333,
+        "ink_pixels": 72285,
+        "max_ms": 0.947875,
+        "median_ms": 0.81575,
         "ok": true,
-        "svg_bytes": 6097
+        "svg_bytes": 6097,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "410 x 390",
+        "draw_error": null,
         "error_picture": false,
         "id": "04-state",
-        "max_ms": 1.2673750000000001,
-        "median_ms": 1.175208,
+        "ink_pixels": 24675,
+        "max_ms": 2.810709,
+        "median_ms": 1.313958,
         "ok": true,
-        "svg_bytes": 5460
+        "svg_bytes": 5460,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "195 x 864",
+        "draw_error": null,
         "error_picture": false,
         "id": "05-er",
-        "max_ms": 0.871416,
-        "median_ms": 0.773916,
+        "ink_pixels": 1291262,
+        "max_ms": 0.910875,
+        "median_ms": 0.869625,
         "ok": true,
-        "svg_bytes": 7205
+        "svg_bytes": 7205,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "800 x 227",
+        "draw_error": null,
         "error_picture": false,
         "id": "06-gantt",
-        "max_ms": 0.94575,
-        "median_ms": 0.356208,
+        "ink_pixels": 81552,
+        "max_ms": 1.354333,
+        "median_ms": 0.37637499999999996,
         "ok": true,
-        "svg_bytes": 3670
+        "svg_bytes": 3670,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "381 x 296",
+        "draw_error": null,
         "error_picture": false,
         "id": "07-pie",
-        "max_ms": 0.448083,
-        "median_ms": 0.17525000000000002,
+        "ink_pixels": 45965,
+        "max_ms": 0.456708,
+        "median_ms": 0.18100000000000002,
         "ok": true,
-        "svg_bytes": 2607
+        "svg_bytes": 2607,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "561 x 204",
+        "draw_error": null,
         "error_picture": false,
         "id": "08-mindmap",
-        "max_ms": 0.34608300000000003,
-        "median_ms": 0.295333,
+        "ink_pixels": 11983,
+        "max_ms": 0.40487500000000004,
+        "median_ms": 0.32162500000000005,
         "ok": true,
-        "svg_bytes": 5404
+        "svg_bytes": 5404,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "424 x 260",
+        "draw_error": null,
         "error_picture": false,
         "id": "09-gitgraph",
-        "max_ms": 0.9552919999999999,
-        "median_ms": 0.37591600000000003,
+        "ink_pixels": 10414,
+        "max_ms": 0.9456249999999999,
+        "median_ms": 0.397542,
         "ok": true,
-        "svg_bytes": 5422
+        "svg_bytes": 5422,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "1875 x 286",
+        "draw_error": null,
         "error_picture": false,
         "id": "10-flowchart-large",
-        "max_ms": 3.433791,
-        "median_ms": 3.298167,
+        "ink_pixels": 341318,
+        "max_ms": 3.569625,
+        "median_ms": 3.276167,
         "ok": true,
-        "svg_bytes": 9723
+        "svg_bytes": 9723,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "160 x 64",
+        "draw_error": null,
         "error_picture": false,
         "id": "hostile-init",
-        "max_ms": 0.493458,
-        "median_ms": 0.383166,
+        "ink_pixels": 74176,
+        "max_ms": 0.469709,
+        "median_ms": 0.395083,
         "ok": true,
-        "svg_bytes": 1524
+        "svg_bytes": 1524,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
         "error": "Parse error on line 3:\n    B --> C[<a href='javascript:alert(3)'>link</a>]\n-------------------------------------^\nExpecting 'SQE', 'UNICODE_TEXT', 'TEXT', 'TAGS",
         "id": "hostile-labels",
-        "max_ms": 0.347583,
+        "max_ms": 0.35291700000000004,
         "ok": false
       },
       {
-        "drawable": "293 x 540",
+        "draw_error": null,
         "error_picture": false,
         "id": "hostile-quoted",
-        "max_ms": 0.947625,
-        "median_ms": 0.906708,
+        "ink_pixels": 31042,
+        "max_ms": 0.9602919999999999,
+        "median_ms": 0.9138339999999999,
         "ok": true,
-        "svg_bytes": 3542
+        "svg_bytes": 3542,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
         "error": "Parse error on line 3:\n    style A fill:url(https://example.com/x.svg#p)\n--------------------^\nExpecting 'SEMI', 'NEWLINE', 'EOF', got 'PS'",
         "id": "hostile-style",
-        "max_ms": 0.214,
+        "max_ms": 0.19124999999999998,
         "ok": false
       }
     ]
   },
   {
     "bundle": "mathjax",
-    "bundle_bytes": 1662369,
+    "bundle_bytes": 1653049,
     "calls": {
       "calls_interrupted_at_task_budget": 0,
       "calls_over_render_budget": 0,
-      "slowest_call_ms": 23.611917
+      "slowest_call_ms": 25.074875
     },
-    "first_call_ms": 3.782208,
-    "heap_after_load_bytes": 5515984,
-    "heap_with_ten_kept_bytes": 5685520,
-    "load_ms": 54.68025,
+    "first_call_ms": 4.329709,
+    "heap_after_load_bytes": 5515728,
+    "heap_with_ten_kept_bytes": 5685264,
+    "load_ms": 58.203125,
     "rows": [
       {
-        "drawable": "124.59 x 31.745998",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-01",
-        "max_ms": 3.836209,
-        "median_ms": 3.782208,
+        "ink_pixels": 6021,
+        "max_ms": 4.3473749999999995,
+        "median_ms": 4.200375,
         "ok": true,
-        "svg_bytes": 6099
+        "svg_bytes": 6099,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "158.04599 x 38.394",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-02",
-        "max_ms": 5.277958,
-        "median_ms": 5.106959000000001,
+        "ink_pixels": 7909,
+        "max_ms": 5.439458,
+        "median_ms": 5.232875,
         "ok": true,
-        "svg_bytes": 7313
+        "svg_bytes": 7313,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "111.828 x 33.012",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-03",
-        "max_ms": 4.67575,
-        "median_ms": 4.554042,
+        "ink_pixels": 4175,
+        "max_ms": 5.8455,
+        "median_ms": 4.700916,
         "ok": true,
-        "svg_bytes": 7438
+        "svg_bytes": 7438,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "194.18399 x 35.267998",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-04",
-        "max_ms": 9.439625,
-        "median_ms": 6.819292,
+        "ink_pixels": 8027,
+        "max_ms": 9.558208,
+        "median_ms": 7.210083,
         "ok": true,
-        "svg_bytes": 7378
+        "svg_bytes": 7378,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "112.116005 x 34.86",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-05",
-        "max_ms": 5.401791,
-        "median_ms": 5.364667,
+        "ink_pixels": 4639,
+        "max_ms": 5.921125,
+        "median_ms": 5.773958,
         "ok": true,
-        "svg_bytes": 6061
+        "svg_bytes": 6061,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "131.412 x 32.568",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-06",
-        "max_ms": 4.463916,
-        "median_ms": 4.226833,
+        "ink_pixels": 6273,
+        "max_ms": 6.601208,
+        "median_ms": 5.2978749999999994,
         "ok": true,
-        "svg_bytes": 10015
+        "svg_bytes": 10015,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "169.134 x 30.318",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-07",
-        "max_ms": 6.598917,
-        "median_ms": 5.1583749999999995,
+        "ink_pixels": 7597,
+        "max_ms": 6.068459,
+        "median_ms": 5.411041999999999,
         "ok": true,
-        "svg_bytes": 9057
+        "svg_bytes": 9057,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "233.47198 x 30.444",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-08",
-        "max_ms": 6.776333,
-        "median_ms": 6.625666,
+        "ink_pixels": 735,
+        "max_ms": 7.588541,
+        "median_ms": 7.3555,
         "ok": true,
-        "svg_bytes": 9426
+        "svg_bytes": 9426,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "191.11801 x 15.39",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-09",
-        "max_ms": 6.738916000000001,
-        "median_ms": 4.798709,
+        "ink_pixels": 5743,
+        "max_ms": 7.0613339999999996,
+        "median_ms": 5.504667,
         "ok": true,
-        "svg_bytes": 9337
+        "svg_bytes": 9337,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "162.39 x 32.85",
+        "draw_error": null,
         "error_picture": false,
         "id": "math-10",
-        "max_ms": 4.639875,
-        "median_ms": 4.432041,
+        "ink_pixels": 8667,
+        "max_ms": 5.19275,
+        "median_ms": 5.055958,
         "ok": true,
-        "svg_bytes": 5780
+        "svg_bytes": 5780,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "175.95001 x 13.5720005",
+        "draw_error": null,
         "error_picture": false,
         "id": "hostile-math-01",
-        "max_ms": 4.550292,
-        "median_ms": 4.482333,
-        "ok": true,
-        "svg_bytes": 13727
+        "ink_pixels": 7141,
+        "max_ms": 7.6236250000000005,
+        "median_ms": 5.323375,
+        "ok": false,
+        "svg_bytes": 13727,
+        "undefined_command": true,
+        "unsafe": null
       },
       {
-        "drawable": "174.492 x 13.5720005",
+        "draw_error": null,
         "error_picture": false,
         "id": "hostile-math-02",
-        "max_ms": 6.086959,
-        "median_ms": 4.426833,
-        "ok": true,
-        "svg_bytes": 11709
+        "ink_pixels": 6304,
+        "max_ms": 5.4258750000000004,
+        "median_ms": 5.161417,
+        "ok": false,
+        "svg_bytes": 11709,
+        "undefined_command": true,
+        "unsafe": null
       },
       {
-        "drawable": "273.31198 x 13.5720005",
+        "draw_error": null,
         "error_picture": false,
         "id": "hostile-math-03",
-        "max_ms": 4.984667,
-        "median_ms": 4.93575,
-        "ok": true,
-        "svg_bytes": 17714
+        "ink_pixels": 980,
+        "max_ms": 5.956875,
+        "median_ms": 5.599792,
+        "ok": false,
+        "svg_bytes": 17714,
+        "undefined_command": true,
+        "unsafe": null
       },
       {
-        "drawable": "276.132 x 13.5720005",
+        "draw_error": null,
         "error_picture": false,
         "id": "hostile-math-04",
-        "max_ms": 6.855542,
-        "median_ms": 5.028042,
-        "ok": true,
-        "svg_bytes": 20009
+        "ink_pixels": 987,
+        "max_ms": 7.797,
+        "median_ms": 6.3005830000000005,
+        "ok": false,
+        "svg_bytes": 20009,
+        "undefined_command": true,
+        "unsafe": null
       },
       {
-        "drawable": "667.87195 x 12.893999",
+        "draw_error": null,
         "error_picture": true,
         "id": "hostile-math-05",
-        "max_ms": 23.611917,
-        "median_ms": 23.310542,
+        "ink_pixels": 8684,
+        "max_ms": 25.074875,
+        "median_ms": 24.863084,
         "ok": false,
-        "svg_bytes": 770
+        "svg_bytes": 770,
+        "undefined_command": false,
+        "unsafe": null
       },
       {
-        "drawable": "no: too large: 1357466 x 1357466",
+        "draw_error": "too large to draw: 1357466 x 1357466",
         "error_picture": false,
         "id": "hostile-math-06",
-        "max_ms": 1.154875,
-        "median_ms": 1.074083,
+        "ink_pixels": null,
+        "max_ms": 1.2698749999999999,
+        "median_ms": 1.123292,
         "ok": false,
-        "svg_bytes": 487
+        "svg_bytes": 487,
+        "undefined_command": false,
+        "unsafe": null
       }
     ]
   }

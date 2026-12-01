@@ -34,7 +34,8 @@ Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagr
   figures as indicative; repeat runs moved by up to 3x on the slowest file.
 - **Memory for ten diagrams:**
   - Rust: a counting allocator gives the peak and the bytes still held while the ten SVGs are kept. The pipeline is
-    measured twice: built new for the ten (fonts, renderer and label cache included), and again on the warmed one.
+    measured twice: built new for the ten and sampled while it is still live (fonts, renderer and label cache
+    included), and again on the warmed one.
   - QuickJS: the runtime's `malloc_size` after a full collection, with the bundle loaded, and again with ten SVGs
     kept.
 - **Drawability:** each SVG parsed by usvg 0.46 (the native client's engine, from perch's `Cargo.lock`) with the
@@ -47,15 +48,20 @@ Spike code, corpus, raw results and pictures: [spike-diagrams-math/](spike-diagr
   - Each call runs under the engine's deadlines (5 s to load, 500 ms for a task), enforced by an interrupt handler
     that the harness first proves stops an endless loop.
   - Calls over a render's 50 ms are counted.
-  - A MathJax error picture (`merror`) counts as a failure, not a success.
+  - A result counts as a success only if it passes the pipeline's own checks
+    ([picture.rs](spike-diagrams-math/rust/src/picture.rs)): nothing unsafe in the raw output, readable by usvg
+    with image references refused, within the client's 16,384 size limit, and visible ink when drawn with no fonts.
+  - A MathJax error picture (`merror`) and an undefined command (its name drawn in red) count as failures.
+- **Build:** the Rust crate links merman with the feature set proposed for perch-core (11 diagram types, the
+  cytoscape layout, no ELK), the same as the size probe, so its checks run the build being recommended.
 
 ## Mermaid renderers
 
 | Renderer | Licence | Types (corpus) | Warm ms per diagram | Ten diagrams | usvg draws it | Hostile input |
 | --- | --- | --- | --- | --- | --- | --- |
-| **merman 0.11** (Rust; [Zed's Mermaid backend](https://github.com/zed-industries/zed/pull/57644), per its README) | MIT or Apache-2.0 | 34 diagram features; 10/10 | 0.2–6.5 (first 12) | peak 1.0 MiB, 0.5 MiB kept, 503 KiB SVG | Yes, but labels are clipped with the default font (see below) | Refuses unquoted HTML labels. Strips the tags from quoted ones, keeping bold and italic. Drops `javascript:` links. Keeps a `click` to an `https` URL as `<a href>`. |
-| merman + pinned font + usvg rewrite (the proposed pipeline) | as above | 10/10 | 0.8–9.5, rewrite included (first 13) | built new: peak 6.9 MiB; warmed: peak 2.4 MiB; 1.9 MiB kept either way, 1.25 MiB of it SVG | Yes, with no fonts at all | Nothing left: no link, script or reference. |
-| **pele 1.13** (JS, T3's choice) in QuickJS | MIT | every Mermaid 12.1 type; 10/10 | 0.2–3.3, slowest call 3.4 (load 53 ms); none over 50 ms, none interrupted at 500 ms | heap 3.9 MiB loaded, +0.06 MiB for ten | After its CSS variables are replaced | Refuses unquoted HTML and `style ... url()`. Output has no link, handler or reference. |
+| **merman 0.11** (Rust; [Zed's Mermaid backend](https://github.com/zed-industries/zed/pull/57644), per its README) | MIT or Apache-2.0 | 34 diagram features; 10/10 | 0.3–7.7 (first 13) | peak 1.0 MiB, 0.5 MiB kept, 508 KiB SVG | Yes, but labels are clipped with the default font (see below) | Refuses unquoted HTML labels. Strips the tags from quoted ones, keeping bold and italic. Drops `javascript:` links. Keeps a `click` to an `https` URL as `<a href>`. |
+| merman + pinned font + usvg rewrite (the proposed pipeline) | as above | 10/10 | 0.9–10.1, rewrite included (first 13) | built new: peak 6.9 MiB, 6.3 MiB kept with the pipeline live; warmed: peak 2.4 MiB, +1.9 MiB kept; 1.25 MiB of SVG | Yes, with no fonts at all | Nothing left: no link, script or reference. |
+| **pele 1.13** (JS, T3's choice) in QuickJS | MIT | every Mermaid 12.1 type; 10/10 | 0.2–3.3, slowest call 3.6 (load 51–54 ms) across three runs; none over 50 ms, none interrupted at 500 ms; 10/10 pass every check | heap 3.9 MiB loaded, +0.06 MiB for ten | After its CSS variables are replaced | Refuses unquoted HTML and `style ... url()`. Output has no link, handler or reference. |
 | pele in Node (V8), for scale | | 10/10 | 0.06–1.1 | | | |
 | mermaid-svg 0.7 (Rust) | MIT | 23 types; 10/10 | 0.01–0.12 | 0.08 MiB | Yes | Keeps `onclick`, `javascript:` links and remote `url()`. Draws subgraphs overlapping and outside the frame. |
 | mermaid-rs-renderer 0.3 (Rust) | MIT | 23 types; 10/10 | 0.03–131; its two flowcharts took 130–260 across runs | 0.8 MiB | Yes; odd edge routing | Keeps `onerror`, `javascript:` links and remote `url()`. |
@@ -78,7 +84,7 @@ Pictures: [merman with its default font](spike-diagrams-math/shots/merman-defaul
 | --- | --- | --- | --- | --- | --- |
 | **latex-rust 2.1.1** (Rust; 3.x needs Rust 1.99) | MIT or Apache-2.0; STIX Two Math (OFL) built in | 0.04–0.07 | peak 0.2 MiB, 96 KiB SVG | Glyph paths only; no font needed to draw. [Picture](spike-diagrams-math/shots/latex-rust-matrix.png). | Refuses `\href`, `\url`, `\htmlClass`, `\includegraphics` and `\def` as unknown commands. The huge `\rule` gives an SVG usvg rejects, which also fails safe. |
 | mathra 1.12 (Rust) | MIT or Apache-2.0, fonts OFL | 0.04–0.08 | 0.1 MiB | Paths, plus speech in `<title>` and the source and a JSON tree in `<metadata>` | Accepts everything. The `javascript:` text survives as inert metadata. |
-| MathJax 3.2 (JS) in QuickJS | Apache-2.0 | 3.8–6.8, slowest call 24 (load 55 ms; 1.6 MiB bundle); none over 50 ms, none interrupted | heap 5.3 MiB loaded, +0.2 MiB for ten | Paths; 10/10 formulas drawable by usvg. [Picture](spike-diagrams-math/shots/mathjax-quickjs-matrix.png). | No link left with `base`, `ams`, `newcommand`, `noundefined` and `safe`. The `\def` bomb stops at `maxMacros` after 23 ms and returns an error picture. The huge `\rule` returns a picture 1,357,466 units square, refused as larger than the client draws (16,384). Each block gets a new TeX input, so a `\def` in one block cannot change a later one; the harness checks this, because a shared input did leak. |
+| MathJax 3.2 (JS) in QuickJS | Apache-2.0 | 4.1–7.6, slowest call 24–50 across three runs (load 54–58 ms; 1.6 MiB bundle). One call reached 50.4 ms in one run, with the machine's load average at 22; none interrupted | heap 5.3 MiB loaded, +0.2 MiB for ten | Paths; 10/10 formulas pass every check. [Picture](spike-diagrams-math/shots/mathjax-quickjs-matrix.png). | Loaded with `base`, `ams`, `newcommand` and `noundefined` only. `\href`, `\url`, `\htmlClass` and `\includegraphics` are unknown, so each comes out as its name in red, counted as a failure; no output carries a link, script or reference. The `\def` bomb stops at `maxMacros` after 23 ms and returns an error picture. The huge `\rule` returns a picture 1,357,466 units square, refused as larger than the client draws (16,384). Each block gets a new TeX input, so a `\def` in one block cannot change a later one; the harness checks this, because a shared input did leak. |
 | KaTeX | MIT | | | HTML and MathML only (T3 puts the MathML in a `<foreignObject>`) | GPUI cannot draw MathML. Rejected for native. |
 
 ## Why merman needs a pinned font, and what the rewrite buys

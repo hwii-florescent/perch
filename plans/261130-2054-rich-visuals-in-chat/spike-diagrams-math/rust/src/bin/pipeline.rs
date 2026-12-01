@@ -34,8 +34,12 @@ use merman::{
 
 #[path = "../count.rs"]
 mod count;
+#[path = "../picture.rs"]
+mod picture;
 #[path = "../refuse_images.rs"]
 mod refuse_images;
+
+use picture::{draw_without_fonts, ink, offence, MAX_SIDE, MIN_INK};
 
 struct Font {
     family: String,
@@ -178,90 +182,6 @@ impl Pipeline {
     }
 }
 
-/// The longest side the native client decodes (`crates/perch-native/src/files/media.rs` `MAX_SIDE`).
-const MAX_SIDE: f32 = 16_384.;
-
-/// Pixels darker than light grey: zero for an empty picture.
-const MIN_INK: usize = 500;
-
-/// Draws the SVG with no fonts at all and with image references refused, as a client with nothing to
-/// offer would. Returns the pixels and the scale they were drawn at.
-fn draw_without_fonts(svg: &str) -> Result<(resvg::tiny_skia::Pixmap, f32), String> {
-    let mut options = usvg::Options::default(); // no fonts at all
-    refuse_images::refuse_images(&mut options);
-    let tree = usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
-    let size = tree.size().to_int_size();
-    let scale = if size.width() < 200 { 4.0 } else { 1.0 };
-    let (w, h) = (
-        (size.width() as f32 * scale) as u32,
-        (size.height() as f32 * scale) as u32,
-    );
-    let mut pixmap =
-        resvg::tiny_skia::Pixmap::new(w.clamp(1, 4096), h.clamp(1, 4096)).ok_or("empty")?;
-    pixmap.fill(resvg::tiny_skia::Color::WHITE);
-    resvg::render(
-        &tree,
-        resvg::tiny_skia::Transform::from_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    Ok((pixmap, scale))
-}
-
-fn is_ink(p: &resvg::tiny_skia::PremultipliedColorU8) -> bool {
-    p.red() < 200 || p.green() < 200 || p.blue() < 200
-}
-
-fn ink(pixmap: &resvg::tiny_skia::Pixmap) -> usize {
-    pixmap.pixels().iter().filter(|p| is_ink(p)).count()
-}
-
-/// What a picture made from agent text must never carry. Returns the first offence found.
-fn offence(svg: &str) -> Option<String> {
-    let lower = svg.to_ascii_lowercase();
-    for needle in [
-        "<script",
-        "<a ",
-        "<a>",
-        "<foreignobject",
-        "<image",
-        "<iframe",
-        "<img",
-        "javascript:",
-        "@import",
-        "<style",
-    ] {
-        if lower.contains(needle) {
-            return Some(needle.to_string());
-        }
-    }
-    // A reference may only point inside the picture (href="#id", url(#id)).
-    for (i, _) in lower.match_indices("href=") {
-        if !lower[i + 5..]
-            .trim_start_matches(['"', '\''])
-            .starts_with('#')
-        {
-            return Some(lower[i..].chars().take(60).collect());
-        }
-    }
-    for (i, _) in lower.match_indices("url(") {
-        if !lower[i + 4..]
-            .trim_start_matches(['"', '\'', ' '])
-            .starts_with('#')
-        {
-            return Some(lower[i..].chars().take(60).collect());
-        }
-    }
-    let bytes = lower.as_bytes();
-    lower.match_indices(" on").find_map(|(i, _)| {
-        let name = bytes[i + 3..]
-            .iter()
-            .take_while(|b| b.is_ascii_alphabetic())
-            .count();
-        (name > 0 && bytes.get(i + 3 + name) == Some(&b'='))
-            .then(|| lower[i..].chars().take(40).collect())
-    })
-}
-
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() / 2]
@@ -380,13 +300,13 @@ fn main() {
         .iter()
         .filter(|(id, m, _)| *m && !id.starts_with("hostile"))
         .collect();
-    // Ten diagrams from a new pipeline (its fonts, renderer and label cache included), then the
-    // same ten again on the warmed one: what a session pays first, and what each later chat pays.
+    // Ten diagrams from a new pipeline, sampled while it and the ten SVGs are still live (its fonts,
+    // renderer and label cache included), then the same ten again on the warmed one: what a session
+    // pays first, and what each later chat adds.
     let (fresh_peak, fresh_retained, fresh) = count::measure(|| {
         let p = Pipeline::new(&font);
         let svgs: Vec<_> = ten.iter().map(|(_, _, s)| p.mermaid(s)).collect();
-        drop(p);
-        svgs
+        (p, svgs)
     });
     drop(fresh);
     let (peak, retained, kept) =
@@ -418,6 +338,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::picture::is_ink;
 
     const HOSTILE: &str = include_str!("../../../corpus/hostile-quoted.mmd");
     const FLOWCHART: &str = include_str!("../../../corpus/01-flowchart.mmd");
@@ -542,6 +463,19 @@ mod tests {
     #[test]
     fn a_picture_too_large_to_draw_is_refused() {
         let pipeline = test_pipeline();
+        let wide = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="10"><rect width="{w}" height="10"/></svg>"#,
+            w = MAX_SIDE + 1.
+        );
+        let refused = pipeline.flatten(&wide).unwrap_err();
+        assert!(refused.starts_with("too large"), "{refused}");
+        assert!(draw_without_fonts(&wide)
+            .unwrap_err()
+            .starts_with("too large"));
+        // At the limit it still converts.
+        assert!(pipeline
+            .flatten(&wide.replace(&format!("{}", MAX_SIDE + 1.), &format!("{MAX_SIDE}")))
+            .is_ok());
         assert!(pipeline.tex(r"\rule{100000em}{1em}").is_err());
     }
 }

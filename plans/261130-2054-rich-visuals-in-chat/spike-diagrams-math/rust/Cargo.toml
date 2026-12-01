@@ -10,7 +10,23 @@ publish = false
 [workspace]
 
 [dependencies]
-merman = "=0.11.0"
+# The feature set proposed for perch-core, the same as ../size-probe, so the checks run the build
+# being recommended: the common diagram types, the cytoscape layout (mindmap), no ELK.
+merman = { version = "=0.11.0", default-features = false, features = [
+    "svg",
+    "layout-cytoscape",
+    "diagram-flowchart",
+    "diagram-sequence",
+    "diagram-class",
+    "diagram-state",
+    "diagram-er",
+    "diagram-gantt",
+    "diagram-pie",
+    "diagram-mindmap",
+    "diagram-git-graph",
+    "diagram-journey",
+    "diagram-timeline",
+] }
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 mermaid-svg = "=0.7.0"
 ferrigura = "=0.11.0"
