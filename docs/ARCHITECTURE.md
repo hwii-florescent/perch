@@ -1017,6 +1017,17 @@ Until consent lands, only loopback pages are read, and a picture that would show
 one-time-code or shown password field answers `secret_field`. Each command is broadcast to
 viewers as `browser.activity`.
 
+**A page's console, requests and PDF** (`browser_agent/capture.rs` rules with `capture.js` and `console_hook.js`,
+native `browser/capture.rs`, `perch browser console|network|pdf`; capability `browser.capture.v1`, riding
+`browser.command`). Every native page runs the core's recorder from document start in `perch-agent`, and a console hook
+in the page's own world that hands bounded, rate-limited text to the recorder as DOM events; no native handler is
+reachable from the page. The rings (500 entries and 64 Ki characters each, main frame only) live in the page and go with
+its document. A wrapper around wry's navigation delegate adds the main document's HTTP status and its failed loads;
+WebKit gives no method or status for a page's own requests. Answers are checked, redacted (console text included),
+capped at 256 KiB and refused rather than cut, and labelled like reads; a PDF, like a picture, is refused when it would
+show another site's frame or a typed secret field, and is made only of a page on screen. Safari's Web Inspector attaches
+only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
+
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the
 core projects the transcript it reads that row back: a user row whose text is exactly a banner this module
