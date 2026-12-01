@@ -254,20 +254,24 @@ Terminal-specific contracts:
 - **Chat visuals** (`perch show`, capability `chat.visuals.v1`; `visuals.rs`, `db/visuals.rs`,
   `server/visuals.rs`). `POST agent/show` takes an agent token for its own session, a local
   Workspace only, and a path inside that Workspace or the run's notes folder after symlinks and `..`
-  resolve. The core reads the file once (no symlink followed, a regular file, at most 10 MiB),
-  sniffs its type from the bytes (PNG, JPEG, GIF, WebP, or an SVG of at most 2 MiB whose every
-  `href` is `#`, `data:` or http(s), with no internal DOCTYPE subset: the native renderer would
-  otherwise read a local file it names), and keeps a 0600 copy beside the database
+  resolve. The core reads the file once (walking down from that folder with no symlink followed at any
+  step, so a folder swapped for a link after the check reads nothing; a regular file, at most
+  10 MiB), sniffs its type from the bytes (PNG, JPEG, GIF or WebP of at most 16 megapixels, or a
+  well-formed SVG document of at most 2 MiB in the SVG namespace whose every `href` is `#`,
+  `data:` or http(s), with no internal DOCTYPE subset), and keeps a 0600 copy beside the database
   (`<db dir>/visuals/<session>/<id>`, its SHA-256 in table `chat_visuals`); a later change to the
   source changes nothing shown. A title is plain text, at most 120 characters, control and
   bidirectional characters written out. A session keeps at most 100 visuals and 200 MiB; past
   that `perch show` is refused. Each visual is anchored to the block that was live when it was
-  shown (the running Run, else the last block) and listed in `NativeUiTranscript.visuals`; an
+  shown (the running Run, waiting up to 1.5 s for the observer to see it, else the last block), refused
+  if the session was deleted meanwhile, and listed in `NativeUiTranscript.visuals`; an
   anchor no longer in a truncated snapshot is left out. `GET visual?id=` (a person's token, never an
   agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
   CSP, `nosniff`, same-origin CORP, `no-store`). Deleting the session deletes its rows and copies;
   nothing else expires them. `visuals` goes to every viewer as an optional field: clients do not
-  advertise capabilities to the core, and an older one ignores it.
+  advertise capabilities to the core, and an older one ignores it. The native client draws an SVG
+  (a visual, or a file in the Files viewer) through `files::media::sealed_svg`: usvg reading no
+  file or URL the SVG names, only inline raster `data:` pictures.
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support

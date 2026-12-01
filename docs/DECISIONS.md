@@ -11,22 +11,27 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 
 - **What.** `perch show <path> [--title <text>]` puts a PNG, JPEG, GIF, WebP or SVG an agent made into its own
   session's conversation. The file must be in the session's Workspace or its run's notes folder. Perch keeps a copy, so
-  changing the file later changes nothing shown. The Chat view draws it bounded with its title beneath, and a press
-  opens it full size. The plan is `plans/261130-2054-rich-visuals-in-chat/`; ARCHITECTURE "Chat visuals" holds the
+  changing the file later changes nothing shown. The Chat view draws it bounded with its title beneath, a press
+  opens it full size, and "Open file" opens the Workspace file it came from. The plan is `plans/261130-2054-rich-visuals-in-chat/`; ARCHITECTURE "Chat visuals" holds the
   contract.
-- **Safety.** The core reads the type from the bytes, not the name, so renamed HTML is refused. An SVG may name only
-  `#`, `data:` or http(s), because the native renderer would read a local file it names; neither client fetches what
-  it names. The web draws the copy as an `<img>` behind the workspace-file sandbox headers. The native client decodes
-  it with usvg and the image crate, off the UI thread, at display size. Only a person's token reads a visual; an
-  agent's token shows one only into its own session.
+- **Safety.** The core reads the file by walking down from the Workspace or notes folder with no link followed, and
+  reads the type from the bytes, not the name, so renamed HTML is refused. An SVG must be a whole SVG document and
+  may name only `#`, `data:` or http(s); a picture has at most 16 megapixels. Neither client fetches what an SVG
+  names: the web draws the copy as an `<img>` behind the workspace-file sandbox headers, and the native client draws
+  SVG with usvg set to read no file or URL (`files::media::sealed_svg`, also used by the Files viewer), one picture
+  at a time, off the UI thread, at display size. GPUI's own SVG renderer keeps usvg's default, which reads local files
+  an SVG names; sealing it there needs a `PERCH:` patch the owner has not approved. Only a person's token reads a
+  visual; an agent's token shows one only into its own session.
 - **Defaults for the plan's open questions.**
-  - Placement: after the block that was live when the picture was shown (the running Run, else the last block).
+  - Placement: after the block that was live when the picture was shown (the running Run, else the last block). The
+    core waits up to 1.5 s for the observer to see the step that ran `perch show`.
   - Retention: 100 visuals or 200 MiB per session, whichever comes first. Past that, `perch show` is refused. Deleting
     the session deletes its visuals; nothing else expires them.
   - Surfaces: chat only. The terminal view and remote Workspaces get nothing (`perch show` refuses a remote
     Workspace), and remote sessions are follow-on work.
   - Remote images: the web did load a reply's remote images, so they are now text placeholders, as the file preview
-    and the native chat already made them. Styles that fetch (`url(`, `@import`) are dropped.
+    and the native chat already made them. A reply keeps no styles (CSS escapes can spell any fetching function), and
+    SVG paint keeps only `url(#id)`.
 - **Deviation.** The plan sends `visuals` only to clients that advertise `chat.visuals.v1`. Clients do not advertise
   capabilities to the core, so it goes to every viewer as an optional field; older clients ignore it. The core
   advertises the capability, and a client draws only the kinds it knows: any other kind is a quiet "This app cannot
