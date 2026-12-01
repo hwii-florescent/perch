@@ -256,7 +256,7 @@ Terminal-specific contracts:
   Workspace only, and a path inside that Workspace or the run's notes folder after symlinks and `..`
   resolve. The core reads the file once (walking down from that folder with no symlink followed at any
   step, so a folder swapped for a link after the check reads nothing; a regular file, at most
-  10 MiB), sniffs its type from the bytes (PNG, JPEG, GIF or WebP of at most 16 megapixels, or a
+  10 MiB), sniffs its type from the bytes (a whole PNG, JPEG, GIF or WebP of at most 16 megapixels, or a
   well-formed SVG document of at most 2 MiB in the SVG namespace whose every `href` is `#`,
   `data:` or http(s), with no internal DOCTYPE subset), and keeps a 0600 copy beside the database
   (`<db dir>/visuals/<session>/<id>`, its SHA-256 in table `chat_visuals`); a later change to the
@@ -269,7 +269,8 @@ Terminal-specific contracts:
   agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
   CSP, `nosniff`, same-origin CORP, `no-store`). Deleting the session deletes its rows and copies;
   nothing else expires them. `visuals` goes to every viewer as an optional field: clients do not
-  advertise capabilities to the core, and an older one ignores it. The native client draws an SVG
+  advertise capabilities to the core, and an older one ignores it. The hub leaves a remote core's
+  `visuals` out of the snapshots it passes on: their copies are served only by that core. The native client draws an SVG
   (a visual, or a file in the Files viewer) through `files::media::sealed_svg`: usvg reading no
   file or URL the SVG names, only inline raster `data:` pictures.
   Settings → Terminal can switch dropped paths from safe single quotes to safe

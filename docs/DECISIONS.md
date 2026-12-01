@@ -16,7 +16,8 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   contract.
 - **Safety.** The core reads the file by walking down from the Workspace or notes folder with no link followed, and
   reads the type from the bytes, not the name, so renamed HTML is refused. An SVG must be a whole SVG document and
-  may name only `#`, `data:` or http(s); a picture has at most 16 megapixels. Neither client fetches what an SVG
+  may name only `#`, `data:` or http(s); a picture has at most 16 megapixels and must be whole (one still being
+  written is refused). Neither client fetches what an SVG
   names: the web draws the copy as an `<img>` behind the workspace-file sandbox headers, and the native client draws
   SVG with usvg set to read no file or URL (`files::media::sealed_svg`, also used by the Files viewer), one picture
   at a time, off the UI thread, at display size. GPUI's own SVG renderer keeps usvg's default, which reads local files
@@ -28,7 +29,8 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
   - Retention: 100 visuals or 200 MiB per session, whichever comes first. Past that, `perch show` is refused. Deleting
     the session deletes its visuals; nothing else expires them.
   - Surfaces: chat only. The terminal view and remote Workspaces get nothing (`perch show` refuses a remote
-    Workspace), and remote sessions are follow-on work.
+    Workspace, and the hub leaves a remote core's visuals out of the snapshots it passes on), and remote sessions are
+    follow-on work.
   - Remote images: the web did load a reply's remote images, so they are now text placeholders, as the file preview
     and the native chat already made them. A reply keeps no styles (CSS escapes can spell any fetching function), and
     SVG paint keeps only `url(#id)`.
