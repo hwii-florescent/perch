@@ -289,6 +289,9 @@ pub struct AgentRuntimeAdapter {
     /// when the phone gives the size up, that view has it again at that size
     /// ([`Self::give_size_back`]). A desktop taking the size clears it.
     size_before_phone: Mutex<HashMap<AgentKey, (ClientIdentity, Option<(u16, u16)>)>>,
+    /// The foreground observer's last `ps` output, when it was taken and the fingerprint of the
+    /// terminals' process trees then ([`process_trees`]): reused while that fingerprint holds.
+    process_table: Mutex<Option<(u64, std::time::Instant, Arc<str>)>>,
     /// Asks the lifecycle task to look at the foreground jobs now instead of at its next tick:
     /// a person pressed Enter (a command may have started an agent) or a process ended, and a tab
     /// should show it at once ([`Self::nudge`]).
@@ -326,6 +329,7 @@ impl AgentRuntimeAdapter {
             bare: std::sync::OnceLock::new(),
             identities: std::sync::OnceLock::new(),
             size_before_phone: Mutex::new(HashMap::new()),
+            process_table: Mutex::new(None),
             nudge: Arc::new(tokio::sync::Notify::new()),
         }
     }
@@ -444,18 +448,46 @@ impl AgentRuntimeAdapter {
     /// POSIX ps's '+' flag excludes background/suspended agents. Use the
     /// nearest agent ancestor, so its tool subprocesses cannot steal its icon.
     pub async fn refresh_current_providers(&self) -> anyhow::Result<Vec<String>> {
-        let text = if self.active.lock().unwrap().is_empty() {
-            String::new()
+        let roots: Vec<u32> = self
+            .active
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|runtime| {
+                let terminal = &runtime.handle.terminal;
+                terminal
+                    .process_id
+                    .filter(|_| terminal.daemon_session.is_some())
+            })
+            .collect();
+        let trees = process_trees(&roots);
+        let kept = self
+            .process_table
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(seen, taken, _)| trees == Some(*seen) && taken.elapsed() < PROCESS_TABLE_KEPT)
+            .map(|(_, _, text)| text.clone());
+        let text: Arc<str> = if self.active.lock().unwrap().is_empty() {
+            Arc::from("")
+        } else if let Some(text) = kept {
+            text
         } else {
-            // ponytail: one POSIX ps snapshot per second for all panes; move
-            // to daemon foreground-process events if polling becomes costly.
+            // One POSIX ps snapshot for all panes, taken only when a terminal's process tree changed
+            // (or PROCESS_TABLE_KEPT passed): a snapshot costs ~35 ms of CPU on a Mac with 800
+            // processes, which once a second was more than the whole idle app.
             let mut command = tokio::process::Command::new("ps");
             command
                 .args(["-ax", "-o", "pid=,ppid=,stat=,comm=,args="])
                 .kill_on_drop(true);
             let output = tokio::time::timeout(Duration::from_secs(2), command.output()).await??;
             anyhow::ensure!(output.status.success(), "foreground process query failed");
-            String::from_utf8_lossy(&output.stdout).into_owned()
+            let text: Arc<str> = String::from_utf8_lossy(&output.stdout).into();
+            if let Some(trees) = trees {
+                *self.process_table.lock().unwrap() =
+                    Some((trees, std::time::Instant::now(), text.clone()));
+            }
+            text
         };
         let processes = process_snapshot(&text);
         let mut names = HashMap::new();
@@ -2394,6 +2426,80 @@ fn process_cwd(pid: u32) -> Option<String> {
     }
 }
 
+/// How long a `ps` snapshot stands for unchanged process trees: [`process_trees`] cannot see an
+/// `exec` that keeps the process name (`node a.js` becoming `node b.js`), so that is noticed this late.
+const PROCESS_TABLE_KEPT: Duration = Duration::from_secs(30);
+
+/// A fingerprint of the process trees under `roots`: of each process its id, parent, group, its
+/// terminal's foreground group, state, name and start. When two are equal, `ps` lists the same
+/// processes under them with the same flags and names. `None` where it cannot be read cheaply: then
+/// the caller asks `ps` every time.
+fn process_trees(roots: &[u32]) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        let mut roots = roots.to_vec();
+        roots.sort_unstable();
+        let mut left = 4096usize;
+        for root in roots {
+            let mut stack = vec![root];
+            while let Some(pid) = stack.pop() {
+                left = left.checked_sub(1)?;
+                // SAFETY: zeroed plain-data structs the kernel fills; byte counts are checked.
+                let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+                let size = std::mem::size_of_val(&info) as libc::c_int;
+                let read = unsafe {
+                    libc::proc_pidinfo(
+                        pid as libc::c_int,
+                        libc::PROC_PIDTBSDINFO,
+                        0,
+                        (&mut info as *mut libc::proc_bsdinfo).cast(),
+                        size,
+                    )
+                };
+                if read == size {
+                    let started = (info.pbi_start_tvsec, info.pbi_start_tvusec);
+                    let groups = (info.pbi_pgid, info.e_tpgid);
+                    (
+                        pid,
+                        info.pbi_ppid,
+                        groups,
+                        info.pbi_status,
+                        info.pbi_comm,
+                        started,
+                    )
+                        .hash(&mut hash);
+                } else {
+                    (pid, u32::MAX).hash(&mut hash);
+                }
+                let mut children = [0 as libc::pid_t; 256];
+                let count = unsafe {
+                    libc::proc_listchildpids(
+                        pid as libc::pid_t,
+                        children.as_mut_ptr().cast(),
+                        std::mem::size_of_val(&children) as libc::c_int,
+                    )
+                };
+                let children = children.get(..usize::try_from(count).ok()?)?;
+                if children.len() == 256 {
+                    return None;
+                }
+                let mut children = children.to_vec();
+                children.sort_unstable();
+                stack.extend(children.into_iter().map(|child| child as u32));
+            }
+        }
+        Some(hash.finish())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // ponytail: Linux and others ask `ps` every tick; /proc could give the same fingerprint.
+        let _ = roots;
+        None
+    }
+}
+
 fn process_snapshot(text: &str) -> HashMap<u32, ForegroundProcess<'_>> {
     text.lines()
         .filter_map(|line| {
@@ -2682,6 +2788,49 @@ mod tests {
         let seen = super::process_cwd(std::process::id()).unwrap();
         assert_eq!(std::path::Path::new(&seen).canonicalize().unwrap(), here);
         assert_eq!(super::process_cwd(u32::MAX - 1), None);
+    }
+
+    /// The foreground observer reuses its `ps` snapshot while this fingerprint holds, so it must move
+    /// when a process starts or ends under a terminal, and come back when the tree is as it was.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn process_trees_follow_a_child_starting_and_ending() {
+        use std::io::Write;
+        // Not /bin/sh: on macOS it is a shim that execs bash, which changes its name after the spawn.
+        let mut shell = std::process::Command::new("/bin/bash")
+            .args([
+                "-c",
+                "read a; /bin/sleep 30 & read b; kill $!; wait; read c",
+            ])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let root = [shell.id()];
+        let settled = |differs: &dyn Fn(u64) -> bool| {
+            let started = std::time::Instant::now();
+            loop {
+                let now = super::process_trees(&root).unwrap();
+                if differs(now) || started.elapsed() > Duration::from_secs(5) {
+                    return now;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let alone = super::process_trees(&root).unwrap();
+        let stdin = shell.stdin.as_mut().unwrap();
+        stdin.write_all(b"\n").unwrap();
+        let with_child = settled(&|now| now != alone);
+        assert_ne!(with_child, alone, "a child started");
+        assert_eq!(
+            super::process_trees(&root),
+            Some(with_child),
+            "nothing changed"
+        );
+        stdin.write_all(b"\n").unwrap();
+        assert_eq!(settled(&|now| now == alone), alone, "the child ended");
+        stdin.write_all(b"\n").unwrap();
+        shell.wait().unwrap();
+        assert_ne!(super::process_trees(&root), Some(alone), "the shell ended");
     }
 
     #[test]
