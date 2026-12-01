@@ -50,12 +50,20 @@ const INTERRUPTS = /^ {0,3}([-*+]|1[.)])[ \t]+\S/;
 const indent = (line) => line.length - line.trimStart().length;
 
 /** Whether `text` ends a list item whose content is indented `width`, where `marked` ends it although a paragraph
- * could go on there: as the line itself (`own`, indented less than the content), a fence, a heading, an HTML start, a
- * marker or a rule; as the line before it (cut at the content's indent), a fence, a heading, a rule or indented code. */
+ * could go on there: as the line itself (`own`, indented less than the content), a fence, a heading, a quote, an HTML
+ * start, a marker or a rule; as the line before it (cut at the content's indent), a fence, a heading, a rule or
+ * indented code. */
+const ITEM_ENDS = new Map(); // the pattern for each width and side, made once
 function endsItem(text, width, own) {
-  const starts = own ? "```|~~~|#|<(?:[a-z].*>|!--)|(?:[-*+]|\\d{1,9}[.)])(?:[ \\t]|$)" : "```|~~~|#";
-  return new RegExp(`^ {0,${Math.min(3, width - 1)}}(?:${starts}|([-*_])(?: *\\1){2,} *$)`, "i").test(text) || (!own && /^ {4,}\S/.test(text));
+  const key = `${width} ${own}`;
+  let ends = ITEM_ENDS.get(key);
+  if (!ends) {
+    const starts = own ? "```|~~~|#|>|<(?:[a-z].*>|!--)|(?:[-*+]|\\d{1,9}[.)])(?:[ \\t]|$)" : "```|~~~|#";
+    ITEM_ENDS.set(key, (ends = new RegExp(`^ {0,${Math.min(3, width - 1)}}(?:${starts}|([-*_])(?: *\\1){2,} *$)`, "i")));
+  }
+  return ends.test(text) || (!own && /^ {4,}\S/.test(text));
 }
+
 
 /** The raw HTML blocks `marked` reads (CommonMark's kinds): `pre`, `script`, `style` or `textarea` to the line with its
  * closing tag, a comment to the line with its `-->`, and a block-level tag (which may end a paragraph), or any other tag
@@ -64,13 +72,19 @@ const HTML_RAW = /^ {0,3}<(pre|script|style|textarea)(\s|>|$)/i;
 const HTML_BLOCK = /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(\s|\/?>|$)/i;
 const HTML_TAG_LINE = /^ {0,3}<\/?(?!script|pre|style|textarea)[a-z][\w-]*(\s[^<>]*)?\/?>\s*$/i;
 const BLANK = /^\s*$/;
-/** The line that ends the raw HTML block `line` starts (`follows`: where a paragraph could not go on), or null. */
-function htmlEnd(line, follows) {
+/** A setext heading's underline, which makes the paragraph line above it a heading. */
+const SETEXT = /^ {0,3}(=+|-+) *$/;
+/** The line that ends the raw HTML block `line` starts (`follows`: where a paragraph could not go on; `next`: the
+ * line after it), or null. */
+function htmlEnd(line, follows, next = "") {
+  // After a paragraph's line only an unindented start ends the paragraph, and not when the next line underlines it.
+  if (!follows && (!line.startsWith("<") || SETEXT.test(next))) return null;
   const raw = HTML_RAW.exec(line);
   if (raw) return new RegExp(`</${raw[1]}>`, "i");
   if (/^ {0,3}<!--/.test(line)) return /-->/;
   return HTML_BLOCK.test(line) || (follows && HTML_TAG_LINE.test(line)) ? BLANK : null;
 }
+
 
 /**
  * An agent's message as the web's `ChatMarkdown` draws it: Markdown runs, with each `perch-ui` block the web's
@@ -118,8 +132,8 @@ export function uiSegments(text, streaming = false) {
   };
   const definitions = []; // [line index, line]
   let fence = null;
-  let closed = -1; // the line that closed the last fence
-  let item = null; // the outermost list item open: { width: its content's indent, blank: it has a blank line }
+  let closed = -1; // the line that closed the last fence or raw HTML block
+  let item = null; // the outermost list item open: { width: its content's indent, blank: it has a blank line, empty: it began so, at: its line }
   let html = null; // the line that ends the raw HTML block the scan is in
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -131,8 +145,12 @@ export function uiSegments(text, streaming = false) {
       ended = true;
     }
     if (blank && (fence?.item ?? item)) (fence?.item ?? item).blank = true;
+    if (blank && !fence && item?.empty && item.at === i - 1) item = null; // an empty item ends at a blank line after it
     if (html) {
-      if (html.test(line)) html = null;
+      if (html.test(line)) {
+        if (html !== BLANK) closed = i; // the next line starts a block
+        html = null;
+      }
       continue;
     }
     const m = FENCE.exec(line);
@@ -145,12 +163,15 @@ export function uiSegments(text, streaming = false) {
       const marker = LIST_ITEM.exec(line);
       if (marker && !NOT_PARAGRAPH.test(line) && (follows || item || INTERRUPTS.test(line))) {
         const spaces = marker[3].length;
-        const width = marker[1].length + marker[2].length + (spaces >= 1 && spaces <= 4 ? spaces : 1);
-        if (!item || indent(line) < item.width) item = { width, blank: false }; // a deeper one is in this item
+        // An empty item's content is one space in, and any less indented line ends it, as after a blank line.
+        const empty = !line.slice(marker[0].length).trim();
+        const width = marker[1].length + marker[2].length + (spaces >= 1 && spaces <= 4 && !empty ? spaces : 1);
+        if (!item || indent(line) < item.width) item = { width, blank: empty, empty, at: i }; // a deeper one is in this item
       }
-      const end = item ? null : htmlEnd(line, follows);
+      const end = item ? null : htmlEnd(line, follows, lines[i + 1]);
       if (end) {
-        html = end !== BLANK && end.test(line) ? null : end;
+        if (end !== BLANK && end.test(line)) closed = i; // a one-line block
+        else html = end;
         continue;
       }
       if (follows && DEFINITION.test(line)) definitions.push([i, line]);

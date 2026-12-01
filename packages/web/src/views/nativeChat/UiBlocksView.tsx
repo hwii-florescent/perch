@@ -95,7 +95,8 @@ export function PerchUi({ blocks, budget = MAX_UI_ELEMENTS }: { blocks: UiBlock[
           const cells = (texts: string[], role: string) => shares.map((share, c) => <div key={c} role={role} className={CELL} style={{ flexGrow: share, minWidth: widths[c] }}>{texts[c] ?? ""}</div>);
           // The rows are as wide as their cells' least widths, so a row's fill and line reach its last cell when the block
           // scrolls. The lines saying what is left out sit under the table, not in it, where only rows belong.
-          return <div key={index} data-ui="table" className="overflow-x-auto rounded-soft bg-surface-0 text-[0.92em]">
+          // It takes focus, so a keyboard can scroll it too (`DiffCard` does the same).
+          return <div key={index} data-ui="table" tabIndex={0} className="overflow-x-auto rounded-soft bg-surface-0 text-[0.92em]">
             <div role="table" aria-label={b.caption} style={{ minWidth: `calc(${columnEms(shares)}em + ${shares.length * 1.5}rem)` }}>
               {b.caption && <div aria-hidden className="px-3 py-[0.4em] text-subtext-0">{b.caption}</div>}
               <div role="row" className="flex bg-surface-1 font-semibold text-subtext-0">{cells(b.columns, "columnheader")}</div>

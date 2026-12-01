@@ -85,6 +85,8 @@ test("each run carries the message's link definitions, so a link before a block 
   assert.deepEqual(kinds(open), ["markdown", "ui", "markdown"]);
   assert.equal(open[2].refs, undefined);
   const inline = uiSegments(`Text line\n[d]: https://x\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n\nSee [d].`);
+  // Right after a comment, which ends a raw HTML block.
+  assert.equal(uiSegments(`See [d].\n\n\`\`\`perch-ui\n${callout}\n\`\`\`\n<!-- c -->\n[d]: https://x`)[0].refs, "\n\n[d]: https://x");
   assert.equal(inline[2].refs, undefined);
 });
 
@@ -147,6 +149,20 @@ test("lifts exactly the top-level perch-ui code blocks the web's marked finds", 
     `Para\n<div>\n${block}`,
     `<b>bold</b> text\n${block}`,
     `<!-- note -->\n${block}`,
+    // An HTML start indented after a paragraph line, or one the next line makes a setext heading, is the paragraph's.
+    `Title\n  <div>\n${block}`,
+    ` Title\n <!-- x\n${block}`,
+    `text\n<!--\n---\n${block}`,
+    `Title\n<summary>x</summary>\n---\n${block}`,
+    // A quote less indented than an item ends it; an empty item ends at a less indented line or a blank line after it.
+    `- a\n> q\n\n   ~~~\n${block}`,
+    `  - b\n> q\n<span>\n${block}`,
+    `-\nTitle\n   \`\`\`text\n${block}`,
+    `1.\ntext\n   ~~~\n${block}`,
+    `-\n\n  \`\`\`\n-\n1) x\n${block}`,
+    // The line after a raw HTML block's closing line starts a block.
+    `<pre>\nx\n</pre>\n2. a\n   \`\`\`text\n   foo\n${block}`,
+    `<!-- c -->\n2. a\n   \`\`\`text\n   foo\n${block}`,
   ];
   for (const text of messages) {
     const web = marked.lexer(text).filter((t) => t.type === "code" && t.lang === "perch-ui").length;
@@ -160,7 +176,8 @@ test("on random messages of tricky lines, lifts the blocks marked finds, but for
   const block = `\`\`\`perch-ui\n${callout}\n\`\`\``;
   const pool = ["", "", "text", "- a", "1. a", "2. b", "-", "  \`\`\`text", "   \`\`\`text", "\`\`\`", "  \`\`\`", "\`\`\`js", block, block,
     "<div>", "</div>", "<b>x</b> y", "<!-- c -->", "<pre>", "</pre>", "# H", "#x", "---", "   foo", "  - b", "<= 5", "[d]: https://x",
-    "    code", "> q", "~~~", "   ~~~", "<span>", "</span>", "<!--", "-->", "<p>", "<preview>", "* * *", "1) x", "+ y", " 1. d"];
+    "    code", "> q", "~~~", "   ~~~", "<span>", "</span>", "<!--", "-->", "<p>", "<preview>", "* * *", "1) x", "+ y", " 1. d",
+    "Title", "1.", "- ", "  <div>", " <!-- x", "===", "> \`\`\`text", "<summary>x</summary>", "</script>"];
   let seed = 2463534242;
   const random = (n) => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; };
   let checked = 0;
