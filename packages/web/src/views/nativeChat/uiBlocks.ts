@@ -19,6 +19,15 @@ const TONES = ["info", "success", "warning", "error"];
 const STATES = ["todo", "doing", "done", "failed"];
 
 const str = (value: unknown): string | undefined => typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
+/** A bar's value as `Number()` reads it, or 0 when that is not finite or throws (an object whose `toString` is no function). */
+const num = (value: unknown): number => {
+  try {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  } catch {
+    return 0;
+  }
+};
 const tone = (value: unknown): Tone | undefined => TONES.includes(value as string) ? value as Tone : undefined;
 const list = (value: unknown): Record<string, unknown>[] | null =>
   Array.isArray(value) && value.length <= MAX_UI_ITEMS && value.every((item) => item && typeof item === "object" && !Array.isArray(item)) ? value as Record<string, unknown>[] : null;
@@ -49,7 +58,7 @@ function block(raw: unknown): UiBlock | null {
     case "bars": {
       const items = list(o.items);
       if (!items) return null;
-      return { type: "bars", items: items.map((i) => ({ label: str(i.label) ?? "", value: Number.isFinite(Number(i.value)) ? Number(i.value) : 0 })), ...(str(o.title) ? { title: str(o.title) } : {}) };
+      return { type: "bars", items: items.map((i) => ({ label: str(i.label) ?? "", value: num(i.value) })), ...(str(o.title) ? { title: str(o.title) } : {}) };
     }
     default:
       return null;

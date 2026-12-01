@@ -72,6 +72,28 @@ it("draws its blocks' items up to its element budget, in order, and says how man
   expect(small.querySelector("[data-ui-rest]")).toBeNull();
 });
 
+it("keeps a wide table readable: each column has a least width and the block scrolls the table sideways", () => {
+  // 20 columns need 20 x 1.5rem of padding alone, more than a phone's width: without a least width each column would be
+  // crushed to its padding, and a block that clips would hide the rest.
+  const columns = Array.from({ length: 20 }, (_, c) => `Column ${c}`);
+  const host = render(<PerchUi blocks={parseUi(JSON.stringify({ type: "table", columns, rows: [columns.map((_, c) => (c ? `cell ${c}` : "id"))] }))!} />);
+  const block = host.querySelector<HTMLElement>("[data-ui=table]")!;
+  expect(block.className).toContain("overflow-x-auto");
+  expect(block.className).not.toContain("overflow-hidden");
+  expect(block.tabIndex, "a keyboard can reach and scroll it").toBe(0);
+  expect([block.getAttribute("role"), block.getAttribute("aria-label")]).toEqual(["region", "Table"]);
+  // "Column 0" and "id": a share of 8 characters, so 4.8em of text; "Column 12" and "cell 12" are capped at 8 too.
+  const cells = [...host.querySelectorAll<HTMLElement>("[role=columnheader], [role=cell]")];
+  expect(cells).toHaveLength(40);
+  for (const cell of cells) expect(cell.style.minWidth).toBe("calc(4.8em + 1.5rem)");
+  // The rows are as wide as all those columns, so their fill and line reach the last one.
+  expect(host.querySelector<HTMLElement>("[role=table]")!.style.minWidth).toBe("calc(96em + 30rem)");
+  // A short column needs less: a share of 4 characters.
+  const narrow = render(<PerchUi blocks={parseUi('{"type":"table","columns":["#"],"rows":[["1"]]}')!} />);
+  expect(narrow.querySelector<HTMLElement>("[role=cell]")!.style.minWidth).toBe("calc(2.4em + 1.5rem)");
+  expect(narrow.querySelector<HTMLElement>("[role=table]")!.style.minWidth).toBe("calc(2.4em + 1.5rem)");
+});
+
 it("shows a fenced block's code with its language and a copy button", () => {
   const host = render(<CodeBlock lang="ts" text={"const a = 1;\nconst b = 2;"} />);
   expect(host.querySelector("pre")?.textContent).toBe("const a = 1;\nconst b = 2;");
