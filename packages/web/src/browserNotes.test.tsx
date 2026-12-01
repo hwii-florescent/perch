@@ -152,3 +152,24 @@ it("a picked note opens for its comment; B boxes the element, Undo takes a strok
   await act(async () => button("Done").click());
   expect(act2.save).toHaveBeenCalledTimes(1);
 });
+
+it("a drawing stays within what the core keeps: 100 strokes, 1000 points in a pen line", async () => {
+  const act3 = actions();
+  await show({ actions: act3, picked: "b", pictures: { b: { picture: "data:image/png;base64,AAAA", drawing: null } } });
+  const toolbar = host.querySelector('[role="toolbar"]')!;
+  await act(async () => { for (let i = 0; i < 101; i++) toolbar.dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true })); });
+  expect(host.querySelectorAll("svg rect")).toHaveLength(100);
+  expect(button("Box element").disabled).toBe(true);
+  await act(async () => button("Undo").click());
+  await act(async () => button("Pen").click());
+  const area = host.querySelector(".cursor-crosshair")!;
+  await act(async () => {
+    area.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    for (let i = 0; i < 1200; i++) area.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    area.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  });
+  await act(async () => button("Save").click());
+  const strokes = act3.save.mock.calls[0]![0].strokes;
+  expect(strokes).toHaveLength(100);
+  expect(strokes[99].points).toHaveLength(1000);
+});

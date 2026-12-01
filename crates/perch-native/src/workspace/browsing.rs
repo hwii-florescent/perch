@@ -277,9 +277,14 @@ impl Workspace {
         let (said, mut told) = futures::channel::mpsc::unbounded::<(String, DesignInput)>();
         let keys = self.browsing.keys.clone();
         let (picking, design_keys) = (self.browsing.picking.clone(), said.clone());
-        let take = Rc::new(move |keystroke: &Keystroke| {
-            // While a page picks, its picking keys are the picker's and no other key of the page's reaches it.
-            let picker = picking.borrow().first().map(|(key, _)| key.clone());
+        let take = Rc::new(move |keystroke: &Keystroke, (x, y): (f64, f64)| {
+            // While the page with the keyboard picks, its picking keys are the picker's and no other key reaches it.
+            // Another page's keys are its own.
+            let picker = picking
+                .borrow()
+                .iter()
+                .find(|(_, frame)| holds(frame, x, y))
+                .map(|(key, _)| key.clone());
             if let Some(page) = &picker {
                 let m = &keystroke.modifiers;
                 let plain = !(m.control || m.alt || m.platform || m.function);
@@ -312,13 +317,11 @@ impl Workspace {
         });
         let picking = self.browsing.picking.clone();
         let pointer = Rc::new(move |mouse: crate::browser::keys::Mouse, x: f64, y: f64| {
-            let over = picking.borrow().iter().find_map(|(key, f)| {
-                let inside = x >= f64::from(f.x)
-                    && y >= f64::from(f.y)
-                    && x < f64::from(f.x + f.width)
-                    && y < f64::from(f.y + f.height);
-                inside.then(|| key.clone())
-            });
+            let over = picking
+                .borrow()
+                .iter()
+                .find(|(_, frame)| holds(frame, x, y))
+                .map(|(key, _)| key.clone());
             let Some(key) = over else {
                 return false;
             };
@@ -946,4 +949,12 @@ impl Workspace {
             let _ = this.update(cx, |_, cx| cx.notify());
         }));
     }
+}
+
+/// Whether `frame` (window points) holds the point.
+fn holds(frame: &Frame, x: f64, y: f64) -> bool {
+    x >= f64::from(frame.x)
+        && y >= f64::from(frame.y)
+        && x < f64::from(frame.x + frame.width)
+        && y < f64::from(frame.y + frame.height)
 }

@@ -21,7 +21,7 @@ pub const BRIDGE_CAPABILITY: &str = "context.bridge.browser.v1";
 /// Most notes on one page, and in one workspace.
 pub const MAX_PER_PAGE: usize = 50;
 pub const MAX_PER_WORKSPACE: usize = 200;
-/// Most bytes of the person's comment.
+/// Most characters of the person's comment (the editor's limit too).
 pub const COMMENT_MAX: usize = 4096;
 /// Most bytes of one picture (the element's, or the flattened drawing) as PNG.
 pub const PICTURE_MAX: usize = 4 * 1024 * 1024;
@@ -421,10 +421,10 @@ pub fn check_element(raw: &Value) -> Result<BrowserNoteElement, Refusal> {
     })
 }
 
-/// The person's comment: at most 4 KiB, no control characters but newlines and tabs.
+/// The person's comment: at most [`COMMENT_MAX`] characters, no control characters but newlines and tabs.
 pub fn check_comment(comment: &str) -> Result<String, Refusal> {
-    if comment.len() > COMMENT_MAX {
-        return Err(bad("keep a note under 4 KiB"));
+    if comment.chars().count() > COMMENT_MAX {
+        return Err(bad("keep a note under 4096 characters"));
     }
     let comment = comment.replace("\r\n", "\n");
     if comment
@@ -710,26 +710,32 @@ fn person_text(note: &BrowserNote, number: usize, pictures: &Pictures) -> String
 }
 
 /// The context text for `notes` (all of one page): "Your notes" with what the person wrote, then the page's part of
-/// every note in one untrusted block named by the page's origin.
+/// every note in untrusted blocks, one per origin (a tab can move to another site between picks), each named by it.
 pub fn packet_text(notes: &[BrowserNote], pictures: &dyn Fn(&BrowserNote) -> Pictures) -> String {
     let mine: Vec<String> = notes
         .iter()
         .enumerate()
         .map(|(at, note)| person_text(note, at + 1, &pictures(note)))
         .collect();
-    let page: Vec<String> = notes
+    let mut origins: Vec<(&str, Vec<String>)> = Vec::new();
+    for (at, note) in notes.iter().enumerate() {
+        let text = element_text(note, at + 1);
+        match origins
+            .iter_mut()
+            .find(|(origin, _)| *origin == note.origin)
+        {
+            Some((_, texts)) => texts.push(text),
+            None => origins.push((&note.origin, vec![text])),
+        }
+    }
+    let page: Vec<String> = origins
         .iter()
-        .enumerate()
-        .map(|(at, note)| element_text(note, at + 1))
+        .map(|(origin, texts)| untrusted::wrap_text(Source::Page { origin }, &texts.join("\n\n")))
         .collect();
-    let origin = notes
-        .first()
-        .map(|note| note.origin.clone())
-        .unwrap_or_default();
     format!(
         "Your notes:\n{}\n\nWhat each note points at, read from the page:\n{}",
         mine.join("\n"),
-        untrusted::wrap_text(Source::Page { origin: &origin }, &page.join("\n\n"))
+        page.join("\n\n")
     )
 }
 
@@ -950,6 +956,21 @@ pub(crate) mod tests {
         assert!(inside.contains("Save draft"));
         assert!(inside.contains("url: http://localhost:3000/settings?code=REDACTED"));
         assert!(!text.contains("#t") && !text.contains("xyz"));
+        // A note picked after the tab moved to another site is that site's content, in its own block.
+        let mut moved = note("n3", "and here");
+        moved.origin = "https://elsewhere.example".into();
+        moved.element.text = "from elsewhere".into();
+        let text = packet_text(&[note("n1", "a"), moved, note("n4", "b")], &pictures);
+        let blocks: Vec<&str> = text.split("Perch: page content from ").skip(1).collect();
+        assert_eq!(blocks.len(), 2);
+        assert!(
+            blocks[0].starts_with("http://localhost:3000,")
+                && !blocks[0].contains("from elsewhere")
+        );
+        assert!(
+            blocks[1].starts_with("https://elsewhere.example,")
+                && blocks[1].contains("from elsewhere")
+        );
     }
 
     #[test]
@@ -990,6 +1011,10 @@ pub(crate) mod tests {
     fn comments_intents_strokes_and_pictures_are_bounded() {
         assert_eq!(check_comment(" fix\r\nthis ").unwrap(), "fix\nthis");
         assert!(check_comment(&"x".repeat(COMMENT_MAX + 1)).is_err());
+        assert!(
+            check_comment(&"字".repeat(COMMENT_MAX)).is_ok(),
+            "the limit is the editor's, in characters"
+        );
         assert!(check_comment("a\x1b[31m").is_err());
         assert!(check_intent("fix").is_ok() && check_intent("delete").is_err());
         let stroke = |tool: &str, points: Vec<[f64; 2]>| BrowserNoteStroke {

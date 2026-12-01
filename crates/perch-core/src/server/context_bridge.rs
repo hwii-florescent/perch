@@ -359,7 +359,7 @@ mod tests {
         .unwrap();
         let (address, db) = super::super::sub_sessions::tests::boot(&root).await;
         let app = super::super::booted_state(address);
-        let (_, workspace) = db
+        let (project, workspace) = db
             .create_project("local", &nest.display().to_string(), None, None)
             .unwrap();
         let pictures = root.join("browser-notes");
@@ -468,6 +468,23 @@ mod tests {
         );
         super::super::browser_notes::mark_sent(&app, &workspace.id, std::slice::from_ref(&first));
         assert_eq!(listed(&app, &identity).await, 1, "a sent note is listed");
+        let mut later = save("still cut off", vec![]);
+        later.id = Some(first.clone());
+        save_note(&app, &pictures, &workspace.id, later)
+            .await
+            .unwrap();
+        assert_eq!(
+            listed(&app, &identity).await,
+            1,
+            "an edit keeps the note sent"
+        );
+        // A picture over the limit leaves a note without one.
+        let mut huge = save("big", vec![]);
+        huge.picture = Some("A".repeat(crate::browser_notes::PICTURE_MAX * 2));
+        let (_, big) = save_note(&app, &pictures, &workspace.id, huge)
+            .await
+            .unwrap();
+        assert!(!app.db.browser_notes_by_id(&workspace.id, &[big]).unwrap()[0].has_picture);
 
         let (_, remote) = db.create_project("box", "/srv/app", None, None).unwrap();
         let remote_source = ContextSource::Browser {
@@ -481,6 +498,15 @@ mod tests {
             refused.to_string().contains("local workspaces only"),
             "{refused}"
         );
+        // Removing the project takes its notes and their pictures with it.
+        assert!(pictures.join(format!("{second}.png")).is_file());
+        super::super::browser_notes::forget_project(&app, &pictures, &project.id);
+        assert!(app
+            .db
+            .browser_notes(&workspace.id, None)
+            .unwrap()
+            .is_empty());
+        assert!(!pictures.join(format!("{second}.png")).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

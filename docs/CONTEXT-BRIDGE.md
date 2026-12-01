@@ -87,8 +87,8 @@ remain open.
 
 - Notes are kept by the core, per local workspace (`browser.notes.v1`): at most
   50 per page and 200 per workspace. Pictures are files in
-  `~/.perch/browser-notes/` (folder 0700, files 0600), removed with their note.
-  A drawing is flattened onto the picture by the core.
+  `~/.perch/browser-notes/` (folder 0700, files 0600), removed with their note
+  or its project. A drawing is flattened onto the picture by the core.
 - The picker is the window's. While it picks, the window takes every mouse event
   over the page and the picking keys, so the page receives none of them and
   cannot see or block it. It asks the core's page script, in the isolated world
@@ -96,10 +96,12 @@ remain open.
   ends with the pick.
 - A secret field (password, one-time code, card) is never pictured, and its
   name, text and markup are not kept. A picture that would show another
-  origin's frame or a typed secret field is not kept either. Attribute values
+  origin's frame or a typed secret field is not kept either, nor one over
+  4 MiB (the note is kept without it). Attribute values
   pass an allowlist and a secret check; URLs lose tokens and fragments.
 - In the packet, the person's words are under "Your notes". Everything the page
-  gave (text, HTML, styles, URL, title) is inside the untrusted block. Pictures
+  gave (text, HTML, styles, URL, title) is inside an untrusted block named by
+  the note's origin (one block per origin). Pictures
   are listed as paths, and the dialog shows them before Send. "Likely source (a
   guess)" lists up to three files from a bounded `git grep` of the workspace,
   or from a dev build's `data-inspector-*` attributes. It is never used to edit.

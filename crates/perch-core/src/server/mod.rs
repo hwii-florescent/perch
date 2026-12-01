@@ -791,11 +791,10 @@ pub async fn run(
         sessions
             .iter()
             .try_for_each(|id| session::delete_session(&state, id, true))?;
-        state
-            .db
-            .archived_project_ids()?
-            .iter()
-            .try_for_each(|id| state.db.delete_project(id))
+        state.db.archived_project_ids()?.iter().try_for_each(|id| {
+            browser_notes::forget_project(&state, &browser_notes::pictures_dir(), id);
+            state.db.delete_project(id)
+        })
     });
     if let Err(error) = purge {
         tracing::warn!("could not delete archived sessions and projects: {error}");

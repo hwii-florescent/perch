@@ -187,15 +187,34 @@ unsafe fn page_of(mut view: *mut AnyObject) -> Option<*mut AnyObject> {
     None
 }
 
+/// `at`, in `from`'s coordinates (the window's for null), in `parent`'s points with the origin top left.
+///
+/// # Safety
+/// `parent` is a live `NSView`, `from` nil or a view of the same window; main thread.
+unsafe fn in_parent(parent: *mut AnyObject, at: Point, from: *mut AnyObject) -> (f64, f64) {
+    unsafe {
+        let local: Point = msg_send![parent, convertPoint: at, fromView: from];
+        let flipped: Bool = msg_send![parent, isFlipped];
+        let bounds: Rect = msg_send![parent, bounds];
+        let y = if flipped.as_bool() {
+            local.y
+        } else {
+            bounds.size.height - local.y
+        };
+        (local.x, y)
+    }
+}
+
 /// Watch key-downs and mouse events for the window whose GPUI view is `parent`. `take` gets each key-down made while
-/// a page has the keyboard and says whether the window takes it (it then runs it later, on its own turn); `pointer`
-/// gets each mouse event at its point in the window (points, origin top left) and says whether the picker takes it.
+/// a page has the keyboard, with the middle of that page (points in the window, origin top left, as `pointer`'s),
+/// and says whether the window takes it (it then runs it later, on its own turn); `pointer` gets each mouse event at
+/// its point in the window and says whether the picker takes it.
 ///
 /// # Safety
 /// `parent` is the live GPUI `NSView` pages are children of, alive until the monitor is dropped; main thread.
 pub unsafe fn install(
     parent: *mut AnyObject,
-    take: Rc<dyn Fn(&Keystroke) -> bool>,
+    take: Rc<dyn Fn(&Keystroke, (f64, f64)) -> bool>,
     pointer: Rc<dyn Fn(Mouse, f64, f64) -> bool>,
 ) -> Monitor {
     let parent_addr = parent as usize;
@@ -218,15 +237,8 @@ pub unsafe fn install(
             };
             if MOUSE.contains(&kind) {
                 let at: Point = msg_send![event, locationInWindow];
-                let local: Point = msg_send![parent, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
-                let flipped: Bool = msg_send![parent, isFlipped];
-                let bounds: Rect = msg_send![parent, bounds];
-                let y = if flipped.as_bool() {
-                    local.y
-                } else {
-                    bounds.size.height - local.y
-                };
-                if pointer(Mouse::of(kind), local.x, y) {
+                let (x, y) = in_parent(parent, at, std::ptr::null_mut());
+                if pointer(Mouse::of(kind), x, y) {
                     return std::ptr::null_mut();
                 }
             }
@@ -248,9 +260,9 @@ pub unsafe fn install(
                 }
                 return event;
             }
-            if kind != KEY_DOWN || in_page.is_none() {
+            let Some(page) = in_page.filter(|_| kind == KEY_DOWN) else {
                 return event;
-            }
+            };
             let has_marked: Bool =
                 msg_send![responder, respondsToSelector: objc2::sel!(hasMarkedText)];
             if has_marked.as_bool() {
@@ -276,7 +288,13 @@ pub unsafe fn install(
                         .into_owned()
                 }
             };
-            if take(&keystroke(&text(base), &text(typed), code, flags)) {
+            let bounds: Rect = msg_send![page, bounds];
+            let middle = Point {
+                x: bounds.origin.x + bounds.size.width / 2.,
+                y: bounds.origin.y + bounds.size.height / 2.,
+            };
+            let at = in_parent(parent, middle, page);
+            if take(&keystroke(&text(base), &text(typed), code, flags), at) {
                 std::ptr::null_mut()
             } else {
                 event

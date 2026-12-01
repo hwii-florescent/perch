@@ -20,6 +20,9 @@ const INTENTS: { value: BrowserNoteIntent; label: string }[] = [{ value: "fix", 
 const TOOLS: { value: BrowserNoteStroke["tool"]; label: string }[] = [{ value: "pen", label: "Pen" }, { value: "arrow", label: "Arrow" }, { value: "box", label: "Box" }];
 /** The box B draws: just inside the picture, which is the element's. */
 const WHOLE: BrowserNoteStroke = { tool: "box", points: [[0.02, 0.02], [0.98, 0.98]] };
+/** What the core keeps of a drawing: more strokes, or points in one pen line, and it refuses the save. */
+const STROKES_MAX = 100;
+const POINTS_MAX = 1000;
 
 const label = (note: BrowserNote) => {
   const { role, name, tag } = note.element;
@@ -86,10 +89,11 @@ function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote
   useEffect(() => { if (note.hasPicture && !pictures) load(note.id); }, [note.id, note.hasPicture, pictures, load]);
   // Leaving keeps what was written: a note is the person's unsent work.
   const done = () => { if (changed) actions.save({ id: note.id, comment, intent, strokes }); onDone(); };
+  const add = (stroke: BrowserNoteStroke) => setStrokes((now) => (now.length < STROKES_MAX ? [...now, stroke] : now));
   const keys = (event: ReactKeyboardEvent) => {
     if ((event.key === "b" || event.key === "B") && !event.metaKey && !event.ctrlKey && !event.altKey && !(event.target instanceof HTMLTextAreaElement) && note.hasPicture) {
       event.preventDefault();
-      setStrokes((now) => [...now, WHOLE]);
+      add(WHOLE);
     }
   };
   return (
@@ -97,14 +101,14 @@ function Editor({ note, pictures, actions, onDone, button }: { note: BrowserNote
       <p className="m-0 truncate text-subtext-0" title={note.element.selector}>{label(note)} · {note.title || note.url}</p>
       {note.hasPicture
         ? <>
-          <Picture src={pictures?.picture} box={note.element.box} strokes={strokes} tool={tool} onStroke={(stroke) => setStrokes((now) => [...now, stroke])} />
+          <Picture src={pictures?.picture} box={note.element.box} strokes={strokes} tool={tool} onStroke={add} />
           <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Drawing">
             {TOOLS.map((each) => <button key={each.value} type="button" className={cn(button, tool === each.value && "bg-surface-1")} aria-pressed={tool === each.value} onClick={() => setTool(each.value)}>{each.label}</button>)}
             <button type="button" className={button} disabled={!strokes.length} onClick={() => setStrokes((now) => now.slice(0, -1))}>Undo</button>
-            <button type="button" className={button} title="Box the element (B)" onClick={() => setStrokes((now) => [...now, WHOLE])}>Box element</button>
+            <button type="button" className={button} title="Box the element (B)" disabled={strokes.length >= STROKES_MAX} onClick={() => add(WHOLE)}>Box element</button>
           </div>
         </>
-        : <p className="m-0 text-subtext-0">No picture of this element (a secret field, or a frame from another site).</p>}
+        : <p className="m-0 text-subtext-0">No picture of this element (a secret field, a frame from another site, or too large a picture).</p>}
       <div className="flex gap-1" role="radiogroup" aria-label="Intent">
         {INTENTS.map((each) => <button key={each.value} type="button" role="radio" aria-checked={intent === each.value} className={cn(button, intent === each.value && "bg-surface-1")} onClick={() => setIntent(each.value)}>{each.label}</button>)}
       </div>
@@ -135,7 +139,7 @@ function Picture({ src, box, strokes, tool, onStroke }: { src: string | null | u
   return (
     <div ref={area} className="relative w-full cursor-crosshair select-none overflow-hidden rounded-ui bg-[var(--bg)]" style={{ aspectRatio: `${width} / ${height}` }}
       onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); drawing.current = [at(event)]; } }}
-      onPointerMove={(event) => { if (tool === "pen" && drawing.current && drawing.current.length < 1000) drawing.current.push(at(event)); }}
+      onPointerMove={(event) => { if (tool === "pen" && drawing.current && drawing.current.length < POINTS_MAX - 1) drawing.current.push(at(event)); }}
       onPointerUp={(event) => {
         const points = drawing.current;
         drawing.current = null;

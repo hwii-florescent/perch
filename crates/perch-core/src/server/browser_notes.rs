@@ -26,6 +26,20 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(3);
 const SEARCH_OUTPUT_MAX: usize = 256 * 1024;
 
 /// Where note pictures are kept: `~/.perch/browser-notes/`.
+/// Before a project is removed: its notes, and their pictures, go first.
+pub(super) fn forget_project(app: &AppState, dir: &Path, project_id: &str) {
+    match app.db.delete_project_browser_notes(project_id) {
+        Ok(gone) => {
+            for id in &gone {
+                remove_pictures(dir, id);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(project = %project_id, "could not remove the project's browser notes: {error}")
+        }
+    }
+}
+
 pub(super) fn pictures_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     Path::new(&home).join(".perch").join("browser-notes")
@@ -195,29 +209,32 @@ pub(super) async fn save_note(
             .map_err(|error| error.to_string())?
             .pop()
             .ok_or("This note was deleted")?;
-        note.comment = comment;
-        note.intent = intent;
         note.strokes = save.strokes;
-        note.updated_at = now;
         draw(dir, &mut note).map_err(|error| format!("Could not keep the drawing: {error}"))?;
-        if !app
+        // Only the edited fields: a send or share meanwhile keeps its flag.
+        let (strokes, has_drawing) = (note.strokes, note.has_drawing);
+        let note = app
             .db
-            .update_browser_note(&note)
+            .change_browser_notes(workspace_id, &[id], |note| {
+                note.comment = comment.clone();
+                note.intent = intent.clone();
+                note.strokes = strokes.clone();
+                note.has_drawing = has_drawing;
+                note.updated_at = now;
+            })
             .map_err(|e| e.to_string())?
-        {
-            return Err("This note was deleted".into());
-        }
+            .pop()
+            .ok_or("This note was deleted")?;
         return Ok((note.page_id, note.id));
     }
     let raw = save.element.ok_or("Pick an element for the note")?;
     let element = rules::check_element(&raw).map_err(|r| r.message)?;
     let origin = crate::browser_agent::origin(&save.url).ok_or("Notes are for web pages only")?;
+    // A picture that fails its check (over 4 MiB, not a PNG) leaves the note without one; the pick still counts.
     let picture = save
         .picture
         .as_deref()
-        .map(rules::check_picture)
-        .transpose()
-        .map_err(|r| r.message)?;
+        .and_then(|png| rules::check_picture(png).ok());
     let hints = if workspace.host_id == "local" {
         likely_sources(Path::new(&workspace.path), &rules::source_needles(&element)).await
     } else {
@@ -354,11 +371,11 @@ fn mark(
     change: impl Fn(&mut BrowserNote),
 ) -> anyhow::Result<()> {
     let now = now_millis() as i64;
-    for mut note in app.db.browser_notes_by_id(workspace_id, note_ids)? {
-        change(&mut note);
-        note.updated_at = now;
-        app.db.update_browser_note(&note)?;
-    }
+    app.db
+        .change_browser_notes(workspace_id, note_ids, |note| {
+            change(note);
+            note.updated_at = now;
+        })?;
     Ok(())
 }
 

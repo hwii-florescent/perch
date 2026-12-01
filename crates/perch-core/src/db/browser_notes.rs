@@ -88,13 +88,56 @@ impl HistoryDb {
         Ok(Ok(()))
     }
 
-    /// Store `note`'s new state; false when it is gone. Its id, workspace and page never change.
-    pub fn update_browser_note(&self, note: &BrowserNote) -> anyhow::Result<bool> {
-        let changed = self.conn.lock().unwrap().execute(
-            "UPDATE browser_notes SET data = ?3 WHERE id = ?1 AND workspace_id = ?2",
-            params![note.id, note.workspace_id, serde_json::to_string(note)?],
+    /// Change the workspace's notes with these ids by `change`, each read and written in one transaction, so two
+    /// changes of different fields (an edit and a send) never undo each other; the notes as changed. Its id, workspace
+    /// and page never change.
+    pub fn change_browser_notes(
+        &self,
+        workspace_id: &str,
+        ids: &[String],
+        change: impl Fn(&mut BrowserNote),
+    ) -> anyhow::Result<Vec<BrowserNote>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut out: Vec<BrowserNote> = Vec::new();
+        for id in ids {
+            if out.iter().any(|note| &note.id == id) {
+                continue;
+            }
+            let data: Option<String> = tx
+                .query_row(
+                    "SELECT data FROM browser_notes WHERE id = ?1 AND workspace_id = ?2",
+                    params![id, workspace_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(mut note) =
+                data.and_then(|data| serde_json::from_str::<BrowserNote>(&data).ok())
+            else {
+                continue;
+            };
+            change(&mut note);
+            tx.execute(
+                "UPDATE browser_notes SET data = ?3 WHERE id = ?1 AND workspace_id = ?2",
+                params![id, workspace_id, serde_json::to_string(&note)?],
+            )?;
+            out.push(note);
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Delete the notes of a project's workspaces (the project is being removed); their ids.
+    pub fn delete_project_browser_notes(&self, project_id: &str) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "DELETE FROM browser_notes WHERE workspace_id IN (SELECT id FROM workspaces WHERE project_id = ?1)
+             RETURNING id",
         )?;
-        Ok(changed == 1)
+        let ids = stmt
+            .query_map(params![project_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(ids)
     }
 
     /// The workspace's notes, of one page or all, oldest first. A row that no longer reads is skipped.
@@ -241,13 +284,21 @@ mod tests {
             .map(|n| n.id)
             .collect();
         assert_eq!(ids, ["a", "b"], "oldest first");
-        let mut changed = note("a", "p", 1);
-        changed.comment = "fix the padding".into();
-        changed.shared = true;
-        assert!(db.update_browser_note(&changed).unwrap());
-        let mut elsewhere = changed.clone();
-        elsewhere.workspace_id = "other".into();
-        assert!(!db.update_browser_note(&elsewhere).unwrap());
+        db.change_browser_notes("w", &["a".into()], |n| n.shared = true)
+            .unwrap();
+        // An edit changes its own fields and keeps the others (here, `shared`).
+        let changed = db
+            .change_browser_notes("w", &["a".into(), "a".into(), "gone".into()], |n| {
+                n.comment = "fix the padding".into()
+            })
+            .unwrap();
+        assert_eq!(changed.len(), 1);
+        assert!(changed[0].shared && changed[0].comment == "fix the padding");
+        assert!(db
+            .change_browser_notes("other", &["a".into()], |n| n.shared = false)
+            .unwrap()
+            .is_empty());
+        assert!(db.browser_notes_by_id("w", &["a".into()]).unwrap()[0].shared);
         let picked = db
             .browser_notes_by_id("w", &["b".into(), "a".into(), "b".into(), "gone".into()])
             .unwrap();

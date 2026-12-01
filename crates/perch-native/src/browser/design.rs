@@ -25,6 +25,8 @@ pub(super) struct Design {
     waiting: Option<(f64, f64)>,
     /// A picked element's details, waiting for its picture.
     pending: Option<Value>,
+    /// The pick in progress: its `details` or `picture` request, the only answer that counts. One pick at a time.
+    awaiting: Option<u64>,
     /// Counts requests, so an answer to an older one is known.
     count: u64,
 }
@@ -83,6 +85,11 @@ impl Browsers {
         design.picking = on;
         design.hover = None;
         design.waiting = None;
+        if !on {
+            // A pick whose details had not come yet is dropped, not saved.
+            design.awaiting = None;
+            design.pending = None;
+        }
         self.highlight(key, None);
         if on {
             self.focus(key);
@@ -184,8 +191,12 @@ impl Browsers {
         else {
             return;
         };
+        if design.awaiting.is_some() {
+            return;
+        }
         if let Some(view) = page.view.as_mut() {
             design.count += 1;
+            design.awaiting = Some(design.count);
             let request = format!("{REQUEST}details\n{}", design.count);
             view.evaluate(
                 &request,
@@ -222,6 +233,10 @@ impl Browsers {
         let design = self.designs.get_mut(key)?;
         if kind == "picture" {
             // WebKit's picture: `{png, url, foreign, secrets}`, or a refusal (the element left the view).
+            if design.awaiting != Some(count) {
+                return None;
+            }
+            design.awaiting = None;
             let element = design.pending.take()?;
             let picture = result
                 .ok()
@@ -278,6 +293,10 @@ impl Browsers {
                 None
             }
             "details" => {
+                if design.awaiting != Some(count) {
+                    return None;
+                }
+                design.awaiting = None;
                 let element = element?;
                 self.design_pick(key, false);
                 let page = self.pages.get_mut(key)?;
@@ -292,6 +311,7 @@ impl Browsers {
                 }
                 let design = self.designs.get_mut(key)?;
                 design.count += 1;
+                design.awaiting = Some(design.count);
                 let request = format!("{REQUEST}picture\n{}", design.count);
                 let script = picker_script(&json!({ "verb": "box", "element": element["ref"] }));
                 view.picture(&request, &script, zoom);
@@ -343,6 +363,33 @@ mod tests {
 
     fn found(element: &str, bounds: [f64; 4]) -> Result<Value, String> {
         Ok(json!({ "ok": true, "element": { "ref": element, "box": bounds } }))
+    }
+
+    /// Press on page "a" and answer what is under the pointer: the details request that follows, if one does.
+    fn press(b: &mut Browsers, calls: &Rc<RefCell<Calls>>, at: (f64, f64)) -> Option<String> {
+        b.design_pointer("a", Pointer::Press(at.0, at.1));
+        let asked = take(calls).pop()?;
+        b.design_answer(
+            "a",
+            asked.strip_prefix("a evaluate ")?,
+            found("e1", [1., 2., 3., 4.]),
+        );
+        Some(take(calls).pop()?.strip_prefix("a evaluate ")?.to_string())
+    }
+
+    /// The picture request just made.
+    fn shot(calls: &Rc<RefCell<Calls>>) -> String {
+        take(calls)
+            .iter()
+            .find_map(|l| {
+                Some(
+                    l.strip_prefix("a picture ")?
+                        .split(" zoom")
+                        .next()?
+                        .to_string(),
+                )
+            })
+            .expect("a picture was asked for")
     }
 
     fn details(secret: bool) -> Value {
@@ -438,8 +485,9 @@ mod tests {
     fn nothing_is_pictured_of_a_secret_field_another_site_or_a_refusal() {
         let (mut b, calls) = picking(1.0);
         let secret = Ok(json!({ "ok": true, "element": details(true) }));
+        let asked = press(&mut b, &calls, (20., 30.)).unwrap();
         assert_eq!(
-            b.design_answer("a", "design\ndetails\n1", secret),
+            b.design_answer("a", &asked, secret),
             Some(Picked {
                 element: details(true),
                 picture: None
@@ -456,14 +504,54 @@ mod tests {
             Err("not_in_view".to_string()),
         ] {
             b.design_pick("a", true);
+            take(&calls);
+            let asked = press(&mut b, &calls, (20., 30.)).unwrap();
             b.design_answer(
                 "a",
-                "design\ndetails\n2",
+                &asked,
                 Ok(json!({ "ok": true, "element": details(false) })),
             );
-            let picked = b.design_answer("a", "design\npicture\n3", answer).unwrap();
+            let picked = b.design_answer("a", &shot(&calls), answer).unwrap();
             assert_eq!(picked.picture, None);
         }
+    }
+
+    #[test]
+    fn one_pick_at_a_time_and_only_its_own_answers_count() {
+        let (mut b, calls) = picking(1.0);
+        let first = press(&mut b, &calls, (20., 30.)).unwrap();
+        assert_eq!(
+            press(&mut b, &calls, (40., 50.)),
+            None,
+            "a second press before the first pick's details asks nothing"
+        );
+        let ok = |secret| Ok(json!({ "ok": true, "element": details(secret) }));
+        assert_eq!(b.design_answer("a", "design\ndetails\n99", ok(false)), None);
+        assert!(
+            take(&calls).is_empty(),
+            "an answer to no request of this pick changes nothing"
+        );
+        assert_eq!(b.design_answer("a", &first, ok(false)), None);
+        let picture = shot(&calls);
+        let png = || Ok(json!({ "png": "iVBOR", "foreign": 0, "secrets": 0 }));
+        assert_eq!(
+            b.design_answer("a", "design\npicture\n1", png()),
+            None,
+            "a stale picture"
+        );
+        let picked = b.design_answer("a", &picture, png()).unwrap();
+        assert_eq!(picked.element, details(false));
+        assert_eq!(
+            b.design_answer("a", &picture, png()),
+            None,
+            "an answer counts once"
+        );
+        // Esc before the details came: the press is no note.
+        b.design_pick("a", true);
+        take(&calls);
+        let asked = press(&mut b, &calls, (20., 30.)).unwrap();
+        assert!(b.design_key("a", "escape"));
+        assert_eq!(b.design_answer("a", &asked, ok(false)), None);
     }
 
     #[test]

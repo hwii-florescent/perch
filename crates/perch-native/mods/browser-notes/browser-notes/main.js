@@ -21,6 +21,9 @@ const INTENTS = [{ value: "fix", label: "Fix" }, { value: "change", label: "Chan
 const TOOLS = [{ value: "pen", label: "Pen" }, { value: "arrow", label: "Arrow" }, { value: "box", label: "Box" }];
 /** The box B draws: just inside the picture, which is the element's. */
 const WHOLE = { tool: "box", points: [[0.02, 0.02], [0.98, 0.98]] };
+/** What the core keeps of a drawing: more strokes, or points in one pen line, and it refuses the save. */
+const STROKES_MAX = 100;
+const POINTS_MAX = 1000;
 const label = (note) => {
     const { role, name, tag } = note.element;
     return name ? `${role || tag} “${name}”` : role || `<${tag}>`;
@@ -176,10 +179,11 @@ function Editor({ note, pictures, actions, onDone, button }) {
     // Leaving keeps what was written: a note is the person's unsent work.
     const done = () => { if (changed)
         actions.save({ id: note.id, comment, intent, strokes }); onDone(); };
+    const add = (stroke) => setStrokes((now) => (now.length < STROKES_MAX ? [...now, stroke] : now));
     const keys = (event) => {
         if ((event.key === "b" || event.key === "B") && !event.metaKey && !event.ctrlKey && !event.altKey && !(event.target instanceof HTMLTextAreaElement) && note.hasPicture) {
             event.preventDefault();
-            setStrokes((now) => [...now, WHOLE]);
+            add(WHOLE);
         }
     };
     return (_jsxs("div", {
@@ -201,7 +205,7 @@ function Editor({ note, pictures, actions, onDone, button }) {
                             box: note.element.box,
                             strokes: strokes,
                             tool: tool,
-                            onStroke: (stroke) => setStrokes((now) => [...now, stroke])
+                            onStroke: add
                         }), _jsxs("div", {
                             className: "flex flex-wrap items-center gap-1",
                             role: "toolbar",
@@ -225,14 +229,15 @@ function Editor({ note, pictures, actions, onDone, button }) {
                                     type: "button",
                                     className: button,
                                     title: "Box the element (B)",
-                                    onClick: () => setStrokes((now) => [...now, WHOLE]),
+                                    disabled: strokes.length >= STROKES_MAX,
+                                    onClick: () => add(WHOLE),
                                     children: "Box element"
                                 })
                             ]
                         })] })
                 : _jsx("p", {
                     className: "m-0 text-subtext-0",
-                    children: "No picture of this element (a secret field, or a frame from another site)."
+                    children: "No picture of this element (a secret field, a frame from another site, or too large a picture)."
                 }),
             _jsx("div", {
                 className: "flex gap-1",
@@ -304,7 +309,7 @@ function Picture({ src, box, strokes, tool, onStroke }) {
             event.preventDefault();
             drawing.current = [at(event)];
         } },
-        onPointerMove: (event) => { if (tool === "pen" && drawing.current && drawing.current.length < 1000)
+        onPointerMove: (event) => { if (tool === "pen" && drawing.current && drawing.current.length < POINTS_MAX - 1)
             drawing.current.push(at(event)); },
         onPointerUp: (event) => {
             const points = drawing.current;

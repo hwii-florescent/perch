@@ -597,6 +597,8 @@ mod probe {
                     let taken: Rc<RefCell<Vec<Keystroke>>> = Rc::default();
                     let offered: Rc<RefCell<Vec<String>>> = Rc::default();
                     let (seen, asked) = (taken.clone(), offered.clone());
+                    let keyed_at: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
+                    let key_at = keyed_at.clone();
                     // As the window's: the pages picking and where, and what the picker was given.
                     let picking: Rc<RefCell<Vec<(String, Frame)>>> = Rc::default();
                     let pointed: Rc<RefCell<Vec<(keys::Mouse, f64, f64)>>> = Rc::default();
@@ -604,8 +606,9 @@ mod probe {
                     let monitor = unsafe {
                         keys::install(
                             parent,
-                            Rc::new(move |k: &Keystroke| {
+                            Rc::new(move |k: &Keystroke, at: (f64, f64)| {
                                 asked.borrow_mut().push(k.key.clone());
+                                key_at.borrow_mut().push(at);
                                 let take = k.modifiers.platform && k.key == "t";
                                 if take {
                                     seen.borrow_mut().push(k.clone());
@@ -657,6 +660,16 @@ mod probe {
                     let frame = picking.borrow().first().map(|(_, f)| *f);
                     check("the picking page is where it was drawn", frame.is_some());
                     let frame = frame.unwrap_or(Frame { x: 200., y: 0., width: 600., height: 600. });
+                    // A key is given with where its page is, in the picker's coordinates: so the picking keys are
+                    // only the picking page's.
+                    check(
+                        "each key comes with the middle of the page that has the keyboard",
+                        !keyed_at.borrow().is_empty()
+                            && keyed_at.borrow().iter().all(|&(x, y)| {
+                                (x - f64::from(frame.x + frame.width / 2.)).abs() < 1.
+                                    && (y - f64::from(frame.y + frame.height / 2.)).abs() < 1.
+                            }),
+                    );
                     // A press beside the page is the window's (the picker takes only what is over the page): the
                     // keyboard comes back, so a press reaching the page would show as the page taking it again.
                     unsafe { send(press(number, 1, 100., 300.)) };

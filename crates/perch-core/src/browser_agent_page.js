@@ -65,9 +65,9 @@
     return found;
   }
 
-  const clip = (text) => {
+  const clip = (text, max = CLIP) => {
     const flat = String(text).replace(/\s+/g, " ").trim();
-    return flat.length > CLIP ? flat.slice(0, CLIP - 1) + "\u2026" : flat;
+    return flat.length > max ? flat.slice(0, max - 1) + "\u2026" : flat;
   };
 
   const SKIP = new Set(["script", "style", "noscript", "template", "head", "meta", "link", "title", "base"]);
@@ -515,7 +515,7 @@
     for (const name of NOTE_STYLES) styles[name] = style.getPropertyValue(name).slice(0, 200);
     return reply({ ok: true, element: { tag: el.localName, role, secret: hidden,
       name: hidden ? "" : clip(nameOf(el, role) || ""),
-      text: hidden ? "" : clip(shownText(el)).slice(0, 500),
+      text: hidden ? "" : clip(shownText(el), 500),
       selector: selectorOf(el), html: hidden ? "" : noteHtml(el), styles,
       attributes: noteAttributes(el), box: box(el) } });
   }

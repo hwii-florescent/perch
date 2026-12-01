@@ -478,6 +478,11 @@ pub(super) fn remove_legacy_chats(app: &AppState) -> anyhow::Result<usize> {
         waiting += live.len();
         if live.is_empty() {
             let _foundation_guard = app.foundation_lock.lock().unwrap();
+            super::browser_notes::forget_project(
+                app,
+                &super::browser_notes::pictures_dir(),
+                &project.id,
+            );
             app.db.delete_project(&project.id)?;
             if let Err(error) = crate::memory::remove_project(&app.memory_root, &project.id) {
                 tracing::warn!(project = %project.id, "could not remove the Project's memory: {error}");
