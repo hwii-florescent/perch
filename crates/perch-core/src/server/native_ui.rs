@@ -1035,7 +1035,8 @@ fn apply_option(
 }
 
 /// The block a visual shown now in `session_id` goes after (`transcript::visual_anchor`), read from the latest
-/// snapshot of its agent's bridge (`provider` first, else any of the session's); empty when none has reported yet.
+/// snapshot of its agent's own bridge (`provider`'s); empty when it has none yet. Another conversation of the session
+/// would claim it there; one shown with none is placed once a snapshot holds its run (`transcript::place_visuals`).
 ///
 /// The command that showed it is still running, but the observer may not have read its step yet (it reads Claude's
 /// transcript every 100 ms), so this waits a moment for a live run block before taking the last block.
@@ -1045,7 +1046,11 @@ pub(super) async fn visual_anchor(app: &AppState, session_id: &str, provider: &s
     use crate::native_ui::transcript::{live_run, project, visual_anchor};
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
     loop {
-        let Some((_, snapshot)) = app.native_ui.latest_of_session(session_id, provider) else {
+        let Some((_, snapshot)) = app
+            .native_ui
+            .latest_of_session(session_id, provider)
+            .filter(|(key, _)| key.agent_id == provider)
+        else {
             return String::new();
         };
         let transcript = project(&snapshot);

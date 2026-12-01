@@ -262,8 +262,8 @@ Terminal-specific contracts:
   (`<db dir>/visuals/<session>/<id>`, its SHA-256 in table `chat_visuals`); a later change to the
   source changes nothing shown. A title is plain text, at most 120 characters, control and
   bidirectional characters written out. A session keeps at most 100 visuals and 200 MiB; past
-  that `perch show` is refused. Each visual is anchored to the block that was live when it was
-  shown (the running Run, waiting up to 1.5 s for the observer to see it, else the last block), refused
+  that `perch show` is refused. Each visual is anchored to the block of its agent's own conversation that was live when it
+  was shown (the running Run, waiting up to 1.5 s for the observer to see it, else the last block), refused
   if the session was deleted meanwhile, and listed in `NativeUiTranscript.visuals`; an
   anchor no longer in a truncated snapshot is left out. One shown while the chat had no snapshot is anchored, and
   kept, at its first snapshot that holds the run whose `perch show` names its file or title (only the conversation
