@@ -1,5 +1,7 @@
 # Phase 2: `perch show` for pictures and SVG
 
+Status: done, reviewed by Claude code-review skill at high effort after pi hit its usage limit (REQUEST_CHANGES, round 3), 2026-11-30
+
 An agent runs `perch show chart.png --title "Latency by region"`. The core keeps a bounded copy and the chat draws
 it after the step that ran the command, on native, the web and a phone. Every agent in a Perch session can do this,
 because the `perch` command and the agent's token are already in its shell. Nothing here needs a web view: native
