@@ -172,6 +172,46 @@
       ]
     },
     {
+      "id": "create-setup",
+      "title": "The + pressed on a project with a setup command: the create form as above, and under the starting pane a ticked 'Run setup in the new worktree' box with the command in monospace and 'on this computer, in <the checkout path>'",
+      "props": {
+        "request": null,
+        "setupSupported": true,
+        "setup": {
+          "command": "pnpm install --frozen-lockfile",
+          "forAgents": false
+        }
+      },
+      "steps": [
+        {
+          "click": "[data-testid^=\"worktree-menu-\"]"
+        },
+        {
+          "type": {
+            "selector": "[data-testid=\"worktree-name-input\"]",
+            "text": "Fix flaky terminal test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "setup-command",
+      "title": "'Setup command…' from the list: the header reads 'SETUP COMMAND', the entries give way to a sentence (a new terminal in each new worktree on this computer, never read from the repository), the one-line command field holding the saved command, an 'Also for worktrees agents create' switch (off), Cancel and Save",
+      "props": {
+        "request": {},
+        "setupSupported": true,
+        "setup": {
+          "command": "pnpm install --frozen-lockfile",
+          "forAgents": false
+        }
+      },
+      "steps": [
+        {
+          "click": "[data-testid=\"worktree-setup-edit\"]"
+        }
+      ]
+    },
+    {
       "id": "create-error",
       "title": "A task name typed ('Fix flaky terminal test') and Create pressed: the branch placeholder follows the task name, the path preview is filled, and the core's refusal shows in red between the entries and the form",
       "props": {

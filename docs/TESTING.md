@@ -298,6 +298,18 @@ Useful existing coverage (not a claim of a fresh passing run):
 - `native-review.config.ts`: isolated desktop-to-phone review with two paid turns per provider. Use
   `--project=chromium --grep 'claude: phone review'` for the focused Haiku case. Select changed files with
   the Diff file dropdown, which is available even when the narrow review hides the file rail.
+- `worktree-setup.spec.ts` (main config, no agent turns) saves a project's setup command from the worktree menu,
+  checks that a ticked create runs it once in the new checkout's own Run terminal (the sidebar row opens it, and the
+  terminal is a live shell in the checkout afterwards) and
+  that an unticked create runs nothing. The core's rules (a changed command, agents' checkouts, a remote workspace,
+  the one-shot admission, the shown folder) are `cargo test -p perch-core worktree_setup`,
+  `a_retried_create_runs_its_setup_once` (a real create retried, setup once), `spawn_worktree_runs`,
+  `a_bots_job_runs_in_the_project_it_names` (the spawn route with setup on: the child launches before setup's
+  terminal opens) and `a_remote_is_never_asked_to_run_a_setup_command`; the native mod
+  gate is `cargo test -p perch-native --lib only_the_worktree_menu`; the screen is `npm test`
+  (`stock-ui/worktree/main.test.tsx`) and the parity states `worktree/create-setup` and `worktree/setup-command`.
+  `cargo test -p perch-core launch_keeps_user_and_repo_hooks` pins that Perch's launches leave the person's and the
+  repository's own hooks, skills and extensions on.
 - `sessions.spec.ts` S4 and `federation.spec.ts` E4 cover automatic tab closure without an exit overlay.
   `agent-hibernation.spec.ts` covers the separate case where the session survives and can resume.
 - `federation.spec.ts` E8 (main config) creates a remote Claude session over the protocol (the store's
@@ -532,6 +544,15 @@ three failures for the same reason.
   hidden window does not, so only its growth over idle is judged; browser panes (`g`, `h`), the shown window
   and the Tauri app still need the display awake. Each native state also records the core's and perchd's
   footprint and the CPU seconds of all three; `WORKLOAD=peers` gives the shells the peers benchmark's workload.
+- Idle CPU and wakeups: `SETTLE=60 CPU_SECONDS=60 scripts/measure-native-memory.sh --apps native --states a`
+  (about five minutes; display awake and console unlocked for the shown window) measures the idle client, core and
+  perchd with the window hidden and shown, and exits 1 when the client or the core is over its idle budget in
+  `scripts/native-memory-budgets.py`: CPU seconds a minute, counting the children each process reaped (the core's
+  `ps`), and interrupt wakeups a second. The measured shells wait without starting processes, as a person's idle
+  shell does. A reading that failed, or a shown window that was not on screen with the display awake before and
+  after sampling (a full-screen app on the visible Space puts it on another), is unmeasured and fails the check
+  too. Idle cost is judged only in a run that sampled 60 s or more: memory runs sample a few seconds and are judged
+  on memory. The offscreen harness wakes every 16 ms by design, so `--offscreen` reports idle cost but is not judged.
 - `scripts/bench-peers.sh` measures the Electron peers installed in `/Applications` (Orca, T3 Code, Paradev,
   Emdash) in the same states, workload and timing, each on a scratch profile, and `--perch` runs
   `measure-native-memory.sh` with `WORKLOAD=peers` beside them. It launches the real apps with `open -g`, and

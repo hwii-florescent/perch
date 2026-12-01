@@ -6,7 +6,8 @@
 //!
 //! - `open(key, file)` fetches an image's bytes from the core (`workspace-file`, inside the
 //!   workspace's confinement) and decodes them off the UI thread with GPUI's own decoder: png,
-//!   jpeg, gif (every frame), webp, svg (usvg, no script), bmp, tiff, ico. It resolves with the
+//!   jpeg, gif (every frame), webp, svg ([`sealed_svg`]: usvg, no script, no file or URL it names), bmp, tiff, ico.
+//!   It resolves with the
 //!   natural size (`null` for an SVG without `width`/`height`, which only fits) or rejects with
 //!   `too-large` (over [`MAX_IMAGE_BYTES`] or a side over [`MAX_SIDE`]) or the reason it failed.
 //!   A later `open` or a `release` of the same key makes an earlier result stale; it is dropped.
@@ -52,11 +53,18 @@ export function openDefault(path: string): void;";
 /// Reads a workspace file's bytes. [`Core`] reads them from the core; tests give their own.
 pub trait Fetch: Send + Sync {
     fn fetch(&self, workspace_id: &str, path: &str, max: u64) -> anyhow::Result<Vec<u8>>;
+    /// The copy of a picture an agent showed in the chat (`perch show`), by its id.
+    fn fetch_visual(&self, _id: &str, _max: u64) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("this source has no chat visuals")
+    }
 }
 
 impl Fetch for Core {
     fn fetch(&self, workspace_id: &str, path: &str, max: u64) -> anyhow::Result<Vec<u8>> {
         self.fetch_file(workspace_id, path, max)
+    }
+    fn fetch_visual(&self, id: &str, max: u64) -> anyhow::Result<Vec<u8>> {
+        self.fetch_visual(id, max)
     }
 }
 
@@ -161,21 +169,118 @@ fn svg_has_size(bytes: &[u8]) -> bool {
     has("width") && has("height")
 }
 
+/// `bytes` parsed as an SVG that reads nothing outside itself. usvg's default resolver opens any local file an
+/// `<image href>` names (and GPUI's renderer keeps that default), which an SVG from a repository or an agent must not
+/// make Perch do: here a file or URL it names draws nothing, and only inline PNG, JPEG, GIF and WebP (`data:`) draw.
+/// System fonts are loaded the first time an SVG has text. One whose pictures would decode to more than
+/// [`MAX_SVG_PICTURE_PIXELS`] is refused.
+pub fn sealed_svg(bytes: &[u8]) -> anyhow::Result<usvg::Tree> {
+    static SYSTEM_FONTS: std::sync::LazyLock<Arc<usvg::fontdb::Database>> =
+        std::sync::LazyLock::new(|| {
+            let mut fonts = usvg::fontdb::Database::new();
+            fonts.load_system_fonts();
+            Arc::new(fonts)
+        });
+    let select = usvg::FontResolver::default_font_selector();
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|mime, data, _| match mime {
+                "image/png" => Some(usvg::ImageKind::PNG(data)),
+                "image/jpeg" | "image/jpg" => Some(usvg::ImageKind::JPEG(data)),
+                "image/gif" => Some(usvg::ImageKind::GIF(data)),
+                "image/webp" => Some(usvg::ImageKind::WEBP(data)),
+                _ => None,
+            }),
+            resolve_string: Box::new(|_, _| None),
+        },
+        font_resolver: usvg::FontResolver {
+            select_font: Box::new(move |font, fonts| {
+                if fonts.is_empty() {
+                    *fonts = SYSTEM_FONTS.clone();
+                }
+                select(font, fonts)
+            }),
+            select_fallback: usvg::FontResolver::default_fallback_selector(),
+        },
+        ..usvg::Options::default()
+    };
+    let tree = usvg::Tree::from_data(bytes, &options)?;
+    anyhow::ensure!(
+        picture_pixels(tree.root()) <= MAX_SVG_PICTURE_PIXELS,
+        "the pictures in this SVG are too large to draw"
+    );
+    Ok(tree)
+}
+
+/// The most pixels the pictures in one SVG may decode to, together: resvg decodes each at full size each time it is
+/// drawn, and a few bytes of PNG or WebP can claim a huge canvas.
+const MAX_SVG_PICTURE_PIXELS: u64 = 4096 * 4096;
+
+/// The pixels the pictures drawn in `group` decode to, each use of one counted (`<use>` copies it), including those in
+/// patterns, masks, clip paths and filters; one whose size cannot be read counts as too many.
+fn picture_pixels(group: &usvg::Group) -> u64 {
+    let mut total = 0u64;
+    for node in group.children() {
+        let own = match node {
+            usvg::Node::Group(group) => picture_pixels(group),
+            usvg::Node::Image(picture) => match picture.kind() {
+                usvg::ImageKind::PNG(data)
+                | usvg::ImageKind::JPEG(data)
+                | usvg::ImageKind::GIF(data)
+                | usvg::ImageKind::WEBP(data) => {
+                    image::ImageReader::new(std::io::Cursor::new(&data[..]))
+                        .with_guessed_format()
+                        .ok()
+                        .and_then(|reader| reader.into_dimensions().ok())
+                        .map_or(u64::MAX, |(w, h)| w as u64 * h as u64)
+                }
+                // A nested SVG's own pictures are its subroot's, below.
+                usvg::ImageKind::SVG(_) => 0,
+            },
+            _ => 0,
+        };
+        total = total.saturating_add(own);
+        node.subroots(|root| total = total.saturating_add(picture_pixels(root)));
+    }
+    total
+}
+
+/// `tree` drawn at `scale` times its size (its longest side at most 8192 pixels, GPUI's own cap), as GPUI's
+/// `render_single_frame` draws one.
+pub fn rasterize_svg(tree: &usvg::Tree, scale: f32) -> anyhow::Result<Arc<RenderImage>> {
+    use resvg::tiny_skia::{Pixmap, Transform};
+    let size = tree.size();
+    let scale = scale.min(8192. / size.width().max(size.height()).max(1.));
+    let side = |length: f32| (length * scale).round().max(1.) as u32;
+    let (w, h) = (side(size.width()), side(size.height()));
+    let mut pixmap =
+        Pixmap::new(w, h).ok_or_else(|| anyhow::anyhow!("a {w}x{h} SVG cannot be drawn"))?;
+    resvg::render(
+        tree,
+        Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let mut data = pixmap.take();
+    for pixel in data.chunks_exact_mut(4) {
+        gpui::swap_rgba_pa_to_bgra(pixel);
+    }
+    let frame = image::RgbaImage::from_raw(w, h, data)
+        .ok_or_else(|| anyhow::anyhow!("an SVG drew no picture"))?;
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+}
+
 /// Decodes `bytes` as `format`, refusing a side over [`MAX_SIDE`] before decoding a pixel.
 pub fn decode(bytes: Vec<u8>, format: ImageFormat, svg: &SvgRenderer) -> Result<Decoded, Failure> {
     let unavailable = |error: &dyn std::fmt::Display| Failure::Unavailable(error.to_string());
     if format == ImageFormat::Svg {
-        let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default())
-            .map_err(|e| unavailable(&e))?;
+        let tree = sealed_svg(&bytes).map_err(|e| unavailable(&e))?;
         let (w, h) = (tree.size().width().ceil(), tree.size().height().ceil());
         if w > MAX_SIDE as f32 || h > MAX_SIDE as f32 {
             return Err(Failure::TooLarge);
         }
         let natural = svg_has_size(&bytes).then_some((w as u32, h as u32));
         // Rasterised at twice its size so it stays sharp on a Retina screen and when zoomed.
-        let image = svg
-            .render_single_frame(&bytes, 2.0)
-            .map_err(|e| unavailable(&e))?;
+        let image = rasterize_svg(&tree, 2.0).map_err(|e| unavailable(&e))?;
         return Ok(Decoded { image, natural });
     }
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
@@ -643,6 +748,58 @@ mod tests {
                 .natural,
             None
         );
+    }
+
+    #[test]
+    fn an_svg_draws_no_file_it_names_but_draws_inline_pictures() {
+        let dir = std::env::temp_dir().join(format!("perch-sealed-svg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let red = dir.join("red.png");
+        std::fs::write(&red, png(4, 4)).unwrap();
+        let inline = format!(
+            "data:image/png;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png(4, 4))
+        );
+        let centre = |href: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8"><image href="{href}" width="8" height="8"/><image xlink:href="{href}" width="8" height="8"/></svg>"#
+            );
+            let image = decode(
+                svg.into_bytes(),
+                ImageFormat::Svg,
+                &SvgRenderer::new(Arc::new(())),
+            )
+            .unwrap()
+            .image;
+            let (w, h) = (
+                image.size(0).width.0 as usize,
+                image.size(0).height.0 as usize,
+            );
+            assert_eq!((w, h), (16, 16), "drawn at twice its size");
+            let at = (h / 2 * w + w / 2) * 4;
+            image.as_bytes(0).unwrap()[at..at + 4].to_vec()
+        };
+        // BGRA: a local file, by path or file: URL, draws nothing; the same picture inline draws red.
+        let path = red.to_string_lossy().into_owned();
+        for href in [path.clone(), format!("file://{path}")] {
+            assert_eq!(centre(&href), [0, 0, 0, 0], "{href} must not be read");
+        }
+        assert_eq!(centre(&inline), [0, 0, 255, 255]);
+        let _ = std::fs::remove_dir_all(&dir);
+        // A small inline picture drawn thousands of times (`<use>`) would decode to too many pixels: refused whole.
+        let tile = format!(
+            "data:image/png;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png(64, 64))
+        );
+        let tiled = |uses: usize| {
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><image id="t" href="{tile}" width="8" height="8"/></defs>{}</svg>"##,
+                r##"<use href="#t"/>"##.repeat(uses)
+            )
+        };
+        assert!(sealed_svg(tiled(4).as_bytes()).is_ok());
+        let error = sealed_svg(tiled(5000).as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
     }
 
     #[test]

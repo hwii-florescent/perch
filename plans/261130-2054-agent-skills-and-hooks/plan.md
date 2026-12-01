@@ -1,7 +1,7 @@
 ---
 title: "Agent skills, orchestration and hooks against Orca's"
 description: "What Perch already has against Orca's installable skills, orchestration and agent hooks, and a plan for the one gap worth building: a person-written worktree setup command."
-status: proposed
+status: done
 priority: P2
 effort: 14h
 branch: main
@@ -77,9 +77,9 @@ per-launch hooks, a private Codex app-server and Perch's own Pi, OMP and OpenCod
 
 | # | Phase | Effort | Depends on | Check | Status |
 |---|---|---|---|---|---|
-| 1 | [Worktree setup in the core](phase-01-worktree-setup-core.md) | 6h | owner answers 1 and 2 | `cargo test -p perch-core worktree_setup`, `cargo test -p perch-core --test protocol_parity` | pending |
-| 2 | [Setup controls in the native and web clients](phase-02-worktree-setup-clients.md) | 5h | 1; owner answers 5 | worktree screen test, `frames_match_the_core_protocol`, `e2e/worktree-setup.spec.ts` | pending |
-| 3 | [Hook guards and docs](phase-03-hook-guards-and-docs.md) | 3h | guards: none; docs: 1 and 2 | `cargo test -p perch-core launch_keeps_user_and_repo_hooks` | pending |
+| 1 | [Worktree setup in the core](phase-01-worktree-setup-core.md) | 6h | owner answers 1 and 2 | `cargo test -p perch-core worktree_setup`, `cargo test -p perch-core --test protocol_parity` | done |
+| 2 | [Setup controls in the native and web clients](phase-02-worktree-setup-clients.md) | 5h | 1; owner answers 5 | worktree screen test, `frames_match_the_core_protocol`, `e2e/worktree-setup.spec.ts` | done |
+| 3 | [Hook guards and docs](phase-03-hook-guards-and-docs.md) | 3h | guards: none; docs: 1 and 2 | `cargo test -p perch-core launch_keeps_user_and_repo_hooks` | done |
 
 ## Evidence
 
@@ -109,4 +109,5 @@ terminal stays like any Run tab. Phases 1 to 3 are approved for implementation.
 5. **Where the command is edited.** Recommended: a "Setup command…" view inside the worktree screen, opened from the
    Project's worktree menu, so no new stock screen is added. The alternative is a field in the create form itself.
 6. **The setup terminal after success.** Recommended: it stays like any Run tab (Exited) so its output can be read;
-   the person closes it.
+   the person closes it. As built, the tab stays a login shell in the checkout after the command ends, as every
+   Run tab does, so it never shows Exited (DECISIONS and ARCHITECTURE say so).

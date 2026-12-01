@@ -516,8 +516,26 @@ fn spawn(args: &[String]) -> Result<(), String> {
     } else {
         println!("started {session}");
     }
+    if let Some(line) = setup_line(&answer) {
+        println!("{line}");
+    }
     println!("Read its report with `perch list`; stop it with `perch stop {session}`.");
     Ok(())
+}
+
+/// What came of the Project's setup command in a `--worktree` checkout, as one line; none when the core
+/// ran no setup step (no checkout, a Project that does not let agents' checkouts run one, or an older core).
+fn setup_line(answer: &Value) -> Option<String> {
+    let setup = answer.get("setup")?;
+    let reason = setup["reason"].as_str().unwrap_or_default();
+    Some(match setup["state"].as_str()? {
+        "started" => format!(
+            "setup: the Project's setup command is running in its own terminal of the checkout ({})",
+            setup["sessionId"].as_str().unwrap_or_default()
+        ),
+        "skipped" => format!("setup: not run. {reason}"),
+        _ => format!("setup: unknown. {reason}"),
+    })
 }
 
 /// What `perch suggest` was asked: one entry per task, each with the options written before it.
@@ -999,6 +1017,48 @@ fn open(args: &[String]) -> Result<(), String> {
         0 => println!("no Perch window is open to show {what}"),
         _ => println!("asked the window to show {what}"),
     }
+    Ok(())
+}
+
+const SHOW_USAGE: &str = "usage: perch show <path> [--title <text>]";
+
+/// What `perch show` was asked: the file, made absolute from `cwd` (where the agent runs), and its title.
+fn parse_show(args: &[String], cwd: &Path) -> Result<(String, Option<String>), String> {
+    let (mut path, mut title): (Option<&String>, Option<String>) = (None, None);
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--title" {
+            let value = words
+                .next()
+                .ok_or_else(|| format!("--title needs text. {SHOW_USAGE}"))?;
+            title = Some(value.clone());
+        } else if let Some(value) = word.strip_prefix("--title=") {
+            title = Some(value.to_string());
+        } else if word.starts_with("--") || path.is_some() {
+            return Err(SHOW_USAGE.into());
+        } else {
+            path = Some(word);
+        }
+    }
+    let path = path.filter(|p| !p.is_empty()).ok_or(SHOW_USAGE)?;
+    let absolute = if Path::new(path).is_absolute() {
+        path.clone()
+    } else {
+        cwd.join(path).to_string_lossy().into_owned()
+    };
+    Ok((absolute, title))
+}
+
+/// `perch show <path> [--title <text>]`: put a picture or an SVG into this session's conversation.
+fn show(args: &[String]) -> Result<(), String> {
+    let cwd =
+        std::env::current_dir().map_err(|_| "the current folder cannot be read".to_string())?;
+    let (path, title) = parse_show(args, &cwd)?;
+    let answer = ask("show", json!({ "path": path, "title": title }))?;
+    println!(
+        "Shown in the chat as \"{}\"",
+        answer["title"].as_str().unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -2165,7 +2225,7 @@ fn guide(args: &[String]) -> Result<(), String> {
 
 /// Every agent verb [`run`] takes: the `perch` binary dispatches exactly these to it, so a verb added
 /// here is reachable from the shipped command (`bin/perch.rs`).
-pub const VERBS: [&str; 25] = [
+pub const VERBS: [&str; 26] = [
     "whoami",
     "projects",
     "report",
@@ -2178,6 +2238,7 @@ pub const VERBS: [&str; 25] = [
     "read",
     "search",
     "open",
+    "show",
     "list",
     "stop",
     "send",
@@ -2223,6 +2284,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(), String> {
         "read" => read(args),
         "search" => search(args),
         "open" => open(args),
+        "show" => show(args),
         "list" => list(args.iter().any(|arg| arg == "--json")),
         "stop" => stop(args),
         "send" => send(args),
@@ -2374,6 +2436,7 @@ mod tests {
             "steer",
             "interrupt",
             "open",
+            "show",
             "exec",
             "memory",
             "mod",
@@ -2390,6 +2453,40 @@ mod tests {
         assert!(verb_help("dismiss").unwrap().contains("perch start"));
         assert!(verb_help("nope").is_none());
         assert!(!short.contains("Person only"));
+    }
+
+    #[test]
+    fn perch_show_takes_one_file_made_absolute_and_a_title() {
+        let cwd = Path::new("/work/nest");
+        let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_show(
+                &words(&["out/chart.png", "--title", "Latency by region"]),
+                cwd
+            ),
+            Ok((
+                "/work/nest/out/chart.png".into(),
+                Some("Latency by region".into())
+            ))
+        );
+        assert_eq!(
+            parse_show(&words(&["--title=p95", "/tmp/notes/plot.svg"]), cwd),
+            Ok(("/tmp/notes/plot.svg".into(), Some("p95".into())))
+        );
+        assert_eq!(
+            parse_show(&words(&["a.png"]), cwd),
+            Ok(("/work/nest/a.png".into(), None))
+        );
+        for bad in [
+            &[][..],
+            &["a.png", "b.png"],
+            &["a.png", "--title"],
+            &["--diff", "a.png"],
+            &[""],
+        ] {
+            let error = parse_show(&words(bad), cwd).unwrap_err();
+            assert!(error.contains(SHOW_USAGE), "{bad:?}: {error}");
+        }
     }
 
     #[test]
@@ -2510,6 +2607,25 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_spawn_answer_says_what_came_of_the_setup_command() {
+        assert_eq!(setup_line(&json!({"session": "s"})), None);
+        assert_eq!(
+            setup_line(&json!({"setup": {"state": "started", "sessionId": "run-1"}})).unwrap(),
+            "setup: the Project's setup command is running in its own terminal of the checkout (run-1)"
+        );
+        assert_eq!(
+            setup_line(&json!({"setup": {"state": "skipped", "reason": "This Project has no setup command. Nothing ran."}}))
+                .unwrap(),
+            "setup: not run. This Project has no setup command. Nothing ran."
+        );
+        assert!(
+            setup_line(&json!({"setup": {"state": "unknown", "reason": "x"}}))
+                .unwrap()
+                .starts_with("setup: unknown.")
+        );
     }
 
     #[test]

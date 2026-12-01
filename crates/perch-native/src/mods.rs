@@ -33,6 +33,7 @@
 
 pub mod chat_feed;
 pub mod chat_files;
+pub mod chat_visuals;
 pub mod engines;
 pub mod perch;
 pub mod react_host;
@@ -811,14 +812,21 @@ fn start_host(
         engines,
         diffs,
     });
-    // The script heap is collected here, between frames, before QuickJS would mid-render.
+    // The script heap is collected here, between frames, before QuickJS would mid-render: a moment
+    // after script has run (the start-up script's first), at most every POLL. While no script runs
+    // this sleeps: measuring the heap walks all of it (8 ms on a 50 MB heap), which every 250 ms was
+    // an idle window's whole CPU. The watch is armed in the update that collects, so no script runs
+    // between the two unseen.
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(POLL).await;
-        let alive = cx.update(|cx| {
-            cx.try_global::<WindowMods>()
-                .map(|mods| mods.host.collect_between_frames())
+        let ran = cx.update(|cx| {
+            cx.try_global::<WindowMods>().map(|mods| {
+                mods.host.collect_between_frames();
+                mods.host.next_script_call()
+            })
         });
-        if alive.is_none() {
+        let Some(ran) = ran else { break };
+        if !ran.await {
             break;
         }
     })
@@ -971,9 +979,21 @@ impl ModHost {
         self.0.runtime.read_metrics()
     }
 
-    /// The mods' script heap: bytes in use and objects, after a full collection with `collect`.
+    /// The mods' script heap: bytes in use and objects, after a full collection with `collect` (from
+    /// which the collection between frames then measures its trigger).
     pub fn js_heap(&self, collect: bool) -> (i64, i64) {
         self.0.runtime.js_heap(collect)
+    }
+
+    /// Runs `source` as one entry into the mods' script from outside (`ShellRuntime::eval`), for tests.
+    pub fn eval(&self, source: &str) -> anyhow::Result<()> {
+        self.0.runtime.eval(source)
+    }
+
+    /// Resolves `true` once script has run, `false` if the runtime went first or a later call took
+    /// over the wait (`next_script_call`): private, as the collection between frames is its one waiter.
+    fn next_script_call(&self) -> impl std::future::Future<Output = bool> + use<> {
+        self.0.runtime.next_script_call()
     }
 
     /// Collects the script heap if it has grown, when no script runs (`collect_between_frames`).

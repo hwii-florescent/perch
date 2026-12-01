@@ -471,11 +471,16 @@ declare module "@perch/sdk" {
     id: string;
     branch: string;
     path: string;
-    status: "running" | "cancelling" | "failed";
+    /** `done`: made, with its setup command's outcome (a create whose form ran setup), until dismissed. */
+    status: "running" | "cancelling" | "failed" | "done";
     /** The step it is at (`Checking out`). */
     phase: string;
     error?: string;
+    setup?: WorktreeSetupOutcome;
   }
+  /** What came of a new checkout's setup command: `started` in a new Run terminal (`sessionId`, `session.open` opens
+   * it), `skipped` with nothing run (`reason`), or `unknown` (`reason`; never retried). */
+  export interface WorktreeSetupOutcome { state: "started" | "skipped" | "unknown"; sessionId?: string; reason?: string }
   /** A checkout of a project: its main folder, or a git worktree of it. */
   export interface WorkspaceInfo {
     id: string;
@@ -804,7 +809,7 @@ declare module "@perch/sdk" {
     | { kind: "editor"; path: string; text: string; startLine: number; endLine: number; dirty: boolean }
     | { kind: "diff"; path: string; text: string; revision: string; comparison: string }
     | { kind: "terminal"; sessionId: string; text: string }
-    /** Design mode notes on one browser page (1.17): `pageId` as agents know it, the notes in the order sent. */
+    /** Design mode notes on one browser page (1.18): `pageId` as agents know it, the notes in the order sent. */
     | { kind: "browser"; pageId: string; noteIds: string[] };
 
   // The Git and review models are the core's own (Rust `git.rs`, `review.rs`); a screen shows them, never derives
@@ -1471,6 +1476,20 @@ declare module "@perch/sdk" {
     turnDiffs?: NativeUiTurnDiff[];
     /** The subagents each spawning turn started, one roster per turn, drawn after the block named in `after`. */
     subagents?: NativeUiSubagentGroup[];
+    /** Pictures an agent put into this conversation (`perch show`), drawn after the block named in `after` (empty:
+     * after the last block). Draw each with `ChatVisual`. */
+    visuals?: NativeUiVisual[];
+  }
+  /** A picture an agent showed in the chat (`perch show`): the core keeps a copy; `kind` is "picture" or "svg" (draw
+   * any other kind as a quiet row: a later kind needs no new capability). `title` is plain text. */
+  export interface NativeUiVisual {
+    id: string;
+    after: string;
+    kind: string;
+    title: string;
+    width?: number;
+    height?: number;
+    path?: string;
   }
   export interface NativeUiSnapshot {
     version: number;
@@ -1768,6 +1787,12 @@ declare module "@perch/sdk" {
   export function Markdown(props: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }): ReactElement;
   /** A button that copies `text` to the clipboard and says so. */
   export function CopyButton(props: { text: string; className?: string; label?: string; testId?: string }): ReactElement;
+  /**
+   * A picture an agent showed in the chat (`NativeUiVisual`, kinds "picture" and "svg"), filling the box it is put in
+   * (give the box its size): the core's copy, decoded by the client, never a script and never what an SVG names.
+   * `alt` is the title. `full`: the enlarged view, fitted to its box. Fixed: a package cannot replace how it is drawn.
+   */
+  export function ChatVisual(props: { visual: NativeUiVisual; full?: boolean }): ReactElement | null;
 
   // -------------------------------------------------------------------------------------------------------------
   // 1.7: the app's dialogs and menus as screens. Perch opens each where it always did and gives it the props below:
@@ -2081,11 +2106,22 @@ declare module "@perch/sdk" {
     parentChoices: { id: string; name: string; path: string }[];
     /** Settings' "Empty workspace opens". */
     emptyAgent?: string;
+    /** The project's worktree setup command can be set and run here (this computer's core says `project.setup.v1`). */
+    setupSupported?: boolean;
+    /** The project's saved setup command, null when it has none. */
+    setup?: { command: string; forAgents: boolean } | null;
     /** Perch asks this menu to open (a key): on the create form, or on a removal's question. Take it once. */
     request: { create?: boolean; remove?: { path: string; branch?: string } } | null;
     actions: {
       list(): Promise<{ error?: string }>;
-      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string }): Promise<{ error?: string; background?: boolean }>;
+      /** `runSetup`: the setup command exactly as the form showed it, and `setupFolder` the folder it showed it running in;
+       * the core runs nothing when the saved command differs or the checkout is elsewhere. A create that is not in the
+       * background answers with what came of it (`setup`). */
+      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string; runSetup?: string; setupFolder?: string }): Promise<{ error?: string; background?: boolean; setup?: WorktreeSetupOutcome }>;
+      /** Sets (null clears) the project's setup command and whether worktrees agents create run it too; runs nothing. */
+      saveSetup?(command: string | null, forAgents: boolean): Promise<{ error?: string }>;
+      /** Opens a session (the setup terminal). */
+      openSession?(id: string): void;
       /** Without `force` a dirty checkout comes back `dirty` with git's message: ask again before forcing. */
       remove(path: string, force: boolean): Promise<{ error?: string; dirty?: boolean; preservedBranch?: WorktreePreservedBranch }>;
       deleteBranch(branch: string, head: string): Promise<{ error?: string }>;
@@ -2111,7 +2147,7 @@ declare module "@perch/sdk" {
     /** This capture's send, as Perch has it: `sent` holds what was sent (a copy shown later shows it). */
     sendState: { attempted: boolean; sending: boolean; delivered: boolean; error?: string; sent?: { instruction: string; preview: ContextPreview; targetSessionId: string } };
     /** A browser source's pictures (each note's drawing, else its picture) as `<img>` sources, shown before Send: the
-     * packet names their files, which the agent can open (1.17). */
+     * packet names their files, which the agent can open (1.18). */
     pictures?: string[];
     actions: {
       /** From the menu: open the dialog on the selection. */
@@ -2875,7 +2911,7 @@ declare module "@perch/sdk" {
     onForward(): void;
     onReload(): void;
     onOpenExternal(): void;
-    /** Design mode (1.17), where this Perch has it for the page: `on` while its notes tray is open. */
+    /** Design mode (1.18), where this Perch has it for the page: `on` while its notes tray is open. */
     design?: { on: boolean; onToggle(): void };
   }
 
@@ -2908,7 +2944,7 @@ declare module "@perch/sdk" {
     /** Sent to an agent through Ask agent. */
     sent: boolean;
   }
-  /** `stock:browser-notes` (1.17): Design mode's notes on one browser page, beside it (docs/CONTEXT-BRIDGE.md). The notes
+  /** `stock:browser-notes` (1.18): Design mode's notes on one browser page, beside it (docs/CONTEXT-BRIDGE.md). The notes
    * and every action are Perch's; nothing reaches an agent but by Ask agent's Send (`actions.send` opens it) or by
    * `actions.share`. */
   export interface BrowserNotesProps {

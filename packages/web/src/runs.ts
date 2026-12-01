@@ -28,6 +28,29 @@ export function saveProjectCommands(projectId: string, commands: string[]): Prom
   });
 }
 
+/** Sets (or, with no command, clears) the project's worktree setup command and whether worktrees agents create run it
+ * too. Saving runs nothing; the core re-checks the command. */
+export function saveProjectSetup(projectId: string, command: string | null, forAgents: boolean): Promise<void> {
+  const state = usePerchStore.getState();
+  if (!socket.connected || !state.serverInfo?.capabilities?.includes("project.setup.v1")) {
+    return Promise.reject(new Error("Saving a setup command needs a connected local core that supports it."));
+  }
+  const requestId = newId();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error("The core did not confirm the setup command.")), 10_000);
+    const off = socket.onMessage((reply) => {
+      if (!("requestId" in reply) || reply.requestId !== requestId) return;
+      if (reply.type === "project.updated") finish();
+      else if (reply.type === "error") finish(new Error(reply.message));
+    });
+    function finish(error?: Error) {
+      clearTimeout(timer); off();
+      if (error) reject(error); else resolve();
+    }
+    socket.send({ type: "project.setup", requestId, projectId, command, forAgents });
+  });
+}
+
 /** What Run starts: one line of shell source (the Navigator's `>`), or a program and its arguments run by no shell
  * (`tab.new`/`project.new` with `argv`). */
 export type RunProgram = Readonly<{ command: string } | { argv: string[] }>;

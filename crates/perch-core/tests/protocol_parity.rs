@@ -108,6 +108,7 @@ const VALUE_TYPES: &[&str] = &[
     "NativeUiContext",
     "NativeUiRequest",
     "NativeUiRequestOption",
+    "NativeUiVisual",
     "WorkspaceTerminal",
     "CommandEntry",
     "SessionSummary",
@@ -136,6 +137,8 @@ const VALUE_TYPES: &[&str] = &[
     "BrowserNoteElement",
     "BrowserNoteStroke",
     "BrowserNoteHint",
+    "WorktreeJob",
+    "WorktreeSetupOutcome",
 ];
 
 /// A single field's wire name plus the two independent facts this test

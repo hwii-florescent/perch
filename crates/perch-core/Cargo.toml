@@ -28,6 +28,7 @@ perchd = { path = "../perchd" }
 uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
 libc = "0.2"
+roxmltree = "0.21"
 sha2 = "0.10"
 # Archive parsing stays in-process so paths, links and expansion limits are
 # checked before writing; never invoke an unrestricted extraction command.

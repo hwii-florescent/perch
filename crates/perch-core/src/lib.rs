@@ -65,6 +65,7 @@ pub mod untrusted;
 pub mod uploads;
 pub mod usage;
 pub mod visible_text;
+pub mod visuals;
 pub mod workspace_terminals;
 pub mod worktree;
 pub mod ws_outbox;

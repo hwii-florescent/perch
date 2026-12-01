@@ -40,6 +40,11 @@ export function getClipboardImageUploadUrl(ext: string): string {
   return `${window.location.origin}${getBasePath()}clipboard-image?ext=${encodeURIComponent(ext)}`;
 }
 
+/** `GET {base}visual?id=`: the core's copy of a picture an agent showed in the chat (`perch show`). */
+export function getVisualUrl(id: string): string {
+  return `${window.location.origin}${getBasePath()}visual?id=${encodeURIComponent(id)}`;
+}
+
 /** `GET {base}upload?path=`: a picture the core staged, by the absolute path it gave back (a sent message's attachment). */
 export function getAttachmentPreviewUrl(path: string): string {
   return `${window.location.origin}${getBasePath()}upload?path=${encodeURIComponent(path)}`;

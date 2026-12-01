@@ -1,5 +1,7 @@
 # Brief: find and fix why Perch's native client uses more CPU at idle than every Electron peer
 
+Status: done, reviewed by Claude's code-review skill at high effort (REQUEST_CHANGES, round 3: important finding fixed, two nits rejected with reasons), 2026-12-01. Report: plans/reports/debug-261130-2136-native-idle-cpu.md.
+
 The owner, 2026-11-30: "Yes look into it, perch in theory should be much lighter."
 
 ## Evidence

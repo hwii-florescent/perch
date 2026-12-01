@@ -7,6 +7,58 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-11-30 — A project's worktree setup command runs in a Run terminal; agents' checkouts need a per-Project switch (owner)
+
+- **The command is the person's.** A project's setup command is written in the worktree menu's "Setup command…" view
+  and kept in Perch's project settings, never read from the repository. It runs through Run's own terminal and
+  one-shot admission (ARCHITECTURE "Run, and a project's worktree setup command"); it is local only and never retried.
+- **A person's create.** The create form shows the command ticked, with the computer and the new folder; it runs
+  only when the form still has it ticked, the command is the one shown and the checkout is in the folder shown.
+- **Once per checkout.** A retried create or spawn that reuses its checkout finds the setup already started there and
+  never runs it again.
+- **Agents' checkouts (`perch spawn --worktree`).** A standing approval the Run contract did not have before: it runs
+  only when the project's "Also for worktrees agents create" switch is on, and the switch is off by default.
+- **The sub-session starts at once.** Setup runs beside it and its task says so in one line; waiting for setup needs
+  a confirmed exit and a failure path, and can come later.
+- **After it finishes** the setup tab stays like any Run tab so its output can be read: once the command ends, the
+  tab keeps a login shell in the checkout (it is not marked Exited), and the person closes it.
+- **Unchanged.** No installed skill: outside Perch every agent command refuses without a session token. Tasks and
+  decision gates stay out (2026-11-06, ROADMAP). Plan: `plans/261130-2054-agent-skills-and-hooks/`.
+
+## 2026-11-30 — `perch show`: an agent puts a picture into the chat (owner)
+
+- **What.** `perch show <path> [--title <text>]` puts a PNG, JPEG, GIF, WebP or SVG an agent made into its own
+  session's conversation. The file must be in the session's Workspace or its run's notes folder. Perch keeps a copy, so
+  changing the file later changes nothing shown. The Chat view draws it bounded with its title beneath, a press
+  opens it full size, and "Open file" opens the Workspace file it came from. The plan is `plans/261130-2054-rich-visuals-in-chat/`; ARCHITECTURE "Chat visuals" holds the
+  contract.
+- **Safety.** The core reads the file by walking down from the Workspace or notes folder with no link followed, and
+  reads the type from the bytes, not the name, so renamed HTML is refused. An SVG must be a whole SVG document and
+  may name only `#`, `data:` or http(s); a picture has at most 16 megapixels and must be whole (one still being
+  written is refused). Neither client fetches what an SVG
+  names: the web draws the copy as an `<img>` behind the workspace-file sandbox headers, and the native client draws
+  SVG with usvg set to read no file or URL (`files::media::sealed_svg`, also used by the Files viewer), one picture
+  at a time, off the UI thread, at display size. GPUI's own SVG renderer keeps usvg's default, which reads local files
+  an SVG names; sealing it there needs a `PERCH:` patch the owner has not approved. Only a person's token reads a
+  visual; an agent's token shows one only into its own session.
+- **Defaults for the plan's open questions.**
+  - Placement: after the block that was live when the picture was shown (the running Run, else the last block). The
+    core waits up to 1.5 s for the observer to see the step that ran `perch show`. One shown with no chat open is
+    placed, at the first snapshot that holds it, after the run that showed it, and stays there; until then (or when a
+    script ran `perch show`) it is drawn at the end.
+  - Retention: 100 visuals or 200 MiB per session, whichever comes first. Past that, `perch show` is refused. Deleting
+    the session deletes its visuals; nothing else expires them.
+  - Surfaces: chat only. The terminal view and remote Workspaces get nothing (`perch show` refuses a remote
+    Workspace, and the hub leaves a remote core's visuals out of the snapshots it passes on), and remote sessions are
+    follow-on work.
+  - Remote images: the web did load a reply's remote images, so they are now text placeholders, as the file preview
+    and the native chat already made them. A reply keeps no styles (CSS escapes can spell any fetching function), and
+    SVG paint keeps only `url(#id)`.
+- **Deviation.** The plan sends `visuals` only to clients that advertise `chat.visuals.v1`. Clients do not advertise
+  capabilities to the core, so it goes to every viewer as an optional field; older clients ignore it. The core
+  advertises the capability, and a client draws only the kinds it knows: any other kind is a quiet "This app cannot
+  show this visual." row, so a later kind needs no second capability.
+
 ## 2026-11-30 — Agents use the browser and the desktop: browser verbs, Design mode and computer use are goals (owner)
 
 - **Goals now, at least on par with Orca.** Agents act on the browser tab the person sees (`perch browser` verbs),

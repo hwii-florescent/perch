@@ -111,6 +111,22 @@ export interface NativeUiTranscript {
   turnDiffs?: NativeUiTurnDiff[];
   /** The subagents each spawning turn started, one roster per turn, drawn after the block named in `after`. */
   subagents?: NativeUiSubagentGroup[];
+  /** Pictures an agent put into this conversation (`perch show`; capability `chat.visuals.v1`), drawn after `after`. */
+  visuals?: NativeUiVisual[];
+}
+/** A picture an agent showed in the chat (`perch show`). Its bytes are the core's copy, at `{base}visual?id=<id>`. */
+export interface NativeUiVisual {
+  id: string;
+  /** The block it is drawn after; empty: after the last block. */
+  after: string;
+  /** "picture" or "svg"; a client draws any other kind as a quiet row. */
+  kind: string;
+  /** Plain text, at most 120 characters. */
+  title: string;
+  width?: number;
+  height?: number;
+  /** The Workspace-relative path it was shown from, when it was in the Workspace. */
+  path?: string;
 }
 /** One spawning turn's roster (`native_ui/subagents.rs`). */
 export interface NativeUiSubagentGroup {
@@ -939,20 +955,33 @@ export interface WorktreePreservedBranch {
 /** One background worktree create (`worktree.job.start`), as broadcast in
  * `worktree.jobs`. Mirrors `WorktreeJob` in `protocol.rs`. A job leaves the
  * list when it succeeds or once a cancel has cleaned up; a failed job stays,
- * with `error`, until retried or dismissed. */
+ * with `error`, until retried or dismissed. A job started with `runSetup`
+ * (`project.setup.v1`) stays once it succeeded, as `done` with its `setup`,
+ * until dismissed. */
 export interface WorktreeJob {
   jobId: string;
   repoPath: string;
   branch: string;
   /** Where the checkout is being created. */
   path: string;
-  status: "running" | "cancelling" | "failed";
+  status: "running" | "cancelling" | "failed" | "done";
   /** Human-readable step, e.g. "Checking out". */
   phase: string;
   error?: string;
   startedAt: number;
   /** Set by a hub on a job relayed from that host (`jobId` is then qualified). */
   hostId?: string;
+  /** A `done` job's setup command: what came of it. */
+  setup?: WorktreeSetupOutcome;
+}
+
+/** What came of a new checkout's setup command (`project.setup.v1`). Mirrors `WorktreeSetupOutcome` in
+ * `protocol.rs`: `started` in a new Run terminal (`sessionId`), `skipped` with nothing run (`reason`), or
+ * `unknown`: admitted and its start not confirmed (`reason`, the kept `sessionId`); never retried. */
+export interface WorktreeSetupOutcome {
+  state: "started" | "skipped" | "unknown";
+  sessionId?: string;
+  reason?: string;
 }
 
 /** One leftover a storage scan found (`storage.state`, capability `storage.v1`). Mirrors
@@ -2946,6 +2975,11 @@ export interface WorktreeCreateMessage {
   startFrom?: string;
   /** Nest the new workspace under this one (capability `workspace.nest`). */
   parentWorkspaceId?: string;
+  /** Run the project's setup command in the new checkout (`project.setup.v1`): the command exactly as the form
+   * showed it. A saved command that differs runs nothing. */
+  runSetup?: string;
+  /** With `runSetup`: the folder the form showed it running in. A checkout made anywhere else runs nothing. */
+  setupFolder?: string;
 }
 
 /** Remove the worktree checked out at `path`. Refused with
@@ -2990,6 +3024,10 @@ export interface WorktreeJobStartMessage {
   parentWorkspaceId?: string;
   /** A remote host's job: routed there by the hub, never run here. */
   hostId?: string;
+  /** As `worktree.create`'s: the setup command the form showed (`project.setup.v1`). */
+  runSetup?: string;
+  /** As `worktree.create`'s: the folder the form showed setup running in. */
+  setupFolder?: string;
 }
 
 /** Cancel a running job: git is killed and anything the job created is removed. */
@@ -3093,6 +3131,17 @@ export interface ProjectCommandsMessage {
   requestId: string;
   projectId: string;
   commands: string[];
+}
+
+/** Set the project's worktree setup command (`project.setup.v1`), kept in its `settings.worktreeSetup`
+ * (`{command, forAgents}`); no `command` clears it. Runs nothing. A new checkout runs it when its create form showed
+ * it, and, with `forAgents`, for `perch spawn --worktree`. Replies with `project.updated`. */
+export interface ProjectSetupMessage {
+  type: "project.setup";
+  requestId: string;
+  projectId: string;
+  command?: string | null;
+  forAgents?: boolean;
 }
 
 export interface ProjectRenameMessage {
@@ -3338,6 +3387,7 @@ export type ClientMessage =
   | ProjectListMessage
   | ProjectCreateMessage
   | ProjectCommandsMessage
+  | ProjectSetupMessage
   | ProjectRenameMessage
   | ProjectRemoveMessage
   | ProjectFocusMessage
@@ -4364,6 +4414,8 @@ export interface WorktreeDoneMessage {
   workspace?: WorkspaceSummary;
   /** Remove with `deleteBranch`: the branch git would not delete. */
   preservedBranch?: WorktreePreservedBranch;
+  /** A create sent with `runSetup`: what came of the setup command. */
+  setup?: WorktreeSetupOutcome;
 }
 
 /** Failure reply to any `worktree.*` request. `dirty` is true only when the

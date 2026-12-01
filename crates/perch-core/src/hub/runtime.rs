@@ -1425,6 +1425,33 @@ mod tests {
         assert_eq!(broadcast["refreshedHostId"], "a");
     }
 
+    /// A remote core's pictures (`perch show`) are its own copies at its own `visual` route, which the hub does not
+    /// carry: its chat reaches viewers without them, so no row names a copy the hub cannot serve.
+    #[tokio::test]
+    async fn a_remote_snapshot_reaches_viewers_without_its_visuals() {
+        let remote = relayed();
+        let mut events = remote.hub.subscribe_events();
+        let empty = crate::protocol::NativeUiSnapshot::default();
+        let mut snapshot = serde_json::to_value(&empty).unwrap();
+        snapshot["transcript"] =
+            serde_json::to_value(crate::native_ui::transcript::project(&empty)).unwrap();
+        snapshot["transcript"]["visuals"] =
+            json!([{"id": "v1", "after": "", "kind": "picture", "title": "t"}]);
+        remote
+            .hub
+            .handle_remote_message(
+                "a",
+                "remote",
+                &json!({"type": "agent.ui.snapshot", "sessionId": "s", "providerId": "claude", "snapshot": snapshot})
+                    .to_string(),
+            )
+            .await;
+        let broadcast = serde_json::to_value(&*events.try_recv().unwrap()).unwrap();
+        assert_eq!(broadcast["type"], "agent.ui.snapshot");
+        assert!(broadcast["snapshot"]["transcript"].is_object());
+        assert_eq!(broadcast["snapshot"]["transcript"].get("visuals"), None);
+    }
+
     #[tokio::test]
     async fn qualified_or_unknown_runtime_requests_never_reach_local_handlers() {
         let Remote { hub, mut ws, .. } = relayed();
