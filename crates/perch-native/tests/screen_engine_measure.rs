@@ -11,6 +11,8 @@
 //! Then the chat's (`chat_budget`): 500 turns and a 2,000-line tool output in a tab whose view is Chat, first draw and
 //! a streamed update, each script render under 50 ms; then a press (a run summary opened and folded) in a window of
 //! 120 rich blocks (runs, subagent rosters, code blocks, tables), each script render under 30 ms (`chat_press`).
+//! The largest `perch-ui` blocks (a 200 by 20 table; 200 tiles, steps and bars) draw within the same 50 ms
+//! (`chat_perch_ui_budget`).
 //! `PERCH_MEASURE=chat` measures only that, `PERCH_MEASURE=chat-press` only the press.
 
 use futures::channel::mpsc::unbounded;
@@ -271,6 +273,111 @@ fn chat_budget(rig: &mut Rig, sessions: usize) {
     let _ = whole_slowest;
     wheel_bursts(rig);
     chat_press(rig);
+    // Last, in a tab of its own drawn from its newest message, so it moves no measurement above.
+    rig.ws(|ws, _, cx| ws.show_session("s5", cx)).unwrap();
+    rig.settle();
+    chat_perch_ui_budget(rig, "s5", &transcript(TURNS, LINES, 6, Some(6)));
+}
+
+/// The largest `perch-ui` blocks a message holds (`uiBlocks.ts`), drawn by the web's `PerchUi` on the runtime (up to its
+/// `MAX_UI_ELEMENTS`): a table of 200 rows of 20 columns, and 200 tiles, 200 steps and 200 bars in one block. The first
+/// draw and a streamed line after it each render in script under 50 ms, and the engine stops neither. Each arrives as a
+/// new turn at the end of `base`, as an agent's reply does, in `session`'s chat.
+fn chat_perch_ui_budget(rig: &mut Rig, session: &str, base: &Value) {
+    let set = |rig: &mut Rig, snapshot: Value| {
+        rig.cx.update(|cx| {
+            let perch = cx.global::<WindowMods>().perch.clone();
+            perch.set_chat(session, "claude", snapshot);
+            perch.flush(cx);
+        });
+        rig.settle();
+    };
+    set(rig, base.clone());
+    let columns: Vec<String> = (0..20).map(|c| format!("Column {c}")).collect();
+    let rows: Vec<Vec<String>> = (0..200)
+        .map(|r| (0..20).map(|c| format!("r{r} c{c}")).collect())
+        .collect();
+    let table = json!({"type": "table", "caption": "Every cell", "columns": columns, "rows": rows});
+    let items = |f: &dyn Fn(usize) -> Value| (0..200).map(f).collect::<Vec<_>>();
+    let states = ["todo", "doing", "done", "failed"];
+    let lists = json!([
+        {"type": "stats", "items": items(&|i| json!({"label": format!("Metric {i}"), "value": format!("{i}"), "hint": "per run"}))},
+        {"type": "steps", "items": items(&|i| json!({"text": format!("Step {i}"), "state": states[i % 4]}))},
+        {"type": "bars", "title": "Every bar", "items": items(&|i| json!({"label": format!("Bar {i}"), "value": i}))},
+    ]);
+    let mut slowest = vec![];
+    for (what, block) in [
+        ("a table of 200 rows of 20 columns", table),
+        ("200 tiles, 200 steps and 200 bars", lists),
+    ] {
+        slowest.extend(chat_perch_ui_block(rig, &set, base, what, &block));
+    }
+    for (what, slowest) in slowest {
+        assert!(
+            slowest <= Duration::from_millis(50),
+            "a script render of {what} took {} (budget 50 ms)",
+            ms(slowest)
+        );
+    }
+}
+
+/// `base` with a new turn whose reply holds `block`, then a line streamed after it; the slowest script render of each.
+fn chat_perch_ui_block(
+    rig: &mut Rig,
+    set: &dyn Fn(&mut Rig, Value),
+    base: &Value,
+    what: &str,
+    block: &Value,
+) -> Vec<(String, Duration)> {
+    let snapshot = |tail: &str| {
+        let mut snapshot = base.clone();
+        snapshot["messages"].as_array_mut().unwrap().extend([
+            json!({"id": "u-ui", "role": "user", "text": "Show every cell", "thinking": "", "tools": []}),
+            json!({"id": "a-ui", "role": "assistant", "text": format!("Here:\n\n```perch-ui\n{block}\n```\n\nThat is all.{tail}"), "thinking": "", "tools": []}),
+        ]);
+        snapshot["transcript"]["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"kind": "message", "id": "u-ui", "turn": "u-ui"}),
+                json!({"kind": "message", "id": "a-ui", "turn": "u-ui"}),
+            ]);
+        snapshot
+    };
+    let mut slowest = vec![];
+    for tail in ["", " And one more line."] {
+        let before = rig.metrics();
+        let t = Instant::now();
+        set(rig, snapshot(tail));
+        let spent = rig.metrics().since(&before);
+        let when = if tail.is_empty() {
+            "first draw"
+        } else {
+            "a line streamed after it"
+        };
+        println!(
+            "chat perch-ui, {what}, {when}: {} (script render {}, slowest in the run {})",
+            ms(t.elapsed()),
+            ms(spent.script_render_time()),
+            ms(spent.slowest_script_render())
+        );
+        slowest.push((format!("{what}, {when}"), spent.slowest_script_render()));
+    }
+    let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
+    assert_eq!(
+        error, None,
+        "the chat draws {what} within the shipped budgets"
+    );
+    let held = perch_native::files::markdown::documents();
+    assert!(
+        held.iter().any(|d| d.starts_with("\nThat is all."))
+            && held.iter().all(|d| !d.contains("perch-ui")),
+        "the block is drawn as elements, not as code: {:?}",
+        held.iter()
+            .map(|d| d.chars().take(40).collect::<String>())
+            .collect::<Vec<_>>()
+    );
+    slowest
 }
 
 /// A rich transcript of `turns` turns: each a question, a folded run of two tool calls, and an answer with a code
@@ -535,6 +642,12 @@ fn wheel_bursts(rig: &mut Rig) {
     assert!(
         most <= 150,
         "the drawn window stays bounded ({most} messages drawn)"
+    );
+    // Checked here, or a render cut while paging is reported by the next step that checks.
+    let error = rig.ws(|ws, _, cx| ws.screen_error("chat", cx));
+    assert_eq!(
+        error, None,
+        "paging through the history stays within the shipped budgets"
     );
 }
 
