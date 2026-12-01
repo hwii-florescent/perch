@@ -3031,7 +3031,7 @@ impl Workspace {
                 if !resizing {
                     self.resizing = None;
                 }
-                if let Err(error) = self.run_command(&name, args.as_ref(), window, cx) {
+                if let Err(error) = self.run_key(&name, args.as_ref(), window, cx) {
                     self.notice = Some(error);
                     cx.notify();
                 }
@@ -3250,6 +3250,21 @@ impl Workspace {
             .unwrap_or_else(|| "New session".into())
     }
 
+    /// The command of a key the person pressed: also the answer to an agent's card (`agent.consent.*`), which nothing
+    /// else gives. `run_command` is reached from mods' screens and notifications, so it refuses those.
+    pub fn run_key(
+        &mut self,
+        name: &str,
+        args: Option<&Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match self.consent_command(name, cx) {
+            Some(done) => done,
+            None => self.run_command(name, args, window, cx),
+        }
+    }
+
     /// Run a command by its id: a shortcut's (`tabs.next`) or a typed one's (`tab.next`).
     /// `args` is what a typed command takes (`{direction}`, `{index}`, `{name}`, `{id}`).
     pub fn run_command(
@@ -3271,6 +3286,9 @@ impl Workspace {
                 r#"This command needs {direction: "left" | "right" | "up" | "down"}."#.to_string()
             })
         };
+        if name.starts_with("agent.consent.") {
+            return Err("Only your own key or the card's buttons answer an agent.".into());
+        }
         self.sidebar.read(cx).take_refused();
         // A choice made in a peeked sidebar puts it away.
         if matches!(

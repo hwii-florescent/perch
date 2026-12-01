@@ -9,7 +9,7 @@ dependencies: [1]
 
 # Phase 2: Consent and action verbs
 
-Status: done, reviewed by Claude code-review at high effort as the fallback after pi hit its usage limit (REQUEST_CHANGES, round 5; its 3 important findings are open), 2026-12-01
+Status: done, reviewed by Claude code-review at high effort as the fallback after pi hit its usage limit (REQUEST_CHANGES, round 6; its confirmed findings were fixed after it and not re-reviewed; the closed shadow root rule and who may answer a card wait for decisions), 2026-12-01
 
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.
@@ -120,6 +120,11 @@ reports what it changed.
   a Stop with the grants, behind every command it sent before, so a session allowed again runs its first command.
 - **Origins are written as WebKit writes them** (no default port); an international host is given in its `xn--` form.
 - **A key to a secret field** through the agent's focus is refused on a page that is not local, except Tab.
+- **Consent answers come only from the person's key or the card's buttons** (`Workspace::run_key`); `run_command`,
+  which mods' screens and notifications reach, refuses `agent.consent.*`.
+- **A click inside a label for a file field** is refused (`file_chooser`), and an upload path spelled through a
+  symlinked directory is still inside its workspace.
+- **`open`'s limit** counts pages no window has made yet.
 - **Consent answers are reachable from disk (open):** `core.json` holds the local UI token, so an agent of the same
   user can answer its own card. A Keychain secret for the signed app or a code-signature check of the peer would
   close it; both need the owner (ARCHITECTURE, Who may answer a card).

@@ -698,9 +698,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Result<(), String>> {
-        if let Some(done) = self.consent_command(name, cx) {
-            return Some(done);
-        }
         if !name.starts_with("browser.") {
             return None;
         }

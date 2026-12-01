@@ -1093,7 +1093,9 @@ answers every Stop with the grants, behind each command it sent before, and chec
 An answer after a card's time is up grants nothing.
 The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. From the
 keyboard they are the shortcuts `agent.consent.allow`, `agent.consent.notNow` and `agent.consent.stop`, which the
-person binds; a mod's `run` refuses them. Actions go only to a window that says it `acts` (`browser.pages`); an
+person binds; only their own key or the card's buttons answer (`run_key`): a mod's `run`, its screens' results and
+its notifications' actions reach `run_command`, which refuses them. An agent's `open` counts every page it opened
+until the person closes it, whether or not a window has made it yet. Actions go only to a window that says it `acts` (`browser.pages`); an
 older window only reads, and an action for its page answers `window_too_old`. Before acting the core asks the page
 `where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `mayHaveStarted: false`;
 `goto`, `back` and `forward` need a grant for the destination too (for `back` and `forward`, the entry in the

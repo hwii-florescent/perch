@@ -510,7 +510,9 @@
     switch (request.action) {
       case "click": {
         if (disabled(el)) return refuse("disabled");
-        if (fileInput(el) || (el.localName === "label" && fileInput(el.control))) return refuse("file_chooser");
+        // A file field, or a label for one (a click inside it activates the field).
+        const label = el.closest("label");
+        if (fileInput(el) || (label && fileInput(label.control))) return refuse("file_chooser");
         for (const type of ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup"]) {
           mouse(el, type);
         }
@@ -595,7 +597,7 @@
             setValue(node, node.value.slice(0, -1)); fire(node, "input", { inputType: "deleteContentBackward" });
             emulated = "delete";
           } else if (plain && [...name].length === 1 && editable(node)) {
-            insert(node, name); emulated = "insert";
+            insert(node, mods.shiftKey ? name.toUpperCase() : name); emulated = "insert";
           }
         }
         key(node, "keyup", name, mods);

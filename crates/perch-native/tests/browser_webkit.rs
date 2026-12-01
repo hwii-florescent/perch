@@ -154,7 +154,8 @@ mod probe {
     }
 
     /// A form an agent fills in and sends.
-    const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>";
+    const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>\
+        <label for=f><span role=button>Choose file</span></label><input id=f type=file hidden>";
 
     const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key)</script>";
 
@@ -763,6 +764,24 @@ mod probe {
                         check(
                             "on a page that is not local, a key to a secret field is refused before any event, Tab is not",
                             pressed.is_err_and(|r| r.code == "secret_field") && tabbed["ok"] == json!(true),
+                        );
+                        // A click inside a label for a file field would open the file chooser: upload is the way.
+                        let chooser = seen["nodes"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|n| n["role"] == "button" && n["name"] == "Choose file")
+                            .and_then(|n| n["ref"].as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        pages
+                            .borrow_mut()
+                            .agent_command(&key, "c1", "click", acting(json!({ "verb": "click", "ref": chooser })).as_deref(), &none)
+                            .unwrap();
+                        let chose = rules::check_answer(&answer(&mut rx, &pages, &exec, "c1").await.unwrap());
+                        check(
+                            "a click inside a label for a file field is refused (file_chooser)",
+                            chose.is_err_and(|r| r.code == "file_chooser"),
                         );
                         pages
                             .borrow_mut()

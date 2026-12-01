@@ -83,10 +83,11 @@ struct Opened {
     /// What a window that reports later is told of it (`browser.agent.open`).
     told: ServerMessage,
     used_at: u64,
-    added_at: u64,
+    /// When a window last reported it; never: it still counts (a window may not have made it yet).
+    seen_at: Option<u64>,
 }
 
-/// How long an opened page counts before any window reports it (the window is still making it).
+/// How long an opened page a window reported counts once none does (a window that reloads reports it again).
 const OPEN_GRACE_MS: u64 = 10_000;
 
 /// Where one command goes.
@@ -428,9 +429,14 @@ impl Registry {
             .values()
             .flat_map(|w| w.pages.iter().map(|p| p.report.key.clone()))
             .collect();
-        inner
-            .opened
-            .retain(|o| live.contains(&o.key) || now.saturating_sub(o.added_at) < OPEN_GRACE_MS);
+        // Only a page the person closed frees its place: one no window has reported yet still counts.
+        for opened in inner.opened.iter_mut().filter(|o| live.contains(&o.key)) {
+            opened.seen_at = Some(now);
+        }
+        inner.opened.retain(|o| {
+            o.seen_at
+                .is_none_or(|seen| now.saturating_sub(seen) < OPEN_GRACE_MS)
+        });
         let prefix = format!("{workspace}\n\0browser\n");
         let lru = inner
             .opened
@@ -459,7 +465,7 @@ impl Registry {
             told: told(&key),
             key: key.clone(),
             used_at: now,
-            added_at: now,
+            seen_at: None,
         });
         (key, false)
     }
@@ -612,6 +618,22 @@ pub(super) trait Host: Sync {
     fn run_live(&self, incarnation: &str) -> bool;
 }
 
+/// `path` (as `perch browser upload` sends it: absolute, from the agent's directory) relative to the workspace's
+/// `root`, for the file service, which confines it; a relative `path` as it is. A directory spelled through a symlink
+/// (macOS `/tmp`) is compared resolved. None outside the root.
+fn workspace_relative(path: &str, root: &std::path::Path) -> Option<String> {
+    let file = std::path::Path::new(path);
+    if !file.is_absolute() {
+        return Some(path.to_string());
+    }
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let relative = match file.strip_prefix(root) {
+        Ok(relative) => relative.to_path_buf(),
+        Err(_) => real(file).strip_prefix(real(root)).ok()?.to_path_buf(),
+    };
+    Some(relative.to_string_lossy().into_owned())
+}
+
 /// Everything one `perch browser` command uses.
 pub(super) struct Ctx<'a> {
     pub(super) registry: &'a Registry,
@@ -698,13 +720,8 @@ impl Host for AppHost<'_> {
         let root = super::session::resolve_tool_workspace(self.0, workspace_id)
             .map_err(|_| unreachable())?
             .path;
-        // `perch browser upload` sends where the file is; the service takes it from the workspace's root.
         let outside = || bad(format!("{path:?} is not a file inside your workspace"));
-        let relative = match std::path::Path::new(path).strip_prefix(&root) {
-            Ok(relative) => relative.to_string_lossy().into_owned(),
-            Err(_) if std::path::Path::new(path).is_absolute() => return Err(outside()),
-            Err(_) => path.to_string(),
-        };
+        let relative = workspace_relative(path, std::path::Path::new(&root)).ok_or_else(outside)?;
         let service =
             super::fs::workspace_file_service(self.0, workspace_id).map_err(|_| unreachable())?;
         let (file, metadata) = service.open_content(&relative).map_err(|_| outside())?;
@@ -1393,7 +1410,7 @@ fn finish(
             ));
         }
         // On another site, an element whose closed shadow root no script can open may hold either: its area is not
-        // pictured. A window that did not say is treated as showing one; a local page keeps the phase 1 limit.
+        // pictured. A window that did not say is treated as showing one; a local page is pictured as before.
         if !rules::is_loopback(url) && raw["closed"].as_u64() != Some(0) {
             return Err(Refusal::new(
                 "hidden_content",
@@ -2228,6 +2245,55 @@ mod tests {
             .filter(|f| f["verb"] == "click")
             .count();
         assert_eq!(clicks, 1, "nothing was sent after Stop");
+    }
+
+    #[test]
+    fn pages_an_agent_opened_count_until_the_person_closes_them_reported_or_not() {
+        let registry = Registry::default();
+        let (out, _sent) = crate::ws_outbox::channel();
+        registry.report("A", &out, vec![]);
+        let (first, _) = registry.open_slot(&agent(), "http://localhost:3000/", 0);
+        let (_, reused) = registry.open_slot(&agent(), "http://localhost:3000/", 60_000);
+        assert!(!reused);
+        let (_, reused) = registry.open_slot(&agent(), "http://localhost:3000/", 120_000);
+        assert!(reused, "no window made them yet: they still count");
+        // A window reports the first, then the person closes it: its place frees once the grace is over.
+        registry.report(
+            "A",
+            &out,
+            vec![report(&first, "w1", "http://localhost:3000/", true, None)],
+        );
+        registry.open_slot(&agent(), "http://localhost:3000/", 130_000);
+        registry.report("A", &out, vec![]);
+        let (_, reused) = registry.open_slot(&agent(), "http://localhost:3000/", 150_000);
+        assert!(!reused, "the closed page no longer counts");
+    }
+
+    #[test]
+    fn an_upload_path_through_a_symlinked_directory_is_inside_its_workspace() {
+        let dir = std::env::temp_dir().join(format!("perch-upload-{}", std::process::id()));
+        let (root, link) = (dir.join("real"), dir.join("link"));
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/a.txt"), "a").unwrap();
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let through = |path: &std::path::Path, root: &std::path::Path| {
+            workspace_relative(&path.to_string_lossy(), root)
+        };
+        assert_eq!(
+            through(&root.join("docs/a.txt"), &link).as_deref(),
+            Some("docs/a.txt")
+        );
+        assert_eq!(
+            through(&link.join("docs/a.txt"), &root).as_deref(),
+            Some("docs/a.txt")
+        );
+        assert_eq!(through(&dir.join("elsewhere.txt"), &root), None);
+        assert_eq!(
+            workspace_relative("docs/a.txt", &root).as_deref(),
+            Some("docs/a.txt")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test(start_paused = true)]

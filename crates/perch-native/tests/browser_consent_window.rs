@@ -191,9 +191,14 @@ fn main() {
     rig.hear(json!({"type": "agent.consent.closed", "requestId": "c1", "outcome": "allowed"}));
     assert!(rig.record("consent-allow").is_none(), "a closed card goes");
 
-    // From the keyboard: the commands answer the card on screen.
+    // From the keyboard: the commands answer the card on screen. What a mod's screen or notification reaches
+    // (`run_command`) answers nothing.
     rig.hear(card("c2"));
-    rig.ws(|ws, window, cx| ws.run_command("agent.consent.notNow", None, window, cx))
+    assert!(rig
+        .ws(|ws, window, cx| ws.run_command("agent.consent.allow", None, window, cx))
+        .is_err());
+    assert!(rig.sent().is_empty(), "a mod's path answers nothing");
+    rig.ws(|ws, window, cx| ws.run_key("agent.consent.notNow", None, window, cx))
         .unwrap();
     assert_eq!(
         rig.sent(),
@@ -201,7 +206,7 @@ fn main() {
     );
     rig.hear(json!({"type": "agent.consent.closed", "requestId": "c2", "outcome": "not_now"}));
     assert!(rig
-        .ws(|ws, window, cx| ws.run_command("agent.consent.allow", None, window, cx))
+        .ws(|ws, window, cx| ws.run_key("agent.consent.allow", None, window, cx))
         .is_err());
 
     // A page this run may use shows the agent bar; Stop ends the run's grants.

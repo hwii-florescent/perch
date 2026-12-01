@@ -271,14 +271,15 @@ impl Workspace {
         tokens: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let card = self.consent.shown(now_ms())?;
+        let now = now_ms();
+        let card = self.consent.shown(now)?;
         let more = self
             .consent
             .cards
             .iter()
-            .filter(|c| c.expires_at > now_ms())
+            .filter(|c| c.expires_at > now)
             .count()
-            - 1;
+            .saturating_sub(1);
         let id = card.request_id.clone();
         let button = |name: &'static str, label: String, primary: bool| {
             div()

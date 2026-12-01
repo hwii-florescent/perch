@@ -2,7 +2,7 @@
 //! show cards and bars, their answers and Stop, the cards' expiry, and the end of a run's grants when its token ends
 //! (exit or relaunch, `agent_identity.rs`). A verb that needs the person waits here ([`ensure`]) for at most
 //! `CARD_TTL`, and never when no viewer can show the card (`no_window_to_ask`). A phone neither watches nor answers
-//! (computer use's question 6; the browser's D4 is still open).
+//! (as the owner chose for computer use; whether a phone may answer the browser's cards is still open).
 
 use super::*;
 use crate::agent_consent::{self as rules, Decision, Outcome, Question, Who};
