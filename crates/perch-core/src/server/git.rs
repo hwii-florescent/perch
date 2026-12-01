@@ -167,7 +167,11 @@ fn spawn_git_diff(
             Ok(diff) => {
                 let mut source_revisions = BTreeMap::new();
                 // A file listed without its patch has its revisions read when its patch is.
-                for file in diff.files.iter().filter(|file| !file.deferred && !file.too_large) {
+                for file in diff
+                    .files
+                    .iter()
+                    .filter(|file| !file.deferred && !file.too_large)
+                {
                     if let Some(path) = file.old_path.as_deref() {
                         if let Ok(source) = app
                             .git
@@ -725,7 +729,6 @@ pub(super) fn handle_git_commit(
     spawn_git_commit(state, request_id, workspace_id, preview_id, message);
 }
 
-
 /// Largest picture side the review reads (`GET git-blob`): past it the picture is not shown.
 const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 
@@ -749,11 +752,18 @@ pub(super) async fn blob_content(
         params.get("side"),
         params.get("target"),
     ) else {
-        return (StatusCode::BAD_REQUEST, "workspaceId, target, path and side are required")
+        return (
+            StatusCode::BAD_REQUEST,
+            "workspaceId, target, path and side are required",
+        )
             .into_response();
     };
     let Some(media_type) = source_control::image_type(path) else {
-        return (StatusCode::UNSUPPORTED_MEDIA_TYPE, "not a picture the review shows").into_response();
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "not a picture the review shows",
+        )
+            .into_response();
     };
     if !matches!(side.as_str(), "old" | "new") {
         return (StatusCode::BAD_REQUEST, "side is old or new").into_response();
@@ -783,7 +793,13 @@ pub(super) async fn blob_content(
                 .body(axum::body::Body::from(bytes))
                 .unwrap()
         }
-        Err(GitError::OutputLimit) => (StatusCode::PAYLOAD_TOO_LARGE, "too large to show").into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "this side of the file could not be read").into_response(),
+        Err(GitError::OutputLimit) => {
+            (StatusCode::PAYLOAD_TOO_LARGE, "too large to show").into_response()
+        }
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            "this side of the file could not be read",
+        )
+            .into_response(),
     }
 }
