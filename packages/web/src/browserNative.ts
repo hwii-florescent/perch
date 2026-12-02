@@ -2,8 +2,9 @@ import { fileTabKey, useFileTabs } from "./fileTabs";
 import { tauriInvoke } from "./links";
 import { useBrowserPages } from "./browserPages";
 
-/** True in the desktop app, where a browser tab is a native child webview (`browser.rs`). */
-export const nativeBrowser = tauriInvoke !== undefined;
+/** True in the desktop app, where a browser tab is a native child webview (`browser.rs`). Not read from `tauriInvoke`:
+ * this module and `links` import each other through the store, and the build may run this one first. */
+export const nativeBrowser = "__TAURI_INTERNALS__" in window;
 
 /** The webview id for a tab: its key as hex, which is all `browser.rs` accepts (letters, digits, `-`). */
 export const browserId = (key: string) => [...new TextEncoder().encode(key)].map((b) => b.toString(16).padStart(2, "0")).join("");

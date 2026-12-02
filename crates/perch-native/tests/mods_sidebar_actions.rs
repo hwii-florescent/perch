@@ -18,7 +18,7 @@ use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
 use perch_native::client::{Command, Update};
 use perch_native::mods::{self, WindowMods, POLL};
-use perch_native::sidebar::State;
+use perch_native::sidebar::{Request, State};
 use perch_native::ui::Workspace;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -723,6 +723,155 @@ fn sidebar_commands(rig: &mut Rig) {
     println!("sidebar-commands: ok");
 }
 
+/// The Bots group above the projects: a row for each saved bot, what its click opens, its menu (Start and Stop go to the
+/// core from the menu's own press) and the three sections' folds. `PERCH_NATIVE_SHOT_DIR` saves a picture of it.
+fn bots_group(rig: &mut Rig) {
+    let bots = |rig: &mut Rig, night: &str| {
+        let mut state = State::default();
+        state.connect();
+        state.apply(&message(json!({
+            "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
+            "capabilities": ["workspace.snapshot", "workspace.order.v1", "bots.v1"]})));
+        let project = json!({"id": "p", "hostId": "local", "name": "Work", "path": "/work",
+            "favorite": false, "createdAt": 0, "updatedAt": 0});
+        state.apply(&message(json!({
+            "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
+            "snapshotRevision": 1, "projects": [project.clone()]})));
+        state.apply(&message(json!({
+            "type": "workspace.snapshot", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
+            "snapshotRevision": 1, "projects": [project], "workspaces": [{"id": "w1",
+                "projectId": "p", "hostId": "local", "path": "/work", "name": "w1", "dirty": false,
+                "state": "active", "createdAt": 0, "updatedAt": 0, "pinned": false}]})));
+        let session = |id: &str, extra: Value| {
+            let mut s = json!({"id": id, "title": id, "cwd": "/work", "createdAt": 1, "status": "idle",
+                "hostId": "local", "projectId": "p", "workspaceId": "w1", "cliProviderId": "claude"});
+            s.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            s
+        };
+        state.apply(&message(json!({"type": "session.list", "sessions": [
+            session("alpha", json!({})),
+            session("lead", json!({"projectId": "bots", "workspaceId": "n", "cwd": "/bots/n", "botName": "Night"})),
+            session("job", json!({"parentSessionId": "lead", "status": "running"})),
+            session("sup", json!({"projectId": "bots", "workspaceId": "s", "cwd": "/bots/s", "botName": "Support"})),
+            session("off", json!({"projectId": "bots", "workspaceId": "o", "cwd": "/bots/o", "botName": "Off"})),
+        ]})));
+        let bot = |id: &str, name: &str, state: &str, extra: Value| {
+            let mut bot = json!({"id": id, "name": name, "agent": "claude", "approval": "ask",
+                "posting": "now", "allowlist": [], "sources": [{"kind": "slack", "enabled": true}],
+                "state": state, "secrets": []});
+            bot.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            bot
+        };
+        state.asked(&Request::Bots, "b");
+        state.apply(&message(
+            json!({"type": "bots.state", "requestId": "b", "bots": [
+                bot("n", "Night", night, json!({"leadSessionId": "lead", "subSessions": 1})),
+                bot("s", "Support", "running", json!({"leadSessionId": "sup",
+                    "sourceProblems": {"slack": "Slack did not accept the token."}})),
+                bot("o", "Off", "stopped", json!({"leadSessionId": "off"})),
+                bot("t", "Triage", "stopped", json!({})),
+            ]}),
+        ));
+        let model = state.model();
+        rig.ws(|ws, _, cx| {
+            ws.sidebar()
+                .update(cx, |s, cx| s.apply(Update::Model(model), cx))
+        });
+        rig.draw();
+        rig.asked();
+    };
+    let sent = |rig: &mut Rig| -> Vec<Value> {
+        rig.asked()
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Ask { frame, .. } => Some(frame),
+                _ => None,
+            })
+            .collect()
+    };
+    // A menu's item has no name of its own here: the probe numbers it before its test id.
+    let choose = |rig: &mut Rig, item: &str| {
+        let drawn = rig.draw().into_iter().map(|r| r.name.to_string());
+        let name = drawn
+            .into_iter()
+            .find(|n| n.ends_with(&format!(":{item}")))
+            .unwrap_or_else(|| panic!("{item} is in the menu"));
+        rig.click(&name);
+    };
+    bots(rig, "running");
+    if let Some(dir) = std::env::var_os("PERCH_NATIVE_SHOT_DIR") {
+        let shot = rig
+            .cx
+            .update_window(rig.window.into(), |_, window, _| {
+                window.render_to_image().expect("offscreen render")
+            })
+            .unwrap();
+        shot.save(PathBuf::from(dir).join("sidebar-bots.png"))
+            .unwrap();
+    }
+    assert_eq!(
+        rig.keys("session-button"),
+        ["lead", "job", "off", "sup", "bot:t", "alpha"]
+    );
+
+    // Stop is the window's to ask, since the bot has a job; Cancel sends nothing.
+    rig.right_click("session-button:lead");
+    choose(rig, "bot-stop-n");
+    assert_eq!(
+        rig.open_screens(),
+        ["confirm"],
+        "the window asks about the job"
+    );
+    rig.press("escape");
+    assert_eq!(sent(rig), Vec::<Value>::new());
+    // A bot that is not running is started from its menu, and only from there.
+    rig.right_click("session-button:bot:t");
+    choose(rig, "bot-start-t");
+    let started = sent(rig);
+    assert!(
+        matches!(&started[..], [f] if f["type"] == "bots.start" && f["botId"] == "t"),
+        "{started:?}"
+    );
+    // While its state is unknown, Start does nothing.
+    bots(rig, "unknown");
+    rig.right_click("session-button:lead");
+    choose(rig, "bot-start-n");
+    assert_eq!(sent(rig), Vec::<Value>::new());
+    rig.press("escape");
+
+    // Its row opens its session while it may be running, and its settings when it is stopped.
+    rig.click("session-button:lead");
+    assert_eq!(rig.tabs().2.as_deref(), Some("lead"));
+    assert!(rig.open_screens().is_empty());
+    for row in ["session-button:off", "session-button:bot:t"] {
+        rig.click(row);
+        assert_eq!(rig.tabs().2.as_deref(), Some("lead"), "{row}");
+        assert_eq!(rig.open_screens(), ["settings"], "{row}");
+        rig.press("escape");
+        assert!(rig.open_screens().is_empty(), "{row}");
+    }
+
+    // Each section folds from its header, and the window keeps it.
+    for (header, row) in [
+        ("bots-toggle", "session-button:lead"),
+        ("projects-toggle", "session-button:alpha"),
+    ] {
+        assert!(rig.record(row).is_some(), "{row}");
+        rig.click(header);
+        assert!(rig.record(row).is_none(), "{header} folds");
+    }
+    let perch = rig.cx.update(|cx| cx.global::<WindowMods>().perch.clone());
+    assert_eq!(
+        perch.sidebar().collapsed_projects,
+        ["bots:local", "projects:local"]
+    );
+    println!("bots-group: ok");
+}
+
 fn main() {
     let scratch: PathBuf =
         std::env::temp_dir().join(format!("perch-sidebar-actions-{}", std::process::id()));
@@ -773,6 +922,7 @@ fn main() {
     row_drag(&mut rig, elsewhere);
     session_menu(&mut rig);
     sidebar_commands(&mut rig);
+    bots_group(&mut rig);
 
     rig.cx
         .update_window(rig.window.into(), |_, window, _| window.remove_window())

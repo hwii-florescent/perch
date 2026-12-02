@@ -88,9 +88,14 @@ export function RowMenu({ x, y, label, items, onClose }) {
         }, item.testId)) : (_jsx("button", {
             type: "button",
             role: "menuitem",
-            className: cn(menuItemClass({ danger: !!item.danger }), "max-[700px]:min-h-11"),
+            className: cn(menuItemClass({ danger: !!item.danger }), "max-[700px]:min-h-11", item.refused && "cursor-default opacity-40"),
             "data-testid": item.testId,
-            onClick: () => { onClose(); item.onSelect(); },
+            "aria-disabled": item.refused ? true : undefined,
+            title: item.refused,
+            onClick: () => { if (!item.refused) {
+                onClose();
+                item.onSelect();
+            } },
             children: item.label
         }, item.testId)))
     }), document.body);

@@ -18,7 +18,7 @@ use agents::lifecycle_control_key;
 
 /// Why a bot's lead is not started from its terminal.
 pub(super) const BOT_LEAD_STARTS_IN_SETTINGS: &str =
-    "This is a bot's session: start it with Start in Settings > Bots, which gives it its memory first.";
+    "This is a bot's session. Start it with Start in Settings > Bots, or in its menu in the sidebar where that has one, so its agent gets its memory first.";
 
 /// Resolve the durable session and provider identity before touching a PTY.
 /// Serialize first allocation across connections; a live process always keeps

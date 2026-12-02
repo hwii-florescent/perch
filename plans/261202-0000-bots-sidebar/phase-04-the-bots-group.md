@@ -1,13 +1,16 @@
 ---
 phase: 4
 title: "The Bots group"
-status: pending
+status: done
 priority: P2
 effort: "2-2.5d"
 dependencies: [1, 2, 3]
 ---
 
 # Phase 4: The Bots group
+
+Status: done, reviewed by the code-review skill (REQUEST_CHANGES, round 3; pi had reached its usage limit in every round), every
+finding fixed or rejected with its reason, the last round's fixes not reviewed again, 2026-12-02
 
 ## Goal
 
@@ -62,6 +65,23 @@ One 28 px line: the harness mark, the bot's name, one muted reason, and the stat
    long list of bots scrolls; with no bots the sidebar looks as today. By status and In one list do not change, except that a bot's row there uses
    the bot's name too. Nest hints and Cmd-1 to 9 count Projects only and must not move.
 8. Compact (the phone): the same rows, 44 px targets, no drag.
+
+## How it was built
+
+- A bot's menu says **Stop** without the ellipsis when the bot has no jobs, because nothing is asked then.
+- A bot without a session shows the robot mark: the window's list does not say its agent. Its row has no session menu.
+- "N need you" stays on the folded Projects header, so its badge is left out when the badge would say "Needs you" a second time.
+- A bot's name is whole for as long as there is room; its reason gives way first. Under about 200 px the header's "N need you"
+  is cut at the folded Projects header.
+- On the phone the rows are 32 px high, as every chat row there already is. Only the headers' own buttons are 44 px.
+- The web gives no saved bots. There, and on the phone, the group lists the bots' sessions with the session menu, without
+  Stopped rows, Start, Stop or "+".
+- A stopped bot's row opens its settings in the Bots group only. By status and In one list show its session, which still opens.
+- The release measurement (`screen_engine_measure`) found 0 rows on main too: GPUI now draws a dirty window while timers run,
+  and the test then cleared what was recorded. With 5 bots and 10 jobs, the old screen against the new one: first draw 565 to
+  538 ms, an update 27.3 to 28.1 ms, the slowest script render 26.8 to 28.1 ms (budget 50 ms), a refresh frame 3.9 to 4.0 ms.
+- The built web page was blank on main ("Cannot access 'tauriInvoke' before initialization"): `browserNative` read a constant
+  of `links` while both were still loading. It now asks the window itself.
 
 ## Verification
 
