@@ -345,7 +345,7 @@ export function mount(perch, Component, options = {}) {
         for (let node = target; node; node = node.parentNode) {
           if (node.tagName !== "a") continue;
           const href = node.props?.href;
-          if (typeof href === "string" && /^https:\/\/\S+$/.test(href)) perch.openLink?.(href);
+          if (typeof href === "string" && /^https:\/\/\S+$/.test(href)) perch.openLink?.(href, event);
           break;
         }
       }

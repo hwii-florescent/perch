@@ -1275,8 +1275,11 @@ its first load; elsewhere it leaves downloads to its engine, as before). Evidenc
 [security gates](evidence/security-gates-2026-11.md).
 
 A web link a program printed (terminal, agent chat, Markdown) opens where Settings > General > Browser says
-(`browserLinks`: the system browser by default, or Perch); Shift with the click opens it in the other place
-(`workspace/browsing.rs` `open_web_link`, the web's `links.ts` `openWebLink`). In Perch it shows the workspace's tab
+(`browserLinks`: Perch by default, or the system browser); Cmd or Ctrl with the click opens it in the system browser,
+Shift in the other place than Settings say (`workspace/browsing.rs` `open_web_link`, the web's `links.ts`
+`openWebLink`). A native screen's anchor click sends its Cmd, Ctrl and Shift in `link.open` (`meta`, `ctrl`,
+`shift`). The native terminal is the exception: a link there only activates with Cmd held (a plain click selects), so
+Cmd does not choose the system browser there, and Shift-Cmd-click opens the other place. In Perch it shows the workspace's tab
 for that address if there is one, else takes the place of the browser page on screen (that page stays a tab), else
 opens beside the active tab. A page's viewport draws it at a size of its own (a preset or `<w>x<h>`, each side 200 to
 4096 CSS pixels), centred in its pane and scaled down by page zoom when it does not fit, so `innerWidth` is the width

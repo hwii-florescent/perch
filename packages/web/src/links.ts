@@ -90,7 +90,7 @@ export function openTerminalLink(event: LinkClick, uri: string, hostId: string |
 
 type LinkClick = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey">;
 
-/** A person's click on web link `url`: Settings > General > Browser says where (`browserLinks`, the OS browser by
+/** A person's click on web link `url`: Settings > General > Browser says where (`browserLinks`, Perch by
  * default), Shift held says the other place, and Cmd/Ctrl alone the OS browser. In Perch, a page of the workspace on
  * screen already at that address is used; else a new page takes the place of the browser on screen, or opens beside
  * the focused pane when no browser is on screen (as a tab of its own when that split is full). The native window's
@@ -98,7 +98,7 @@ type LinkClick = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey">;
 export function openWebLink(event: LinkClick, url: string): void {
   const state = usePerchStore.getState();
   const workspace = effectiveWorkspace(state);
-  const perchFirst = state.settings?.browserLinks === "perch";
+  const perchFirst = state.settings?.browserLinks !== "system";
   const inPerch = event.shiftKey ? !perchFirst : perchFirst && !event.metaKey && !event.ctrlKey;
   if (!inPerch || !workspace) return void openExternal(url);
   const href = new URL(url).href;

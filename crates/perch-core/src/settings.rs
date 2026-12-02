@@ -128,8 +128,8 @@ pub struct Settings {
     /// it on, no agent verb does.
     #[serde(default)]
     pub browser_web_inspector: bool,
-    /// Where web links from terminals, chat and Markdown open: `system` (the system's browser, the default) or
-    /// `perch` (a browser tab of the workspace). Shift held with the link's click opens it in the other.
+    /// Where web links from terminals, chat and Markdown open: `perch` (a browser tab of the workspace, the default) or
+    /// `system` (the system's browser). Cmd or Ctrl held with the link's click opens the system's browser, Shift the other place.
     #[serde(default = "default_browser_links")]
     pub browser_links: String,
     /// The browser profiles the person made, each with its own cookies, logins and site data (a named WebKit store,
@@ -240,7 +240,7 @@ pub(crate) fn default_browser_search_engine() -> String {
 }
 
 pub(crate) fn default_browser_links() -> String {
-    "system".to_string()
+    "perch".to_string()
 }
 
 fn default_true() -> bool {
@@ -929,27 +929,27 @@ mod keybinding_tests {
     }
 
     #[test]
-    fn web_links_open_in_the_system_browser_until_the_person_picks_perch() {
+    fn web_links_open_in_perch_until_the_person_picks_the_system_browser() {
         let dir =
             std::env::temp_dir().join(format!("perch-link-settings-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
         std::fs::write(&path, r#"{"theme":"light"}"#).unwrap();
         let store = SettingsStore::load(&path);
-        assert_eq!(store.get().browser_links, "system");
+        assert_eq!(store.get().browser_links, "perch");
         let patch = |links: &str| -> SettingsPatch {
             serde_json::from_value(serde_json::json!({ "browserLinks": links })).unwrap()
         };
-        store.update(patch("perch")).unwrap();
-        assert_eq!(SettingsStore::load(&path).get().browser_links, "perch");
+        store.update(patch("system")).unwrap();
+        assert_eq!(SettingsStore::load(&path).get().browser_links, "system");
         assert!(store.update(patch("finder")).is_err());
-        assert_eq!(store.get().browser_links, "perch");
+        assert_eq!(store.get().browser_links, "system");
         // A hand-edited value falls back to the default without losing the rest.
         std::fs::write(&path, r#"{"browserLinks":"elsewhere","theme":"light"}"#).unwrap();
         let loaded = SettingsStore::load(&path).get();
         assert_eq!(
             (loaded.browser_links.as_str(), loaded.theme.as_str()),
-            ("system", "light")
+            ("perch", "light")
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

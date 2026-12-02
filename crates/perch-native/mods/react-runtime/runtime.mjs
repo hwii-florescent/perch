@@ -10507,7 +10507,7 @@ function wk(n, a, r = {}) {
         for (let R = S; R; R = R.parentNode) {
           if (R.tagName !== "a") continue;
           const j = R.props?.href;
-          typeof j == "string" && /^https:\/\/\S+$/.test(j) && n.openLink?.(j);
+          typeof j == "string" && /^https:\/\/\S+$/.test(j) && n.openLink?.(j, M);
           break;
         }
       return !M.defaultPrevented;

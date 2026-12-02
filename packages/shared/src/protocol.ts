@@ -553,7 +553,7 @@ export interface SettingsData {
   browserSearchSuggestions?: boolean;
   /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). Absent = off. */
   browserWebInspector?: boolean;
-  /** Where web links from terminals, chat and Markdown open; Shift with the click opens the other. Absent = system. */
+  /** Where web links from terminals, chat and Markdown open; Cmd or Ctrl with the click opens the system browser, Shift the other place. Absent = perch. */
   browserLinks?: BrowserLinks;
   /** The browser profiles the person made (capability `browser.profiles.v1`). Absent = none. */
   browserProfiles?: BrowserProfile[];

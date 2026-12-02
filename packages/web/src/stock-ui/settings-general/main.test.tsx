@@ -31,14 +31,14 @@ it("offers Storage where Perch can open it, and not on a phone", () => {
   expect(row()).toBeNull();
 });
 
-it("says web links open in the system browser until Perch is picked", () => {
+it("says web links open in Perch until the system browser is picked", () => {
   act(() => root.render(<GeneralSettings {...props({})} settings={{}} />));
   const links = () => host.querySelector<HTMLElement>('[data-testid="settings-browser-links"]')!;
   expect(host.textContent).toContain("Open web links in");
-  expect(links().textContent).toContain("System browser");
-  act(() => root.render(<GeneralSettings {...props({})} settings={{ browserLinks: "perch" }} />));
   expect(links().textContent).toContain("Perch");
   expect(links().textContent).not.toContain("System browser");
+  act(() => root.render(<GeneralSettings {...props({})} settings={{ browserLinks: "system" }} />));
+  expect(links().textContent).toContain("System browser");
 });
 
 it("lists browser profiles only from a core that keeps them, adds one by a free name and removes one after asking", () => {

@@ -135,7 +135,7 @@ pub struct SettingsData {
     /// Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). Missing means off.
     #[serde(default)]
     pub browser_web_inspector: bool,
-    /// Where web links from terminals, chat and Markdown open: "system" or "perch". Missing means system.
+    /// Where web links from terminals, chat and Markdown open: "system" or "perch". Missing means perch.
     #[serde(default = "crate::settings::default_browser_links")]
     pub browser_links: String,
     /// The browser profiles the person made (capability `browser.profiles.v1`). Missing means none.
