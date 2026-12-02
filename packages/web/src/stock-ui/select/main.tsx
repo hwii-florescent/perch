@@ -34,6 +34,9 @@ export default function Select({ value, onChange, options, className, ariaLabel,
   // Where the open list goes, from the trigger's box; null until it is known, and the list is not drawn before: a
   // renderer that lays out after the commit (the native client) would otherwise draw it unplaced for a frame.
   const [place, setPlace] = useState<{ row: CSSProperties; start: number; maxHeight: number } | null>(null);
+  // Whether the open list scrolls. WebKit sizes a scrolling box without its scrollbar, so the bar then takes the room of
+  // the widest row and its label ends in an ellipsis: a list that scrolls keeps the bar's gutter in its width.
+  const [scrolls, setScrolls] = useState(false);
   const search = useRef({ text: "", at: 0 });
 
   const shown = freeText && typed && value ? options.filter((option) => textOf(option).toLowerCase().includes(value.toLowerCase()) || option.value.toLowerCase().includes(value.toLowerCase())) : options;
@@ -75,6 +78,10 @@ export default function Select({ value, onChange, options, className, ariaLabel,
       maxHeight: Math.min(flip ? above : below, 320),
     });
   }, [open, shown.length]);
+  useLayoutEffect(() => {
+    const box = list.current;
+    setScrolls(!!box && box.scrollHeight > box.clientHeight + 1);
+  }, [open, place, shown.length]);
   useEffect(() => {
     if (!open) return;
     // Anchored to a pixel position: any move of the page under it, or a resize, would strand it.
@@ -178,7 +185,7 @@ export default function Select({ value, onChange, options, className, ariaLabel,
         // in the same frame, with nothing measured but the trigger.
         <div className="pointer-events-none fixed z-[9999] flex items-start" style={place.row}>
           <div aria-hidden="true" className="min-w-0 shrink" style={{ flexBasis: place.start }} />
-          <div ref={list} id={listId} role="listbox" aria-label={ariaLabel} className={cn("pointer-events-auto max-w-full shrink-0", menuPanel)} style={{ maxHeight: place.maxHeight, overflowY: "auto" }}
+          <div ref={list} id={listId} role="listbox" aria-label={ariaLabel} className={cn("pointer-events-auto max-w-full shrink-0", menuPanel)} style={{ maxHeight: place.maxHeight, overflowY: "auto", ...(scrolls ? { scrollbarGutter: "stable" } : {}) }}
             // Focus stays on the trigger, and a menu or dialog holding this select must not see the press
             // as an outside click (its document listener would unmount us before the option's click).
             onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
