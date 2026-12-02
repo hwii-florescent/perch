@@ -88,18 +88,23 @@ export function useSuggestions(sessionId: string): { cards: SuggestionCard[]; re
   const [answer, setAnswer] = useState<{ sessionId: string; cards: SuggestionCard[] }>({ sessionId, cards: [] });
   const enabled = connected && local && capable;
   const live = useRef(true);
+  // Answers can arrive out of order: one asked for before the one shown never replaces it.
+  const order = useRef({ asked: 0, shown: 0 });
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const refresh = useCallback(() => {
-    if (enabled) void ask(sessionId).then((cards) => { if (live.current && cards) setAnswer({ sessionId, cards }); });
+    if (!enabled) return;
+    const asked = ++order.current.asked;
+    void ask(sessionId).then((cards) => {
+      if (!live.current || !cards || asked < order.current.shown) return;
+      order.current.shown = asked;
+      setAnswer({ sessionId, cards });
+    });
   }, [enabled, sessionId]);
   useEffect(() => {
     if (!enabled) return;
-    let current = true;
-    const timer = setTimeout(() => {
-      void ask(sessionId).then((cards) => { if (current && cards) setAnswer({ sessionId, cards }); });
-    }, SETTLE_MS);
-    return () => { current = false; clearTimeout(timer); };
-  }, [enabled, sessionId, childStates]);
+    const timer = setTimeout(refresh, SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [enabled, refresh, childStates]);
   useEffect(() => {
     if (!enabled) return;
     const listener = (changed: string) => { if (changed === sessionId) refresh(); };

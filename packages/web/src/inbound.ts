@@ -109,9 +109,17 @@ export function useInbound(sessionId: string): { state: InboundState; refresh: (
   const [answer, setAnswer] = useState<{ sessionId: string; state: InboundState }>({ sessionId, state: NONE });
   const enabled = connected && local && capable;
   const live = useRef(true);
+  // Answers can arrive out of order: one asked for before the one shown never replaces it.
+  const order = useRef({ asked: 0, shown: 0 });
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const refresh = useCallback(() => {
-    if (enabled) void ask(sessionId).then((state) => { if (live.current && state) setAnswer({ sessionId, state }); });
+    if (!enabled) return;
+    const asked = ++order.current.asked;
+    void ask(sessionId).then((state) => {
+      if (!live.current || !state || asked < order.current.shown) return;
+      order.current.shown = asked;
+      setAnswer({ sessionId, state });
+    });
   }, [enabled, sessionId]);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {

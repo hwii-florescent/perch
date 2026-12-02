@@ -10,7 +10,7 @@ use super::*;
 
 /// Visible window: older rows are neither listed nor kept past boot pruning.
 pub const ATTENTION_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// Most rows a snapshot lists; the list is newest first.
+/// Most rows a snapshot lists, those that wait for the person before the newest others; the list is newest first.
 pub const MAX_ATTENTION_LISTED: usize = 100;
 /// Rows kept at boot, newest first (unresolved questions always survive).
 const MAX_ATTENTION_ROWS: i64 = 500;
@@ -268,7 +268,7 @@ impl HistoryDb {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "{SELECT} WHERE a.dismissed = 0 AND a.resolved_at IS NULL AND a.occurred_at >= ?1
-             ORDER BY a.occurred_at DESC LIMIT ?2"
+             ORDER BY (a.requires_action OR a.kind = 'question') DESC, a.occurred_at DESC LIMIT ?2"
         ))?;
         let mut rows = stmt
             .query_map(
@@ -277,6 +277,7 @@ impl HistoryDb {
             )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
+        rows.sort_by_key(|row| std::cmp::Reverse(row.occurred_at));
         let mut turn = conn.prepare(
             "SELECT changed_paths_json, after_status FROM agent_change_snapshots
              WHERE session_id = ?1 AND completed = 1 AND created_at <= ?2
@@ -381,6 +382,24 @@ mod tests {
             .collect();
         assert!(db.update_attention(&ids, true).unwrap());
         assert!(db.list_attention(now + 3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn newer_updates_never_push_an_open_question_off_the_list() {
+        let (db, s) = db_with_session();
+        let now = now_millis();
+        db.open_attention_question(&s, "claude", "verified", now)
+            .unwrap();
+        for n in 1..=MAX_ATTENTION_LISTED {
+            let other = format!("s{n}");
+            db.create_session(&other, "/tmp").unwrap();
+            db.record_attention(finished(&other, false, now + n as i64))
+                .unwrap();
+        }
+        let rows = db.list_attention(now + 1000).unwrap();
+        assert_eq!(rows.len(), MAX_ATTENTION_LISTED);
+        assert!(rows.is_sorted_by(|a, b| a.occurred_at >= b.occurred_at));
+        assert_eq!(rows.last().unwrap().kind, "question");
     }
 
     #[test]

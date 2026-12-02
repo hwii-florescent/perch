@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { HeldMessage, ServerMessage } from "@perch/shared";
 import { usePerchStore } from "./store";
 import { socket } from "./ws";
-import { inboundMenuItems } from "./inbound";
 
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let tell: (message: ServerMessage) => void = () => {};
+vi.spyOn(socket, "onMessage").mockImplementation((handler) => { tell = handler; return () => {}; });
+const { inboundMenuItems, useInbound } = await import("./inbound");
 const send = vi.spyOn(socket, "send").mockImplementation(() => {});
 beforeEach(() => {
   send.mockClear();
@@ -37,4 +43,26 @@ it("offers nothing for a terminal, a remote session or an older core", () => {
   expect(inboundMenuItems({ id: "s1", hostId: "other", cliProviderId: "claude" })).toEqual([]);
   usePerchStore.setState({ serverInfo: { capabilities: [] } as never });
   expect(inboundMenuItems({ id: "s1", hostId: "local", cliProviderId: "claude" })).toEqual([]);
+});
+
+it("never goes back to an answer asked for before the one it shows", async () => {
+  usePerchStore.setState({ connected: true, sessions: [] });
+  let held = -1;
+  const Shown = () => { held = useInbound("s1").state.held.length; return null; };
+  const root = createRoot(document.createElement("div"));
+  const asked = () => send.mock.calls.flatMap(([message]) => message.type === "inbound.get" ? [message.requestId] : []);
+  const answer = (requestId: string, messages: string[]) => act(async () => tell({
+    type: "inbound.state", requestId, sessionId: "s1", mode: "hold", held: messages.map((id) => ({ id }) as HeldMessage),
+  }));
+  await act(async () => root.render(createElement(Shown)));
+  await act(async () => tell({ type: "inbound.changed", sessionId: "s1" }));
+  const [earlier, later] = asked();
+  await answer(later, []);
+  await answer(earlier, ["gone"]);
+  expect(held).toBe(0);
+  // One asked for after is shown.
+  await act(async () => tell({ type: "inbound.changed", sessionId: "s1" }));
+  await answer(asked()[2], ["new"]);
+  expect(held).toBe(1);
+  await act(async () => root.unmount());
 });

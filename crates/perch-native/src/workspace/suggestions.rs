@@ -93,6 +93,13 @@ impl Workspace {
             self.suggestions.inbound.clear();
             return;
         }
+        // A session that is no bot's any more (its bot started in another, or is gone) holds nothing of one.
+        let leads = &model.store.sessions;
+        self.suggestions.inbound.retain(|id, _| {
+            leads
+                .iter()
+                .any(|s| s.id == *id && navigation::is_bot_lead(s))
+        });
         let offered = model
             .store
             .local_capabilities

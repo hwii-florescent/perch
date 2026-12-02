@@ -1192,6 +1192,11 @@ pub(super) fn start_with(
             .map(|row| (lead.clone(), row)),
         None => None,
     };
+    // Its rules, soul and memory as they are now reach the agent as it starts. An agent that resumes with the text
+    // its conversation began with is resumed only when that is this text; else its conversation starts again,
+    // as OpenMausBot rebuilds rather than resume on a stale prompt (`server/drivers/claude.ts`).
+    let text = launch_text_of(app, &bot)?;
+    let made = reused.is_none();
     let (session_id, cwd, resume) = match reused {
         Some((lead, row)) => {
             let resume = conversation_of(app, &lead, &row, &bot.bot.agent);
@@ -1205,24 +1210,16 @@ pub(super) fn start_with(
             if let Err(error) = app.db.set_title_override(&session_id, &bot.bot.name) {
                 tracing::warn!(%error, "could not name a bot's lead");
             }
-            if let Err(error) = app.db.set_bot_lead(bot_id, Some(&session_id)) {
-                // Nothing was launched: the session made for it goes again.
-                let _ = app.db.delete_session(&session_id);
-                return Err(error.to_string());
-            }
-            // What waits for the person is answered at this session now, even if its launch fails.
-            announce(app);
             (session_id, workspace.path.clone(), None)
         }
     };
-    // Its rules, soul and memory as they are now reach the agent as it starts. An agent that resumes with the text
-    // its conversation began with is resumed only when that is this text; else its conversation starts again,
-    // as OpenMausBot rebuilds rather than resume on a stale prompt (`server/drivers/claude.ts`).
-    let text = launch_text_of(app, &bot)?;
     let agent = bot.bot.agent.as_str();
     // Codex is given it in one argument of its app-server's command line (`instructions::launch_args`), which the
     // system caps: a text past that is refused here, before anything is recorded, rather than failing the launch.
-    if agent == "codex" {
+    let fits = || -> Result<(), String> {
+        if agent != "codex" {
+            return Ok(());
+        }
         let pinned = app
             .db
             .pin_session_instructions(&session_id)
@@ -1244,6 +1241,31 @@ pub(super) fn start_with(
                  its SOUL.md or MEMORY.md, then Start again.",
                 crate::instructions::MAX_ARGUMENT_BYTES / 1024
             ));
+        }
+        Ok(())
+    };
+    // A session made for this Start becomes the bot's only now, with its agent: what waits for the person is answered
+    // there even if the launch fails. Refused before that, it goes again and the bot keeps the session it had.
+    let ready = fits().and_then(|()| {
+        if !made {
+            return Ok(());
+        }
+        app.db
+            .set_cli_provider(&session_id, agent)
+            .and_then(|()| app.db.set_bot_lead(bot_id, Some(&session_id)))
+            .map_err(|error| error.to_string())
+    });
+    if let Err(error) = ready {
+        if made {
+            let _ = app.db.delete_session(&session_id);
+        }
+        return Err(error);
+    }
+    if made {
+        announce(app);
+        // The session it had holds nothing of the bot's any more.
+        if let Some(old) = &bot.lead_session_id {
+            super::inbound::announce(app, old);
         }
     }
     let launched = Launched::read(app, bot_id);
@@ -1737,7 +1759,7 @@ pub(crate) mod tests {
             .unwrap();
         let event = core.db.bot_events_in_state(&id, "new").unwrap().remove(0);
         let post = |kind: &str, state: &str| {
-            core.db
+            app.db
                 .add_bot_post(&crate::db::NewBotPost {
                     bot_id: &id,
                     event: &event,
@@ -1773,7 +1795,10 @@ pub(crate) mod tests {
             quiet_after: None,
             project: None,
         };
-        let crate::db::Added::New(cards) = core.db.add_suggestions("lead", "k", &[task]).unwrap()
+        let crate::db::Added::New(cards) = core
+            .db
+            .add_suggestions("lead", "k", std::slice::from_ref(&task))
+            .unwrap()
         else {
             panic!("a new card");
         };
@@ -1906,6 +1931,36 @@ pub(crate) mod tests {
         assert!(!leads_a_stopped(&app, "plain"));
         core.db.set_cli_provider("lead", "bad\u{7}agent").unwrap();
         assert!(!leads_a_stopped(&app, "lead"), "unknown is not stopped");
+        // So neither is answered without the input.
+        let left = post("reply", "held");
+        let refused = core
+            .ask(answer("discard_post", &left), "inbound.act.result")
+            .await;
+        assert_eq!(refused["outcome"], "refused", "{refused}");
+        assert_eq!(core.db.bot_post(&left).unwrap().unwrap().state, "held");
+        for session in ["lead", "plain"] {
+            let crate::db::Added::New(cards) = core
+                .db
+                .add_suggestions(session, "later", std::slice::from_ref(&task))
+                .unwrap()
+            else {
+                panic!("a new card");
+            };
+            let refused = core
+                .ask(
+                    json!({"type": "suggestion.act", "requestId": session, "sessionId": session,
+                        "action": "dismiss", "cardId": cards[0].card_id, "suggestionId": cards[0].id}),
+                    "suggestion.act.result",
+                )
+                .await;
+            assert_eq!(refused["outcome"], "refused", "{refused}");
+            let card = core.db.suggestion(&cards[0].id).unwrap().unwrap();
+            assert_eq!(
+                card.state,
+                crate::suggestions::SuggestionState::Pending,
+                "{session}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
@@ -4207,6 +4262,41 @@ pub(crate) mod tests {
             .save(json!({"id": id, "name": "Swap", "agent": "codex"}))
             .await;
         assert_eq!(saved["error"], Value::Null, "{saved}");
+        // A Start refused before its launch leaves the bot the session it had, where what waits is answered.
+        let sessions = || app.db.list_sessions().unwrap().len();
+        let before = sessions();
+        let most = crate::instructions::MAX_CHARS;
+        let wide = "😀".repeat(most);
+        import_home(&app, &id, "soul", &wide).unwrap();
+        import_home(&app, &id, "memory", &wide).unwrap();
+        let home = ensure_home(&app, &app.db.bot(&id).unwrap().unwrap()).unwrap();
+        let instructions = "a".repeat(4000);
+        app.db
+            .set_instructions("workspace", &home.id, &instructions, &[])
+            .unwrap();
+        start_with(&app, &id, |_, _| panic!("nothing launches")).unwrap_err();
+        let kept = app.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
+        assert_eq!((kept, sessions()), (old.clone(), before));
+        import_home(&app, &id, "soul", "short").unwrap();
+        // One whose launch fails is the new session's, which is an agent's, and the old one is told.
+        let mut news = app.hub.hub_events_tx.subscribe();
+        start_with(&app, &id, |_, _| {
+            Err(LaunchFailure {
+                message: "no".into(),
+                confirmed_absent: true,
+            })
+        })
+        .unwrap_err();
+        let lead = app.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
+        let row = app.db.get_session(&lead).unwrap().unwrap();
+        assert_eq!(row.cli_provider_id.as_deref(), Some("codex"));
+        let mut told = Vec::new();
+        while let Ok(message) = news.try_recv() {
+            if let ServerMessage::InboundChanged { session_id } = &*message {
+                told.push(session_id.clone());
+            }
+        }
+        assert!(told.contains(&old) && told.contains(&lead), "{told:?}");
         start_capturing(&app, &id);
         let new = app.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
         assert_ne!(new, old, "a new lead runs the new agent");

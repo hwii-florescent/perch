@@ -16,6 +16,7 @@ use perch_core::db::{Added, HistoryDb, NewBotPost};
 use perch_core::suggestions::Suggested;
 use perch_native::client::{follow, Command as Order};
 use perch_native::mods;
+use perch_native::sidebar::navigation::{navigation, View};
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
@@ -121,10 +122,19 @@ fn need(h: &mut Harness, lead: &str) -> Option<String> {
     h.ws(|ws, cx| {
         let sidebar = ws.sidebar().read(cx);
         let row = sidebar.find_session(lead)?;
-        assert_eq!(
-            sidebar.model().needs_you,
-            usize::from(row.need_reason.is_some())
-        );
+        let asks = row.need_reason.is_some();
+        assert_eq!(sidebar.model().needs_you, usize::from(asks));
+        // By status has it in Needs you then, under Bots, and nowhere else.
+        let sections: Vec<_> = navigation(&sidebar.model().store, &View::default())
+            .status
+            .into_iter()
+            .filter(|group| {
+                let mut rows = group.projects.iter().filter(|project| project.id == "bots");
+                rows.any(|bots| bots.sessions.iter().any(|row| row.id == lead))
+            })
+            .map(|group| group.key == "needs")
+            .collect();
+        assert_eq!(sections, [asks]);
         row.need_reason.clone()
     })
 }
