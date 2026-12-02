@@ -901,15 +901,17 @@ let breakMemo = { measure: null };
  * in it from its items' content even when they grow from a zero or percentage basis (`flex-1`); GPUI sizes it from
  * that basis, so such an item keeps its content size as its basis there. The row then has exactly its items' room,
  * and the item gets the same width either way. A box in a column that does not stretch it (`items-end`, `self-start`)
- * is as wide as its content too, unless it wraps (its rows then break by the room the column has). ponytail: a row clamped narrower (a `max-width`) shrinks every item
+ * is as wide as its content too when it has no width of its own. A row that wraps breaks by the room it has, so it and what
+ * is in it keep their bases. ponytail: a row clamped narrower (a `max-width`) shrinks every item
  * by its basis, where CSS would take the room from the growing item first.
  */
 export function shrinkWrapBases(roots, overrides) {
   const walk = (node, wraps, parent) => {
     if (!node || node.kind === "text" || !drawn(node)) return;
     const s = node.style;
-    const unstretched = parent?.style.display === "flex" && isColumn(parent) && (s.flex_wrap ?? "nowrap") === "nowrap" && (s.self && s.self !== "auto" ? s.self : parent.style.items ?? "stretch") !== "stretch";
-    const own = s.position === "absolute" ? s.w === undefined && (s.left === undefined || s.right === undefined) : (wraps || unstretched) && typeof s.w !== "number";
+    const unstretched = parent?.style.display === "flex" && isColumn(parent) && (s.w === undefined || s.w === "auto") && (s.self && s.self !== "auto" ? s.self : parent.style.items ?? "stretch") !== "stretch";
+    const wrapping = isRow(node) && (s.flex_wrap ?? "nowrap") !== "nowrap";
+    const own = !wrapping && (s.position === "absolute" ? s.w === undefined && (s.left === undefined || s.right === undefined) : (wraps || unstretched) && typeof s.w !== "number");
     if (own && isRow(node)) {
       for (const kid of node.children ?? []) {
         const basis = kid.kind === "text" ? undefined : kid.style.flex_basis;

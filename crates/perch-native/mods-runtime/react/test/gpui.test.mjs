@@ -298,6 +298,9 @@ test("a row in a column that does not stretch it is as wide as its content, so i
   assert.equal(basis(column(undefined, form({}))), undefined, "a stretched form shares out the room it has");
   assert.equal(basis(column("end", form({ w: 300 }))), undefined, "so does one with a width of its own");
   assert.equal(basis(column("end", form({ flex_wrap: "wrap" }))), undefined, "a wrapping row breaks by the room the column has");
+  assert.equal(basis(column("end", form({ w: "100%" }))), undefined, "a row that is as wide as its column has a width of its own");
+  const inner = { kind: "div", style: { display: "flex", flex_direction: "col", items: "end" }, children: [form({ flex_wrap: "wrap" })] };
+  assert.equal(basis({ kind: "div", style: { display: "flex", flex_direction: "col" }, children: [inner] }), undefined, "nor does a wrapping row's content");
 });
 
 test("text that breaks anywhere is broken as a browser does where its box's width is known", () => {
