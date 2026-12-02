@@ -25,11 +25,15 @@ fn main() {
     }
     common::run("project_answer_window", |rig| {
         let exe = std::env::current_exe().unwrap();
+        // The agents' `perch`, built from this checkout as the app ships it beside the core.
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let built = Command::new(cargo)
+            .args(["build", "-q", "-p", "perchd", "--bin", "perch"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .unwrap();
+        assert!(built.success(), "cargo build -p perchd --bin perch");
         let cli = exe.parent().unwrap().parent().unwrap().join("perch");
-        assert!(
-            cli.exists(),
-            "build perch first: cargo build -p perchd --bin perch"
-        );
         let identity = Identity::new(&rig.scratch);
         let bundle = rig.scratch.join("Probe.app");
         let app = bundle.join("Contents/MacOS/project_answer_window");
@@ -64,14 +68,28 @@ fn main() {
         // The core launches a sub-session's pi from its PATH.
         let path = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{path}", work.join("bin").display()));
+        // The typed lines are POSIX shell, whatever the person's login shell is.
+        std::env::set_var("SHELL", "/bin/zsh");
         let (base, code) = rig.start_core_from(&core);
-        let status = Command::new(&app)
+        let mut window = Command::new(&app)
             .arg("__window")
             .arg(&rig.scratch)
             .arg(&base)
             .arg(&code)
-            .status()
+            .spawn()
             .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(600);
+        let status = loop {
+            if let Some(status) = window.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = window.kill();
+                let _ = window.wait();
+                panic!("the window's run took over 10 minutes");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
         assert!(status.success(), "the window's run failed");
     });
 }
@@ -274,6 +292,9 @@ fn discover(scratch: &Path, base: &str, code: &str) -> Core {
     use std::io::{Read, Write};
     let authority = base.trim_start_matches("http://").trim_end_matches('/');
     let mut stream = std::net::TcpStream::connect(authority).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
     write!(
         stream,
         "GET /local-login?code={code} HTTP/1.0\r\nHost: {authority}\r\n\r\n"
@@ -441,6 +462,18 @@ fn window(scratch: &Path, base: &str, code: &str) {
         access(&mut h),
         work_project(),
         "after perch stop of the sub-session"
+    );
+    // The core still holds it too: a new run opens a local page without a card.
+    seen.card_drawn = false;
+    typed(&mut h, &mut seen, &bin, "pi open r5");
+    wait(&mut h, &mut seen, "r5's open", 60, |_, _| {
+        read(&work.join("r5.txt")).contains("rc=")
+    });
+    run_for(&mut h, &mut seen, 1);
+    let r5 = read(&work.join("r5.txt"));
+    assert!(
+        !seen.card_drawn && r5.contains("rc=0"),
+        "after perch stop: {r5}"
     );
     assert_eq!(
         (seen.linked, seen.lost),
