@@ -163,7 +163,7 @@ it.each(["project", "status", "list"])("%s always lists Quickchat terminals, reg
   expect(get("workspace-session-project-agent")).not.toBeNull();
   expect(get("workspace-session-quick-shell")).not.toBeNull();
   expect(get("workspace-session-quick-agent")).not.toBeNull();
-  if (mode === "project") expect(rowsIn("workspace-chats")).toEqual(["quick-agent", "quick-shell"]);
+  if (mode === "project") expect(rowsIn("workspace-chats")).toEqual(["quick-shell", "quick-agent"]);
   if (mode === "status") {
     expect(rowsIn("status-project-idle-s")).toEqual(["quick-shell"]);
     expect(rowsIn("status-project-working-s")).toEqual(["quick-agent"]);
@@ -380,19 +380,22 @@ describe("reordering", () => {
     expect(document.querySelector('[data-testid^="workspace-session-move-"]')).toBeNull();
   });
 
-  it("Quickchat shows newest first but writes strip order, so a first Move cannot flip the strips", () => {
+  it("Quickchat lists the strip's order, as a project does: a lead's sub-sessions follow it oldest first", () => {
     const quick = { ...project, id: "s", name: "Quickchat", path: "/tmp", quickchat: true };
     const sw = { ...workspace, id: "sw", projectId: "s", path: quick.path };
-    const qc = (id: string, createdAt: number) => chat(id, { createdAt, workspaceId: "sw", projectId: "s", cwd: quick.path });
+    const qc = (id: string, createdAt: number, parentSessionId?: string) => chat(id, { createdAt, workspaceId: "sw", projectId: "s", cwd: quick.path, parentSessionId });
     storage.set("perch.sidebar.organize", "project");
-    usePerchStore.setState({ workspaceProjects: [quick], workspaces: [sw], activeWorkspaceId: "sw", sessions: [qc("a", 1), qc("b", 2), qc("c", 3)] });
+    usePerchStore.setState({ workspaceProjects: [quick], workspaces: [sw], activeWorkspaceId: "sw", sessions: [qc("a", 1), qc("b", 2), qc("c", 3), qc("a1", 4, "a"), qc("a2", 5, "a")] });
     act(() => root.render(<WorkspaceOverview />));
     const ids = () => [...get("workspace-chats")!.querySelectorAll('[data-testid^="workspace-session-"]:not([data-testid^="workspace-session-close-"])')].map((el) => el.getAttribute("data-testid")!.replace("workspace-session-", ""));
-    expect(ids()).toEqual(["c", "b", "a"]);
-    // Move c down on screen (past b): in strip order b goes before c, a stays first.
-    menuOf("workspace-session-c");
-    act(() => (document.querySelector('[data-testid="workspace-session-move-down-c"]') as HTMLElement).click());
-    expect(setOrder).toHaveBeenCalledWith("local", { sessions: ["a", "c", "b"] });
+    // The strip's order (`useWorkspaceTabs`): oldest first, each sub-session right after its lead.
+    expect(ids()).toEqual(["a", "a1", "a2", "b", "c"]);
+    // Move b down on screen (past c): written as shown, with nothing mirrored.
+    menuOf("workspace-session-b");
+    act(() => (document.querySelector('[data-testid="workspace-session-move-down-b"]') as HTMLElement).click());
+    const written = (setOrder.mock.calls.at(-1)![1] as { sessions: string[] }).sessions;
+    expect(written.indexOf("a")).toBeLessThan(written.indexOf("c"));
+    expect(written.indexOf("c")).toBeLessThan(written.indexOf("b"));
   });
 
   it("a project Move keeps the positions of projects this viewer does not list", () => {

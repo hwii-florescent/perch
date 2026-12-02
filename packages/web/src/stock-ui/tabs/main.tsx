@@ -13,8 +13,10 @@
 //! the active tab scrolls into view, also when the strip narrows. A legacy mod can redraw a session's
 //! tab through the `tab` slot.
 //!
-//! Like a browser's tab strip: tabs share its width and shrink evenly; a name too long for its tab is cut short, and
-//! below about 7rem a tab shows its icon alone (the focused tab keeps its ×, the others show it on hover). The tooltip
+//! Like a browser's tab strip: tabs share its width and shrink evenly; a name too long for its tab is cut short. A narrow
+//! tab drops its quiet × before its name (as a browser drops an inactive tab's ×), and only below about 4rem, too narrow
+//! for a name's first letters, does it show its icon alone. The focused tab keeps its × and never shrinks past room for
+//! its name's first letters beside it; the others show their × on hover. The tooltip
 //! has the whole name and, for a session, its folder, host and agent state. Only when tabs at their least width
 //! (3.5rem) still do not fit does the strip scroll, with a fade and a chevron at each edge it hides tabs past. All of it
 //! is layout: the strip never measures itself, so natively no script runs on a resize or a scroll (the name wraps
@@ -49,8 +51,16 @@ const TAB = `min-w-0 flex-1 flex-wrap overflow-hidden gap-x-2 text-left px-2 tex
 // is neither, where a press picks or drags the tab); past that the
 // strip scrolls. Small gutters inset each tab from its neighbors and the strip edge, like a browser tab bar.
 const TAB_SLOT = "group/tab relative flex min-w-[3.5rem] max-w-[16rem] flex-1 basis-0 items-stretch";
-// The name and the × beside it: below 4.5rem for them (a tab of about 7rem) they wrap away together.
-const REST = "flex h-full min-w-[4.5rem] flex-1 basis-0 items-center gap-1";
+// The focused tab stops shrinking where its name's first letters and its × still fit beside its icon:
+// padding 1rem + icon 0.875rem + gap 0.5rem + REST's least while focused (3rem).
+const FOCUSED_SLOT = "min-w-[5.375rem]";
+// The name (NAME) and the × of its line (PEEK). REST wraps away, leaving the icon alone, once it is narrower than its
+// least: room for a name's first letters (NAME's 1.75rem), plus the ×'s room where that × is always drawn (the focused
+// tab) and a stack's count. Another tab's quiet × gives way first: REST wraps, so the × moves onto a line the tab clips
+// once NAME's 1.75rem and the × no longer fit side by side, and the name takes its room.
+const REST = "flex h-full flex-1 basis-0 items-center gap-1";
+const REST_LEAST = { plain: "min-w-[1.75rem] flex-wrap", focused: "min-w-[3rem]", count: "min-w-[4.75rem]" };
+const NAME = "flex h-full min-w-0 grow basis-[1.75rem] items-center gap-1";
 // The × drawn in the name's line: shown while the name is, hidden under the real × (CLOSE) when that shows.
 const PEEK = "-mr-1 flex h-full w-[1.25rem] shrink-0 items-center justify-center text-subtext-0";
 // A hairline in the gap between two unfocused tabs (no fill to tell them apart).
@@ -75,17 +85,16 @@ const STATE_WORD: Partial<Record<AgentState, string>> = { blocked: "Waiting for 
 const sessionTip = (tab: TabInfo, host: string | undefined) =>
   [tab.title || "New session", tab.path && formatPath(tab.path), host, tab.activity && STATE_WORD[tab.activity]].filter(Boolean).join("\n");
 
-/** What a tab's button shows: the icon, then its name with the line's quiet × (`room`: space for a stack's count). */
-/** A tab's icon, then its name. While the person holds the tab keys' modifiers, the key that jumps to the tab
- * (`shortcut`) stands where the icon was, so nothing moves. */
+/** A tab's icon, then its name with the line's quiet × (`room`: space for a stack's count). While the person holds the
+ * tab keys' modifiers, the key that jumps to the tab (`shortcut`) stands where the icon was, so nothing moves. */
 function TabFace({ icon, state, room, shortcut, children }: { icon: ReactNode; state: TabState; room?: boolean; shortcut?: string; children: ReactNode }) {
   return (
     <>
       {shortcut
         ? <kbd className={cn(ICON, "min-w-[14px] justify-center text-[11px] leading-none font-semibold text-accent tabular-nums [font-family:inherit]")} data-testid="tab-shortcut" aria-label={`Jump to tab: ${shortcut}`}>{shortcut}</kbd>
         : <span className={ICON} aria-hidden="true">{icon}</span>}
-      <span className={REST}>
-        {children}
+      <span className={cn(REST, room ? REST_LEAST.count : state === "focused" ? REST_LEAST.focused : REST_LEAST.plain)}>
+        <span className={NAME}>{children}</span>
         {room && <span className="w-[1.5rem] shrink-0" aria-hidden="true" />}
         <span className={cn(PEEK, state === "focused" ? "opacity-0" : "group-hover/tab:opacity-0")} aria-hidden="true" data-testid="tab-peek"><TabCloseIcon /></span>
       </span>
@@ -192,7 +201,7 @@ export default function TabBar() {
     return (
         <span
           key={tab.id}
-          className={cn(TAB_SLOT, stack && "tab-bar__stack-member", stack && (!stack.open || stack.first) && "min-w-[4.75rem]", renamingId === tab.id && "min-w-[9rem]")}
+          className={cn(TAB_SLOT, state === "focused" && FOCUSED_SLOT, stack && "tab-bar__stack-member", stack && (!stack.open || stack.first) && "min-w-[4.75rem]", renamingId === tab.id && "min-w-[9rem]")}
           data-tab-entry={entry}
           data-stack={stack?.lead}
         >
@@ -370,7 +379,7 @@ function ResourceTab({ tab, tabShape, dragging, separated }: {
   const browser = kind === "browser";
   const testId = review ? `review-tab-${tab.workspaceId}` : browser ? "browser-tab" : kind === "mod" ? `mod-tab-${tab.mod}` : `file-tab-${tab.path}`;
   return (
-    <span className={TAB_SLOT} data-tab-entry={id}>
+    <span className={cn(TAB_SLOT, state === "focused" && FOCUSED_SLOT)} data-tab-entry={id}>
       {separated && <span className={SEPARATOR} aria-hidden="true" data-testid="tab-separator" />}
       <button
         type="button"

@@ -467,6 +467,10 @@ are unchanged"). Built once in `stock-ui/chat`, which both clients run.
 
 - Tabs share the strip's width and shrink evenly (at most 16rem each). A name too long for its tab is cut short;
   below about 7rem a tab shows its icon alone. The focused tab keeps its ×; another tab shows its × on hover.
+  **Amended 2026-12-01 (owner):** icon-only came too early (a dozen tabs hid every name with room to spare). A narrow
+  tab now drops its quiet × before its name, as a browser drops an inactive tab's ×, and shows its icon alone only
+  below about 4rem. The focused tab stops shrinking at about 5.4rem, room for its icon, its name's first letters and
+  its ×; the other tabs share the rest evenly.
 - A tab's tooltip has its whole name and, for a session, its folder, host and agent state.
 - Only when tabs at their least width (3.5rem) still do not fit does the strip scroll. Each edge it hides tabs past
   fades into the strip's background and has a chevron; a press on the chevron scrolls about a strip's width that
@@ -590,6 +594,9 @@ Amends the shared-tabs entry below (the strip's session order) and the sub-sessi
   nothing), each sub-session right after its lead. The strip shows its session and terminal tabs in exactly
   that order, in the web and the native app. A drag in the strip writes the chat order as a sidebar drag
   does; a sidebar drag moves the strip's tabs at once. A device's own drag order no longer reorders sessions.
+- **Amended 2026-12-01 (owner):** Quickchat has the same one order. Its sidebar section lists the strip's order
+  (oldest first, each sub-session right after its lead) instead of mirroring it newest first, so a lead's stack
+  reads the same in the sidebar and the strip. By status and In one list stay newest first.
 - Files, review and browser tabs keep the place a person gave them, after the session tab they followed
   (shared through `workspace.tabs`, whose session ids are now only those anchors); one opened since stays last.
 - A lead and its sub-sessions are a stack in the strip, Vivaldi-style. Folded: one tab (the lead, or the
@@ -1870,6 +1877,7 @@ drifts from the desktop's protocol and the web code stays the one phone UI.
   move writes only the workspaces it touches, so other tab strips do not change.
   Unlisted chats default to their strip order (oldest first). Tab strips stay
   oldest first; Quickchat and By status show that order mirrored, newest first
+  (**amended 2026-12-01, owner:** Quickchat no longer mirrors it; see "One order")
   (like Orca's sidebar), and a move is mirrored back into strip order before it
   is written, so a first drag cannot flip the strips. In one list stays strictly
   newest first, with no drag. Nest order is not reorderable.
