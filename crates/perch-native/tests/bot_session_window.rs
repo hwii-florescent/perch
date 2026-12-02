@@ -384,12 +384,13 @@ fn window(rig: &mut Rig) {
             .unwrap()
     };
     let state = |post: &str| db.bot_post(post).unwrap().unwrap().state;
-    for (view, chip, [discard, dismiss, cancel]) in [
+    for (view, chip, [discard, retry, dismiss, cancel]) in [
         (
             "cli",
             "terminal-suggestions-chip",
             [
                 "terminal-decisions-post-discard",
+                "terminal-decisions-unsent-again",
                 "terminal-decisions-unsent-dismiss",
                 "terminal-decisions-cancel",
             ],
@@ -399,6 +400,7 @@ fn window(rig: &mut Rig) {
             "chat-decisions-chip",
             [
                 "native-cli-outbox-discard",
+                "native-cli-unsent-again",
                 "native-cli-unsent-dismiss",
                 "native-cli-suggestion-cancel",
             ],
@@ -446,6 +448,16 @@ fn window(rig: &mut Rig) {
         }
         h.settle();
         assert!(need(&mut h, &lead).unwrap().contains("1 job to approve"));
+        // Retry takes the reply that was not sent up again, with no agent to take the input of: the core tries it, and
+        // this bot has no source to post through (the core says so), so it fails again, now saying why. It stays the person's to dismiss.
+        let reason = |post: &str| db.bot_post(post).unwrap().unwrap().reason;
+        assert_eq!(reason(&failed), "");
+        click(&mut h, retry);
+        h.wait("the retry to be tried", |_| !reason(&failed).is_empty());
+        assert_eq!(state(&failed), "failed");
+        h.wait("the reply not sent to be offered again", |h| {
+            !drawn(h, dismiss).is_empty() && !drawn(h, retry).is_empty()
+        });
         click(&mut h, discard);
         h.wait("the held reply to go", |_| state(&held) == "discarded");
         h.settle();
