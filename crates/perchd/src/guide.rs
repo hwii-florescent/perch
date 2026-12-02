@@ -196,9 +196,13 @@ pub const BROWSER_COMMANDS: &str = "
                           Waits until a window shows the page (at most 2 minutes; 30 s by default).
   perch browser <any action below> --expect <text> | --expect-gone <ref> | --expect-ref <ref> | --expect-new-url <address or /path> | --expect-load [--timeout <ms>]
                           Acts, then waits for that result in the same call.
-  perch browser open <url> [--json]
-                          Opens a page beside your tab, without the person's logins (a data store of
-                          its own); at most 2 per run, a third reuses the least recently used.
+  perch browser open <url> [--fresh] [--json]
+                          Opens a page of your own, without the person's logins: beside your tab when
+                          they look at it, else a background tab you can use at once. At most 4 per
+                          run; a fifth takes the place of the least recently used. --fresh: in a data
+                          store of its own that keeps nothing.
+  perch browser close <page>
+                          Closes a page you opened in this run, and no other.
   perch browser goto <url> | back | forward | reload [--page <id>] [--expect-url <url>]
                           Navigates the page.
   perch browser click|hover|focus|check|uncheck <ref> [--page <id>] [--expect-url <url>]
@@ -458,10 +462,25 @@ Mods
 pub const BROWSER: &str = "\
 Browser pages
   - `perch browser` reads and acts on the pages of your Workspace that the person has open in a
-    Perch window, the same pages they see. Without --page it means the one on screen, else the
-    only one. It never makes a hidden page: a page not shown since Perch started answers
-    page_not_shown until the person shows it (`perch browser wait --shown`). `open` adds a page
-    beside your tab; when nobody views your tab it answers page_not_shown with the page's id.
+    Perch window, the same pages they see, and on pages you open. Use it to test a web app instead
+    of installing a browser of your own.
+  - `perch browser open <url>` gives you a page of your own: a normal tab in the Workspace's strip with
+    your mark on it, beside your tab when the person looks at it, else in the background. Either way it
+    is live at once: read it, act on it and picture it without anyone looking, and it never takes the
+    person's screen or keyboard. They can open it, use it, stop you on it or close it at any time.
+    Without --page a verb means the page you opened and used last, else the one on screen, else the
+    only one.
+  - A run keeps at most 4 pages it opened; a fifth `open` takes the place of the one you used longest
+    ago. Close each when you are done with it (`perch browser close <page>`): a page you leave open
+    keeps running and costs the person's memory after your run. You can close only pages you opened.
+  - Pages you open share one data store, the agents' own, which keeps logins between runs and has none
+    of the person's. `open --fresh` starts a page with a store of its own that keeps nothing: use it
+    for a first visit, or for two users at once.
+  - A background page runs at full speed while the Perch window is open, also behind other windows. With
+    the window minimised or hidden WebKit slows its timers to a few a second and runs no animation
+    frames: wait for a result (--expect, `wait`), never for an animation to end.
+  - A page the person opened is read only once they have shown it: until then it answers
+    page_not_shown (`perch browser wait --shown`).
   - Act and wait in one call: `perch browser click e12 --expect \"Order placed\"`. The answer's expect
     is met, already_true (it held before the action, so it proves nothing) or not_met (the action
     was done, its result did not come in time; the command fails). Choose a result only the action
@@ -482,6 +501,8 @@ Browser pages
   - The person decides. The first verb on a page asks them on a card in their Perch window and
     waits up to 2 minutes: one answer covers every local page (localhost, *.localhost, 127.0.0.1,
     ::1) for this run, any other site is asked once per run, and an upload is asked every time.
+    They may allow local pages to the whole Project until Perch quits; then no run of it, a
+    sub-session's neither, asks for them again.
     The answers are not_allowed (Not now), not_answered, stopped (they pressed Stop, which ends
     every grant of your run) and no_window_to_ask (no window is open): nothing was done, so do not
     retry in a loop. `tabs` shows the title and address only of pages you may read. A picture
@@ -497,7 +518,7 @@ Browser pages
     saw: a page elsewhere answers expected_url_mismatch and nothing is done. After an action
     Perch waits up to a second and says what changed: address, title, a new document, downloads,
     new console errors, and the lines of your last snapshot that changed. A click on a file field
-    is refused (file_chooser): use upload. Pages you open keep none of the person's logins.
+    is refused (file_chooser): use upload.
     focus and Tab move your own focus in the page (type and press without a ref go to it), not
     the page's. An older Perch window cannot act (window_too_old); open needs a window (no_window).
     An address is plain http(s): no user name, backslash or escaped host, and an

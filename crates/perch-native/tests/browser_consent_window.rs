@@ -31,7 +31,7 @@ fn state() -> State {
     state.connect();
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
-        "capabilities": ["workspace.snapshot", "browser.agent.v1", "agent.consent.v1"]})));
+        "capabilities": ["workspace.snapshot", "browser.agent.v1", "agent.consent.v1", "workspace.tabs.v1"]})));
     state.apply(&message(json!({
         "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": [project]})));
@@ -134,6 +134,14 @@ impl Rig {
         self.ws(|ws, _, cx| ws.on_browser_command(&message, cx));
         self.draw();
     }
+}
+
+/// How many views page `key` had made for it.
+fn views(calls: &std::cell::RefCell<perch_native::browser::fake::Calls>, key: &str) -> usize {
+    let made = format!("{key} create ");
+    (calls.borrow().log.iter())
+        .filter(|line| line.starts_with(&made))
+        .count()
 }
 
 fn card(id: &str) -> Value {
@@ -404,6 +412,137 @@ fn main() {
         1,
         "the run allowed again on the new link acts"
     );
+    // The third answer: local pages for the whole Project. The window keeps it and gives them to another run of it.
+    let mut asking = card("c9");
+    asking["project"] = json!({"id": "p", "name": "Work"});
+    rig.sent();
+    rig.hear(asking);
+    rig.settle();
+    rig.click("consent-allow-project");
+    assert_eq!(
+        rig.sent(),
+        vec![json!({"type": "agent.consent.answer", "requestId": "c9", "answer": "allow_project"})]
+    );
+    rig.hear(json!({"type": "agent.consent.closed", "requestId": "c9", "outcome": "allowed"}));
+    let listed = |projects: Value| json!({"type": "agent.consent.grants", "grants": [], "projects": projects});
+    rig.hear(listed(json!([{"id": "p", "name": "Work"}])));
+    assert_eq!(
+        rig.ws(|ws, _, _| ws.local_access()),
+        json!([{"id": "p", "name": "Work"}]),
+        "Settings lists it"
+    );
+    let click = |id: &str, session: &str| {
+        command(
+            id,
+            session,
+            "click",
+            json!({"verb": "act", "action": "click", "ref": "e1"}),
+        )
+    };
+    rig.hear(click("x8", "s5"));
+    assert_eq!(std::mem::take(&mut calls.borrow_mut().scripts).len(), 1);
+
+    // A sub-session's page, opened while nobody looks: its tab is one of the strip's, with the agent's mark, and the page
+    // is live without being drawn, shown or given the keyboard. Nothing shows it by itself.
+    let before =
+        rig.ws(|ws, window, cx| (ws.tabs().active().map(str::to_string), window.focused(cx)));
+    let mine = "w\n\0browser\nblank:agent-0a1b2c3d";
+    let open = json!({"type": "browser.agent.open", "key": mine, "workspaceId": "w", "sessionId": "s5",
+        "url": "http://localhost:3000/a", "requestId": "o1"});
+    rig.ws(|ws, window, cx| {
+        ws.on_browser_command(&message(open), cx);
+        ws.agent_pages_ready(window, cx);
+    });
+    let told = rig.sent();
+    assert!(
+        told.iter()
+            .any(|f| f["requestId"] == "o1" && f["ok"] == true),
+        "{told:?}"
+    );
+    assert_eq!(
+        views(&calls, mine),
+        0,
+        "no page before its tab: it would be one nobody can find"
+    );
+    let strip = |rig: &mut Rig, revision: u64, with: bool| {
+        let mut strip = rig.ws(|ws, _, _| ws.tabs().strip().to_vec());
+        strip.retain(|id| id != mine);
+        if with {
+            strip.push(mine.into());
+        }
+        let mut state = state();
+        state.apply(&message(json!({
+            "type": "workspace.tabs", "workspaceId": "w", "revision": revision, "strip": strip, "sets": []})));
+        let update = perch_native::client::Update::Model(state.model());
+        rig.ws(|ws, _, cx| ws.sidebar().clone().update(cx, |s, cx| s.apply(update, cx)));
+        rig.cx.run_until_parked();
+    };
+    strip(&mut rig, 1, true);
+    assert_eq!(
+        views(&calls, mine),
+        1,
+        "live with its tab, before any frame"
+    );
+    let shown = |calls: &std::cell::RefCell<perch_native::browser::fake::Calls>| {
+        calls.borrow().log.contains(&format!("{mine} show"))
+    };
+    rig.draw();
+    assert!(!shown(&calls));
+    let after =
+        rig.ws(|ws, window, cx| (ws.tabs().active().map(str::to_string), window.focused(cx)));
+    assert_eq!(
+        after, before,
+        "what the person looks at and types into stays"
+    );
+    let mark = rig.ws(|ws, _, cx| ws.browser_tabs(cx)[mine]["provider"].clone());
+    assert_eq!(mark, json!("agent"));
+    // Only the session that opened it closes it, and not while the person uses it; then its tab goes and it ends.
+    let mut close = command("x9", "s1", "close", json!({}));
+    close["key"] = json!(mine);
+    rig.sent();
+    rig.hear(close.clone());
+    close["requestId"] = json!("x10");
+    close["sessionId"] = json!("s5");
+    calls.borrow_mut().input_at = Some(std::time::Instant::now());
+    rig.hear(close.clone());
+    calls.borrow_mut().input_at = None;
+    close["requestId"] = json!("x11");
+    rig.hear(close);
+    let answers: Vec<Value> = (rig.sent().iter())
+        .filter(|f| f["type"] == "browser.result")
+        .map(|f| json!([f["requestId"], f["error"]]))
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            json!(["x9", "no_page"]),
+            json!(["x10", "person_is_using_page"]),
+            json!(["x11", null])
+        ]
+    );
+    strip(&mut rig, 2, false);
+    assert!(
+        calls.borrow().log.contains(&format!("{mine} close")),
+        "the page ends with its tab"
+    );
+
+    // Settings ends the Project's answer, here before the core hears.
+    rig.ws(|ws, window, cx| {
+        ws.run_command(
+            "browser.endLocalAccess",
+            Some(&json!({"id": "p"})),
+            window,
+            cx,
+        )
+    })
+    .unwrap();
+    assert!(rig
+        .sent()
+        .contains(&json!({"type": "agent.consent.revoke", "projectId": "p"})));
+    assert_eq!(rig.ws(|ws, _, _| ws.local_access()), json!([]));
+    rig.hear(click("x12", "s5"));
+    assert!(calls.borrow().scripts.is_empty(), "its runs ask again");
+
     let _ = std::fs::remove_dir_all(&scratch);
     println!("browser_consent_window: ok");
 }

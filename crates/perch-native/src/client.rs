@@ -1079,19 +1079,26 @@ pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) ->
             perch_core::browser_agent::ACT_CAPABILITY,
             perch_core::browser_agent::OWN_SCRIPTS_CAPABILITY,
             perch_core::browser_agent::CHECKS_CAPABILITY,
+            perch_core::browser_agent::BACKGROUND_CAPABILITY,
         ],
     })
 }
 
 /// A page's answer to an agent's command (`browser.result`): the page script's JSON or picture, or a refusal code.
-/// This window shows consent cards and agent bars (`agent.consent.watch`).
+/// This window shows consent cards and agent bars (`agent.consent.watch`), and keeps a local page's answer for its
+/// whole Project.
 pub fn consent_watch_frame() -> Value {
-    json!({ "type": "agent.consent.watch" })
+    json!({ "type": "agent.consent.watch", "capabilities": [perch_core::agent_consent::PROJECT_CAPABILITY] })
 }
 
-/// The person's answer to a consent card.
-pub fn consent_answer_frame(request_id: &str, allow: bool) -> Value {
-    json!({ "type": "agent.consent.answer", "requestId": request_id, "answer": if allow { "allow" } else { "not_now" } })
+/// The person's answer to a consent card: `allow`, `allow_project` or `not_now`.
+pub fn consent_answer_frame(request_id: &str, answer: &str) -> Value {
+    json!({ "type": "agent.consent.answer", "requestId": request_id, "answer": answer })
+}
+
+/// Settings: the answer for Project `project_id` ends.
+pub fn consent_end_project_frame(project_id: &str) -> Value {
+    json!({ "type": "agent.consent.revoke", "projectId": project_id })
 }
 
 /// Stop on an agent bar: `session_id`'s grants end (every session's without one).
@@ -2848,8 +2855,9 @@ mod tests {
             send_frame("storage.cancel", &json!({})).unwrap(),
             send_frame("storage.clean", &json!({"ids": ["a", "b"]})).unwrap(),
             consent_watch_frame(),
-            consent_answer_frame("r", true),
-            consent_answer_frame("r", false),
+            consent_answer_frame("r", "allow"),
+            consent_answer_frame("r", "not_now"),
+            consent_end_project_frame("p"),
             consent_revoke_frame(Some("s")),
             consent_revoke_frame(None),
             browser_pages_frame(&[perch_core::protocol::BrowserPageReport {
@@ -2860,6 +2868,7 @@ mod tests {
                 on_screen: true,
                 focused_at: Some(1),
                 engine: Some("webkit".into()),
+                live: true,
             }]),
             browser_pages_frame(&[]),
             browser_result_frame("r", Ok(json!({"ok": true}))),
@@ -3070,7 +3079,7 @@ mod tests {
             for command in [
                 Command::BrowserPages(browser_pages_frame(&[])),
                 Command::Send(browser_result_frame("click", Ok(json!({"ok": true})))),
-                Command::Send(consent_answer_frame("c1", true)),
+                Command::Send(consent_answer_frame("c1", "allow")),
                 Command::UsageGet { force: false },
             ] {
                 commands_tx.unbounded_send(command).unwrap();

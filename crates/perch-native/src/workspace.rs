@@ -435,6 +435,7 @@ impl Workspace {
             if was.is_some() && this.tabs.active() != was.as_deref() {
                 this.after_change(cx);
             }
+            this.keep_agent_pages(cx);
             let connected = sidebar.read(cx).model().connected;
             this.files_connected(connected, cx);
             this.refresh_bridge(cx);

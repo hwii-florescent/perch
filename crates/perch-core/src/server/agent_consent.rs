@@ -211,6 +211,8 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
     let mut lines = tokio::io::BufReader::new(read).lines();
     let mut events = app.hub.hub_events_tx.subscribe();
     let mut watching = false;
+    // Offers a local page's card's answer for its whole Project (`PROJECT_CAPABILITY`); another is told of none.
+    let mut projects = false;
     // The window's agent browser channel rides this checked link, never its WebSocket: its pages, the commands for
     // them and their answers, Stop's marker behind them, the pages agents open and what they did.
     let viewer = format!(
@@ -224,7 +226,8 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
             line = lines.next_line() => {
                 let Ok(Some(line)) = line else { break };
                 let told = match serde_json::from_str::<ClientMessage>(&line) {
-                    Ok(ClientMessage::AgentConsentWatch {}) => {
+                    Ok(ClientMessage::AgentConsentWatch { capabilities }) => {
+                        projects = capabilities.iter().any(|c| c == rules::PROJECT_CAPABILITY);
                         if !watching {
                             watching = true;
                             app.consent.viewers.fetch_add(1, Ordering::SeqCst);
@@ -240,16 +243,20 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                         Vec::new()
                     }
                     Ok(ClientMessage::AgentConsentAnswer { request_id, answer }) if watching => {
-                        answer_card(&app, &request_id, &answer);
+                        answer_card(&app, &viewer, projects, &request_id, &answer);
                         Vec::new()
                     }
-                    Ok(ClientMessage::AgentConsentRevoke { session_id }) if watching => {
+                    Ok(ClientMessage::AgentConsentRevoke { project_id: Some(project), .. }) if watching => {
+                        tell(&app.hub.hub_events_tx, app.consent.table.end_project(&project));
+                        Vec::new()
+                    }
+                    Ok(ClientMessage::AgentConsentRevoke { session_id, .. }) if watching => {
                         revoke(&app, session_id.as_deref());
                         Vec::new()
                     }
                     _ => Vec::new(),
                 };
-                told.iter().filter_map(|message| serde_json::to_string(message).ok()).collect()
+                told.iter().filter_map(|message| wire(message, projects)).collect()
             }
             event = events.recv() => match event {
                 Ok(message)
@@ -257,7 +264,7 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                         && (is_consent(&message) && app.consent.table.shown_to(&message, &viewer)
                             || matches!(*message, ServerMessage::BrowserActivity { .. })) =>
                 {
-                    serde_json::to_string(&*message).into_iter().collect()
+                    wire(&message, projects).into_iter().collect()
                 }
                 // Behind: everything as it stands now.
                 Err(RecvError::Lagged(_)) if watching => app
@@ -265,7 +272,7 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                     .table
                     .current(&viewer)
                     .iter()
-                    .filter_map(|message| serde_json::to_string(message).ok())
+                    .filter_map(|message| wire(message, projects))
                     .collect(),
                 Err(RecvError::Closed) => break,
                 _ => Vec::new(),
@@ -291,15 +298,29 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
     }
 }
 
-/// The person answered a card on a viewer.
-fn answer_card(app: &AppState, request_id: &str, answer: &str) {
-    let allow = match answer {
-        "allow" => true,
-        "not_now" => false,
+/// `message` as a viewer is sent it: one that does not offer a Project's answer (`projects`) is told of no Project.
+fn wire(message: &ServerMessage, projects: bool) -> Option<String> {
+    if projects || !is_consent(message) {
+        return serde_json::to_string(message).ok();
+    }
+    let mut value = serde_json::to_value(message).ok()?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("project");
+        fields.remove("projects");
+    }
+    Some(value.to_string())
+}
+
+/// The person answered a card on `viewer`, which offers a Project's answer or not (`projects`).
+fn answer_card(app: &AppState, viewer: &str, projects: bool, request_id: &str, answer: &str) {
+    let table = &app.consent.table;
+    let waiting = table.waiting_sessions();
+    let told = match answer {
+        "allow" => table.answer(request_id, true, now_millis()),
+        "not_now" => table.answer(request_id, false, now_millis()),
+        "allow_project" if projects => table.allow_project(request_id, viewer, now_millis()),
         _ => return,
     };
-    let waiting = app.consent.table.waiting_sessions();
-    let told = app.consent.table.answer(request_id, allow, now_millis());
     tell(&app.hub.hub_events_tx, told);
     sessions_changed(app, &waiting);
 }
@@ -445,4 +466,30 @@ pub(super) fn spawn_sweep(app: AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_older_window_is_never_told_of_a_projects_answer() {
+        let shop = json!({ "id": "p1", "name": "Shop" });
+        let card: ServerMessage = serde_json::from_value(json!({
+            "type": "agent.consent.request", "requestId": "c1", "sessionId": "s1", "agent": "Claude",
+            "workspaceId": "w1", "target": { "kind": "local_pages" }, "class": "act", "title": "t", "detail": "d",
+            "allowLabel": "Allow local pages", "expiresAt": 1, "project": shop }))
+        .unwrap();
+        let grants: ServerMessage = serde_json::from_value(json!({
+            "type": "agent.consent.grants", "grants": [], "projects": [shop] }))
+        .unwrap();
+        for message in [card, grants] {
+            let sent = |projects| wire(&message, projects).unwrap();
+            assert!(sent(true).contains("Shop"));
+            assert!(!sent(false).contains("project"), "{}", sent(false));
+            // What is left is still the message an older window knows.
+            assert!(serde_json::from_str::<ServerMessage>(&sent(false)).is_ok());
+        }
+    }
 }

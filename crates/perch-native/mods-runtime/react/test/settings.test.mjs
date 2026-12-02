@@ -86,3 +86,30 @@ test("Settings > Bots asks for the list again when the core says a bot changed, 
     for (const key of own) delete base[key];
   }
 });
+
+test("Settings > General lists the Projects the window allows local pages, and asks the window to end one", async () => {
+  const { runtime } = await loadSidebar();
+  const { useGeneralProps } = await import(path.join(repo, "crates/perch-native/mods/react-runtime/settings-props.js"));
+  const { createElement: h } = await import("react");
+  const ran = [], projects = [{ id: "p1", name: "Shop" }], choices = { choices: [], loading: false }, settings = {};
+  let seen = null;
+  const perch = {
+    isMac: true, render() {}, error: (e) => { throw e; }, subscribe: () => () => {}, coreCan: () => false,
+    settings: () => settings, agentChoices: () => choices, localAccess: () => projects, storage: { getItem: () => null, setItem() {} },
+    command: (name, args) => { ran.push([name, args]); },
+  };
+  const base = globalThis.perch;
+  const before = { ...base };
+  Object.assign(base, perch);
+  const Page = () => { seen = useGeneralProps(); return null; };
+  const handle = runtime.mount(perch, () => h(Page), { container: { width: 400, height: 400 } });
+  try {
+    await wait(30);
+    assert.deepEqual(seen.localAccess, projects);
+    seen.actions.endLocalAccess("p1");
+    assert.deepEqual(ran, [["browser.endLocalAccess", { id: "p1" }]]);
+  } finally {
+    handle.unmount?.();
+    for (const key of Object.keys(perch)) if (key in before) base[key] = before[key]; else delete base[key];
+  }
+});

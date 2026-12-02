@@ -68,7 +68,7 @@ function Tabs({ settings, isMobile, agentChoices, actions }: Props) {
   );
 }
 
-function Browser({ settings, searchEngines, actions }: Props) {
+function Browser({ settings, searchEngines, localAccess, actions }: Props) {
   // The history is a convenience list, so clearing it asks nothing; the row says it happened for a moment.
   const [cleared, setCleared] = useState(false);
   useEffect(() => {
@@ -109,6 +109,11 @@ function Browser({ settings, searchEngines, actions }: Props) {
       <SettingRow title="Browsing history" description={cleared ? "Cleared." : "Pages suggested in the address bar. Kept on this device only."}>
         <button type="button" className={settingsClass.secondary} data-testid="settings-browser-clear-history" onClick={() => { actions.clearBrowsingHistory(); setCleared(true); }}>Clear history</button>
       </SettingRow>
+      {localAccess?.map((project) => (
+        <SettingRow key={project.id} title={`Local pages in ${project.name}`} description="Agents in this Project use pages on this Mac (localhost, any port) without asking, until Perch quits.">
+          <button type="button" className={settingsClass.secondary} aria-label={`Ask again before agents in ${project.name} use local pages`} data-testid="settings-browser-local-access-end" onClick={() => actions.endLocalAccess?.(project.id)}>Ask again</button>
+        </SettingRow>
+      ))}
       {Array.isArray(settings?.browserProfiles) && <BrowserProfiles profiles={settings.browserProfiles} actions={actions} />}
     </SettingsGroup>
   );

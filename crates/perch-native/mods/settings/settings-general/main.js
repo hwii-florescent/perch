@@ -107,7 +107,7 @@ function Tabs({ settings, isMobile, agentChoices, actions }) {
         ]
     }));
 }
-function Browser({ settings, searchEngines, actions }) {
+function Browser({ settings, searchEngines, localAccess, actions }) {
     // The history is a convenience list, so clearing it asks nothing; the row says it happened for a moment.
     const [cleared, setCleared] = useState(false);
     useEffect(() => {
@@ -178,6 +178,18 @@ function Browser({ settings, searchEngines, actions }) {
                     children: "Clear history"
                 })
             }),
+            localAccess?.map((project) => (_jsx(SettingRow, {
+                title: `Local pages in ${project.name}`,
+                description: "Agents in this Project use pages on this Mac (localhost, any port) without asking, until Perch quits.",
+                children: _jsx("button", {
+                    type: "button",
+                    className: settingsClass.secondary,
+                    "aria-label": `Ask again before agents in ${project.name} use local pages`,
+                    "data-testid": "settings-browser-local-access-end",
+                    onClick: () => actions.endLocalAccess?.(project.id),
+                    children: "Ask again"
+                })
+            }, project.id))),
             Array.isArray(settings?.browserProfiles) && _jsx(BrowserProfiles, {
                 profiles: settings.browserProfiles,
                 actions: actions

@@ -238,6 +238,9 @@ fn main() {
                     workspace.update(cx, |workspace, cx| {
                         workspace.on_browser_command(&message, cx)
                     });
+                    let _ = window.update(cx, |workspace, window, cx| {
+                        workspace.agent_pages_ready(window, cx)
+                    });
                     continue;
                 }
                 if let Update::Files(message) = update {
