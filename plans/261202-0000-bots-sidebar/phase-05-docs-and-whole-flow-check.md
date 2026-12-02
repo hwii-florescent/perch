@@ -35,13 +35,14 @@ The decisions are recorded as the owner made them, and the whole flow is seen wo
 
 The native window drawn off screen against its own core, daemon, database, settings and home folder, with the stock screens
 and presses on the drawn elements. The first walk used a real Claude Code bot on `claude-haiku-4-5` (the banner said Haiku 4.5)
-with the fake source in place of Slack; the second repeated parts of it with a stand-in agent, after the fixes below and beside
+with the fake source, not Chat in Perch and a schedule, since a reply needs a source to fail or be held for; the second repeated parts of it with a stand-in agent, after the fixes below and beside
 a build of `607c8f51`, the commit this work started from. Every process and scratch folder is gone.
 
 1. **What waits.** The real bot's reply failed because the source could not take it, another was held, and `perch spawn` left a
    job to approve. Its row said "Needs you" with "1 job to approve, 1 reply to post, 2 replies not sent"; "1 needs you" opened
    it; By status listed it under Needs you > Bots. With the bot stopped, the row opened its session: Retry and Dismiss in
-   Terminal and Post in Chat each cleared their part. Approve was off with the reason until the bot ran, then started the job.
+   Terminal and Post in Chat each cleared their part. (The other pairings are covered by tests: Discard, Dismiss and Cancel
+   in both views of a stopped bot in `bot_session_window`, Post and Retry in Chat in `terminal-decisions/main.test.tsx`.) Approve was off with the reason until the bot ran, then started the job.
 2. **It keeps its session.** Stop in Settings with the tab open, `/exit` in the agent's own terminal, ⌘W on its tab, and Stop in
    the row's menu each left the row and the same session id. ⌘W said "Closed the tab. This does not stop the bot." Start used that
    session and the earlier conversation was there. With a job, Stop… asked whether to keep or close it.
@@ -51,13 +52,16 @@ a build of `607c8f51`, the commit this work started from. Every process and scra
 6. **Folding.** Bots, Projects and Quickchat folded by mouse and stayed folded in a new window; folded, Bots said "2 Needs you" and
    Projects kept "1 needs you". **By keyboard it was not met on native:** Tab does not move between the buttons of any stock
    screen there (`docs/NATIVE.md`). The web's headers are real buttons; its fold after a reload is covered by `bots.test.tsx`.
-7. The parity gate passes for the sidebar (the four accepted failures are older), and the render budget was measured in phase 4.
+7. The parity gate passes for the sidebar on the final screens: 16 states, and the four older accepted failures. With 44 sessions the
+   slowest script render took 27.6 ms (budget 50 ms), an update 27.2 ms and a refresh frame 4.0 ms, as in phase 4.
 
 Flaws the walk found, each fixed with a check:
 
 - A tab opened while its bot was stopped stayed refused after Start, in Chat with no way to retry (`bot_session_window`).
 - A running bot left By status and the count when its agent could not be told from a plain terminal, for example one started
   through a wrapper, while its row still said Needs you (`navigation.rs`, `bots.test.tsx`).
+- An agent whose last output was read just after its exit was taken to work again, so its tab stayed and its bot looked as if it
+  ran. This is older, and the window test above met it under load: 5 of 44 runs before, none of 28 after (`agent_fleet.rs`).
 - By status repeated the bot's own name before its reason, and broke the heading "Sessions" inside the word (`bots.test.tsx`;
   the heading was seen in the second walk).
 
@@ -73,6 +77,14 @@ status](./pictures/after-by-status.png), [folded](./pictures/after-folded.png).
   `cargo clippy --workspace --all-targets` with no new warnings.
 - The pictures, and a line per acceptance point that says what was seen.
 
+Outcomes on 2026-12-02:
+
+- `cargo test -p perch-core`: 1,473 passed.
+- The whole native suite: 83 targets passed and two failed. `bot_session_window` led to the fix for late output above.
+  `editor_engine` is timing sensitive and passes alone.
+- `npm test`: 1,715 passed. `npm run build` passed. The `mods-runtime` tests: 160 passed, and its bundle is current.
+- `cargo fmt --check` passed. `cargo clippy --workspace --all-targets` shows no new warnings.
+
 ## Risk and rollback
 
-Docs only. Revert with the phase they describe.
+The docs go with the phase they describe. Each fix is a commit of its own and can be reverted alone.
