@@ -1676,8 +1676,19 @@
         },
         {
           "name": "select-option-label",
-          "selector": "[role=\"listbox\"] > [role=\"option\"] > span.truncate",
-          "description": "The option's label.",
+          "selector": "[role=\"listbox\"] > [role=\"option\"] > span.truncate, [role=\"listbox\"] > [role=\"option\"] > span > span.truncate:first-child",
+          "description": "The option's label: the row's own text, or the first line of a row that has a description.",
+          "key": {
+            "closest": "[role=\"option\"]",
+            "attr": "data-value"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "select-option-description",
+          "selector": "[role=\"listbox\"] > [role=\"option\"] > span > span.truncate:nth-child(2)",
+          "description": "The second line of an option that has a description, smaller and in the quieter text colour.",
           "key": {
             "closest": "[role=\"option\"]",
             "attr": "data-value"
