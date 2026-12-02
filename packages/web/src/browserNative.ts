@@ -36,6 +36,17 @@ export const browserPageKeys = new Map<string, (key: PageKey) => void>();
 export const PAGE_ZOOM = { levels: [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3], normal: 5 } as const;
 /** Each page's own zoom level by browser id, while its page lives (a view swapped out keeps it; a closed page's goes). */
 export const browserPageZooms = new Map<string, number>();
+/** A page's viewport (`everyday.rs`): its size in CSS pixels (no width: it fills its pane) and its appearance. */
+export type PageViewport = { width: number | null; height: number | null; appearance: "light" | "dark" | "system" };
+/** Each page's viewport by browser id while its row is open, kept as its zoom is. */
+export const browserViewports = new Map<string, PageViewport>();
+
+/** Where a page `width` by `height` CSS pixels goes in `pane`: centred, scaled down to fit (never up), at the page zoom
+ * that keeps its CSS size (the native client's `everyday::fit`). */
+export function fitViewport(pane: { x: number; y: number; width: number; height: number }, width: number, height: number) {
+  const zoom = Math.min(pane.width / width, pane.height / height, 1);
+  return { x: pane.x + (pane.width - width * zoom) / 2, y: pane.y + (pane.height - height * zoom) / 2, width: width * zoom, height: height * zoom, zoom };
+}
 
 /** Native focus notices are validated by keybinds.ts before reaching this module. */
 let focusedBrowser: string | null = null;
@@ -104,6 +115,7 @@ useFileTabs.subscribe((state, previous) => {
     if (tab.kind !== "browser" || open.has(key)) continue;
     useBrowserPages.getState().forget(key);
     browserPageZooms.delete(browserId(key));
+    browserViewports.delete(browserId(key));
     void browserCall("close", { id: browserId(key) });
   }
 });

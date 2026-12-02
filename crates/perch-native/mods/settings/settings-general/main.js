@@ -129,7 +129,9 @@ function Browser({ settings, searchEngines, actions }) {
                     disabled: !settings,
                     value: settings?.browserLinks ?? "system",
                     onChange: (value) => actions.updateSettings({ browserLinks: value }),
-                    options: [{ value: "system", label: "System browser" }, { value: "perch", label: "Perch" }]
+                    options: [
+                        { value: "system", label: "System browser" }, { value: "perch", label: "Perch" }
+                    ]
                 })
             }),
             _jsx(SettingRow, {

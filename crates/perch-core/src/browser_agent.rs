@@ -58,6 +58,14 @@ pub const FILL_MAX: usize = 64 * 1024;
 pub const TYPE_MAX: usize = 4096;
 /// The largest file `upload` puts into a page: in base64 inside one command it stays well under the WebSocket frame.
 pub const UPLOAD_MAX: usize = 5 * 1024 * 1024;
+/// The sizes `viewport` takes by name, as the toolbar offers them: width and height in CSS pixels.
+pub const VIEWPORTS: [(&str, u32, u32); 3] = [
+    ("phone", 390, 844),
+    ("tablet", 820, 1180),
+    ("laptop", 1280, 800),
+];
+/// The smallest and largest side a viewport may have, in CSS pixels.
+pub const VIEWPORT_SIDE: std::ops::RangeInclusive<u32> = 200..=4096;
 /// Most lines of a snapshot an action's effects list, each way.
 pub const EFFECT_LINES: usize = 100;
 /// What follows `<workspace>\n\0browser\n` in the tab id of a page an agent opened: the window gives such a page a
@@ -133,10 +141,12 @@ pub enum Verb {
     Scroll,
     Focus,
     Upload,
+    /// The page drawn at a size of its own (`innerWidth` is its width), or filling its pane, light or dark.
+    Viewport,
 }
 
 impl Verb {
-    pub const ALL: [Verb; 24] = [
+    pub const ALL: [Verb; 25] = [
         Verb::Tabs,
         Verb::Snapshot,
         Verb::Text,
@@ -161,6 +171,7 @@ impl Verb {
         Verb::Scroll,
         Verb::Focus,
         Verb::Upload,
+        Verb::Viewport,
     ];
 
     pub fn name(self) -> &'static str {
@@ -189,6 +200,7 @@ impl Verb {
             Verb::Scroll => "scroll",
             Verb::Focus => "focus",
             Verb::Upload => "upload",
+            Verb::Viewport => "viewport",
         }
     }
 
@@ -223,6 +235,7 @@ impl Verb {
             Verb::Scroll => "scrolled",
             Verb::Focus => "focused an element",
             Verb::Upload => "uploaded a file",
+            Verb::Viewport => "changed the page's size or appearance",
         }
     }
 
@@ -284,6 +297,78 @@ pub struct Request {
     /// `wait --shown`, and for how long.
     pub shown: bool,
     pub timeout_ms: Option<u64>,
+    /// What `viewport` sets.
+    pub viewport: Option<Viewport>,
+}
+
+/// A page's viewport: a width and height of its own in CSS pixels (None: it fills its pane), and its appearance
+/// (None: the system's; true: dark).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Viewport {
+    pub size: Option<(u32, u32)>,
+    pub dark: Option<bool>,
+}
+
+impl Viewport {
+    /// `viewport`'s size word: `<width>x<height>`, a name from [`VIEWPORTS`], or `fit` (the page fills its pane).
+    pub fn size(word: &str) -> Option<Option<(u32, u32)>> {
+        if word == "fit" {
+            return Some(None);
+        }
+        if let Some((_, width, height)) = VIEWPORTS.iter().find(|(name, ..)| *name == word) {
+            return Some(Some((*width, *height)));
+        }
+        let (width, height) = word.split_once('x')?;
+        let side = |text: &str| {
+            text.parse::<u32>()
+                .ok()
+                .filter(|side| VIEWPORT_SIDE.contains(side) && !text.starts_with('0'))
+        };
+        Some(Some((side(width)?, side(height)?)))
+    }
+
+    /// An appearance word: `light`, `dark` or `system`.
+    pub fn appearance(word: &str) -> Option<Option<bool>> {
+        match word {
+            "system" => Some(None),
+            "dark" => Some(Some(true)),
+            "light" => Some(Some(false)),
+            _ => None,
+        }
+    }
+
+    /// As a window is told it: `{width, height, appearance}` (no width and height: it fills its pane).
+    pub fn to_value(self) -> Value {
+        let appearance = match self.dark {
+            None => "system",
+            Some(true) => "dark",
+            Some(false) => "light",
+        };
+        json!({
+            "width": self.size.map(|(width, _)| width),
+            "height": self.size.map(|(_, height)| height),
+            "appearance": appearance,
+        })
+    }
+
+    /// What a window is told, checked again: `None` for anything [`Viewport::to_value`] would not make.
+    pub fn from_value(value: &Value) -> Option<Viewport> {
+        let side = |name: &str| match &value[name] {
+            Value::Null => Some(None),
+            side => side
+                .as_u64()
+                .and_then(|side| u32::try_from(side).ok())
+                .filter(|side| VIEWPORT_SIDE.contains(side))
+                .map(Some),
+        };
+        let size = match (side("width")?, side("height")?) {
+            (Some(width), Some(height)) => Some((width, height)),
+            (None, None) => None,
+            _ => return None,
+        };
+        let dark = Viewport::appearance(value["appearance"].as_str().unwrap_or("system"))?;
+        Some(Viewport { size, dark })
+    }
 }
 
 /// Whether `text` is a ref the page script hands out (`e12`).
@@ -445,6 +530,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         Verb::Select => matches!(name, "ref" | "values" | "expectUrl"),
         Verb::Scroll => matches!(name, "ref" | "direction" | "pixels" | "expectUrl"),
         Verb::Upload => matches!(name, "element" | "file" | "expectUrl"),
+        Verb::Viewport => matches!(name, "size" | "appearance" | "expectUrl"),
     };
     for name in [
         "interactive",
@@ -463,11 +549,13 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         "file",
         "shown",
         "timeout",
+        "size",
+        "appearance",
     ] {
         if !body[name].is_null() && !takes(name) {
             let flag = match name {
                 "expectUrl" => "expect-url".to_string(),
-                "ref" | "text" | "key" | "values" | "url" | "file" => format!("a {name}"),
+                "ref" | "text" | "key" | "values" | "url" | "file" | "size" => format!("a {name}"),
                 _ => format!("--{name}"),
             };
             return Err(bad(format!(
@@ -656,6 +744,23 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         return Err(bad(
             "say which file: perch browser upload --element <ref> <file>",
         ));
+    }
+    if verb == Verb::Viewport {
+        let words = (text("size")?, text("appearance")?);
+        let size = words
+            .0
+            .as_deref()
+            .and_then(Viewport::size)
+            .ok_or_else(|| {
+                bad(format!(
+                    "say what size: perch browser viewport <width>x<height> (each {} to {}), phone, tablet, laptop or fit",
+                    VIEWPORT_SIDE.start(),
+                    VIEWPORT_SIDE.end()
+                ))
+            })?;
+        let dark = Viewport::appearance(words.1.as_deref().unwrap_or("system"))
+            .ok_or_else(|| bad("--appearance takes light, dark or system"))?;
+        request.viewport = Some(Viewport { size, dark });
     }
     request.shown = flag("shown");
     if verb == Verb::Wait && !request.shown {
@@ -1052,6 +1157,7 @@ pub fn action_script(
         "secretOk": secret_ok,
         "file": file,
         "url": request.url,
+        "viewport": request.viewport.map(Viewport::to_value),
         // The site consent was asked for: a page whose parse of `url` goes elsewhere does nothing.
         "destination": request.url.as_deref().and_then(crate::browser_agent::origin),
     });
@@ -2285,6 +2391,68 @@ mod tests {
         // Once the run may read the bank's origin, its title shows too.
         let text = tabs(&pages, &|_| true, false);
         assert!(text["text"].as_str().unwrap().contains("My bank"));
+    }
+
+    #[test]
+    fn viewport_takes_a_size_and_an_appearance_and_the_window_checks_them_again() {
+        let parse = |body: Value| parse_request(&body).map(|request| request.viewport);
+        let viewport = |size, dark| Ok(Some(Viewport { size, dark }));
+        assert_eq!(
+            parse(json!({"verb": "viewport", "size": "phone"})),
+            viewport(Some((390, 844)), None)
+        );
+        assert_eq!(
+            parse(json!({"verb": "viewport", "size": "800x600", "appearance": "dark"})),
+            viewport(Some((800, 600)), Some(true))
+        );
+        assert_eq!(
+            parse(json!({"verb": "viewport", "size": "fit", "appearance": "light"})),
+            viewport(None, Some(false))
+        );
+        for size in [
+            "",
+            "100x600",
+            "800x5000",
+            "0800x600",
+            "800x",
+            "x600",
+            "800 x 600",
+            "big",
+        ] {
+            assert!(
+                parse(json!({"verb": "viewport", "size": size})).is_err(),
+                "{size}"
+            );
+        }
+        assert!(
+            parse(json!({"verb": "viewport"})).is_err(),
+            "a size is needed"
+        );
+        assert!(
+            parse(json!({"verb": "viewport", "size": "phone", "appearance": "sepia"})).is_err()
+        );
+        assert!(
+            parse(json!({"verb": "goto", "url": "https://a.test/", "size": "phone"})).is_err(),
+            "only viewport takes a size"
+        );
+        assert_eq!(
+            Verb::Viewport.class(),
+            Some(crate::agent_consent::Class::Act)
+        );
+        // What the window is told, it reads back the same; anything else it refuses.
+        let request =
+            parse_request(&json!({"verb": "viewport", "size": "tablet", "appearance": "dark"}))
+                .unwrap();
+        let script = action_script(&request, None, "https://a.test", None, false, None).unwrap();
+        let call = call_of(&script).unwrap();
+        assert_eq!(Viewport::from_value(&call["viewport"]), request.viewport);
+        assert_eq!(
+            Viewport::from_value(&json!({"width": 100, "height": 600})),
+            None
+        );
+        assert_eq!(Viewport::from_value(&json!({"width": 800})), None);
+        assert_eq!(Viewport::from_value(&json!({"appearance": "sepia"})), None);
+        assert_eq!(Viewport::from_value(&json!({})), Some(Viewport::default()));
     }
 
     #[test]

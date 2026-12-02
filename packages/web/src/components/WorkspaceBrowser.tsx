@@ -6,7 +6,7 @@ import { StockRoute } from "./mod-root";
 import BrowserToolbar from "../stock-ui/browser-toolbar/main";
 import BrowserNotes from "../stock-ui/browser-notes/main";
 import { deleteNotes, listNotes, loadPictures, notesWorkspace, saveNote, sendNotes, shareNotes, useBrowserNotes } from "../browserNotes";
-import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, browserPageKeys, browserPageZooms, nativeBrowser, noteBrowserFocus, onPassthrough, PAGE_ZOOM, passthroughActive } from "../browserNative";
+import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, browserPageKeys, browserPageZooms, browserViewports, fitViewport, nativeBrowser, noteBrowserFocus, onPassthrough, PAGE_ZOOM, passthroughActive, type PageViewport } from "../browserNative";
 import { drawerPageKey, useDrawerBrowsers } from "../drawerBrowsers";
 import { browserAddress, openExternal, parseUrl, webUrl } from "../links";
 
@@ -81,9 +81,14 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   const [downloads, setDownloads] = useState<BrowserDownload[]>([]);
   const level = PAGE_ZOOM.levels[pageZoom] ?? 1;
   const zoom = useZoom() * level;
-  const presentation = useRef({ settingsOpen, zoom });
-  presentation.current = { settingsOpen, zoom };
-  useEffect(() => { schedulePage.current(); }, [settingsOpen, zoom]);
+  // Its viewport while its row is open: a size of its own, centred and scaled down to fit `.host` (`scale`), and an
+  // appearance. Closing the row fills the pane again in the system's appearance.
+  const [viewport, setViewport] = useState<PageViewport | null>(() => browserViewports.get(id) ?? null);
+  useEffect(() => { if (viewport) browserViewports.set(id, viewport); else browserViewports.delete(id); }, [id, viewport]);
+  const [scale, setScale] = useState(1);
+  const presentation = useRef({ settingsOpen, zoom, viewport });
+  presentation.current = { settingsOpen, zoom, viewport };
+  useEffect(() => { schedulePage.current(); }, [settingsOpen, zoom, viewport]);
   useEffect(() => {
     if (!nativeBrowser) return;
     browserPageKeys.set(id, (key) => {
@@ -150,20 +155,31 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     const el = host.current;
     if (!nativeBrowser || !el || !started) return;
     let last = "";
+    // A new page follows the system's appearance.
+    let look = "system";
     let frame = 0;
     let live = true;
     const sync = () => {
       frame = 0;
       const r = el.getBoundingClientRect();
-      const { settingsOpen, zoom } = presentation.current;
+      const { settingsOpen, zoom, viewport } = presentation.current;
       const hidden = settingsOpen || r.width < 2 || r.height < 2 || document.querySelector(BROWSER_COVERS) !== null || passthroughActive();
-      const next = hidden ? "hidden" : `${r.x},${r.y},${r.width},${r.height},${zoom}`;
+      // A viewport's size goes centred in the pane at the zoom that keeps it; neither zoom applies to it.
+      const sized = viewport?.width && viewport.height ? fitViewport(r, viewport.width, viewport.height) : null;
+      const at = sized ?? { x: r.x, y: r.y, width: r.width, height: r.height, zoom };
+      setScale(sized?.zoom ?? 1);
+      const next = hidden ? "hidden" : `${at.x},${at.y},${at.width},${at.height},${at.zoom}`;
       const returning = last === "hidden" && browserHasFocus(id);
       if (next !== last) {
         last = next;
         void (hidden
           ? browserCall("hide", { id })
-          : browserCall("show", { id, url: latest.current, x: r.x, y: r.y, width: r.width, height: r.height, zoom, workspace: shelfWorkspace.current }));
+          : browserCall("show", { id, url: latest.current, x: at.x, y: at.y, width: at.width, height: at.height, zoom: at.zoom, workspace: shelfWorkspace.current }));
+      }
+      const appearance = viewport?.appearance ?? "system";
+      if (!hidden && appearance !== look) {
+        look = appearance;
+        void browserCall("appearance", { id, appearance });
       }
       if (!hidden && selected.current !== false && !editing.current && (focusPending.current || returning)) {
         void browserCall("focus", { id }, () => {
@@ -322,6 +338,15 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
           onClose: () => { setFind(null); focusPending.current = true; schedulePage.current(); },
         },
         zoom: nativeBrowser ? { level, onReset: () => setPageZoom(PAGE_ZOOM.normal) } : undefined,
+        viewport: nativeBrowser ? {
+          open: viewport !== null,
+          width: viewport?.width ?? null,
+          height: viewport?.height ?? null,
+          appearance: viewport?.appearance ?? "system",
+          scale,
+          onToggle: () => setViewport((open) => (open ? null : { width: null, height: null, appearance: "system" })),
+          onSet: setViewport,
+        } : undefined,
         downloads: nativeBrowser ? {
           items: downloads,
           onCancel: (id: number) => { setDownloads((all) => all.map((d) => (d.id === id && d.state === "active" ? { ...d, state: "cancelled" } : d))); download("cancel", id); },

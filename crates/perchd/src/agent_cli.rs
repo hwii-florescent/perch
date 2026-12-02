@@ -2051,16 +2051,16 @@ fn memory(args: &[String]) -> Result<(), String> {
 
 /// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
 fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
-    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|goto|back|forward|reload|click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload [--page <id>] [--json] (perch guide browser)";
+    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|goto|back|forward|reload|click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport [--page <id>] [--json] (perch guide browser)";
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(USAGE.into());
     }
     let verb = words.remove(0);
-    const VERBS: [&str; 25] = [
+    const VERBS: [&str; 26] = [
         "tabs", "snapshot", "text", "shot", "console", "network", "pdf", "notes", "wait", "open",
         "goto", "back", "forward", "reload", "click", "fill", "type", "press", "select", "check",
-        "uncheck", "hover", "scroll", "focus", "upload",
+        "uncheck", "hover", "scroll", "focus", "upload", "viewport",
     ];
     if !VERBS.contains(&verb) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
@@ -2075,7 +2075,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                 body[&word[2..]] = json!(true)
             }
             "--page" | "--within" | "--element" | "--depth" | "--expect-url" | "--direction"
-            | "--pixels" | "--timeout"
+            | "--pixels" | "--timeout" | "--appearance"
                 if verb != "notes" =>
             {
                 let value = rest
@@ -2125,9 +2125,11 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                     | "press"
                     | "select"
                     | "upload"
+                    | "viewport"
             ) => {}
         ("shot" | "pdf", [path]) => file = Some(path.to_string()),
         ("open" | "goto", [url]) => body["url"] = json!(url),
+        ("viewport", [size]) => body["size"] = json!(size),
         ("click" | "hover" | "focus" | "check" | "uncheck" | "scroll", [element]) => {
             body["ref"] = json!(element)
         }
@@ -3484,6 +3486,10 @@ mod tests {
         );
         assert_eq!(ok(&["back"]), json!({ "verb": "back" }));
         assert_eq!(
+            ok(&["viewport", "390x844", "--appearance", "dark"]),
+            json!({ "verb": "viewport", "size": "390x844", "appearance": "dark" })
+        );
+        assert_eq!(
             ok(&[
                 "wait",
                 "--shown",
@@ -3511,6 +3517,8 @@ mod tests {
             &["upload", "--element", "e1"],
             &["click", "e1", "--force"],
             &["eval", "1"],
+            &["viewport"],
+            &["viewport", "phone", "dark"],
         ] {
             assert!(parse_browser(&args(bad)).is_err(), "{bad:?}");
         }
@@ -3519,6 +3527,7 @@ mod tests {
             .contains("perch browser goto <url>"));
         for verb in [
             "open", "goto", "click", "fill", "type", "press", "select", "upload", "wait",
+            "viewport",
         ] {
             assert!(
                 crate::guide::all_commands().contains(&format!("perch browser {verb}")),

@@ -9,7 +9,8 @@
 //! requests and PDF are read as agents read them (its error, its 404 with the token redacted and no headers, the main
 //! document's status and a failed load). Everyday browsing: a page opens no popup without a click; a popup becomes a
 //! tab of its opener's workspace, keeps `window.opener` and may close itself, or closes when sent straight to a file
-//! (through a redirect too); a refused load is shown as a failure and the next load clears it; a download lands in
+//! (through a redirect too); a refused load is shown as a failure and the next load clears it; a viewport lays the page
+//! out at its own width (`innerWidth`) scaled into its pane, and dark; a download lands in
 //! Downloads (under a `HOME` of the probe's own) with the quarantine attribute. Prints the helpers' pids and
 //! footprints.
 //!
@@ -1237,6 +1238,33 @@ mod probe {
                             check(&format!("Find in page answers {there} for {query:?}"), found == serde_json::json!(there));
                         }
                         pages.borrow_mut().find_close(&key);
+
+                        // A viewport wider than the pane: laid out at its own width, scaled down to fit, and dark.
+                        let laptop = perch_native::browser::everyday::Viewport {
+                            size: Some((1280, 800)),
+                            dark: Some(true),
+                        };
+                        pages.borrow_mut().set_viewport(&key, laptop);
+                        redraw(cx, false);
+                        pause(500).await;
+                        let looks = "JSON.stringify({ width: innerWidth, dark: matchMedia('(prefers-color-scheme: dark)').matches })";
+                        let _ = pages.borrow_mut().command(&key, "vp1", "eval", Some(looks));
+                        let seen = answer(&mut rx, &pages, &exec, "vp1").await;
+                        println!("browser_webkit: viewport 1280x800, dark: {seen:?}");
+                        let seen = match seen {
+                            Ok(serde_json::Value::String(text)) => serde_json::from_str(&text).unwrap_or_default(),
+                            Ok(value) => value,
+                            Err(_) => serde_json::Value::Null,
+                        };
+                        let width = seen["width"].as_f64().unwrap_or(0.);
+                        check(
+                            "a viewport lays the page out at its own width, scaled into its pane, and dark",
+                            (1279. ..=1281.).contains(&width)
+                                && seen["dark"] == serde_json::json!(true)
+                                && pages.borrow().everyday_props(&key)["viewport"]["scale"].as_f64() < Some(1.),
+                        );
+                        pages.borrow_mut().toggle_viewport(&key);
+                        redraw(cx, false);
 
                         // A download is a load that starts (clearing the failure) and is no failure itself.
                         pages

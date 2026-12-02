@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("../browserNative", () => ({
+vi.mock("../browserNative", async (original) => ({
+  fitViewport: (await original<typeof import("../browserNative")>()).fitViewport,
+  browserViewports: new Map(),
   nativeBrowser: true,
   browserAddressDrafts: new Map(),
   BROWSER_COVERS: '[role="dialog"], [role="menu"], [role="listbox"]',
@@ -332,6 +334,38 @@ it("the desktop page's failed load offers Retry, its own zoom multiplies the app
   }
   await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(q("browser-find")).toBeNull();
+});
+
+it("the desktop page's viewport is drawn at its CSS size, centred and scaled to fit, light or dark, until Done", async () => {
+  const { browserPageZooms } = await import("../browserNative");
+  browserPageZooms.clear();
+  await show("https://a.test/");
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const pick = async (group: string, value: string) => {
+    await act(async () => q(`${group}-${value}`)!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+  };
+  const lastShow = () => vi.mocked(browserCall).mock.calls.filter(([command]) => command === "show").at(-1)?.[1] as { x: number; y: number; width: number; height: number; zoom: number };
+  expect(q("browser-viewport-row")).toBeNull();
+  await act(async () => q("browser-viewport")!.click());
+  expect(q("browser-viewport-row")).not.toBeNull();
+  await pick("browser-viewport-size", "390x844");
+  // The pane is 800 by 600: the phone is scaled to 600/844 and centred; its CSS size stays 390 by 844.
+  const shown = lastShow();
+  const scale = 600 / 844;
+  expect(shown.zoom).toBeCloseTo(scale);
+  expect(shown.width / shown.zoom).toBeCloseTo(390);
+  expect(shown.height / shown.zoom).toBeCloseTo(844);
+  expect(shown.x).toBeCloseTo((800 - 390 * scale) / 2);
+  expect(q("browser-viewport-scale")!.textContent).toBe("Scaled to 71% to fit");
+  await pick("browser-viewport-appearance", "dark");
+  expect(browserCall).toHaveBeenCalledWith("appearance", { id: "test", appearance: "dark" });
+  vi.mocked(browserCall).mockClear();
+  await act(async () => q("browser-viewport-done")!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  expect(lastShow()).toMatchObject({ x: 0, y: 0, width: 800, height: 600, zoom: 1 });
+  expect(browserCall).toHaveBeenCalledWith("appearance", { id: "test", appearance: "system" });
+  expect(q("browser-viewport-row")).toBeNull();
 });
 
 it("a drawer page's downloads join its workspace's shelf, and its zoom goes when it closes", async () => {

@@ -124,6 +124,8 @@ pub trait PageView {
     }
     /// Whether Safari's Web Inspector may attach to the page (Settings > General > Browser, macOS 13.3 and later).
     fn set_inspectable(&mut self, _on: bool) {}
+    /// The page's appearance (`prefers-color-scheme`): dark, light, or None for the system's.
+    fn set_appearance(&mut self, _dark: Option<bool>) {}
     /// Find `query` in the page, the next match or (`backwards`) the one before; answers [`PageEvent::Found`].
     fn find(&mut self, _query: &str, _backwards: bool) {}
     /// The page is called `key` from now on (a popup adopted as a tab).
@@ -599,16 +601,19 @@ impl Browsers {
         let mut changed = false;
         let inspectable = self.prefs.inspectable;
         for (key, page) in self.pages.iter_mut() {
-            // The page's own zoom on top of the window's (`everyday.rs`).
-            let zoom = zoom * page.everyday.zoom();
             let was = page.visible;
             let covered = cover || page.address.open;
-            let frame = page.painted.filter(|f| !f.tiny());
-            match frame {
-                Some(frame) if page.started() && !covered => {
+            // Its pane at the page's own zoom on top of the window's, or its viewport (`everyday.rs`).
+            let painted = page.painted.filter(|f| !f.tiny());
+            match painted.map(|frame| page.everyday.placed(frame, zoom)) {
+                Some((frame, zoom)) if page.started() && !covered => {
+                    let made = page.view.is_none();
                     let view = page.view.get_or_insert_with(|| {
                         self.factory.create(key, &page.meta.url, frame, zoom)
                     });
+                    if let Some(dark) = page.everyday.appearance_due(made) {
+                        view.set_appearance(dark);
+                    }
                     if page.frame != Some(frame) {
                         view.set_frame(frame);
                         page.frame = Some(frame);
@@ -833,6 +838,12 @@ impl Browsers {
                 .is_some_and(|url| navigable(url) && url != "about:blank")
         {
             return Err("bad_request");
+        }
+        // The window sets a viewport itself; the page's script only says where it is.
+        if verb == "viewport" {
+            let viewport =
+                everyday::Viewport::from_value(&call["viewport"]).ok_or("bad_request")?;
+            self.set_viewport(key, viewport);
         }
         if !reads {
             if let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) {
@@ -1174,6 +1185,14 @@ pub mod fake {
         fn set_inspectable(&mut self, on: bool) {
             self.note(format!("inspectable {on}"));
         }
+        fn set_appearance(&mut self, dark: Option<bool>) {
+            let look = match dark {
+                None => "system",
+                Some(true) => "dark",
+                Some(false) => "light",
+            };
+            self.note(format!("appearance {look}"));
+        }
         fn find(&mut self, query: &str, backwards: bool) {
             let way = if backwards { "backwards" } else { "forward" };
             self.note(format!("find {query} {way}"));
@@ -1336,6 +1355,20 @@ mod tests {
                 Err("bad_request")
             );
         }
+        // A viewport the window sets itself, from what it checks again; then the page's script says where it is.
+        let viewport = |viewport: serde_json::Value| serde_json::json!({ "call": { "verb": "act", "action": "viewport", "viewport": viewport } });
+        let tablet =
+            viewport(serde_json::json!({ "width": 820, "height": 1180, "appearance": "dark" }));
+        assert_eq!(b.agent_command(key, "r9", "viewport", &tablet), Ok(()));
+        assert_eq!(
+            b.everyday_props(key)["viewport"]["width"],
+            serde_json::json!(820)
+        );
+        let huge = viewport(serde_json::json!({ "width": 99999, "height": 10 }));
+        assert_eq!(
+            b.agent_command(key, "r10", "viewport", &huge),
+            Err("bad_request")
+        );
         // Only the script this window ships runs: no call, a call for another verb, or no such verb runs nothing.
         for (verb, args) in [
             ("click", serde_json::json!({ "script": "alert(1)" })),
@@ -1359,7 +1392,8 @@ mod tests {
             [
                 page("evaluate r3"),
                 page("evaluate r4"),
-                page("evaluate r5")
+                page("evaluate r5"),
+                page("evaluate r9")
             ]
         );
         // The page took a keyboard the person did not give it: it is given back; one they gave it stays.

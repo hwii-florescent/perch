@@ -14,13 +14,15 @@
 //! open (`find`: Enter for the next match, Shift-Enter for the one before, Escape closes); and the workspace's
 //! downloads (`downloads`), each with Cancel or Show in Finder, its name cut only before its end (its extension always
 //! shows) and a finished one the system will not check marked. `zoom` is the page's own zoom, shown when it is not
-//! 100%, with its reset. Each is a row 32 pixels high, as Perch lays the page under them.
+//! 100%, with its reset. `viewport` (where Perch has it) is a button that opens a row for the page's size (a preset, or
+//! the size an agent set) and its appearance, and says how far the page is scaled down to fit. Each is a row 32 pixels
+//! high, as Perch lays the page under them.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:browser-toolbar` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
 import { useEffect, useRef } from "react";
-import { cn, ghostButton, PageIcon, type BrowserDownload, type BrowserToolbarProps } from "@perch/sdk";
+import { cn, ghostButton, PageIcon, segmentClass, type BrowserDownload, type BrowserToolbarProps } from "@perch/sdk";
 
 // No SDK call at a stock source's top level (docs/MOD-SDK.md, "Stock screen sources"): the class is joined when drawn.
 const BTN_LOOK = "grid h-7 w-7 shrink-0 place-items-center focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-fg max-[700px]:size-11";
@@ -28,6 +30,10 @@ const LINE = { fill: "none", stroke: "currentColor", strokeWidth: "1.3", strokeL
 /** A row under the toolbar's own: 32 pixels, as Perch lays the page under it. */
 const ROW = "flex h-8 shrink-0 items-center gap-2 bg-surface-0 px-[10px] text-[11px] text-subtext-0";
 const TEXT_BTN = "h-6 shrink-0 rounded-ui px-2 text-[11px] text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg disabled:opacity-50";
+
+/** The sizes the viewport row offers, as the core's `VIEWPORTS` (`perch browser viewport phone`). */
+const VIEWPORTS = [["Phone", 390, 844], ["Tablet", 820, 1180], ["Laptop", 1280, 800]] as const;
+const APPEARANCES = [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }] as const;
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
 
@@ -54,7 +60,40 @@ function downloadState(download: BrowserDownload) {
   return download.total > 0 ? `${Math.floor((download.received / download.total) * 100)}%` : size(download.received);
 }
 
-export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal, design, failure, find, zoom, downloads }: BrowserToolbarProps) {
+/** The viewport row: the page's size (a preset, or one an agent set), its appearance, how far it is scaled down. Segments,
+ * not lists: the native window draws this screen under the page, where a list could not open. */
+function ViewportRow({ viewport, textButton }: { viewport: NonNullable<BrowserToolbarProps["viewport"]>; textButton: string }) {
+  const sized = viewport.width && viewport.height ? `${viewport.width}x${viewport.height}` : "fit";
+  const sizes: { value: string; label: string; title: string }[] = [
+    { value: "fit", label: "Fill", title: "The page fills its pane" },
+    ...VIEWPORTS.map(([label, w, h]) => ({ value: `${w}x${h}`, label, title: `${label}, ${w}×${h}` })),
+  ];
+  if (!sizes.some((size) => size.value === sized)) sizes.push({ value: sized, label: sized.replace("x", "×"), title: "The size an agent set" });
+  const set = (next: Partial<Parameters<typeof viewport.onSet>[0]>) => viewport.onSet({ width: viewport.width, height: viewport.height, appearance: viewport.appearance, ...next });
+  const SEGMENT = "h-6 shrink-0 px-2 text-[11px]";
+  return (
+    <div className={ROW} data-testid="browser-viewport-row">
+      <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Page size">
+        {sizes.map((size) => (
+          <button key={size.value} type="button" className={cn(segmentClass({ active: size.value === sized }), SEGMENT)} data-testid={`browser-viewport-size-${size.value}`} title={size.title} aria-pressed={size.value === sized} onClick={() => {
+            const [width, height] = size.value === "fit" ? [null, null] : size.value.split("x").map(Number);
+            set({ width, height });
+          }}>{size.label}</button>
+        ))}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Appearance">
+        {APPEARANCES.map((look) => (
+          <button key={look.value} type="button" className={cn(segmentClass({ active: look.value === viewport.appearance }), SEGMENT)} data-testid={`browser-viewport-appearance-${look.value}`} aria-pressed={look.value === viewport.appearance} onClick={() => set({ appearance: look.value })}>{look.label}</button>
+        ))}
+      </div>
+      {viewport.scale < 1 && <span className="min-w-0 truncate" data-testid="browser-viewport-scale">Scaled to {Math.round(viewport.scale * 100)}% to fit</span>}
+      <span className="flex-1" />
+      <button type="button" className={textButton} data-testid="browser-viewport-done" title="The page fills its pane again, in the system's appearance" onClick={viewport.onToggle}>Done</button>
+    </div>
+  );
+}
+
+export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal, design, failure, find, zoom, downloads, viewport }: BrowserToolbarProps) {
   const { rows, picked } = address;
   const BTN = cn(ghostButton, BTN_LOOK);
   const TEXT = cn(ghostButton, TEXT_BTN);
@@ -138,6 +177,11 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
           {Math.round(zoom.level * 100)}%
         </button>
       )}
+      {viewport && (
+        <button type="button" className={cn(BTN, viewport.open && "bg-surface-1 text-fg")} data-testid="browser-viewport" title={viewport.open ? "Fill the pane again" : "Viewport: this page at a size of its own, light or dark"} aria-label="Viewport" aria-pressed={viewport.open} disabled={!started} onClick={viewport.onToggle}>
+          <svg width="14" height="14" viewBox="0 0 20 20" {...LINE}><rect x="6" y="3" width="8" height="14" rx="1.5" /><path d="M9 14.5h2" /></svg>
+        </button>
+      )}
       {design && (
         <button type="button" className={cn(BTN, design.on && "bg-surface-1 text-fg")} data-testid="browser-design" title={design.on ? "Leave Design mode" : "Design mode: notes on this page's elements"} aria-label="Design mode" aria-pressed={design.on} disabled={!started} onClick={design.onToggle}>
           <svg width="14" height="14" viewBox="0 0 20 20" {...LINE}><path d="M4 16l1-4 8-8 3 3-8 8-4 1zM11 6l3 3" /></svg>
@@ -183,6 +227,7 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
         <button type="button" className={TEXT} data-testid="browser-find-done" onClick={find.onClose}>Done</button>
       </div>
     )}
+    {viewport?.open && <ViewportRow viewport={viewport} textButton={TEXT} />}
     {downloads && shelf.length > 0 && (
       <div className={ROW} role="region" aria-label="Downloads" data-testid="browser-downloads">
         <ul className="flex min-w-0 flex-1 list-none items-center gap-2 overflow-x-auto p-0">

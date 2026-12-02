@@ -7,6 +7,16 @@ beforeEach(() => {
 });
 afterEach(() => { delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
+it("a viewport is centred and scaled down to fit, never up, keeping its CSS size", async () => {
+  const { fitViewport } = await import("./browserNative");
+  expect(fitViewport({ x: 10, y: 20, width: 1000, height: 900 }, 390, 844)).toEqual({ x: 315, y: 48, width: 390, height: 844, zoom: 1 });
+  const fitted = fitViewport({ x: 0, y: 0, width: 300, height: 200 }, 1280, 800);
+  expect(fitted.zoom).toBeCloseTo(300 / 1280);
+  expect(fitted.width / fitted.zoom).toBeCloseTo(1280);
+  expect(fitted.height / fitted.zoom).toBeCloseTo(800);
+  expect(fitted.x).toBe(0);
+});
+
 it("drag passthrough holds nest, release is idempotent, and listeners hear each change", async () => {
   const { acquirePassthrough, onPassthrough, passthroughActive } = await import("./browserNative");
   const heard = vi.fn();

@@ -1082,6 +1082,25 @@ impl PageView for WryPage {
         }
     }
 
+    fn set_appearance(&mut self, dark: Option<bool>) {
+        // SAFETY: main thread, live WKWebView, an NSView; a nil appearance follows the window's (the system's).
+        unsafe {
+            let appearance: *mut AnyObject = match dark {
+                None => std::ptr::null_mut(),
+                Some(dark) => {
+                    let name = if dark {
+                        "NSAppearanceNameDarkAqua"
+                    } else {
+                        "NSAppearanceNameAqua"
+                    };
+                    let name = objc2_foundation::NSString::from_str(name);
+                    msg_send![class!(NSAppearance), appearanceNamed: &*name]
+                }
+            };
+            let _: () = msg_send![self.web(), setAppearance: appearance];
+        }
+    }
+
     fn close(mut self: Box<Self>) {
         self.release_focus();
         super::keys::forget(self.web());

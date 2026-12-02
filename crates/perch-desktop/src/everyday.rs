@@ -1,6 +1,7 @@
 //! Everyday browsing for the tab pages: a failed load and its Retry, Find in page, popups and the downloads shelf, with
 //! the native client's WebKit glue and shelf (`perch-native/src/browser/webkit.rs` and `shelf.rs`, included by path,
-//! macOS only). The page's own zoom is the UI's (`WorkspaceBrowser`), on top of the app's.
+//! macOS only). The page's own zoom is the UI's (`WorkspaceBrowser`), on top of the app's, as is its viewport's size
+//! (laid out and scaled there); its viewport's appearance is [`browser_appearance`].
 //!
 //! A popup (`window.open`, `target=_blank`) is a bounded window of its own, made with the configuration WebKit gives (so
 //! it keeps `window.opener`), with no IPC (`capabilities/main.json` grants the main webview only), and may open one
@@ -548,6 +549,50 @@ pub async fn browser_download(
         let _ = (app, download, action, workspace);
         Ok(())
     }
+}
+
+/// Tab page `id`'s appearance (`prefers-color-scheme`): `light`, `dark`, or `system` (the window's).
+#[tauri::command]
+pub async fn browser_appearance(
+    app: AppHandle,
+    id: String,
+    appearance: String,
+) -> Result<(), String> {
+    let dark = match appearance.as_str() {
+        "system" => None,
+        "light" => Some(false),
+        "dark" => Some(true),
+        _ => return Err("the appearance is light, dark or system".into()),
+    };
+    let Some(view) = app.get_webview(&crate::browser::label(&id)?) else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    view.with_webview(move |platform| {
+        use objc2::runtime::AnyObject;
+        let web = platform.inner().cast::<AnyObject>();
+        // SAFETY: with_webview runs on the main thread with a live WKWebView, an NSView; a nil appearance follows the
+        // window's.
+        unsafe {
+            let look: *mut AnyObject = match dark {
+                None => std::ptr::null_mut(),
+                Some(dark) => {
+                    let name = if dark {
+                        "NSAppearanceNameDarkAqua"
+                    } else {
+                        "NSAppearanceNameAqua"
+                    };
+                    let name = objc2_foundation::NSString::from_str(name);
+                    objc2::msg_send![objc2::class!(NSAppearance), appearanceNamed: &*name]
+                }
+            };
+            let _: () = objc2::msg_send![web, setAppearance: look];
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (view, dark);
+    Ok(())
 }
 
 #[cfg(test)]

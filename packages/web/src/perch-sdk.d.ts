@@ -2936,6 +2936,18 @@ declare module "@perch/sdk" {
     /** The workspace's downloads, newest first: Cancel an active one, Show in Finder a finished one (never opened),
      * Clear the finished ones. */
     downloads?: { items: BrowserDownload[]; onCancel(id: number): void; onReveal(id: number): void; onClear(): void };
+    /** The page's viewport, where Perch has it: its size in CSS pixels (no width: it fills its pane), drawn centred and
+     * scaled down to fit (`scale`, 1 when it fits), and its appearance. `open`: its row shows under the toolbar.
+     * `onToggle` opens the row, or closes it and the page fills its pane in the system's appearance again. */
+    viewport?: {
+      open: boolean;
+      width: number | null;
+      height: number | null;
+      appearance: "light" | "dark" | "system";
+      scale: number;
+      onToggle(): void;
+      onSet(next: { width: number | null; height: number | null; appearance: "light" | "dark" | "system" }): void;
+    };
   }
   /** A download on a browser page's shelf. `total` is -1 while unknown; `quarantined`: the system checks the file the
    * first time it is opened. */

@@ -308,7 +308,8 @@ fn main() {
             browser::browser_shortcuts,
             everyday::browser_status,
             everyday::browser_find,
-            everyday::browser_download
+            everyday::browser_download,
+            everyday::browser_appearance
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]

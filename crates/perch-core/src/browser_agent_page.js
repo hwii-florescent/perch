@@ -608,6 +608,8 @@
         location.assign(url.href);
         return went();
       }
+      // The window sets the size and appearance; nothing happens in the page (its effects are what moved).
+      case "viewport": return reply({ ok: true, synthetic: false, before });
       case "back": history.back(); return went();
       case "forward": history.forward(); return went();
       case "reload": location.reload(); return went();

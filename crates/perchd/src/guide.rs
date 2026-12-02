@@ -207,6 +207,9 @@ pub const BROWSER_COMMANDS: &str = "
                           Scrolls an element into view, or the page (or the element) a way.
   perch browser upload --element <ref> <file> [--page <id>] [--expect-url <url>]
                           Puts a file of your workspace into a file field. Asks the person every time.
+  perch browser viewport <width>x<height>|phone|tablet|laptop|fit [--appearance light|dark|system] [--page <id>]
+                          Draws the page at that size (innerWidth is the width; scaled down to fit
+                          its pane) or filling its pane, and light or dark. Not kept between launches.
   perch browser notes [--json]
                           The notes the person wrote on page elements in Design mode and shared
                           with this Workspace's agents or sent to one: each with what they asked,

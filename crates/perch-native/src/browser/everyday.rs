@@ -15,9 +15,13 @@
 //!   ([`POPUP_DEPTH`]); past that, or for anything but the web, the page goes there itself as before.
 //! - Downloads go to Downloads under a name new there, are never opened, and keep or get the quarantine attribute. The
 //!   shelf shows a workspace's active and recent ones, with Cancel and Show in Finder.
+//! - A viewport draws the page at a size of its own, centred in its pane and scaled down by page zoom when it does not
+//!   fit, so the page's CSS size (`innerWidth`) stays the one chosen; and light or dark through the view's appearance.
+//!   The toolbar's row sets it, as `perch browser viewport` does. Not kept between launches.
 
 pub use super::shelf::{Download, DownloadNews, DownloadState};
-use super::{navigable, Action, Browsers, Page, PageEvent, PageMeta};
+use super::{navigable, Action, Browsers, Frame, Page, PageEvent, PageMeta};
+pub use perch_core::browser_agent::Viewport;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -92,6 +96,28 @@ pub(super) struct PageState {
     /// A popup sent to an address that has shown nothing yet: no tab, and not kept between launches, so one sent
     /// straight to a file (through a redirect too), which closes, never comes back as a tab.
     waiting: bool,
+    /// Its viewport, and whether the toolbar's viewport row is open (it is while one is set).
+    viewport: Viewport,
+    viewport_open: bool,
+    /// How much its size was scaled down to fit its pane when last drawn (1: not at all).
+    scale: Option<f64>,
+    /// The appearance its view was last given (a new view has the system's).
+    shown_dark: Option<Option<bool>>,
+}
+
+/// Where a page of `size` CSS pixels goes in `pane`: centred, scaled down to fit (never up), and the page zoom that keeps
+/// its CSS size `size` at that scale.
+pub fn fit(pane: Frame, (width, height): (u32, u32)) -> (Frame, f64) {
+    let (width, height) = (width as f32, height as f32);
+    let scale = (pane.width / width).min(pane.height / height).min(1.);
+    let (shown_width, shown_height) = (width * scale, height * scale);
+    let frame = Frame {
+        x: pane.x + (pane.width - shown_width) / 2.,
+        y: pane.y + (pane.height - shown_height) / 2.,
+        width: shown_width,
+        height: shown_height,
+    };
+    (frame, scale as f64)
 }
 
 impl PageState {
@@ -102,6 +128,35 @@ impl PageState {
     /// The page's own zoom (1 is 100%), which multiplies the window's.
     pub(super) fn zoom(&self) -> f64 {
         LEVELS[self.zoom.unwrap_or(NORMAL)]
+    }
+
+    /// Where the view goes in its pane `frame`, and at what zoom for the window's `zoom`: the pane at the page's own zoom
+    /// on top; with a viewport's size, that size [`fit`] in the pane, at the zoom that keeps it (neither zoom applies).
+    pub(super) fn placed(&mut self, frame: Frame, zoom: f64) -> (Frame, f64) {
+        match self.viewport.size {
+            None => {
+                self.scale = None;
+                (frame, zoom * self.zoom())
+            }
+            Some(size) => {
+                let (frame, scale) = fit(frame, size);
+                self.scale = Some(scale);
+                (frame, scale)
+            }
+        }
+    }
+
+    /// The appearance to give the view now, when it has not been given it (`made`: the view is new).
+    pub(super) fn appearance_due(&mut self, made: bool) -> Option<Option<bool>> {
+        // A new view follows the system's appearance already.
+        if made {
+            self.shown_dark = Some(None);
+        }
+        let want = self.viewport.dark;
+        (self.shown_dark != Some(want)).then(|| {
+            self.shown_dark = Some(want);
+            want
+        })
     }
 }
 
@@ -194,6 +249,26 @@ impl Browsers {
             if page.everyday.find.take().is_some() {
                 page.focus_pending = true;
             }
+        }
+    }
+
+    /// Give page `key` a viewport (the toolbar's or an agent's); the toolbar's row shows it.
+    pub fn set_viewport(&mut self, key: &str, viewport: Viewport) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.everyday.viewport = viewport;
+            page.everyday.viewport_open = true;
+        }
+    }
+
+    /// The toolbar's viewport button: opens the row, or closes it and the page fills its pane in the system's
+    /// appearance again.
+    pub fn toggle_viewport(&mut self, key: &str) {
+        if let Some(page) = self.pages.get_mut(key) {
+            let state = &mut page.everyday;
+            if state.viewport_open {
+                state.viewport = Viewport::default();
+            }
+            state.viewport_open = !state.viewport_open;
         }
     }
 
@@ -339,6 +414,11 @@ impl Browsers {
             "find": state.and_then(|s| s.find.as_ref()).map(|f| json!({ "query": f.query, "found": f.found, "asked": f.asked })),
             "zoom": state.map_or(1.0, PageState::zoom),
             "downloads": self.downloads(workspace.as_deref()),
+            "viewport": state.filter(|s| s.viewport_open).map(|s| {
+                let mut viewport = s.viewport.to_value();
+                viewport["scale"] = json!(s.scale.unwrap_or(1.));
+                viewport
+            }),
         })
     }
 
@@ -349,6 +429,7 @@ impl Browsers {
         let rows = [
             state.is_some_and(|s| s.failure.is_some()),
             state.is_some_and(|s| s.find.is_some()),
+            state.is_some_and(|s| s.viewport_open),
             !self.downloads(self.workspace_of(key).as_deref()).is_empty(),
         ];
         TOOLBAR + TOOLBAR_ROW * rows.iter().filter(|row| **row).count() as f32
@@ -514,6 +595,78 @@ mod tests {
         b.zoom_page(TAB, Zoom::Reset);
         shown(&mut b, TAB, 1.2);
         assert_eq!(take(&calls), [format!("{TAB} zoom 1.2")]);
+    }
+
+    #[test]
+    fn a_viewport_is_centred_and_scaled_down_keeping_its_css_size_and_sets_the_views_appearance() {
+        // It fits: centred at its own size.
+        let pane = Frame {
+            x: 10.,
+            y: 20.,
+            width: 1000.,
+            height: 900.,
+        };
+        let (frame, scale) = fit(pane, (390, 844));
+        assert_eq!(
+            (frame.x, frame.y, frame.width, frame.height, scale),
+            (315., 48., 390., 844., 1.)
+        );
+        // Too big: scaled down by its tighter side, its CSS size (the frame over the zoom) still the one chosen.
+        let (frame, scale) = fit(F, (1280, 800));
+        assert!((scale - 300. / 1280.).abs() < 1e-6, "{scale}");
+        assert!((frame.width as f64 / scale - 1280.).abs() < 1e-3);
+        assert!((frame.height as f64 / scale - 800.).abs() < 1e-3);
+        assert_eq!((frame.x, frame.width), (0., 300.), "it fills across");
+
+        let (mut b, calls) = browsers();
+        b.ensure(TAB, "https://a.test/");
+        b.zoom_page(TAB, Zoom::In);
+        shown(&mut b, TAB, 1.5);
+        take(&calls);
+        assert_eq!(b.everyday_props(TAB)["viewport"], Value::Null);
+        b.toggle_viewport(TAB);
+        assert_eq!(
+            b.toolbar_height(TAB),
+            TOOLBAR + TOOLBAR_ROW,
+            "its row opens"
+        );
+        let phone = Viewport {
+            size: Some((390, 844)),
+            dark: Some(true),
+        };
+        b.set_viewport(TAB, phone);
+        shown(&mut b, TAB, 1.5);
+        let (frame, scale) = fit(F, (390, 844));
+        let log = take(&calls);
+        for line in [
+            format!(
+                "frame {},{},{},{}",
+                frame.x, frame.y, frame.width, frame.height
+            ),
+            format!("zoom {scale}"),
+            "appearance dark".into(),
+        ] {
+            assert!(log.contains(&format!("{TAB} {line}")), "{line}: {log:?}");
+        }
+        assert_eq!(
+            b.everyday_props(TAB)["viewport"],
+            json!({ "width": 390, "height": 844, "appearance": "dark", "scale": scale })
+        );
+        shown(&mut b, TAB, 1.5);
+        assert!(take(&calls).is_empty(), "unchanged, nothing is said again");
+        // Closing the row: its pane again, at its own zoom on the window's, in the system's appearance.
+        b.toggle_viewport(TAB);
+        shown(&mut b, TAB, 1.5);
+        let log = take(&calls);
+        for line in [
+            "frame 0,0,300,200".into(),
+            format!("zoom {}", 1.5 * 1.1),
+            "appearance system".into(),
+        ] {
+            assert!(log.contains(&format!("{TAB} {line}")), "{line}: {log:?}");
+        }
+        assert_eq!(b.toolbar_height(TAB), TOOLBAR);
+        assert_eq!(b.everyday_props(TAB)["viewport"], Value::Null);
     }
 
     #[test]

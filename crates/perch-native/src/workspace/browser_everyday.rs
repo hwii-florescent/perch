@@ -121,6 +121,14 @@ impl Workspace {
                 };
                 pages.zoom_page(key, step);
             }
+            "browser.viewport" => {
+                let Some(viewport) = args.and_then(crate::browser::everyday::Viewport::from_value)
+                else {
+                    return Some(Err("That is not a viewport.".into()));
+                };
+                pages.set_viewport(key, viewport);
+            }
+            "browser.viewportToggle" => pages.toggle_viewport(key),
             "browser.download.cancel" => pages.cancel_download(id),
             "browser.download.reveal" => pages.reveal_download(id),
             "browser.downloads.clear" => {
