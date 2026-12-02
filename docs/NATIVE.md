@@ -52,7 +52,9 @@ re-renders; their script stays under 4 ms a move with 20 tabs (`tests/tab_order_
   order the sidebar shows (`workspace.order`) is the core's and is changed only by a person's reorder
   (`workspace.order.set`, the whole list from the latest core order).
 - **Closing:** closing a session tab ends the session (as the web's `closeGuard.ts`); a tab only
-  watching another view's session just closes, and stays closed after a relaunch.
+  watching another view's session just closes, and stays closed after a relaunch. Closing a bot's tab
+  asks nothing and ends nothing: the bot runs on, and its row in the sidebar opens the tab again. A tab
+  opened while its bot is stopped is refused (only Start starts a bot) and attaches once the bot runs.
 - **Drawer (Files, Git, Browser):** follows the focused tab. For a local terminal whose current
   directory differs from its workspace's path, Files and Git show that directory through a
   `term:<session>:<b64url dir>` scope (web `terminalScope.ts`; the core verifies it and keeps a
@@ -113,6 +115,9 @@ through [scripts/deploy-relay.sh](../scripts/deploy-relay.sh).
   `perch://` link from here comes back to this window.
 - The chat cannot attach images yet (it says so and points to the CLI view).
 - No closed-tab history or Reopen.
+- Tab does not move between the buttons of a stock screen, so the sidebar's rows, menus and folds take the mouse only.
+- The chat says "Connecting to CLI…" when its terminal could not attach (a stopped bot's, or an agent that did not
+  start). The reason and Retry CLI are in the Terminal view.
 - `perch://open?place=<files|changes|browser|chat|settings>[&session=<id>]` is handled here: `Info.plist` declares the
   scheme, the app queues links from the system, and `Workspace::open_link` (`workspace/links.rs`) shows the place
   (session tab; files = the drawer's Files; changes = the review tab; browser = a blank browser tab; settings). The

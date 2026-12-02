@@ -353,7 +353,7 @@ form) and writes again. A client keeps the state it last merged across a reconne
 what changed while away is merged, and writes again whatever an unanswered write may
 have lost. Session ids only mark places: the strip's sessions are always shown in the
 sidebar's order (the chat order, each sub-session in its lead's stack; web `followSessions`,
-native `Tabs::follow`), and each other tab follows the session it was after, never inside a
+native `Tabs::follow`; a bot's job, which the sidebar lists under its bot, keeps its place here), and each other tab follows the session it was after, never inside a
 stack. A client never removes a session id, the core drops
 ended ones and ones of another workspace (one it cannot look up stays). Mod tabs and
 terminal-scoped tabs stay on their device. A workspace with no row is seeded once from
@@ -879,6 +879,13 @@ the rows for a clone. The actions (next section) stay the core's, with no button
   row whose chevron folds them (the folded ids are a per-device list, `perch.sidebar.foldedSessions`, and a folded
   lead shows the most urgent state among the hidden ones); each sub-session is a filled row as wide as any
   other, its content set in behind an elbow connector drawn from the lead's icon. Every session row's "…" button (hover, focus, or the open row) opens the row menu, where Close is.
+- *Bots in the sidebar.* By project has a Bots group above Projects, drawn only when there are bots: each bot's session
+  by the bot's name, then its jobs with their Project's name, which are then in no Project's list (`navigation.ts`,
+  native `sidebar/navigation.rs`). The native client also keeps the saved bots (`bots.list`, asked on connect and on
+  `bots.changed`), so there every bot has a row, Stopped or Unknown when it does not run, and a menu with Start or Stop.
+  The web and the phone list the bots that have a session. A bot's session is in By status and the Needs you count
+  whatever runs in it; the filter for plain terminals does not apply to it. Bots, Projects and Quickchat fold from their headers into the
+  per-device list that also keeps folded projects (`perch.sidebar.collapsedProjects`; native `.sidebar.json`).
 - *Notes folder.* One per run under the private native directory (`/tmp/perch-native-<uid>/notes/<lead
   session id>/`, 0700), created on first use and removed when the lead is deleted. `perch whoami` and the
   end of `perch guide` give the path; the guide says what it is for. Nothing in it is ever injected into a

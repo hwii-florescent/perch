@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Docs and whole-flow check"
-status: pending
+status: in-progress
 priority: P2
 effort: "0.5-1d"
 dependencies: [4]
@@ -30,6 +30,42 @@ The decisions are recorded as the owner made them, and the whole flow is seen wo
    (`server/bot_engine/tests`), not a live service. Ask the owner before a window takes focus.
 3. Take before and after pictures of the sidebar for the owner.
 4. Stop every process started for the check.
+
+## What was seen
+
+The native window drawn off screen against its own core, daemon, database, settings and home folder, with the stock screens
+and presses on the drawn elements. The first walk used a real Claude Code bot on `claude-haiku-4-5` (the banner said Haiku 4.5)
+with the fake source in place of Slack; the second repeated parts of it with a stand-in agent, after the fixes below and beside
+a build of `607c8f51`, the commit this work started from. Every process and scratch folder is gone.
+
+1. **What waits.** The real bot's reply failed because the source could not take it, another was held, and `perch spawn` left a
+   job to approve. Its row said "Needs you" with "1 job to approve, 1 reply to post, 2 replies not sent"; "1 needs you" opened
+   it; By status listed it under Needs you > Bots. With the bot stopped, the row opened its session: Retry and Dismiss in
+   Terminal and Post in Chat each cleared their part. Approve was off with the reason until the bot ran, then started the job.
+2. **It keeps its session.** Stop in Settings with the tab open, `/exit` in the agent's own terminal, ⌘W on its tab, and Stop in
+   the row's menu each left the row and the same session id. ⌘W said "Closed the tab. This does not stop the bot." Start used that
+   session and the earlier conversation was there. With a job, Stop… asked whether to keep or close it.
+3. **A bot that never ran** had its row, Stopped, and a click opened Settings > Bots at "Edit Triage". "+" opened New bot there.
+4. **A job** was listed once, under its bot, with its Project's name, and not in that Project's list.
+5. **Without bots** the sidebar is the same as before, pixel for pixel.
+6. **Folding.** Bots, Projects and Quickchat folded by mouse and stayed folded in a new window; folded, Bots said "2 Needs you" and
+   Projects kept "1 needs you". **By keyboard it was not met on native:** Tab does not move between the buttons of any stock
+   screen there (`docs/NATIVE.md`). The web's headers are real buttons; its fold after a reload is covered by `bots.test.tsx`.
+7. The parity gate passes for the sidebar (the four accepted failures are older), and the render budget was measured in phase 4.
+
+Flaws the walk found, each fixed with a check:
+
+- A tab opened while its bot was stopped stayed refused after Start, in Chat with no way to retry (`bot_session_window`).
+- A running bot left By status and the count when its agent could not be told from a plain terminal, for example one started
+  through a wrapper, while its row still said Needs you (`navigation.rs`, `bots.test.tsx`).
+- By status repeated the bot's own name before its reason, and broke the heading "Sessions" inside the word (`bots.test.tsx`;
+  the heading was seen in the second walk).
+
+Left as it is, in `docs/NATIVE.md`: the native Chat of a stopped bot says "Connecting to CLI…" without the reason.
+
+Pictures: [waiting, before and after](./pictures/before-after-waiting.png), [without bots, before and
+after](./pictures/before-after-no-bots.png), [a job under its bot](./pictures/after-job.png), [By
+status](./pictures/after-by-status.png), [folded](./pictures/after-folded.png).
 
 ## Verification
 
