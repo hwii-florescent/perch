@@ -178,16 +178,15 @@ impl Workspace {
             };
             let _ = this.update(cx, |ws, cx| {
                 let again = ws.suggestions.asking.remove(&session_id);
+                if again == Some(true) {
+                    ws.ask_suggestions(session_id.clone(), cx);
+                }
                 // The connection went before the answer: asked again once it is back.
                 let Ok(state) = state else {
-                    ws.suggestions.stale = true;
                     return;
                 };
                 if let Some(inbound) = inbound.filter(|state| state["error"].is_null()) {
                     ws.suggestions.inbound.insert(session_id.clone(), inbound);
-                }
-                if again == Some(true) {
-                    ws.ask_suggestions(session_id.clone(), cx);
                 }
                 // Nothing known stays nothing shown; a session that cannot have cards is not asked again.
                 let cards: Vec<Value> = state
