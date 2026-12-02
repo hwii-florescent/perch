@@ -1658,6 +1658,7 @@ impl AgentLifecycleRegistry {
         at_ms: u64,
     ) -> Result<AgentTransition, LifecycleError> {
         let starts_turn = matches!(signal, ProviderSignal::TurnStarted);
+        let output = matches!(signal, ProviderSignal::Output { .. });
         let (state, reason, activity) = match signal {
             ProviderSignal::Started => (AgentState::Working, "provider started".to_string(), true),
             ProviderSignal::TurnStarted => {
@@ -1687,6 +1688,11 @@ impl AgentLifecycleRegistry {
             .agents
             .get_mut(key)
             .ok_or_else(|| LifecycleError::NotFound(key.clone()))?;
+        // The last of a process's output can be read after its exit: it ended all the same.
+        let state = match record.state {
+            AgentState::Exited if output => AgentState::Exited,
+            _ => state,
+        };
         let transition = transition_record(record, state, reason, at_ms, self.history_limit)?;
         if activity && record.last_activity_ms != at_ms {
             record.last_activity_ms = at_ms;
@@ -3153,6 +3159,27 @@ mod tests {
             .unwrap();
         assert!(mobile_lease.generation > lease.generation);
         assert!(registry.get(&key).unwrap().observers.contains("desktop"));
+    }
+
+    #[test]
+    fn output_that_arrives_after_the_exit_does_not_make_the_agent_work_again() {
+        let key = key("workspace-late", "session-late", "agent-late");
+        let registry = AgentLifecycleRegistry::new();
+        registry
+            .register(registration(key.clone(), "claude", true))
+            .unwrap();
+        for signal in [
+            ProviderSignal::Started,
+            ProviderSignal::ProcessExited { code: Some(0) },
+            ProviderSignal::Output { bytes: 11 },
+        ] {
+            registry.signal(&key, signal, 2_000).unwrap();
+        }
+        assert_eq!(registry.get(&key).unwrap().state, AgentState::Exited);
+        registry
+            .signal(&key, ProviderSignal::Started, 2_001)
+            .unwrap();
+        assert_eq!(registry.get(&key).unwrap().state, AgentState::Working);
     }
 
     #[test]
