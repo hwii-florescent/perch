@@ -17,6 +17,12 @@ at send time, so the last grants a window hears is always the table as it stands
 `a_grants_message_taken_before_a_projects_answer_never_reaches_a_window_after_it` fails without the fix (`left: Some([])`).
 The race window is microseconds wide, so it is not likely to be what the owner hit.
 
+The second review found the same ordering problem on a link that falls behind its queue (or starts watching with older
+messages queued): the core sent a fresh snapshot, then the queued older grants after it. `Consents::resync` now drains
+that queue under the same lock as the snapshot, drops queued grants and cards (the snapshot repeats them), and keeps
+cards closing and agents' activity, sent first. `a_resync_drops_grants_still_queued_so_the_snapshot_is_the_last_a_window_hears`
+fails without it.
+
 ## Evidence
 
 A live run against a real core and an offscreen native window, both started from a throwaway signed bundle so the
@@ -57,6 +63,18 @@ the core's `retain_runs` also ended the run's Project answer, the test failed wi
 2. The grants-ordering race above (fixed here), if another consent change landed in the same instant.
 3. The window's connection or consent link to the core dropped and came back. By design, that ends the answer on both
    sides. It leaves no log in the installed app, so it cannot be checked after the fact.
+
+## Review
+
+- Round 1 (pi, `openai-codex/gpt-6.2-sol`): REQUEST_CHANGES. Fixed: the grants-ordering race; the test now builds `perch`,
+  pins zsh for the typed lines, bounds the sign-in read and the window's run, and checks a run after `perch stop`.
+- Round 2: REQUEST_CHANGES. Fixed: the lag resync above; `perch` is built into the test's own profile; `found/`, which
+  holds the window's token, is created owner-only. Not changed: the reviewer asked the test to wait for the core's
+  confirmation in the window. The post-stop run opening without a card shows the core still holds the answer, the new
+  core tests assert the grants list the Project, and the window's confirming of a listed Project is covered by
+  `a_projects_answer_lets_its_runs_use_local_pages_here_until_it_ends`; exposing the private `confirmed` flag only for this
+  test would add API. Deferred (nit, already on main): the shared test harness's core uses the per-user native bridge
+  directory and leaves the lead shell's wrapper files there.
 
 ## Unresolved
 
