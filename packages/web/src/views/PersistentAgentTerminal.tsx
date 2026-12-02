@@ -294,13 +294,17 @@ export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose, h
   // shell): the session is done, so close it like its tab's ×, with no banner,
   // as any terminal emulator closes a tab on `exit`. Hibernation also closes
   // the pty but leaves the agent `sleeping`, never `exited`. A bot's session stays, so a pane this did not take off
-  // the screen (a layout's, a peek's) attaches afresh: it says the bot is stopped, and Retry shows its next run.
+  // the screen (a layout's, a peek's) asks once for the ended process alone, which starts nothing even if the bot is
+  // being deleted: it says that the agent ended, and Retry shows the bot's next run.
   const finished = exitCode !== null && status?.state === "exited";
+  const ended = useRef<AgentView | null>(null);
   useEffect(() => {
-    if (!finished) return;
+    const bot = leadsBot(sessionId);
+    if (!finished || (bot && ended.current === view)) return;
+    ended.current = view;
     onClose?.();
-    if (leadsBot(sessionId)) startOver();
-    // startOver reads only stable ids; the exit is the trigger.
+    if (bot) reattach(status?.runtimeIncarnation ?? "ended");
+    // reattach reads only stable ids; the exit is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished, onClose]);
 

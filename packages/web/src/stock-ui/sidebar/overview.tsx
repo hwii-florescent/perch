@@ -469,7 +469,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
             Quickchat
           </button>
           {chatsCollapsed && chats.length > 0 && <FoldedCount sessions={chats} reachable={reachable} testId="workspace-chats-rollup" />}
-          {chats.length > 0 && (
+          {chats.some((chat) => !isBot(chat)) && (
             <button
               type="button"
               className={PROJECT_ICON}
@@ -480,7 +480,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 setMenu({ x: rect.left, y: rect.bottom + 4, label: "Quickchat actions", items: [
-                  { label: "Close all chats", testId: "workspace-chats-close-all", danger: true, onSelect: () => { for (const chat of chats) runCommand("session.close", { id: chat.id }); } },
+                  { label: "Close all chats", testId: "workspace-chats-close-all", danger: true, onSelect: () => { for (const chat of chats) if (!isBot(chat)) runCommand("session.close", { id: chat.id }); } },
                 ] });
               }}
             >

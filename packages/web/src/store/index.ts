@@ -287,6 +287,8 @@ export interface PerchState {
   workspaceProjectCreate: WorkspaceProjectCreateState | null;
   activeProjectId: string | null;
   activeWorkspaceId: string | null;
+  /** Bots' sessions whose tab was closed here: the strip leaves them out until they are opened again. */
+  putAway: string[];
   fetchWorkspaceSnapshot: (hostId?: string, projectId?: string) => void;
   createWorkspaceProject: (path: string, name?: string, hostId?: string) => string | null;
   clearWorkspaceProjectCreate: () => void;
@@ -914,6 +916,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
   workspaceProjectCreate: null,
   activeProjectId: readStoredId(ACTIVE_PROJECT_ID_STORAGE_KEY),
   activeWorkspaceId: readStoredId(ACTIVE_WORKSPACE_ID_STORAGE_KEY),
+  putAway: [],
   worktrees: {},
   worktreeMenuRequest: null,
   worktreeJobs: [],
@@ -1073,6 +1076,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
   },
 
   switchSession: (sessionId) => {
+    if (get().putAway.includes(sessionId)) set({ putAway: get().putAway.filter((id) => id !== sessionId) });
     if (get().sessionId === sessionId) return;
     const s = get().sessions.find((s) => s.id === sessionId);
     const newHostId = s?.hostId ?? "local";
@@ -1709,12 +1713,12 @@ export const deletingSessionIds = new Set<string>();
  * (its open files and reviews stay tabs, `fileTabs.ts` selects one) and
  * shows its home screen, never another workspace's session. A bot's home is no
  * place to start a session (the core lists its Project to no one): leaving it
- * shows the app's home screen. */
-export function leaveSession(state: PerchState, sessionId: string): void {
+ * shows the app's home screen, unless `hasFiles` is open there. */
+export function leaveSession(state: PerchState, sessionId: string, hasFiles = false): void {
   if (state.sessionId !== sessionId) return;
   const siblings = activeWorkspaceSessions(state).filter((s) => s.id !== sessionId);
   const workspace = effectiveWorkspace(state);
-  const botHome = isBotLead(state.sessions.find((s) => s.id === sessionId)) && !state.workspaceProjects.some((project) => project.id === workspace?.projectId);
+  const botHome = !hasFiles && isBotLead(state.sessions.find((s) => s.id === sessionId)) && !state.workspaceProjects.some((project) => project.id === workspace?.projectId);
   switchAwayFromActiveSession(siblings, state.activeHostId, botHome ? undefined : workspace?.id);
 }
 

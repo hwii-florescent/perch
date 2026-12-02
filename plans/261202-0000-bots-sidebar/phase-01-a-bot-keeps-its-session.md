@@ -46,8 +46,8 @@ deleted session, so the next Start could only begin a new conversation.
 3. Native: for a session with a `bot_name` and no parent, `Finished` and `close` put the tab away and ask nothing;
    `close_untabbed`, which has no tab to put away, is refused with the reason. A close says "This does not stop the bot.",
    which is true of a stopped bot too; an exit says nothing.
-4. Web: closing a bot, or its agent ending, takes it out of its split and off the screen (`dismissBot`): to a neighbouring tab,
-   or from the bot's home to the app's home screen. A terminal of the ended process is never shown for the bot's next run.
+4. Web: closing a bot, or its agent ending, takes it out of its split and the strip (`dismissBot`): to a neighbouring tab, an
+   open file, or from the bot's home to the app's home screen. A terminal of the ended process is never shown for the bot's next run.
    Bulk closes (Close all sessions, a selection of rows, a folder's ×) leave bots out.
 5. Keep what else stops a bot: Kill on its terminal (`bots::stop_from_terminal`), Stop and Delete in Settings. A former
    lead that its bot replaced is an ordinary session, as now.

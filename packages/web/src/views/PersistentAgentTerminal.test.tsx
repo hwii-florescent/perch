@@ -3,12 +3,13 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const agent = vi.hoisted(() => ({ opens: 0, exits: new Set<(message: unknown) => void>() }));
+const agent = vi.hoisted(() => ({ opens: 0, targets: [] as ({ expectedIncarnation?: string } | undefined)[], exits: new Set<(message: unknown) => void>() }));
 vi.mock("../agentTerminals", async (original) => ({
   ...(await original<object>()),
-  openAgentTerminal: vi.fn((sessionId: string, agentId: string, _cols: number, _rows: number, onReady: (id: string, status: unknown, replay: string) => void, _onData: unknown, onStatus: (status: unknown, controlling: boolean, resizing: boolean) => void) => {
+  openAgentTerminal: vi.fn((sessionId: string, agentId: string, _cols: number, _rows: number, onReady: (id: string, status: unknown, replay: string) => void, _onData: unknown, onStatus: (status: unknown, controlling: boolean, resizing: boolean) => void, _size?: unknown, _shared?: boolean, target?: { expectedIncarnation?: string }) => {
+    agent.targets.push(target);
     const terminalId = `t${(agent.opens += 1)}`;
-    const status = (state: string) => ({ key: { sessionId, agentId, workspaceId: "w" }, state, revision: 1, inputOwner: {} });
+    const status = (state: string) => ({ key: { sessionId, agentId, workspaceId: "w" }, state, revision: 1, inputOwner: {}, runtimeIncarnation: "run-1" });
     queueMicrotask(() => onReady(terminalId, status("working"), ""));
     agent.exits.add((message) => onStatus(message, false, false));
     return { ready: Promise.resolve(), release: () => {}, takeControl: async () => {}, takeResize: async () => {}, typed: async () => {} };
@@ -35,6 +36,7 @@ const { PersistentAgentTerminal } = await import("./PersistentAgentTerminal");
 const listeners = new Set<(message: never) => void>();
 beforeEach(() => {
   agent.opens = 0;
+  agent.targets = [];
   agent.exits.clear();
   vi.spyOn(socket, "onMessage").mockImplementation((listener) => { listeners.add(listener as never); return () => { listeners.delete(listener as never); }; });
   usePerchStore.setState({ connected: true, sessions: [{ id: "bot", botName: "Night", cliProviderId: "claude" }, { id: "plain", cliProviderId: "claude" }] as never });
@@ -47,23 +49,24 @@ const exit = async () => {
   const terminalId = `t${agent.opens}`;
   await act(async () => {
     for (const listener of [...listeners]) listener({ type: "terminal.exit", terminalId, code: 0 } as never);
-    for (const status of agent.exits) status({ key: { sessionId: "s", agentId: "claude", workspaceId: "w" }, state: "exited", revision: 2 });
+    for (const status of agent.exits) status({ key: { sessionId: "s", agentId: "claude", workspaceId: "w" }, state: "exited", revision: 2, runtimeIncarnation: "run-1" });
   });
   await settle();
 };
 async function show(sessionId: string, onClose = vi.fn()) {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root.render(<PersistentAgentTerminal sessionId={sessionId} agent="claude" onClose={onClose} />));
+  // A new `onClose` with every render, as `AgentPane` gives it.
+  await act(async () => root.render(<PersistentAgentTerminal sessionId={sessionId} agent="claude" onClose={() => onClose()} />));
   await settle();
   return { onClose, close: () => act(async () => root.unmount()) };
 }
 
-it("a pane a bot's exit leaves on screen attaches afresh, so it can show the bot's next run", async () => {
+it("a pane a bot's exit leaves on screen asks once for the ended process alone, so it starts nothing", async () => {
   const pane = await show("bot");
   expect(agent.opens).toBe(1);
   await exit();
-  expect(pane.onClose).toHaveBeenCalled();
-  expect(agent.opens).toBe(2);
+  expect(pane.onClose).toHaveBeenCalledTimes(1);
+  expect(agent.targets.map((target) => target?.expectedIncarnation)).toEqual([undefined, "run-1"]);
   await pane.close();
 });
 

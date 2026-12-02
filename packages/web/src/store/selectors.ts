@@ -27,6 +27,8 @@ export type ProjectNavState = Pick<
 > & {
   /** Optional so project-only callers keep working; the full store state has both. */
   activeWorkspaceId?: string | null;
+  /** Optional; with it, a bot's closed tab is left out of the strip. */
+  putAway?: string[];
   workspaces?: WorkspaceRecord[];
   /** The cores' chat order (`workspace.order`); absent = each strip keeps its own order. */
   workspaceOrderByHost?: PerchState["workspaceOrderByHost"];
@@ -114,8 +116,9 @@ export function activeWorkspaceSessions(state: ProjectNavState): SessionSummary[
     return state.sessions
       .filter(
         (s) =>
-          s.workspaceId === ws.id ||
-          (!s.workspaceId && (s.hostId ?? "local") === ws.hostId && s.cwd === ws.path),
+          !state.putAway?.includes(s.id) &&
+          (s.workspaceId === ws.id ||
+            (!s.workspaceId && (s.hostId ?? "local") === ws.hostId && s.cwd === ws.path)),
       )
       .sort((a, b) => a.createdAt - b.createdAt);
   }

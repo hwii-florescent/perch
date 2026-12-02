@@ -8,7 +8,8 @@
 import { create } from "zustand";
 import type { SessionSummary } from "@perch/shared";
 import { useSplitSets } from "./splitSets";
-import { isBotLead, leaveSession, usePerchStore } from "./store";
+import { useFileTabs } from "./fileTabs";
+import { deletingSessionIds, effectiveWorkspace, isBotLead, leaveSession, usePerchStore } from "./store";
 import { isWatchingAgent, stopAgent } from "./agentTerminals";
 import { forgetSessionTerminals } from "./terminalKeeper";
 
@@ -45,10 +46,15 @@ export function dismissSessionView(sessionId: string): void {
   if (usePerchStore.getState().sessionId === sessionId) usePerchStore.getState().showWorkspaceHome();
 }
 
-/** Take a bot's session off the screen: the bot keeps it (its Stop ends the agent), and its row shows it again. */
+/** Close a bot's tab: the bot keeps its session (its Stop ends the agent), and its row opens the tab again. What else
+ * is open in its workspace stays on screen, as when a session is deleted. */
 export function dismissBot(sessionId: string): void {
   useSplitSets.getState().unsplit(sessionId);
-  leaveSession(usePerchStore.getState(), sessionId);
+  const state = usePerchStore.getState();
+  if (!state.putAway.includes(sessionId)) usePerchStore.setState({ putAway: [...state.putAway, sessionId] });
+  const workspaceId = effectiveWorkspace(state)?.id;
+  deletingSessionIds.add(sessionId);
+  try { leaveSession(usePerchStore.getState(), sessionId, useFileTabs.getState().tabs.some((tab) => tab.workspaceId === workspaceId)); } finally { deletingSessionIds.delete(sessionId); }
 }
 
 /** Owners close for everyone; a watcher can only dismiss its own view. A bot's close asks nothing (`dismissBot`). */
