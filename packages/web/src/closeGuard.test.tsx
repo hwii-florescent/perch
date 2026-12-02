@@ -30,6 +30,25 @@ it("a lead with sub-sessions asks even with the warning off, and a plain termina
   useCloseGuard.setState({ pending: null });
 });
 
+it("a bot's session is never deleted by a close: the view goes, with no question", () => {
+  const deleted: unknown[][] = [];
+  const bot = { ...(session("bot") as object), botName: "Night", cliProviderId: "claude" };
+  usePerchStore.setState({
+    sessions: [bot, { ...bot, id: "job", parentSessionId: "bot" }, session("plain")],
+    sessionId: "bot",
+    settings: { warnCloseAgent: true } as never,
+    deleteSession: (...args: unknown[]) => { deleted.push(args); },
+  } as never);
+  requestCloseSession("bot");
+  expect(deleted).toEqual([]);
+  expect(useCloseGuard.getState().pending).toBeNull();
+  expect(usePerchStore.getState().sessionId).toBeNull();
+  // One of its jobs is an ordinary agent session.
+  requestCloseSession("job");
+  expect(useCloseGuard.getState().pending?.id).toBe("job");
+  useCloseGuard.setState({ pending: null });
+});
+
 it("the guard keeps the sub-sessions by default and closes them on its own button", () => {
   const host = document.createElement("div");
   document.body.append(host);

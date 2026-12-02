@@ -1,5 +1,6 @@
 import { useEffect, useId } from "react";
-import { usePerchStore } from "../store";
+import { dismissSessionView } from "../closeGuard";
+import { isBotLead, usePerchStore } from "../store";
 import { useChatMode } from "../chatMode";
 import { StockView } from "../components/mod-root";
 // The phone keeps its own screens until they follow `perch mod use`: the stock chat source, compiled in.
@@ -68,7 +69,8 @@ export function AgentPane({ sessionId: sessionIdProp, phone = false }: { session
           sessionId={sessionId}
           agent={cliAgent}
           cliError={cliError}
-          onClose={() => deleteSession(sessionId)}
+          // Its process ended: the session goes with it, but a bot's stays for its next Start.
+          onClose={() => (isBotLead(session) ? dismissSessionView(sessionId) : deleteSession(sessionId))}
         />
       )}
     </div>

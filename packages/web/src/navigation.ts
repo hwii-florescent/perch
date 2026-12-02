@@ -17,7 +17,7 @@ import { memoryAvailable } from "./memory";
 import { isNestedIn, nestUnderLeads, orderBy, orderProjects } from "./sidebarOrder";
 import { sessionDotState, type AgentDotState } from "./statusDot";
 import { groupByStatus, holdFinished, listedInSidebar, sectionOf, STATUS_LABELS, STATUS_SECTIONS, topSection } from "./statusView";
-import { canReorderHost, effectiveActiveProject, projectsForHost, usePerchStore, type WorkspaceProject, type WorkspaceRecord } from "./store";
+import { canReorderHost, effectiveActiveProject, isBotLead, projectsForHost, usePerchStore, type WorkspaceProject, type WorkspaceRecord } from "./store";
 import { useTabOrderVersion } from "./tabOrder";
 import { isQuickchatProject, orderedNests, sessionsForWorkspace, workspacesForProject } from "./workspaceNav";
 import { chatsInStripOrder, workspaceTabs } from "./workspaceTabs";
@@ -209,7 +209,6 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
 
   // The Bots group: one row per bot, its lead, by the bot's name, whatever the terminal filter says. Their homes are in
   // the Bots Project, which the core lists to no one (DECISIONS 2026-11-26).
-  const isBotLead = (session: SessionSummary) => !!session.botName && !session.parentSessionId;
   const bots = allSessions
     .filter((session) => (session.hostId ?? "local") === hostId && isBotLead(session))
     .sort((a, b) => a.botName!.localeCompare(b.botName!))

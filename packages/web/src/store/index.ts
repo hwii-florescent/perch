@@ -32,6 +32,7 @@ export {
   activeWorkspaceSessions,
   effectiveActiveProject,
   effectiveWorkspace,
+  isBotLead,
   omitKey,
   projectsForHost,
   sessionIdsForProject,

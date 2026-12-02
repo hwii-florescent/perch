@@ -499,6 +499,7 @@ cargo test -p perch-native --test files_drawer_core # the same drawer against a 
 cargo test -p perch-native --test terminal_session  # a real core as a child process
 cargo test -p perch-native --test consent_signature  # only this build of the signed app answers consent cards: the test makes a throwaway signing identity in a keychain of its own (never on the search list, deleted after), copies itself into an app bundle signed with it and runs a real core from it; over the consent socket the bundle's executable is a viewer and its Stop is answered, while this test's own executable, the same program in a second bundle signed the same way, a connection that never watched, and the WebSocket are not; the window's side takes only that core as the listener (not another pid, an executable outside the bundle, or a socket the test planted); an ad hoc binary swapped into the bundle with CodeResources removed is refused before and after a core restart (no window is created)
 cargo test -p perch-native --release --bin perch-native test_mode  # a release build without the test-mode feature ignores every test-mode variable, as the shipped app does
+cargo test -p perch-native --test bot_session_window # a bot keeps its session through Stop, its agent's exit and a closed tab
 cargo test -p perch-native --test workspace_session # two shells in a split against a real core, and the settings round trip
 ```
 
@@ -607,6 +608,9 @@ three failures for the same reason.
   the tab ends the session and the other pane refits to the whole area. It also changes the terminal settings
   through the core's settings route and checks the follower learns them and the core saved them. The window is
   2000 px wide so each half is a normal terminal.
+- `bot_session_window` runs the same way with a saved bot whose agent is a stand-in script named `claude` first on
+  `PATH`, so no turn is paid: Stop with the bot's tab open, the agent's own exit and closing the tab each keep the
+  bot's session, and Start resumes the same conversation in it.
 - A plain shell never ends an agent turn, so `unseen` (Done) and the core clearing it on viewing cannot be
   produced against the real core without a paid turn. `terminal_session` checks that viewing a session is
   accepted and the follower keeps following; the Done hold, alerts and needs-you order are unit tests of the

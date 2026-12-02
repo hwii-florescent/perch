@@ -412,8 +412,9 @@ A bot's job runs only in a Git Project, in a checkout Perch makes (`server/bots.
 `perch projects`, jobs, cards, Save and `bots.state` `jobProjects`). Perch never writes Claude's config: Claude's
 folder-trust question in a new home or checkout is the person's to answer (DECISIONS 2026-11-26, amended 2026-11-29).
 Perch takes out the bot's own Source tokens it knows of (soul, memory and imported files); any other secret in them
-is not detected. Closing a lead stops its bot, and a lead whose helper is alive is neither closed nor started
-again.
+is not detected. A bot's session goes only with its bot: `session.delete` of a lead is refused, so closing its tab
+or its agent's own exit closes the tab, and Start takes up the same session. A lead whose helper is alive is neither
+deleted nor started again.
 
 Storage (`storage.rs`, `server/storage.rs`, `stock:storage`; capability `storage.v1`) owns finding and deleting
 rebuildable leftovers. The core scans by fixed rules (no client-given paths) on one volume, never inside a found

@@ -474,6 +474,59 @@ fn close_untabbed(rig: &mut Rig) {
     println!("close untabbed: ok");
 }
 
+/// A bot's session goes only with its bot: closing its tab puts the tab away with no question and asks the core for
+/// nothing, and no other way of closing it does either.
+fn close_bot(rig: &mut Rig) {
+    let mut more = state();
+    more.apply(&message(
+        json!({"type": "session.updated", "session": {"id": "night",
+        "title": "night", "cwd": "/work", "createdAt": 9, "status": "idle", "hostId": "local",
+        "projectId": "p", "cliProviderId": "claude", "botName": "Night"}}),
+    ));
+    let listed = more.model();
+    rig.ws(|ws, _, cx| {
+        ws.sidebar()
+            .update(cx, |s, cx| s.apply(Update::Model(listed), cx))
+    });
+    rig.open("night");
+    assert_eq!(rig.active().as_deref(), Some("night"));
+    rig.asked();
+    rig.ws(|ws, window, cx| ws.run_command("tabs.close", None, window, cx))
+        .unwrap();
+    rig.draw();
+    assert!(
+        !rig.ws(|ws, _, _| ws.tabs().contains("night")),
+        "the tab is gone"
+    );
+    assert!(
+        rig.ws(|ws, _, _| ws.screens_open()).is_empty(),
+        "nothing is asked"
+    );
+    for command in ["session.request_close", "session.close"] {
+        let refused = rig.ws(|ws, window, cx| {
+            ws.run_command(command, Some(&json!({"id": "night"})), window, cx)
+        });
+        assert!(
+            refused.unwrap_err().contains("stays with its bot"),
+            "{command}"
+        );
+    }
+    let asked = rig.asked();
+    assert!(
+        !asked
+            .iter()
+            .any(|command| matches!(command, Command::DeleteSession { .. })),
+        "{asked:?}"
+    );
+    let model = state().model();
+    rig.ws(|ws, _, cx| {
+        ws.sidebar()
+            .update(cx, |s, cx| s.apply(Update::Model(model), cx))
+    });
+    rig.draw();
+    println!("close bot: ok");
+}
+
 /// Closing a lead asks what becomes of its sub-sessions even with no agent warning to give (both
 /// are terminals here): the default keeps them, the other button stops them with it.
 fn close_lead(rig: &mut Rig) {
@@ -1047,6 +1100,7 @@ fn main() {
     add_project(&mut rig);
     held_keyboard(&mut rig);
     close_untabbed(&mut rig);
+    close_bot(&mut rig);
     close_lead(&mut rig);
     new_project_running(&mut rig);
     empty_workspace(&mut rig);

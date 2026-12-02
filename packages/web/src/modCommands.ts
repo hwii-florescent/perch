@@ -15,7 +15,7 @@ import { fileTabKey, useFileTabs } from "./fileTabs";
 import { PROJECT_HOME } from "./projectHome";
 import { isPinned, setPinned, setTerminalOrder } from "./pinnedTerminals";
 import { askAndRun, askRun, confirmRun, runConfirmed, type RunProgram } from "./runs";
-import { usePerchStore } from "./store";
+import { isBotLead, usePerchStore } from "./store";
 import { socket } from "./ws";
 import { orderProjects, writeScope } from "./sidebarOrder";
 import { requestCloseSession } from "./closeGuard";
@@ -258,7 +258,12 @@ const stepProject = (step: number) => () => {
 
 export const TYPED_COMMANDS: Record<string, { description: string; args: string; run: (args: unknown) => void }> = {
   "session.open": { description: "Go to a session", args: "{id}", run: (args) => usePerchStore.getState().switchSession(needsId(args)) },
-  "session.close": { description: "Delete a session", args: "{id}", run: (args) => usePerchStore.getState().deleteSession(needsId(args)) },
+  "session.close": { description: "Delete a session (a bot's stays with its bot)", args: "{id}", run: (args) => {
+    const id = needsId(args);
+    const state = usePerchStore.getState();
+    if (isBotLead(state.sessions.find((session) => session.id === id))) throw new Error("A bot's session stays with its bot. Stop the bot in Settings > Bots.");
+    state.deleteSession(id);
+  } },
   "project.focus": { description: "Focus a project", args: "{id}", run: (args) => usePerchStore.getState().focusWorkspaceProject(needsId(args)) },
   "layout.toggle": { description: "Hide or show a node of the shown layout", args: "{id, hidden?}", run: toggleNode },
   "layout.float": { description: "Move a floating node to an edge and place along it (no edge puts it back)", args: "{id, edge?, align?}", run: placeFloat },

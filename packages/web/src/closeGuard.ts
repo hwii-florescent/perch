@@ -7,7 +7,7 @@
  */
 import { create } from "zustand";
 import type { SessionSummary } from "@perch/shared";
-import { usePerchStore } from "./store";
+import { isBotLead, usePerchStore } from "./store";
 import { isWatchingAgent, stopAgent } from "./agentTerminals";
 import { forgetSessionTerminals } from "./terminalKeeper";
 
@@ -44,11 +44,12 @@ export function dismissSessionView(sessionId: string): void {
   if (usePerchStore.getState().sessionId === sessionId) usePerchStore.getState().showWorkspaceHome();
 }
 
-/** Owners close for everyone; a watcher can only dismiss its own view. */
+/** Owners close for everyone; a watcher can only dismiss its own view. A bot's session goes only with its bot, which
+ * its Stop ends: closing it dismisses the view too, and asks nothing. */
 export function requestCloseSession(sessionId: string): void {
   const state = usePerchStore.getState();
   const session = state.sessions.find((candidate) => candidate.id === sessionId);
-  if (isWatchingAgent(sessionId)) { dismissSessionView(sessionId); return; }
+  if (isBotLead(session) || isWatchingAgent(sessionId)) { dismissSessionView(sessionId); return; }
   // A lead with sub-sessions always asks what becomes of them, even with the warning off.
   if (session && (subSessionsOf(sessionId) > 0 || (isAgentSession(session) && warnOnCloseAgent()))) useCloseGuard.setState({ pending: session, stopping: false });
   else state.deleteSession(sessionId);

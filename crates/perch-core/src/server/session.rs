@@ -859,6 +859,10 @@ pub(super) fn handle_commands_list(state: &Arc<ConnState>, raw_text: &str, sessi
     });
 }
 
+/// Why a bot's session is not deleted (`session.delete`).
+pub(super) const BOT_SESSION_STAYS: &str =
+    "This is a bot's session, which stays with its bot. Stop or delete the bot in Settings > Bots.";
+
 pub(super) fn handle_session_delete(
     state: &Arc<ConnState>,
     raw_text: &str,
@@ -868,6 +872,18 @@ pub(super) fn handle_session_delete(
     // Route remote sessions through the hub.
     if let Some(host_id) = state.app.hub.route_for_session(&session_id) {
         forward_or_fail(&state.app.hub, &state.out_tx, &host_id, raw_text);
+        return;
+    }
+
+    // A bot's session goes only with its bot: neither a closed tab nor its agent's own exit ends it, whichever client
+    // asks, so Start can take up the same conversation. A lookup that fails is not "leads no bot".
+    let leads = match state.app.db.bot_for_lead(&session_id) {
+        Ok(None) => None,
+        Ok(Some(_)) => Some(BOT_SESSION_STAYS.to_string()),
+        Err(error) => Some(format!("session.delete failed: {error}; session retained")),
+    };
+    if let Some(why) = leads {
+        fail(&state.out_tx, None, "session_delete_failed", why, true);
         return;
     }
 

@@ -34,12 +34,15 @@ export type ProjectNavState = Pick<
   workspaceProjects?: PerchState["workspaceProjects"];
 };
 
+/** Whether `session` is a bot's own (its lead), not one of its jobs: it goes only with its bot, and no close ends it. */
+export const isBotLead = (session: SessionSummary | undefined): boolean => !!session?.botName && !session.parentSessionId;
+
 /** Projects belonging to `hostId`, newest-first. A Quickchat is no project, nor a bot's home (its Project is listed to no one). */
 export function projectsForHost(state: ProjectNavState, hostId: string): ProjectGroup[] {
   const map = new Map<string, ProjectGroup>();
   const quickchats = new Set(state.workspaceProjects?.filter((project) => project.quickchat).map((project) => project.id));
   const listed = state.workspaceProjects && new Set(state.workspaceProjects.map((project) => project.id));
-  const inHome = (s: SessionSummary) => !!listed && !!s.botName && !s.parentSessionId && !listed.has(s.projectId ?? "");
+  const inHome = (s: SessionSummary) => !!listed && isBotLead(s) && !listed.has(s.projectId ?? "");
   for (const s of state.sessions) {
     if ((s.hostId ?? "local") !== hostId || quickchats.has(s.projectId ?? "") || inHome(s)) continue;
     const cwd = s.cwd ?? "(unknown)";
