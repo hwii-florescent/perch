@@ -755,18 +755,36 @@ impl Consents {
 
     /// For a viewer that starts showing cards: every waiting card, then the grants.
     pub fn current(&self, viewer: &str) -> Vec<ServerMessage> {
+        snapshot(&self.0.lock().unwrap(), viewer)
+    }
+
+    /// A viewer's resync (it starts watching, or fell behind its queue `events`): what is still queued for it, then the
+    /// cards and grants as they stand, both taken under the table's lock, which `publish` holds while it sends. Queued
+    /// grants and cards are dropped: built before this snapshot, a grants message would reach the window after it and
+    /// end a Project's answer the snapshot lists, and the snapshot repeats every open card. Cards closing and agents'
+    /// activity are kept, in order, to be sent first.
+    pub fn resync(
+        &self,
+        viewer: &str,
+        events: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<ServerMessage>>,
+    ) -> (Vec<std::sync::Arc<ServerMessage>>, Vec<ServerMessage>) {
+        use tokio::sync::broadcast::error::TryRecvError;
         let inner = self.0.lock().unwrap();
-        let mut cards: Vec<(&String, &Waiting)> = inner
-            .cards
-            .iter()
-            .filter(|(_, waiting)| shown_in(waiting, viewer))
-            .collect();
-        cards.sort_by_key(|(_, waiting)| waiting.expires_at);
-        cards
-            .into_iter()
-            .map(|(id, waiting)| request_message(id, waiting))
-            .chain(std::iter::once(grants_message(&inner)))
-            .collect()
+        let mut queued = Vec::new();
+        loop {
+            match events.try_recv() {
+                Ok(message)
+                    if matches!(
+                        *message,
+                        ServerMessage::AgentConsentGrants { .. }
+                            | ServerMessage::AgentConsentRequest { .. }
+                    ) => {}
+                Ok(message) => queued.push(message),
+                Err(TryRecvError::Lagged(_)) => {}
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
+        }
+        (queued, snapshot(&inner, viewer))
     }
 
     /// Whether viewer `viewer` is shown `message`: a card only by the window it is for (or every viewer).
@@ -864,6 +882,21 @@ fn closed(request_id: &str, outcome: Outcome) -> ServerMessage {
         request_id: request_id.to_string(),
         outcome: outcome.name().to_string(),
     }
+}
+
+/// Every card `viewer` is shown, soonest to expire first, then the grants.
+fn snapshot(inner: &Inner, viewer: &str) -> Vec<ServerMessage> {
+    let mut cards: Vec<(&String, &Waiting)> = inner
+        .cards
+        .iter()
+        .filter(|(_, waiting)| shown_in(waiting, viewer))
+        .collect();
+    cards.sort_by_key(|(_, waiting)| waiting.expires_at);
+    cards
+        .into_iter()
+        .map(|(id, waiting)| request_message(id, waiting))
+        .chain(std::iter::once(grants_message(inner)))
+        .collect()
 }
 
 fn shown_in(waiting: &Waiting, viewer: &str) -> bool {
@@ -1576,6 +1609,29 @@ mod tests {
             last,
             Some(vec![demo("p1").unwrap()]),
             "the last grants a window hears still list the answer"
+        );
+    }
+
+    #[test]
+    fn a_resync_drops_grants_still_queued_so_the_snapshot_is_the_last_a_window_hears() {
+        let table = Consents::default();
+        let (events, mut heard) = tokio::sync::broadcast::channel(16);
+        // A grants message without p1 waits in the viewer's queue when the person answers for p1.
+        let stale = grants_message(&table.0.lock().unwrap());
+        table.publish(&events, vec![stale]);
+        let run = identity("s1", "i1");
+        table.enter(&run, demo("p1"), 2);
+        let asked = table.ask(&run, Class::Act, local_card(), None, 2);
+        table.allow_project(&asked.request_id, "A", 3);
+        let (queued, now) = table.resync("A", &mut heard);
+        let lists_p1 = |m: &ServerMessage| matches!(m, ServerMessage::AgentConsentGrants { projects, .. } if projects == &vec![demo("p1").unwrap()]);
+        assert!(queued
+            .iter()
+            .all(|m| !matches!(**m, ServerMessage::AgentConsentGrants { .. })));
+        assert!(now.last().is_some_and(lists_p1), "{now:?}");
+        assert!(
+            heard.try_recv().is_err(),
+            "nothing older is left to follow it"
         );
     }
 

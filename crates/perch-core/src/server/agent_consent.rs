@@ -234,7 +234,8 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                             watching = true;
                             app.consent.viewers.fetch_add(1, Ordering::SeqCst);
                         }
-                        app.consent.table.current(&viewer)
+                        // Older messages still queued were not shown to this link; the snapshot is all it needs.
+                        app.consent.table.resync(&viewer, &mut events).1
                     }
                     Ok(ClientMessage::BrowserPages { pages, capabilities }) if watching => {
                         super::browser_agent::link_pages(&app, &viewer, &out, pages, capabilities);
@@ -269,13 +270,18 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                     wire(&message, projects).into_iter().collect()
                 }
                 // Behind: everything as it stands now.
-                Err(RecvError::Lagged(_)) if watching => app
-                    .consent
-                    .table
-                    .current(&viewer)
-                    .iter()
-                    .filter_map(|message| wire(message, projects))
-                    .collect(),
+                Err(RecvError::Lagged(_)) if watching => {
+                    let (queued, now) = app.consent.table.resync(&viewer, &mut events);
+                    queued
+                        .iter()
+                        .filter(|message| {
+                            is_consent(message) && app.consent.table.shown_to(message, &viewer)
+                                || matches!(***message, ServerMessage::BrowserActivity { .. })
+                        })
+                        .filter_map(|message| wire(message, projects))
+                        .chain(now.iter().filter_map(|message| wire(message, projects)))
+                        .collect()
+                }
                 Err(RecvError::Closed) => break,
                 _ => Vec::new(),
             },
