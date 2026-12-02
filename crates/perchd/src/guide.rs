@@ -531,9 +531,10 @@ Showing results
   the page: inline <script> and <style>, pictures as data: URLs, and Perch's own libraries as
   <script src=\"perch:chart.js\"></script> (Chart.js), perch:mermaid.js (Mermaid, without
   mindmap or architecture diagrams and without math in labels) or perch:katex.js (KaTeX, its
-  styles included). Any other script or stylesheet address is refused. Follow the person's theme with var(--background, #fff), var(--foreground, #222),
-  --surface, --border, --muted, --accent and --font-sans, each with a fallback. Fill the width
-  and size to the content (no 100vh). Links open in the person's browser when pressed; forms,
+  styles included). Any other script or stylesheet address is refused. Follow the person's
+  theme with var(--background, #fff), var(--foreground, #222), --surface, --border, --muted,
+  --accent and --font-sans, each with a fallback. Fill the width and size to the content (no
+  100vh). Links open in the person's browser when pressed; forms,
   popups and leaving the page do nothing.
 ";
 

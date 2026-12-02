@@ -104,6 +104,36 @@ impl Workspace {
         if !self.visual_opened(id) {
             return Some(self.kept_visual_card(id, focused, cx));
         }
+        // WebKit could not make its view (or, off macOS, there is none): the pane says so rather than stay blank.
+        let failed = self
+            .browsing
+            .visuals
+            .borrow()
+            .as_ref()
+            .is_none_or(|visuals| visuals.failed(id));
+        if failed {
+            let tokens = self.tokens(cx);
+            let target = id.to_string();
+            return Some(
+                div()
+                    .id(format!("pane-{id}"))
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(tokens.pane_frame(focused))
+                    .text_xs()
+                    .text_color(tokens.subtext)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),
+                    )
+                    .child("This page could not be shown.")
+                    .into_any_element(),
+            );
+        }
         let (visuals, key, target) = (
             self.browsing.visuals.clone(),
             id.to_string(),

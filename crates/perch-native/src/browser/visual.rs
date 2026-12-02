@@ -202,6 +202,22 @@ pub trait VisualView {
     fn set_visible(&mut self, visible: bool);
     /// The colour scheme its page's `prefers-color-scheme` follows.
     fn set_light(&mut self, light: bool);
+    /// Whether WebKit made it: a view that could not be made is not live, and its pane says so.
+    fn made(&self) -> bool {
+        true
+    }
+}
+
+/// A view that could not be made (the reason went to stderr).
+pub struct Gone;
+
+impl VisualView for Gone {
+    fn set_frame(&mut self, _: Frame) {}
+    fn set_visible(&mut self, _: bool) {}
+    fn set_light(&mut self, _: bool) {}
+    fn made(&self) -> bool {
+        false
+    }
 }
 
 /// Makes views: the window's real WebKit views (`view_for`, macOS), or a test's.
@@ -303,7 +319,12 @@ impl Visuals {
 
     /// How many views are alive.
     pub fn live_views(&self) -> usize {
-        self.views.len()
+        self.views.values().filter(|view| view.made()).count()
+    }
+
+    /// Whether tab `key`'s view could not be made. Closing the tab forgets it, so opening the page again tries again.
+    pub fn failed(&self, key: &str) -> bool {
+        self.views.get(key).is_some_and(|view| !view.made())
     }
 
     /// Where the views are on screen, as of the last frame.
@@ -462,13 +483,13 @@ mod view {
                         eprintln!(
                             "perch-native: WebKit would not turn WebRTC or connection hints off, so the page is not shown"
                         );
-                        return Box::new(Gone);
+                        return Box::new(super::Gone);
                     }
                     // SAFETY: as above.
                     unsafe { set_scheme(raw, light) };
                     if let Err(error) = view.load_url(&own) {
                         eprintln!("perch-native: a page could not be loaded: {error}");
-                        return Box::new(Gone);
+                        return Box::new(super::Gone);
                     }
                     let page = Page { view };
                     // wry gives a new view the keyboard even when told not to.
@@ -477,7 +498,7 @@ mod view {
                 }
                 Err(error) => {
                     eprintln!("perch-native: a page could not be shown: {error}");
-                    Box::new(Gone)
+                    Box::new(super::Gone)
                 }
             }
         }
@@ -616,15 +637,6 @@ mod view {
             unsafe { set_scheme(Retained::as_ptr(&web) as *mut AnyObject, light) };
         }
     }
-
-    /// A view that could not be made.
-    struct Gone;
-
-    impl VisualView for Gone {
-        fn set_frame(&mut self, _: Frame) {}
-        fn set_visible(&mut self, _: bool) {}
-        fn set_light(&mut self, _: bool) {}
-    }
 }
 
 #[cfg(test)]
@@ -688,6 +700,25 @@ mod tests {
             assert!(!is_visual_tab(other), "{other:?}");
         }
         assert_eq!(address("a/b"), "perch-visual://page/612f62");
+    }
+
+    #[test]
+    fn a_view_webkit_could_not_make_is_not_live_and_is_tried_again_once_closed() {
+        struct Fails;
+        impl VisualFactory for Fails {
+            fn create(&mut self, _: &str, _: &str, _: Frame, _: bool) -> Box<dyn VisualView> {
+                Box::new(Gone)
+            }
+        }
+        let mut visuals = Visuals::new(Box::new(Fails));
+        let tab = tab_id("w1", "v1");
+        visuals.begin_frame();
+        visuals.painted(&tab, AT);
+        visuals.end_frame(false);
+        assert_eq!(visuals.live_views(), 0, "no WebKit view is alive");
+        assert!(visuals.failed(&tab), "its pane says it could not be shown");
+        visuals.close(&tab);
+        assert!(!visuals.failed(&tab), "opened again, it is tried again");
     }
 
     #[test]

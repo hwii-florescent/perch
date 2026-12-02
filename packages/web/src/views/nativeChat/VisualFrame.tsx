@@ -15,7 +15,8 @@ import { markVisualOpened, useOpenedVisuals, useVisualSheet, type OpenVisual } f
  *   (`visual/<id>`: a frame policy matches paths, not queries, so `visual?id=` would admit every page), whose
  *   header policy (`visuals::HTML_CSP`) leaves it no network. Through the relay it is a `blob:` copy of what the
  *   core answers a page's frame (`&page`: only a page), framed only if it starts as the core serves a page
- *   ([PAGE_START]: the core's own `<meta>` policy first, which holds instead of the header).
+ *   ([PAGE_START]: the core's own `<meta>` policy first, which holds instead of the header). The frame starts empty and
+ *   the app itself takes it to the copy: Chromium gives a copy the framing document loads that document's policy.
  * - Around it, a document of Perch's with no script at all, whose frame policy lets the page's frame hold only its own
  *   address: a page that sets `location` or follows a link is refused before any request leaves (a sandbox cannot
  *   stop a frame navigating itself). A frame that loads again anyway is retired, as Orca retires one that reloads.
@@ -37,11 +38,13 @@ const attribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&
 export function frameDocument(src: string, title: string, scheme: "light" | "dark"): string {
   const address = new URL(src, window.location.href);
   // Only the page's own address (its path, exactly: a query or fragment of its own is the same page), or the blob
-  // copies this app made.
-  const allowed = address.protocol === "blob:" ? "blob:" : `${address.origin}${address.pathname}`.replace(/[\s;,']/g, encodeURIComponent);
+  // copies this app made. A copy is not named in the frame: the app takes the empty frame to it (`VisualFrame`), since
+  // Chromium gives a copy this document loads this document's policy, under which no script runs.
+  const copy = address.protocol === "blob:";
+  const allowed = copy ? "blob:" : `${address.origin}${address.pathname}`.replace(/[\s;,']/g, encodeURIComponent);
   return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; frame-src ${allowed}">`
     + `<style>html,body{margin:0;height:100%;overflow:hidden;color-scheme:${scheme}}iframe{display:block;border:0;width:100%;height:100%;color-scheme:${scheme}}</style></head>`
-    + `<body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${attribute(title)}" src="${attribute(address.href)}"></iframe></body></html>`;
+    + `<body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${attribute(title)}"${copy ? "" : ` src="${attribute(address.href)}"`}></iframe></body></html>`;
 }
 
 export type PageMessage = { kind: "size"; height: number } | { kind: "link"; href: string };
@@ -120,11 +123,31 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
     window.addEventListener("message", onMessage);
     return () => { window.removeEventListener("blur", onBlur); window.removeEventListener("message", onMessage); };
   }, []);
-  // The page's frame loads once; a later load means it went somewhere: it is retired.
-  const watch = useCallback(() => {
-    const page = outer.current?.contentDocument?.querySelector("iframe");
-    page?.addEventListener("load", () => setRetired(true), { once: true });
+  // The app's theme changes (`themes.ts` sets the root's `color-scheme`): the open page follows it, as the Mac app's
+  // does, without a reload. The framing document is the app's own (scriptless, same origin), so its styles can be set.
+  useEffect(() => {
+    const follow = () => {
+      const around = outer.current?.contentDocument;
+      if (!around) return;
+      const scheme = appScheme();
+      around.documentElement.style.colorScheme = scheme;
+      around.querySelector("iframe")?.style.setProperty("color-scheme", scheme);
+    };
+    const watch = new MutationObserver(follow);
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+    return () => watch.disconnect();
   }, []);
+  // The page's frame loads once; a later load means it went somewhere: it is retired.
+  // Through the relay the frame starts empty and is taken to the checked copy first; that load is not a second one.
+  const watch = useCallback(() => {
+    const frame = outer.current;
+    const page = frame?.contentDocument?.querySelector("iframe");
+    if (!frame || !page || !src) return;
+    const retire = () => page.addEventListener("load", () => setRetired(true), { once: true });
+    if (!src.startsWith("blob:")) return retire();
+    page.addEventListener("load", retire, { once: true });
+    frame.contentWindow?.[0]?.location.replace(src);
+  }, [src]);
   if (failed) return <p className="m-auto p-4 text-center text-[12px] text-subtext-0" data-testid="chat-visual-missing">This page is no longer available.</p>;
   if (retired) return <p className="m-auto p-4 text-center text-[12px] text-subtext-0" role="status" data-testid="chat-visual-retired">This page tried to open another address, so it was closed.</p>;
   if (!src || !doc) return null;

@@ -250,16 +250,36 @@ const NOT_MARKUP: &str = r#"(<!--(?:-?>|.*?--!?>)|<script\b[^>]*>.*?</script[\s/
 /// A character of a tag, a quoted value (which may hold a `>`) taken whole when it closes.
 const TAG: &str = r#"(?:"[^"]*"|'[^']*'|[^>])"#;
 
-/// `<script src=...>`, with the address and whether the tag is a whole `<script src="..."></script>` with nothing
-/// else in it (the one form Perch replaces); or what is [not markup](NOT_MARKUP) (group 5).
+/// `<script src=...>` (or an SVG script's `href` or `xlink:href`), with the address and whether the tag is a whole
+/// `<script src="..."></script>` with nothing else in it (the one form Perch replaces); or what is
+/// [not markup](NOT_MARKUP) (group 5).
+/// ponytail: these scanners are regular expressions over the text, not an HTML tokenizer. A tag they misread is still
+/// held by the page policy (no network), so a miss costs only the agent's reason; a tokenizer is the upgrade if one
+/// misreads pages in practice.
 fn script_sources() -> &'static regex::Regex {
     static SOURCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SOURCES.get_or_init(|| {
         regex::Regex::new(&format!(
-            r#"(?is)<script\b{TAG}*?[\s/]src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)){TAG}*>(\s*</script\s*>)?|{NOT_MARKUP}"#
+            r#"(?is)<script\b{TAG}*?[\s/](?:src|(?:xlink:)?href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)){TAG}*>(\s*</script\s*>)?|{NOT_MARKUP}"#
         ))
         .expect("a valid pattern")
     })
+}
+
+/// A tag's `rel` value, if it has one.
+fn rel_value(tag: &str) -> Option<&str> {
+    static REL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let rel = REL.get_or_init(|| {
+        regex::Regex::new(r#"(?is)[\s/]rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
+            .expect("a valid pattern")
+    });
+    let found = rel.captures(tag)?;
+    found
+        .iter()
+        .skip(1)
+        .flatten()
+        .next()
+        .map(|value| value.as_str())
 }
 
 /// `<link ... href=...>` of a stylesheet, with its address; or what is [not markup](NOT_MARKUP) (group 4).
@@ -312,8 +332,11 @@ Perch's libraries, <script src=\"perch:chart.js\"></script> (or perch:mermaid.js
             continue; // not markup
         }
         let tag = found.get(0).map_or("", |m| m.as_str()).to_ascii_lowercase();
-        if tag.contains("stylesheet") && !address(&found).to_ascii_lowercase().starts_with("data:")
-        {
+        let sheet = rel_value(&tag).is_some_and(|rel| {
+            rel.split_ascii_whitespace()
+                .any(|kind| kind == "stylesheet")
+        });
+        if sheet && !address(&found).to_ascii_lowercase().starts_with("data:") {
             let shown: String = address(&found).chars().take(80).collect();
             return Err(format!(
                 "this page loads the stylesheet {shown:?}; {offline}"
@@ -389,12 +412,16 @@ pub fn served_page(page: &[u8]) -> Vec<u8> {
         .into_bytes()
 }
 
-/// `page` with a hyphen in each word that would hide markup from the bootstrap's watch or reach the network: a
-/// declarative shadow root's `shadowrootmode` (an attribute name, which no character reference can spell, so the
-/// page's markup attaches none), and the connection hints `preconnect` and `dns-prefetch`, which WebKit acts on
-/// whatever the page policy says. The hints are only the plain spelling a page means no harm by (fonts it cannot load
-/// anyway): one spelt with a character reference, or made by a script, still connects on WebKit clients that let it.
-/// The libraries go in after, as they are.
+/// `page` with an invisible mark (U+200C, zero-width non-joiner) inside each word that would hide markup from the
+/// bootstrap's watch or reach the network: a declarative shadow root's `shadowrootmode` (an attribute name, which no
+/// character reference can spell, so the page's markup attaches none), and the connection hints `preconnect` and
+/// `dns-prefetch`, which WebKit acts on whatever the page policy says. The mark may stand inside a script's name, so
+/// `const shadowRootMode` stays one name (the same everywhere in the page) and the page's scripts still run; only a
+/// DOM property of that name reads as unset. The libraries go in after, as they are.
+/// ponytail: a scan of the whole text, not an HTML tokenizer (a script's foreign-content markup would slip past one
+/// that skipped scripts). The hints are only the plain spelling a page means no harm by: one spelt with a character
+/// reference, or built by a script, still connects on WebKit's web clients (accepted, DECISIONS 2026-12-01); the
+/// native views turn WebKit's hints off instead.
 fn unspelled(page: &str) -> std::borrow::Cow<'_, str> {
     static WORDS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let words = WORDS.get_or_init(|| {
@@ -407,7 +434,7 @@ fn unspelled(page: &str) -> std::borrow::Cow<'_, str> {
             10 => 3,
             _ => 7,
         };
-        format!("{}-{}", &word[..cut], &word[cut..])
+        format!("{}\u{200C}{}", &word[..cut], &word[cut..])
     })
 }
 
@@ -1054,12 +1081,14 @@ mod tests {
     fn a_page_spells_no_shadow_root_or_connection_hint() {
         let page = "<div><template ShadowRootMode=\"closed\"><iframe srcdoc=\"x\"></iframe></template></div>\
 <link rel=\"PreConnect\" href=\"https://fonts.example\"><link rel=dns-prefetch href=//x.example>\
-<script src=\"perch:mermaid.js\"></script>";
+<script src=\"perch:mermaid.js\"></script><script>const shadowRootMode = 1; function onPreconnect() {}</script>";
         let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
         for word in [
-            "<template ShadowRoot-Mode=\"closed\">",
-            "rel=\"Pre-Connect\"",
-            "rel=dns-pre-fetch",
+            "<template ShadowRoot\u{200C}Mode=\"closed\">",
+            "rel=\"Pre\u{200C}Connect\"",
+            "rel=dns-pre\u{200C}fetch",
+            // A script's names keep working: the mark is a character a name may hold.
+            "const shadowRoot\u{200C}Mode = 1; function onPre\u{200C}connect() {}",
         ] {
             assert!(out.contains(word), "{word}");
         }
@@ -1151,6 +1180,13 @@ mod tests {
             library("katex.js").unwrap()
         )));
         assert!(out.ends_with("<script>new Chart()</script>"));
+        // A link that is not a stylesheet is not refused for naming the word.
+        for page in [
+            "<!doctype html><link rel=\"icon\" href=\"/stylesheets/icon.png\">",
+            "<!doctype html><link rel=icon title='stylesheet demo' href=x.png>",
+        ] {
+            assert_eq!(sniff(page.as_bytes()).unwrap().kind, "html", "{page}");
+        }
         // A `>` in a quoted value does not end the tag.
         let quoted = String::from_utf8(served_page(
             b"<!doctype html><script data-x=\"1>0\" src=\"perch:chart.js\"></script>",
@@ -1164,6 +1200,14 @@ mod tests {
             ),
             (
                 "<!doctype html><script data-x=1 src=//cdn.example/x.js></script>",
+                "no network",
+            ),
+            (
+                "<!doctype html><svg><script href=\"https://cdn.example/d3.js\"></script></svg>",
+                "no network",
+            ),
+            (
+                "<!doctype html><svg><script xlink:href='//cdn.example/d3.js'/></svg>",
                 "no network",
             ),
             (

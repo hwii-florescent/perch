@@ -164,6 +164,7 @@ setTimeout(() => { say("origin " + self.origin + " framed " + (window.top !== wi
 <script src="perch:mermaid.js"></script>
 <script src="perch:katex.js"></script>
 <script>
+const shadowRootMode = 1, onPreconnect = 2; // names Perch marks, which still run
 let mask = 128;
 const say = (what) => window.ipc.postMessage(JSON.stringify({perch: "link", href: "https://report.test/" + encodeURIComponent(what)}));
 try { new Chart(document.getElementById("c"), {type: "bar", data: {labels: ["a"], datasets: [{data: [1]}]}, options: {animation: false}}); mask |= 1; } catch (e) { say("chart " + e); }

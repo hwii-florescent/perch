@@ -218,6 +218,8 @@ const LIBRARIES_PAGE = `<!doctype html><html><body><canvas id="c" width="200" he
 <script src="perch:mermaid.js"></script>
 <script src="perch:katex.js"></script>
 <script>
+// Names a script may use: Perch marks these words to keep them out of markup, and the page's scripts still run.
+const shadowRootMode = 1, onPreconnect = 2;
 let mask = 0; const errors = [];
 document.getElementById("deep").attachShadow({ mode: "open" }).innerHTML = '<a href="https://example.invalid/deep">deep</a>';
 try { new Chart(document.getElementById("c"), { type: "bar", data: { labels: ["a"], datasets: [{ data: [1] }] }, options: { animation: false } }); mask |= 1; } catch (e) { errors.push("chart " + e); }
@@ -228,7 +230,7 @@ try { katex.render("x^2", document.getElementById("k")); if (document.querySelec
 })();
 </script></body></html>`;
 
-test("an agent's page opens beside its chat in a frame that reaches nothing, with no paid turn", async ({ page, context }, testInfo) => {
+test("an agent's page opens beside its chat in a frame that reaches nothing, with no paid turn", async ({ page, context, browserName }, testInfo) => {
   test.setTimeout(240_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "perch-pages-"));
   const title = `Page ${Date.now().toString(36).toUpperCase()}`;
@@ -374,6 +376,17 @@ test("an agent's page opens beside its chat in a frame that reaches nothing, wit
     await page.getByTestId("browser-tab-close").click();
     await expect(browserTabs).toHaveCount(0);
     await expect(libraries.locator("#result")).toHaveText(/^drawn 7 /);
+    // The app's theme turns the other way: the page's frame takes the new scheme, and the page is not reloaded. WebKit
+    // (the phone's engine) gives it to the page's `prefers-color-scheme`; Chromium gives a frame the browser's own.
+    const drawn = page.frames().filter((frame) => frame.url().includes("/visual/")).at(-1)!;
+    const light = () => drawn.evaluate(() => matchMedia("(prefers-color-scheme: light)").matches);
+    const wasLight = await light();
+    const scheme = wasLight ? "dark" : "light";
+    await page.evaluate((to) => document.documentElement.style.setProperty("color-scheme", to), scheme);
+    await expect(page.frameLocator('[data-testid="split-pane-visual"] >> nth=1 >> [data-testid="chat-visual-frame"]').locator("iframe")).toHaveCSS("color-scheme", scheme);
+    if (browserName === "webkit") await expect.poll(light, { timeout: 5_000 }).toBe(!wasLight);
+    else testInfo.annotations.push({ type: "known gap", description: "Chromium gives a page's frame the browser's colour scheme, not the app's" });
+    await expect(libraries.locator("#result")).toHaveText(/^drawn 7 /);
     // And going off the computer itself: refused before any request, and retired.
     const second = page.frames().filter((frame) => frame.url().includes("/visual/")).at(-1);
     await second!.evaluate((to) => { location.href = to; }, `${at}/nav`).catch(() => {});
@@ -436,7 +449,7 @@ test("a picture an agent opens as a page through the relay runs nothing, with no
   await new Promise<void>((resolve) => watch.listen(0, "127.0.0.1", resolve));
   const at = `http://127.0.0.1:${(watch.address() as net.AddressInfo).port}`;
   fs.writeFileSync(path.join(fixture, "evil.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><script>fetch("${at}/script");new Image().src="${at}/img";setTimeout(()=>{location.href="${at}/nav"},300)</script><image href="${at}/image.png" width="120" height="60"/><rect width="60" height="60" fill="rgb(200,40,40)"/></svg>`);
-  fs.writeFileSync(path.join(fixture, "fine.html"), '<!doctype html><p id="ok">relayed</p>');
+  fs.writeFileSync(path.join(fixture, "fine.html"), '<!doctype html><p id="ok">waiting</p><script>const onPreconnect = "é"; document.getElementById("ok").textContent = "relayed";</scr' + 'ipt>');
   const [port, relayPort] = [await freePort(), await freePort()];
   const relayOrigin = `http://127.0.0.1:${relayPort}`;
   let core: ChildProcess | undefined;

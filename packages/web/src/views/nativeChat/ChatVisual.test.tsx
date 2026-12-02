@@ -123,6 +123,8 @@ it("frames the page with sandbox exactly allow-scripts, no referrer and its own 
   expect(policy).toBe(`default-src 'none'; style-src 'unsafe-inline'; frame-src ${window.location.origin}/visual/p%201`);
   // Through the relay the page is a blob: copy this app made.
   expect(framed("blob:http://perch.test/0b4e").policy).toMatch(/frame-src blob:$/);
+  // ...which the frame does not name: the app takes it there, so the copy is not under this document's policy.
+  expect(framed("blob:http://perch.test/0b4e").frame.hasAttribute("src")).toBe(false);
   // An address cannot add to the policy.
   expect(framed(`${window.location.origin}/a;b,c visual?id=1`).policy).toMatch(/frame-src [^ ;,]+$/);
   // The view renders that document, and only it.
@@ -246,7 +248,7 @@ it("asks the relay for a page by the route it carries, as a page, and frames the
     const page = `${window.location.origin}/visual?id=p%201&page=1`;
     expect(asked).toEqual([`blob:http://perch.test/${encodeURIComponent(page)}`]);
     const doc = host.querySelector<HTMLIFrameElement>("[data-testid=chat-visual-frame]")!.getAttribute("srcdoc")!;
-    expect(doc).toContain(`src="blob:http://perch.test/${encodeURIComponent(page)}"`);
+    expect(doc).not.toContain("src=\"blob:");
     expect(doc).toContain("frame-src blob:\"");
   } finally {
     relay.value = false;
