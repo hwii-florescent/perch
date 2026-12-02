@@ -357,7 +357,7 @@ it("Quickchat is the last nest: the nest keys reach it, wrap past it, and leave 
   expect(focus).toHaveBeenLastCalledWith("main"); // projects keep their numbers
   stepNest(1);
   expect(focus).toHaveBeenLastCalledWith("chats");
-  expect(switchSession).toHaveBeenLastCalledWith("new"); // its newest chat, as the sidebar lists first
+  expect(switchSession).toHaveBeenLastCalledWith("new"); // its newest chat, as for a project's checkout
   act(() => usePerchStore.setState({ activeWorkspaceId: "chats", sessionId: "new" }));
   stepNest(1); // wraps back to the first project
   expect(focus).toHaveBeenLastCalledWith("main");
