@@ -1643,7 +1643,7 @@ impl TerminalView {
                     self.vt.select(Step::Press, at);
                     self.selecting = true;
                     // A plain click opens a link on release, if the pointer stays in this cell.
-                    if Self::plain(event.modifiers) {
+                    if Self::plain(event.modifiers) && event.click_count == 1 {
                         self.link_press = self
                             .link_under(event.position)
                             .map(|hit| (hit, (at.col, at.row), false));

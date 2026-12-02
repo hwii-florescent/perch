@@ -488,12 +488,13 @@ describe("createPerchTerminal", () => {
 describe("link clicks under mouse reporting", () => {
   it("gives a plain click to a program that reports the mouse, and Cmd/Ctrl-click to the link", async () => {
     const { linkClickIsProgram } = await import("./xtermSetup");
-    const plain = { metaKey: false, ctrlKey: false };
+    const plain = { metaKey: false, ctrlKey: false, shiftKey: false };
     expect(linkClickIsProgram("none", plain), "no reporting: a plain click opens the link").toBe(false);
     for (const mode of ["x10", "vt200", "drag", "any"]) {
       expect(linkClickIsProgram(mode, plain), mode).toBe(true);
       expect(linkClickIsProgram(mode, { ...plain, metaKey: true }), `${mode} Cmd`).toBe(false);
       expect(linkClickIsProgram(mode, { ...plain, ctrlKey: true }), `${mode} Ctrl`).toBe(false);
+      expect(linkClickIsProgram(mode, { ...plain, shiftKey: true }), `${mode} Shift is the terminal's`).toBe(false);
     }
   });
 

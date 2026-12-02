@@ -94,9 +94,10 @@ export const isLeftMouseButton = (data: string) => {
 };
 
 /** A click on a link that goes to the program, not to the link: the program reports the mouse (vim, tmux, htop) and the
- * click is plain. Cmd/Ctrl-click opens the link whatever the program does. */
-export const linkClickIsProgram = (mouseTrackingMode: string, event: Pick<MouseEvent, "metaKey" | "ctrlKey">) =>
-  mouseTrackingMode !== "none" && !event.metaKey && !event.ctrlKey;
+ * click is plain (Shift keeps the click for the terminal, as xterm does). Cmd/Ctrl-click opens the link whatever the program
+ * does. */
+export const linkClickIsProgram = (mouseTrackingMode: string, event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey">) =>
+  mouseTrackingMode !== "none" && !event.metaKey && !event.ctrlKey && !event.shiftKey;
 
 /** Drops the left click that opens a terminal link (its press and release) from what reaches the app: a Cmd/Ctrl-click
  * on a link. A plain click on a link stays the program's own (`linkClickIsProgram`), so it is not dropped. */
@@ -483,6 +484,8 @@ export function createPerchTerminal(
   const openLink = (event: MouseEvent, uri: string) => {
     // A program that reports the mouse has this click; Cmd/Ctrl-click opens the link anyway.
     if (linkClickIsProgram(term.modes.mouseTrackingMode, event)) return;
+    // A drag across the link selects its text (xterm still reports the release on the link): not a click.
+    if (!event.metaKey && !event.ctrlKey && term.hasSelection()) return;
     openTerminalLink(event, uri, usePerchStore.getState().sessions.find((s) => s.id === contextSessionId)?.hostId);
   };
   // Cmd/Ctrl as the press went down, before xterm reports it: only then does the click leave the program.
