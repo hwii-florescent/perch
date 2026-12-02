@@ -17,6 +17,8 @@ use perch_core::suggestions::Suggested;
 use perch_native::client::{follow, Command as Order, Update};
 use perch_native::mods;
 use perch_native::sidebar::navigation::{navigation, View};
+use perch_native::terminal::attach::FromCore;
+use perch_native::terminal::view::Status;
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
@@ -250,7 +252,7 @@ fn window(rig: &mut Rig) {
         update_tx,
         Duration::from_millis(100),
     ));
-    let mut h = Harness::new(core, commands, updates);
+    let mut h = Harness::new(core.clone(), commands, updates);
     h.wait("the core's settings", |h| h.settings().is_some());
 
     let saved = ask(
@@ -471,6 +473,10 @@ fn window(rig: &mut Rig) {
     assert!(refused.unwrap().is_err(), "a command started the bot");
     assert_eq!(bot(&mut h)["state"], "stopped");
     assert_eq!(launches().len(), 3, "a screen started the bot by itself");
+    // The tab's refusal comes only after the sidebar heard of the start.
+    let (to_core, _asked) = futures::channel::mpsc::unbounded();
+    let (refuse, from_core) = futures::channel::mpsc::unbounded();
+    h.view_cx(&lead, |view, cx| view.link(to_core, from_core, cx));
     click(&mut h, "bot-start");
     h.wait("the started bot in the sidebar", |h| {
         !drawn(h, "saved-Night-running").is_empty()
@@ -478,6 +484,9 @@ fn window(rig: &mut Rig) {
     h.wait("the agent to start a fourth time", |_| {
         launches().len() == 4
     });
+    refuse
+        .unbounded_send(FromCore::Failed("a bot's session".into()))
+        .unwrap();
     h.wait("the tab opened while it was stopped to attach", |h| {
         h.ready(&lead)
     });
@@ -536,6 +545,20 @@ fn window(rig: &mut Rig) {
         opened.unwrap().unwrap();
         h.wait(asked, |h| editor(h) == shown);
     }
+
+    // An attach that was on its way when the bot was deleted starts nothing, though its session is an ordinary one now.
+    shown(&mut h);
+    let refused = |h: &mut Harness| h.view(&lead, |v| matches!(v.status(), Status::Failed(_)));
+    h.wait("the stopped bot's tab", |h| refused(h) == Some(true));
+    let deleted = ask(&mut h, json!({"type": "bots.delete", "botId": id}));
+    assert!(deleted["error"].is_null(), "{deleted}");
+    let asked = h.view_cx(&lead, |view, cx| view.restart(core.clone(), cx));
+    assert_eq!(asked, Some(true));
+    h.wait("the late attach to be refused", |h| {
+        refused(h) == Some(true)
+    });
+    h.settle();
+    assert_eq!(launches().len(), 4, "a deleted bot's agent started");
     h.close();
     follower.abort();
     drop(runtime);
