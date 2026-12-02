@@ -300,7 +300,7 @@ Agent scripts run, so the defence is where they run, not what they contain.
   of the page (after a doctype of Perch's own: a comment a browser ends early, `<!-->`, cannot put markup before it),
   so a copy that travels without headers (the relay's `blob:`) keeps it. Each library is inlined once however often
   a page names it (a tag in an HTML comment is not the page's), so a page is served at most its own 512 KiB and the
-  libraries' 6.5 MB. The bootstrap takes every link click (`a`, `area`, in an open shadow root too, and an SVG link's `xlink:href`) in
+  libraries' 3.9 MB. The bootstrap takes every link click (`a`, `area`, in an open shadow root too, and an SVG link's `xlink:href`) in
   the capture phase, so a page's own handler cannot let the frame navigate instead; a link to the page itself (`#`) or to its own host opens nothing, and only an
   https link to another host is asked for (both clients refuse `http:`, which is how the core itself is reached). The
   page routes (`visual/<id>`, `visual?id=&page=1`) answer an HTML page only: a picture, an SVG with a script included,
@@ -386,22 +386,26 @@ Agent scripts run, so the defence is where they run, not what they contain.
   `document.write` each give a fresh window that sends STUN in both engines; with the frame watch, the wrapped
   `attachShadow`, the parsers removed and `shadowrootmode` unspelled, none does. Native WebKit with peer connections
   off has no `RTCPeerConnection` in any frame.
-- Known leak, WebKit web clients only (Safari, the phone, the Tauri desktop's WKWebView): WebKit opens a connection
+- Accepted leak (owner, 2026-12-01; DECISIONS), WebKit web clients only (Safari, the phone, the Tauri desktop's
+  WKWebView): WebKit opens a connection
   for `<link rel=preconnect>` whatever the page policy says (its link loader asks no policy; Chromium opens none).
   The core unspells the plain word, so a page that means no harm (a font host) opens nothing; a hint a script builds
   (`"pre" + "connect"`) still makes WebKit resolve the host and open a TCP connection to it (for https, a TLS hello
   naming it). Nothing is sent on it, but the host name and the connection's time can carry what the page knows.
   The e2e records it as a "known leak" annotation (one connection, no request). Native has `LinkPreconnect` off. A
   `dns-prefetch` a script builds is unmeasured on the WebKit web clients (a lookup never reaches a loopback listener;
-  WebKit's link loader does not read `x-dns-prefetch-control`); native has DNS prefetching off.
+  WebKit's link loader does not read `x-dns-prefetch-control`); native has DNS prefetching off. The owner accepted
+  it: the Tauri app is to be removed and Perch will be one native desktop app and one native mobile app, so the WebKit
+  web clients are not where it has to be sealed. Native stays fully sealed.
 - Memory (`SHOWN=0 MEASURE_PAGE_LIBRARIES=<libraries> scripts/measure-native-memory.sh --apps native --states a,v`,
-  release, M4 Pro, window hidden, 2026-12-01; client plus the WebKit helpers the page started, over idle ≈ 85 MB):
-  Chart.js +59.9 MB, KaTeX +56.3, Mermaid 12.4 +106.6, all three +148.2 (budget +100). Mermaid's own heap is the
-  difference (WebContent 74.6 MB against 30 to 35 for the others; 5.8 MB of script). Its official `tiny` build
-  (`@mermaid-js/tiny`, 3.1 MB, without mindmap and architecture diagrams, KaTeX in labels and lazy loading), swapped
-  in for a measurement only: Mermaid +76.9, all three +119.0. Earlier, closed: WebContent gone within 5 s, the client
-  +9.0 MB over idle (budget +10), +18.3 MB with WebKit's GPU helper (budget +40). Open gap: a page with Mermaid is
-  over the budget while it is open (the phase file).
+  release with main merged, M4 Pro, window hidden, 2026-12-01; client plus the WebKit helpers the page started, over
+  idle of 85 to 89 MB), with Mermaid's tiny build shipped (`@mermaid-js/tiny` 12.4.1, 3 MB of script, without mindmap
+  and architecture diagrams, math in labels and lazy loading; the owner's decision): Chart.js +57.1 MB, KaTeX +48.5,
+  Mermaid +80.8, all three +122.5 (budget +100). Before, with Mermaid 12.4.0's full build (5.8 MB): Mermaid +106.6
+  and all three +148.2, Mermaid's own heap being the difference (WebContent 74.6 MB against 30 to 35 for the others).
+  Earlier, closed: WebContent gone within 5 s, the client +9.0 MB over idle (budget +10), +18.3 MB with WebKit's GPU
+  helper (budget +40). Open gap: a page that uses all three libraries at once is over the budget while it is open (the
+  phase file).
 - Unproven: the Tauri channel end to end.
 
 ## Owner decisions

@@ -1,7 +1,7 @@
 # Phase 3: HTML visuals (needs the owner's approval)
 
-Status: round 5 fixes done (fallback review, 2026-12-01; `plans/reports/review-261201-visuals-p3-round-5.md`); two
-gaps open (below)
+Status: round 5 fixes done (fallback review, 2026-12-01; `plans/reports/review-261201-visuals-p3-round-5.md`); the
+owner decided both open points (2026-12-01), main merged; one memory gap open (below)
 
 An agent runs `perch show report.html`. Every client draws a card in the transcript (title, "Page", Open), as
 Claude.ai shows an artifact. Open shows the page beside the chat in a sandbox that may run the page's own scripts
@@ -83,14 +83,15 @@ a page and released when it closes, within the browser pane's budget.
   `NativeChatVisualFrame.tsx`): serving from the core's route avoids `srcdoc`; keep the retire check.
 - A page can still spin the CPU: the view lives only while open, and closing it ends it.
 
-## Open gaps (2026-12-01)
+## Owner decisions (2026-12-01) and the gap left
 
-- Memory: a page that uses Mermaid is over the +100 MB budget while it is open. Measured natively (release, window
-  hidden, client plus WebKit helpers over idle): Chart.js +59.9 MB, KaTeX +56.3, Mermaid 12.4 +106.6, all three +148.2.
-  Mermaid's official `tiny` build (no mindmap or architecture diagrams, no KaTeX in labels), measured swapped in:
-  Mermaid +76.9, all three +119.0. Proposed: ship the tiny build (the lead decides; no library is dropped without
-  asking). A page with all three would still be about 19 MB over. Figures and method:
-  `docs/evidence/security-gates-2026-11.md`.
 - WebKit web clients (Safari, the phone, the Tauri desktop): a connection hint a page's script builds
   (`rel=preconnect`) still makes WebKit resolve a host and open a connection to it, whatever the page policy says.
-  Chromium and native WebKit open none. Taken to the owner by the lead.
+  Chromium and native WebKit open none. Accepted by the owner and documented (DECISIONS 2026-12-01): the Tauri app is
+  to be removed and Perch will be one native desktop app and one native mobile app, so the WebKit web clients are not
+  where this has to be sealed. Native stays fully sealed.
+- Memory: Mermaid's tiny build ships (owner, 2026-12-01: no mindmap or architecture diagrams, no math in labels; the
+  agent guide says so). Measured natively after the swap and main's merge (release, window hidden, client plus WebKit
+  helpers over idle; budget +100 MB): Chart.js +57.1 MB, KaTeX +48.5, Mermaid +80.8, all three +122.5 (before:
+  Mermaid +106.6, all three +148.2). Open: a page that uses all three libraries at once is still about 22 MB over
+  while it is open. Figures and method: `docs/evidence/security-gates-2026-11.md`.

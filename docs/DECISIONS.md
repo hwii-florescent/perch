@@ -72,6 +72,16 @@ The owner approved every recommendation in the lead's 2026-12-01 summary.
   iframe on the web and the phone). The page has no network at all: Perch ships the chart, diagram and math libraries
   it may use. Its own scripts may run, only inside an opaque-origin sandbox with no network and no access to Perch,
   files or logins; scripts only, no forms or popups.
+- **HTML visuals, two follow-ups (owner, later the same day).**
+  - WebKit's connection hints are accepted on the WebKit web clients. A `rel=preconnect` link a page's script builds
+    still makes Safari, the phone and the Tauri app's WKWebView look up a host and open a connection to it (WebKit's
+    link loader asks no page policy; nothing is sent on it). The Tauri app is to be removed, and Perch will end up as
+    one native desktop app and one native mobile app, so the WebKit web clients are not where this has to be sealed.
+    Native stays fully sealed: its views have peer connections, connection hints and DNS prefetching off, and a
+    WebKit that will not turn them off gets no page.
+  - Pages get Mermaid's tiny build (`@mermaid-js/tiny`): no mindmap or architecture diagrams and no math in labels,
+    which keeps a page that uses it within the +100 MB memory budget. The agent guide says so where it lists the
+    libraries a page may name.
 - **Unchanged.** Program-written HTML opened from a terminal link still opens as a file, not a browser tab
   (2026-11-28). Browser panes keep the person's own storage; agent-opened pages keep their own.
 
