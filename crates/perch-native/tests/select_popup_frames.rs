@@ -120,7 +120,7 @@ fn check(
     // Every window here leaves room for the cap: a list never passes it, and one that scrolls is exactly as tall.
     let height = f32::from(settled.size.height);
     assert!(
-        height <= MAX_HEIGHT + 0.5 && (!needs || height >= MAX_HEIGHT - 0.5),
+        height <= MAX_HEIGHT + 0.01 && (!needs || height >= MAX_HEIGHT - 0.01),
         "{state}: the list is cut at {MAX_HEIGHT} px, not {settled:?}"
     );
     if let Some(expected) = scrolls {
