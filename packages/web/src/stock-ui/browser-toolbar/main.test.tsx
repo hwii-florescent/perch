@@ -65,6 +65,32 @@ it("Find asked for again takes the keyboard back to its field, its text selected
   expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
 });
 
+it("the profile button names a page's profile, moves it, and clears a profile's data only after the row asks", () => {
+  const onPick = vi.fn(), onClear = vi.fn(), onToggle = vi.fn();
+  const options = [{ id: "", name: "Default" }, { id: "agent", name: "Agent" }, { id: "w", name: "Work" }];
+  const profile = { current: "", open: false, options, locked: false, named: true, onToggle, onPick, onClear };
+  draw({ profile });
+  expect(q("browser-profile")[0]!.textContent).toBe("");
+  expect(q("browser-profile-row")).toHaveLength(0);
+  draw({ profile: { ...profile, current: "w", open: true } });
+  expect(q("browser-profile")[0]!.textContent).toBe("Work");
+  expect(q("browser-profile-w")[0]!.getAttribute("aria-pressed")).toBe("true");
+  act(() => q("browser-profile-agent")[0]!.click());
+  expect(onPick).toHaveBeenCalledWith("agent");
+  act(() => q("browser-profile-clear")[0]!.click());
+  expect(onClear).not.toHaveBeenCalled();
+  expect(q("browser-profile-row")[0]!.textContent).toContain("Clear Work's cookies and site data?");
+  act(() => q("browser-profile-clear-confirm")[0]!.click());
+  expect(onClear).toHaveBeenCalledTimes(1);
+  // An agent's page shows its profile, fixed; where the system has no named stores, Default only, and it says why.
+  draw({ profile: { ...profile, current: "agent", open: true, locked: true } });
+  expect(q("browser-profile-default")[0]!.hasAttribute("disabled")).toBe(true);
+  expect(host.textContent).toContain("An agent's page stays on Agent.");
+  draw({ profile: { ...profile, open: true, named: false, options: [options[0]!], canClear: false } });
+  expect(host.textContent).toContain("Profiles need macOS 14 or later.");
+  expect(q("browser-profile-clear")).toHaveLength(0);
+});
+
 it("the page's own zoom shows when it is not 100% and resets", () => {
   const onReset = vi.fn();
   draw({ zoom: { level: 1.25, onReset } });

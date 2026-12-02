@@ -15,9 +15,20 @@
 //!   ([`POPUP_DEPTH`]); past that, or for anything but the web, the page goes there itself as before.
 //! - Downloads go to Downloads under a name new there, are never opened, and keep or get the quarantine attribute. The
 //!   shelf shows a workspace's active and recent ones, with Cancel and Show in Finder.
+//! - A viewport draws the page at a size of its own, centred in its pane and scaled down by page zoom when it does not
+//!   fit, so the page's CSS size (`innerWidth`) stays the one chosen; and light or dark through the view's appearance.
+//!   The toolbar's row sets it, as `perch browser viewport` does. Not kept between launches.
+//! - A profile is the WebKit data store a page uses: Default (the person's), Agent (agents' pages; a page's own
+//!   non-persistent store before macOS 14) or one the person made in Settings (a named store, macOS 14 and later). The
+//!   toolbar's profile row moves a person's page between them (its view is made again there, at the address it shows)
+//!   and clears a profile's data after a confirm; an agent's page stays on Agent and no verb changes a profile. A page
+//!   keeps its profile between launches; one on a profile no longer listed goes back to Default.
 
 pub use super::shelf::{Download, DownloadNews, DownloadState};
-use super::{navigable, Action, Browsers, Page, PageEvent, PageMeta};
+use super::{navigable, Action, Browsers, Frame, Page, PageEvent, PageMeta, Prefs};
+pub use perch_core::browser_agent::Viewport;
+use perch_core::browser_agent::AGENT_TAB;
+use perch_core::settings::{browser_store, BrowserProfile, AGENT_PROFILE};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -79,6 +90,8 @@ pub(super) struct Find {
 /// A page's everyday state.
 #[derive(Debug, Default)]
 pub(super) struct PageState {
+    /// An agent's viewport waiting for its call's answer, by request.
+    viewport_asked: Option<(String, Viewport)>,
     failure: Option<Failure>,
     find: Option<Find>,
     /// Its place in [`LEVELS`]; None is 100%.
@@ -92,6 +105,31 @@ pub(super) struct PageState {
     /// A popup sent to an address that has shown nothing yet: no tab, and not kept between launches, so one sent
     /// straight to a file (through a redirect too), which closes, never comes back as a tab.
     waiting: bool,
+    /// Its viewport, and whether the toolbar's viewport row is open (it is while one is set).
+    viewport: Viewport,
+    viewport_open: bool,
+    /// How much its size was scaled down to fit its pane when last drawn (1: not at all).
+    scale: Option<f64>,
+    /// The appearance its view was last given (a new view has the system's).
+    shown_dark: Option<Option<bool>>,
+    /// Its profile: "" (Default), `agent` or a made profile's id; and whether the toolbar's profile row is open.
+    profile: String,
+    profile_open: bool,
+}
+
+/// Where a page of `size` CSS pixels goes in `pane`: centred, scaled down to fit (never up), and the page zoom that keeps
+/// its CSS size `size` at that scale.
+pub fn fit(pane: Frame, (width, height): (u32, u32)) -> (Frame, f64) {
+    let (width, height) = (width as f32, height as f32);
+    let scale = (pane.width / width).min(pane.height / height).min(1.);
+    let (shown_width, shown_height) = (width * scale, height * scale);
+    let frame = Frame {
+        x: pane.x + (pane.width - shown_width) / 2.,
+        y: pane.y + (pane.height - shown_height) / 2.,
+        width: shown_width,
+        height: shown_height,
+    };
+    (frame, scale as f64)
 }
 
 impl PageState {
@@ -99,9 +137,49 @@ impl PageState {
         self.waiting
     }
 
+    /// Its profile: "" (Default), `agent` or a made profile's id.
+    pub(super) fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    /// Page `key` is on `profile`, or on Agent whatever is asked when it is an agent's.
+    pub(super) fn keep_profile(&mut self, key: &str, profile: &str) {
+        let agents = key.contains(&format!("\n\0browser\n{AGENT_TAB}"));
+        self.profile = if agents { AGENT_PROFILE } else { profile }.into();
+    }
+
     /// The page's own zoom (1 is 100%), which multiplies the window's.
     pub(super) fn zoom(&self) -> f64 {
         LEVELS[self.zoom.unwrap_or(NORMAL)]
+    }
+
+    /// Where the view goes in its pane `frame`, and at what zoom for the window's `zoom`: the pane at the page's own zoom
+    /// on top; with a viewport's size, that size [`fit`] in the pane, at the zoom that keeps it (neither zoom applies).
+    pub(super) fn placed(&mut self, frame: Frame, zoom: f64) -> (Frame, f64) {
+        match self.viewport.size {
+            None => {
+                self.scale = None;
+                (frame, zoom * self.zoom())
+            }
+            Some(size) => {
+                let (frame, scale) = fit(frame, size);
+                self.scale = Some(scale);
+                (frame, scale)
+            }
+        }
+    }
+
+    /// The appearance to give the view now, when it has not been given it (`made`: the view is new).
+    pub(super) fn appearance_due(&mut self, made: bool) -> Option<Option<bool>> {
+        // A new view follows the system's appearance already.
+        if made {
+            self.shown_dark = Some(None);
+        }
+        let want = self.viewport.dark;
+        (self.shown_dark != Some(want)).then(|| {
+            self.shown_dark = Some(want);
+            want
+        })
     }
 }
 
@@ -197,6 +275,48 @@ impl Browsers {
         }
     }
 
+    /// An agent's viewport for page `key`, set when the page's script answers `request` (`agent_answered`).
+    pub fn ask_viewport(&mut self, key: &str, request: &str, viewport: Viewport) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.everyday.viewport_asked = Some((request.to_string(), viewport));
+        }
+    }
+
+    /// The page's script answered an agent's `request`: a viewport asked with it goes on when the call passed the
+    /// script's checks (its expected address), and never otherwise.
+    pub fn agent_answered(&mut self, key: &str, request: &str, result: &Result<Value, String>) {
+        let asked = (self.pages.get_mut(key)).and_then(|page| {
+            page.everyday
+                .viewport_asked
+                .take_if(|(asked, _)| asked == request)
+        });
+        if let Some((_, viewport)) = asked {
+            if result.as_ref().is_ok_and(|answer| answer["ok"] == true) {
+                self.set_viewport(key, viewport);
+            }
+        }
+    }
+
+    /// Give page `key` a viewport (the toolbar's or an agent's); the toolbar's row shows it.
+    pub fn set_viewport(&mut self, key: &str, viewport: Viewport) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.everyday.viewport = viewport;
+            page.everyday.viewport_open = true;
+        }
+    }
+
+    /// The toolbar's viewport button: opens the row, or closes it and the page fills its pane in the system's
+    /// appearance again.
+    pub fn toggle_viewport(&mut self, key: &str) {
+        if let Some(page) = self.pages.get_mut(key) {
+            let state = &mut page.everyday;
+            if state.viewport_open {
+                state.viewport = Viewport::default();
+            }
+            state.viewport_open = !state.viewport_open;
+        }
+    }
+
     /// Step the page's own zoom.
     pub fn zoom_page(&mut self, key: &str, step: Zoom) {
         let Some(page) = self.pages.get_mut(key) else {
@@ -237,6 +357,13 @@ impl Browsers {
         });
         page.view = Some(view);
         page.everyday.popup = true;
+        // In its opener's store, which WebKit gave it.
+        let profile = self
+            .pages
+            .get(opener)
+            .map(|p| p.everyday.profile.clone())
+            .unwrap_or_default();
+        page.everyday.keep_profile(&id, &profile);
         page.everyday.made = Some(made.to_string());
         page.everyday.opener = Some(opener.to_string());
         page.everyday.waiting = !url.is_empty() && !url.starts_with("about:");
@@ -308,6 +435,134 @@ impl Browsers {
         if self.downloads.active() {
             self.factory.poll_downloads();
         }
+        self.factory.retry_removals();
+        // A cleared profile's pages load again, signed out.
+        for store in self.factory.take_cleared() {
+            for page in self.pages.values_mut() {
+                if browser_store(&page.everyday.profile) == store {
+                    if let Some(view) = page.view.as_mut() {
+                        view.act(Action::Reload);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The person's browser settings, keeping the profiles [`Self::set_profiles`] knows (it tells a removed one by them).
+    pub fn set_prefs(&mut self, prefs: Prefs) {
+        self.prefs = Prefs {
+            profiles: self.prefs.profiles.take(),
+            ..prefs
+        };
+    }
+
+    /// The profiles the person made (`browserProfiles`), when the core keeps them; None changes nothing. A page on a
+    /// profile no longer listed goes back to Default, and a profile removed while this window runs loses its store
+    /// once its pages have left it.
+    /// ponytail: a profile removed while this window was closed keeps its store here (its id is gone from settings by
+    /// then); finding it would need the stores' list kept beside the pages.
+    pub fn set_profiles(&mut self, profiles: Option<Vec<BrowserProfile>>) {
+        let Some(listed) = profiles else { return };
+        if self.prefs.profiles.as_ref() == Some(&listed) {
+            return;
+        }
+        let known =
+            |id: &str| id.is_empty() || id == AGENT_PROFILE || listed.iter().any(|p| p.id == id);
+        let gone: Vec<String> = self
+            .pages
+            .iter()
+            .filter(|(_, page)| !known(&page.everyday.profile))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in gone {
+            let _ = self.set_profile(&key, "");
+        }
+        let removed: Vec<[u8; 16]> = (self.prefs.profiles.iter().flatten())
+            .filter(|p| !listed.iter().any(|l| l.id == p.id))
+            .filter_map(|p| browser_store(&p.id))
+            .collect();
+        self.prefs.profiles = Some(listed);
+        for store in removed {
+            self.factory.remove_store(store);
+        }
+    }
+
+    /// Put page `key` on `profile` ("" Default, `agent` or a listed one): its view is made again in that profile's
+    /// store, at the address it shows. An agent's page stays on Agent; all but Default need named stores (macOS 14).
+    pub fn set_profile(&mut self, key: &str, profile: &str) -> Result<(), &'static str> {
+        let listed = self
+            .prefs
+            .profiles
+            .iter()
+            .flatten()
+            .any(|p| p.id == profile);
+        if !(profile.is_empty()
+            || (self.factory.named_stores() && (profile == AGENT_PROFILE || listed)))
+        {
+            return Err("That profile is not here.");
+        }
+        let Some(page) = self.pages.get_mut(key) else {
+            return Ok(());
+        };
+        let was = page.everyday.profile.clone();
+        page.everyday.keep_profile(key, profile);
+        if page.everyday.profile == was {
+            return if was == profile {
+                Ok(())
+            } else {
+                Err("An agent's page stays on Agent.")
+            };
+        }
+        if let Some(mut view) = page.view.take() {
+            view.release_focus();
+            view.close();
+        }
+        (page.frame, page.zoom, page.inspectable, page.visible) = (None, None, None, false);
+        self.designs.remove(key);
+        self.save();
+        Ok(())
+    }
+
+    /// The toolbar's profile button: opens or closes its row.
+    pub fn toggle_profiles(&mut self, key: &str) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.everyday.profile_open = !page.everyday.profile_open;
+        }
+    }
+
+    /// Clear every cookie and all site data of page `key`'s profile (the person's, after the toolbar's confirm); its
+    /// pages load again once WebKit has.
+    pub fn clear_profile(&mut self, key: &str) {
+        if let Some(page) = self.pages.get(key) {
+            let profile = page.everyday.profile.clone();
+            self.factory.clear_store(browser_store(&profile));
+        }
+    }
+
+    /// The toolbar's profile row for page `key`, when the core keeps profiles: the profiles it may be on (Default, and
+    /// with named stores Agent and the made ones), the one it is on, and whether it may move (an agent's may not).
+    fn profile_props(&self, key: &str, state: &PageState) -> Value {
+        let Some(made) = &self.prefs.profiles else {
+            return Value::Null;
+        };
+        let named = self.factory.named_stores();
+        let mut options = vec![json!({ "id": "", "name": "Default" })];
+        // Before macOS 14 Agent is listed only for an agent's page, which is on it.
+        if named || state.profile == AGENT_PROFILE {
+            options.push(json!({ "id": AGENT_PROFILE, "name": "Agent" }));
+        }
+        if named {
+            options.extend(made.iter().map(|p| json!({ "id": p.id, "name": p.name })));
+        }
+        json!({
+            "current": state.profile,
+            "open": state.profile_open,
+            "options": options,
+            "locked": key.contains(&format!("\n\0browser\n{AGENT_TAB}")),
+            "named": named,
+            // Before macOS 14 an agent's page has a store of its own, which goes with the page.
+            "canClear": named || state.profile.is_empty(),
+        })
     }
 
     /// Cancel an active download.
@@ -339,6 +594,12 @@ impl Browsers {
             "find": state.and_then(|s| s.find.as_ref()).map(|f| json!({ "query": f.query, "found": f.found, "asked": f.asked })),
             "zoom": state.map_or(1.0, PageState::zoom),
             "downloads": self.downloads(workspace.as_deref()),
+            "profile": state.map_or(Value::Null, |s| self.profile_props(key, s)),
+            "viewport": state.filter(|s| s.viewport_open).map(|s| {
+                let mut viewport = s.viewport.to_value();
+                viewport["scale"] = json!(s.scale.unwrap_or(1.));
+                viewport
+            }),
         })
     }
 
@@ -349,6 +610,8 @@ impl Browsers {
         let rows = [
             state.is_some_and(|s| s.failure.is_some()),
             state.is_some_and(|s| s.find.is_some()),
+            state.is_some_and(|s| s.viewport_open),
+            state.is_some_and(|s| s.profile_open) && self.prefs.profiles.is_some(),
             !self.downloads(self.workspace_of(key).as_deref()).is_empty(),
         ];
         TOOLBAR + TOOLBAR_ROW * rows.iter().filter(|row| **row).count() as f32
@@ -517,6 +780,78 @@ mod tests {
     }
 
     #[test]
+    fn a_viewport_is_centred_and_scaled_down_keeping_its_css_size_and_sets_the_views_appearance() {
+        // It fits: centred at its own size.
+        let pane = Frame {
+            x: 10.,
+            y: 20.,
+            width: 1000.,
+            height: 900.,
+        };
+        let (frame, scale) = fit(pane, (390, 844));
+        assert_eq!(
+            (frame.x, frame.y, frame.width, frame.height, scale),
+            (315., 48., 390., 844., 1.)
+        );
+        // Too big: scaled down by its tighter side, its CSS size (the frame over the zoom) still the one chosen.
+        let (frame, scale) = fit(F, (1280, 800));
+        assert!((scale - 300. / 1280.).abs() < 1e-6, "{scale}");
+        assert!((frame.width as f64 / scale - 1280.).abs() < 1e-3);
+        assert!((frame.height as f64 / scale - 800.).abs() < 1e-3);
+        assert_eq!((frame.x, frame.width), (0., 300.), "it fills across");
+
+        let (mut b, calls) = browsers();
+        b.ensure(TAB, "https://a.test/");
+        b.zoom_page(TAB, Zoom::In);
+        shown(&mut b, TAB, 1.5);
+        take(&calls);
+        assert_eq!(b.everyday_props(TAB)["viewport"], Value::Null);
+        b.toggle_viewport(TAB);
+        assert_eq!(
+            b.toolbar_height(TAB),
+            TOOLBAR + TOOLBAR_ROW,
+            "its row opens"
+        );
+        let phone = Viewport {
+            size: Some((390, 844)),
+            dark: Some(true),
+        };
+        b.set_viewport(TAB, phone);
+        shown(&mut b, TAB, 1.5);
+        let (frame, scale) = fit(F, (390, 844));
+        let log = take(&calls);
+        for line in [
+            format!(
+                "frame {},{},{},{}",
+                frame.x, frame.y, frame.width, frame.height
+            ),
+            format!("zoom {scale}"),
+            "appearance dark".into(),
+        ] {
+            assert!(log.contains(&format!("{TAB} {line}")), "{line}: {log:?}");
+        }
+        assert_eq!(
+            b.everyday_props(TAB)["viewport"],
+            json!({ "width": 390, "height": 844, "appearance": "dark", "scale": scale })
+        );
+        shown(&mut b, TAB, 1.5);
+        assert!(take(&calls).is_empty(), "unchanged, nothing is said again");
+        // Closing the row: its pane again, at its own zoom on the window's, in the system's appearance.
+        b.toggle_viewport(TAB);
+        shown(&mut b, TAB, 1.5);
+        let log = take(&calls);
+        for line in [
+            "frame 0,0,300,200".into(),
+            format!("zoom {}", 1.5 * 1.1),
+            "appearance system".into(),
+        ] {
+            assert!(log.contains(&format!("{TAB} {line}")), "{line}: {log:?}");
+        }
+        assert_eq!(b.toolbar_height(TAB), TOOLBAR);
+        assert_eq!(b.everyday_props(TAB)["viewport"], Value::Null);
+    }
+
+    #[test]
     fn the_apps_zoom_keys_and_the_find_key_belong_to_a_page_with_the_keyboard() {
         assert_eq!(
             page_key(Some("app.zoom_in"), None),
@@ -542,6 +877,111 @@ mod tests {
         );
         assert_eq!(page_key(None, Some("terminal.clear")), None);
         assert_eq!(page_key(None, None), None);
+    }
+
+    #[test]
+    fn a_page_moves_between_profiles_keeps_its_profile_and_an_agents_page_stays_on_agent() {
+        let (b, calls) = browsers();
+        let file = std::env::temp_dir().join(format!("perch-profiles-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut b = b.kept_in(file.clone());
+        calls.borrow_mut().named = true;
+        let work = BrowserProfile {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            name: "Work".into(),
+        };
+        b.ensure(TAB, "https://a.test/");
+        shown(&mut b, TAB, 1.0);
+        take(&calls);
+        // Until the core says it keeps profiles: no row, and nothing but Default.
+        assert_eq!(b.everyday_props(TAB)["profile"], Value::Null);
+        assert!(b.set_profile(TAB, &work.id).is_err());
+        b.set_profiles(Some(vec![work.clone()]));
+        let names = |b: &Browsers| -> Vec<String> {
+            let options = b.everyday_props(TAB)["profile"]["options"].clone();
+            serde_json::from_value::<Vec<BrowserProfile>>(options)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.name)
+                .collect()
+        };
+        assert_eq!(names(&b), ["Default", "Agent", "Work"]);
+        assert_eq!(b.everyday_props(TAB)["profile"]["current"], "");
+        b.toggle_profiles(TAB);
+        assert_eq!(
+            b.toolbar_height(TAB),
+            TOOLBAR + TOOLBAR_ROW,
+            "its row opens"
+        );
+        // Moved: its view is made again in the profile's store, at the address it shows.
+        b.set_profile(TAB, &work.id).unwrap();
+        shown(&mut b, TAB, 1.0);
+        let log = take(&calls);
+        for line in [
+            "close".into(),
+            format!("create https://a.test/ zoom 1 in {}", work.id),
+        ] {
+            assert!(log.contains(&format!("{TAB} {line}")), "{line}: {log:?}");
+        }
+        // A popup is in its opener's store, which WebKit gave it.
+        calls.borrow_mut().popups.push("popup\n1".into());
+        let popup = b.adopt_popup(TAB, "popup\n1", "about:blank").unwrap();
+        assert_eq!(
+            b.everyday_props(&popup)["profile"]["current"],
+            work.id.as_str()
+        );
+        // Kept between launches.
+        let (again, _) = browsers();
+        let mut again = again.kept_in(file.clone());
+        again.set_profiles(Some(vec![work.clone()]));
+        assert_eq!(
+            again.everyday_props(TAB)["profile"]["current"],
+            work.id.as_str()
+        );
+        // Clearing its data: the store, then its pages load again, signed out.
+        take(&calls);
+        b.clear_profile(TAB);
+        assert_eq!(take(&calls), [format!("clear {}", work.id)]);
+        b.poll_downloads();
+        assert!(take(&calls).contains(&format!("{TAB} Reload")));
+        // An agent's page stays on Agent, and says so.
+        let agent = format!("w1\n\0browser\n{AGENT_TAB}1");
+        b.ensure(&agent, "https://b.test/");
+        assert_eq!(
+            b.everyday_props(&agent)["profile"]["current"],
+            AGENT_PROFILE
+        );
+        assert_eq!(b.everyday_props(&agent)["profile"]["locked"], json!(true));
+        assert_eq!(b.everyday_props(&agent)["profile"]["canClear"], json!(true));
+        calls.borrow_mut().named = false;
+        assert_eq!(
+            b.everyday_props(&agent)["profile"]["canClear"],
+            json!(false),
+            "before macOS 14 an agent's page has a store of its own, which goes with it"
+        );
+        assert_eq!(
+            b.everyday_props(&agent)["profile"]["options"][1]["name"],
+            "Agent",
+            "and it is named for the one it is on"
+        );
+        calls.borrow_mut().named = true;
+        assert!(b.set_profile(&agent, "").is_err());
+        // Settings read again (the address field's keys) keep the profiles, so a removal still finds its store.
+        b.set_prefs(Prefs::default());
+        // A profile removed: its pages go back to Default, and its store goes once they have left it.
+        b.set_profiles(Some(Vec::new()));
+        let log = take(&calls);
+        let (closed, removed) = (
+            log.iter().position(|l| l == &format!("{TAB} close")),
+            log.iter().position(|l| l == &format!("remove {}", work.id)),
+        );
+        assert!(closed.is_some() && closed < removed, "{log:?}");
+        assert_eq!(b.everyday_props(TAB)["profile"]["current"], "");
+        // Without named stores (before macOS 14), Default only.
+        calls.borrow_mut().named = false;
+        assert_eq!(names(&b), ["Default"]);
+        assert!(b.set_profile(TAB, AGENT_PROFILE).is_err());
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

@@ -9,7 +9,9 @@
 //! requests and PDF are read as agents read them (its error, its 404 with the token redacted and no headers, the main
 //! document's status and a failed load). Everyday browsing: a page opens no popup without a click; a popup becomes a
 //! tab of its opener's workspace, keeps `window.opener` and may close itself, or closes when sent straight to a file
-//! (through a redirect too); a refused load is shown as a failure and the next load clears it; a download lands in
+//! (through a redirect too); a refused load is shown as a failure and the next load clears it; a viewport lays the page
+//! out at its own width (`innerWidth`) scaled into its pane, and dark; two profiles keep separate cookies, and a removed
+//! profile's store goes; a download lands in
 //! Downloads (under a `HOME` of the probe's own) with the quarantine attribute. Prints the helpers' pids and
 //! footprints.
 //!
@@ -1237,6 +1239,77 @@ mod probe {
                             check(&format!("Find in page answers {there} for {query:?}"), found == serde_json::json!(there));
                         }
                         pages.borrow_mut().find_close(&key);
+
+                        // A viewport wider than the pane: laid out at its own width, scaled down to fit, and dark.
+                        let laptop = perch_native::browser::everyday::Viewport {
+                            size: Some((1280, 800)),
+                            dark: Some(true),
+                        };
+                        pages.borrow_mut().set_viewport(&key, laptop);
+                        redraw(cx, false);
+                        pause(500).await;
+                        let looks = "JSON.stringify({ width: innerWidth, dark: matchMedia('(prefers-color-scheme: dark)').matches })";
+                        let _ = pages.borrow_mut().command(&key, "vp1", "eval", Some(looks));
+                        let seen = answer(&mut rx, &pages, &exec, "vp1").await;
+                        println!("browser_webkit: viewport 1280x800, dark: {seen:?}");
+                        let seen = match seen {
+                            Ok(serde_json::Value::String(text)) => serde_json::from_str(&text).unwrap_or_default(),
+                            Ok(value) => value,
+                            Err(_) => serde_json::Value::Null,
+                        };
+                        let width = seen["width"].as_f64().unwrap_or(0.);
+                        check(
+                            "a viewport lays the page out at its own width, scaled into its pane, and dark",
+                            (1279. ..=1281.).contains(&width)
+                                && seen["dark"] == serde_json::json!(true)
+                                && pages.borrow().everyday_props(&key)["viewport"]["scale"].as_f64() < Some(1.),
+                        );
+                        pages.borrow_mut().toggle_viewport(&key);
+                        redraw(cx, false);
+
+                        // Profiles: a cookie set in Default is not in a made profile's store, and comes back with
+                        // Default; the made profile's goes with its store.
+                        let work = perch_core::settings::BrowserProfile {
+                            id: "0123456789abcdef0123456789abcdef".into(),
+                            name: "Work".into(),
+                        };
+                        pages.borrow_mut().set_profiles(Some(vec![work.clone()]));
+                        let mut cookies = Vec::new();
+                        for (n, (profile, set)) in [("", "who=default"), (work.id.as_str(), "who=work"), ("", "")].into_iter().enumerate() {
+                            let _ = pages.borrow_mut().set_profile(&key, profile);
+                            redraw(cx, false);
+                            pause(1500).await;
+                            let request = format!("pf{n}");
+                            let script = format!("(() => {{ const was = document.cookie; if ('{set}') document.cookie = '{set}; path=/'; return JSON.stringify({{ was }}); }})()");
+                            let _ = pages.borrow_mut().command(&key, &request, "eval", Some(&script));
+                            cookies.push(answer(&mut rx, &pages, &exec, &request).await.unwrap_or_default());
+                        }
+                        println!("browser_webkit: cookies by profile {cookies:?}");
+                        let had = |n: usize, cookie: &str| cookies[n]["was"].as_str().unwrap_or("").contains(cookie);
+                        check(
+                            "two profiles keep separate cookies",
+                            !had(1, "who=default") && had(2, "who=default") && !had(2, "who=work"),
+                        );
+                        // Removed while a page is on it: the page goes back to Default, then the store goes.
+                        let _ = pages.borrow_mut().set_profile(&key, &work.id);
+                        redraw(cx, false);
+                        pause(1500).await;
+                        pages.borrow_mut().set_profiles(Some(Vec::new()));
+                        redraw(cx, false);
+                        // The window's poll each second tries again while the closed view still has the store open.
+                        for _ in 0..5 {
+                            pause(1000).await;
+                            pages.borrow_mut().poll_downloads();
+                        }
+                        let (send, kept) = std::sync::mpsc::channel();
+                        let _ = <wry::WebView as wry::WebViewExtDarwin>::fetch_data_store_identifiers(move |ids| {
+                            let _ = send.send(ids);
+                        });
+                        pause(1000).await;
+                        let work_store = perch_core::settings::browser_store(&work.id);
+                        let left = kept.try_recv().map(|ids| ids.iter().any(|id| Some(*id) == work_store));
+                        println!("browser_webkit: removed profile's store still listed: {left:?}");
+                        check("a removed profile's store goes", left == Ok(false));
 
                         // A download is a load that starts (clearing the failure) and is no failure itself.
                         pages

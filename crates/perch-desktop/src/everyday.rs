@@ -1,6 +1,7 @@
 //! Everyday browsing for the tab pages: a failed load and its Retry, Find in page, popups and the downloads shelf, with
 //! the native client's WebKit glue and shelf (`perch-native/src/browser/webkit.rs` and `shelf.rs`, included by path,
-//! macOS only). The page's own zoom is the UI's (`WorkspaceBrowser`), on top of the app's.
+//! macOS only). The page's own zoom is the UI's (`WorkspaceBrowser`), on top of the app's, as is its viewport's size
+//! (laid out and scaled there); its viewport's appearance is [`browser_appearance`].
 //!
 //! A popup (`window.open`, `target=_blank`) is a bounded window of its own, made with the configuration WebKit gives (so
 //! it keeps `window.opener`), with no IPC (`capabilities/main.json` grants the main webview only), and may open one
@@ -49,6 +50,137 @@ pub fn popup_allowed() -> bool {
     return webkit::may_make_popup();
     #[cfg(not(target_os = "macos"))]
     true
+}
+
+/// Each tab page's data store, by label, as last made (`browser_show`).
+static STORES: std::sync::Mutex<Option<std::collections::HashMap<String, Option<[u8; 16]>>>> =
+    std::sync::Mutex::new(None);
+
+/// The data store of a page on `profile`: a made profile's own where WebKit keeps named stores (macOS 14 and later),
+/// else the default one. The desktop has no agents' pages, so no Agent profile.
+pub fn store(profile: Option<&str>) -> Option<[u8; 16]> {
+    let store = profile
+        .filter(|p| *p != perch_core::settings::AGENT_PROFILE)
+        .and_then(perch_core::settings::browser_store);
+    #[cfg(target_os = "macos")]
+    return store.filter(|_| webkit::named_stores());
+    #[cfg(not(target_os = "macos"))]
+    store.and(None)
+}
+
+/// Changes of a page's store and a profile's removal, one at a time, so a page is never made again under its label
+/// while a removal waits for that label's old view to go.
+pub static STORE_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The store page `label`'s view was made in, when it has one.
+pub fn store_of(label: &str) -> Option<Option<[u8; 16]>> {
+    let stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    stores.as_ref().and_then(|s| s.get(label).copied())
+}
+
+/// Page `label` is in `store` from now on.
+pub fn note_store(label: &str, store: Option<[u8; 16]>) {
+    let mut stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    stores
+        .get_or_insert_default()
+        .insert(label.to_string(), store);
+}
+
+/// Close page `label` as its tab's close does (its popups too) and wait (up to 2 s) until Tauri no longer knows it or
+/// them, so a view of the same label can be made and their store let go.
+pub async fn close_and_wait(app: &AppHandle, label: &str) -> Result<(), String> {
+    let Some(view) = app.get_webview(label) else {
+        return Ok(());
+    };
+    let popups: Vec<String> = openers(|openers| {
+        (openers.iter())
+            .filter(|(_, opener)| opener.as_str() == label)
+            .map(|(popup, _)| popup.clone())
+            .collect()
+    });
+    crate::browser::close_view(app, &view).await?;
+    for _ in 0..40 {
+        let gone = |popup: &String| app.get_webview_window(popup).is_none();
+        if app.get_webview(label).is_none() && popups.iter().all(gone) {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Err("the page's old profile did not close in time".into())
+}
+
+/// Clear every cookie and all site data of tab page `id`'s profile, then load its pages again. Only a made profile's:
+/// the default store also holds Perch's own window's data.
+#[tauri::command]
+pub async fn browser_clear_data(app: AppHandle, id: String) -> Result<(), String> {
+    let label = crate::browser::label(&id)?;
+    let stores = STORES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default();
+    let Some(store) = stores.get(&label).copied().flatten() else {
+        return Err("only a profile you made can be cleared here".into());
+    };
+    let labels: Vec<String> = (stores.into_iter())
+        .filter(|(_, s)| *s == Some(store))
+        .map(|(label, _)| label)
+        .collect();
+    #[cfg(target_os = "macos")]
+    app.clone()
+        .run_on_main_thread(move || {
+            // SAFETY: on the main thread.
+            unsafe {
+                webkit::clear_store(Some(store), move || {
+                    for view in labels.iter().filter_map(|label| app.get_webview(label)) {
+                        let _ = view.reload();
+                    }
+                })
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, labels);
+    Ok(())
+}
+
+/// A profile the person removed (`profile`, its id): its pages close (the UI shows them again in Default) and then
+/// its store and data go.
+#[tauri::command]
+pub async fn browser_remove_profile(app: AppHandle, profile: String) -> Result<(), String> {
+    let changing = STORE_CHANGES.lock().await;
+    let Some(store) = perch_core::settings::browser_store(&profile)
+        .filter(|_| profile != perch_core::settings::AGENT_PROFILE)
+    else {
+        return Err("not a profile".into());
+    };
+    let labels: Vec<String> = (STORES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .iter())
+    .filter(|(_, s)| **s == Some(store))
+    .map(|(label, _)| label.clone())
+    .collect();
+    for label in labels {
+        close_and_wait(&app, &label).await?;
+        STORES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default()
+            .remove(&label);
+    }
+    drop(changing);
+    // WebKit refuses while a closed view still has the store open, and lets it go a moment later.
+    // ponytail: 30 tries a second apart; a store still open after that keeps its data, and the UI drops the error.
+    #[cfg(target_os = "macos")]
+    for tries in 0.. {
+        match app.remove_data_store(store).await {
+            Err(_) if tries < 30 => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            done => return done.map_err(|e| e.to_string()),
+        }
+    }
+    Ok(())
 }
 
 /// The workspace whose shelf page `label`'s downloads go on, as the UI says when it shows or polls the page.
@@ -284,6 +416,8 @@ pub struct Failure {
 #[derive(Default, serde::Serialize)]
 pub struct Status {
     failure: Option<Failure>,
+    /// WebKit keeps named data stores here (macOS 14 and later), which profiles need.
+    named: bool,
     #[cfg(target_os = "macos")]
     downloads: Vec<shelf::Download>,
     #[cfg(not(target_os = "macos"))]
@@ -390,6 +524,9 @@ pub fn watch<R: tauri::Runtime>(view: &tauri::Webview<R>, popup: Option<&str>) {
 
 /// A tab's page or a popup closed: its watches and failure go, and so do the popups it opened.
 pub fn forget(app: &AppHandle, label: &str) {
+    if let Some(stores) = STORES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        stores.remove(label);
+    }
     let opened: Vec<String> = openers(|openers| {
         openers.remove(label);
         openers
@@ -451,6 +588,7 @@ pub async fn browser_status(
             let _ = app.run_on_main_thread(|| heard::FLIGHTS.with(|flights| flights.poll()));
         }
         Ok(Status {
+            named: webkit::named_stores(),
             failure: heard.failures.get(&label).map(|(url, reason)| Failure {
                 url: url.clone(),
                 reason: reason.clone(),
@@ -548,6 +686,50 @@ pub async fn browser_download(
         let _ = (app, download, action, workspace);
         Ok(())
     }
+}
+
+/// Tab page `id`'s appearance (`prefers-color-scheme`): `light`, `dark`, or `system` (the window's).
+#[tauri::command]
+pub async fn browser_appearance(
+    app: AppHandle,
+    id: String,
+    appearance: String,
+) -> Result<(), String> {
+    let dark = match appearance.as_str() {
+        "system" => None,
+        "light" => Some(false),
+        "dark" => Some(true),
+        _ => return Err("the appearance is light, dark or system".into()),
+    };
+    let Some(view) = app.get_webview(&crate::browser::label(&id)?) else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    view.with_webview(move |platform| {
+        use objc2::runtime::AnyObject;
+        let web = platform.inner().cast::<AnyObject>();
+        // SAFETY: with_webview runs on the main thread with a live WKWebView, an NSView; a nil appearance follows the
+        // window's.
+        unsafe {
+            let look: *mut AnyObject = match dark {
+                None => std::ptr::null_mut(),
+                Some(dark) => {
+                    let name = if dark {
+                        "NSAppearanceNameDarkAqua"
+                    } else {
+                        "NSAppearanceNameAqua"
+                    };
+                    let name = objc2_foundation::NSString::from_str(name);
+                    objc2::msg_send![objc2::class!(NSAppearance), appearanceNamed: &*name]
+                }
+            };
+            let _: () = objc2::msg_send![web, setAppearance: look];
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (view, dark);
+    Ok(())
 }
 
 #[cfg(test)]

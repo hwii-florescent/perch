@@ -124,9 +124,9 @@ pub enum TerminalEvent {
     Ended,
     /// The core would not end the session; it keeps running. The reason is the core's.
     EndRefused(String),
-    /// A person clicked a link with the link key held. Opening it is the window's: it runs the
-    /// system's handler, which the terminal never does itself.
-    OpenLink(Target),
+    /// A person clicked a link with the link key held; `true` with Shift held too (a web link opens where Settings
+    /// does not say). Opening it is the window's: the terminal never runs a handler itself.
+    OpenLink(Target, bool),
     /// A person right-clicked a selection where the Context Bridge is available: the window may
     /// offer "Ask agent about selection…" at this point. Nothing is captured or sent.
     AskAgentOffered(Point<Pixels>),
@@ -1608,7 +1608,7 @@ impl TerminalView {
         // The link key and a click on a link opens it: no selection, no report to the program.
         if event.button == GpuiButton::Left
             && Self::link_key(event.modifiers)
-            && self.open_link_at(event.position, cx)
+            && self.open_link_at(event.position, event.modifiers.shift, cx)
         {
             return;
         }
@@ -1756,9 +1756,9 @@ impl TerminalView {
         self.cwd = cwd;
     }
 
-    /// Whether the key that turns the pointer over a link into a click on it is held: Command.
+    /// Whether the key that turns the pointer over a link into a click on it is held: Command, with or without Shift.
     fn link_key(modifiers: Modifiers) -> bool {
-        modifiers.platform && !modifiers.alt && !modifiers.shift && !modifiers.control
+        modifiers.platform && !modifiers.alt && !modifiers.control
     }
 
     /// The link under the pointer, for the underline and the pointing hand.
@@ -1794,14 +1794,19 @@ impl TerminalView {
 
     /// Open the link at `position`, if there is one that leads somewhere: say so, and do
     /// nothing more. A file counts only when it exists here.
-    fn open_link_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    fn open_link_at(
+        &mut self,
+        position: Point<Pixels>,
+        shift: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(hit) = self.link_under(position) else {
             return false;
         };
         let cwd = self.cwd.clone().or_else(|| self.vt.pwd());
         match links::resolve(&hit.target, cwd.as_deref(), self.host_id() == "local") {
             Some(target) => {
-                cx.emit(TerminalEvent::OpenLink(target));
+                cx.emit(TerminalEvent::OpenLink(target, shift));
                 true
             }
             None => false,

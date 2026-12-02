@@ -292,7 +292,7 @@ export function useDevicesProps() {
       pairCancel: () => { setPairing(null); ask("device.pair.cancel").then(take); },
       revoke: (deviceId) => { ask("device.revoke", { deviceId }).then(take); },
       pairLink,
-      openExternal: (url) => { host().command("link.open", { url }); },
+      openExternal: (url) => { host().command("link.open", { url, external: true }); },
     },
   };
 }
@@ -332,7 +332,7 @@ export function useAgentsProps() {
       refresh: () => fetchList(),
       setEnabled: (providerId, enabled) => fetchList({ providerId, enabled }),
       setDefault: (providerId) => fetchList({ providerId, isDefault: true }),
-      openExternal: (url) => { host().command("link.open", { url }); },
+      openExternal: (url) => { host().command("link.open", { url, external: true }); },
     },
   };
 }

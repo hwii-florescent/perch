@@ -133,7 +133,7 @@ pub fn open_path(path: &std::path::Path, reveal: bool) -> io::Result<()> {
         .ok_or_else(|| io::Error::other(format!("opening {} failed: {status}", path.display())))
 }
 
-fn is_web_link(url: &str) -> bool {
+pub(crate) fn is_web_link(url: &str) -> bool {
     url.len() <= 2048
         && url.starts_with("https://")
         && url.len() > "https://".len()

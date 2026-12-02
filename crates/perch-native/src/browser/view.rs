@@ -18,6 +18,7 @@ use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send, sel, Encode, Encoding, RefEncode};
+use perch_core::settings::{browser_store, AGENT_PROFILE};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
@@ -28,9 +29,12 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtMacos, WebViewExtMacOS};
+use wry::{
+    NewWindowResponse, WebViewBuilder, WebViewBuilderExtDarwin, WebViewBuilderExtMacos,
+    WebViewExtDarwin, WebViewExtMacOS,
+};
 
 /// Each page's later answers, tagged with its key.
 pub type Events = UnboundedSender<(String, PageEvent)>;
@@ -50,6 +54,10 @@ impl HasWindowHandle for Parent {
 /// Makes [`WryPage`]s over one window.
 pub struct WryFactory {
     window: Rc<Window>,
+    /// Stores WebKit has cleared, for [`PageFactory::take_cleared`].
+    cleared: Rc<RefCell<Vec<Option<[u8; 16]>>>>,
+    /// Removed profiles' stores WebKit still had open, and how often each was tried ([`PageFactory::retry_removals`]).
+    unremoved: Unremoved,
 }
 
 /// What a window's pages share.
@@ -96,6 +104,8 @@ impl WryFactory {
                 popups: RefCell::default(),
                 made: Cell::new(0),
             }),
+            cleared: Rc::default(),
+            unremoved: Arc::default(),
         })
     }
 }
@@ -125,8 +135,15 @@ pub(super) fn popup_opens(url: &str) -> bool {
 }
 
 impl PageFactory for WryFactory {
-    fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView> {
-        let Some(page) = build(&self.window, key, frame, 0, None) else {
+    fn create(
+        &mut self,
+        key: &str,
+        url: &str,
+        frame: Frame,
+        zoom: f64,
+        profile: &str,
+    ) -> Box<dyn PageView> {
+        let Some(page) = build(&self.window, key, frame, 0, None, profile) else {
             return Box::new(Gone {
                 key: key.into(),
                 events: self.window.events.clone(),
@@ -154,6 +171,54 @@ impl PageFactory for WryFactory {
         // SAFETY: main thread.
         unsafe { super::webkit::reveal(path) }
     }
+
+    fn named_stores(&self) -> bool {
+        super::webkit::named_stores()
+    }
+
+    fn clear_store(&mut self, store: Option<[u8; 16]>) {
+        let cleared = Rc::downgrade(&self.cleared);
+        // SAFETY: main thread.
+        unsafe {
+            super::webkit::clear_store(store, move || {
+                if let Some(cleared) = cleared.upgrade() {
+                    cleared.borrow_mut().push(store);
+                }
+            })
+        }
+    }
+
+    fn take_cleared(&mut self) -> Vec<Option<[u8; 16]>> {
+        std::mem::take(&mut self.cleared.borrow_mut())
+    }
+
+    fn remove_store(&mut self, store: [u8; 16]) {
+        remove_store(store, 0, &self.unremoved);
+    }
+
+    fn retry_removals(&mut self) {
+        let due = std::mem::take(&mut *self.unremoved.lock().unwrap_or_else(|e| e.into_inner()));
+        for (store, tries) in due {
+            remove_store(store, tries, &self.unremoved);
+        }
+    }
+}
+
+/// Removed profiles' stores to try again, with their tries so far.
+type Unremoved = Arc<Mutex<Vec<([u8; 16], u32)>>>;
+
+/// Remove named `store` and its data. WebKit refuses while a view still has it open (a page just closed lets go a
+/// moment later), so a refused one is tried again each second.
+/// ponytail: 30 tries; a store still open after that (an unadopted popup's) keeps its data, said only on stderr.
+fn remove_store(store: [u8; 16], tries: u32, unremoved: &Unremoved) {
+    let unremoved = Arc::clone(unremoved);
+    wry::WebView::remove_data_store(&store, move |done| match done {
+        Err(_) if tries < 30 => {
+            (unremoved.lock().unwrap_or_else(|e| e.into_inner())).push((store, tries + 1))
+        }
+        Err(error) => eprintln!("perch-native: a removed profile's store could not go: {error}"),
+        Ok(()) => {}
+    });
 }
 
 /// A page over `window`, called `key`, not loading anything yet; a popup (`popup`: what WebKit gave for it) `depth`
@@ -164,9 +229,11 @@ fn build(
     frame: Frame,
     depth: u8,
     popup: Option<(wry::NewWindowFeatures, &str)>,
+    profile: &str,
 ) -> Option<WryPage> {
     let name: super::webkit::Name = Rc::new(RefCell::new(key.into()));
-    // A page an agent opened keeps nothing of the person's: a non-persistent WebKit data store, no logins.
+    // A page an agent opened keeps nothing of the person's: it is on Agent, the agents' own store (macOS 14 and later:
+    // one named store that every agent's page shares and keeps between launches; before: a non-persistent one each).
     let agent_page = key.contains(&format!(
         "\n\0browser\n{}",
         perch_core::browser_agent::AGENT_TAB
@@ -180,8 +247,12 @@ fn build(
     let opener = navigate_to.clone();
     let (popups, opener_name) = (Rc::downgrade(window), name.clone());
     // No URL yet: the recorder goes in before the first load (`capture.rs`).
+    // Its profile's data store (`everyday.rs`; a popup gets its opener's, which WebKit gives). An agent's page is always
+    // on Agent, whose store before macOS 14 is the page's own non-persistent one: it keeps nothing of the person's.
+    let profile = if agent_page { AGENT_PROFILE } else { profile };
+    let store = browser_store(profile).filter(|_| super::webkit::named_stores());
     let mut builder = WebViewBuilder::new()
-        .with_incognito(agent_page)
+        .with_incognito(profile == AGENT_PROFILE && store.is_none())
         .with_bounds(rect(frame))
         .with_focused(false)
         .with_visible(popup.is_none())
@@ -220,7 +291,12 @@ fn build(
             builder = builder.with_webview_configuration(features.opener.target_configuration);
             Some(url.to_string())
         }
-        None => None,
+        None => {
+            if let Some(store) = store {
+                builder = builder.with_data_store_identifier(store);
+            }
+            None
+        }
     };
     let view = match builder.build_as_child(&window.parent) {
         Ok(view) => Rc::new(view),
@@ -285,7 +361,7 @@ fn open_popup(
         width: 1.,
         height: 1.,
     };
-    let page = build(window, &key, frame, depth, Some((features, url)))?;
+    let page = build(window, &key, frame, depth, Some((features, url)), "")?;
     let web = page.web.clone();
     window.popups.borrow_mut().insert(key.clone(), page);
     let url = url.to_string();
@@ -1079,6 +1155,25 @@ impl PageView for WryPage {
             if responds.as_bool() {
                 let _: () = msg_send![self.web(), setInspectable: on];
             }
+        }
+    }
+
+    fn set_appearance(&mut self, dark: Option<bool>) {
+        // SAFETY: main thread, live WKWebView, an NSView; a nil appearance follows the window's (the system's).
+        unsafe {
+            let appearance: *mut AnyObject = match dark {
+                None => std::ptr::null_mut(),
+                Some(dark) => {
+                    let name = if dark {
+                        "NSAppearanceNameDarkAqua"
+                    } else {
+                        "NSAppearanceNameAqua"
+                    };
+                    let name = objc2_foundation::NSString::from_str(name);
+                    msg_send![class!(NSAppearance), appearanceNamed: &*name]
+                }
+            };
+            let _: () = msg_send![self.web(), setAppearance: appearance];
         }
     }
 

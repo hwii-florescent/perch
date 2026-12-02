@@ -364,8 +364,22 @@ pub async fn browser_show(
     zoom: Option<f64>,
     // The workspace whose downloads shelf the page's downloads go on, known before its first load.
     workspace: Option<String>,
+    // The page's profile (`everyday.rs`): a made one's own data store; another profile than its view's makes it again.
+    profile: Option<String>,
 ) -> Result<(), String> {
     let label = label(&id)?;
+    let store = crate::everyday::store(profile.as_deref());
+    // One store change at a time (a profile's removal closes its pages too), held while the view is made; the new
+    // store is noted once the old view has gone, and the old one again when it did not go.
+    let _changing = crate::everyday::STORE_CHANGES.lock().await;
+    if let Some(was) = crate::everyday::store_of(&label).filter(|was| *was != store) {
+        if let Err(error) = crate::everyday::close_and_wait(&app, &label).await {
+            crate::everyday::note_store(&label, was);
+            return Err(error);
+        }
+    }
+    crate::everyday::note_store(&label, store);
+    // After the close, which forgets what was heard of the old view.
     crate::everyday::note_workspace(&label, workspace);
     let (position, size) = (LogicalPosition::new(x, y), LogicalSize::new(width, height));
     if let Some(view) = app.get_webview(&label) {
@@ -382,7 +396,11 @@ pub async fn browser_show(
     // Made at about:blank, which Tauri does not load: the first load starts below, once the page's watch is in (popups
     // only from a click, downloads on the shelf), and leaves nothing behind it in Back.
     let blank = "about:blank".parse().map_err(|e| format!("{e}"))?;
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(blank));
+    if let Some(store) = store {
+        builder = builder.data_store_identifier(store);
+    }
+    let builder = builder
         .initialization_script_for_all_frames(crate::everyday::BLANK_POPUP)
         // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
         // this tab instead of vanishing, if the tab may go there.
@@ -548,6 +566,7 @@ pub async fn browser_focus(
 /// Hide the page (its tab is not on screen, or something is drawn over it); it keeps its state.
 #[tauri::command]
 pub async fn browser_hide(app: AppHandle, id: String) -> Result<(), String> {
+    let _changing = crate::everyday::STORE_CHANGES.lock().await;
     match app.get_webview(&label(&id)?) {
         Some(view) => {
             #[cfg(target_os = "macos")]
@@ -561,22 +580,27 @@ pub async fn browser_hide(app: AppHandle, id: String) -> Result<(), String> {
 /// Destroy the page (its tab was closed).
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
+    // After a show waiting for a store change, never before it.
+    let _changing = crate::everyday::STORE_CHANGES.lock().await;
     match app.get_webview(&label(&id)?) {
-        Some(view) => {
-            #[cfg(target_os = "macos")]
-            release_focus(&app, &view).await?;
-            if let Some(asked) = ASKED_FILE
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_mut()
-            {
-                asked.remove(view.label());
-            }
-            crate::everyday::forget(&app, view.label());
-            view.close().map_err(|e| e.to_string())
-        }
+        Some(view) => close_view(&app, &view).await,
         None => Ok(()),
     }
+}
+
+/// Close tab page `view`: the keyboard back to Perch, its asked file, its popups and what was heard of it, then it.
+pub async fn close_view(app: &AppHandle, view: &tauri::Webview) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    release_focus(app, view).await?;
+    if let Some(asked) = ASKED_FILE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        asked.remove(view.label());
+    }
+    crate::everyday::forget(app, view.label());
+    view.close().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

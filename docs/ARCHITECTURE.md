@@ -1104,7 +1104,7 @@ only when the person turns on Settings > General > Browser (`browserWebInspector
 
 **Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
 viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|
-click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|wait`; capability `agent.consent.v1`, shared
+click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport|wait`; capability `agent.consent.v1`, shared
 with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait` needs a grant held by the
 agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` needs that grant and asks
 every time too, naming the file and the origin, and the file goes only to that origin. Without a grant the core holds
@@ -1273,6 +1273,28 @@ view's focus is not known. A download goes only directly into Downloads under a 
 quarantine attribute and is never opened (the desktop app does this on macOS, each tab's and popup's watch in before
 its first load; elsewhere it leaves downloads to its engine, as before). Evidence:
 [security gates](evidence/security-gates-2026-11.md).
+
+A web link a program printed (terminal, agent chat, Markdown) opens where Settings > General > Browser says
+(`browserLinks`: the system browser by default, or Perch); Shift with the click opens it in the other place
+(`workspace/browsing.rs` `open_web_link`, the web's `links.ts` `openWebLink`). In Perch it shows the workspace's tab
+for that address if there is one, else takes the place of the browser page on screen (that page stays a tab), else
+opens beside the active tab. A page's viewport draws it at a size of its own (a preset or `<w>x<h>`, each side 200 to
+4096 CSS pixels), centred in its pane and scaled down by page zoom when it does not fit, so `innerWidth` is the width
+chosen, and light or dark through the view's `NSAppearance` (`browser/everyday.rs` `fit`; the desktop lays it out
+in `WorkspaceBrowser` and sets the appearance with `browser_appearance`). The toolbar's viewport row sets it, as does
+`perch browser viewport`, an action like the others (a grant, then the window checks the size again and sets it
+itself; the page's script only says where it is). It is not kept between launches.
+
+A page's profile is the WebKit data store it uses (`browser/everyday.rs`): Default (the person's), Agent (every agent's
+page; a person may put a page of theirs there too, to sign in for agents; before macOS 14 each agent's page has its own
+non-persistent store) or one the person made in Settings > General > Browser (`browserProfiles`, capability
+`browser.profiles.v1`; the core gives each an id that names its store in every client; named stores need macOS 14).
+The toolbar's profile row moves a person's page (its view is made again in the other store, at the address it shows)
+and clears a profile's cookies and site data after a confirm in the same row; a mod's `run` does neither outside the
+person's own click or key, and no agent verb changes a profile. A page keeps its profile between launches; one on a
+profile no longer listed is on Default, and a profile removed while an app runs loses its store there. The desktop app
+offers its made profiles (no Agent: it has no agents' pages) and never clears Default, whose store also holds Perch's
+own window's data.
 
 Active web content must stay outside privileged app DOM/Tauri authority.
 The existing desktop browser uses native child webviews, not an iframe;

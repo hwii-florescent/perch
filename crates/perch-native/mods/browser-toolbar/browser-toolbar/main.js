@@ -16,19 +16,26 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! open (`find`: Enter for the next match, Shift-Enter for the one before, Escape closes); and the workspace's
 //! downloads (`downloads`), each with Cancel or Show in Finder, its name cut only before its end (its extension always
 //! shows) and a finished one the system will not check marked. `zoom` is the page's own zoom, shown when it is not
-//! 100%, with its reset. Each is a row 32 pixels high, as Perch lays the page under them.
+//! 100%, with its reset. `viewport` (where Perch has it) is a button that opens a row for the page's size (a preset, or
+//! the size an agent set) and its appearance, and says how far the page is scaled down to fit. `profile` (where the
+//! core keeps profiles) is a button, named for the page's profile when it is not Default, that opens a row to move the
+//! page to another profile or clear the profile's data after a confirm; an agent's page shows its profile, fixed. Each is a row 32 pixels
+//! high, as Perch lays the page under them.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:browser-toolbar` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
-import { useEffect, useRef } from "react";
-import { cn, ghostButton, PageIcon } from "@perch/sdk";
+import { useEffect, useRef, useState } from "react";
+import { cn, ghostButton, PageIcon, segmentClass } from "@perch/sdk";
 // No SDK call at a stock source's top level (docs/MOD-SDK.md, "Stock screen sources"): the class is joined when drawn.
 const BTN_LOOK = "grid h-7 w-7 shrink-0 place-items-center focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-fg max-[700px]:size-11";
 const LINE = { fill: "none", stroke: "currentColor", strokeWidth: "1.3", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
 /** A row under the toolbar's own: 32 pixels, as Perch lays the page under it. */
 const ROW = "flex h-8 shrink-0 items-center gap-2 bg-surface-0 px-[10px] text-[11px] text-subtext-0";
 const TEXT_BTN = "h-6 shrink-0 rounded-ui px-2 text-[11px] text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg disabled:opacity-50";
+/** The sizes the viewport row offers, as the core's `VIEWPORTS` (`perch browser viewport phone`). */
+const VIEWPORTS = [["Phone", 390, 844], ["Tablet", 820, 1180], ["Laptop", 1280, 800]];
+const APPEARANCES = [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }];
 const size = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
 /** A download's name as shown: without characters that show nothing (format characters, the other default-ignorable
  * ones such as U+034F, and combining marks on no letter), spaces run together, and split so only its start is ever
@@ -54,7 +61,158 @@ function downloadState(download) {
         return "Cancelled";
     return download.total > 0 ? `${Math.floor((download.received / download.total) * 100)}%` : size(download.received);
 }
-export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal, design, failure, find, zoom, downloads }) {
+/** The viewport row: the page's size (a preset, or one an agent set), its appearance, how far it is scaled down. Segments,
+ * not lists: the native window draws this screen under the page, where a list could not open. */
+function ViewportRow({ viewport, textButton }) {
+    const sized = viewport.width && viewport.height ? `${viewport.width}x${viewport.height}` : "fit";
+    const sizes = [
+        { value: "fit", label: "Fill", title: "The page fills its pane" },
+        ...VIEWPORTS.map(([label, w, h]) => ({ value: `${w}x${h}`, label, title: `${label}, ${w}×${h}` })),
+    ];
+    if (!sizes.some((size) => size.value === sized))
+        sizes.push({ value: sized, label: sized.replace("x", "×"), title: "The size an agent set" });
+    const set = (next) => viewport.onSet({ width: viewport.width, height: viewport.height, appearance: viewport.appearance, ...next });
+    const SEGMENT = "h-6 shrink-0 px-2 text-[11px]";
+    return (_jsxs("div", {
+        className: ROW,
+        "data-testid": "browser-viewport-row",
+        children: [
+            _jsx("div", {
+                className: "flex shrink-0 items-center gap-0.5",
+                role: "group",
+                "aria-label": "Page size",
+                children: sizes.map((size) => (_jsx("button", {
+                    type: "button",
+                    className: cn(segmentClass({ active: size.value === sized }), SEGMENT),
+                    "data-testid": `browser-viewport-size-${size.value}`,
+                    title: size.title,
+                    "aria-pressed": size.value === sized,
+                    onClick: () => {
+                        const [width, height] = size.value === "fit" ? [null, null] : size.value.split("x").map(Number);
+                        set({ width, height });
+                    },
+                    children: size.label
+                }, size.value)))
+            }),
+            _jsx("div", {
+                className: "flex shrink-0 items-center gap-0.5",
+                role: "group",
+                "aria-label": "Appearance",
+                children: APPEARANCES.map((look) => (_jsx("button", {
+                    type: "button",
+                    className: cn(segmentClass({ active: look.value === viewport.appearance }), SEGMENT),
+                    "data-testid": `browser-viewport-appearance-${look.value}`,
+                    "aria-pressed": look.value === viewport.appearance,
+                    onClick: () => set({ appearance: look.value }),
+                    children: look.label
+                }, look.value)))
+            }),
+            viewport.scale < 1 && _jsxs("span", {
+                className: "min-w-0 truncate",
+                "data-testid": "browser-viewport-scale",
+                children: [
+                    "Scaled to ",
+                    Math.round(viewport.scale * 100),
+                    "% to fit"
+                ]
+            }),
+            _jsx("span", { className: "flex-1" }),
+            _jsx("button", {
+                type: "button",
+                className: textButton,
+                "data-testid": "browser-viewport-done",
+                title: "The page fills its pane again, in the system's appearance",
+                onClick: viewport.onToggle,
+                children: "Done"
+            })
+        ]
+    }));
+}
+/** The profile row: the profiles the page may be on, and its profile's Clear data, which asks first in the same row. */
+function ProfileRow({ profile, textButton }) {
+    const [confirming, setConfirming] = useState(false);
+    const name = profile.options.find((option) => option.id === profile.current)?.name ?? "Default";
+    const SEGMENT = "h-6 shrink-0 px-2 text-[11px]";
+    if (confirming) {
+        return (_jsxs("div", {
+            className: ROW,
+            role: "alertdialog",
+            "aria-label": `Clear ${name}'s data`,
+            "data-testid": "browser-profile-row",
+            children: [
+                _jsxs("span", {
+                    className: "min-w-0 truncate text-fg",
+                    children: [
+                        "Clear ",
+                        name,
+                        "'s cookies and site data? You are signed out of its sites."
+                    ]
+                }),
+                _jsx("span", { className: "flex-1" }),
+                _jsx("button", {
+                    type: "button",
+                    className: textButton,
+                    "data-testid": "browser-profile-clear-cancel",
+                    onClick: () => setConfirming(false),
+                    children: "Cancel"
+                }),
+                _jsx("button", {
+                    type: "button",
+                    className: cn(textButton, "text-red"),
+                    "data-testid": "browser-profile-clear-confirm",
+                    onClick: () => { setConfirming(false); profile.onClear(); },
+                    children: "Clear data"
+                })
+            ]
+        }));
+    }
+    return (_jsxs("div", {
+        className: ROW,
+        "data-testid": "browser-profile-row",
+        children: [
+            _jsx("div", {
+                className: "flex shrink-0 items-center gap-0.5",
+                role: "group",
+                "aria-label": "Profile",
+                children: profile.options.map((option) => (_jsx("button", {
+                    type: "button",
+                    className: cn(segmentClass({ active: option.id === profile.current }), SEGMENT),
+                    "data-testid": `browser-profile-${option.id || "default"}`,
+                    "aria-pressed": option.id === profile.current,
+                    disabled: profile.locked,
+                    onClick: () => profile.onPick(option.id),
+                    children: option.name
+                }, option.id)))
+            }),
+            profile.locked && _jsx("span", {
+                className: "min-w-0 truncate",
+                children: "An agent's page stays on Agent."
+            }),
+            !profile.locked && !profile.named && _jsx("span", {
+                className: "min-w-0 truncate",
+                children: "Profiles need macOS 14 or later."
+            }),
+            _jsx("span", { className: "flex-1" }),
+            profile.canClear !== false && _jsx("button", {
+                type: "button",
+                className: textButton,
+                "data-testid": "browser-profile-clear",
+                title: `Clear ${name}'s cookies and site data`,
+                onClick: () => setConfirming(true),
+                children: "Clear data\u2026"
+            }),
+            _jsx("button", {
+                type: "button",
+                className: textButton,
+                "data-testid": "browser-profile-done",
+                onClick: profile.onToggle,
+                children: "Done"
+            })
+        ]
+    }));
+}
+export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal, design, failure, find, zoom, downloads, viewport, profile }) {
+    const profileName = profile?.options.find((option) => option.id === profile.current)?.name;
     const { rows, picked } = address;
     const BTN = cn(ghostButton, BTN_LOOK);
     const TEXT = cn(ghostButton, TEXT_BTN);
@@ -218,6 +376,61 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
                             "%"
                         ]
                     })),
+                    profile && (_jsxs("button", {
+                        type: "button",
+                        className: cn(profile.current ? TEXT : BTN, "flex items-center gap-1", profile.open && "bg-surface-1 text-fg"),
+                        "data-testid": "browser-profile",
+                        title: `Profile: ${profileName ?? "Default"}`,
+                        "aria-label": `Profile: ${profileName ?? "Default"}`,
+                        "aria-pressed": profile.open,
+                        onClick: profile.onToggle,
+                        children: [
+                            _jsxs("svg", {
+                                width: "14",
+                                height: "14",
+                                viewBox: "0 0 20 20",
+                                ...LINE,
+                                children: [
+                                    _jsx("circle", {
+                                        cx: "10",
+                                        cy: "7",
+                                        r: "3"
+                                    }),
+                                    _jsx("path", { d: "M4.5 16.5c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5" })
+                                ]
+                            }),
+                            profile.current && _jsx("span", {
+                                className: "max-w-[96px] truncate",
+                                children: profileName ?? "Default"
+                            })
+                        ]
+                    })),
+                    viewport && (_jsx("button", {
+                        type: "button",
+                        className: cn(BTN, viewport.open && "bg-surface-1 text-fg"),
+                        "data-testid": "browser-viewport",
+                        title: viewport.open ? "Fill the pane again" : "Viewport: this page at a size of its own, light or dark",
+                        "aria-label": "Viewport",
+                        "aria-pressed": viewport.open,
+                        disabled: !started,
+                        onClick: viewport.onToggle,
+                        children: _jsxs("svg", {
+                            width: "14",
+                            height: "14",
+                            viewBox: "0 0 20 20",
+                            ...LINE,
+                            children: [
+                                _jsx("rect", {
+                                    x: "6",
+                                    y: "3",
+                                    width: "8",
+                                    height: "14",
+                                    rx: "1.5"
+                                }),
+                                _jsx("path", { d: "M9 14.5h2" })
+                            ]
+                        })
+                    })),
                     design && (_jsx("button", {
                         type: "button",
                         className: cn(BTN, design.on && "bg-surface-1 text-fg"),
@@ -358,7 +571,13 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
                         children: "Done"
                     })
                 ]
-            })), downloads && shelf.length > 0 && (_jsxs("div", {
+            })), profile?.open && _jsx(ProfileRow, {
+                profile: profile,
+                textButton: TEXT
+            }), viewport?.open && _jsx(ViewportRow, {
+                viewport: viewport,
+                textButton: TEXT
+            }), downloads && shelf.length > 0 && (_jsxs("div", {
                 className: ROW,
                 role: "region",
                 "aria-label": "Downloads",

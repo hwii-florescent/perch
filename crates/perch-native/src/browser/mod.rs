@@ -125,6 +125,8 @@ pub trait PageView {
     }
     /// Whether Safari's Web Inspector may attach to the page (Settings > General > Browser, macOS 13.3 and later).
     fn set_inspectable(&mut self, _on: bool) {}
+    /// The page's appearance (`prefers-color-scheme`): dark, light, or None for the system's.
+    fn set_appearance(&mut self, _dark: Option<bool>) {}
     /// Find `query` in the page, the next match or (`backwards`) the one before; answers [`PageEvent::Found`].
     fn find(&mut self, _query: &str, _backwards: bool) {}
     /// The page is called `key` from now on (a popup adopted as a tab).
@@ -206,7 +208,29 @@ fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static st
 
 /// Makes views; `url` is where the new page starts (always one [`navigable`] allows).
 pub trait PageFactory {
-    fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView>;
+    /// A page `key` over `frame` loading `url`, in `profile`'s data store (`everyday.rs`).
+    fn create(
+        &mut self,
+        key: &str,
+        url: &str,
+        frame: Frame,
+        zoom: f64,
+        profile: &str,
+    ) -> Box<dyn PageView>;
+    /// Whether WebKit keeps named data stores here (macOS 14 and later), which every profile but Default needs.
+    fn named_stores(&self) -> bool {
+        false
+    }
+    /// Clear every cookie and all site data of `store` (None: the default store); [`Self::take_cleared`] says when.
+    fn clear_store(&mut self, _store: Option<[u8; 16]>) {}
+    /// The stores cleared since last asked.
+    fn take_cleared(&mut self) -> Vec<Option<[u8; 16]>> {
+        Vec::new()
+    }
+    /// Remove named `store` and its data; no view uses it any more.
+    fn remove_store(&mut self, _store: [u8; 16]) {}
+    /// Try again the removals WebKit refused while a closed view still had its store open (each second).
+    fn retry_removals(&mut self) {}
     /// The view WebKit made for popup `key` ([`PageEvent::Popup`]), handed over once.
     fn adopt(&mut self, _key: &str) -> Option<Box<dyn PageView>> {
         None
@@ -290,6 +314,8 @@ pub struct Prefs {
     pub suggestions: bool,
     /// Safari's Web Inspector may attach to pages (`browserWebInspector`, off unless the person turned it on).
     pub inspectable: bool,
+    /// The profiles the person made, once known from a core that keeps them (`Browsers::set_profiles`).
+    pub profiles: Option<Vec<perch_core::settings::BrowserProfile>>,
 }
 
 /// What a key in the address bar did.
@@ -368,6 +394,9 @@ struct Kept {
     drawer: Vec<DrawerPage>,
     #[serde(default)]
     pages: BTreeMap<String, PageMeta>,
+    /// Each page's profile, when not Default (`everyday.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    profiles: BTreeMap<String, String>,
 }
 
 /// Every browser page of one window.
@@ -429,7 +458,10 @@ impl Browsers {
                 meta.url.clear();
             }
             meta.icon = safe_icon(&meta.icon);
-            self.pages.insert(key, Page::new(meta));
+            let mut page = Page::new(meta);
+            let profile = kept.profiles.get(&key).map_or("", String::as_str);
+            page.everyday.keep_profile(&key, profile);
+            self.pages.insert(key, page);
         }
         self.file = Some(file);
         self
@@ -437,7 +469,7 @@ impl Browsers {
 
     fn save(&self) {
         let Some(file) = &self.file else { return };
-        let kept = Kept {
+        let mut kept = Kept {
             drawer: self.drawer.clone(),
             pages: self
                 .pages
@@ -447,7 +479,17 @@ impl Browsers {
                 .filter(|(key, _)| !key.contains(perch_core::browser_agent::AGENT_TAB))
                 .map(|(key, page)| (key.clone(), page.meta.clone()))
                 .collect(),
+            profiles: BTreeMap::new(),
         };
+        kept.profiles = (kept.pages.keys())
+            .filter_map(|key| {
+                Some((
+                    key.clone(),
+                    self.pages.get(key)?.everyday.profile().to_string(),
+                ))
+            })
+            .filter(|(_, profile)| !profile.is_empty())
+            .collect();
         // Convenience only, as the web's localStorage: a failed write loses nothing open.
         if let Ok(bytes) = serde_json::to_vec_pretty(&kept) {
             let _ = std::fs::write(file, bytes);
@@ -471,10 +513,12 @@ impl Browsers {
     pub fn ensure(&mut self, key: &str, url: &str) {
         self.pages.entry(key.to_string()).or_insert_with(|| {
             let url = if navigable(url) { url } else { "" };
-            Page::new(PageMeta {
+            let mut page = Page::new(PageMeta {
                 url: url.into(),
                 ..PageMeta::default()
-            })
+            });
+            page.everyday.keep_profile(key, "");
+            page
         });
     }
 
@@ -600,16 +644,21 @@ impl Browsers {
         let mut changed = false;
         let inspectable = self.prefs.inspectable;
         for (key, page) in self.pages.iter_mut() {
-            // The page's own zoom on top of the window's (`everyday.rs`).
-            let zoom = zoom * page.everyday.zoom();
             let was = page.visible;
             let covered = cover || page.address.open;
-            let frame = page.painted.filter(|f| !f.tiny());
-            match frame {
-                Some(frame) if page.started() && !covered => {
+            // Its pane at the page's own zoom on top of the window's, or its viewport (`everyday.rs`).
+            let painted = page.painted.filter(|f| !f.tiny());
+            match painted.map(|frame| page.everyday.placed(frame, zoom)) {
+                Some((frame, zoom)) if page.started() && !covered => {
+                    let made = page.view.is_none();
                     let view = page.view.get_or_insert_with(|| {
-                        self.factory.create(key, &page.meta.url, frame, zoom)
+                        let profile = page.everyday.profile();
+                        self.factory
+                            .create(key, &page.meta.url, frame, zoom, profile)
                     });
+                    if let Some(dark) = page.everyday.appearance_due(made) {
+                        view.set_appearance(dark);
+                    }
                     if page.frame != Some(frame) {
                         view.set_frame(frame);
                         page.frame = Some(frame);
@@ -834,6 +883,12 @@ impl Browsers {
                 .is_some_and(|url| navigable(url) && url != "about:blank")
         {
             return Err("bad_request");
+        }
+        // The window sets a viewport itself once the page's script answers that the call passed its checks.
+        if verb == "viewport" {
+            let viewport =
+                everyday::Viewport::from_value(&call["viewport"]).ok_or("bad_request")?;
+            self.ask_viewport(key, request, viewport);
         }
         if !reads {
             if let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) {
@@ -1096,6 +1151,17 @@ pub mod fake {
         pub grabbed: bool,
         /// Every script a page ran, in order.
         pub scripts: Vec<String>,
+        /// WebKit keeps named data stores (macOS 14 and later).
+        pub named: bool,
+        /// Stores cleared, not yet told.
+        pub cleared: Vec<Option<[u8; 16]>>,
+    }
+
+    /// A store as the log names it: its id in hex, or `default`.
+    pub fn store_name(store: Option<[u8; 16]>) -> String {
+        store.map_or("default".into(), |bytes| {
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        })
     }
 
     pub struct FakePage {
@@ -1175,6 +1241,14 @@ pub mod fake {
         fn set_inspectable(&mut self, on: bool) {
             self.note(format!("inspectable {on}"));
         }
+        fn set_appearance(&mut self, dark: Option<bool>) {
+            let look = match dark {
+                None => "system",
+                Some(true) => "dark",
+                Some(false) => "light",
+            };
+            self.note(format!("appearance {look}"));
+        }
         fn find(&mut self, query: &str, backwards: bool) {
             let way = if backwards { "backwards" } else { "forward" };
             self.note(format!("find {query} {way}"));
@@ -1197,11 +1271,22 @@ pub mod fake {
     pub struct FakeFactory(pub Rc<RefCell<Calls>>);
 
     impl PageFactory for FakeFactory {
-        fn create(&mut self, key: &str, url: &str, _: Frame, zoom: f64) -> Box<dyn PageView> {
+        fn create(
+            &mut self,
+            key: &str,
+            url: &str,
+            _: Frame,
+            zoom: f64,
+            profile: &str,
+        ) -> Box<dyn PageView> {
+            let profile = match profile {
+                "" => String::new(),
+                profile => format!(" in {profile}"),
+            };
             self.0
                 .borrow_mut()
                 .log
-                .push(format!("{key} create {url} zoom {zoom}"));
+                .push(format!("{key} create {url} zoom {zoom}{profile}"));
             Box::new(FakePage {
                 key: key.into(),
                 calls: self.0.clone(),
@@ -1230,6 +1315,23 @@ pub mod fake {
                 .borrow_mut()
                 .log
                 .push(format!("reveal {}", path.display()));
+        }
+        fn named_stores(&self) -> bool {
+            self.0.borrow().named
+        }
+        fn clear_store(&mut self, store: Option<[u8; 16]>) {
+            let mut calls = self.0.borrow_mut();
+            calls.log.push(format!("clear {}", store_name(store)));
+            calls.cleared.push(store);
+        }
+        fn take_cleared(&mut self) -> Vec<Option<[u8; 16]>> {
+            std::mem::take(&mut self.0.borrow_mut().cleared)
+        }
+        fn remove_store(&mut self, store: [u8; 16]) {
+            self.0
+                .borrow_mut()
+                .log
+                .push(format!("remove {}", store_name(Some(store))));
         }
     }
 
@@ -1337,6 +1439,32 @@ mod tests {
                 Err("bad_request")
             );
         }
+        // A viewport the window sets itself, from what it checks again; then the page's script says where it is.
+        let viewport = |viewport: serde_json::Value| serde_json::json!({ "call": { "verb": "act", "action": "viewport", "viewport": viewport } });
+        let tablet =
+            viewport(serde_json::json!({ "width": 820, "height": 1180, "appearance": "dark" }));
+        assert_eq!(b.agent_command(key, "r9", "viewport", &tablet), Ok(()));
+        assert_eq!(b.everyday_props(key)["viewport"], serde_json::Value::Null);
+        // A refusal (another address than expected) leaves the page as it was; the call's own answer sets it.
+        b.agent_answered(
+            key,
+            "r9",
+            &Ok(serde_json::json!({ "ok": false, "error": "expected_url_mismatch" })),
+        );
+        assert_eq!(b.everyday_props(key)["viewport"], serde_json::Value::Null);
+        assert_eq!(b.agent_command(key, "r9", "viewport", &tablet), Ok(()));
+        b.agent_answered(key, "r8", &Ok(serde_json::json!({ "ok": true })));
+        assert_eq!(b.everyday_props(key)["viewport"], serde_json::Value::Null);
+        b.agent_answered(key, "r9", &Ok(serde_json::json!({ "ok": true })));
+        assert_eq!(
+            b.everyday_props(key)["viewport"]["width"],
+            serde_json::json!(820)
+        );
+        let huge = viewport(serde_json::json!({ "width": 99999, "height": 10 }));
+        assert_eq!(
+            b.agent_command(key, "r10", "viewport", &huge),
+            Err("bad_request")
+        );
         // Only the script this window ships runs: no call, a call for another verb, or no such verb runs nothing.
         for (verb, args) in [
             ("click", serde_json::json!({ "script": "alert(1)" })),
@@ -1360,7 +1488,9 @@ mod tests {
             [
                 page("evaluate r3"),
                 page("evaluate r4"),
-                page("evaluate r5")
+                page("evaluate r5"),
+                page("evaluate r9"),
+                page("evaluate r9")
             ]
         );
         // The page took a keyboard the person did not give it: it is given back; one they gave it stays.

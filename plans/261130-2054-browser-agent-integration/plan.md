@@ -165,7 +165,7 @@ agent, with Stop, which revokes that run's grants at once.
 | 5 | [Tauri and web parity](phase-05-tauri-and-web-parity.md) | 12h | 1 to 4 | none | pending (web only: the Tauri app is to be removed, DECISIONS 2026-12-01) |
 | 6 | [Phone visibility](phase-06-phone-visibility.md) | 10h | 2 | D4 | pending |
 | 7 | [Remote hosts](phase-07-remote-hosts.md) | 20h | 2 | question 7 for 7B | pending |
-| 8 | [Everyday browser and profiles](phase-08-everyday-browser-and-profiles.md) | 24h | 2 for profiles; slices otherwise independent | D7 | in-progress (profiles, link routing, viewport open) |
+| 8 | [Everyday browser and profiles](phase-08-everyday-browser-and-profiles.md) | 24h | 2 for profiles; slices otherwise independent | D7 | done |
 | 9 | [Docs and decisions](phase-09-docs-and-decisions.md) | 4h | each phase | none | pending |
 
 Comparison with Orca and T3 Code, row by row with sources: [comparison.md](comparison.md).

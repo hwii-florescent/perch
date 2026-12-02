@@ -36,6 +36,9 @@ pub(super) struct Browsing {
     asked: HashMap<String, String>,
     recorded: HashMap<String, (String, String)>,
     blanks: u64,
+    /// Tabs opened before the window had pages, with their address: their pages are made with the pages, before the
+    /// frame that draws them (a link clicked in a terminal has no window to make the pages with).
+    unmade: Vec<(String, String)>,
     /// The pages last told to the core (`browser.pages`), so an unchanged set is not sent again.
     reported: Option<Vec<perch_core::protocol::BrowserPageReport>>,
     /// The pages agents showed in their chats (`visual_tabs`), made once one's tab is open, and the titles they were
@@ -95,10 +98,16 @@ impl Workspace {
             Some(given) => given,
             None => self.webkit_pages(window, cx)?,
         };
-        let made = match file {
+        let mut made = match file {
             Some(file) => made.kept_in(file),
             None => made,
         };
+        for (id, url) in self.browsing.unmade.drain(..) {
+            made.ensure(&id, &url);
+            if !url.is_empty() {
+                made.focus(&id);
+            }
+        }
         let pages: Shared = Rc::new(RefCell::new(made));
         slot::attach(window.window_handle().window_id(), pages.clone());
         // The web polls each shown page once a second for where it is.
@@ -155,7 +164,9 @@ impl Workspace {
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
         if let PageEvent::Answer { request, result } = event {
             if let Some(pages) = &self.browsing.pages {
-                pages.borrow_mut().keep_keyboard_out();
+                let mut pages = pages.borrow_mut();
+                pages.keep_keyboard_out();
+                pages.agent_answered(key, &request, &result);
             }
             if request.starts_with(crate::browser::design::REQUEST) {
                 self.design_answered(key, &request, result, cx);
@@ -214,6 +225,7 @@ impl Workspace {
         pages.borrow_mut().keep_keyboard_out();
         pages.borrow_mut().begin_frame();
         pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
+        pages.borrow_mut().set_profiles(self.browser_profiles(cx));
         pages.borrow_mut().window_active(window.is_window_active());
         self.report_pages(&pages, cx);
         *self.browsing.keys.borrow_mut() = Some((
@@ -853,22 +865,99 @@ impl Workspace {
             }
         };
         let id = format!("{workspace}\n{BROWSER}{path}");
-        self.enter_workspace(workspace, cx);
-        let started = !path.starts_with("blank:");
-        if let Some(pages) = &self.browsing.pages {
-            let mut pages = pages.borrow_mut();
-            pages.ensure(&id, if started { &path } else { "" });
-            if started {
-                pages.focus(&id);
-            }
-        }
-        if self.tabs.contains(&id) {
-            self.tabs.show(&id);
+        let url = if path.starts_with("blank:") {
+            ""
         } else {
-            self.tabs.open(&id);
-        }
+            &path
+        };
+        self.open_page_tab(workspace, &id, url, cx);
         self.after_change(cx);
         Ok(id)
+    }
+
+    /// Show browser tab `id` of `workspace`, made at `url` ("" for an empty bar) when it is new.
+    fn open_page_tab(&mut self, workspace: &str, id: &str, url: &str, cx: &mut Context<Self>) {
+        self.enter_workspace(workspace, cx);
+        match &self.browsing.pages {
+            Some(pages) => {
+                let mut pages = pages.borrow_mut();
+                pages.ensure(id, url);
+                if !url.is_empty() {
+                    pages.focus(id);
+                }
+            }
+            None => self.browsing.unmade.push((id.into(), url.into())),
+        }
+        if self.tabs.contains(id) {
+            self.tabs.show(id);
+        } else {
+            self.tabs.open(id);
+        }
+    }
+
+    /// A person's click on a web link (a terminal's, Markdown's or a screen's `link.open`): Settings > General >
+    /// Browser says where (`browserLinks`, the system's browser by default) and Shift held with the click says the
+    /// other place. In Perch, a page of the shown workspace already at that address is shown; else a new page takes
+    /// the place of the browser on screen, or opens beside the focused pane when no browser is on screen (as a tab of
+    /// its own when that split is full). Anything but an http(s) URL, or no workspace shown, goes to the system.
+    pub fn open_web_link(&mut self, url: &str, shift: bool, cx: &mut Context<Self>) {
+        let web = url::Url::parse(url)
+            .ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https"));
+        let in_perch = self.links_in_perch(cx) != shift;
+        let (Some(web), Some(workspace), true) = (web, self.shown_workspace(cx), in_perch) else {
+            return (self.opener)(&Target::Url(url.to_string()));
+        };
+        let prefix = format!("{workspace}\n{BROWSER}");
+        let at_address =
+            |key: &str, pages: &Browsers| url::Url::parse(&pages.url(key)).is_ok_and(|u| u == web);
+        let showing = self.browsing.pages.as_ref().and_then(|pages| {
+            let pages = pages.borrow();
+            self.tabs
+                .strip()
+                .iter()
+                .find(|t| t.starts_with(&prefix) && at_address(t, &pages))
+                .cloned()
+        });
+        let shown = self.tabs.shown();
+        if let Some(id) = showing.as_ref().filter(|id| shown.contains(id)) {
+            self.tabs.show(id);
+            return self.after_change(cx);
+        }
+        let browser = shown.into_iter().find(|t| t.starts_with(&prefix));
+        let source = self.tabs.active().map(str::to_string);
+        let id = showing.unwrap_or_else(|| {
+            // A tab named by this address that has moved on keeps its page: this one is new.
+            let id = format!("{prefix}{url}");
+            if !self.tabs.contains(&id) {
+                return id;
+            }
+            self.browsing.blanks += 1;
+            format!(
+                "{prefix}blank:{}-{}",
+                std::process::id(),
+                self.browsing.blanks
+            )
+        });
+        self.open_page_tab(&workspace, &id, url, cx);
+        match (browser, source) {
+            (Some(browser), _) => {
+                self.tabs.take_place(&id, &browser);
+            }
+            (None, Some(source)) => {
+                self.tabs.drop_beside(&id, &source, Side::Right);
+            }
+            (None, None) => {}
+        }
+        self.after_change(cx);
+    }
+
+    /// Settings > General > Browser: web links open in Perch (`browserLinks: "perch"`), not the system's browser.
+    fn links_in_perch(&self, cx: &App) -> bool {
+        let model = self.sidebar.read(cx).model();
+        let on = model.store.settings.as_ref();
+        on.and_then(|s| s.get("browserLinks"))
+            .is_some_and(|v| v == "perch")
     }
 
     /// The browser's commands: `browser.open` and the toolbar screen's. None for any other command.
@@ -979,7 +1068,7 @@ impl Workspace {
             }
             "browser.addressKey" => {
                 let prefs = self.read_prefs(cx);
-                pages.borrow_mut().prefs = prefs;
+                pages.borrow_mut().set_prefs(prefs);
                 let done = pages
                     .borrow_mut()
                     .address_key(&key, text("name").unwrap_or(""));
@@ -1033,7 +1122,18 @@ impl Workspace {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             inspectable: self.web_inspector(cx),
+            profiles: None,
         }
+    }
+
+    /// The browser profiles the person made (`browserProfiles`), when the core keeps them; None while unknown.
+    fn browser_profiles(&self, cx: &App) -> Option<Vec<perch_core::settings::BrowserProfile>> {
+        let store = &self.sidebar.read(cx).model().store;
+        let kept = (store.local_capabilities.iter())
+            .any(|c| c == perch_core::settings::BROWSER_PROFILES_CAPABILITY);
+        let settings = store.settings.as_ref().filter(|_| kept)?;
+        // A list it cannot read is unknown, never "none": an empty list removes every profile's store.
+        serde_json::from_value(settings.get("browserProfiles")?.clone()).ok()
     }
 
     /// Settings > General > Browser: Safari's Web Inspector may attach to pages (off unless the person turned it on).
@@ -1050,7 +1150,7 @@ impl Workspace {
     fn address_lookups(&mut self, pages: &Shared, key: &str, cx: &mut Context<Self>) {
         let prefs = self.read_prefs(cx);
         let wants_suggestions = prefs.suggestions;
-        pages.borrow_mut().prefs = prefs;
+        pages.borrow_mut().set_prefs(prefs);
         let Some(typed) = pages.borrow().typed(key) else {
             self.browsing.suggest = None;
             return;

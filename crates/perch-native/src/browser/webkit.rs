@@ -673,6 +673,41 @@ pub unsafe fn quarantine(path: &Path, source: &str) -> bool {
     }
 }
 
+/// Whether WebKit keeps named data stores (macOS 14 and later), which every browser profile but Default needs.
+pub fn named_stores() -> bool {
+    // SAFETY: asks a class whether it answers a class method.
+    unsafe {
+        let named: Bool = msg_send![class!(WKWebsiteDataStore), respondsToSelector: sel!(dataStoreForIdentifier:)];
+        named.as_bool()
+    }
+}
+
+/// Remove every cookie and all site data of `store` (None: the default store); `done` once WebKit has. A named store
+/// only where [`named_stores`].
+///
+/// # Safety
+/// Main thread.
+pub unsafe fn clear_store(store: Option<[u8; 16]>, done: impl FnOnce() + 'static) {
+    let data: *mut AnyObject = match store {
+        None => msg_send![class!(WKWebsiteDataStore), defaultDataStore],
+        Some(_) if !named_stores() => return,
+        Some(bytes) => {
+            let id = objc2_foundation::NSUUID::from_bytes(bytes);
+            msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: &*id]
+        }
+    };
+    let every: *mut AnyObject = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
+    let ever: *mut AnyObject = msg_send![class!(NSDate), distantPast];
+    let done = RefCell::new(Some(done));
+    let block = block2::RcBlock::new(move || {
+        if let Some(done) = done.borrow_mut().take() {
+            done();
+        }
+    });
+    let _: () =
+        msg_send![data, removeDataOfTypes: every, modifiedSince: ever, completionHandler: &*block];
+}
+
 /// Show `path` selected in Finder; nothing is opened.
 ///
 /// # Safety

@@ -1001,6 +1001,31 @@ impl Tabs {
         true
     }
 
+    /// Put tab `new` in the pane `old` holds in its split, sizes kept: `old` stays a tab of the strip, just after
+    /// `new`, and `new` gets the keyboard (a link opened in Perch takes the place of the page on screen). `false`,
+    /// and nothing changes, when `old` is in no split, `new` is not a tab, or the two are one tab or already together.
+    pub fn take_place(&mut self, new: &str, old: &str) -> bool {
+        let together = self
+            .set_of(Some(old))
+            .is_some_and(|i| self.sets[i].has(new));
+        if new == old || !self.contains(new) || !self.in_split(old) || together {
+            return false;
+        }
+        self.leave(new);
+        let Some(i) = self.set_of(Some(old)) else {
+            return false;
+        };
+        self.sets[i] = self.sets[i].swap(old, new);
+        if let Some(from) = self.strip.iter().position(|tab| tab == new) {
+            let tab = self.strip.remove(from);
+            let at = self.strip.iter().position(|t| t == old).unwrap_or(0);
+            self.strip.insert(at, tab);
+        }
+        self.zoomed = false;
+        self.focus(new);
+        true
+    }
+
     /// Dissolve the set `id` is in: every tab in it shows alone again (`separateAll`).
     pub fn untile(&mut self, id: &str) {
         self.sets.retain(|set| !set.has(id));
@@ -1512,6 +1537,35 @@ mod tests {
         let before = t.clone();
         assert!(!t.drop_beside("a", "a", Side::Right));
         assert_eq!(t, before, "a drop that cannot be changes nothing");
+    }
+
+    #[test]
+    fn a_tab_takes_the_place_of_a_pane_and_the_pane_stays_a_tab() {
+        let mut t = tabs(&["a", "b", "c", "d"]);
+        assert!(t.drop_beside("b", "a", Side::Right));
+        assert!(t.drop_beside("c", "b", Side::Down));
+        let before = t.clone();
+        assert!(!t.take_place("d", "nope"), "no such pane");
+        assert!(!t.take_place("a", "b"), "already together");
+        assert!(!t.take_place("b", "d"), "d is in no split");
+        assert_eq!(t, before, "a place that cannot be taken changes nothing");
+        assert!(t.take_place("d", "c"));
+        assert_eq!(t.active(), Some("d"), "the new tab has the keyboard");
+        assert_eq!(
+            t.visible(),
+            Some(Node::Split {
+                dir: Dir::Row,
+                kids: vec![pane("a"), split(Dir::Col, &["b", "d"])],
+                sizes: vec![0.5, 0.5],
+            })
+        );
+        assert_eq!(
+            t.strip(),
+            ["a", "b", "d", "c"],
+            "c stays, after the tab in its place"
+        );
+        t.show("c");
+        assert_eq!(t.shown(), ["c"], "c shows alone now");
     }
 
     #[test]

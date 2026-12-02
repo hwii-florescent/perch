@@ -3,7 +3,9 @@
 // browser page on screen (`browser-toolbar#<page key>`). The page, its address, the dropdown's rows and the keys that
 // walk them are the window's (as the web's `WorkspaceBrowser`): `perch.props()` holds `key`, `native`, `started`,
 // `icon`, the address `value`, its `rows`, the `picked` row, `design` (Design mode, where offered), and a failed load
-// (`failure`), Find (`find`), the page's `zoom` and the workspace's `downloads`; every action is a window command (`browser.*`,
+// (`failure`), Find (`find`), the page's `zoom`, its `viewport` (null while its row is closed), its `profile` (null where the
+// core keeps no profiles) and the workspace's `downloads`;
+// every action is a window command (`browser.*`,
 // with the page's `key`). The field keeps what is typed while it has the keyboard, so typing never waits for the
 // window; the window's value comes back when the page moves on its own.
 //
@@ -24,7 +26,7 @@ const BAR = { display: "flex", flexDirection: "column", width: "100%", height: "
 /** Keys the window's address bar answers (the web's `onKeyDown`); any other key types. */
 const BAR_KEYS = new Set(["ArrowDown", "ArrowUp", "Escape", "Enter"]);
 
-function Toolbar({ pageKey, native, started, icon, value, rows, picked, design, failure, find, zoom, downloads }) {
+function Toolbar({ pageKey, native, started, icon, value, rows, picked, design, failure, find, zoom, downloads, viewport, profile }) {
   const run = (command, args = {}) => runningHost().command(command, { key: pageKey, ...args });
   const [draft, setDraft] = useState(value);
   // What is typed in Find stays here, as the address does: typing never waits for the window.
@@ -96,6 +98,20 @@ function Toolbar({ pageKey, native, started, icon, value, rows, picked, design, 
         }
       : null,
     zoom: { level: zoom, onReset: () => run("browser.zoom", { step: "reset" }) },
+    profile: profile
+      ? {
+          ...profile,
+          onToggle: () => run("browser.profileToggle"),
+          onPick: (id) => run("browser.profile", { profile: id }),
+          onClear: () => run("browser.profileClear"),
+        }
+      : undefined,
+    viewport: {
+      ...(viewport ?? { width: null, height: null, appearance: "system", scale: 1 }),
+      open: viewport !== null,
+      onToggle: () => run("browser.viewportToggle"),
+      onSet: (next) => run("browser.viewport", next),
+    },
     downloads: {
       items: downloads,
       onCancel: (id) => run("browser.download.cancel", { id }),
@@ -134,6 +150,28 @@ function props(raw) {
           }
         : null,
     zoom: number(raw.zoom, 1),
+    profile:
+      raw.profile && typeof raw.profile === "object" && Array.isArray(raw.profile.options)
+        ? {
+            current: String(raw.profile.current ?? ""),
+            open: raw.profile.open === true,
+            options: raw.profile.options
+              .filter((o) => o && typeof o.id === "string" && typeof o.name === "string")
+              .map((o) => ({ id: o.id, name: o.name })),
+            locked: raw.profile.locked === true,
+            named: raw.profile.named === true,
+            canClear: raw.profile.canClear !== false,
+          }
+        : null,
+    viewport:
+      raw.viewport && typeof raw.viewport === "object"
+        ? {
+            width: Number.isInteger(raw.viewport.width) ? raw.viewport.width : null,
+            height: Number.isInteger(raw.viewport.height) ? raw.viewport.height : null,
+            appearance: ["light", "dark"].includes(raw.viewport.appearance) ? raw.viewport.appearance : "system",
+            scale: number(raw.viewport.scale, 1),
+          }
+        : null,
     downloads: Array.isArray(raw.downloads)
       ? raw.downloads
           .filter((d) => d && Number.isInteger(d.id) && typeof d.name === "string" && STATES.has(d.state))

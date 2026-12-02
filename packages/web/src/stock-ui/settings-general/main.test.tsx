@@ -31,6 +31,45 @@ it("offers Storage where Perch can open it, and not on a phone", () => {
   expect(row()).toBeNull();
 });
 
+it("says web links open in the system browser until Perch is picked", () => {
+  act(() => root.render(<GeneralSettings {...props({})} settings={{}} />));
+  const links = () => host.querySelector<HTMLElement>('[data-testid="settings-browser-links"]')!;
+  expect(host.textContent).toContain("Open web links in");
+  expect(links().textContent).toContain("System browser");
+  act(() => root.render(<GeneralSettings {...props({})} settings={{ browserLinks: "perch" }} />));
+  expect(links().textContent).toContain("Perch");
+  expect(links().textContent).not.toContain("System browser");
+});
+
+it("lists browser profiles only from a core that keeps them, adds one by a free name and removes one after asking", () => {
+  const updateSettings = vi.fn();
+  const q = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+  act(() => root.render(<GeneralSettings {...props({ updateSettings })} settings={{}} />));
+  expect(q("settings-browser-profiles")).toHaveLength(0);
+  const work = { id: "0123456789abcdef0123456789abcdef", name: "Work" };
+  act(() => root.render(<GeneralSettings {...props({ updateSettings })} settings={{ browserProfiles: [work] }} />));
+  expect(q("settings-browser-profile").map((row) => row.textContent)).toEqual(["WorkRemove"]);
+  const input = q("settings-browser-profile-name")[0] as HTMLInputElement;
+  const type = (text: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  for (const taken of ["agent", " work ", "Default"]) {
+    type(taken);
+    expect((q("settings-browser-profile-add")[0] as HTMLButtonElement).disabled, taken).toBe(true);
+    expect(host.textContent).toContain("That name is taken.");
+  }
+  type(" Personal ");
+  act(() => q("settings-browser-profile-add")[0]!.click());
+  expect(updateSettings).toHaveBeenLastCalledWith({ browserProfiles: [work, { id: "", name: "Personal" }] });
+  updateSettings.mockClear();
+  act(() => q("settings-browser-profile-remove")[0]!.click());
+  expect(updateSettings).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("Remove Work and its data?");
+  act(() => q("settings-browser-profile-remove-confirm")[0]!.click());
+  expect(updateSettings).toHaveBeenLastCalledWith({ browserProfiles: [] });
+});
+
 it("offers Safari's Web Inspector off by default, and turns it on only when the person flips it", () => {
   const updateSettings = vi.fn();
   act(() => root.render(<GeneralSettings {...props({ updateSettings })} settings={{}} />));

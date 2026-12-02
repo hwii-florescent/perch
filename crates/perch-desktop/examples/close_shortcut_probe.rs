@@ -318,6 +318,7 @@ mod probe {
             300.,
             None,
             None,
+            None,
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -476,6 +477,7 @@ mod probe {
                 300.,
                 None,
                 None,
+                None,
             )
             .await
             .map_err(anyhow::Error::msg)?;
@@ -523,6 +525,7 @@ mod probe {
             0.,
             400.,
             300.,
+            None,
             None,
             None,
         )
@@ -581,6 +584,7 @@ mod probe {
                 0.,
                 400.,
                 300.,
+                None,
                 None,
                 None,
             )
@@ -654,6 +658,7 @@ mod probe {
             0.,
             400.,
             300.,
+            None,
             None,
             None,
         )

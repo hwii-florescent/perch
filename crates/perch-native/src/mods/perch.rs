@@ -435,16 +435,22 @@ const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 6
 /// `perch.run` of a command that loads an address in the person's own browser pages, with their logins, outside
 /// the person's own click or key in that screen.
 const NO_ACTIVATION: &str =
-    "Only the person's own click or key in this screen loads an address in their browser pages.";
+    "Only the person's own click or key in this screen loads an address in their browser pages or changes their profiles.";
 
 /// Whether `perch.run(id, args)` loads an address in one of the person's own browser pages (with their logins): an
 /// open at an address, the address field's keys (Enter goes), a suggestion picked. A screen runs these only while it
-/// handles the person's own click or key, as a browser's user activation: an agent can write a user mod.
+/// handles the person's own click or key, as a browser's user activation: an agent can write a user mod. A web link
+/// (`link.open`) is a click's too: where Settings or Shift say, it opens in a Perch page.
 /// ponytail: the address field's typing (`browser.addressChange`) comes as the text input's change, which carries no
-/// gesture; it only sets the draft that Enter (gated here) loads.
+/// gesture; it only sets the draft that Enter (gated here) loads. A page's profile (whose logins it loads with) and
+/// clearing a profile's data are the person's in the same way.
 fn loads_address(id: &str, args: Option<&Value>) -> bool {
     match id {
-        "browser.addressKey" | "browser.choose" => true,
+        "browser.addressKey"
+        | "browser.choose"
+        | "browser.profile"
+        | "browser.profileClear"
+        | "link.open" => true,
         "browser.open" => args
             .and_then(|args| args.get("url"))
             .and_then(Value::as_str)
@@ -3169,8 +3175,8 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
     ),
     (
         "link.open",
-        "Open an https link in the browser (a click's choice)",
-        "{url}",
+        "Open an https link where Settings says (a click's choice; shift: the other place; external: the system browser)",
+        "{url, shift?, external?}",
     ),
     (
         "session.start",
@@ -3931,6 +3937,22 @@ fn draws_worktree_menu(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_link_and_an_address_load_only_on_the_persons_click_or_key() {
+        assert!(loads_address("link.open", None));
+        assert!(loads_address("browser.profile", None));
+        let open = |url: &str| serde_json::json!({ "url": url });
+        assert!(loads_address(
+            "browser.open",
+            Some(&open("https://a.test/"))
+        ));
+        assert!(
+            !loads_address("browser.open", Some(&open(" "))),
+            "a blank page loads nothing"
+        );
+        assert!(!loads_address("file.open", None));
+    }
 
     #[test]
     fn a_chat_uploads_only_files_given_to_that_screen_for_its_session() {

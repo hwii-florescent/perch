@@ -457,8 +457,8 @@ export function createPerchTerminal(
     // Proposed-API addon; a version skew shouldn't take the pane down.
   }
 
-  // Clickable links (plain URLs and OSC 8 hyperlinks): click opens perch's browser tab,
-  // Cmd/Ctrl+click the OS browser (links.ts). Opening directly (no confirmation dialog) is deliberate:
+  // Clickable links (plain URLs and OSC 8 hyperlinks): a click opens where Settings > General > Browser
+  // says, Shift+click the other place, Cmd/Ctrl+click the OS browser (links.ts). Opening directly (no confirmation dialog) is deliberate:
   // a click is itself the explicit user action, exactly like clicking a link
   // in iTerm2 or any other terminal — the CLIs' own output already contains
   // URLs a user is expected to open (docs, PR links, etc.), and interposing a

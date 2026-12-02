@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("../browserNative", () => ({
+vi.mock("../browserNative", async (original) => ({
+  fitViewport: (await original<typeof import("../browserNative")>()).fitViewport,
+  browserViewports: new Map(),
   nativeBrowser: true,
   browserAddressDrafts: new Map(),
   BROWSER_COVERS: '[role="dialog"], [role="menu"], [role="listbox"]',
@@ -332,6 +334,74 @@ it("the desktop page's failed load offers Retry, its own zoom multiplies the app
   }
   await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(q("browser-find")).toBeNull();
+});
+
+it("the desktop page's viewport is drawn at its CSS size, centred and scaled to fit, light or dark, until Done", async () => {
+  const { browserPageZooms } = await import("../browserNative");
+  browserPageZooms.clear();
+  await show("https://a.test/");
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const pick = async (group: string, value: string) => {
+    await act(async () => q(`${group}-${value}`)!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+  };
+  const lastShow = () => vi.mocked(browserCall).mock.calls.filter(([command]) => command === "show").at(-1)?.[1] as { x: number; y: number; width: number; height: number; zoom: number };
+  expect(q("browser-viewport-row")).toBeNull();
+  await act(async () => q("browser-viewport")!.click());
+  expect(q("browser-viewport-row")).not.toBeNull();
+  await pick("browser-viewport-size", "390x844");
+  // The pane is 800 by 600: the phone is scaled to 600/844 and centred; its CSS size stays 390 by 844.
+  const shown = lastShow();
+  const scale = 600 / 844;
+  expect(shown.zoom).toBeCloseTo(scale);
+  expect(shown.width / shown.zoom).toBeCloseTo(390);
+  expect(shown.height / shown.zoom).toBeCloseTo(844);
+  expect(shown.x).toBeCloseTo((800 - 390 * scale) / 2);
+  expect(q("browser-viewport-scale")!.textContent).toBe("Scaled to 71% to fit");
+  await pick("browser-viewport-appearance", "dark");
+  expect(browserCall).toHaveBeenCalledWith("appearance", { id: "test", appearance: "dark" });
+  vi.mocked(browserCall).mockClear();
+  await act(async () => q("browser-viewport-done")!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  expect(lastShow()).toMatchObject({ x: 0, y: 0, width: 800, height: 600, zoom: 1 });
+  expect(browserCall).toHaveBeenCalledWith("appearance", { id: "test", appearance: "system" });
+  expect(q("browser-viewport-row")).toBeNull();
+});
+
+it("the desktop page's profile is kept with the page and goes with each show; clearing asks first; a removed one goes", async () => {
+  const { useBrowserPages } = await import("../browserPages");
+  const work = { id: "0123456789abcdef0123456789abcdef", name: "Work" };
+  usePerchStore.setState({ serverInfo: { capabilities: ["browser.profiles.v1"] } as never, settings: { browserProfiles: [work] } as never });
+  vi.mocked(browserCall).mockImplementation(async (command) => (command === "status" ? { failure: null, downloads: [], named: true } : null) as never);
+  await show("https://a.test/");
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const lastShow = () => vi.mocked(browserCall).mock.calls.filter(([command]) => command === "show").at(-1)?.[1] as { profile?: string } | undefined;
+  // Drawn dark, then moved: the view made again in the other store is told dark again, after it is shown.
+  await act(async () => q("browser-viewport")!.click());
+  await act(async () => q("browser-viewport-appearance-dark")!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  await act(async () => q("browser-profile")!.click());
+  expect(q("browser-profile-clear")).toBeNull();
+  expect(q("browser-profile-agent")).toBeNull();
+  await act(async () => q(`browser-profile-${work.id}`)!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  expect(lastShow()?.profile).toBe(work.id);
+  const calls = vi.mocked(browserCall).mock.calls.map(([command, args]) => [command, (args as { appearance?: string }).appearance]);
+  expect(calls.slice(calls.findLastIndex(([command]) => command === "show"))).toContainEqual(["appearance", "dark"]);
+  expect(useBrowserPages.getState().pages.test?.profile).toBe(work.id);
+  expect(q("browser-profile")!.textContent).toBe("Work");
+  await act(async () => q("browser-profile-clear")!.click());
+  expect(browserCall).not.toHaveBeenCalledWith("clear_data", expect.anything());
+  await act(async () => q("browser-profile-clear-confirm")!.click());
+  expect(browserCall).toHaveBeenCalledWith("clear_data", { id: "test" });
+  // Removed in Settings: the app removes its store, and the page shows again in Default.
+  await act(async () => usePerchStore.setState({ settings: { browserProfiles: [] } as never }));
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  expect(browserCall).toHaveBeenCalledWith("remove_profile", { profile: work.id });
+  expect(lastShow()?.profile).toBeUndefined();
+  useBrowserPages.getState().setProfile("test", "");
+  usePerchStore.setState({ serverInfo: null as never });
 });
 
 it("a drawer page's downloads join its workspace's shelf, and its zoom goes when it closes", async () => {
