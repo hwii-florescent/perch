@@ -1,13 +1,15 @@
 ---
 phase: 5
 title: "Docs and whole-flow check"
-status: in-progress
+status: done
 priority: P2
 effort: "0.5-1d"
 dependencies: [4]
 ---
 
 # Phase 5: Docs and whole-flow check
+
+Status: done with concerns, reviewed by pi (REQUEST_CHANGES, round 3; the round 3 late-title finding is fixed and not reviewed again; the keyboard folding of the native sidebar and the walk's gaps are open), 2026-12-02
 
 ## Goal
 
