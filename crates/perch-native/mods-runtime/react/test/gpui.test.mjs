@@ -299,6 +299,9 @@ test("a row in a column that does not stretch it is as wide as its content, so i
   assert.equal(basis(column("end", form({ w: 300 }))), undefined, "so does one with a width of its own");
   assert.equal(basis(column("end", form({ flex_wrap: "wrap" }))), undefined, "a wrapping row breaks by the room the column has");
   assert.equal(basis(column("end", form({ w: "100%" }))), undefined, "a row that is as wide as its column has a width of its own");
+  assert.equal(basis(column("end", form({ min_w: 600 }))), undefined, "a row with a minimum width is not as wide as its content");
+  const popover = { kind: "div", style: { position: "absolute", left: 10, top: 10, display: "flex", flex_wrap: "wrap" }, children: [form({})] };
+  assert.equal(basis(popover), "auto", "an absolute popover still sizes its form from content, wrapping or not");
   const inner = (kid) => column("end", { kind: "div", style: { display: "flex", flex_direction: "col" }, children: [kid] });
   assert.equal(basis(inner(form({}))), undefined, "a row in a box that is content-sized may be stretched wider by a sibling");
   assert.equal(basis(inner(form({ flex_wrap: "wrap" }))), undefined, "and a wrapping one breaks by the room it has");

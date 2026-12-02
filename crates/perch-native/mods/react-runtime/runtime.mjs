@@ -18654,7 +18654,7 @@ let qs = { measure: null };
 function vk(n, a) {
   const r = (s, i, c) => {
     if (!s || s.kind === "text" || !Xe(s)) return;
-    const d = s.style, u = c?.style.display === "flex" && _r(c) && (d.w === void 0 || d.w === "auto") && (d.self && d.self !== "auto" ? d.self : c.style.items ?? "stretch") !== "stretch", p = Qe(s) && (d.flex_wrap ?? "nowrap") !== "nowrap", b = !p && (d.position === "absolute" ? d.w === void 0 && (d.left === void 0 || d.right === void 0) : i && typeof d.w != "number");
+    const d = s.style, u = c?.style.display === "flex" && _r(c) && (d.w === void 0 || d.w === "auto") && !d.min_w && (d.self && d.self !== "auto" ? d.self : c.style.items ?? "stretch") !== "stretch", p = Qe(s) && (d.flex_wrap ?? "nowrap") !== "nowrap", b = d.position === "absolute" ? d.w === void 0 && (d.left === void 0 || d.right === void 0) : !p && i && typeof d.w != "number";
     if ((b || !p && u && d.position !== "absolute") && Qe(s))
       for (const h of s.children ?? []) {
         const g = h.kind === "text" ? void 0 : h.style.flex_basis;

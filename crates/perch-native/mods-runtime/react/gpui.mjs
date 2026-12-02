@@ -910,9 +910,9 @@ export function shrinkWrapBases(roots, overrides) {
   const walk = (node, wraps, parent) => {
     if (!node || node.kind === "text" || !drawn(node)) return;
     const s = node.style;
-    const unstretched = parent?.style.display === "flex" && isColumn(parent) && (s.w === undefined || s.w === "auto") && (s.self && s.self !== "auto" ? s.self : parent.style.items ?? "stretch") !== "stretch";
+    const unstretched = parent?.style.display === "flex" && isColumn(parent) && (s.w === undefined || s.w === "auto") && !s.min_w && (s.self && s.self !== "auto" ? s.self : parent.style.items ?? "stretch") !== "stretch";
     const wrapping = isRow(node) && (s.flex_wrap ?? "nowrap") !== "nowrap";
-    const chained = !wrapping && (s.position === "absolute" ? s.w === undefined && (s.left === undefined || s.right === undefined) : wraps && typeof s.w !== "number");
+    const chained = s.position === "absolute" ? s.w === undefined && (s.left === undefined || s.right === undefined) : !wrapping && wraps && typeof s.w !== "number";
     const own = chained || (!wrapping && unstretched && s.position !== "absolute");
     if (own && isRow(node)) {
       for (const kid of node.children ?? []) {
