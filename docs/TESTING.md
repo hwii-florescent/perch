@@ -581,6 +581,8 @@ three failures for the same reason.
 - `press_redescribed_window` holds a press while the screen describes new elements above it and expects the click.
   `drawer_scroll_window` lost its first click on a file that way ("timed out waiting for the clicked file open"):
   the Git status landed between press and release, and the row's unnamed boxes took new GPUI ids with it.
+  Load can still fail `drawer_scroll_window` the way described above: with "mod files#drawer was stopped half-way"
+  in its output the explorer started afresh at its top (1 of 10 runs on 2026-12-02, "a f row in view below the anchor").
 - Nothing opens a window, takes focus or calls `open`. The render tests draw through GPUI's test
   platform into a texture (set `SHOT=<folder>` to save each frame as a PNG); keys go through the window's
   own `dispatch_keystroke`, so the dispatcher that runs before the terminal is what is tested. The
