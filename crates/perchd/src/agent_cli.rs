@@ -260,6 +260,32 @@ fn browser_refusal_json(status: u16, answer: &Value) -> Option<String> {
     (status != 200 && answer["code"].is_string()).then(|| answer.to_string())
 }
 
+/// What the core says of a failed `perch browser` beside its sentence: the code, whether anything was sent, whether to
+/// retry, what to run next, and what the page shows about it (in its envelope). An older core says only some of it.
+fn browser_failure_lines(answer: &Value) -> String {
+    let mut out = String::new();
+    for name in ["code", "sent", "retry", "next"] {
+        if let Some(word) = answer[name].as_str() {
+            out += &format!("\n{name}: {word}");
+        }
+    }
+    if let Some(shows) = answer["shows"].as_str() {
+        out += &format!("\n{}", shows.trim_end());
+    }
+    out
+}
+
+/// What an action that was to bring something about (`--expect…`) ends with when it was not seen to: the command fails,
+/// so a chain of commands stops there.
+fn not_expected(asked: bool, answer: &Value) -> Result<(), String> {
+    match answer["expect"].as_str() {
+        _ if !asked => Ok(()),
+        Some("met" | "already_true") => Ok(()),
+        Some(_) => Err("the action was done, but what it was to bring about was not seen in time".into()),
+        None => Err("the action was done, but this Perch is older than --expect and did not wait for its result: update Perch".into()),
+    }
+}
+
 /// The answer, or the refusal it is.
 fn read_answer(route: &str, status: u16, answer: Value) -> Result<Value, String> {
     if route.starts_with("browser") && older_than_browser(status, &answer) {
@@ -2065,6 +2091,14 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     if !VERBS.contains(&verb) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
     }
+    fn value_of<'a>(
+        flag: &str,
+        rest: &mut impl Iterator<Item = &'a str>,
+    ) -> Result<&'a str, String> {
+        rest.next()
+            .filter(|value| !value.starts_with("--"))
+            .ok_or(format!("{flag} needs a value"))
+    }
     let mut body = json!({ "verb": verb });
     let mut said: Vec<&str> = Vec::new();
     let mut rest = words.into_iter();
@@ -2074,14 +2108,29 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
             "--interactive" | "--changes" | "--shown" if verb != "notes" => {
                 body[&word[2..]] = json!(true)
             }
-            "--page" | "--within" | "--element" | "--depth" | "--expect-url" | "--direction"
-            | "--pixels" | "--timeout" | "--appearance"
+            "--full" | "--errors" if verb != "notes" => body[&word[2..]] = json!(true),
+            // One look the core repeats: what `wait` waits for, and what an action is to bring about.
+            "--load" if verb == "wait" => body["until"]["load"] = json!(true),
+            "--expect-load" => body["expect"]["load"] = json!(true),
+            "--text" | "--gone" | "--ref" | "--url" if verb == "wait" => {
+                body["until"][&word[2..]] = json!(value_of(word, &mut rest)?)
+            }
+            "--expect" | "--expect-gone" | "--expect-ref" | "--expect-new-url"
                 if verb != "notes" =>
             {
-                let value = rest
-                    .next()
-                    .filter(|value| !value.starts_with("--"))
-                    .ok_or(format!("{word} needs a value"))?;
+                let what = match word {
+                    "--expect" => "text",
+                    "--expect-gone" => "gone",
+                    "--expect-ref" => "ref",
+                    _ => "url",
+                };
+                body["expect"][what] = json!(value_of(word, &mut rest)?)
+            }
+            "--page" | "--within" | "--element" | "--depth" | "--expect-url" | "--direction"
+            | "--pixels" | "--timeout" | "--appearance" | "--find"
+                if verb != "notes" =>
+            {
+                let value = value_of(word, &mut rest)?;
                 let key = if word == "--expect-url" {
                     "expectUrl"
                 } else {
@@ -2184,13 +2233,15 @@ fn browser(args: &[String]) -> Result<(), String> {
     } else {
         "browser"
     };
+    let expects = body["expect"].is_object();
     let (status, answer) = ask_status(route, body)?;
     if let Some(refusal) = browser_refusal_json(status, &answer).filter(|_| as_json) {
         println!("{refusal}");
         return Err(answer["error"].as_str().unwrap_or("refused").to_string());
     }
-    let answer =
-        read_answer(route, status, answer).map_err(|error| older_browser_verb(&verb, error))?;
+    let more = browser_failure_lines(&answer);
+    let answer = read_answer(route, status, answer)
+        .map_err(|error| older_browser_verb(&verb, error) + &more)?;
     if let Some(file) = file {
         let staged = answer["path"]
             .as_str()
@@ -2212,12 +2263,15 @@ fn browser(args: &[String]) -> Result<(), String> {
     } else {
         print!("{}", answer["text"].as_str().unwrap_or_default());
     }
-    Ok(())
+    not_expected(expects, &answer)
 }
 
 /// A core that knows `perch browser` but not this verb (`console`, `click`, ...) refuses it by listing the verbs it
 /// has; that is said as what it is.
 fn older_browser_verb(verb: &str, error: String) -> String {
+    if error == "say what to wait for: perch browser wait --shown" {
+        return "this Perch is older than every wait but `--shown`, so it did not wait: update Perch".into();
+    }
     match error.strip_prefix("say what to do: perch browser ") {
         Some(verbs) if !verbs.split('|').any(|known| known == verb) => {
             format!("this Perch is older than `perch browser {verb}`, so nothing was done: update Perch")
@@ -3433,6 +3487,112 @@ mod tests {
         assert_eq!(browser_refusal_json(200, &json!({ "code": "x" })), None);
         // An older core's bare refusal has no code: the text is what is said.
         assert_eq!(browser_refusal_json(404, &Value::Null), None);
+    }
+
+    #[test]
+    fn a_browser_failure_says_what_was_sent_and_what_to_run_next() {
+        let refused = json!({ "error": "that element reads something else", "code": "stale_ref", "sent": "no", "retry": "safe",
+            "next": "perch browser snapshot", "shows": "Perch: page content\n```\ne3 is now x\n```\n" });
+        assert_eq!(
+            browser_failure_lines(&refused),
+            "\ncode: stale_ref\nsent: no\nretry: safe\nnext: perch browser snapshot\nPerch: page content\n```\ne3 is now x\n```"
+        );
+        assert_eq!(browser_failure_lines(&Value::Null), "");
+        // Only what was asked for and seen ends well.
+        for word in ["met", "already_true"] {
+            assert_eq!(not_expected(true, &json!({ "expect": word })), Ok(()));
+        }
+        assert!(not_expected(true, &json!({ "expect": "not_met" })).is_err());
+        assert!(not_expected(true, &json!({ "text": "Done" }))
+            .unwrap_err()
+            .contains("older than --expect"));
+        assert_eq!(not_expected(false, &json!({ "text": "Done" })), Ok(()));
+        assert!(older_browser_verb(
+            "wait",
+            "say what to wait for: perch browser wait --shown".into()
+        )
+        .contains("update Perch"));
+    }
+
+    #[test]
+    fn waits_and_expected_results_parse() {
+        let parse = |words: &[&str]| {
+            parse_browser(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())
+                .map(|(body, _)| body)
+        };
+        for (words, body) in [
+            (
+                &["wait", "--text", "Order placed", "--timeout", "5000"][..],
+                json!({ "verb": "wait", "until": { "text": "Order placed" }, "timeout": 5000 }),
+            ),
+            (
+                &["wait", "--gone", "e3"],
+                json!({ "verb": "wait", "until": { "gone": "e3" } }),
+            ),
+            (
+                &["wait", "--ref", "e3"],
+                json!({ "verb": "wait", "until": { "ref": "e3" } }),
+            ),
+            (
+                &["wait", "--url", "/orders"],
+                json!({ "verb": "wait", "until": { "url": "/orders" } }),
+            ),
+            (
+                &["wait", "--load"],
+                json!({ "verb": "wait", "until": { "load": true } }),
+            ),
+            // Two are sent as two, which the core refuses.
+            (
+                &["wait", "--load", "--text", "x"],
+                json!({ "verb": "wait", "until": { "load": true, "text": "x" } }),
+            ),
+            (
+                &[
+                    "click",
+                    "e3",
+                    "--expect",
+                    "Saved",
+                    "--expect-url",
+                    "http://localhost/",
+                ],
+                json!({ "verb": "click", "ref": "e3", "expect": { "text": "Saved" }, "expectUrl": "http://localhost/" }),
+            ),
+            (
+                &["click", "e3", "--expect-gone", "e3"],
+                json!({ "verb": "click", "ref": "e3", "expect": { "gone": "e3" } }),
+            ),
+            (
+                &["press", "Enter", "--expect-ref", "e9"],
+                json!({ "verb": "press", "key": "Enter", "expect": { "ref": "e9" } }),
+            ),
+            (
+                &["back", "--expect-new-url", "/cart"],
+                json!({ "verb": "back", "expect": { "url": "/cart" } }),
+            ),
+            (
+                &["reload", "--expect-load"],
+                json!({ "verb": "reload", "expect": { "load": true } }),
+            ),
+            (
+                &["snapshot", "--find", "Blue mug"],
+                json!({ "verb": "snapshot", "find": "Blue mug" }),
+            ),
+            (&["text", "--full"], json!({ "verb": "text", "full": true })),
+            (
+                &["console", "--errors", "--find", "TypeError"],
+                json!({ "verb": "console", "errors": true, "find": "TypeError" }),
+            ),
+        ] {
+            assert_eq!(parse(words).unwrap(), body, "{words:?}");
+        }
+        for bad in [
+            &["wait", "--text"][..],
+            &["click", "e1", "--expect"],
+            &["click", "e1", "--text", "x"],
+            &["notes", "--full"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
