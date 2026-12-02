@@ -7,7 +7,8 @@
 //!
 //! Elements without an id must still never share one: GPUI would give them one scroll place. Two
 //! scroll areas without an id, in boxes of the same name in two panes, are scrolled apart, and so are
-//! one in a control's slot and one among its children.
+//! one in a control's slot and one among its children, and two in rows of one list. A list row that is an
+//! element of another description, which a script can hand over by mistake, is drawn empty.
 //!
 //! The screen here is that shape and nothing else: a row with an id inside two boxes without one
 //! (each with a handler, so GPUI gives it a place in the path), and the row's own press describes
@@ -25,7 +26,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 const SCREEN: &str = r##"
-import { View, div } from "gpui-kit";
+import { View, div, list, uniform_list } from "gpui-kit";
 import { Collapsible } from "gpui-base";
 export default class extends View {
   init() { this.marks = 0; this.clicks = 0; }
@@ -53,7 +54,13 @@ export default class extends View {
       .child(Collapsible.new().open(true)
         .children(Array.from({ length: 12 }, () => div().h(1).w(1)))
         .child(div().child(div().h(1).w(1)).child(area("child")))
-        .content(area("slot")));
+        .content(area("slot")))
+      .child(div().h(80).w(200).child(list("rows", 2, (index) => `row-${index}`,
+        (index) => div().h(40).child(area(`row-${index}`)))))
+      .child(div().h(80).w(200).child(uniform_list("stale", 2, (index) => `stale-${index}`,
+        (range) => [area("fresh"), header].slice(range.start, range.end))));
+    // Of this description, not of the list's rows.
+    const header = div().h(40).w(100);
     return this.marks ? root.child(banner) : root;
   }
 }
@@ -153,7 +160,11 @@ fn main() {
         "the press, released on the same row, is its click though marks were described above it"
     );
 
-    for (wheeled, other) in [("left-text", "right-text"), ("slot-text", "child-text")] {
+    for (wheeled, other) in [
+        ("left-text", "right-text"),
+        ("slot-text", "child-text"),
+        ("row-0-text", "row-1-text"),
+    ] {
         let before = step(&mut cx, wheeled).expect("the wheeled area is drawn");
         let still = step(&mut cx, other).expect("the other area is drawn");
         input(

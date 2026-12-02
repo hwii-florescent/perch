@@ -2824,9 +2824,9 @@ fn element_id(arena: &SpecArena, id: SpecId, key: Option<SharedString>) -> gpui:
 /// Resolves the identity used by native retained motion.
 ///
 /// Controls and retained inputs already carry an identity that survives tree
-/// reordering. Falling back to the snapshot position for them would make the
+/// reordering. Falling back to the place in the tree for them would make the
 /// visual track jump to another control whenever a conditional sibling shifts
-/// its `SpecId`.
+/// it.
 fn motion_element_id(
     arena: &SpecArena,
     id: SpecId,

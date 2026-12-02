@@ -881,7 +881,14 @@ impl ItemSpecs {
         roots: SmallVec<[SpecId; 16]>,
         keys: Vec<String>,
     ) -> Self {
-        arena.set_roots(&roots);
+        // By its key, so a row keeps its names while the list's range moves past it, and two rows of a
+        // list that describes one at a time never share them.
+        arena.set_roots(
+            roots
+                .iter()
+                .zip(&keys)
+                .map(|(root, key)| (*root, mix(15, hashed(key)))),
+        );
         Self { arena, roots, keys }
     }
 
@@ -1049,8 +1056,8 @@ pub struct SpecArena {
     mounted_views: HashSet<crate::entities::EntityHandle>,
     /// The shape of everything recorded so far. See [`StructureFingerprint`].
     structure: u64,
-    /// PERCH: what is drawn of it: a snapshot's root, or a batch's rows in order.
-    roots: SmallVec<[SpecId; 1]>,
+    /// PERCH: what is drawn of it, a snapshot's root or a batch's rows, and the name each starts from.
+    roots: SmallVec<[(SpecId, u64); 1]>,
     /// PERCH: every node's [`Self::identity`], worked out when the first one is asked for, once
     /// the description is whole.
     identities: OnceCell<Vec<u64>>,
@@ -1142,8 +1149,8 @@ impl SpecArena {
 
     /// PERCH: says what is drawn, once the description is whole. Not every node without a parent is:
     /// a script may describe an element and leave it out.
-    pub(crate) fn set_roots(&mut self, roots: &[SpecId]) {
-        self.roots = SmallVec::from_slice(roots);
+    pub(crate) fn set_roots(&mut self, roots: impl IntoIterator<Item = (SpecId, u64)>) {
+        self.roots = roots.into_iter().collect();
         self.identities.take();
     }
 
@@ -1159,11 +1166,16 @@ impl SpecArena {
     pub(crate) fn identity(&self, id: SpecId) -> u64 {
         let identities = self.identities.get_or_init(|| {
             // A node nothing below reaches keeps its address: a style's declarations, an element left
-            // out, an element given to a registered component as an argument.
+            // out, an element given to a registered component as an argument, and everything in a
+            // description nobody set roots for (a dock's chrome).
             let mut found: Vec<u64> = (0..self.nodes.len() as u64).map(|id| mix(14, id)).collect();
             let mut open: Vec<SpecId> = Vec::new();
-            for (place, root) in self.roots.iter().enumerate() {
-                found[*root as usize] = mix(13, place as u64);
+            for (root, name) in &self.roots {
+                // A script can hand over an element of another description; it is drawn empty.
+                let Some(found_root) = found.get_mut(*root as usize) else {
+                    continue;
+                };
+                *found_root = *name;
                 open.push(*root);
                 while let Some(id) = open.pop() {
                     let (node, here) = (&self.nodes[id as usize], found[id as usize]);
